@@ -145,6 +145,7 @@ const HOST_WORDS: [&str; 157] = [
     "reorderfor",
     "reordergroup",
     "returnpresses",
+    "rowdisclosure",
     "scroll",
     "scrolldocument",
     "scrolllocked",
