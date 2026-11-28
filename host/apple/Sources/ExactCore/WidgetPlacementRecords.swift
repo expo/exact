@@ -3,41 +3,54 @@
 import Foundation
 
 public enum WidgetPlacementRecords {
-    public static let lag: TimeInterval = 120
+    public static let lag: TimeInterval = 240
 
     public struct Record: Codable, Equatable {
+        public struct Waiting: Codable {
+            public var row: [String?]
+            public var asked: Double
+        }
         public var parameters: [String]
         public var count: Int
         public var complete: Bool
         public var placements: [[String: String?]]
-        public var unlisted: [String: Double]
+        public var unlisted: [Waiting]
 
         public init(parameters: [String], listed: [[String: String]?]?, asked: [String: String]?, after earlier: Record? = nil, now: Date = Date()) {
             self.parameters = parameters
             let decoded = (listed ?? []).compactMap { $0 }
             count = listed?.count ?? 0
             complete = listed != nil && decoded.count == count
-            var rows: [String: [String: String?]] = [:]
-            for values in decoded {
-                rows[Record.key(values, parameters)] = Dictionary(uniqueKeysWithValues: parameters.map { ($0, values[$0]) })
-            }
-            placements = rows.keys.sorted().compactMap { rows[$0] }
+            let row = { (values: [String: String]) in parameters.map { values[$0] } }
+            var rows: [Data: [String?]] = [:]
+            for values in decoded { rows[Record.key(row(values))] = row(values) }
+            placements = Record.ordered(rows).map { Dictionary(uniqueKeysWithValues: zip(parameters, $0)) }
             let stamp = now.timeIntervalSinceReferenceDate
-            var waiting = (earlier?.parameters == parameters ? earlier?.unlisted : nil) ?? [:]
-            if listed != nil {
-                if let asked, waiting[Record.key(asked, parameters)] == nil { waiting[Record.key(asked, parameters)] = stamp }
-                waiting = waiting.filter { rows[$0.key] == nil }
+            var waiting: [Data: Waiting] = [:]
+            if earlier?.parameters == parameters {
+                for entry in earlier?.unlisted ?? [] { waiting[Record.key(entry.row)] = entry }
             }
-            unlisted = waiting.filter { stamp - $0.value < WidgetPlacementRecords.lag }
+            if let asked { waiting[Record.key(row(asked))] = Waiting(row: row(asked), asked: stamp) }
+            let whole = complete
+            unlisted = Record.ordered(waiting.filter { rows[$0.key] == nil && !(whole && stamp - $0.value.asked >= WidgetPlacementRecords.lag) })
         }
 
-        func waits(at now: Date) -> Bool {
-            unlisted.values.contains { now.timeIntervalSinceReferenceDate - $0 < WidgetPlacementRecords.lag }
+        var waits: Bool { !unlisted.isEmpty }
+
+        public static func == (a: Record, b: Record) -> Bool { a.bytes == b.bytes }
+
+        fileprivate var bytes: Data? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return try? encoder.encode(self)
         }
 
-        private static func key(_ values: [String: String], _ parameters: [String]) -> String {
-            let row = parameters.map { values[$0].map { $0 as Any } ?? NSNull() }
-            return (try? JSONSerialization.data(withJSONObject: row)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        private static func ordered<Value>(_ rows: [Data: Value]) -> [Value] {
+            rows.keys.sorted { $0.lexicographicallyPrecedes($1) }.compactMap { rows[$0] }
+        }
+
+        private static func key(_ row: [String?]) -> Data {
+            (try? JSONSerialization.data(withJSONObject: row.map { $0.map { $0 as Any } ?? NSNull() })) ?? Data()
         }
     }
 
@@ -46,10 +59,10 @@ public enum WidgetPlacementRecords {
         case unknown
     }
 
-    public static func answer(_ record: Record?, parameters: [String]?, placed: Int, now: Date = Date()) -> Answer {
+    public static func answer(_ record: Record?, parameters: [String]?, placed: Int, silent: TimeInterval = 0) -> Answer {
         let current = record.flatMap { $0.parameters == parameters ? $0 : nil }
-        if placed == 0 { return current?.waits(at: now) == true ? .unknown : .placed([]) }
-        guard let current, current.complete, current.count == placed, !current.waits(at: now) else { return .unknown }
+        if placed == 0 { return current?.waits == true && silent < lag ? .unknown : .placed([]) }
+        guard let current, current.complete, current.count == placed, !current.waits else { return .unknown }
         return .placed(current.placements)
     }
 

@@ -19,6 +19,7 @@ final class WidgetPlacementsTests: XCTestCase {
         WidgetPlacements.schedule = { [unowned self] delay, work in scheduled.append((delay, work)) }
         WidgetPlacements.reloaded = [:]
         WidgetPlacements.unsettled = [:]
+        WidgetPlacements.due = nil
         WidgetPlacements.activated = .distantPast
     }
     override func tearDown() {
@@ -91,15 +92,18 @@ final class WidgetPlacementsTests: XCTestCase {
         XCTAssertTrue(gone.ready, "the last widget went: no timeline, activation or ping is needed")
         XCTAssertEqual(gone.books, [])
 
-        scheduled = []
         XCTAssertFalse(ask(nil).ready, "unknown while WidgetKit does not answer the app")
-        XCTAssertEqual(scheduled.count, 1, "and asked again")
+        XCTAssertEqual(scheduled.map(\.delay), [WidgetPlacements.interval], "one check stays pending")
         XCTAssertEqual(reloads, ["progress"], "the record is not at fault")
 
-        scheduled = []
-        clock += WidgetPlacements.settling + 1
+        scheduled.removeFirst().work()
+        clock += WidgetPlacementRecords.lag * 2
         XCTAssertFalse(ask(nil).ready)
-        XCTAssertEqual(scheduled.count, 0, "the checks end two minutes after the answer became unknown")
+        XCTAssertEqual(scheduled.map(\.delay), [WidgetPlacements.slow], "past the first checks an unknown answer is checked at a slower pace")
+        let recovers = expectation(forNotification: Notification.Name("exact.widgets.placementsChanged"), object: nil)
+        scheduled.first?.work()
+        wait(for: [recovers], timeout: 5)
+        XCTAssertTrue(ask(["library": 1]).ready, "WidgetKit answers again with no activation and no widget to ping")
     }
 
     func testAnEditTheExtensionReadFromWidgetKitsOldListIsNotAnswered() {
@@ -108,11 +112,14 @@ final class WidgetPlacementsTests: XCTestCase {
         XCTAssertEqual(ask(["progress": 1]).books, ["b1"])
 
         extensionRecords([piranesi], asked: dune)
-        let stale = ask(["progress": 1])
-        XCTAssertFalse(stale.ready, "the timeline was for a configuration WidgetKit did not list yet")
+        XCTAssertFalse(ask(["progress": 1]).ready, "the timeline was for a configuration WidgetKit did not list yet")
         XCTAssertEqual(reloads, ["progress"], "so the extension is asked to read again")
         XCTAssertFalse(ask(["progress": 0]).ready, "no count answers while a placement waits to be listed")
 
+        clock += WidgetPlacementRecords.lag * 4
+        XCTAssertFalse(ask(["progress": 1]).ready, "however long the app was suspended, only a read settles it")
+        extensionRecords([piranesi], asked: dune)
+        XCTAssertFalse(ask(["progress": 1]).ready, "the reloaded timeline read the old list again")
         extensionRecords([piranesi, finished], asked: finished)
         XCTAssertFalse(ask(["progress": 2]).ready, "another widget's timeline does not settle it")
 
@@ -122,9 +129,42 @@ final class WidgetPlacementsTests: XCTestCase {
         XCTAssertEqual(settled.books, ["b2"])
 
         extensionRecords([dune], asked: piranesi)
-        XCTAssertFalse(ask(["progress": 1]).ready)
+        XCTAssertFalse(ask(["progress": 1]).ready, "a timeline for a configuration that is not placed")
+        clock += WidgetPlacementRecords.lag - 1
+        extensionRecords([dune], asked: dune)
+        XCTAssertFalse(ask(["progress": 1]).ready, "a read too soon after that timeline keeps it")
+        clock += 1
+        extensionRecords([dune, nil], asked: dune)
+        XCTAssertFalse(ask(["progress": 2]).ready, "as does a read that could not decode a placement")
+        extensionRecords([dune], asked: dune)
+        XCTAssertEqual(ask(["progress": 1]).books, ["b2"], "a whole read without it, later than the lag, lets it go")
+    }
+
+    func testAReadThatFailedStillHoldsTheConfigurationOfItsTimeline() {
+        extensionRecords(nil, asked: piranesi)
+        clock += WidgetPlacementRecords.lag * 4
+        XCTAssertFalse(ask(["library": 1]).ready, "a timeline was made for a widget WidgetKit does not count yet")
+        XCTAssertEqual(reloads, ["progress"])
+
+        extensionRecords([], asked: piranesi)
         clock += WidgetPlacementRecords.lag
-        XCTAssertEqual(ask(["progress": 1]).books, ["b2"], "a configuration WidgetKit never lists stops holding the answer")
+        XCTAssertFalse(ask(["library": 1]).ready, "the extension answered the reload, so the widget is there")
+        clock += WidgetPlacementRecords.lag - 1
+        XCTAssertFalse(ask(["library": 1]).ready)
+        clock += 1
+        let gone = ask(["library": 1])
+        XCTAssertTrue(gone.ready, "no timeline followed a reload for the whole lag: no widget of the kind is left")
+        XCTAssertEqual(gone.books, [])
+    }
+
+    func testIdsThatDifferOnlyInTheirUnicodeFormAreDifferentPlacements() {
+        let composed = ["shelf": "reading", "book": "\u{e9}"], decomposed = ["shelf": "reading", "book": "e\u{301}"]
+        extensionRecords([composed], asked: composed)
+        XCTAssertTrue(WidgetPlacementRecords.record(kind: "progress", parameters: rows, listed: [decomposed], asked: decomposed, root: root, appID: nil, now: clock),
+                      "an edit to the other form is written")
+        XCTAssertEqual(ask(["progress": 1]).books.map { $0.map { Array($0.unicodeScalars) } }, [Array("e\u{301}".unicodeScalars)])
+        extensionRecords([composed, decomposed], asked: composed)
+        XCTAssertEqual(ask(["progress": 2]).books.count, 2, "and the two are kept apart")
     }
 
     func testActivationAsksAgainOnceHoweverOftenInstalled() {

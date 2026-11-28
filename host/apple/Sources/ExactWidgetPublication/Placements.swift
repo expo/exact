@@ -3,13 +3,15 @@ import ExactCore
 import os
 
 package enum WidgetPlacements {
-    static let settling: TimeInterval = 120, interval: TimeInterval = 30
+    static let interval: TimeInterval = 30, slow: TimeInterval = 300
+    static let settling = WidgetPlacementRecords.lag + interval
     private static let log = Logger(subsystem: "dev.exact.widgets", category: "placements")
     private static var installed = false
     static var activated = Date.distantPast
-    static var reloaded: [String: (placed: Int, record: WidgetPlacementRecords.Record?, at: Date)] = [:]
+    static var reloaded: [String: (placed: Int, record: WidgetPlacementRecords.Record?, at: Date, since: Date)] = [:]
     static var unsettled: [String: Date] = [:]
     private static var recheck = 0
+    static var due: Date?
     static var now: () -> Date = Date.init
     static var schedule: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -48,7 +50,7 @@ package enum WidgetPlacements {
             let unknown = {
                 let since = unsettled[kind] ?? time
                 unsettled[kind] = since
-                if time.timeIntervalSince(max(written, activated, since)) < settling { checkAgain() }
+                checkAgain(after: time.timeIntervalSince(max(written, activated, since)) < settling ? interval : slow, from: time)
                 reply(["ready": false, "placements": [Any]()])
             }
             guard let counts else {
@@ -56,27 +58,31 @@ package enum WidgetPlacements {
                 return unknown()
             }
             let placed = counts[kind] ?? 0
-            guard case .placed(let placements) = WidgetPlacementRecords.answer(record, parameters: parameters[kind], placed: placed, now: time) else {
+            let last = reloaded[kind]
+            let unanswered = last.flatMap { $0.record == record ? $0.since : nil }
+            guard case .placed(let placements) = WidgetPlacementRecords.answer(record, parameters: parameters[kind], placed: placed, silent: unanswered.map(time.timeIntervalSince) ?? 0) else {
                 log.notice("placedWidgets \(kind, privacy: .public): \(placed) placed, \(record?.count ?? 0) recorded")
-                let last = reloaded[kind]
-                if last?.placed != placed || last?.record != record || time.timeIntervalSince(last?.at ?? .distantPast) >= interval {
-                    reloaded[kind] = (placed, record, time)
+                if last?.placed != placed || time.timeIntervalSince(last?.at ?? .distantPast) >= interval {
+                    reloaded[kind] = (placed, record, time, unanswered ?? time)
                     reload(kind)
                 }
                 return unknown()
             }
             reloaded[kind] = nil
             unsettled[kind] = nil
-            if time.timeIntervalSince(max(written, activated)) < settling { checkAgain() }
+            if time.timeIntervalSince(max(written, activated)) < settling { checkAgain(after: interval, from: time) }
             log.debug("placedWidgets \(kind, privacy: .public): ready, \(placed) placed, \(placements.count) records")
             reply(["ready": true, "placements": placements.map { $0.mapValues { $0.map { $0 as Any } ?? NSNull() } }])
         }
     }
 
-    private static func checkAgain() {
+    private static func checkAgain(after delay: TimeInterval, from time: Date) {
+        let at = time.addingTimeInterval(delay)
+        if let due, due <= at { return }
+        due = at
         recheck += 1
         let mine = recheck
-        schedule(interval) { if mine == recheck { changed() } }
+        schedule(delay) { if mine == recheck { due = nil; changed() } }
     }
 
     private static func reloadKind(_ kind: String) {
