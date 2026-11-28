@@ -611,6 +611,25 @@ final class SearchLevelsIOSTests: XCTestCase {
         XCTAssertEqual(fixture.host.routesShown[retained.node.id], .hidden, fixture.searchFacts)
     }
 
+    /// LLP 1127.000 D3: under a sheet route the browsing results are not in front, so a fold takes UIKit's proposal
+    /// for the selected book (LLP 1127 D4), and the search keeps its query
+    func testAFoldUnderASheetRouteTakesUIKitsColumnAndKeepsTheQuery() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents a search only in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/book/b")
+        try fixture.openQuery("Fuji")
+        try fixture.navigate("/sheet")
+        XCTAssertNotNil(fixture.host.modalNavigation, fixture.searchFacts)
+        XCTAssertFalse(fixture.search.results?.exposed == true, fixture.searchFacts)
+        resize(regular: false)
+        waitFor("UIKit collapses the split") { fixture.split.controller.isCollapsed }
+        fixture.settle("the column handoff completes")
+        XCTAssertFalse(fixture.split.searchState.collapseToPrimary, fixture.searchFacts)
+        XCTAssertTrue(fixture.split.list.topViewController === fixture.split.detail, fixture.searchFacts)
+        XCTAssertTrue(fixture.search.controller.isActive, fixture.searchFacts)
+        XCTAssertEqual(try fixture.value(), "Fuji")
+    }
+
     func testAResultChosenFoldedLiesOverTheResultsOnceTheSplitExpands() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents a search only in a window scene") }
         let fixture = try boot(fullScreen: true, detailSearch: true)
