@@ -99,6 +99,18 @@ public enum WidgetPlacementRecords {
         return (try? FileManager.default.attributesOfItem(atPath: file(root).path))?[.modificationDate] as? Date
     }
 
+    public static func release(kind: String, waitingIn record: Record?, root: URL?) {
+        guard let root, let record, record.waits else { return }
+        queue.sync {
+            var all = read(root: root)
+            guard all[kind] == record else { return }
+            all[kind]?.unlisted = []
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try? encoder.encode(all).write(to: file(root), options: .atomic)
+        }
+    }
+
     @discardableResult
     public static func record(kind: String, parameters: [String], digest: String, listed: [[String: String]?]?, asked: [String: String]?, root: URL?, appID: String?, now: Date = Date()) -> Bool {
         guard let root else { return false }

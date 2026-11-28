@@ -54,7 +54,8 @@ public enum ExactContentIndex {
     static var file: URL = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "app").appendingPathComponent("exact-content-index.json")
-    }() { didSet { mirror = nil } }
+    }() { didSet { mirror = nil; deleting = [] } }
+    private static var deleting: Set<String> = []
 
     /// The kinds the widgets' entity parameters name, from the build, and the App
     /// Group their extension reads; a test names its own.
@@ -130,6 +131,7 @@ public enum ExactContentIndex {
         do {
             try ContentIndexEntries.publish(offered, root: root)
             published = offered
+            NotificationCenter.default.post(name: Notification.Name("exact.widgets.placementsChanged"), object: nil)
         } catch {
             ExactContentIndex.log("contentIndex: the widgets' list was not written: \(error.localizedDescription)")
         }
@@ -262,7 +264,7 @@ public enum ExactContentIndex {
         for k in all.map(key) + gone { stamps[k] = stamp }
         let done = { (keys: [String]) in DispatchQueue.main.async { acknowledge(keys, stamp: stamp) } }
         let changed = all.filter(searchable)
-        let kept = all.filter { !searchable($0) }.map(key)
+        let kept = all.filter { !searchable($0) }.map(key).filter { !deleting.contains($0) }
         if !kept.isEmpty { done(kept) }
         if !changed.isEmpty {
             index.indexSearchableItems(changed.map(item)) { error in
@@ -270,7 +272,9 @@ public enum ExactContentIndex {
             }
         }
         if !gone.isEmpty {
+            deleting.formUnion(gone)
             deleteItems(gone) { error in
+                DispatchQueue.main.async { deleting.subtract(gone) }
                 if let error { ExactContentIndex.log("contentIndex: Spotlight kept \(gone.count) removed entries: \(error.localizedDescription)") } else { done(gone) }
             }
         }

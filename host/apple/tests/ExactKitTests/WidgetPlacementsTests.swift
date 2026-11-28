@@ -152,6 +152,10 @@ final class WidgetPlacementsTests: XCTestCase {
         let gone = ask(["library": 1])
         XCTAssertTrue(gone.ready, "no timeline followed a reload for the whole lag: no widget of the kind is left")
         XCTAssertEqual(gone.books, [])
+        XCTAssertTrue(ask(["library": 1]).ready, "and the answer stays")
+        WidgetPlacements.reloaded = [:]
+        XCTAssertTrue(ask(["library": 1]).ready, "after the next activation too")
+        XCTAssertEqual(reloads.count, 3, "with no further reload")
     }
 
     func testIdsThatDifferOnlyInTheirUnicodeFormAreDifferentPlacements() {
@@ -179,7 +183,9 @@ final class WidgetPlacementsTests: XCTestCase {
         extensionRecords([piranesi, dune], asked: piranesi)
         XCTAssertEqual(ask(["progress": 2]).books, ["b1", "b2"])
 
+        let asksAgain = expectation(forNotification: Notification.Name("exact.widgets.placementsChanged"), object: nil)
         publish(["b1": "done", "b2": "reading"])
+        wait(for: [asksAgain], timeout: 5)
         XCTAssertEqual(ask(["progress": 2]).books, ["b2", nil], "an entry published under another parent is none, with no timeline between")
         publish(["b1": "done", "b2": "done"])
         let moved = ask(["progress": 2])

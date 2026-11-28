@@ -192,6 +192,8 @@ test('the mark of a placement record follows what a row can hold, not how it rea
   assert.equal(loose.within, undefined);
   const source = widgetBundleSource(app([period, shelf, book]).manifest.widgets, { entities: app([]).manifest.intents.entities });
   assert.ok(source.includes(`static let exactDigest = "${first.digest}"`), 'the extension writes the mark the app compares');
+  const mac = widgetBundleSource(app([period, shelf, book]).manifest.widgets, { platform: 'macos', entities: app([]).manifest.intents.entities });
+  assert.ok(mac.includes(`static let exactDigest = "${widgetEntityKeys(app([period, shelf, book]), 'macos').ExactWidgetParameters.progress.digest}"`), 'on the Mac too');
 });
 
 test('parameter names cannot shadow generated intent members', () => {

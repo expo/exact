@@ -74,6 +74,7 @@ package enum WidgetPlacements {
                 }
                 return unknown()
             }
+            if placed == 0 { WidgetPlacementRecords.release(kind: kind, waitingIn: record, root: root) }
             reloaded[kind] = nil
             unsettled[kind] = nil
             if time.timeIntervalSince(max(written, activated)) < settling { checkAgain(after: interval, from: time) }

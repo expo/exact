@@ -220,13 +220,19 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
         var deleted: [[String]] = []
         let real = ExactContentIndex.deleteItems
-        ExactContentIndex.deleteItems = { keys, _ in deleted.append(keys) }
+        var unanswered: [(Error?) -> Void] = []
+        ExactContentIndex.deleteItems = { keys, done in deleted.append(keys); unanswered.append(done) }
         ExactContentIndex.hiddenKinds = ["shelf"]
         defer { ExactContentIndex.deleteItems = real; ExactContentIndex.hiddenKinds = [] }
         ExactContentIndex.applyHiddenKinds()
         XCTAssertEqual(deleted, [["shelf:reading"]])
+        XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading now", "")]))
+        let drained = expectation(description: "main queue")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 5)
         ExactContentIndex.file = ExactContentIndex.file
         XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, ["shelf"], "the mirror names the kind before Spotlight answers")
+        XCTAssertEqual(ExactContentIndex.pendingKeys, ["shelf:reading"], "a change to the entry does not settle a removal Spotlight has not answered")
         ExactContentIndex.finishPending()
         XCTAssertEqual(deleted, [["shelf:reading"], ["shelf:reading"]], "the next launch of the same build asks for the removal again")
         ExactContentIndex.hiddenKinds = []
@@ -235,6 +241,10 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertNotEqual(ExactContentIndex.stamps["shelf:reading"], stamp, "a build that searches the kind again gives its entries back")
         ExactContentIndex.file = ExactContentIndex.file
         XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, [])
+        unanswered.forEach { $0(nil) }
+        let answered = expectation(description: "main queue")
+        DispatchQueue.main.async { answered.fulfill() }
+        wait(for: [answered], timeout: 5)
     }
 
     /// A change the mirror could not write is not told to Spotlight.
