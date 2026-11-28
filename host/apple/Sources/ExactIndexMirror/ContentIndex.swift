@@ -270,7 +270,7 @@ public enum ExactContentIndex {
             }
         }
         if !gone.isEmpty {
-            index.deleteSearchableItems(withIdentifiers: gone) { error in
+            deleteItems(gone) { error in
                 if let error { ExactContentIndex.log("contentIndex: Spotlight kept \(gone.count) removed entries: \(error.localizedDescription)") } else { done(gone) }
             }
         }
@@ -300,26 +300,17 @@ public enum ExactContentIndex {
         }
         let added = hiddenKinds.subtracting(applied).sorted()
         guard !added.isEmpty else { return }
-        let keys = m.entries.filter { added.contains($0["kind"]?.string ?? "") }.map(key)
-        let removed = {
-            var m = load()
-            m.hidden = Set(m.hidden ?? []).union(added).intersection(hiddenKinds).sorted()
-            save(m)
-            ExactContentIndex.log("contentIndex: kinds kept out of search \(added) removed from Spotlight")
-        }
-        guard !keys.isEmpty else { return removed() }
-        deleteItems(keys) { error in
-            if let error { return ExactContentIndex.log("contentIndex: Spotlight kept the kinds kept out of search \(added): \(error.localizedDescription)") }
-            DispatchQueue.main.async(execute: removed)
-        }
+        m.hidden = Set(m.hidden ?? []).union(added).sorted()
+        ExactContentIndex.log("contentIndex: kinds kept out of search \(added) removed from Spotlight")
+        publish(&m, changed: [], gone: m.entries.filter { added.contains($0["kind"]?.string ?? "") }.map(key))
     }
 
     /// What a crash left between the mirror and Spotlight, finished.
-    private static func finishPending() {
+    static func finishPending() {
         let m = load()
         guard !m.pending.isEmpty else { return }
-        let byKey = Dictionary(m.entries.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
-        tell(changed: m.pending.compactMap { byKey[$0] }, gone: m.pending.filter { byKey[$0] == nil })
+        let told = Dictionary(m.entries.filter(searchable).map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
+        tell(changed: m.pending.compactMap { told[$0] }, gone: m.pending.filter { told[$0] == nil })
     }
 
     /// The system lost the index, or some items: the mirror again (D4).

@@ -215,6 +215,27 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, [])
     }
 
+    func testAKindSearchedAgainIsToldAgainThoughTheAppExitedBeforeSpotlightAnsweredItsRemoval() {
+        XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
+        var deleted: [[String]] = []
+        let real = ExactContentIndex.deleteItems
+        ExactContentIndex.deleteItems = { keys, _ in deleted.append(keys) }
+        ExactContentIndex.hiddenKinds = ["shelf"]
+        defer { ExactContentIndex.deleteItems = real; ExactContentIndex.hiddenKinds = [] }
+        ExactContentIndex.applyHiddenKinds()
+        XCTAssertEqual(deleted, [["shelf:reading"]])
+        ExactContentIndex.file = ExactContentIndex.file
+        XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, ["shelf"], "the mirror names the kind before Spotlight answers")
+        ExactContentIndex.finishPending()
+        XCTAssertEqual(deleted, [["shelf:reading"], ["shelf:reading"]], "the next launch of the same build asks for the removal again")
+        ExactContentIndex.hiddenKinds = []
+        let stamp = ExactContentIndex.stamps["shelf:reading"]
+        ExactContentIndex.applyHiddenKinds()
+        XCTAssertNotEqual(ExactContentIndex.stamps["shelf:reading"], stamp, "a build that searches the kind again gives its entries back")
+        ExactContentIndex.file = ExactContentIndex.file
+        XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, [])
+    }
+
     /// A change the mirror could not write is not told to Spotlight.
     func testAChangeTheMirrorCouldNotWriteIsNotTold() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
