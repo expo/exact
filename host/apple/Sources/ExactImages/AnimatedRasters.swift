@@ -162,7 +162,7 @@ final class AnimatedRasters: AnimatedImages {
         #if os(iOS) || os(tvOS)
         if view.style["image_rendering"]?.string == "pixelated" {
             view.applyImageLayer()
-            view.mirrorPictureChanged()
+            view.mirrorFrameChanged()
             return
         }
         if let layer = view.imageLayer {
@@ -170,7 +170,7 @@ final class AnimatedRasters: AnimatedImages {
             let bitmap = layer.sublayers?.first ?? layer
             bitmap.contents = p.frame ?? p.image.image
             CATransaction.commit()
-            view.mirrorPictureChanged()
+            view.mirrorFrameChanged()
         } else {
             view.setNeedsDisplay()
         }

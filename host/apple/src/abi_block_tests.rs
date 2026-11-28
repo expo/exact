@@ -205,10 +205,10 @@ fn a_split_says_how_each_block_shows_against_its_stacks_top() {
 }
 
 /// Record kind 30 is the room a native bar keeps in place of a box
-/// (`HostCover::Room`) and kind 31 a grouped list's margins: each number has
-/// one reader, so a bar's room is no list's margins.
+/// (`HostCover::Room`), not a grouped list's margins, which are kind 31: a
+/// room sent beside a list's margins is the bar's cover and gives the list none.
 #[test]
-fn a_bars_room_and_a_grouped_lists_margins_are_two_kinds() {
+fn a_bars_room_is_not_a_grouped_lists_margins() {
     use exact_kernel::HostCover;
     let plan = contract::compile(
         "component Page\n  view\n    column\n      box testId=\"bar\" width=480 height=40\n      box testId=\"list\" width=480 height=300\n",

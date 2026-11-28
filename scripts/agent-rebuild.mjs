@@ -33,7 +33,7 @@ export async function freshBuildDifferences(s) {
     if (tree?.error) throw new Error(`tree: ${tree.error}`);
     return placed(tree, boxes);
   };
-  // The docked keyboard is the host's, as focus is, and the screen's layout follows it (LLP 1127.000 D9)
+  // The docked keyboard is the host's, as focus is, and the screen's layout follows it (LLP 1123 D7)
   const keys = async () => (await s.op({ op: 'state' }))?.keyboard?.visible === true;
   const before = await read();
   if (!before) return { differences: [], skipped: 'the screen the test ended on did not settle' };

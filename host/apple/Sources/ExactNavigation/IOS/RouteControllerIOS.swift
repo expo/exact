@@ -696,7 +696,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
 }
 
 extension RouteController {
-    /// Whether a presentation covers this route, which then keeps its own safe area under the keys (LLP 1127.000 D9):
+    /// Whether a presentation covers this route, which then keeps its own safe area under the keys (LLP 1123 D7):
     /// its controller, or one that holds it, presents another, an active search controller aside (UIKit presents one
     /// over its field's context, covering nothing).
     var presentedOver: Bool {

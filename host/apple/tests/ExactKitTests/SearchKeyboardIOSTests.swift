@@ -5,7 +5,7 @@ import XCTest
 @testable import ExactNavigation
 
 /// A header's search field and the keyboard as the search's route is covered and shown again, and as editing ends
-/// (`NavigationHost.searchCovered`, `HeaderSearch.settle`).
+/// (`NavigationHost.searchCovered`, `HeaderSearch.searchBarTextDidEndEditing`).
 final class SearchKeyboardIOSTests: XCTestCase {
     private var session: ExactSession?
     private var window: UIWindow?

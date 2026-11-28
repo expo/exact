@@ -526,10 +526,9 @@ final class BoxExtensionIOSTests: XCTestCase {
         let box = try XCTUnwrap(view.content.layer.sublayers?.first?.sublayers?.first, "the box's picture")
         XCTAssertEqual(box.preferredDynamicRange, .high, "the box shows the picture's HDR")
         XCTAssertTrue(layers(view.layer).contains { $0 !== box && $0.contents != nil && $0.preferredDynamicRange == .standard }, "a blurred level is standard")
-        let old = hdr.style
-        hdr.style["dynamic_range_limit"] = .string("standard")
-        hdr.syncDynamicRange(from: old)
-        XCTAssertEqual(box.preferredDynamicRange, .standard, "the box follows the changed limit")
+        hdr.applyStyle(["object_fit": .string("cover"), "dynamic_range_limit": .string("standard")])
+        hdr.layer.displayIfNeeded()
+        XCTAssertEqual(box.preferredDynamicRange, .standard, "the box follows the changed limit as it displays")
     }
 
     /// An image's mirror made inside an animation, as a fold or a column brings the clearance it mirrors into, starts

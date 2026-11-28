@@ -81,7 +81,8 @@ impl<D: DataSource> Bridge<D> {
     /// Kind 23 says how a split shows a block's route against its stack's
     /// top (LLP 1127 D8): its first f32 1 beside it, 2 under a pane over
     /// it, 3 hidden though its stack selects it (a split's detail the router
-    /// keeps behind the folded list, LLP 1127 D12), 0 in its stack. Kind 24 sizes a table header’s column in points.
+    /// keeps behind the folded list, LLP 1127 D12), 0 in its stack.
+    /// Kind 24 sizes a table header’s column in points.
     /// NaN restores automatic sizing. Kind 27 says whether a given block is
     /// a navigation bar's item (LLP 1141.004 D3): its first f32 1 for one,
     /// 0 for none. Kind 28 reports the widths of navigation beside the route

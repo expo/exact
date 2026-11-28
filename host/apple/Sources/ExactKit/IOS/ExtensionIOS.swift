@@ -227,9 +227,9 @@ extension NodeView {
         return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
     }
 
-    /// The picture or how it draws changed (an animated frame, its `dynamic-range-limit`): its mirror draws it again,
-    /// since the image's own layer is hidden while it mirrors itself (`placeMirror`)
-    package func mirrorPictureChanged() {
+    /// An animated picture showed its next frame: its mirror draws it, since the image's own layer is hidden while it
+    /// mirrors itself (`placeMirror`). A style change reaches the mirror as the box next displays (`NodeLayer.display`).
+    package func mirrorFrameChanged() {
         if boxExtension?.view is ExtensionView { placeExtension() }
     }
 
