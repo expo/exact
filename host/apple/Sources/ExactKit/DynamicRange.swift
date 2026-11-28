@@ -194,6 +194,9 @@ extension NodeView {
         if let bitmap = raster?.image {
             imageContentLayer?.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
         }
+        #if os(iOS) || os(tvOS)
+        mirrorPictureChanged()
+        #endif
     }
 
     /// Every layer this node paints an HDR colour on asks for what its

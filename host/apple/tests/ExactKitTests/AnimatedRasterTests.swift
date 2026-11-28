@@ -140,10 +140,17 @@ final class AnimatedRasterTests: XCTestCase {
     }
 
     /// An animated image that mirrors itself past its box (LLP 1123's extension) shows each frame in its mirror: the
-    /// image's own layer is hidden meanwhile, so the player places the mirror again as it presents a frame.
+    /// image's own layer is hidden meanwhile, so the player places the mirror again as it presents a frame, a
+    /// `pixelated` one's too, which presents through `applyImageLayer`.
     func testAnAnimatedImagesMirrorShowsEachFrame() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the extension view draws in a scene's window") }
         guard #available(iOS 26, *) else { throw XCTSkip("the image's mirror is iOS 26's") }
+        try mirrorShowsEachFrame(rendering: nil, in: scene)
+        try mirrorShowsEachFrame(rendering: "pixelated", in: scene)
+    }
+
+    @available(iOS 26, *)
+    private func mirrorShowsEachFrame(rendering: String?, in scene: UIWindowScene) throws {
         ExactImages.install()
         let url = try gif([(1, 0, 0), (0, 0, 1)], delays: [0.1, 0.1], loop: 0, size: 16)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -159,6 +166,7 @@ final class AnimatedRasterTests: XCTestCase {
         let node = NodeView(id: 1, kind: "image", presenter: p)
         p.views[1] = node; p.viewport.addSubview(node)
         node.frame = CGRect(x: 0, y: 32, width: 16, height: 16); node.loadGeneration = 1
+        if let rendering { node.applyStyle(["image_rendering": .string(rendering)]) }
         loader.load(node, source: "data:image/gif;base64," + (try Data(contentsOf: url)).base64EncodedString(),
                     resolver: AssetResolver(root: url.deletingLastPathComponent()))
         waitFor("the image's raster", facts: { "\(loader.diagnostics), generation \(node.loadGeneration)" }) { node.raster != nil }
@@ -174,10 +182,11 @@ final class AnimatedRasterTests: XCTestCase {
             mirror.content.layer.render(in: context)
             return try pixel(XCTUnwrap(context.makeImage()), 8, 8)
         }
-        XCTAssertEqual(try mirrored(), [255, 0, 0, 255])
+        let label = rendering ?? "smooth"
+        XCTAssertEqual(try mirrored(), [255, 0, 0, 255], label)
         s.clock = 150; AnimatedRasters.shared.evaluate()
-        XCTAssertNotNil(AnimatedRasters.shared.frame(for: node), "the second frame decoded")
-        XCTAssertEqual(try mirrored(), [0, 0, 255, 255], "the mirror shows the frame the player presents")
+        XCTAssertNotNil(AnimatedRasters.shared.frame(for: node), "the second frame decoded (\(label))")
+        XCTAssertEqual(try mirrored(), [0, 0, 255, 255], "the mirror shows the frame the player presents (\(label))")
     }
     #endif
 

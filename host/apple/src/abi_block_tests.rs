@@ -190,6 +190,7 @@ fn a_split_says_how_each_block_shows_against_its_stacks_top() {
     for (float, expected) in [
         (1.0_f32, BlockShown::Beside),
         (2.0, BlockShown::Under),
+        (3.0, BlockShown::Hidden),
         (0.0, BlockShown::InStack),
     ] {
         send(&mut bridge, vec![route, 23, size(float), 0, 0, 0]);
@@ -201,6 +202,44 @@ fn a_split_says_how_each_block_shows_against_its_stacks_top() {
     assert_eq!(shown(&bridge, loose), BlockShown::Beside);
     send(&mut bridge, vec![loose, 23, size(0.0), 0, 0, 0]);
     assert_eq!(shown(&bridge, loose), BlockShown::InStack);
+}
+
+/// Record kind 30 is the room a native bar keeps in place of a box
+/// (`HostCover::Room`) and kind 31 a grouped list's margins: each number has
+/// one reader, so a bar's room is no list's margins.
+#[test]
+fn a_bars_room_and_a_grouped_lists_margins_are_two_kinds() {
+    use exact_kernel::HostCover;
+    let plan = contract::compile(
+        "component Page\n  view\n    column\n      box testId=\"bar\" width=480 height=40\n      box testId=\"list\" width=480 height=300\n",
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.boot(&plan, StorageModule::default(), Hooks::none(), 800.0, 600.0);
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    let id = |test_id: &str| k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
+    let (bar, list) = (id("bar"), id("list"));
+    let f = |v: f32| v.to_bits();
+    let room = [bar, 30, f(49.0), 0, 0, 0];
+    let margins = [list, 31, f(16.0), f(20.0), f(20.0), f(448.0)];
+    let bytes: Vec<_> = room
+        .into_iter()
+        .chain(margins)
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    bridge.input_write(&bytes);
+    let len = bridge.covers(bytes.len());
+    let batch = std::str::from_utf8(bridge.output_bytes(len as usize)).unwrap();
+    assert!(batch.contains("\"error\":null"), "{batch}");
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    let cover = |view| {
+        k.arena()
+            .slot_of(view)
+            .and_then(|slot| k.arena().cover(slot))
+    };
+    assert_eq!(cover(bar), Some(HostCover::Room(49.0)));
+    assert_eq!(cover(list), None, "a list's margins are no cover");
 }
 
 /// LLP 1141.004 D3: a block the host says is a navigation bar's item

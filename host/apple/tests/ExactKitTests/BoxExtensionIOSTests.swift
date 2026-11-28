@@ -465,6 +465,73 @@ final class BoxExtensionIOSTests: XCTestCase {
         XCTAssertEqual(image.imageLayer?.isHidden, false, "the image draws its own picture again")
     }
 
+    /// A presenter's edge pass sizes the extensions of the boxes it presents, never another session's: two sessions
+    /// can share a window, as the sample host's do.
+    func testAnEdgePassLeavesAnotherPresentersExtensions() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a box reaches page edges only in a scene's window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
+        self.window = window
+        let first = Presenter(), second = Presenter()
+        for p in [first, second] { p.viewport.frame = window.bounds; window.addSubview(p.viewport) }
+        window.makeKeyAndVisible()
+        let image = NodeView(id: 1, kind: "image", presenter: first)
+        first.views[1] = image; first.viewport.addSubview(image)
+        image.frame = CGRect(x: 40, y: 100, width: 200, height: 100)
+        image.applyProps(set: ["boxExtendEdges": "left right"], clear: [])
+        let asked = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
+        image.setExtension(asked)
+        second.reachPageEdges()
+        XCTAssertEqual(image.extras?.extensionAsked, asked, "another presenter's pass leaves the extension")
+        // Its own pass sizes it: outside any route the box reaches no side
+        first.reachPageEdges()
+        XCTAssertEqual(image.extras?.extensionAsked, .zero, "its own presenter's pass sizes it")
+    }
+
+    /// The mirror's box draws the picture as the image's own layer does, which it hides: by the image's
+    /// `image-rendering`, its mirrors too, and in its colour range, following a changed `dynamic-range-limit`; a blurred
+    /// level, whose pixels are 8-bit, is standard range.
+    func testAnImagesMirrorSamplesAndRangesItsPictureAsTheImageDoes() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the extension view draws in a scene's window") }
+        guard #available(iOS 26, *) else { throw XCTSkip("the image's mirror and preferredDynamicRange are iOS 26's") }
+        let pinned = DisplayRange.pinned
+        DisplayRange.pinned = 4
+        defer { DisplayRange.pinned = pinned }
+        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: Bundle.module.resourceURL!.appendingPathComponent("ColorFixtures"))
+        defer { loader.shutdown(); withExtendedLifetime(resolver) {} }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
+        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
+        self.window = window
+        func layers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(layers) + (layer.mask.map(layers) ?? []) }
+        func mirrored(_ id: UInt32, _ style: NodeStyle) throws -> (NodeView, ExtensionView) {
+            let image = NodeView(id: id, kind: "image", presenter: p)
+            p.views[id] = image; p.viewport.addSubview(image)
+            image.frame = CGRect(x: 40, y: 100, width: 230, height: 100)
+            image.applyStyle(style)
+            image.loadGeneration = 1
+            loader.load(image, source: "pq.heic", resolver: resolver)
+            waitFor("the image's raster") { image.raster != nil }
+            image.applyImageLayer()
+            image.setExtension(UIEdgeInsets(top: 0, left: 40, bottom: 0, right: 30))
+            return (image, try XCTUnwrap(image.boxExtension?.view as? ExtensionView, "an image's mirror is Exact's own view"))
+        }
+        let (_, crisp) = try mirrored(1, ["object_fit": .string("cover"), "image_rendering": .string("crisp-edges")])
+        let drawn = layers(crisp.layer).filter { $0.contents != nil }
+        XCTAssertGreaterThan(drawn.count, 1, "the box and its mirrors draw")
+        XCTAssertTrue(drawn.allSatisfy { $0.magnificationFilter == .nearest }, "every picture samples the nearest pixel")
+
+        let (hdr, view) = try mirrored(2, ["object_fit": .string("cover"), "dynamic_range_limit": .string("no-limit")])
+        XCTAssertTrue(try XCTUnwrap(hdr.raster?.image).isHDR)
+        let box = try XCTUnwrap(view.content.layer.sublayers?.first?.sublayers?.first, "the box's picture")
+        XCTAssertEqual(box.preferredDynamicRange, .high, "the box shows the picture's HDR")
+        XCTAssertTrue(layers(view.layer).contains { $0 !== box && $0.contents != nil && $0.preferredDynamicRange == .standard }, "a blurred level is standard")
+        let old = hdr.style
+        hdr.style["dynamic_range_limit"] = .string("standard")
+        hdr.syncDynamicRange(from: old)
+        XCTAssertEqual(box.preferredDynamicRange, .standard, "the box follows the changed limit")
+    }
+
     /// An image's mirror made inside an animation, as a fold or a column brings the clearance it mirrors into, starts
     /// where the picture shows and grows from its edges with the animation. Placed by the animation alone, the picture,
     /// which the mirror draws, grew from a zero frame at the box's corner.

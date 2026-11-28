@@ -227,9 +227,9 @@ extension NodeView {
         return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
     }
 
-    /// An animated picture showed its next frame: its mirror draws it, since the image's own layer is hidden while it
-    /// mirrors itself (`placeMirror`)
-    package func mirrorFrameChanged() {
+    /// The picture or how it draws changed (an animated frame, its `dynamic-range-limit`): its mirror draws it again,
+    /// since the image's own layer is hidden while it mirrors itself (`placeMirror`)
+    package func mirrorPictureChanged() {
         if boxExtension?.view is ExtensionView { placeExtension() }
     }
 
@@ -271,8 +271,10 @@ extension NodeView {
         let corners = cornerRadii(in: edge).contains { $0 > 0 } ? roundedPath(in: edge).cgPath : nil
         let blurs = more.mirrorBlurs ?? MirrorBlurStore()
         more.mirrorBlurs = blurs
+        let look = MirrorLook(rendering: style["image_rendering"]?.string, hdr: image.isHDR, headroom: image.headroom,
+                              limit: style["dynamic_range_limit"]?.string)
         mirror.place(box, inner: inner, drawn: drawn, pixels: ImageLink.animated?.frame(for: self) ?? image.image, load: loadGeneration, blurs: blurs,
-                     tint: channels("tint_color").map { TextEngine.color($0).cgColor }, corners: corners)
+                     tint: channels("tint_color").map { TextEngine.color($0).cgColor }, look: look, corners: corners)
     }
 
     /// Runs `change`, which starts or ends the extension, moving the picture layers to where the box paints its picture

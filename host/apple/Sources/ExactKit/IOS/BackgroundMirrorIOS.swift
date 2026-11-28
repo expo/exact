@@ -28,6 +28,14 @@
 import CoreImage
 import UIKit
 
+/// How an image samples and ranges its pixels (`NodeView.applyImageLayer`), which its box and mirrors follow.
+struct MirrorLook: Equatable {
+    var rendering: String?
+    var hdr = false
+    var headroom: Float = 0
+    var limit: String?
+}
+
 /// An image's background extension (`NodeView.placeMirror`): the image's box, and its mirrors in the extension's reach.
 final class ExtensionView: UIView {
     /// The image's box, which draws its picture and clips it to the image's corners.
@@ -39,7 +47,7 @@ final class ExtensionView: UIView {
     /// A later `prune` is scheduled: one at a time, however often the box is placed meanwhile.
     private var pruneScheduled = false
     /// What the levels draw besides the blurs: the picture, for the sharp level, and its tint
-    private var drawing: (pixels: CGImage, tint: CGColor?)?
+    private var drawing: (pixels: CGImage, tint: CGColor?, look: MirrorLook)?
 
     init() {
         super.init(frame: .zero)
@@ -63,14 +71,16 @@ final class ExtensionView: UIView {
     private static let levels: [(sigma: CGFloat, full: CGFloat)] = [(1, 8), (2.5, 18), (6, 42), (15, 100)]
     fileprivate static let sharp: CGFloat = 2
     /// The box at `shown` in this view, its content box `inner` and the picture at `drawn` in it, with `pixels`, a
-    /// `tint` through their alpha, and `corners` the box's clip; a mirror on each side of `shown` short of this view's
-    /// edges, reaching them. Called inside the animation that moves the image, each layer takes it.
-    func place(_ shown: CGRect, inner: CGRect, drawn: CGRect, pixels: CGImage, load: Int, blurs store: MirrorBlurStore, tint: CGColor?, corners: CGPath?) {
+    /// `tint` through their alpha, drawn by the image's `look`, and `corners` the box's clip; a mirror on each side of
+    /// `shown` short of this view's edges, reaching them. Called inside the animation that moves the image, each layer
+    /// takes it.
+    func place(_ shown: CGRect, inner: CGRect, drawn: CGRect, pixels: CGImage, load: Int, blurs store: MirrorBlurStore, tint: CGColor?,
+               look: MirrorLook, corners: CGPath?) {
         content.frame = shown
         corner(content.layer, corners, shown.size)
         box.frame = inner
         picture.frame = drawn
-        show(pixels, tint: tint, in: picture, owner: content)
+        show(pixels, tint: tint, look: look, blurred: false, in: picture, owner: content)
         // A side the box comes to has a mirror placed first where the box was, to move from there; one it leaves
         // keeps its mirror while the box still moves, as what it fills narrows to nothing (`prune`).
         let sides = Mirror.Side.all.filter { side in side.extends(shown, in: bounds) || mirrors.contains { $0.side == side } }
@@ -88,7 +98,7 @@ final class ExtensionView: UIView {
             }
         }
         guard !mirrors.isEmpty else { return }
-        drawing = (pixels, tint)
+        drawing = (pixels, tint, look)
         let perPoint = drawn.width > 0 ? CGFloat(pixels.width) / drawn.width : 1
         store.landed = { [weak self] images in self?.showLevels(images) }
         let images = store.images(MirrorBlurs.Key(source: pixels, load: load, sigmas: Self.levels.map { $0.sigma * perPoint }))
@@ -98,10 +108,12 @@ final class ExtensionView: UIView {
 
     /// Each mirror's levels draw the picture, the sharp one, or its blurs
     private func showLevels(_ images: [CGImage]) {
-        guard let (pixels, tint) = drawing else { return }
+        guard let (pixels, tint, look) = drawing else { return }
         for mirror in mirrors {
             for level in mirror.levels {
-                for piece in level.pieces { show(level.index == 0 ? pixels : images[level.index - 1], tint: tint, in: piece.picture, owner: self) }
+                for piece in level.pieces {
+                    show(level.index == 0 ? pixels : images[level.index - 1], tint: tint, look: look, blurred: level.index > 0, in: piece.picture, owner: self)
+                }
             }
         }
     }
@@ -131,8 +143,9 @@ final class ExtensionView: UIView {
         mirrors.removeAll { !$0.side.extends(placed.shown, in: bounds) }
     }
 
-    /// A picture's pixels, or with a tint the tint through their alpha (`RasterGeometry.draw`).
-    private func show(_ pixels: CGImage, tint: CGColor?, in layer: CALayer, owner: UIView) {
+    /// A picture's pixels, or with a tint the tint through their alpha (`RasterGeometry.draw`), sampled and ranged by
+    /// the image's `look`; a `blurred` level's pixels are standard range (`MirrorBlurs`).
+    private func show(_ pixels: CGImage, tint: CGColor?, look: MirrorLook, blurred: Bool, in layer: CALayer, owner: UIView) {
         if let tint {
             let alpha = layer.mask ?? ExtensionLayer(owner: owner)
             alpha.frame = layer.bounds
@@ -145,6 +158,9 @@ final class ExtensionView: UIView {
             layer.backgroundColor = nil
             if (layer.contents as AnyObject?) !== pixels { layer.contents = pixels }
         }
+        // The nearest sample stands for `pixelated`, whose two passes only the image's own layer draws (`PixelatedImageLayer`)
+        RasterGeometry.filter(layer.mask ?? layer, rendering: look.rendering == "pixelated" ? "crisp-edges" : look.rendering)
+        layer.applyDynamicRange(hdr: look.hdr && tint == nil && !blurred, headroom: look.headroom, limit: look.limit)
     }
 
 }

@@ -129,7 +129,8 @@ package enum LiftTarget {
     /// transform of the parent's children), which `container` is or takes: its
     /// middle, which its transform moves from its anchor (a card turned about
     /// its edge), and its transform's scale and rotation, as UIKit's own target
-    /// for a view in its parent places it; aimed at the middle of the part it draws, `around`, as `target(_:around:detached:)` is
+    /// for a view in its parent places it. It aims at the middle of the part
+    /// the preview draws (`around`), as `target(_:around:detached:)` does.
     private static func inParent(_ view: UIView, around region: CGRect?, on container: UIView) -> UIPreviewTarget {
         let layer = view.layer, b = layer.bounds, a = layer.anchorPoint
         let aim = region.flatMap { $0.isEmpty ? nil : CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: b.midX, y: b.midY)
