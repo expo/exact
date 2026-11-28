@@ -313,11 +313,11 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         // The route's view takes its accent as its tint, which its backdrop in the tint is resolved by
         assign(view, \.tintColor, node.ownAccent)
         let modal = NavigationRules.sheetLike(node.props["navigationPresentation"])
-        // A route on no ground its author wrote in a split's column, the sidebar or the inspector, is on the column UIKit
-        // paints (LLP 1127 D7): clear, so the detail under the column shows through it, and UIKit draws the lists in it
-        // on the column's glass. The boxes whose ground is the column's paint again as the route enters or leaves it.
+        // A route on no ground its author wrote in a split's column, on the sidebar's material or the inspector's glass, is
+        // on the column UIKit paints (LLP 1127 D3, D7): clear, so the detail under the column shows through it, and UIKit
+        // draws the lists in it there. The boxes whose ground is the column's paint again as the route enters or leaves it.
         let navigation = host?.presenter.navigation
-        let onColumn = !node.wrote("background_color") && (navigation?.showsAsSidebar(view) == true || navigation?.showsInInspector(view) == true)
+        let onColumn = !node.wrote("background_color") && (navigation?.sidebarMaterial(node) == true || navigation?.showsInInspector(view) == true)
         if onColumn != wasOnColumn {
             wasOnColumn = onColumn
             node.groundChanged()

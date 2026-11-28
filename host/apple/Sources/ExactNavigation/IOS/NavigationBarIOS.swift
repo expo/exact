@@ -897,7 +897,6 @@ extension NavigationHost {
         // The search tab's root field says how the tab presents (TabsIOS.swift)
         if !builtTabs.isEmpty { followSearchTab() }
         search.scope(c.scoped)
-        let bar = search.controller.searchBar
         search.dress()
         search.ink()
         // The Contract's value wins, as an input's does (`writeValue`): a
@@ -907,7 +906,6 @@ extension NavigationHost {
         search.setValue(field.props["value"] ?? "")
         search.item = c.navigationItem
         if !searching(c) { search.applyHiding() }
-        #endif
     }
     #endif
 

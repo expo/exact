@@ -1,8 +1,10 @@
 #if os(iOS)
 import UIKit
 import XCTest
+import ExactCore
 @testable import ExactKit
 @testable import ExactNavigation
+@testable import ExactGroupedLists
 
 /// LLP 1127 D3, D7, D17 on UIKit: the list column as UIKit's sidebar, its look, its ground and its selection.
 extension SplitIOSTests {

@@ -735,20 +735,17 @@ extension NodeView {
         return false
         #endif
     }
-    /// Whether this node's ground is the split column's it shows in, its author having said none: the sidebar's
-    /// (`groundIsSidebar`), a grouped list UIKit shows as the sidebar, on the ground the compiler gave it (`list_rows`,
-    /// LLP 1115.000 D2), and a route UIKit shows
-    /// in the inspector column, with the grouped lists in it, on the ground a sheet would have (LLP 1116.009 D3). The
-    /// split's column paints that ground (LLP 1127 D7), so the detail under the column shows through it as through a
-    /// hand-built split's, and UIKit draws the lists there on the column's glass.
+    /// Whether this node's ground is the split column's it shows in, its author having said none: UIKit's sidebar
+    /// material (`groundIsSidebar`), and the inspector column's, for a route UIKit shows there and the grouped lists in
+    /// it, on the ground a sheet would have (LLP 1116.009 D3). The column paints that ground (LLP 1127 D3, D7), so the
+    /// detail under it shows through as through a hand-built split's, and UIKit draws the lists there on its glass.
     package var groundIsSplitColumns: Bool {
         #if os(iOS)
         if groundIsSidebar { return true }
         // Read the presenter's navigation, which its first read makes, only for a grouped list or an inspector's route:
         // every box asks as it paints
-        let inspector = props["navigationInspector"] == "true"
-        guard groupedOwner || inspector, !wrote("background_color"), let navigation = presenter?.navigation else { return false }
-        return groupedOwner && navigation.showsAsSidebar(self) || navigation.showsInInspector(self)
+        guard groupedOwner || props["navigationInspector"] == "true", !wrote("background_color"), let navigation = presenter?.navigation else { return false }
+        return navigation.showsInInspector(self)
         #else
         false
         #endif
