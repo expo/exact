@@ -108,6 +108,7 @@ class MediaPlayer(
     /** This source's first frame is in the view. */
     private var rendered = false
     /** Playback or a seek has begun for this source: with a frame, the poster is gone (D5, LLP 1042 §3). */
+    private var playedCurrentSource = false
     private var begun = false
     private var poster = false
     private val frameReady get() = rendered && begun
@@ -127,7 +128,7 @@ class MediaPlayer(
 
     override val view: View get() = frame
     override val lendable: Boolean get() = controls == null && floating == null
-    override val engaged: Boolean get() = floating != null || !projection.paused && !eligible()
+    override val engaged: Boolean get() = floating != null || audio && playback != null || !projection.paused && !eligible()
     override val backgroundPlayback: Boolean get() = playback != null && (audio || exo.playWhenReady) && !projection.ended
     override val controller: View? get() = controls
 
@@ -223,7 +224,8 @@ class MediaPlayer(
     /** A source loaded, or the record's prepared again where it was (D7's restoration). */
     private fun load(props: JSONObject, source: String, uri: String, from: MediaRecord.Resume?) {
         clearArtwork()
-        closePlayback()
+        if (!exo.playWhenReady) closePlayback()
+        playedCurrentSource = false
         src = source
         val restoring = from != null && from.src == source
         prepared = false; rendered = false; error = null; unavailable = null; pendingSeek = null; seekLanded = false
@@ -633,6 +635,7 @@ class MediaPlayer(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) playedCurrentSource = true
             projection.playing(isPlaying)
             frame.keepScreenOn = keepAwake && isPlaying
             tick(isPlaying)
@@ -767,7 +770,7 @@ class MediaPlayer(
 
     private fun releaseFocus() { claim?.release(); claim = null }
 
-    // Match Media3's ten-minute foreground playback grace period for a paused session.
+    // Like Media3, count ten minutes of uptime. Deep sleep suspends the grace period.
     private val expirePlayback = Runnable {
         closePlayback()
         pushState()
@@ -782,6 +785,7 @@ class MediaPlayer(
             return
         }
         if (!exo.playWhenReady) {
+            if (!playedCurrentSource) { closePlayback(); return }
             setWakeMode(C.WAKE_MODE_NONE)
             if (playback != null && !main.hasCallbacks(expirePlayback)) main.postDelayed(expirePlayback, 600_000L)
             return

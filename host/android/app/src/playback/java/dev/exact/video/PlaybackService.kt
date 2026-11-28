@@ -49,7 +49,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun refresh() {
-        val claim = claims.lastOrNull { it.player.playWhenReady } ?: claims.lastOrNull()
+        val claim = claims.lastOrNull { it.player.playWhenReady }
+            ?: selected?.takeIf { it in claims }
+            ?: claims.lastOrNull()
         selected = claim
         val player = claim?.player
         if (session != null && player != null) {

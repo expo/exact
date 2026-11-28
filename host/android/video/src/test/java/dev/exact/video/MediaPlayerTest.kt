@@ -121,7 +121,11 @@ class MediaPlayerTest {
         assertEquals(0, claims)
 
         p.update(props("audio" to true, "paused" to false), 0, 0, null)
+        val listener = ReflectionHelpers.callInstanceMethod<Player.Listener>(p, "listener")
+        listener.onIsPlayingChanged(true)
         native.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(p.engaged)
         assertTrue(p.snapshot()!!.paused)
         assertTrue(p.backgroundPlayback)
         assertEquals(0, closed)
@@ -130,9 +134,55 @@ class MediaPlayerTest {
         assertFalse(p.snapshot()!!.paused)
         assertEquals(1, claims)
         native.pause()
+        shadowOf(Looper.getMainLooper()).idle()
         p.update(props("audio" to true, "paused" to true, "src" to "assets/b.mp4"), 0, 0, null)
         assertFalse(p.backgroundPlayback)
         assertEquals(1, closed)
+
+        p.update(props("audio" to true, "paused" to false, "src" to "assets/b.mp4"), 0, 0, null)
+        listener.onIsPlayingChanged(true)
+        p.update(props("audio" to true, "paused" to false, "src" to "assets/live.mp4"), 0, 0, null)
+        assertEquals(2, claims)
+        assertEquals(1, closed)
+        native.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+        // The replacement was paused while buffering its first sample.
+        assertEquals(2, closed)
+        assertFalse(p.engaged)
+    }
+
+    @Test fun scrollingAPausedAudioRowRetainsThePlayerUntilItsClaimExpires() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        lateinit var player: MediaPlayer
+        lateinit var native: Player
+        var closed = 0
+        val natives = dev.exact.canvas.Natives(activity, { java.io.File(".") }, emptyMap()) { context ->
+            player = MediaPlayer(context) { exo, _ -> native = exo; AutoCloseable { closed++ } }
+            // The reader's Rust event sink is outside this JVM test.
+            object : dev.exact.canvas.VideoPlayer by player {
+                override fun bind(sink: MediaSink) = player.bind(Events())
+            }
+        }
+        val row = setOf(5)
+        try {
+            natives.lazy = true
+            val props = props("audio" to true, "paused" to false, "src" to "assets/a.mp3",
+                "generation" to 1, "slot" to 1, "session" to 1)
+            natives.ensure(1, 0, 100, 50, props.toString(), 5)
+            natives.near(row, row, row)
+            ReflectionHelpers.callInstanceMethod<Player.Listener>(player, "listener").onIsPlayingChanged(true)
+            native.pause()
+            shadowOf(Looper.getMainLooper()).idle()
+            natives.near(emptySet(), emptySet(), row)
+            assertEquals(0, closed)
+            assertTrue(player.backgroundPlayback)
+            native.play()
+            assertFalse(player.snapshot()!!.paused)
+            native.pause()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(10))
+            assertEquals(1, closed)
+            assertFalse(player.engaged)
+        } finally { natives.destroyAll() }
     }
 
     @Test fun backgroundPlaybackAudioLetsTheDisplaySleepByDefault() {
