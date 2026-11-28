@@ -18,7 +18,7 @@ extension GroupedListHost {
             guard let session = self?.presenter.session else { return }
             session.whenIdle { [weak self] in
                 guard let self else { return }
-                var changes: [(UInt32, [CGFloat]?)] = []
+                var changes: [(UInt32, GroupedCellMargins?)] = []
                 for (id, list) in lists where list.carriesCustomRows || list.model.sections.contains(where: { $0.headerView != nil }) {
                     guard let margins = list.margins(), told[id] != margins else { continue }
                     told[id] = margins
@@ -56,7 +56,7 @@ extension GroupedListView {
     /// in the card margins would subtract it from a custom row's width twice.
     /// None outside a window: UIKit gives a list's cells their margins as
     /// it shows them, and a cell laid out before that has a bare view's 8.
-    func margins() -> [CGFloat]? {
+    func margins() -> GroupedCellMargins? {
         guard collection.window != nil else { return nil }
         collection.layoutIfNeeded()
         guard let cell = collection.visibleCells.first as? UICollectionViewListCell,
@@ -64,8 +64,8 @@ extension GroupedListView {
               let frame = collection.layoutAttributesForItem(at: path)?.frame else { return nil }
         let m = cell.directionalLayoutMargins
         let rtl = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        return [max(0, frame.minX - reach.left - horizontalPadding.left),
-                rtl ? m.trailing : m.leading, rtl ? m.leading : m.trailing, frame.width]
+        return GroupedCellMargins(cardLeft: max(0, frame.minX - reach.left - horizontalPadding.left),
+                                  cellLeft: rtl ? m.trailing : m.leading, cellRight: rtl ? m.leading : m.trailing, width: frame.width)
     }
 
     /// Geometry and child order changes preserve carried rows. A style or

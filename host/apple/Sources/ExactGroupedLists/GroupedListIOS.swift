@@ -213,7 +213,7 @@ final class GroupedListHost: GroupedLists {
     /// The theme's generation the lists last drew from (`sync`).
     private var theme = ThemeRoles.generation
     /// Each list's margins as the kernel was last told them (`tell`).
-    var told: [UInt32: [CGFloat]] = [:]
+    var told: [UInt32: GroupedCellMargins] = [:]
     /// What each view is covered by, as the kernel was last told (`tellAccessories`).
     var covered: [UInt32: HostCover] = [:]
     /// A cell came on screen since the kernel was told (`tellSoon`).

@@ -256,13 +256,12 @@ extension Runtime {
     }
     #endif
     /// The margins UIKit's own list gives each grouped list's cards and
-    /// cells, under one layout: the card's left inset, the cell's left and
-    /// right margins, and the cell's measured width; nil clears them.
-    package func groupedMargins(_ lists: [(UInt32, [CGFloat]?)]) -> Batch {
+    /// cells, under one layout; nil clears them.
+    package func groupedMargins(_ lists: [(UInt32, GroupedCellMargins?)]) -> Batch {
         return on(layout: true) {
             var bytes = Data(capacity: lists.count * 24)
             for (view, margins) in lists {
-                let lengths = (margins ?? [0, 0, 0, 0]).map { Float($0).bitPattern }
+                let lengths = (margins.map { [$0.cardLeft, $0.cellLeft, $0.cellRight, $0.width] } ?? [0, 0, 0, 0]).map { Float($0).bitPattern }
                 for word in [view, margins == nil ? 9 : 31] + lengths {
                     withUnsafeBytes(of: word.littleEndian) { bytes.append(contentsOf: $0) }
                 }
@@ -379,3 +378,17 @@ extension Batch {
     }
 }
 #endif
+
+/// What UIKit's own list gives a grouped list's cards and cells under one layout (`Runtime.groupedMargins`), by name,
+/// so that no reader takes one for another by its position.
+package struct GroupedCellMargins: Equatable {
+    /// The card's left inset from the list's content box.
+    package var cardLeft: CGFloat
+    /// The cell's left and right layout margins.
+    package var cellLeft: CGFloat, cellRight: CGFloat
+    /// The cell's measured width.
+    package var width: CGFloat
+    package init(cardLeft: CGFloat, cellLeft: CGFloat, cellRight: CGFloat, width: CGFloat) {
+        (self.cardLeft, self.cellLeft, self.cellRight, self.width) = (cardLeft, cellLeft, cellRight, width)
+    }
+}
