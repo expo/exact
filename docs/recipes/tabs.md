@@ -9,7 +9,7 @@ row role="tablist"
   display=(top(nav).name == "day" ? "none" : "flex")
 ```
 
-An app-drawn bar overlays full-height routes: pad routes by bar height plus safe inset, and label badges for VoiceOver. On an unfolded iPhone Duo, the tab bar moves to the trailing edge; add `-exact-safe-area="left right"` on full-bleed routes.
+An app-drawn bar overlays full-height routes: pad routes by bar height plus safe inset, and label badges for VoiceOver. Unfolded, an iPhone Duo's tab bar moves to the trailing edge; add `-exact-safe-area="left right"` on full-bleed routes.
 
 ```contract
 routes nav

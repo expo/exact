@@ -1411,9 +1411,7 @@ final class NavigationBarIOSTests: XCTestCase {
         XCTAssertTrue(search.searchBar.searchTextField.isFirstResponder)
         session.presenter.blurElement(["action-search"])
         // In a scene's window UIKit moves the bar into search in a transition, and the blur waits for it (`HeaderSearch.resign`)
-        let over = Date().addingTimeInterval(5)
-        while search.searchBar.searchTextField.isFirstResponder, Date() < over { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertFalse(search.searchBar.searchTextField.isFirstResponder)
+        until("the blur ends the field's editing") { !search.searchBar.searchTextField.isFirstResponder }
     }
 
     /// iOS 26 lifts a bottom search field above the keyboard only with no

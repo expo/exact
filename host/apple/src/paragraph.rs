@@ -737,7 +737,10 @@ impl<D: DataSource> Host<D> {
                     if inherited.get(Property::Color).is_none() {
                         inherited.set(Property::Color, color);
                     }
-                    restyled.push((child, style::style_json_inherited(&c, &env(c.key), &inherited).0));
+                    restyled.push((
+                        child,
+                        style::style_json_inherited(&c, &env(c.key), &inherited).0,
+                    ));
                 }
                 stack.extend(c.children());
             }

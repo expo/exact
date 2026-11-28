@@ -1370,9 +1370,7 @@ final class TabEdgeIOSTests: XCTestCase {
     /// route's safe area, the keys moved its list as the search closed while UIKit moved the bar.
     func testARouteThatIgnoresTheKeyboardTakesNoneOfItUnderItsSearch() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("setTabBarHidden is iOS 18") }
-        guard hostedWindowScene() != nil else {
-            throw missing("scene", "native search editing needs the hosted app responder lifecycle")
-        }
+        guard hostedWindowScene() != nil else { throw missing("scene", "native search editing needs the hosted app responder lifecycle") }
         let session = try fixture(wholeScreen: true), p = session.presenter
         try tap("tab-grid", route: "grid")
         try press("select-grid", route: "grid")
@@ -1386,11 +1384,7 @@ final class TabEdgeIOSTests: XCTestCase {
         XCTAssertTrue(field.becomeFirstResponder())
         waitFor("the search field is presented") { search.isActive && !search.isBeingPresented && field.window != nil }
         setKeyboard(p, top: try XCTUnwrap(window).bounds.maxY - 300, responder: field)
-        defer {
-            setKeyboard(p, top: nil)
-            field.resignFirstResponder()
-            search.isActive = false
-        }
+        defer { setKeyboard(p, top: nil); field.resignFirstResponder(); search.isActive = false }
         route.view.setNeedsLayout(); route.view.layoutIfNeeded()
         waitForMainQueue("the route's fit after the keyboard")
         XCTAssertEqual(route.additionalSafeAreaInsets.bottom, inset, accuracy: 0.5, "the keys are not the route's safe area")

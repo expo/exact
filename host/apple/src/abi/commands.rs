@@ -42,6 +42,23 @@ pub fn confirmation_is_alert(texts: u32, actions: u32, cancels: u32) -> bool {
 }
 
 impl<D: DataSource> Bridge<D> {
+    /// Copy the immutable binary bake receipt to the output buffer.
+    pub fn baked_compat(&mut self, compat: &str) -> u32 {
+        self.copy_out(compat.as_bytes())
+    }
+
+    /// Copy the plan baked into the library to the output buffer: what a carried
+    /// restart of a baked app boots again (`rebuild`).
+    pub fn baked_plan(&mut self, plan: &[u8]) -> u32 {
+        self.copy_out(plan)
+    }
+
+    fn copy_out(&mut self, bytes: &[u8]) -> u32 {
+        self.output.clear();
+        self.output.extend_from_slice(bytes);
+        self.output.len() as u32
+    }
+
     /// The first ask for `perf` (`exact_measure_work`): this runtime counts
     /// its plan sites' work from now, where its bake counts any, and every
     /// runtime booted after counts from boot.

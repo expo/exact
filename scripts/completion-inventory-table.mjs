@@ -391,7 +391,7 @@ export const classifications = [
       "exact_answer_ticket exact_app_roots exact_declared exact_documents exact_ended_actions exact_frame_request exact_logs exact_must_finish exact_node " +
       "exact_outstanding exact_perf exact_picked_path exact_picker exact_share_file exact_show_picker exact_state exact_tags exact_tool exact_tree"],
     ["apple:host/apple/src/abi/exports.rs",
-      "exact_activities exact_agent exact_baked_compat exact_color_references exact_colors exact_command exact_confirmation_is_alert exact_design_digest " +
+      "exact_activities exact_agent exact_baked_compat exact_baked_plan exact_color_references exact_colors exact_command exact_confirmation_is_alert exact_design_digest " +
       "exact_design_rows exact_entry_timeline exact_evaluates_from_draw exact_field_decorations exact_gesture_constant exact_grouped_list exact_header_shape " +
       "exact_host_covers exact_intrinsics exact_layout_stamp exact_link_activities exact_list_covered exact_log exact_measure_block exact_measure_work " +
       "exact_measure_work_later exact_placement_box exact_plan_covers_viewport exact_plan_digest exact_preloads_begin exact_preloads_count exact_preloads_launched " +
