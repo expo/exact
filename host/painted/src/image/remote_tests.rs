@@ -386,6 +386,103 @@ fn a_relaunch_shows_a_fresh_picture_from_the_disk_and_validates_a_stale_one() {
 }
 
 #[test]
+fn an_answer_the_disk_does_not_keep_takes_the_stored_one_with_it() {
+    let picture = png(4, 3, [10, 20, 30, 255]);
+    let (body, newer) = (picture.clone(), png(4, 3, [40, 50, 60, 255]));
+    let refetched = newer.clone();
+    let dir = std::env::temp_dir().join(format!("exact-replace-test-{}", spool_name().unwrap()));
+    let entries = dir.clone();
+    let asked: Mutex<HashMap<String, usize>> = Mutex::default();
+    let window = "Cache-Control: max-age=0, stale-while-revalidate=3600\r\n";
+    let origin = serve(move |path, headers| {
+        let n = *asked
+            .lock()
+            .unwrap()
+            .entry(path.to_owned())
+            .and_modify(|n| *n += 1)
+            .or_default();
+        let validated = headers.contains("if-none-match");
+        match (path, n) {
+            ("/revoked.png" | "/emptied.png", 0) => {
+                Answer::Headed(200, window.into(), body.clone())
+            }
+            // Refreshed behind a picture shown stale: access revoked, or
+            // an answer that may not be kept.
+            ("/revoked.png", _) => Answer::Status(403),
+            ("/emptied.png", _) => {
+                Answer::Headed(200, "Cache-Control: no-store\r\n".into(), Vec::new())
+            }
+            (_, 0) => Answer::Headed(
+                200,
+                "Cache-Control: no-cache\r\nETag: \"v1\"\r\nVary: Accept\r\n".into(),
+                body.clone(),
+            ),
+            // A 304 whose `Vary` this cache cannot match.
+            ("/varied.png", _) => Answer::Headed(
+                304,
+                "ETag: \"v1\"\r\nVary: User-Agent\r\n".into(),
+                Vec::new(),
+            ),
+            // The stored body is cut short after it was opened: asked for whole.
+            ("/cut.png", _) if validated => {
+                for file in std::fs::read_dir(&entries).unwrap().flatten() {
+                    if std::fs::read(file.path())
+                        .is_ok_and(|b| b.windows(8).any(|w| w == b"/cut.png"))
+                    {
+                        std::fs::File::options()
+                            .write(true)
+                            .open(file.path())
+                            .unwrap()
+                            .set_len(10)
+                            .unwrap();
+                    }
+                }
+                Answer::Headed(304, "ETag: \"v1\"\r\n".into(), Vec::new())
+            }
+            _ => Answer::Headed(
+                200,
+                "Cache-Control: max-age=3600\r\n".into(),
+                refetched.clone(),
+            ),
+        }
+    });
+    let launch = || {
+        let policy = Policy {
+            cache: 0,
+            ..Policy::default()
+        };
+        Downloads::with(policy, Some(disk::Disk::new(dir.clone(), disk::DISK_BYTES)))
+    };
+    let stored = |url: &str| {
+        disk::Disk::new(dir.clone(), disk::DISK_BYTES)
+            .get(url)
+            .is_some()
+    };
+    let settle = |url: &str, kept: bool| {
+        let started = Instant::now();
+        while stored(url) != kept {
+            assert!(started.elapsed() < SETTLED, "{url} stored: {kept}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let urls = ["revoked", "emptied", "varied", "cut"].map(|name| format!("{origin}/{name}.png"));
+    let first = launch();
+    for url in &urls {
+        assert_eq!(bytes(&fetched(&first, url).unwrap()), picture);
+        settle(url, true);
+    }
+    let second = launch();
+    let [revoked, emptied, varied, cut] = &urls;
+    for url in [revoked, emptied, varied] {
+        assert_eq!(bytes(&fetched(&second, url).unwrap()), picture);
+        settle(url, false);
+    }
+    assert_eq!(bytes(&fetched(&second, cut).unwrap()), newer);
+    settle(cut, true);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_spool_file_goes_with_its_last_holder() {
     let origin = serve(|_, _| Answer::Body(png(2, 2, [1, 2, 3, 255])));
     let downloads = Downloads::new(Policy {

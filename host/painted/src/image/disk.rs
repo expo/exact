@@ -71,7 +71,8 @@ impl Head {
     /// This head freshened by a 304's headers (RFC 9111 §4.3.4): each kept
     /// header it carries replaces the stored ones. The stored `Date` and `Age`
     /// go either way, as they describe the old exchange's timing. None when
-    /// the 304 names another representation: an `ETag` other than the stored one.
+    /// the 304 names another representation: an `ETag`, or with none a
+    /// `Last-Modified`, other than the stored one.
     pub fn refreshed(
         &self,
         headers: &[(String, String)],
@@ -80,10 +81,12 @@ impl Head {
         delay: Duration,
     ) -> Option<Self> {
         let fresh = Head::of(headers, sent, received, delay);
-        if fresh
-            .get("etag")
-            .is_some_and(|etag| self.get("etag") != Some(etag))
-        {
+        let same = match (fresh.get("etag"), fresh.get("last-modified")) {
+            (Some(etag), _) => self.get("etag") == Some(etag),
+            (None, Some(date)) => self.get("last-modified") == Some(date),
+            (None, None) => true,
+        };
+        if !same {
             return None;
         }
         let mut kept: Vec<_> = (self.headers.iter())
@@ -255,6 +258,7 @@ impl Disk {
         }
         text.push('\n');
         if text.len() > MAX_HEAD {
+            self.remove(url);
             return;
         }
         let name = key(url);

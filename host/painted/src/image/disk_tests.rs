@@ -155,7 +155,25 @@ fn an_entry_outlives_its_process_under_its_own_url_and_a_304_freshens_it() {
         100,
     );
     assert!(disk.get("https://cdn.example/b.jpg").is_none());
-    let mut entry = disk.get(url).expect("stored");
+    // So does one whose head is too long to keep.
+    let long = Head::of(
+        &headers(&[
+            ("cache-control", "max-age=60"),
+            ("etag", &"x".repeat(MAX_HEAD)),
+        ]),
+        &[],
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    disk.put(
+        "https://cdn.example/b.jpg",
+        &stored,
+        &body(&dir, 8, 100),
+        100,
+    );
+    disk.put("https://cdn.example/b.jpg", &long, &body(&dir, 8, 100), 100);
+    assert!(disk.get("https://cdn.example/b.jpg").is_none());
+    let entry = disk.get(url).expect("stored");
 
     // A 304's headers replace the stored ones; the old exchange's `Date` goes.
     let refreshed = |pairs: &[(&str, &str)]| {
@@ -169,6 +187,23 @@ fn an_entry_outlives_its_process_under_its_own_url_and_a_304_freshens_it() {
     // A 304 that names another representation freshens nothing.
     assert!(refreshed(&[("etag", "\"v1\"")]).is_some());
     assert!(refreshed(&[("etag", "\"v2\"")]).is_none());
+    // With no `ETag`, its `Last-Modified` names it.
+    let dated = Head::of(
+        &headers(&[("last-modified", "Sun, 06 Nov 1994 08:49:37 GMT")]),
+        &[],
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    let refreshed = |date| {
+        dated.refreshed(
+            &headers(&[("last-modified", date)]),
+            &[],
+            SystemTime::now(),
+            Duration::ZERO,
+        )
+    };
+    assert!(refreshed("Sun, 06 Nov 1994 08:49:37 GMT").is_some());
+    assert!(refreshed("Sat, 05 Nov 1994 08:49:37 GMT").is_none());
 
     // A torn entry reads as none, and is gone.
     let file = std::fs::read_dir(&dir)

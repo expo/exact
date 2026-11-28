@@ -578,11 +578,11 @@ impl Downloads {
     /// After a load: its body to the disk, or `url` to refresh.
     fn then(&self, url: &str, body: Option<Arc<Body>>, then: Option<Then>) {
         match (then, self.disk()) {
-            (Some(Then::Store(key, head)), Some(disk)) => {
-                if let Some(body) = body {
-                    disk.put(&key, &head, &body.path, body.len);
-                }
-            }
+            // A 200 that came to no body still replaces the stored one.
+            (Some(Then::Store(key, head)), Some(disk)) => match body {
+                Some(body) => disk.put(&key, &head, &body.path, body.len),
+                None => disk.remove(&key),
+            },
             (Some(Then::Refresh), Some(_)) => {
                 let mut refreshes = self.refreshes.lock().unwrap();
                 if !refreshes.iter().any(|u| u == url) {
@@ -699,14 +699,13 @@ impl Downloads {
                 disk.remove(&key);
             }
         };
-        if response.status == 200 {
-            // One that may not be kept takes the stored one with it.
-            let head = disk::Head::of(response.headers.entries(), &sent, received, delay);
-            if direct && head.selects(&sent) {
-                *then = Some(Then::Store(key, head));
-            } else if let Some(disk) = self.disk() {
-                disk.remove(&key);
-            }
+        // A final answer that is not kept, a 403 or a 200 that may not be
+        // stored, takes the stored one with it, as a browser's cache does.
+        let head = disk::Head::of(response.headers.entries(), &sent, received, delay);
+        if response.status == 200 && direct && head.selects(&sent) {
+            *then = Some(Then::Store(key, head));
+        } else if let Some(disk) = self.disk() {
+            disk.remove(&key);
         }
         // A status that is not 2xx is the failure of a body that is not an
         // image; its body is read all the same, as a browser reads it.
