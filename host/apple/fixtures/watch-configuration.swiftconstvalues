@@ -457,6 +457,20 @@
             }
           }
         ]
+      },
+      {
+        "label": "exactParameters",
+        "type": "Swift.Array<Swift.String>",
+        "mangledTypeName": "n/a - deprecated",
+        "isStatic": "true",
+        "isComputed": "false",
+        "valueKind": "Array",
+        "value": [
+          {
+            "valueKind": "RawLiteral",
+            "value": "rows"
+          }
+        ]
       }
     ]
   }
