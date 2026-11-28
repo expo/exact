@@ -623,8 +623,10 @@ final class SearchLevelsIOSTests: XCTestCase {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents a search only in a window scene") }
         let fixture = try boot(regular: true, detailSearch: true)
         try fixture.navigate("/book/b")
+        let book = try XCTUnwrap(fixture.split.detail.topViewController as? RouteController)
         try fixture.openQuery("Fuji")
-        try fixture.navigate("/sheet")
+        // The sheet and its child go over the stack, the book still selected
+        try fixture.navigate("/present-child")
         XCTAssertNotNil(fixture.host.modalNavigation, fixture.searchFacts)
         XCTAssertFalse(fixture.search.results?.exposed == true, fixture.searchFacts)
         resize(regular: false)
@@ -632,6 +634,7 @@ final class SearchLevelsIOSTests: XCTestCase {
         fixture.settle("the column handoff completes")
         XCTAssertFalse(fixture.split.searchState.collapseToPrimary, fixture.searchFacts)
         XCTAssertTrue(fixture.split.list.topViewController === fixture.split.detail, fixture.searchFacts)
+        XCTAssertTrue(fixture.split.detail.topViewController === book, fixture.searchFacts)
         XCTAssertTrue(fixture.search.controller.isActive, fixture.searchFacts)
         XCTAssertEqual(try fixture.value(), "Fuji")
     }
