@@ -961,8 +961,10 @@ Spotlight. Each still needs a `url` that starts with `/`, because a tool or
 the app may open it; name the page that lists or filters by it (Shelf's
 shelves open the library). An update that adds `"search": false` removes the
 kind's entries from Spotlight once, at the next launch, and one that removes it
-gives them to Spotlight again. Android has no system search for app content, so
-nothing changes there.
+gives them to Spotlight again. A build with such a kind links the content index
+whether or not it calls it, so the removal also runs for an update that stops
+publishing. Android has no system search for app content, so nothing changes
+there.
 
 In the shape the field is `option<string>`: `none` until the person chooses, then
 the entry's `id`. The refresh receives the same field (`string | null` in
@@ -1046,9 +1048,12 @@ and `placements` holds the shape that widget's component, or one it uses,
 injects as `snapshot_configuration`; the build refuses anything else, in any
 source file of the app. An app reads each of its kinds with a resource of its
 own, each with that kind's shape. Each record has the values the refresh
-receives, entity rows included, after the rule for a row within another.
-WidgetKit lists placements with the same choices once, so there is one record
-for each different configuration, not for each widget. `ready` is false while
+receives, entity rows included, after the rule for a row within another. The
+app applies that rule to the saved choices when it answers, so an entry it has
+published under another parent since is `none` at once. WidgetKit lists
+placements with the same choices once, and placements the rule makes equal are
+one record, so there is one record for each different configuration, not for
+each widget. `ready` is false while
 the app does not know the placed set: treat it as unknown and keep what the
 app did before.
 
@@ -1059,31 +1064,41 @@ and [`widgetConfigurationIntent(of:)`](https://developer.apple.com/documentation
 and pings the app. It waits at most 250 ms for WidgetKit. The app reads the
 record when it becomes active and on that ping, which a suspended app does not
 receive, and asks WidgetKit how many configurations of the kind are placed.
-With none, it answers an empty list. Otherwise `ready` is true only when the
-record:
+Otherwise `ready` is true only when the record:
 
-- was written for the parameters the kind has in this build, so an update that
-  changes them does not answer an old record;
+- was written for the rows the kind has in this build: each row's name, a
+  fixed row's values and default, and an entity row's kind and the row it
+  follows. An update that changes one of them does not answer an old record;
 - is complete: WidgetKit answered the extension, and every placement it listed
   was read;
 - has the count WidgetKit gives the app; and
 - waits for no configuration. A timeline is made for a configuration that is
   placed, so when WidgetKit's list lacks the one a timeline was made for, the
-  list is old, as it is right after Edit Widget. The record waits until
-  WidgetKit lists it, for at most two minutes.
+  list is old, as it is right after Edit Widget. Only a read by the extension
+  ends the wait: one that lists the configuration, or a complete one without
+  it, four minutes or more after the last timeline made for it. Each new
+  timeline for it starts the four minutes again, and a read that failed or
+  timed out keeps it waiting. The app's own clock ends no wait.
 
-When one of these fails the app answers `ready: false`, reloads the kind's
-timelines so the extension records again, and while it is active asks again
-every 30 seconds, reloading again while the same record stays, until two
-minutes after it became active, the record changed or the answer became
-unknown. A removed widget runs no timeline, and WidgetKit keeps listing it, and
+With no placement counted, the app answers an empty list, unless a
+configuration waits. No timeline runs for a kind with no widget, so the app
+then asks for a reload and answers the empty list once four minutes pass with
+no new record.
+
+When one of these fails the app answers `ready: false` and reloads the kind's
+timelines so the extension records again, at most once in 30 seconds for one
+count. While it is active and a resource reads the kind, it asks again every
+30 seconds for four and a half minutes after it became active, the record
+changed or the answer became unknown, and then every 5 minutes for as long as
+the answer is unknown. A removed widget runs no timeline, and WidgetKit keeps listing it, and
 the configuration an Edit Widget sheet replaced, for up to about a minute (seen
 on iOS 27.2), to the app and the extension alike. So for that long a ready
 answer can still hold a configuration that is gone; it does not go without one
-that is placed once the extension has made that widget's timeline. After a
-mismatch the answer stays `ready: false` until WidgetKit runs the reloaded
-timeline, which it may delay by a minute. Other hosts have no implementation,
-and the resource keeps its `else`.
+that is placed once the extension has made that widget's timeline, unless
+WidgetKit lists that widget more than four minutes after its last timeline.
+After a mismatch the answer stays `ready: false` until WidgetKit runs the
+reloaded timeline, which it may delay by a minute. Other hosts have no
+implementation, and the resource keeps its `else`.
 
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value

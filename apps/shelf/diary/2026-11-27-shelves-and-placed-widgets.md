@@ -24,6 +24,14 @@ a field of `ContentDescription` made every publisher of every app write
 `within=none`. And on Android, where a widget has no entity rows, both new
 widgets said "Choose a shelf and a book" with no way to choose.
 
+A third review found more. On Linux the Apple build refused every configured
+widget: the generated intent had a member the portable metadata emitter did not
+list, and a test for that was red on the branch with nobody running it. And
+after an edit, Stats could show the replaced book as ready once Shelf had been
+suspended for two minutes, because the record let a waiting configuration go on
+the app's own clock. Only a read by the extension ends that wait now, and Stats
+shows a moved book's widget as its shelf alone at once, with no timeline between.
+
 ### Lean in
 The shelves were already the books' statuses, so publishing them as a kind and
 naming each book's shelf with the `within` option was two lines in `reindex`. Both new
