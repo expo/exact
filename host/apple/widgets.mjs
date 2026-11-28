@@ -32,9 +32,16 @@ const hasIntents = (entries, platform) => entries.some(entry => offeredParameter
 /** The content-index kinds the platform's widgets offer as choices. */
 const widgetEntityKinds = (entries, platform) => [...new Set(entries.flatMap(entry => offeredParameters(entry, platform)).filter(p => p.type === 'entity').map(p => p.entity))].sort();
 /** The app's Info.plist key that names those kinds: `ExactContentIndex` publishes their entries for the extension. */
+const placementMark = (entry, platform, entities = {}) => {
+  const offered = offeredParameters(entry, platform);
+  const parent = p => p.type === 'entity' ? offered.find(row => row.type === 'entity' && row.entity === entities[p.entity]?.within) : undefined;
+  const rows = offered.map(p => p.type === 'entity' ? [p.name, 'entity', p.entity, parent(p)?.name ?? null] : [p.name, 'fixed', p.values.map(v => v.value), p.default ?? p.values[0].value]);
+  const within = Object.fromEntries(offered.filter(parent).map(p => [p.name, { kind: p.entity, row: parent(p).name }]));
+  return { names: offered.map(p => p.name), digest: createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16), ...(Object.keys(within).length ? { within } : {}) };
+};
 export const widgetEntityKeys = (app, platform = 'ios') => {
   const entries = platformWidgetEntries(app, platform), kinds = widgetEntityKinds(entries, platform);
-  const parameters = Object.fromEntries(entries.map(entry => [entry.kind, offeredParameters(entry, platform).map(p => p.name)]).filter(([, names]) => names.length));
+  const parameters = Object.fromEntries(entries.filter(entry => offeredParameters(entry, platform).length).map(entry => [entry.kind, placementMark(entry, platform, app.manifest.intents?.entities)]));
   return { ...(kinds.length ? { ExactWidgetEntities: kinds } : {}), ...(Object.keys(parameters).length ? { ExactWidgetParameters: parameters } : {}) };
 };
 export const activityEntries = app => app.manifest.live_activities ?? [];
@@ -401,7 +408,7 @@ struct ${entityName(kind)}_Query: EntityStringQuery {
     func suggestedEntities() async throws -> [${entityName(kind)}] { ${entityName(kind)}.exactPublished(${within.slice(2)}) }
 }
 `; }).join('');
-  const intent = (configuration, name, offered) => {
+  const intent = (configuration, name, offered, digest) => {
     const parameters = offered.filter(p => p.type !== 'entity'), entityRows = offered.filter(p => p.type === 'entity');
     const enums = parameters.map(p => `enum ${name}_${identifier(p.name)}: String, AppEnum {
     ${p.values.map(v => `case v${identifier(v.value)} = ${literal(identifier(v.value))}`).join('; ')}
@@ -431,6 +438,8 @@ struct ${entityName(kind)}_Query: EntityStringQuery {
     const id = p => parentRow(p) ? `${entityName(p.entity)}.exactChild(\`parameter_${p.name}\`?.id, parent: \`parameter_${parentRow(p).name}\`?.id)` : `\`parameter_${p.name}\`?.id`;
     const ids = `[${entityRows.map(p => `${literal(p.name)}: ${id(p)}`).join(', ')}].compactMapValues { $0 }`;
     const chosen = !entityRows.length ? fixed : !parameters.length ? ids : `${fixed}.merging(${ids}) { $1 }`;
+    const savedIds = `[${entityRows.map(p => `${literal(p.name)}: \`parameter_${p.name}\`?.id`).join(', ')}].compactMapValues { $0 }`;
+    const saved = !entityRows.some(parentRow) ? 'exactConfiguration' : !parameters.length ? savedIds : `${fixed}.merging(${savedIds}) { $1 }`;
     return `${enums.join('\n')}
 struct ${name}: WidgetConfigurationIntent, ExactConfigurationIntent {
     static var title: LocalizedStringResource = ${literal(configuration.title)}
@@ -440,7 +449,9 @@ struct ${name}: WidgetConfigurationIntent, ExactConfigurationIntent {
       : `@Parameter(title: ${literal(p.title)}, default: .${fallback(p)}) var \`parameter_${p.name}\`: ${name}_${identifier(p.name)}?`).join('\n    ')}
     ${platform === 'watchos' ? `static var exactRecommendations: [AppIntentRecommendation<Self>] { [\n        ${recommendations.join(',\n        ')}\n    ] }` : ''}
     var exactConfiguration: [String: String] { ${chosen} }
+    var exactSaved: [String: String] { ${saved} }
     static let exactParameters = [${offered.map(p => literal(p.name)).join(', ')}]
+    static let exactDigest = ${literal(digest)}
 }
 `;
   };
@@ -451,7 +462,7 @@ struct ${name}: WidgetConfigurationIntent, ExactConfigurationIntent {
     const supported = portraitXL
       ? `{ var families: [WidgetFamily] = [${baseFamilies}]; if #available(iOS 27.0, macOS 27.0, *) { families.append(.systemExtraLargePortrait) }; return families }()`
       : `[${baseFamilies}]`;
-    return `${configured ? intent(entry.configuration, configured, offered) : ''}struct ${names[i]}: Widget {
+    return `${configured ? intent(entry.configuration, configured, offered, placementMark(entry, platform, entities).digest) : ''}struct ${names[i]}: Widget {
     let kind = ${literal(entry.kind)}
     var body: some WidgetConfiguration {
         ${configured

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { widgetBundleSource, widgetCompilation } from '../host/apple/widgets.mjs';
+import { widgetBundleSource, widgetCompilation, widgetEntityKeys } from '../host/apple/widgets.mjs';
 import { intentsMetadata } from '../host/apple/intents.mjs';
 
 test('a configured widget generates an AppIntentConfiguration whose intent names its chosen values', () => {
@@ -74,6 +74,8 @@ test('a row within another reads the parent row of each intent that has both', (
   assert.ok(!query('Entity_7368656c66').includes('IntentParameterDependency'), 'the parent kind follows nothing');
   assert.ok(source.includes('["shelf": `parameter_shelf`?.id, "book": Entity_626f6f6b.exactChild(`parameter_book`?.id, parent: `parameter_shelf`?.id)].compactMapValues { $0 }'));
   assert.ok(source.includes('{ ["book": `parameter_book`?.id].compactMapValues { $0 } }'), 'with no parent row the child is read as chosen');
+  assert.ok(source.includes('var exactSaved: [String: String] { ["shelf": `parameter_shelf`?.id, "book": `parameter_book`?.id].compactMapValues { $0 } }'), 'the placement record keeps the choices as saved');
+  assert.equal(source.match(/var exactSaved: \[String: String\] \{ exactConfiguration \}/g).length, 2, 'which are the configuration where no row follows another');
   assert.equal(widgetBundleSource(entries, { entities: { shelf: { title: 'Shelf' }, book: { title: 'Book' } } }).includes('IntentParameterDependency'), false);
 });
 
@@ -104,7 +106,7 @@ extension ExactConfigurationEntity {
     static func exactChild(_ id: String?, parent: String?) -> String? { parent == "elsewhere" ? nil : id }
 }
 func exactEntityID<E: ExactConfigurationEntity>(_ entity: E?) -> String? { entity?.id }
-enum ExactPlacementsFile { static func record(kind: String, parameters: [String], listed: [[String: String]?]?, asked: [String: String], started: DispatchTime) {} }
+enum ExactPlacementsFile { static func record(kind: String, parameters: [String], digest: String, listed: [[String: String]?]?, asked: [String: String], started: DispatchTime) {} }
 `);
       const runApple = (cmd, args) => {
         // `swiftc` leaves a `TemporaryDirectory.*` in TMPDIR each run: the children's TMPDIR is this test's directory, removed after.
@@ -157,6 +159,7 @@ enum ExactPlacementsFile { static func record(kind: String, parameters: [String]
         precondition(intent.exactConfiguration["book"] == "b1")
         intent.parameter_shelf = Entity_7368656c66(id: "elsewhere", title: "Elsewhere", subtitle: nil)
         precondition(intent.exactConfiguration["book"] == nil && intent.exactConfiguration["shelf"] == "elsewhere")
+        precondition(intent.exactSaved["book"] == "b1" && intent.exactSaved["shelf"] == "elsewhere" && intent.exactSaved["categories"] == "two")
     }
 }`);
         const executable = resolve(dir, 'RoundTrip');
@@ -168,8 +171,31 @@ enum ExactPlacementsFile { static func record(kind: String, parameters: [String]
   }, 120_000);
 }
 
+test('the mark of a placement record follows what a row can hold, not how it reads', () => {
+  const period = { name: 'period', type: 'enum', title: 'Period', default: 'week', values: [{ value: 'day', title: 'Day' }, { value: 'week', title: 'Week' }] };
+  const shelf = { name: 'shelf', type: 'entity', title: 'Shelf', entity: 'shelf' }, book = { name: 'book', type: 'entity', title: 'Book', entity: 'book' };
+  const app = (parameters, entities = { shelf: { title: 'Shelf' }, book: { title: 'Book', within: 'shelf' } }) => ({ manifest: { intents: { entities },
+    widgets: [{ kind: 'progress', families: ['systemSmall'], configuration: { title: 'Progress', parameters } }, { kind: 'plain', families: ['systemSmall'] }] } });
+  const mark = (...given) => widgetEntityKeys(app(...given)).ExactWidgetParameters.progress;
+  const first = mark([period, shelf, book]);
+  assert.deepEqual({ names: first.names, within: first.within }, { names: ['period', 'shelf', 'book'], within: { book: { kind: 'book', row: 'shelf' } } });
+  assert.deepEqual(Object.keys(widgetEntityKeys(app([period, shelf, book])).ExactWidgetParameters), ['progress'], 'a widget with no row has no record to mark');
+  assert.equal(mark([{ ...period, title: 'Span', values: period.values.map(v => ({ ...v, title: v.value })) }, { ...shelf, title: 'Where' }, book]).digest, first.digest, 'titles change no saved value');
+  for (const [why, other] of [
+    ['a value the build no longer offers', [{ ...period, default: 'day', values: [period.values[0]] }, shelf, book]],
+    ['another default', [{ ...period, default: 'day' }, shelf, book]],
+    ['a row of another kind', [period, shelf, { ...book, entity: 'shelf' }]],
+    ['another order', [shelf, period, book]],
+  ]) assert.notEqual(mark(other).digest, first.digest, why);
+  const loose = mark([period, shelf, book], { shelf: { title: 'Shelf' }, book: { title: 'Book' } });
+  assert.notEqual(loose.digest, first.digest, 'a row that stops following another');
+  assert.equal(loose.within, undefined);
+  const source = widgetBundleSource(app([period, shelf, book]).manifest.widgets, { entities: app([]).manifest.intents.entities });
+  assert.ok(source.includes(`static let exactDigest = "${first.digest}"`), 'the extension writes the mark the app compares');
+});
+
 test('parameter names cannot shadow generated intent members', () => {
-  const parameters = ['title', 'description', 'exactConfiguration', 'exactRecommendations', 'self'].map(name => ({
+  const parameters = ['title', 'description', 'exactConfiguration', 'exactSaved', 'exactParameters', 'exactDigest', 'exactRecommendations', 'self'].map(name => ({
     name, type: 'enum', title: name, values: [{ value: 'one', title: '1' }],
   }));
   const source = widgetBundleSource([{ kind: 'card', families: ['systemSmall'], configuration: { title: 'Card', parameters } }]);

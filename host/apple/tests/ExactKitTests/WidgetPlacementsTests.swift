@@ -1,5 +1,6 @@
 import XCTest
 import ExactCore
+@testable import ExactIndexMirror
 @testable import ExactWidgetPublication
 
 /// The record of a kind's placed widgets, from the extension's write to the app's answer (LLP 1126.005 D4).
@@ -10,11 +11,12 @@ final class WidgetPlacementsTests: XCTestCase {
     private var reloads: [String] = []
     private let rows = ["shelf", "book"]
     private let piranesi = ["shelf": "reading", "book": "b1"], finished = ["shelf": "done"]
+    private let mark = WidgetPlacementRecords.Mark(names: ["shelf", "book"], digest: "rows", within: ["book": (kind: "book", row: "shelf")])
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("placements-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        WidgetPlacements.parameters = ["progress": rows, "cover": rows]
+        WidgetPlacements.marks = ["progress": mark, "cover": mark]
         WidgetPlacements.now = { [unowned self] in clock }
         WidgetPlacements.schedule = { [unowned self] delay, work in scheduled.append((delay, work)) }
         WidgetPlacements.reloaded = [:]
@@ -24,13 +26,13 @@ final class WidgetPlacementsTests: XCTestCase {
     }
     override func tearDown() {
         try? FileManager.default.removeItem(at: root)
-        WidgetPlacements.parameters = [:]
+        WidgetPlacements.marks = [:]
         WidgetPlacements.now = Date.init
         WidgetPlacements.schedule = { delay, work in DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work) }
     }
 
     private func extensionRecords(_ listed: [[String: String]?]?, asked: [String: String]?, kind: String = "progress") {
-        WidgetPlacementRecords.record(kind: kind, parameters: rows, listed: listed, asked: asked, root: root, appID: nil, now: clock)
+        WidgetPlacementRecords.record(kind: kind, parameters: rows, digest: mark.digest, listed: listed, asked: asked, root: root, appID: nil, now: clock)
     }
     private func ask(_ counts: [String: Int]?, kind: String = "progress") -> (ready: Bool, books: [String?]) {
         var answer: [String: Any] = [:]
@@ -46,10 +48,10 @@ final class WidgetPlacementsTests: XCTestCase {
         XCTAssertEqual(matched.books, [nil, "b1"], "an unchosen row is null")
         XCTAssertEqual(reloads, [])
 
-        WidgetPlacements.parameters["progress"] = ["shelf", "title"]
-        XCTAssertFalse(ask(["progress": 2]).ready, "a record written for other parameters is another build's")
+        WidgetPlacements.marks["progress"]?.digest = "other values under the same names"
+        XCTAssertFalse(ask(["progress": 2]).ready, "a record written for other rows, values or defaults is another build's")
         XCTAssertEqual(reloads, ["progress"], "the extension is asked to record it again")
-        WidgetPlacements.parameters["progress"] = rows
+        WidgetPlacements.marks["progress"] = mark
         XCTAssertTrue(ask(["progress": 2]).ready)
 
         XCTAssertFalse(ask(["progress": 1]).ready, "a removal runs no timeline: the record is stale")
@@ -66,11 +68,6 @@ final class WidgetPlacementsTests: XCTestCase {
         XCTAssertTrue(none.ready)
         XCTAssertEqual(none.books, [], "no placement of the kind needs no record")
         XCTAssertFalse(ask(["cover": 1], kind: "cover").ready, "placed but never recorded")
-
-        extensionRecords([["shelf": "reading"], ["shelf": "reading"]], asked: ["shelf": "reading"])
-        let equal = ask(["progress": 2])
-        XCTAssertTrue(equal.ready, "two placements whose values resolve to the same record still count as two")
-        XCTAssertEqual(equal.books, [nil], "one record for each different configuration")
 
         extensionRecords([piranesi, nil], asked: piranesi)
         XCTAssertFalse(ask(["progress": 2]).ready, "a placement the extension could not read is not left out")
@@ -160,11 +157,36 @@ final class WidgetPlacementsTests: XCTestCase {
     func testIdsThatDifferOnlyInTheirUnicodeFormAreDifferentPlacements() {
         let composed = ["shelf": "reading", "book": "\u{e9}"], decomposed = ["shelf": "reading", "book": "e\u{301}"]
         extensionRecords([composed], asked: composed)
-        XCTAssertTrue(WidgetPlacementRecords.record(kind: "progress", parameters: rows, listed: [decomposed], asked: decomposed, root: root, appID: nil, now: clock),
+        XCTAssertTrue(WidgetPlacementRecords.record(kind: "progress", parameters: rows, digest: mark.digest, listed: [decomposed], asked: decomposed, root: root, appID: nil, now: clock),
                       "an edit to the other form is written")
         XCTAssertEqual(ask(["progress": 1]).books.map { $0.map { Array($0.unicodeScalars) } }, [Array("e\u{301}".unicodeScalars)])
         extensionRecords([composed, decomposed], asked: composed)
         XCTAssertEqual(ask(["progress": 2]).books.count, 2, "and the two are kept apart")
+    }
+
+    func testAPlacementFollowsWhereItsEntryIsPublishedNow() throws {
+        let file = ExactContentIndex.file
+        ExactContentIndex.file = root.appendingPathComponent("exact-content-index.json")
+        ExactContentIndex.widgetKinds = ["book", "shelf"]
+        ExactContentIndex.widgetRoot = root
+        defer { ExactContentIndex.widgetKinds = []; ExactContentIndex.widgetRoot = nil; ExactContentIndex.file = file }
+        func publish(_ shelves: KeyValuePairs<String, String>) {
+            let books = shelves.map { JSONValue.fields(["id": $0.key, "title": $0.key, "url": "/book/\($0.key)"]) }
+            XCTAssertNil(ExactContentIndex.set(kind: "book", books, within: JSONValue.from(shelves.map { ["id": $0.key, "within": [$0.value]] })))
+        }
+        let dune = ["shelf": "reading", "book": "b2"]
+        publish(["b1": "reading", "b2": "reading"])
+        extensionRecords([piranesi, dune], asked: piranesi)
+        XCTAssertEqual(ask(["progress": 2]).books, ["b1", "b2"])
+
+        publish(["b1": "done", "b2": "reading"])
+        XCTAssertEqual(ask(["progress": 2]).books, ["b2", nil], "an entry published under another parent is none, with no timeline between")
+        publish(["b1": "done", "b2": "done"])
+        let moved = ask(["progress": 2])
+        XCTAssertTrue(moved.ready, "two placements that now give the same values still count as two")
+        XCTAssertEqual(moved.books, [nil], "and are one configuration")
+        publish(["b1": "reading", "b2": "done"])
+        XCTAssertEqual(ask(["progress": 2]).books, ["b1", nil], "the saved choice is answered again when its entry is back")
     }
 
     func testActivationAsksAgainOnceHoweverOftenInstalled() {

@@ -459,6 +459,14 @@
         ]
       },
       {
+        "label": "exactSaved",
+        "type": "Swift.Dictionary<Swift.String, Swift.String>",
+        "mangledTypeName": "n/a - deprecated",
+        "isStatic": "false",
+        "isComputed": "true",
+        "valueKind": "Runtime"
+      },
+      {
         "label": "exactParameters",
         "type": "Swift.Array<Swift.String>",
         "mangledTypeName": "n/a - deprecated",
@@ -471,6 +479,15 @@
             "value": "rows"
           }
         ]
+      },
+      {
+        "label": "exactDigest",
+        "type": "Swift.String",
+        "mangledTypeName": "n/a - deprecated",
+        "isStatic": "true",
+        "isComputed": "false",
+        "valueKind": "RawLiteral",
+        "value": "38be8df46e4f94fe"
       }
     ]
   }

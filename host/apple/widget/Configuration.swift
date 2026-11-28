@@ -11,7 +11,9 @@ protocol ExactConfigurationIntent: WidgetConfigurationIntent {
     static var exactRecommendations: [AppIntentRecommendation<Self>] { get }
     #endif
     var exactConfiguration: [String: String] { get }
+    var exactSaved: [String: String] { get }
     static var exactParameters: [String] { get }
+    static var exactDigest: String { get }
 }
 
 /// An entity parameter's value (app.json `type: "entity"`): a content-index entry of
@@ -55,7 +57,7 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
             }
         }
         #if !os(watchOS)
-        await Self.recordPlacements(kind: kind, asked: configuration.exactConfiguration)
+        await Self.recordPlacements(kind: kind, asked: configuration.exactSaved)
         #endif
         return timeline
     }
@@ -67,11 +69,11 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
             let answer = ExactOnce<[[String: String]?]?> { done.resume(returning: $0) }
             WidgetCenter.shared.getCurrentConfigurations { result in
                 guard case .success(let infos) = result else { return answer(nil) }
-                answer(infos.filter { $0.kind == kind }.map { $0.widgetConfigurationIntent(of: Intent.self)?.exactConfiguration })
+                answer(infos.filter { $0.kind == kind }.map { $0.widgetConfigurationIntent(of: Intent.self)?.exactSaved })
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + placementsWait) { answer(nil) }
         }
-        ExactPlacementsFile.record(kind: kind, parameters: Intent.exactParameters, listed: listed, asked: asked, started: started)
+        ExactPlacementsFile.record(kind: kind, parameters: Intent.exactParameters, digest: Intent.exactDigest, listed: listed, asked: asked, started: started)
     }
     #endif
     #if os(watchOS)

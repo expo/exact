@@ -16,7 +16,13 @@ package enum WidgetPlacements {
     static var schedule: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
-    static var parameters = Bundle.main.object(forInfoDictionaryKey: "ExactWidgetParameters") as? [String: [String]] ?? [:]
+    static var marks = (Bundle.main.object(forInfoDictionaryKey: "ExactWidgetParameters") as? [String: [String: Any]] ?? [:]).compactMapValues { kind -> WidgetPlacementRecords.Mark? in
+        guard let names = kind["names"] as? [String], let digest = kind["digest"] as? String else { return nil }
+        let within = (kind["within"] as? [String: [String: String]] ?? [:]).compactMapValues { parent in
+            parent["kind"].flatMap { kind in parent["row"].map { (kind: kind, row: $0) } }
+        }
+        return WidgetPlacementRecords.Mark(names: names, digest: digest, within: within)
+    }
     static var countsArtifact = Bundle.main.privateFrameworksURL?.appendingPathComponent("ExactWidgetReload.framework/ExactWidgetReload")
 
     static func install(root: URL? = WidgetContainer.root, appID: String? = WidgetContainer.appID) {
@@ -60,7 +66,7 @@ package enum WidgetPlacements {
             let placed = counts[kind] ?? 0
             let last = reloaded[kind]
             let unanswered = last.flatMap { $0.record == record ? $0.since : nil }
-            guard case .placed(let placements) = WidgetPlacementRecords.answer(record, parameters: parameters[kind], placed: placed, silent: unanswered.map(time.timeIntervalSince) ?? 0) else {
+            guard case .placed(let placements) = WidgetPlacementRecords.answer(record, mark: marks[kind], placed: placed, silent: unanswered.map(time.timeIntervalSince) ?? 0, root: root) else {
                 log.notice("placedWidgets \(kind, privacy: .public): \(placed) placed, \(record?.count ?? 0) recorded")
                 if last?.placed != placed || time.timeIntervalSince(last?.at ?? .distantPast) >= interval {
                     reloaded[kind] = (placed, record, time, unanswered ?? time)

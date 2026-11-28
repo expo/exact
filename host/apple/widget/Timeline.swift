@@ -210,8 +210,8 @@ func footprint() -> UInt64 {
 }
 #endif
 enum ExactPlacementsFile {
-    static func record(kind: String, parameters: [String], listed: [[String: String]?]?, asked: [String: String], started: DispatchTime) {
-        let changed = WidgetPlacementRecords.record(kind: kind, parameters: parameters, listed: listed, asked: asked, root: WidgetContainer.root, appID: WidgetContainer.appID)
+    static func record(kind: String, parameters: [String], digest: String, listed: [[String: String]?]?, asked: [String: String], started: DispatchTime) {
+        let changed = WidgetPlacementRecords.record(kind: kind, parameters: parameters, digest: digest, listed: listed, asked: asked, root: WidgetContainer.root, appID: WidgetContainer.appID)
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
         widgetLog.notice("placements \(kind, privacy: .public): listed=\(listed?.count ?? -1) changed=\(changed) ms=\(elapsed)")
     }
