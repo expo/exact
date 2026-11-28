@@ -217,6 +217,9 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// The router's revision the columns were last written for: a row's press that advances it owes the detail one
     /// reveal, its stack changed or not (LLP 1127 D14, `NavigationHost.syncSplit`).
     var syncedRevision: UInt64 = 0
+    /// A row's press whose batch the router took owes the detail a reveal until the columns are next written, even when
+    /// the press ends first, as it does when a transition holds its sync (LLP 1127 D14)
+    var revealOwed = false
     /// The base, by its route, and its location, as the last batch synced
     /// left them (`NavigationHost.creditPresses`).
     var lastBase: (id: UInt32, at: String?)?

@@ -165,7 +165,7 @@ extension NavigationHost {
         // A row's press whose navigation the router took owes the detail a reveal, the same visit too: the row of the
         // detail kept behind the folded list shows it again (LLP 1127 D14)
         let revision = presenter.session?.routerRevision ?? 0
-        let owed = reveal ?? (revision != split.syncedRevision && !split.presses.isEmpty && stack.count > 1 ? true : nil)
+        let owed = reveal ?? (split.revealOwed && stack.count > 1 ? true : nil)
         guard split.show(stack, animated: animated, relocated: relocated, revealsDetail: owed) else {
             #if os(iOS)
             if split.pairedSearch?.placesResultsInDetail == true {
@@ -173,12 +173,14 @@ extension NavigationHost {
                 return true
             }
             #endif
+            // A move that still holds the columns shows this stack as it settles (`SplitIOS.settle`)
             return split.moving
         }
         split.paintSidebar()
         syncSplitBack(split)
         split.topLocation = location
         split.syncedRevision = revision
+        split.revealOwed = false
         if changingRoutes { lastTransition = "idle" }
         // A press that opened a detail may hand its control's focus to the arriving route's first autofocus (PressHandoffIOS)
         if let arrived = split.detailRoutes.last, arrived !== top { presenter.pressShows(arrived.node) }
@@ -506,7 +508,8 @@ extension NavigationHost {
     /// left, which no row links to, is the row's whose press made the batch
     /// (the latest press's, when several did). So a press that changed
     /// nothing credits nothing, and a sync UIKit's transition holds is
-    /// judged all the same.
+    /// judged all the same. A press whose batch the router took owes the
+    /// detail a reveal from here, whenever its sync runs (`revealOwed`).
     func creditPresses(_ split: SplitIOS, batch sequence: UInt64, stack: [RouteController]) {
         let base = stack.dropFirst().first.map { (id: $0.node.id, at: split.rule?.locations[$0.node.id]) }
         let before = split.lastBase
@@ -514,6 +517,7 @@ extension NavigationHost {
         let made = split.presses.indices.filter { split.presses[$0].after < sequence && sequence <= split.presses[$0].through }
         guard let latest = made.last else { return }
         for i in made { split.presses[i].landed = true }
+        if stack.count > 1, (presenter.session?.routerRevision ?? 0) != split.syncedRevision { split.revealOwed = true }
         guard let base, base.id != before?.id || base.at != before?.at, split.rule?.rows[base.id] == nil else { return }
         split.pressedRows[base.id] = (split.presses[latest].row, base.at)
     }

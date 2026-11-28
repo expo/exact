@@ -145,6 +145,24 @@ extension SplitIOSTests {
         XCTAssertNil(navigation.restDifference, "at rest")
     }
 
+    /// LLP 1127 D14: a row's press owes the detail a reveal even when its sync waits past the press's end, here behind
+    /// UIKit's pop to the folded list: the row of the page UIKit keeps shows the page again.
+    func testARowsPressWhoseSyncWaitsPastItsEndShowsTheKeptPage() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first)
+        let row = try node(session, "row-page").id, list = try XCTUnwrap(split.list.stackRoutes.first?.view)
+        split.list.popViewController(animated: true)
+        XCTAssertTrue(navigation.changing, "UIKit's pop to the list is under way")
+        navigation.listPress(row, in: list) { session.presenter.press(row) }
+        XCTAssertTrue(split.presses.isEmpty, "the press ended")
+        XCTAssertTrue(navigation.pendingSync, "and its sync waits for the pop")
+        until("the page shows again") { split.nested && split.detailRoutes.first === page && !agent.nativeInFlight() }
+    }
+
     /// Waits until the stack's first route says `navigationSplitRestore="none"`.
     private func untilRestoreNone(_ session: ExactSession) {
         until("the root says none") { session.presenter.views.values.contains { $0.props["navigationSplitRestore"] == "none" } }
