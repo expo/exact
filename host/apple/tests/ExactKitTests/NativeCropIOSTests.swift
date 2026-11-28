@@ -34,9 +34,7 @@ final class NativeCropIOSTests: XCTestCase {
         XCTAssertEqual(view.center, CGPoint(x: 100, y: 50), "centred in the box")
         XCTAssertEqual(view.layoutMargins, UIEdgeInsets(top: 8, left: 58, bottom: 8, right: 58), "its own and the 50 points past each side of the box")
         XCTAssertFalse(view.insetsLayoutMarginsFromSafeArea)
-        let deadline = Date().addingTimeInterval(3)
-        while !ended, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertTrue(ended, "the box's animation ended")
+        waitFor("the box's animation ends") { ended }
         XCTAssertEqual(view.layoutMargins, UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8), "its own again")
         XCTAssertTrue(view.insetsLayoutMarginsFromSafeArea)
     }

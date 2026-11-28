@@ -300,7 +300,7 @@ pub(crate) fn with_text_styles(
                 let written = checked.file.routes.as_ref().is_some_and(|r| r.span == span);
                 if names_history && !written && !route_untitled::presented(attrs) {
                     pushed.insert(span);
-                    if route_untitled::check(visit, no_bar) && untitled.insert(span) {
+                    if route_untitled::unnamed(visit, no_bar) && untitled.insert(span) {
                         unnamed.push(route_untitled::warning(span));
                     }
                 }

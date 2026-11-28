@@ -4,13 +4,12 @@ import ExactKit
 import UIKit
 
 extension GroupedListView {
-    /// LLP 1116.004 D2 (chat-rooms, round 6): where the list's box meets an
-    /// edge of a viewport the safe area keeps short of the screen's — a page
-    /// with no navigation container keeps its content inside the safe area —
-    /// the list's background goes on to the screen's edge, under the home
-    /// indicator or the status bar, as a collection view pinned to its view's
-    /// edges draws its grouped background there. The canvas there was the
-    /// root's white under a grey list. Behind the viewport, so only what lies
+    /// LLP 1116.004 D2: where the list's box meets an edge of a viewport the
+    /// safe area keeps short of the screen's — a page with no navigation
+    /// container keeps its content inside the safe area — the list's
+    /// background goes on to the screen's edge, under the home indicator or
+    /// the status bar, as a collection view pinned to its view's edges draws
+    /// its grouped background there. Behind the viewport, so only what lies
     /// past its edges shows. Not while the keyboard ends the viewport (the
     /// keys cover that edge), nor on a page that scrolls, where the list does
     /// not stay at the edge.

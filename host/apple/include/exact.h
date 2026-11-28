@@ -595,7 +595,6 @@ uint32_t exact_location_behind(ExactRuntime rt);
 uint32_t exact_location_ahead(ExactRuntime rt);
 /* A retained visit's canonical location, UTF-8 in exact_out; 0 when absent. */
 uint32_t exact_visit_location(ExactRuntime rt, uint64_t id);
-
 /* Return from source to an earlier destination in the selected stack, one commit. A batch. */
 uint32_t exact_host_back_to(ExactRuntime rt, uint64_t source, uint64_t destination, double now_ms);
 /* LLP 1133.016 D15 item 1: a package's call of the app's handler, the JSON
@@ -1090,8 +1089,10 @@ uint32_t exact_intrinsics(ExactRuntime rt, size_t len);
  * unused. Kind 24 gives a column header its track width in the first float.
  * NaN restores automatic sizing. Kind 27 says whether a given block is a
  * navigation bar's item (LLP 1141.004 D3): float 1 for one, 0 for none; then
- * three unused. Kind 30 reports the grouped card's left inset, the
- * cell's left and right margins, and the measured cell width, all floats. */
+ * three unused. Kind 30 is a box a native bar replaces in place: float its
+ * height, then three unused. Kind 31 reports the grouped card's left inset,
+ * the cell's left and right margins, and the measured cell width, all floats;
+ * kind 9 clears them. */
 uint32_t exact_host_covers(ExactRuntime rt, size_t len);
 /* What a block's root would measure in another block (a popover's
  * position-area option, LLP 1021 D2): each axis a length and a policy as

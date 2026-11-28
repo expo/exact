@@ -40,8 +40,6 @@ component App
       nav = push(nav, "/book/b")
     else if url == "/inspect"
       nav = push(nav, "/inspector")
-    else if url == "/present"
-      nav = push(nav, "/sheet")
     else if url == "/present-child"
       nav = push(push(nav, "/sheet"), "/tip")
     else if url == "/new-query"

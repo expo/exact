@@ -107,9 +107,9 @@ impl Kernel {
         // Each pass clears what the root's reservations then say, which can
         // read the observations the solve moves
         let relayout = &mut |k: &mut Kernel| -> Result<LayoutReceipt, KernelError> {
-            let i = (k.arena.blocks.0.iter()).position(|b| b.slot == slot);
+            let i = (k.arena.blocks.list.iter()).position(|b| b.slot == slot);
             let i = i.expect("the measured root holds its block");
-            let clear = cleared(&k.arena, &k.arena.blocks.0[i]);
+            let clear = cleared(&k.arena, &k.arena.blocks.list[i]);
             let (_, offer) = k.clear_block(i, clear);
             let tree = engine(&mut k.layout);
             let mut receipt =

@@ -111,13 +111,10 @@ final class PressFeedbackIOSTests: XCTestCase {
         let press = try XCTUnwrap(edges(v, "in").first as? CASpringAnimation, "the press moves on UIKit's spring")
         XCTAssertTrue(press.isAdditive)
         XCTAssertEqual(try XCTUnwrap(press.fromValue as? Float), 1 - NodeView.dimmedOpacity, accuracy: 1e-6)
+        // Read the first frame, then wait for the landing: a read at a set time mid-spring fails on a stalled machine
         CATransaction.flush()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        let moving = try XCTUnwrap(v.layer.presentation()).opacity
-        XCTAssertLessThan(moving, 1, "on its way down")
-        XCTAssertGreaterThan(moving, NodeView.dimmedOpacity + 0.05, "not landed at once")
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: press.duration))
-        XCTAssertEqual(try XCTUnwrap(v.layer.presentation()).opacity, NodeView.dimmedOpacity, accuracy: 0.01, "dimmed")
+        XCTAssertGreaterThan(try XCTUnwrap(v.layer.presentation()).opacity, NodeView.dimmedOpacity + 0.05, "not landed at once")
+        waitFor("dimmed") { abs((v.layer.presentation()?.opacity ?? 1) - NodeView.dimmedOpacity) < 0.01 }
         // Released: the hold goes and an edge of its own lifts it.
         v.pressed = false
         XCTAssertNil(v.layer.animation(forKey: "pressDim"))
@@ -125,12 +122,8 @@ final class PressFeedbackIOSTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(release.fromValue as? Float), NodeView.dimmedOpacity - 1, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(release.toValue as? Float), 0)
         CATransaction.flush()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        let lifting = try XCTUnwrap(v.layer.presentation()).opacity
-        XCTAssertGreaterThan(lifting, NodeView.dimmedOpacity + 0.01, "on its way back")
-        XCTAssertLessThan(lifting, 0.99, "not lifted at once")
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: release.duration + 0.05))
-        XCTAssertEqual(try XCTUnwrap(v.layer.presentation()).opacity, 1, accuracy: 1e-3, "lifted")
+        XCTAssertLessThan(try XCTUnwrap(v.layer.presentation()).opacity, 0.99, "not lifted at once")
+        waitFor("lifted") { abs((v.layer.presentation()?.opacity ?? 0) - 1) < 1e-3 }
     }
 
     /// A release mid-press moves back from where the dim shows, with no jump:

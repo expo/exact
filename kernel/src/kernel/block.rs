@@ -289,19 +289,20 @@ fn is_owner(arena: &NodeArena, held: &Held) -> bool {
 /// host may give a route with no block of its own: its local insets (LLP
 /// 1123 D2, D9; `owner.rs`).
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Blocks(
-    Vec<Held>,
-    Vec<(u32, [f32; 4])>,
-    /// The owners in `.1`, for a lookup that finds no owner at once.
-    crate::sorted::SlotSet,
+pub(crate) struct Blocks {
+    list: Vec<Held>,
+    locals: Vec<(u32, [f32; 4])>,
+    /// The owners in `locals`, for a lookup that finds no owner at once.
+    local_slots: crate::sorted::SlotSet,
     /// The window's aspect-fit guide a host fits the first root to (LLP 1123 D16, `root_fit.rs`).
-    super::root_fit::RootFits,
-    // Visibility can also cover an in-flow subtree under a native search.
-    Vec<(u32, BlockShown)>,
+    root_fits: super::root_fit::RootFits,
+    /// How each slot's host shows it against its stack's top, where not in its stack; a slot with no block too, as a
+    /// native search's results cover an in-flow subtree.
+    shown: Vec<(u32, BlockShown)>,
     /// The routes their host will present with a block of its own and has not yet placed (LLP 1123, "a presented
     /// owner waits for its block"), laid out nowhere until it gives one (`set_pending`).
-    crate::sorted::SlotSet,
-);
+    pending: crate::sorted::SlotSet,
+}
 
 /// One node's block: the one in force, the host's or else the one the
 /// kernel implies (a top-layer box's, the viewport: HTML's top layer), its
@@ -340,10 +341,10 @@ pub(crate) struct Held {
 
 impl Blocks {
     pub(crate) fn root_fits(&self) -> &super::root_fit::RootFits {
-        &self.3
+        &self.root_fits
     }
     pub(crate) fn root_fits_mut(&mut self) -> &mut super::root_fit::RootFits {
-        &mut self.3
+        &mut self.root_fits
     }
 
     /// The block `slot` has, its host's or the kernel's.
@@ -377,22 +378,22 @@ impl Blocks {
 
     /// Whether `slot` is the root of a layout of its own.
     pub(crate) fn holds(&self, slot: u32) -> bool {
-        !self.0.is_empty() && self.held(slot).is_some()
+        !self.list.is_empty() && self.held(slot).is_some()
     }
 
     /// The roots of the blocks.
     pub(crate) fn roots(&self) -> impl Iterator<Item = u32> + '_ {
-        self.0.iter().map(|b| b.slot)
+        self.list.iter().map(|b| b.slot)
     }
 
     /// Whether any node has one.
     pub(crate) fn any(&self) -> bool {
-        !self.0.is_empty()
+        !self.list.is_empty()
     }
 
     /// Whether a host gave any block.
     pub(crate) fn any_given(&self) -> bool {
-        self.0.iter().any(|b| b.given.is_some())
+        self.list.iter().any(|b| b.given.is_some())
     }
 
     /// The block a host gives `slot` (`None`: takes it back, leaving the
@@ -415,71 +416,74 @@ impl Blocks {
 
     /// Every implied block: the slots that hold one.
     pub(crate) fn implied_slots(&self) -> Vec<u32> {
-        let implied = self.0.iter().filter(|b| b.implied.is_some());
+        let implied = self.list.iter().filter(|b| b.implied.is_some());
         implied.map(|b| b.slot).collect()
     }
 
     /// How the host shows `slot` against its stack's top.
     pub(crate) fn shown(&self, slot: u32) -> BlockShown {
-        self.4
+        self.shown
             .iter()
             .find(|(s, _)| *s == slot)
             .map_or(BlockShown::InStack, |(_, shown)| *shown)
     }
 
-    /// Update liveness even for in-flow content covered by a native surface.
+    /// Records how the host shows `slot`; whether that changed. A slot needs no block to take it.
     pub(crate) fn set_shown(&mut self, slot: u32, shown: BlockShown) -> bool {
         if self.shown(slot) == shown {
             return false;
         }
-        self.4.retain(|(s, _)| *s != slot);
+        self.shown.retain(|(s, _)| *s != slot);
         if shown != BlockShown::InStack {
-            self.4.push((slot, shown));
+            self.shown.push((slot, shown));
         }
         true
     }
 
     /// `slot` gone: neither block stands, nor its local insets, nor its wait for one.
     pub(crate) fn remove(&mut self, slot: u32) {
-        self.0.retain(|b| b.slot != slot);
+        self.list.retain(|b| b.slot != slot);
         self.set_local(slot, None);
-        self.4.retain(|(s, _)| *s != slot);
-        self.5.remove(slot);
+        self.shown.retain(|(s, _)| *s != slot);
+        self.pending.remove(slot);
     }
 
     /// Whether `slot` waits for the block its host will present it in (`Kernel::set_pending`).
     pub(crate) fn pending(&self, slot: u32) -> bool {
-        self.5.contains(slot)
+        self.pending.contains(slot)
     }
 
     /// The local insets a host gave the owner whose root is `slot`.
     pub(crate) fn local(&self, slot: u32) -> Option<[f32; 4]> {
-        if !self.2.contains(slot) {
+        if !self.local_slots.contains(slot) {
             return None;
         }
-        self.1.iter().find(|(s, _)| *s == slot).map(|(_, l)| *l)
+        self.locals
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map(|(_, l)| *l)
     }
 
     pub(crate) fn set_local(&mut self, slot: u32, local: Option<[f32; 4]>) {
-        self.1.retain(|(s, _)| *s != slot);
-        self.1.extend(local.map(|l| (slot, l)));
+        self.locals.retain(|(s, _)| *s != slot);
+        self.locals.extend(local.map(|l| (slot, l)));
         match local {
-            Some(_) => self.2.insert(slot),
-            None => self.2.remove(slot),
+            Some(_) => self.local_slots.insert(slot),
+            None => self.local_slots.remove(slot),
         };
     }
 
     /// The owners whose hosts set local insets.
     pub(crate) fn local_slots(&self) -> &crate::sorted::SlotSet {
-        &self.2
+        &self.local_slots
     }
 
     pub(crate) fn held(&self, slot: u32) -> Option<&Held> {
-        self.0.iter().find(|b| b.slot == slot)
+        self.list.iter().find(|b| b.slot == slot)
     }
 
     fn held_mut(&mut self, slot: u32) -> Option<&mut Held> {
-        self.0.iter_mut().find(|b| b.slot == slot)
+        self.list.iter_mut().find(|b| b.slot == slot)
     }
 
     fn put(&mut self, slot: u32, given: Option<HostBlock>, implied: Option<HostBlock>) {
@@ -487,8 +491,8 @@ impl Blocks {
             (Some(held), Some(block)) => {
                 (held.block, held.given, held.implied) = (block, given, implied)
             }
-            (Some(_), None) => self.0.retain(|b| b.slot != slot),
-            (None, Some(block)) => self.0.push(Held {
+            (Some(_), None) => self.list.retain(|b| b.slot != slot),
+            (None, Some(block)) => self.list.push(Held {
                 slot,
                 block,
                 used: (0.0, 0.0),
@@ -767,8 +771,8 @@ impl Kernel {
             .slot_of(view)
             .ok_or(LayoutError::UnknownView(view))?;
         let changed = match pending && self.arena.blocks.given(slot).is_none() {
-            true => self.arena.blocks.5.insert(slot),
-            false => self.arena.blocks.5.remove(slot),
+            true => self.arena.blocks.pending.insert(slot),
+            false => self.arena.blocks.pending.remove(slot),
         };
         if changed {
             if let (Some(node), Some(layout)) = (self.arena.taffy(slot), self.layout.as_deref_mut())
@@ -820,7 +824,7 @@ impl Kernel {
         let hosted = self.arena.hosted_readout(slot);
         // The block its host presents it in ends a route's wait (`set_pending`)
         if block.is_some() {
-            self.arena.blocks.5.remove(slot);
+            self.arena.blocks.pending.remove(slot);
         }
         // Measure the readers under a box that gains or gives back a block again, which
         // changes the band they observe; a reader elsewhere that this moves has a frame
@@ -949,7 +953,7 @@ impl Kernel {
             })
             .filter(|&(slot, want)| arena.blocks.implied(slot) != want)
             .collect();
-        let moved: Vec<u32> = (arena.blocks.0.iter())
+        let moved: Vec<u32> = (arena.blocks.list.iter())
             .filter(|b| b.buried != replaced_above(arena, b.slot))
             .map(|b| b.slot)
             .collect();
@@ -1247,7 +1251,7 @@ impl Kernel {
     fn blocks_under(&mut self, root: u32) -> Vec<(u32, Offer)> {
         let arena = &self.arena;
         let under = |b: &&Held| b.slot != root && arena.is_ancestor(root, b.slot);
-        let clears: Vec<_> = (arena.blocks.0.iter().enumerate())
+        let clears: Vec<_> = (arena.blocks.list.iter().enumerate())
             .filter(|(_, b)| under(b))
             .map(|(i, b)| (i, cleared(arena, b)))
             .collect();
@@ -1262,10 +1266,10 @@ impl Kernel {
     /// changed restyle the block, and a clearance that moved the content
     /// root's corner publishes it whole.
     fn clear_block(&mut self, i: usize, clear: [f32; 4]) -> (u32, Offer) {
-        let content = fixed_lengths(&self.arena, &self.arena.blocks.0[i], clear);
-        let slots = bar_slots(&self.arena, &self.arena.blocks.0[i], clear);
-        let regions = region_slots(&self.arena, &self.arena.blocks.0[i], clear);
-        let held = &mut self.arena.blocks.0[i];
+        let content = fixed_lengths(&self.arena, &self.arena.blocks.list[i], clear);
+        let slots = bar_slots(&self.arena, &self.arena.blocks.list[i], clear);
+        let regions = region_slots(&self.arena, &self.arena.blocks.list[i], clear);
+        let held = &mut self.arena.blocks.list[i];
         let (slot, inner) = (held.slot, held.block.less(clear));
         let was = std::mem::replace(&mut held.cleared, clear);
         let slotted = std::mem::replace(&mut held.slots, slots) != slots;

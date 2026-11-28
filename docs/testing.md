@@ -542,10 +542,10 @@ still breaks the gate's budget.
   and its cost is evidence enough to change that function. No unconditional
   `NSLog` or `print` (`caps` counts them); a class check before a protocol
   check, whose first test of a class searches every loaded conformance (Swift's
-  runtime lookups under UIKit's or SwiftUI's own frames are the platform's); a
-  private class looked up once, not by its name's string; the first responder
-  found once per pass; a derived image kept across a resize and remade off the
-  main thread.
+  runtime lookups under UIKit's or SwiftUI's own frames are the platform's); in
+  a development build (`EXACT_INSPECT`, `EXACT_AGENT`), a private class looked
+  up once, not by its name's string; the first responder found once per pass;
+  a derived image kept across a resize and remade off the main thread.
 - **Read why a speed-up was not taken before you try it.** A comment at the
   code may name the test that failed or the measurement that showed no gain.
   Do not land that change, or a narrower form of it, after a failed test until

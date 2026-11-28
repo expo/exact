@@ -3179,7 +3179,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | a route with `navigationBar="none"` | no navigation bar: a full-bleed screen that draws its own way back; the edge swipe still goes back unless the route's control named by `navigationBack` is disabled; [disable that control during a run](recipes/navigation-stack.md) to refuse Back |
 | a route with `navigationPresentation="modal"` | a sheet |
 | a route pushed while a sheet is on top, with no `navigationPresentation` of its own | pushed inside the sheet, with the system Back; the sheet's swipe down, or a tap behind a `closedby="any"` one, closes the sheet with every route pushed inside it |
-| a sheet route with `navigationInspector=true` | an expanded split's inspector column beside the detail, iOS 26 (LLP 1127 D14); a sheet at a compact width and on other hosts |
+| a sheet route with `navigationInspector=true` | an expanded split's inspector column beside the detail, iOS 26 (LLP 1127 §7; no decision yet); a sheet at a compact width and on other hosts |
 
 On iOS, a system dialog sheet can use the same resting heights as a modal route.
 For a form that opens tall and can be dragged down to half height, write
@@ -4029,11 +4029,11 @@ restart, start another drive on the same `--storage`. See [host commands](contra
 - In an iOS split list, give the header's search input an `aria-controls` that names one
   direct body child of its route. Use a unique ID for each visit. The child holds the
   results in the same route, and its authored visibility determines when UIKit shows its
-  results controller over the ordinary list. An auto-sized results root fills UIKit's
-  viewport, so a `flex=1 min-height=0` list inside its flex column scrolls there.
-  An authored result link can `open` a detail
-  directly from the list visit. On web and macOS the results child stays in the authored
-  layout. See LLP 1127.000.
+  results controller over the ordinary list; add `searchResultsPlacement="detail"` to show
+  them in the detail column while the split is expanded. An auto-sized results root fills
+  UIKit's viewport, so a `flex=1 min-height=0` list inside its flex column scrolls there.
+  An authored result link can `open` a detail directly from the list visit. On web and
+  macOS the results child stays in the authored layout. See LLP 1127.000.
 - A header's buttons that press, and its disabled ones (dimmed, as UIKit's), are bar
   items; any other element is an item drawn as written ("Tabs and stacks"). Inside a box
   around the heading, what the title does not show is hidden on iOS

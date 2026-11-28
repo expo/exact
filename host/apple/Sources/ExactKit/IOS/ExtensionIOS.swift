@@ -254,11 +254,9 @@ extension NodeView {
     }
 
     /// An image's mirror (`ExtensionView`): its box at `box` drawing its picture as the image does (`applyImageLayer`),
-    /// and the box mirrored about each edge the extension reaches past. `UIBackgroundExtensionView` moves its mirror on
-    /// SwiftUI's clock, about two frames behind Core Animation's animation of the picture, so while a fold or a column
-    /// resizes the picture a cut showed between the picture and its mirror; these layers are placed in the transaction
-    /// that places the image, so one animation moves them all and the mirror meets the picture at every frame. The
-    /// image's own picture layer stays hidden meanwhile, so no pixel at the edge is drawn twice.
+    /// and the box mirrored about each edge the extension reaches past, placed in the transaction that places the image
+    /// (`BackgroundMirrorIOS.swift`'s header says why). The image's own picture layer stays hidden meanwhile, so no
+    /// pixel at the edge is drawn twice.
     private func placeMirror(_ mirror: ExtensionView, _ box: CGRect, shown: CGSize? = nil) {
         // A layout transition's surface paints the box meanwhile, the image's own picture with it, the mirror hidden
         guard surface == nil, flightLook == nil, let image = raster?.image else { imageLayer?.isHidden = false; return }

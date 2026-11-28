@@ -110,8 +110,14 @@ final class ExtensionView: UIView {
     /// at its end at once, while the animation that takes it there is still showing the mirror.
     private func prune() {
         guard let placed, mirrors.contains(where: { !$0.side.extends(placed.shown, in: bounds) }) else { return }
-        let moving = sequence(first: layer as CALayer?, next: { $0?.superlayer }).prefix(while: { $0 != nil }).compactMap { $0 }
-            .contains { !($0.animationKeys() ?? []).isEmpty } || !(content.layer.animationKeys() ?? []).isEmpty
+        // An animation that never ends on its own (held, repeating, or kept at its last frame) moves nothing
+        let now = CACurrentMediaTime()
+        LayerMotion.pruneUnbegun(now: now)
+        let moving = (Array(sequence(first: layer as CALayer, next: { $0.superlayer })) + [content.layer]).contains { layer in
+            (layer.animationKeys() ?? []).contains { key in
+                layer.animation(forKey: key).map { LayerMotion.inFlight($0, on: layer, key: key, now: now) } ?? false
+            }
+        }
         guard !moving else {
             guard !pruneScheduled else { return }
             pruneScheduled = true
@@ -438,10 +444,7 @@ final class ExtensionLayer: CALayer {
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { nil }
-    override func action(forKey event: String) -> (any CAAction)? {
-        guard event == "bounds" || event == "position", let owner else { return NSNull() }
-        return owner.action(for: self, forKey: event) ?? NSNull()
-    }
+    override func action(forKey event: String) -> (any CAAction)? { extensionAction(self, owner, event) }
 }
 
 /// A level's mask, which moves in the animation its owner's frame is set in, as `ExtensionLayer` does.
@@ -456,9 +459,12 @@ final class ExtensionGradient: CAGradientLayer {
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { nil }
-    override func action(forKey event: String) -> (any CAAction)? {
-        guard event == "bounds" || event == "position", let owner else { return NSNull() }
-        return owner.action(for: self, forKey: event) ?? NSNull()
-    }
+    override func action(forKey event: String) -> (any CAAction)? { extensionAction(self, owner, event) }
+}
+
+/// An extension layer's action: its owner's for a move or a resize, none for any other change
+private func extensionAction(_ layer: CALayer, _ owner: UIView?, _ event: String) -> (any CAAction)? {
+    guard event == "bounds" || event == "position", let owner else { return NSNull() }
+    return owner.action(for: layer, forKey: event) ?? NSNull()
 }
 #endif

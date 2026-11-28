@@ -164,7 +164,7 @@ extension NavigationHost {
             let committed = committedSplitRoutes
             recordPairedActivation(in: split, hasPresenter: selectedStack.last !== committed.last)
             split.searchState.press = previous
-            if previous != nil { previous?.revision = press.revision }
+            previous?.revision = press.revision
             if split.searchState.reveal?.revision == press.revision, split.searchState.pending { scheduleSplitProjection() }
         }
     }

@@ -17,7 +17,8 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
     await session.type('search', 'Fuji');
     await settle(session);
     const search = (await session.tree()).nodes.find((node) => node.props.testId === 'search');
-    check(search && (await session.state()).focus.editor === search.id, 'search: the cover editor has focus');
+    if (!search) throw new Error('search: the tree has no node with testId "search", so the drive has no field to use; check that search-levels.contract still gives its header search that testId');
+    check((await session.state()).focus.editor === search.id, 'search: the cover editor has focus');
     const searchState = state => state.window.split.search;
     check(searchState(await session.state())?.column === 'primary', 'search: the cover results belong to primary');
     // How far the results are scrolled, from a row's place in the list: one that stays on screen, as UIKit
@@ -32,7 +33,7 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
     check(offset > initial + 1, 'search: the results scroll before pushing detail');
     // A drag can lower the keyboard; the editor takes focus again so that Back has a responder to restore
     await tap('search');
-    check((await session.state()).focus.editor === search?.id, 'search: the editor has focus before the result opens');
+    check((await session.state()).focus.editor === search.id, 'search: the editor has focus before the result opens');
     await tap('result-a');
     const detail = await session.state();
     check(detail.navigation.url === '/book/a' && detail.navigation.stack.length === 2, 'search: Home and its direct child are the only visits');
@@ -55,7 +56,7 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
     // taken it, as a hand-built app shows
     const back = await swipe(false, 0);
     check(back.navigation.url === '/' && back.slots.backs === 1 && back.slots.query === 'Fuji', 'search: a completed swipe keeps the query and reconciles Back once');
-    check(back.focus.editor === search?.id, 'search: UIKit restores first responder as Back completes');
+    check(back.focus.editor === search.id, 'search: UIKit restores first responder as Back completes');
     check(Math.abs(await scrolled() - offset) <= 1, 'search: the results return to their folded position');
     await tap('result-a');
     const stayed = await swipe(true, 1);

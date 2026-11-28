@@ -77,11 +77,13 @@ final class NativeCrop {
         view.layoutIfNeeded()
         guard holding == nil else { return }
         held.setObject(own, forKey: view)
-        // The box's animation ends on the first frame with nothing of its place or size in flight
-        FrameClock.shared.want(view, .nativeResize) { [weak self, weak view, weak owner] _ in
+        // The box's animation ends on the first frame with nothing of its place or size in flight. Capture the table,
+        // not the crop, so the hold ends after the crop has gone too; FrameClock forgets a view that has gone.
+        FrameClock.shared.want(view, .nativeResize) { [held = self.held, weak view, weak owner] _ in
             if let owner, owner.window != nil, Self.moving(owner.layer) { return }
-            guard let self, let view, let own = held.object(forKey: view) else { return }
+            guard let view else { return }
             FrameClock.shared.drop(view)
+            guard let own = held.object(forKey: view) else { return }
             held.removeObject(forKey: view)
             view.insetsLayoutMarginsFromSafeArea = own.fromSafeArea
             view.layoutMargins = own.insets

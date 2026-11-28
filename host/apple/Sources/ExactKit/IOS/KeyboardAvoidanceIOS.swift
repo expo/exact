@@ -393,6 +393,8 @@ extension Presenter {
 }
 
 extension Presenter {
+    /// Sends HTML's `cancel` to the search field `id` as the person closes its search, and says whether its action
+    /// called `preventDefault()`, which keeps the field's text (`HeaderSearch.cancelKeepsText`).
     package func searchCancelPreventsReset(_ id: UInt32) -> Bool {
         guard let session else { return false }
         let previous = defaultPrevented
@@ -402,7 +404,6 @@ extension Presenter {
         return defaultPrevented
     }
 }
-
 
 extension Presenter {
     /// The editor the keyboard types into: the first responder, where it is one of the session's mounts, its native

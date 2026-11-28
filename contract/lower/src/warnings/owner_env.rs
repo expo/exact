@@ -101,8 +101,7 @@ fn owner_spelling(value: &str) -> Option<String> {
                     Some(f) if !n.starts_with("--exact-safe-area-inset-") => {
                         format!("var({n}, {f})")
                     }
-                    Some(_) => format!("var({n})"),
-                    None => format!("var({n})"),
+                    _ => format!("var({n})"),
                 });
                 changed = true;
             }
@@ -148,7 +147,7 @@ mod tests {
         );
         assert_eq!(owner_spelling("env(keyboard-inset-height)"), None);
         assert_eq!(owner_spelling("env(titlebar-area-x)"), None);
-        // A fallback is kept, a function in it whole.
+        // A safe-area value drops its fallback; any other keeps it, a function in it whole.
         assert_eq!(
             owner_spelling("env(safe-area-inset-top, 0px)").as_deref(),
             Some("var(--exact-safe-area-inset-top)")
