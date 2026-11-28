@@ -70,9 +70,11 @@ extension Presenter {
     /// through its search, which holds the end back while UIKit moves the bar into search (`HeaderSearch.resign`).
     @discardableResult
     package func endEditing(pressed view: UIView? = nil) -> Bool {
+        #if os(iOS)
         // Rows in UIKit's search results leave that search field editing.
         if let view, let results = navigation.searchResultsSurface, view.isDescendant(of: results),
            editor?.headerSearch != nil { return false }
+        #endif
         if navigation.resignSearch() { return true }
         return presentations(includingRetiring: true).reduce(documentHost.endEditing(true)) { $1.endEditing(true) || $0 }
     }
