@@ -45,11 +45,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var modalNavigation: UINavigationController? { presentedNavigations.last }
     var navigation: UINavigationController? { modalNavigation ?? split?.front ?? primaryNavigation }
     /// The route on top of the stack in front: the one the person sees.
-    var activeRoute: RouteController? {
-        let top = (navigation?.topViewController ?? bootOwner?.route ?? primaryPlain?.route) as? RouteController
-        // Results drawn in the route on top are the route the person sees
-        return top
-    }
+    var activeRoute: RouteController? { (navigation?.topViewController ?? bootOwner?.route ?? primaryPlain?.route) as? RouteController }
     private(set) var syncing = false
     /// Child lists, commands and the greatest published sequence held for the next projection.
     private var heldSync: Batch?
@@ -1255,11 +1251,11 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             return
         }
         #endif
+        // Leave a column of a split UIKit is moving or about to move: its routes show as a step of that move, and laying
+        // its bars out now can assert (`SplitIOS.laysOutItself`). A pop in it is not lost: one UIKit committed was
+        // followed as it began (`willShow`), and a swipe is followed at its own end
         if columnLayoutHeld(navigationController) { return }
         followPops()
-        // A stack UIKit moves between the split's columns as it collapses or expands shows its routes as a step of
-        // that move: the move's report syncs the settled columns (`SplitIOS.splitViewControllerDidCollapse`)
-        if let split, split.moving, split.list === navigationController || split.detail === navigationController { return }
         if navigationController === more {
             followSelection(showing: viewController)
             if declineMoreRow(viewController) { return }

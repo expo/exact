@@ -49,12 +49,13 @@ extension NavigationHost {
     }
     #endif
 
-    /// Whether the stack whose first route is `root` splits; nil while the runner is busy.
+    /// Whether `nav` is a column of a split UIKit is moving, which lays its bars out itself.
     func columnLayoutHeld(_ nav: UINavigationController) -> Bool {
         if let split, split.holds(nav), split.laysOutItself { return true }
         return tabSplits.values.contains { $0.holds(nav) && $0.laysOutItself }
     }
 
+    /// Whether the stack whose first route is `root` splits; nil while the runner is busy.
     func splits(_ root: RouteController?) -> Bool? { splitRule(root).map { $0 != nil } }
 
     /// The split's two columns, each a navigation controller of its own

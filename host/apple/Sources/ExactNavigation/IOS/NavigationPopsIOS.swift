@@ -42,11 +42,11 @@ extension NavigationHost {
     }
 
     private func inFlight(_ route: RouteController) -> Bool {
-        if let last = route.lastStack {
-            if let split, split.paired, split.holds(last) { return false }
-            if tabSplits.values.contains(where: { $0.paired && $0.holds(last) }) { return false }
-        }
-        return route.held && !route.inStack && route.lastStack.map { stacks[ObjectIdentifier($0)] != nil } == true
+        guard let last = route.lastStack else { return false }
+        // A paired split's pops are followed by its own projection (`observeSplitPop`)
+        if let split, split.paired, split.holds(last) { return false }
+        if tabSplits.values.contains(where: { $0.paired && $0.holds(last) }) { return false }
+        return route.held && !route.inStack && stacks[ObjectIdentifier(last)] != nil
     }
 
     /// Whether `route` is in flight from a pop UIKit committed: any but a

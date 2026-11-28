@@ -184,20 +184,26 @@ extension SplitIOSTests {
         closing.animate(alongsideTransition: nil) { _ in closed = true }
         split.inspect(route, in: nav)
         until("the close's transition is over") { closed && split.controller.transitionCoordinator == nil && !agent.nativeInFlight() }
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) // the delegate's reports, queued
+        waitForMainQueue("the delegate's queued report")
         XCTAssertTrue(nav.viewControllers.first === route, "the inspector keeps its route: \(nav.viewControllers)")
         XCTAssertTrue(split.inspector === nav)
         XCTAssertTrue(split.controller.isShowing(.inspector), "the column shows again")
         XCTAssertEqual(reported, 0, "the superseded close is no person's")
     }
 
+    /// The agent's `back` while the inspector's column shows the visit above the notes goes back past both, as UIKit's
+    /// pop does (the inspector, LLP 1127 §7): the columns and the router end at the book
     func testTheAgentsBackUnderTheInspectorEndsWhereUIKitsBackDoes() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("the inspector's column is iOS 26's") }
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
         let (session, agent, split) = try inspectedNotes()
+        let navigation = session.presenter.navigationHost, visits = navigation.shownKeys
         let book = try XCTUnwrap(split.detail.viewControllers.first)
         XCTAssertNil(agent.back()["error"])
-        until("the inspector and notes close") { split.detail.topViewController === book && split.inspecting == nil }
+        until("the inspector and notes close, and the router follows") {
+            split.detail.topViewController === book && split.inspecting == nil && navigation.shownKeys == Array(visits.prefix(2))
+                && !agent.nativeInFlight()
+        }
     }
 
     /// UIKit's pop of the detail's top, the Back button's, while the inspector's column shows the visit above it goes

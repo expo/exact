@@ -94,7 +94,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     var barSpaces: [UInt32: UIBarButtonItem] = [:]
     /// The header's search field as UIKit's search controller (§9.6).
     var search: HeaderSearch?
-    var hidesBack = false
     #if os(iOS)
     /// Where UIKit had put the search field when the route's filter was last projected (`searchLayout`, `scope`).
     var searchLayoutRead: [Int]?

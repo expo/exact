@@ -473,7 +473,8 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             empty(nav)
             endSlide()
         }
-        if let coordinator = controller.transitionCoordinator { coordinator.animate(alongsideTransition: nil) { finish($0.isCancelled) } } else { finish(false) }
+        // A coordinator that queues nothing (`animate` answers false) runs no completion, so the close finishes now
+        if controller.transitionCoordinator?.animate(alongsideTransition: nil, completion: { finish($0.isCancelled) }) != true { finish(false) }
         #endif
     }
 
@@ -840,7 +841,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     func splitViewController(_ svc: UISplitViewController, didHide column: UISplitViewController.Column) {
         #if os(iOS)
         guard #available(iOS 26.0, *), column == .inspector, closing == nil, !svc.isCollapsed else { return }
-        DispatchQueue.main.async { if !svc.isShowing(.inspector) { self.inspectorClosed() } }
+        DispatchQueue.main.async { [weak self] in if !svc.isShowing(.inspector) { self?.inspectorClosed() } }
         #endif
     }
 

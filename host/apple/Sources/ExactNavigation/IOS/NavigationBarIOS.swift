@@ -727,8 +727,7 @@ extension NavigationHost {
                 self.restAtTop(sv, in: c)
             }
         }
-        c.hidesBack = shape?.authoredBack == true || (c.pushed && !canGoBack) // Keep UIKit's Back on split roots
-        item.hidesBackButton = c.hidesBack
+        item.hidesBackButton = shape?.authoredBack == true || (c.pushed && !canGoBack) // Keep UIKit's Back on split roots
         item.leftItemsSupplementBackButton = true
         #endif
         c.barPresses = []

@@ -79,7 +79,7 @@ extension SplitIOSTests {
         until("the list shows") { !split.nested && !agent.nativeInFlight() }
         XCTAssertTrue(split.kept.first === page, "UIKit keeps the page")
         try tap(session, "row-forget")
-        until("the root says none") { !agent.nativeInFlight() }
+        untilRestoreNone(session)
         waitForMainQueue("the turn a Back would follow in")
         XCTAssertEqual(navigation.selectedKey, page.key, "the router keeps the page")
         XCTAssertTrue(split.kept.first === page, "UIKit still keeps it")
@@ -96,7 +96,7 @@ extension SplitIOSTests {
         let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
         let split = try split(session)
         try tap(session, "row-forget")
-        until("the root says none") { !agent.nativeInFlight() }
+        untilRestoreNone(session)
         try tap(session, "row-a")
         until("the book is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
         try tap(session, "notes-a")
@@ -135,7 +135,7 @@ extension SplitIOSTests {
         until("UIKit's drag shows the list beneath") { library.viewIfLoaded?.window != nil }
         pop.interaction.update(0.4)
         session.presenter.press(forget)
-        until("the root says none") { session.presenter.views.values.contains { $0.props["navigationSplitRestore"] == "none" } }
+        untilRestoreNone(session)
         pop.interaction.finish()
         pop.interactive = false
         until("back at the list") { !split.nested && split.list.transitionCoordinator == nil && !agent.nativeInFlight() }
@@ -145,13 +145,18 @@ extension SplitIOSTests {
         XCTAssertNil(navigation.restDifference, "at rest")
     }
 
+    /// Waits until the stack's first route says `navigationSplitRestore="none"`.
+    private func untilRestoreNone(_ session: ExactSession) {
+        until("the root says none") { session.presenter.views.values.contains { $0.props["navigationSplitRestore"] == "none" } }
+    }
+
     /// Under `navigationSplitRestore="none"`, `back` from the page to the folded list takes the page out of the router
     /// and UIKit, and an unfold shows the empty detail.
     private func closesUnderRestoreNone(_ back: (SplitIOS, Agent) -> Void) throws {
         let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
         let split = try split(session)
         try tap(session, "row-forget")
-        until("the root says none") { !agent.nativeInFlight() }
+        untilRestoreNone(session)
         try tap(session, "row-page")
         until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
         let page = try XCTUnwrap(split.detailRoutes.first)

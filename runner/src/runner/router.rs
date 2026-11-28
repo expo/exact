@@ -52,7 +52,8 @@ pub trait Routing {
     fn take_refusals(&self) -> Vec<String>;
     /// The pending change, once.
     fn take_change(&mut self) -> Option<RouterChange>;
-    /// The number of committed router assignments, including equal values.
+    /// The number of committed router assignments that returned a new value, an equal one included: a handler that
+    /// leaves the router as it was counts none.
     fn revision(&self) -> u64;
     /// The visit opened as the top, or moved to another location, with that
     /// location, once: the latest commit since the last take that changed the
@@ -1171,7 +1172,8 @@ impl<D: DataSource> Runner<D> {
         self.router.as_mut()?.take_change()
     }
 
-    /// The count of committed router assignments, including same-visit navigation.
+    /// The number of committed router assignments that returned a new value, an equal one included: a handler that
+    /// leaves the router as it was counts none.
     pub fn router_revision(&self) -> u64 {
         self.router.as_ref().map_or(0, |r| r.revision())
     }

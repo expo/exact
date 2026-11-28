@@ -501,8 +501,8 @@ extension NavigationHost: NavigationHosting {
         return boxes
     }
 
-    /// The editor and collapsed button both belong to the top route's search controller.
     #if os(iOS)
+    /// The editor and collapsed button both belong to the top route's search controller.
     private func searchRoute(for node: NodeView) -> (RouteController, UINavigationController, HeaderSearch)? {
         guard node.headerSearch != nil, !ExactEnv.authoredChrome, !holdsAgentTargets, !isInactiveRoute(containing: node) else { return nil }
         for route in controllers.values {

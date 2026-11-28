@@ -472,7 +472,7 @@ impl NavPlace {
                 attrs.iter().find(|a| a.name == "navigationBack").unwrap().span,
             );
         }
-        // @ref LLP 1127 — an inspector is a sheet a wide split shows beside its
+        // @ref LLP 1127 §7 — an inspector is a sheet a wide split shows beside its
         // detail, so it is said on a sheet route.
         if let Some(a) = attrs.iter().rev().find(|a| a.name == "navigationInspector") {
             // A bound presentation may be a sheet; a literal one must be.

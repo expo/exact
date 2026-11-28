@@ -989,7 +989,7 @@
       "id": 352,
       "name": "navigationInspector",
       "kind": "bool",
-      "_comment": "LLP 1127: on a sheet route (`navigationPresentation=\"modal\"`), the sheet is an inspector: where iOS shows its stack as an expanded split, the route is the split's inspector column beside the detail, as SwiftUI's `inspector(isPresented:)` is; a compact width and every other host keep the sheet."
+      "_comment": "@ref LLP 1127 §7, which leaves the inspector without a decision yet: on a sheet route (`navigationPresentation=\"modal\"`), the sheet is an inspector: where iOS shows its stack as an expanded split, the route is the split's inspector column beside the detail, as SwiftUI's `inspector(isPresented:)` is; a compact width and every other host keep the sheet."
     },
     {
       "id": 110,
