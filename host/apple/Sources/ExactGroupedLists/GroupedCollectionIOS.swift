@@ -68,7 +68,12 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
+        // Once Exact's own writes to a controller above settle (LLP 1123 D11), so the list reads the settled band
+        SafeAreaSteps.react(self) { [weak self] in self?.placementChanged() }
     }
+    /// UIKit changed the collection's safe area, or put it in a window, with no mount of the list: the list places it
+    /// by its reach again (`GroupedListView.placeReach`)
+    var placementChanged: () -> Void = {}
     /// An inset UIKit moves outside a layout of the list reaches the arrangement, as a plain scroller's does
     /// (`ScrollView.adjustedContentInsetDidChange`).
     override func adjustedContentInsetDidChange() {
@@ -86,6 +91,9 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     var sideSafeArea: (left: CGFloat, right: CGFloat) = (0, 0) {
         didSet {
             guard sideSafeArea != oldValue else { return }
+            let safe = safeAreaInsets
+            guard max(safe.left, sideSafeArea.left) != max(safe.left, oldValue.left)
+                || max(safe.right, sideSafeArea.right) != max(safe.right, oldValue.right) else { return }
             safeIndicators.sync(self)
             collectionViewLayout.invalidateLayout()
         }
@@ -98,12 +106,14 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     }
     /// What `sideSafeArea` adds on each side to the safe area UIKit gives the collection, which the sections take.
     var sideBand: (left: CGFloat, right: CGFloat) {
-        (max(0, sideSafeArea.left - safeAreaInsets.left), max(0, sideSafeArea.right - safeAreaInsets.right))
+        let safe = safeAreaInsets
+        return (max(0, sideSafeArea.left - safe.left), max(0, sideSafeArea.right - safe.right))
     }
     /// The depth the cards are inset from on each side, UIKit's safe area or `sideSafeArea`, whichever is deeper, top
     /// right bottom left, which D14's writer leaves to the layout.
     package var consumedBand: [CGFloat] {
-        [0, max(safeAreaInsets.right, sideSafeArea.right), 0, max(safeAreaInsets.left, sideSafeArea.left)]
+        let safe = indicatorSafeArea
+        return [0, safe.right, 0, safe.left]
     }
 
     /// UIKit changed the margins it gives the list's cells, or showed the
@@ -116,7 +126,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { marginsChanged() }
+        if window != nil { marginsChanged(); placementChanged() }
     }
 
     weak var listNode: NodeView?
@@ -134,10 +144,16 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// The sections' inset regions as the layout last took them (`insetsReferences`).
     private var referred: [UIContentInsetsReference?] = [nil, nil, nil]
     private var insets: [(clip: CALayer, caster: InsetShadowCaster)] = []
+    private var hasCardShadowStyle = false
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        paintCardShadows()
+        var paintsShadows = hasCardShadowStyle
+        #if os(iOS)
+        // Reordering defers projection sync while card styles can still change.
+        paintsShadows = paintsShadows || (contact != nil && reorderList?.movingRow != nil)
+        #endif
+        if paintsShadows { paintCardShadows() }
     }
 
     /// How far a section's card's outer shadows reach; nil when it casts none.
@@ -167,6 +183,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// came, went or changed its reach, or the regions the list's insets
     /// are measured from changed, then casts every card's shadows.
     func castCardShadows() {
+        hasCardShadowStyle = (0..<numberOfSections).contains { card($0)?.mayCastGroupedCardShadow == true }
         let references = insetsReferences
         if referLayoutInsets(references[0]) || references != referred || (0..<numberOfSections).contains(where: { outerReach($0) != decorated[$0] }) {
             collectionViewLayout.invalidateLayout()

@@ -518,6 +518,12 @@ none offered; waived by James, whom Charlie gave the call (James, 2026-11-21:
 "Charlie has given us permission to make decisions"). Still out: a readout as
 an item on the Mac, Android and tvOS; a header per platform in an app that
 ships iOS; the heading's own box drawn as written.
+**Route header typography (Charlie, 2026-11-24, "recs ok").** Unblocks one
+`font-family` on an iOS route's header for its title, item titles and Back title
+(LLP 1141.004 D1). The heading can override the title alone. Take: a header
+that sets the family owns the route's bar fonts, including any its Swift hatch
+sets (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel").
+A native button still refuses `font-family`.
 **Expanded (Charlie, 2026-10-03: "A native grouped-list role mapped to
 UICollectionView list layout"):** `list appearance="auto"` is a grouped list
 (LLP 1084): sections with a header and footer, rows read by shape, UIKit's
@@ -804,6 +810,8 @@ change can break.
   file. If a platform needs different behavior, that is a branch inside the component or
   a bug in the presenter. A terminal entry (LLP 1101) is a separate application root on
   a separate medium, not a platform override; GUI surfaces still have one source.
+
+**Live reads (panel, 2026-11-25).** AW1 lets a chat snapshot catch up after an event changes its `with` counter during an equal plain HTTP read. The kept reply lands, followed by one ordinary ask (LLP 1054.000.000 D3, LLP 1162 D2).
 
 **Package calls in one answer (Charlie, 2026-11-24, "recs ok").** The overlap experiment kept a live call's state in several places that fell out of step under review, so package calls remain sequential within an answer. Before reopening LLP 1162 D2, land one durable record per admitted call in a refactor that preserves scheduling.
 
@@ -2226,6 +2234,13 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   good for the sending app to be able to choose a name optionally if the
   host platform makes it easy"):** `names=` beside `files=` gives the name
   a destination is offered for each file, where the host takes one.
+  **Amended (LLP 1094.000 D4 and D16; James Ide, 2026-11-26: "What
+  features are expected on each host platform? Ensure we have support for
+  each of those."):** a drag that gathers several nodes, by a tap on each
+  on iOS and iPadOS; and `dragstart` and `dragend` on a draggable node, as
+  notifications after the platform began the drag and once it ended,
+  `dragend`'s `DragEvent.dropEffect` its outcome, on iOS, iPadOS, macOS, the
+  web, Android and Linux. `drag` stays out.
   **Expanded (LLP 1094.001; the waiver that covers LLP 1094.000, no take;
   James Ide, 2026-11-23: "Yes, we have a waiver"):** drags into the app:
   `drop`'s `DragEvent` carries the drag's `text` and `url` beside its

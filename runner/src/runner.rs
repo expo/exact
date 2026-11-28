@@ -42,7 +42,7 @@ pub use field::{FieldSelection, InputDetails, SelectionDirection};
 mod host_kinds;
 pub use host_kinds::{HistorySwipe, ScrollDrag};
 mod pointer;
-pub use pointer::{AtomEvent, DropEvent, MouseEvent, PointerEvent, WheelEvent};
+pub use pointer::{AtomEvent, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent};
 mod intersect;
 mod mounted_reorder;
 mod reorder;
@@ -173,6 +173,7 @@ pub use wakes::WakeHow;
 mod abort_tests;
 mod canvas_performance;
 mod split;
+mod stream_fixture_spec;
 mod surface_record;
 mod text_axes;
 mod time;
@@ -190,7 +191,7 @@ pub use carry::Carried;
 pub use checkpoint::Checkpoint;
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
 use exact_plan::{ActionsId, Code, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
-pub use router::{launch_matches, routing, RouterChange, Routing};
+pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
 pub use split::{press_writes_router, RouteInspector, StackSplit};
 pub use uploads::{UploadEnd, UploadMark};
 
@@ -295,9 +296,8 @@ struct PendingReq {
     sent: bool,
     /// A stream's: the grant line that admits it (`state.streams`).
     grant: Option<String>,
-    /// A topic its resource watches changed while it was in flight: its
-    /// reply lands, then the resource is asked again (LLP 1016.002 D4).
-    ask_again: bool,
+    /// Changes owed one ask when this answer lands (LLP 1054.000.000 D3).
+    ask_again: resources::AskAgain,
     /// Module work wrote the store while it was in flight, leaving this store
     /// revision: until another write, its answer stands (LLP 1146 §2.3).
     module_again: Option<u64>,
@@ -316,6 +316,10 @@ struct PendingReq {
     held: bool,
     long_poll: bool,
     replied: bool,
+    /// A scripted stream fixture delivered its open batch (or opened empty/parked):
+    /// `clock data` no longer waits on it while `pending(r)` still waits for the first mapped value.
+    fixture_opened: bool,
+    stream_meta: Option<Box<advance::stream_fixtures::StreamReqMeta>>,
     /// Never sent: when a resource an overrun refused is asked again (`overrun.rs`).
     reask_at: Option<f64>,
     /// The launch's own ask (its target was in `Runner::launch` when asked),
@@ -349,7 +353,11 @@ impl PendingReq {
     /// Waited on by a clock (a jump, `clock settle`, `clock data`): in flight, not held (D8, D9),
     /// not a re-ask's wait (no I/O: the agent's settle goes to its time, `overrun.rs`).
     fn waited(&self) -> bool {
-        self.in_flight() && !self.quiet() && !self.replied && self.reask_at.is_none()
+        self.in_flight()
+            && !self.quiet()
+            && !self.replied
+            && !self.fixture_opened
+            && self.reask_at.is_none()
     }
 
     /// A request with effects the host has not refused at admission, and no
@@ -1041,6 +1049,7 @@ impl<D: DataSource> Runner<D> {
         };
         runner.seams.modules.launch_substitutes(&mut runner)?;
         runner.record_replacement(carried);
+        runner.restore_carried_share(carried);
         runner.init_slots(carried, launch)?;
         runner.carry_modes(carried.map_or(&[], |c| &c.modes));
         runner.ask_kept_scheme();
@@ -1334,6 +1343,20 @@ impl<D: DataSource> Runner<D> {
             .iter()
             .map(|h| self.plan.handler(h).event)
             .collect()
+    }
+
+    /// Whether a live view handles any of `kinds`, from the views the runner
+    /// created, without collecting them (LLP 1094.000 D15: a window whose
+    /// nodes hear a drag's events scrolls under a drag).
+    pub fn hears_any(&self, kinds: &[EventKind]) -> bool {
+        self.ids.sites().any(|(view, node)| {
+            let handlers = self.plan.node(node).handlers;
+            handlers.len > 0
+                && handlers
+                    .iter()
+                    .any(|h| kinds.contains(&self.plan.handler(h).event))
+                && self.kernel.node(view).is_some()
+        })
     }
 
     /// All live listener declarations (bulk host creation), from the views

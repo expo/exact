@@ -1871,6 +1871,24 @@ development profile, `production` otherwise; CloudKit uses `Development` and
 `Contents/embedded.provisionprofile`, and always assembles the `.app`, where
 the profile holds.
 
+To prepare a native Mac app for a separate Developer ID signer, run
+`bun exact.mjs mac --distribution --unsigned --json`. The ad-hoc `.app` keeps
+production update trust and the baked HTTPS callback requirements in
+`Contents/Resources/receipt.json` (`build.compat`), isolates its bake output,
+capture, standalone products and `.app` under `unsigned/` so signed or local
+builds and publish receipts are untouched, and reports `requiresResigning: true`
+in the `--json` output only (not inside `receipt.json`). The build embeds no
+profile or restricted entitlements and refuses other profile requirements,
+extensions, `--run`, `EXACT_MAC_PROFILE`, `EXACT_PROFILE`, and any
+`EXACT_DEVELOPER_ID` other than `-`. Before distribution, the signer must verify
+the receipt, embed a matching Developer ID profile, sign inside out with
+hardened runtime, a secure timestamp and the derived entitlements (including
+re-signing `Contents/MacOS/libexact_gpu*.dylib` in place, whose `code_digest`
+excludes the signature blob), and notarize. Any whole-file-verified
+`Contents/Resources/rust/*.dylib` companions must arrive already signed for the
+final app's team (for example via `EXACT_RUST_SIGN_IDENTITY`) and remain
+untouched, because re-signing them changes the verified bytes.
+
 With no profile that fits, a development build signs none of them and says,
 for each grant, what the app then reports (`available: false`,
 `NotSupportedError`). A release build is refused (`grant-needs-profile`) for
@@ -3002,10 +3020,15 @@ its presented frame. An iframe or a snapshot-capable native view supplies
 its guest picture. Other Metal and OpenGL layers need a snapshot from
 their owner. Video contributes the displayed frame when the player makes
 it readable. Playing or protected video can withhold its frame, and a
-live camera preview exposes no displayed buffer. If a point needs missing
-pixels, the reply names the node and the reason. An opaque cover can still
-be sampled. On iOS 27 the layer renderer clips native extended-range
-gradients and omits layer shadows.
+live camera preview exposes no displayed buffer. On macOS, native glass
+(`NSGlassEffectView`) has no CPU pixels, so its content composites over an
+unavailable backdrop: opaque content samples normally while bare or
+translucent glass pixels refuse. Inside a glass group (`NSGlassEffectContainerView`),
+direct glass members composite above ordinary group siblings and potential merge bridges
+within `spacing` refuse conservatively. If a point needs missing pixels, the reply
+names the node and the reason. An opaque cover can still be sampled. On iOS 27
+the layer renderer clips native extended-range gradients and omits layer
+shadows.
 
 On iOS and the JS web target, `check` and `verify` count the part of
 `-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
@@ -3842,9 +3865,29 @@ message's ceiling, wait for the runtime; one more ends the stream with
 receive-only socket's says `4096 messages`) after the mapper has seen those
 waiting, so nothing is dropped unseen. `coalesced` is 0 for every event: only
 an upload's progress folds (below). The end is
-`{type: 'error', kind, message, status}`: `kind` is `Network` (the far side
+`{type: 'error', kind, message, status, headers?}`: `kind` is `Network` (the far side
 closed: `the socket closed (1000)`), `Refused` (outside the grants), `Aborted`,
-or `Response` with the status and body of a reply that was not an event stream.
+or `Response` with the status, immutable `headers` (`Headers`), and body of a
+reply that was not an event stream.
+
+Pass `exactStreamOpen: true` beside `exactStream` on an `http:`/`https:` event
+or byte stream to receive one standalone `open` event before any event or byte
+chunk when the 2xx response opens:
+`{type: 'open', status, headers, data: '', lastEventId: '', coalesced: 0}`,
+where `headers` is an immutable WHATWG `Headers` (on the web wasm target's
+unhardened browser realms, `Headers` carries no guard, as for `Response.headers`;
+LLP 1016.000 D12). Check `event.type === 'open' && event.headers` to
+distinguish the host's open event from a server-sent `event: open`. Receiving
+the head counts as the stream's first message for `pending` and `clock settle`
+once mapped, and does not reset `exactIdleTimeout` (only body bytes count, D11).
+On Apple hosts, `NSURLSession` delays delivering the head until the first body
+bytes arrive (content sniffing); servers that need `open` before the first
+application event should flush an initial SSE comment (`:\n\n`). On the web,
+cross-origin servers must list custom headers in `Access-Control-Expose-Headers`.
+`exactStreamOpen` must be a boolean; `true` without `exactStream` or on a
+WebSocket, non-HTTP scheme, long poll, upload, listener, or child process throws
+a `TypeError` before I/O. A bundle that names `exactStreamOpen` needs
+`typescriptRuntime` 20.
 
 For authentication, use the runnable [single-use ticket recipe](recipes/socket-ticket.md):
 an authorized HTTPS request obtains a ticket, and a second source opens its WSS
@@ -3977,6 +4020,18 @@ and reads each message with `Message::sent()`; the Rust module seam refuses
 it. An upload that must finish after the person leaves the app is a
 background transfer instead ([recipe](recipes/background-transfers.md), LLP
 1133.017), whose progress a live source reports at most once a second.
+
+For an event feed that signals a separate snapshot, write
+`resource view = load() with live.seq`. If `load` returns the same single
+plain HTTP read in flight, its reply lands with the newest arguments. One ordinary
+ask follows its success or failure, however many times `seq` changed.
+The view keeps its last answer while that read runs. A change confined to
+call arguments keeps the equal request without a follow-up. Use `refresh`
+to replace the read immediately. Keep the signal out of the request itself
+so a source returning a constant `Later(GET /state)` lets slow reads land.
+A plain TypeScript `fetch` produces a fresh promise and can still replace
+the pending read (LLP 1054.000.000 D3). Uploads keep their once-per-identity
+record. Streams follow their existing transport rules.
 
 A **long poll** (LLP 1016.000 D8) is a stream with `exactLongPoll: {cursor,
 from}` beside `exactStream`, for an endpoint that holds each request until it
@@ -6472,7 +6527,8 @@ component Reopen
 
 A `drop` hands its action a `DragEvent` whose `files` are `doc:` handles of
 any type, a folder's included, whose `text` is the drag's plain text and
-whose `url` is its link, each `""` when it has none; a `paste`'s
+whose `url` is its link, each `""` when it has none, and whose `dropEffect`
+is `"copy"`; a `paste`'s
 `ClipboardEvent` has `files` too, image data with no file (a screenshot) as
 one `image.png`. Read files as any `doc:` path, under `fs.read doc:/`;
 `storage.fs.stat(path).isDirectory` tells a folder. A file drag over a

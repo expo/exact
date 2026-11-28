@@ -91,49 +91,39 @@ fn unpack_radii(packed: vec2<u32>) -> vec4<f32> {
                      f32(packed.y & 65535u), f32(packed.y >> 16u)) / 16.0;
 }
 
-fn rounded_distance(p: vec2<f32>, rect: vec4<f32>, r: vec4<f32>) -> f32 {
-    let lo = rect.xy;
-    let hi = lo + rect.zw;
-    if p.x < lo.x + r.x && p.y < lo.y + r.x {
-        return length(p - (lo + vec2<f32>(r.x))) - r.x;
-    }
-    if p.x > hi.x - r.y && p.y < lo.y + r.y {
-        return length(p - vec2<f32>(hi.x - r.y, lo.y + r.y)) - r.y;
-    }
-    if p.x > hi.x - r.z && p.y > hi.y - r.z {
-        return length(p - (hi - vec2<f32>(r.z))) - r.z;
-    }
-    if p.x < lo.x + r.w && p.y > hi.y - r.w {
-        return length(p - vec2<f32>(lo.x + r.w, hi.y - r.w)) - r.w;
-    }
-    let q = abs(p - (lo + hi) * 0.5) - rect.zw * 0.5;
-    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
-}
-
 fn shape_coverage(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>, pixel: vec2<f32>) -> f32 {
-    // Deep inside the shape and off every corner arc, the evaluation below
-    // gives exactly 1, so return it early. There all three samples take the
-    // straight-edge branch with q < 0, so each distance is max(q.x, q.y). With
-    // coordinates under 2^15, f32 rounding keeps each component of `normal`
-    // within 0.015, so `width` is at most 1.5 * (pixel.x + pixel.y) or 0.00001;
-    // -distance is at least 2 * (pixel.x + pixel.y) and 0.05, so
-    // 0.5 - distance / width is at least 1.83 and clamps to exactly 1. Being
-    // 0.05 clear of every radius on one axis keeps the samples, 0.01 away, off
-    // the corner branches. A NaN fails a comparison and takes the full path.
     let lo = rect.xy;
     let hi = lo + rect.zw;
-    let q = abs(p - (lo + hi) * 0.5) - rect.zw * 0.5;
-    let depth = max(q.x, q.y);
-    if depth <= -2.0 * (pixel.x + pixel.y) && depth <= -0.05
-        && all(vec4<f32>(min(q.x, q.y)) <= -0.05 - radii)
-        && all(abs(vec4<f32>(lo, hi)) < vec4<f32>(32768.0)) {
-        return 1.0;
+    let q = max(lo - p, p - hi);
+    let px = max(pixel, vec2<f32>(0.00001));
+    let box_d_px = max(q.x / px.x, q.y / px.y);
+    var d_px = box_d_px;
+    if p.x < lo.x + radii.x && p.y < lo.y + radii.x {
+        let v = p - (lo + vec2<f32>(radii.x));
+        let len = length(v);
+        let grad = select(vec2<f32>(0.70710678), abs(v) / select(1.0, len, len > 0.0), len > 0.0);
+        d_px = max((len - radii.x) / max(length(grad * pixel), 0.00001), box_d_px);
+    } else if p.x > hi.x - radii.y && p.y < lo.y + radii.y {
+        let v = p - vec2<f32>(hi.x - radii.y, lo.y + radii.y);
+        let len = length(v);
+        let grad = select(vec2<f32>(0.70710678), abs(v) / select(1.0, len, len > 0.0), len > 0.0);
+        d_px = max((len - radii.y) / max(length(grad * pixel), 0.00001), box_d_px);
+    } else if p.x > hi.x - radii.z && p.y > hi.y - radii.z {
+        let v = p - (hi - vec2<f32>(radii.z));
+        let len = length(v);
+        let grad = select(vec2<f32>(0.70710678), abs(v) / select(1.0, len, len > 0.0), len > 0.0);
+        d_px = max((len - radii.z) / max(length(grad * pixel), 0.00001), box_d_px);
+    } else if p.x < lo.x + radii.w && p.y > hi.y - radii.w {
+        let v = p - vec2<f32>(lo.x + radii.w, hi.y - radii.w);
+        let len = length(v);
+        let grad = select(vec2<f32>(0.70710678), abs(v) / select(1.0, len, len > 0.0), len > 0.0);
+        d_px = max((len - radii.w) / max(length(grad * pixel), 0.00001), box_d_px);
+    } else if q.x > 0.0 && q.y > 0.0 {
+        let len = length(q);
+        let grad = select(vec2<f32>(0.70710678), q / select(1.0, len, len > 0.0), len > 0.0);
+        d_px = len / max(length(grad * pixel), 0.00001);
     }
-    let distance = rounded_distance(p, rect, radii);
-    let normal = vec2<f32>(rounded_distance(p + vec2<f32>(0.01, 0.0), rect, radii),
-                          rounded_distance(p + vec2<f32>(0.0, 0.01), rect, radii)) - vec2<f32>(distance);
-    let width = max(dot(abs(normal) * 100.0, pixel), 0.00001);
-    let alpha = clamp(0.5 - distance / width, 0.0, 1.0);
+    let alpha = clamp(0.5 - d_px, 0.0, 1.0);
     return select(0.0, alpha, all(rect.zw > vec2<f32>(0.0)));
 }
 
@@ -322,10 +312,10 @@ fn blur_pixel(v: Vertex) -> vec4<f32> {
 }
 
 // Each mip dimension falls by at most three, including odd source dimensions.
-fn area_pixel(v: Vertex) -> vec4<f32> {
+fn area_pixel(position: vec2<f32>, rect: vec4<f32>, uv: vec4<f32>) -> vec4<f32> {
     let source_size = vec2<f32>(textureDimensions(picture));
-    let ratio = source_size * v.uv.zw / v.rect.zw;
-    let lo = (floor(v.position.xy) - v.rect.xy) * ratio + v.uv.xy * source_size;
+    let ratio = source_size * uv.zw / rect.zw;
+    let lo = (floor(position) - rect.xy) * ratio + uv.xy * source_size;
     let hi = lo + ratio;
     var sum = vec4<f32>(0.0);
     for (var y = i32(floor(lo.y)); y < i32(ceil(hi.y)); y++) {
@@ -336,6 +326,25 @@ fn area_pixel(v: Vertex) -> vec4<f32> {
         }
     }
     return sum / (ratio.x * ratio.y);
+}
+
+@vertex
+fn vs_mip(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let corner = vec2<f32>(f32(i & 1u), f32(i >> 1u));
+    return vec4<f32>(corner * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
+}
+
+@fragment
+fn fs_mip(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    let source = textureDimensions(picture);
+    // Even levels cover four whole texels, in the area filter's accumulation order.
+    if all((source & vec2<u32>(1u)) == vec2<u32>(0u)) {
+        let a = vec2<i32>(p.xy) * 2;
+        return (textureLoad(picture, a, 0) + textureLoad(picture, a + vec2<i32>(1, 0), 0)
+            + textureLoad(picture, a + vec2<i32>(0, 1), 0) + textureLoad(picture, a + vec2<i32>(1, 1), 0)) * 0.25;
+    }
+    let size = max(source / vec2<u32>(2u), vec2<u32>(1u));
+    return area_pixel(p.xy, vec4<f32>(0.0, 0.0, vec2<f32>(size)), vec4<f32>(0.0, 0.0, 1.0, 1.0));
 }
 
 fn luminosity(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.3, 0.59, 0.11)); }
@@ -442,7 +451,7 @@ fn fs_main(v: Vertex) -> @location(0) vec4<f32> {
             let gray = dot(c.rgb, vec3<f32>(0.213, 0.715, 0.072));
             color = vec4<f32>(clamp(vec3<f32>(gray) + v.param.x * (c.rgb - vec3<f32>(gray)), vec3<f32>(0.0), vec3<f32>(c.a)), c.a);
         }
-        case 8u: { color = area_pixel(v); }
+        case 8u: { color = area_pixel(v.position.xy, v.rect, v.uv); }
         default: { alpha = 0.0; }
     }
     if (flags & 536870912u) != 0u {
@@ -471,3 +480,5 @@ fn fs_main(v: Vertex) -> @location(0) vec4<f32> {
     }
     return color * alpha;
 }
+
+@fragment fn fs_flat_fill(v: Vertex) -> @location(0) vec4<f32> { return v.color; }
