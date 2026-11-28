@@ -167,8 +167,10 @@ final class AnimatedRasterTests: XCTestCase {
         p.views[1] = node; p.viewport.addSubview(node)
         node.frame = CGRect(x: 0, y: 32, width: 16, height: 16); node.loadGeneration = 1
         if let rendering { node.applyStyle(["image_rendering": .string(rendering)]) }
-        loader.load(node, source: "data:image/gif;base64," + (try Data(contentsOf: url)).base64EncodedString(),
-                    resolver: AssetResolver(root: url.deletingLastPathComponent()))
+        // The loader holds its resolver weakly: the test keeps it while the picture decodes
+        let resolver = AssetResolver(root: url.deletingLastPathComponent())
+        defer { withExtendedLifetime(resolver) {} }
+        loader.load(node, source: "data:image/gif;base64," + (try Data(contentsOf: url)).base64EncodedString(), resolver: resolver)
         waitFor("the image's raster", facts: { "\(loader.diagnostics), generation \(node.loadGeneration)" }) { node.raster != nil }
         p.session = s
         node.applyImageLayer()
