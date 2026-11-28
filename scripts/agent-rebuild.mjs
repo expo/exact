@@ -84,22 +84,16 @@ export function treeDifference(before, after) {
 }
 
 /**
- * The boxes that differ by a point or more, or that one build shows and the other does not; one whose parent's box
- * differs too is left to its parent's line.
+ * The boxes that differ by a point or more; one whose parent's box differs too is left to its parent's line. A box only
+ * one build shows is not compared: a list that recycles its rows shows other rows at another scroll offset.
  */
 export function frameDifferences(before, after) {
   const differs = new Map();
   for (const [key, was] of before.boxes) {
     const now = after.boxes.get(key);
-    if (!now || was.box.some((v, i) => Math.abs(v - now.box[i]) >= 1)) differs.set(key, { was, now });
+    if (now && was.box.some((v, i) => Math.abs(v - now.box[i]) >= 1)) differs.set(key, { was, now });
   }
-  for (const [key, now] of after.boxes) if (!before.boxes.has(key)) differs.set(key, { now });
   const box = ([x, y, w, h]) => `(${x}, ${y}) ${w}×${h}`;
-  const kept = 'the host kept layout from what happened before, which a person sees until something re-renders';
-  return [...differs.values()].filter(({ was, now }) => !differs.has((was ?? now).parent)).map(({ was, now }) => {
-    const name = was ? named(was.node.id, before.byId) : named(now.node.id, after.byId);
-    if (!now) return `${name} is shown at ${box(was.box)} after the steps and not when built fresh: ${kept}`;
-    if (!was) return `${name} is not shown after the steps and is at ${box(now.box)} when built fresh: ${kept}`;
-    return `${name} is at ${box(was.box)} after the steps and at ${box(now.box)} when built fresh: ${kept}`;
-  });
+  return [...differs.values()].filter(({ was }) => !differs.has(was.parent)).map(({ was, now }) =>
+    `${named(was.node.id, before.byId)} is at ${box(was.box)} after the steps and at ${box(now.box)} when built fresh: the host kept layout from what happened before, which a person sees until something re-renders`);
 }

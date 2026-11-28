@@ -22,11 +22,6 @@ test('a box a fresh build places elsewhere is named once, by its outermost node,
   // A list that moved names the list, not each row inside it
   const moved = placed(tree([9, 10, 11, 12]), { ...frames([9, 10, 11, 12], [20, 10, 324, 44]), 10: [20, 0, 344, 600] });
   expect(frameDifferences(before, moved).map((l) => l.split(' is at')[0])).toEqual(['info-list']);
-  // A list one build shows and the other does not names the list, not each row inside it, either way round
-  const { 10: _list, 11: _row, ...unlisted } = frames([9, 10, 11, 12], [0, 10, 364, 44]);
-  const hidden = placed(tree([9, 10, 11, 12]), unlisted);
-  expect(frameDifferences(before, hidden)).toEqual([expect.stringMatching(/^info-list is shown at \(0, 0\) 364×600 after the steps and not when built fresh/)]);
-  expect(frameDifferences(hidden, before)).toEqual([expect.stringMatching(/^info-list is not shown after the steps and is at \(0, 0\) 364×600 when built fresh/)]);
 });
 
 test('a rebuild that shows another tree is told apart from one that shows the same', () => {
