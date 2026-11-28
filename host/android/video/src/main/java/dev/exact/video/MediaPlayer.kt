@@ -54,9 +54,9 @@ import kotlin.math.roundToLong
 class MediaPlayer(
     initialContext: Context,
     private val artworkLoader: BitmapLoader?,
-    private val claimPlayback: ((Player) -> AutoCloseable?)?,
+    private val claimPlayback: ((Player, () -> Unit) -> AutoCloseable?)?,
 ) : VideoPlayer {
-    constructor(context: Context, claimPlayback: ((Player) -> AutoCloseable?)?) : this(context, null, claimPlayback)
+    constructor(context: Context, claimPlayback: ((Player, () -> Unit) -> AutoCloseable?)?) : this(context, null, claimPlayback)
     constructor(context: Context) : this(context, null, null)
 
     private val context = MutableContextWrapper(initialContext)
@@ -128,7 +128,7 @@ class MediaPlayer(
     override val view: View get() = frame
     override val lendable: Boolean get() = controls == null && floating == null
     override val engaged: Boolean get() = floating != null || !projection.paused && !eligible()
-    override val backgroundPlayback: Boolean get() = playback != null && exo.playWhenReady && !projection.ended
+    override val backgroundPlayback: Boolean get() = playback != null && (audio || exo.playWhenReady) && !projection.ended
     override val controller: View? get() = controls
 
     init {
@@ -223,6 +223,7 @@ class MediaPlayer(
     /** A source loaded, or the record's prepared again where it was (D7's restoration). */
     private fun load(props: JSONObject, source: String, uri: String, from: MediaRecord.Resume?) {
         clearArtwork()
+        closePlayback()
         src = source
         val restoring = from != null && from.src == source
         prepared = false; rendered = false; error = null; unavailable = null; pendingSeek = null; seekLanded = false
@@ -766,16 +767,32 @@ class MediaPlayer(
 
     private fun releaseFocus() { claim?.release(); claim = null }
 
+    // Match Media3's ten-minute foreground playback grace period for a paused session.
+    private val expirePlayback = Runnable {
+        closePlayback()
+        pushState()
+    }
+
     private fun syncPlayback() {
         val running = exo.playbackState == Player.STATE_BUFFERING || exo.playbackState == Player.STATE_READY
         val eligible = audio || exo.isPlaying && exo.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
             && applied?.optString("audiovisualBackgroundPlaybackPolicy") == "continuesIfPossible"
-        if (claimPlayback == null || sink == null || !eligible || muted || volume <= 0f || !exo.playWhenReady || !running) {
+        if (claimPlayback == null || sink == null || !eligible || muted || volume <= 0f || !running) {
             closePlayback()
             return
         }
+        if (!exo.playWhenReady) {
+            setWakeMode(C.WAKE_MODE_NONE)
+            if (playback != null && !main.hasCallbacks(expirePlayback)) main.postDelayed(expirePlayback, 600_000L)
+            return
+        }
+        main.removeCallbacks(expirePlayback)
         if (playback == null) {
-            playback = claimPlayback.invoke(exo)
+            playback = claimPlayback.invoke(exo) {
+                pause(author = false)
+                closePlayback()
+                pushState()
+            }
             if (playback != null) applied?.let(::updateMetadata)
         }
         if (playback != null) setWakeMode(playbackWakeMode(exo.currentMediaItem?.localConfiguration?.uri))
@@ -784,6 +801,7 @@ class MediaPlayer(
     private fun closePlayback() {
         val previous = playback ?: return
         playback = null
+        main.removeCallbacks(expirePlayback)
         previous.close()
         val request = artworkRequest
         if (request != null && (!request.isDone || runCatching { request.get() }.isFailure)) clearArtwork()
