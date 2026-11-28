@@ -166,6 +166,7 @@ final class AnimatedRasters: AnimatedImages {
             let bitmap = layer.sublayers?.first ?? layer
             bitmap.contents = p.frame ?? p.image.image
             CATransaction.commit()
+            view.mirrorFrameChanged()
         } else {
             view.setNeedsDisplay()
         }

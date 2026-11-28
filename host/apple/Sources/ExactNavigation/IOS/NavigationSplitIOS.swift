@@ -118,7 +118,7 @@ extension NavigationHost {
         // The detail's column keeps its bar, the empty detail's too (LLP 1127 D7)
         detail.setNavigationBarHidden(!barShows(detail), animated: false)
         split.show(first, animated: false)
-        syncSplitBack(split, splitDetail: .incoming(firstDetail))
+        syncSplitBack(split)
         for nav in [list, detail] { watchPops(nav) }
     }
 
@@ -163,7 +163,7 @@ extension NavigationHost {
         let relocated = location != nil && split.topLocation != nil && location != split.topLocation && stack.last === split.detailRoutes.last
         // A row's press whose navigation the router took owes the detail a reveal, the same visit too: the row of the
         // detail kept behind the folded list shows it again (LLP 1127 D14)
-        let revision = routerRevision
+        let revision = presenter.session?.routerRevision ?? 0
         let owed = reveal ?? (revision != split.syncedRevision && !split.presses.isEmpty && stack.count > 1 ? true : nil)
         guard split.show(stack, animated: animated, relocated: relocated, revealsDetail: owed) else {
             #if os(iOS)
@@ -175,7 +175,7 @@ extension NavigationHost {
             return split.moving
         }
         split.paintSidebar()
-        syncSplitBack(split, splitDetail: .incoming(firstDetail))
+        syncSplitBack(split)
         split.topLocation = location
         split.syncedRevision = revision
         if changingRoutes { lastTransition = "idle" }
@@ -228,7 +228,7 @@ extension NavigationHost {
         prepareRoutes(Array(routes.dropFirst()), in: columns.detail)
         guard columns.show(routes, animated: false) else { tabsHeld = true; return }
         columns.paintSidebar()
-        syncSplitBack(columns, splitDetail: .incoming(firstDetail))
+        syncSplitBack(columns)
         columns.pressedRows = columns.pressedRows.filter { id, _ in routes.contains { $0.node.id == id } }
         columns.sidebarRow = detailRow(columns, in: columns.rule, base: routes.dropFirst().first)
         if let list = columns.listNode { presenter.groupedLists?.sync(changed: [list]) }

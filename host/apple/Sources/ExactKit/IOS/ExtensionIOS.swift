@@ -227,6 +227,12 @@ extension NodeView {
         return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
     }
 
+    /// An animated picture showed its next frame: its mirror draws it, since the image's own layer is hidden while it
+    /// mirrors itself (`placeMirror`)
+    package func mirrorFrameChanged() {
+        if boxExtension?.view is ExtensionView { placeExtension() }
+    }
+
     /// The extension's frames: the view's (`extensionFrame`), and the picture or the strip's hole at the border box;
     /// with `shown`, for a box of that size, as it shows before an animation moves it.
     func placeExtension(shown: CGSize? = nil) {

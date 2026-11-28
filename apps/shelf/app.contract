@@ -228,8 +228,7 @@ component Shelf
   // Navigation: a tab, a location (a book's row is a link to its route; the
   // browser's Back, Forward and a deep link arrive here too), a sheet, and
   // Back (also what the platform's own Back button, edge swipe and sheet
-  // swipe-down press). A book shown beside the list, or kept behind it in a
-  // narrow window, is replaced by the next one opened.
+  // swipe-down press).
   action pick(name: string)
     nav = select(nav, name)
   // A book is the library's detail: another opened while one shows in the Library tab (a row, a tag, a link, the

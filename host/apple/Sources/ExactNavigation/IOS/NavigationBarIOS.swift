@@ -465,7 +465,7 @@ extension NavigationHost {
             // Let a root under More go back: UIKit's Back returns to More's list
             let canGoBack = (index > 0 || detail ? canInvokeBack : front > 0) && shape?.authoredBack != true
             #if os(iOS)
-            let naturallyPopsRouter = shows && (index > 0 || columns.map { $0.nested && !popOnlyShowsList($0) } == true)
+            let naturallyPopsRouter = shows && routerOwnsBack(at: index, in: columns)
             projectBackAction(c, wants: naturallyPopsRouter && canGoBack)
             projectBottomToolbar(c, in: nav)
             #endif
@@ -548,22 +548,21 @@ extension NavigationHost {
         }
     }
 
-    /// Re-sync Back appearance and `backAction` across a split's columns when
-    /// it collapses, expands, or updates its stack, without touching `showBar`
-    /// or re-running hatches.
-    func syncSplitBack(_ columns: SplitIOS, splitDetail: SplitDetailProjection = .installed) {
-        if let root = columns.list.stackRoutes.first as? RouteController, let source = root.projectedSource,
-           projectBack(root, before: splitFirstDetail(of: columns.list, splitDetail), heading: source.bar == .hidden ? nil : source.title, in: columns.list) {
-            hatchRoute(root, in: columns.list, source: source, scroll: contentScrollView(of: root))
-        }
+    /// Set or clear Exact's `backAction` on each of the detail column's routes as the split collapses, expands or takes
+    /// a new stack, once UIKit holds it: the projection before the write read the detail installed then
+    func syncSplitBack(_ columns: SplitIOS) {
         #if os(iOS)
         for (index, c) in columns.detailRoutes.enumerated() {
             let (shape, bar) = barShape(of: c, in: columns.detail)
-            let canGoBack = canInvokeBack && shape?.authoredBack != true
-            let naturallyPopsRouter = bar != .hidden && (index > 0 || columns.nested && !popOnlyShowsList(columns))
-            projectBackAction(c, wants: naturallyPopsRouter && canGoBack)
+            projectBackAction(c, wants: bar != .hidden && routerOwnsBack(at: index, in: columns) && canInvokeBack && shape?.authoredBack != true)
         }
         #endif
+    }
+
+    /// Whether Back from the route at `index` of a stack is the router's: any pushed route's, and the detail column's
+    /// first route's while N0's pop of it is its own Back (LLP 1127 D9, D11)
+    private func routerOwnsBack(at index: Int, in columns: SplitIOS?) -> Bool {
+        index > 0 || columns.map { $0.nested && !popOnlyShowsList($0) } == true
     }
 
     /// The detail column's first route, whose authored Back control the list column's root carries as UIKit's Back

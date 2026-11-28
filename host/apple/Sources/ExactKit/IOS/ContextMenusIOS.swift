@@ -652,7 +652,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 let parameters = UIPreviewParameters()
                 // Its shape as the cell shows now: a return finds it as it is, resized or out of the sidebar
                 parameters.visiblePath = presenter?.groupedLists?.liftShape(of: source)
-                guard let target = LiftTarget.target(cell, around: parameters.visiblePath?.bounds) else { return nil }
+                guard let target = LiftTarget.target(cell, around: parameters.visiblePath?.bounds, detached: true) else { return nil }
                 return UITargetedPreview(view: cell, parameters: parameters, target: target)
             }
         }
@@ -669,7 +669,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
             lifts[key]?.stage.release()
             lifts[key] = LiftStage(for: shown).map { Lift(configuration, $0, shown, source) }
         }
-        guard let lift = lifts[key], let target = LiftTarget.target(shown, on: lift.stage) else { return nil }
+        guard let lift = lifts[key], let target = LiftTarget.target(shown, around: parameters.visiblePath?.bounds, on: lift.stage) else { return nil }
         return UITargetedPreview(view: shown, parameters: parameters, target: target)
     }
 
@@ -685,8 +685,9 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
               // view inside a cell may stand for another row by then, which its node cannot tell, and UIKit's own return serves it
               view === source || (view as? GroupedMenuSurface)?.menuSource === source || lift.lifted.map({ $0.node === view && $0.still(view) }) == true else { return nil }
         // Where a stage can no longer carry it, where the highlight would stand without one (`LiftStage.carries`)
-        guard let target = LiftStage.carries(view) ? LiftTarget.target(view, on: lift.stage) : LiftTarget.target(view) else { return nil }
-        return UITargetedPreview(view: view, parameters: LiftTarget.parameters(of: view, source: source), target: target)
+        let parameters = LiftTarget.parameters(of: view, source: source), around = parameters.visiblePath?.bounds
+        guard let target = LiftStage.carries(view) ? LiftTarget.target(view, around: around, on: lift.stage) : LiftTarget.target(view, around: around) else { return nil }
+        return UITargetedPreview(view: view, parameters: parameters, target: target)
     }
 
     /// Whether a title's menu lifts its avatar alone: its popover holds no

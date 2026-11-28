@@ -4,7 +4,7 @@ import UIKit
 
 /// A header's search field as UIKit's search controller (LLP 1075.003
 /// §9.6): text, focus and blur go to the authored field's handlers.
-final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDelegate, UITextFieldDelegate, BarSearch {
+final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDelegate, UITextFieldDelegate {
     let controller: UISearchController
     var paired: Bool {
         #if os(iOS)
@@ -93,7 +93,12 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     weak var field: NodeView? {
         didSet {
-            if oldValue !== field { if oldValue?.headerSearch === self { oldValue?.headerSearch = nil }; acceptingDismissal = false }
+            if oldValue !== field {
+                #if os(iOS)
+                if oldValue?.headerSearch === self { oldValue?.headerSearch = nil }
+                #endif
+                acceptingDismissal = false
+            }
             #if os(iOS)
             field?.headerSearch = self
             _ = bindEditor()
@@ -643,6 +648,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 }
 
 #if os(iOS)
+extension HeaderSearch: BarSearch {}
+
 extension HeaderSearch: UISearchResultsUpdating {
     func updateSearchResults(for search: UISearchController) {
         _ = bindEditor()

@@ -120,20 +120,21 @@ package enum LiftTarget {
     /// Where UIKit grows, lifts and returns a long-pressed `view` itself: on
     /// `stage`, which is its parent's coordinate space, as UIKit's own target
     /// for a view in its parent places it (`inParent`).
-    static func target(_ view: UIView, on stage: LiftStage) -> UIPreviewTarget? {
+    static func target(_ view: UIView, around region: CGRect? = nil, on stage: LiftStage) -> UIPreviewTarget? {
         guard stage.holds(view) else { return nil }
         stage.follow()
-        return inParent(view, on: stage)
+        return inParent(view, around: region, on: stage)
     }
 
     /// `view` where its parent places it, in the parent's own space (before any
     /// transform of the parent's children), which `container` is or takes: its
     /// middle, which its transform moves from its anchor (a card turned about
     /// its edge), and its transform's scale and rotation, as UIKit's own target
-    /// for a view in its parent places it
-    private static func inParent(_ view: UIView, on container: UIView) -> UIPreviewTarget {
+    /// for a view in its parent places it; aimed at the middle of the part it draws, `around`, as `target(_:around:detached:)` is
+    private static func inParent(_ view: UIView, around region: CGRect?, on container: UIView) -> UIPreviewTarget {
         let layer = view.layer, b = layer.bounds, a = layer.anchorPoint
-        let middle = CGPoint(x: b.midX - (b.minX + a.x * b.width), y: b.midY - (b.minY + a.y * b.height)).applying(view.transform)
+        let aim = region.flatMap { $0.isEmpty ? nil : CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: b.midX, y: b.midY)
+        let middle = CGPoint(x: aim.x - (b.minX + a.x * b.width), y: aim.y - (b.minY + a.y * b.height)).applying(view.transform)
         var transform = view.transform
         transform.tx = 0
         transform.ty = 0

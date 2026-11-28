@@ -797,13 +797,15 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         if #available(iOS 26.0, *), let inspector, svc.viewController(for: .inspector) === inspector {
             svc.setViewController(nil, for: .inspector)
         }
-        #endif
-        #if os(iOS)
         // UIKit's proposal stands (LLP 1127 D4), but for two answers of the app's: nothing selected, the list; the
         // search's results in front, the list they then cover, so that a fold keeps the search in front, the selected
         // detail behind it (LLP 1127.000 D3)
         let resultsInFront = pairedSearch.map { $0.open && searchState.primaryForeground && $0.results?.visible == true } ?? false
+        #else
+        let resultsInFront = false
+        #endif
         let top: UISplitViewController.Column = projectedDetailTop == nil || resultsInFront ? .primary : proposedTopColumn
+        #if os(iOS)
         if paired {
             pairedSearch?.preparePostureMove()
             searchState.beginOwnerMove()

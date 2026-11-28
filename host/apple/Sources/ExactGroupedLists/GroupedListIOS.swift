@@ -679,8 +679,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// on it never chooses (measured on iOS 27.1). So the list sets one only where its author wrote its ground or a
     /// theme replaces the platform's, and a list that has set one gives itself its place's ground after.
     func followGround() {
-        // On the split's sidebar material it is clear (LLP 1127 D3): left to UIKit, a style change in place makes it opaque
-        let wanted: UIColor? = material ? .clear : sidebar ? nil : writesGround ? .clear : themeGround
+        // Clear on the split's sidebar material (LLP 1127 D3), where UIKit's own choice turns opaque after a style change in
+        // place, and under a ground the author wrote, which wins in every place
+        let wanted: UIColor? = material || writesGround ? .clear : sidebar ? nil : themeGround
         let ground = wanted ?? (setGround == nil ? nil : owner.groundIsSplitColumns ? .clear : platformGround)
         guard ground != setGround else { return }
         setGround = ground

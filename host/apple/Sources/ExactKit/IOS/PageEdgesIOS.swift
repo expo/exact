@@ -88,7 +88,7 @@ extension Presenter {
         }
         #if os(iOS)
         // A picture that names edges to mirror on reaches its route's side where the kernel gives it no extension
-        for v in NodeView.namesExtension.allObjects where v.props["boxExtension"] == nil && v.window != nil {
+        for v in NodeView.namesExtension.allObjects where v.presenter === self && v.props["boxExtension"] == nil && v.window != nil {
             let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface })
                 .first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) })
             let out = route.map { sideExtension(of: v, in: $0.node) } ?? .zero
