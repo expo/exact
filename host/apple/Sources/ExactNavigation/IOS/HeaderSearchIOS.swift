@@ -422,8 +422,6 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     package private(set) var presenting = false
     /// An end of editing asked for while UIKit moved the bar into search.
     private var resignsWhenPresented = false
-    /// The field's editing began, and no end has come since but UIKit's own during its move into search.
-    private var editingBegun = false
     /// Which move into search `presenting` is for: a late end of an earlier one does not end a later one's hold.
     private var presentation = 0
     private func presented(_ move: Int) {
@@ -431,15 +429,10 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         presenting = false
         if resignsWhenPresented {
             resignsWhenPresented = false
-            editingBegun = false
             editor.resignFirstResponder()
         }
         #if os(iOS)
-        let shown = bindEditor()
-        // Give the field UIKit shows the editing begun when UIKit's move ended the editing of the field it replaced and
-        // gave the new one none (the folded iPhone Duo's floating bar, after a focus in code), so `settle` does not
-        // take UIKit's end for the person's
-        if !paired, editingBegun, !shown.isFirstResponder { shown.becomeFirstResponder() }
+        bindEditor()
         if paired { host?.scheduleSplitProjection() }
         else { host?.searchPresented() }
         #else
@@ -451,8 +444,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// route. UIKit can restore first responder at the end of its presentation,
     /// so an end asked for during that move waits for the move to end.
     /// UIKit's own end during the move (iOS 27.1: its floating bar takes the field from one view to another) is
-    /// followed by that refocus after a tap, and by the host's where UIKit gives none (`presented`), which keeps the
-    /// field the person's.
+    /// followed by that refocus after a person's tap, which keeps the field the person's.
     package func resign() {
         #if os(iOS)
         discardPostureEditing()
@@ -462,7 +454,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     /// A focus asked for after an end of editing that waits for the move into search: the field stays the person's.
     package func keepEditing() { resignsWhenPresented = false }
-    /// The host's own close: the search's settle, a route that no longer holds the field. The text stays.
+    /// The host's own close: the field's route leaves or no longer holds the field, or the split reveals its list over
+    /// the results. The text stays.
     func close() {
         #if os(iOS)
         if paired {
@@ -479,7 +472,6 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         controller.isActive = false
     }
     func willDismissSearchController(_ search: UISearchController) {
-        editingBegun = false
         #if os(iOS)
         if paired {
             let exposed = host?.mayCancelSearch(self) == true
@@ -574,18 +566,13 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         controller.searchBar.searchTextField
         #endif
     }
+    /// Reads the search again once a move settles: the field UIKit shows and the paired results. An open search stays
+    /// open as its editing ends, with text or without, as UIKit leaves a hand-built one.
     func settle() {
         #if os(iOS)
         bindEditor()
-        if paired {
-            results?.update(self)
-            return
-        }
+        if paired { results?.update(self) }
         #endif
-        guard controller.isActive, !presenting, !dismissing, editingCompletion == nil, controller.transitionCoordinator == nil,
-              !editor.isFirstResponder, (controller.searchBar.text ?? "").isEmpty,
-              let field, let host, host.split?.moving != true, !host.isInactiveRoute(containing: field) else { return }
-        close()
     }
     func textFieldShouldClear(_ textField: UITextField) -> Bool {
         guard field?.textFieldShouldClear(textField) ?? true else { return false }
@@ -617,7 +604,6 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             if !paired { editor.resignFirstResponder() }
             return
         }
-        editingBegun = true
         guard let field else { return }
         #if os(iOS)
         if paired { host?.searchInteracted(self, editing: true) }
@@ -636,7 +622,6 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         resign()
     }
     func searchBarTextDidEndEditing(_ bar: UISearchBar) {
-        if !presenting { editingBegun = false }
         if controller.transitionCoordinator == nil { DispatchQueue.main.async { [weak self] in self?.settle() } }
         host?.presenter.searchEditingChanged()
         let completion = editingCompletion

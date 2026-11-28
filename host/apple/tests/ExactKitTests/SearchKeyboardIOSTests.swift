@@ -5,7 +5,7 @@ import XCTest
 @testable import ExactNavigation
 
 /// A header's search field and the keyboard as the search's route is covered and shown again, and as editing ends
-/// with nothing typed (`NavigationHost.searchCovered`, `HeaderSearch.settle`).
+/// (`NavigationHost.searchCovered`, `HeaderSearch.settle`).
 final class SearchKeyboardIOSTests: XCTestCase {
     private var session: ExactSession?
     private var window: UIWindow?
@@ -40,23 +40,17 @@ final class SearchKeyboardIOSTests: XCTestCase {
         XCTAssertTrue(field.isFirstResponder, "the field focuses again")
     }
 
-    /// The keyboard put away from an empty field (a drag on the content, as `keyboardDismissMode` resigns it) closes
-    /// the search into its button; with text it stays open.
-    func testAnEmptySearchClosesAsEditingEnds() throws {
+    /// The keyboard put away from an empty field (a drag on the content, as `keyboardDismissMode` resigns it) leaves
+    /// the search open, as UIKit leaves a hand-built one.
+    func testAnEmptySearchStaysOpenAsEditingEnds() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents a search in a transition only in a window a scene holds") }
-        let (session, _, search) = try openSearch()
+        let (_, _, search) = try openSearch()
         let field = search.searchBar.searchTextField
-        field.insertText("a")
-        XCTAssertTrue(field.resignFirstResponder())
-        waitForMainQueue("the host handles the end of editing")
-        XCTAssertTrue(search.isActive, "with text the search stays open")
-        session.presenter.focusElement(["keyboard-search"])
-        waitFor("the field edits again") { field.isFirstResponder }
-        field.deleteBackward()
         XCTAssertEqual(search.searchBar.text, "")
         XCTAssertTrue(field.resignFirstResponder())
-        waitFor("the empty search closes") { !search.isActive }
-        waitFor("the close settles") { search.transitionCoordinator == nil }
+        // The turn on which the host reads the end of editing (`HeaderSearch.searchBarTextDidEndEditing`)
+        waitForMainQueue("the host handles the end of editing")
+        XCTAssertTrue(search.isActive, "the empty search stays open")
     }
 
     func testPreventedDismissalAndHostCloseKeepTheQuery() throws {

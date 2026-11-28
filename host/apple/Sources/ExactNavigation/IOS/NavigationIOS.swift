@@ -868,7 +868,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             presenter.owners.publish()
         }
         settled = true
-        // A search whose results the stack lost closes once UIKit has shown what replaced them
+        // Read each search's results again once UIKit has shown what the stacks now hold
         DispatchQueue.main.async { [weak self] in self?.settleSearches() }
     }
 

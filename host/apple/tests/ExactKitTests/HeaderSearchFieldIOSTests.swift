@@ -80,9 +80,6 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
                 facts: { "safe-area edge \(edge()), field \(search.searchBar.searchTextField.convert(search.searchBar.searchTextField.bounds, to: surface)), keys \(String(describing: sampler.sample?.frame)), baseline \(baseline)" }) { onKeys() }
         XCTAssertGreaterThan(surface.safeAreaInsets.bottom, baseline, "the keys add to the route's safe area")
         XCTAssertEqual(surface.frame, frame, "the route keeps its frame")
-        // With text in it the search stays open as its keys go away; an empty one closes then (`HeaderSearch.settle`)
-        editing.insertText("c")
-        waitFor("the field takes the query", cap: 3) { barSearch.field?.props["value"] == "c" }
         // A real drag up the scroller, above that edge, scrolls it, puts the keys away and leaves the search open
         let offset = list.contentOffset.y, x = window.bounds.midX, top = window.convert(CGPoint(x: 0, y: edge()), from: surface).y
         let start = CGPoint(x: x, y: top - 30)
