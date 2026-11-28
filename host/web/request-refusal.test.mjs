@@ -13,7 +13,7 @@ import { createRequestExecutor, createSecretFacade, fetchTarget, fetchWith, redi
 import { cdpBrowser, chromium } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
-import { localImports } from '../web-js/glue.mjs';
+import { bundleHostModule, localImports } from '../web-js/glue.mjs';
 import { runtimeSource, stageRuntime } from './tests/stand-ins.mjs';
 const { unavailable } = chromium(), chromeTest = need('chrome', unavailable);
 
@@ -864,7 +864,7 @@ test('rust-data decodes an ABI child scope before the production executor refuse
     u32(12); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
   };
   const exports = {
-    memory, exact_logic_abi: () => 12, exact_logic_create: () => 1, exact_logic_alloc: () => 0, exact_logic_dealloc() {},
+    memory, exact_logic_abi: () => 12, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4];
@@ -907,7 +907,8 @@ test('ts-data installs the native Store facade and a later gpu-glue shader uses 
   writeFileSync(resolve(dir, 'names.js'), `export const sourceTypes={read:[[],'s'],kept:[[],'s']};\n`);
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8')));
   writeFileSync(resolve(dir, 'admission-data.js'), `import {createGrantSet} from './admission.js';export const tsGrantSet=createGrantSet(${JSON.stringify(set)});\n`);
-  for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js', 'gpu-glue.js', 'gpu-assets.js', 'gpu-pads.js', 'gpu-tier.js', 'gpu-refusal.js', 'pace.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
+  for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
+  writeFileSync(resolve(dir, 'gpu-glue.js'), await bundleHostModule(ROOT, 'gpu-glue.js'));
   writeFileSync(resolve(dir, 'ts-fetch.js'), runtimeSource('ts-fetch.js')); writeFileSync(resolve(dir, 'shape.js'), runtimeSource('shape.js')); writeFileSync(resolve(dir, 'uploads.js'), runtimeSource('uploads.js'));
   writeFileSync(resolve(dir, 'gpu.js'), `export default async()=>{};export const gpu_load=async()=>{},gpu_shader_names=()=> '["shader"]',gpu_shaders_clear=()=>{},gpu_shader=()=>true,gpu_unload=()=>{},gpu_child_view=()=>{};\n`);
   const descriptors = Object.fromEntries(['fetch', 'document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'devicePixelRatio'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));

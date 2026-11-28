@@ -161,6 +161,7 @@ final class NodeExtras {
     var field: UITextField?
     var fieldWaits = false
     package weak var headerField: UITextField?
+    package weak var headerSearchBar: UISearchBar?
     #if os(iOS)
     /// A number input's stepper (`NumberStepperIOS.swift`).
     var stepper: FieldStepper?
@@ -414,8 +415,23 @@ extension NodeView {
     /// An `input` whose field waits for its closed box (`makeWaitingField`).
     var fieldWaits: Bool { get { extras?.fieldWaits ?? false } set { if newValue || extras != nil { more.fieldWaits = newValue } } }
     /// UIKit's field standing in for this one while it shows: the bar's
-    /// search field (`HeaderSearch`), a prompt's (`PromptField`).
-    package var headerField: UITextField? { get { extras?.headerField } set { if newValue != nil || extras != nil { more.headerField = newValue } } }
+    /// search field (`HeaderSearch`), read from its search bar each time,
+    /// since the search bar takes a new field as its search opens in the
+    /// toolbar (the folded iPhone Duo); else a prompt's (`PromptField`).
+    package var headerField: UITextField? {
+        get {
+            #if os(iOS)
+            if let field = extras?.headerSearchBar?.searchTextField { return field }
+            #endif
+            return extras?.headerField
+        }
+        set { if newValue != nil || extras != nil { more.headerField = newValue } }
+    }
+    /// The bar's search bar whose field stands in for this one (`headerField`).
+    package var headerSearchBar: UISearchBar? {
+        get { extras?.headerSearchBar }
+        set { if newValue != nil || extras != nil { more.headerSearchBar = newValue } }
+    }
     var selectionField: UITextField? { headerField ?? field }
     /// The editor's text as the app was last told it; nil once the app has set the value since (`FieldComposition.swift`).
     var toldText: String? { get { extras?.toldText } set { if newValue != nil || extras != nil { more.toldText = newValue } } }
@@ -673,6 +689,24 @@ extension UIColor {
     }
 }
 extension NodeView {
+    /// Whether this is the ground of a split's sidebar beside its detail, the list column's
+    /// route or a list in it, on the background the compiler gave it, its author having written
+    /// none: UIKit's sidebar material is that ground, as a hand-built split clears its lists
+    /// there (LLP 1127 D3).
+    package var groundIsSidebar: Bool {
+        #if os(iOS)
+        guard kind == "list" || props["navigationKey"] != nil, !wrote("background_color") else { return false }
+        return presenter?.navigation.sidebarMaterial(self) == true
+        #else
+        return false
+        #endif
+    }
+    /// Paint the box again, its layer and what it draws itself, after its ground changed
+    /// (`groundIsSidebar`).
+    package func groundChanged() {
+        applyBoxLayer()
+        setNeedsDisplay()
+    }
     /// Whether this is a modal route on the system background the compiler
     /// gave it (LLP 1116.009 D3), its author having said none: on iOS that
     /// ground is its sheet's surface, which the presentation paints

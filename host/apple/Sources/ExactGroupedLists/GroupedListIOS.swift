@@ -7,10 +7,9 @@
 // views are carried into their cell, and every batch sees that hierarchy.
 import ExactKit
 
-/// The grouped lists capability (LLP 1047.001 D4): an app's composition
-/// links this module only when its plan has a grouped list, and installs it
-/// before any session is made. On macOS a grouped list is its authored
-/// nodes, and installing it does nothing.
+/// The grouped lists capability (LLP 1047.001 D4): an app's composition links this module only when its plan has a
+/// grouped list, and installs it before any session is made. On macOS a grouped list is its authored nodes, and
+/// installing it does nothing.
 public enum ExactGroupedLists {
     public static func install() {
         #if os(iOS) || os(tvOS)
@@ -512,8 +511,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// 1115 §2), as it replaces the sheet's grouped ground on the other hosts (LLP 1084 D7): the list's own layer paints
     /// it in its box and UIKit's grounds are clear, so `transparent` shows what is behind the list around its cards.
     private var writesGround = false
-    /// In a split's list column beside its detail: UIKit's sidebar list (GroupedSidebarIOS.swift).
-    var sidebar = false
+    /// In a split's list column beside its detail: UIKit's sidebar list, and on its material (GroupedSidebarIOS.swift).
+    var sidebar = false, onMaterial = false
     /// The theme's roles this list last drew with (LLP 1095 D4): a new table
     /// (an update, a dev reload) configures every row and the layout again.
     private var theme = ThemeRoles.generation
@@ -543,13 +542,15 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// How far the collection reaches past the list's box at its left and
     /// right: over the window's side safe area where the list's edge meets
     /// it, as a hand-built list spans the screen (iPhone landscape).
-    private(set) var reach: (left: CGFloat, right: CGFloat) = (0, 0)
+    var reach: (left: CGFloat, right: CGFloat) = (0, 0)
     /// CSS padding applied inside the sections, separate from UIKit's card margins.
     private(set) var horizontalPadding = UIEdgeInsets.zero
     /// Of `reach`, what is a fold's half band: UIKit counts it as safe area
     /// but sets no margin past it there, where a hand-built split view's
     /// card has its 20 (`section`).
     var foldReach: (left: CGFloat, right: CGFloat) = (0, 0)
+    /// The band the sections were last laid out by, UIKit's safe area aside, and the fold's half band (`placeReach`)
+    var placedBand: [CGFloat] = []
     /// Only the host-hidden bit: CSS display remains authoritative.
     private var hiddenRoots: [UInt32: (node: NodeView, hidden: Bool)] = [:]
     /// The list's padding and final footer space, independent of other insets.
@@ -566,7 +567,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// The list's background past the viewport's edges (`hem`), and the
     /// list's colours it was painted from.
     private var skirt: UIView?
-    private var skirtKey: [CGColor?] = []
+    private var skirtKey: (colours: [CGColor?], writes: Bool, material: Bool)?
     #endif
     /// Whether `view` is this list's background past the viewport's edges.
     func owns(skirt view: UIView) -> Bool {
@@ -592,6 +593,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         collection.setCollectionViewLayout(layout(), animated: false)
         collection.delegate = self
         collection.marginsChanged = { [weak self] in self?.host.tellSoon() }
+        // Not while UIKit moves a row: the move's end syncs the host, which mounts and so places the list
+        collection.placementChanged = { [weak self] in if let self, movingRow == nil { placeReach() } }
         collection.accessibilityIdentifier = owner.props["testId"]
         let cell = UICollectionView.CellRegistration<GroupedCell, UInt32> { [unowned self] cell, _, id in configure(cell, id) }
         let header = UICollectionView.SupplementaryRegistration<GroupedHeaderView>(elementKind: UICollectionView.elementKindSectionHeader) { [unowned self] view, _, path in
@@ -666,23 +669,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             c.footerMode = s?.footer == nil ? .none : .supplementary
             #if !os(tvOS)
             if !sidebarList { c.showsSeparators = s?.card ?? true }
-            // Where a row's author wrote the edge under it, a carried row
-            // shows that edge instead of UIKit's line (LLP 1084 D7), as a
-            // hand-built cell hides its separator. A standard cell draws no
-            // authored box, so UIKit's line stays beside one.
-            c.itemSeparatorHandler = { [weak self] path, separator in
-                var separator = separator
-                let rows = self?.section(at: path.section)?.rows ?? []
-                func owned(_ i: Int) -> Bool {
-                    guard i >= 0, i < rows.count else { return false }
-                    return rows[i].authoredEdge && rows[i].custom
-                        || rows[i].nextAuthoredTop && i + 1 < rows.count && rows[i + 1].custom
-                }
-                if owned(path.item) { separator.bottomSeparatorVisibility = .hidden }
-                if owned(path.item - 1) { separator.topSeparatorVisibility = .hidden }
-                if path.item + 1 < rows.count, rows[path.item].custom, let x = self?.lineStart(rows[path.item].view) { separator.bottomSeparatorInsets.leading = x }
-                return separator
-            }
+            c.itemSeparatorHandler = { [weak self] path, separator in self?.separator(separator, at: path) ?? separator }
             #endif
             #if os(iOS)
             // A row that names swipe actions swipes as a hand-built list's
@@ -806,9 +793,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         let regapped = previous.sections.map(\.spaceAbove) != next.sections.map(\.spaceAbove) || previous.spaceBelow != next.spaceBelow
         if restyled { collection.setCollectionViewLayout(layout(), animated: false) }
         #if os(iOS)
-        // The collection view's own background shows through a clear section ground and below a short list, and UIKit
-        // gives it the appearance's ground only for a layout with none of its own, so it is set here.
-        let ground: UIColor? = hostSidebar ? nil : writesGround ? .clear : platformGround
+        // The collection view's own background shows through a clear section ground and below a short list. It is written,
+        // clear over the sidebar material: for nil UIKit gives the appearance's ground, opaque after a style change in place.
+        let ground: UIColor? = material || writesGround ? .clear : platformGround
         if collection.backgroundColor != ground { collection.backgroundColor = ground }
         #endif
         // An unchanged snapshot can reset UIKit's estimated geometry and
@@ -885,16 +872,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         // With the page's bands it reaches (LLP 1130 D3), and the side safe areas its edges meet, where UIKit insets
         // the cards by its own rule. Once the kernel gives the owner its reach (LLP 1123 D13), zero included, the frame
         // already lies over them and the list's own reach, a fold's half band among it, gives way to the kernel's
-        let fold = foldReach
-        if owner.reachGiven { reach = (owner.reach.left, owner.reach.right); foldReach = (0, 0) }
-        #if os(iOS)
-        if !owner.reachGiven { reach = sideReach() }
-        (collection as? GroupedCollectionView)?.sideSafeArea = reach
-        #endif
-        if foldReach != fold { collection.collectionViewLayout.invalidateLayout() }
-        var frame = owner.scrollFrame
-        if !owner.reachGiven { frame.origin.x -= reach.left; frame.size.width += reach.left + reach.right }
-        assign(collection, \.frame, frame)
+        placeReach()
         if looks { refreshLooks() }
         for cell in collection.visibleCells {
             guard let cell = cell as? GroupedCell, let id = cell.row else { continue }
@@ -1009,8 +987,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             return made
         }()
         // The list's own background in each appearance, as its layer paints it: the author's, else the platform's.
-        let sides = [owner.cgColor("background_color", dark: false), owner.cgColor("background_color", dark: true)]
-        if sides != skirtKey || view.backgroundColor == nil {
+        let sides = (colours: [owner.cgColor("background_color", dark: false), owner.cgColor("background_color", dark: true)], writes: writesGround, material: material)
+        if skirtKey.map({ $0 != sides }) ?? true || view.backgroundColor == nil {
             skirtKey = sides
             view.backgroundColor = UIColor { [weak self, weak owner] traits in
                 if let self, !writesGround, let ground = sidebarGround { return ground.resolvedColor(with: traits) }
@@ -1100,6 +1078,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         if cell.row != id { cell.restorePressPresentation() }
         cell.row = id
         cell.listInsets = GroupedCell.listInsets(of: host.presenter.views[id], rtl: direction == .forceRightToLeft)
+        cell.sideReach = plainReach
         cell.target = rows[id]?.target
         #if os(iOS)
         cell.toggle = nil // `accessories` gives a toggle row its switch
@@ -1115,14 +1094,15 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             cell.configurationUpdateHandler = nil
             var card = cell.defaultBackgroundConfiguration()
             if !authoredSidebar, let fill = ThemeRoles.color("secondary-grouped-background", in: host.presenter.root) { card.backgroundColor = fill }
-            cell.backgroundConfiguration = card
+            cell.ground = card
         } else {
             cell.configurationUpdateHandler = { [weak self] cell, state in
                 let highlights = row.pressable && !row.disabled && Self.pressIsCells(row, self?.host.presenter.views[id])
-                cell.backgroundConfiguration = highlights && (state.isHighlighted || state.isSelected)
-                    ? cell.defaultBackgroundConfiguration().updated(for: state) : .clear()
+                var ground = highlights && (state.isHighlighted || state.isSelected) ? cell.defaultBackgroundConfiguration().updated(for: state) : .clear()
+                if let insets = (cell as? GroupedCell)?.listInsets.background { ground.backgroundInsets = insets } // UIKit runs this after the cell gave them
+                (cell as? GroupedCell)?.ground = ground
             }
-            cell.backgroundConfiguration = .clear()
+            cell.ground = .clear()
         }
         if row.custom {
             cell.restorePressPresentation()
@@ -1452,8 +1432,10 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     func collectionView(_ view: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt path: IndexPath) {
         guard let cell = cell as? GroupedCell, let id = source.itemIdentifier(for: path) else { return }
-        // UIKit may prepare a cell before a batch gives its carried row back.
-        // Displaying that prepared cell does not configure it again.
+        // UIKit may prepare a cell before a batch gives its carried row back,
+        // or before the band changes. Displaying that prepared cell does not
+        // configure it again.
+        cell.sideReach = plainReach
         carry(id, into: cell)
         interact(cell, id)
         if resized { host.presenter.requestProjectionSync() } // a line that moved too
