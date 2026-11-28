@@ -405,14 +405,29 @@ package protocol NavigationHosting: AnyObject {
     func placeOwner()
     func retainsRemovedView(_ node: NodeView) -> Bool
     func logicalParent(of route: NodeView) -> NodeView?
+    /// The authored parent of a paired search's results root, which UIKit's results controller holds out of it, where
+    /// `view` is that root: a press there bubbles to the parent. Nil for any other view.
     func searchResultsParent(of view: UIView) -> NodeView?
+    /// A paired search's results fitted to their controller now (LLP 1127.000 D1): the root, the view that holds it,
+    /// its block in that view, and whether UIKit shows it. Nil with no paired search.
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)?
+    /// The view of a paired search's results while UIKit shows them, else nil.
     var searchResultsSurface: UIView? { get }
+    /// The nodes a paired search's results cover: the runner is told they show under a pane (`BlockShown.under`).
     var searchCoveredNodes: [UInt32] { get }
+    /// Whether a paired search's results cover `view`, which is then inert and hidden from accessibility.
     func searchCovers(_ view: UIView) -> Bool
+    /// Begins a press of `node` as a paired search's activation (a result, or the list it searches), and returns what
+    /// ends it after the press's handlers have run; nil for a press that is no such activation (LLP 1127.000).
     func beginSearchActivation(from node: NodeView) -> (() -> Void)?
+    /// Begins a navigation the app did not press for (a launch URL) as a paired search's activation, and returns what
+    /// ends it after the navigation; nil without a paired search.
     func beginSearchNavigation() -> (() -> Void)?
+    /// Whether every agent input that aims at a view waits: a paired search's projection, a pop it tracks or a
+    /// transition still moves UIKit's views, so `tree`, an aimed tap and Back refuse until `clock settle`.
     var holdsAgentTargets: Bool { get }
+    /// The part of an undocked keyboard over `view` while a paired search is active, in `view`'s coordinates; nil for
+    /// a docked keyboard or under the `overlays-content` keyboard policy.
     func floatingSearchKeyboard(in view: UIView) -> CGRect?
     func routeKey(containing view: UIView, layout: Bool) -> String?
     func isInactiveRoute(containing view: UIView, layout: Bool) -> Bool
@@ -481,6 +496,8 @@ package protocol NavigationHosting: AnyObject {
     /// Ends the editing of the search in use, through its search, which holds the end back while UIKit moves the bar
     /// into search (`HeaderSearch.resign`); whether there was one.
     func resignSearch() -> Bool
+    /// Whether the header search of the route that holds `view` is open or opening; false for a paired search, whose
+    /// list's top padding UIKit keeps.
     func barSearchOpen(around view: UIView) -> Bool
 
     // Scrolling.
@@ -559,6 +576,8 @@ package protocol NavigationHosting: AnyObject {
     func headerLayout(itemBox: (NodeView) -> BarLayoutBox?) -> [UInt32: BarLayoutBox]
     func backButtonBar(_ node: NodeView) -> UINavigationBar?
     func drawnSearch(_ node: NodeView) -> UITextField?
+    /// The agent tree's facts about a route's search field `node`: its bar placement, whether it is minimized, and the
+    /// bar that holds its field or the button it is collapsed into. Nil for a node that is no route's search field.
     func searchChrome(_ node: NodeView) -> [String: Any]?
     /// The control a shown route's search field is collapsed into, and its box; nil while the field itself shows.
     func collapsedSearch(_ node: NodeView) -> (view: UIView, box: CGRect, activate: () -> Bool)?

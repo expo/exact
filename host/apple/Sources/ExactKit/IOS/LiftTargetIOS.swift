@@ -78,12 +78,12 @@ package enum LiftTarget {
         sequence(first: parent, next: { $0.superview }).first(where: { $0.next is UIViewController }) ?? parent
     }
 
-    /// Where a pull-down's invoker stands as UIKit highlights and returns it,
-    /// and where UIKit keeps its stand-in for about a second after the menu has
-    /// gone: the invoker's parent, as UIKit's own target for a stock button, so
-    /// it moves with its content. A pull-down's preview does not grow (its menu
-    /// grows in UIKit's own layer), so a box that clips cuts it only where the
-    /// invoker is already cut: then `container(of:)`, above it.
+    /// Where `view` stands as UIKit highlights, lifts and returns it in place, and where UIKit keeps a pull-down's
+    /// stand-in for about a second after the menu has gone: the view's parent, as UIKit's own target for a stock
+    /// button, so it moves and clips with its content; where a box that clips already cuts the view, `container(of:)`,
+    /// above it. A pull-down's preview does not grow (its menu grows in UIKit's own layer), so a box that clips cuts it
+    /// only where the invoker is already cut; a node that a clip would cut as UIKit grows it lifts on a `LiftStage`
+    /// where one can carry it.
     static func standing(of view: UIView) -> UIView? {
         guard let parent = view.superview, let root = container(of: view) else { return nil }
         for ancestor in sequence(first: parent, next: { $0.superview }) {
@@ -94,15 +94,14 @@ package enum LiftTarget {
         return parent
     }
 
-    /// Where UIKit highlights and returns a pull-down's invoker: in
-    /// `standing(of:)`, centered on the view, with the view's transform, as
-    /// UIKit's own target for a view carries it (`UITargetedPreview(view:parameters:)`),
-    /// and each ancestor's scale and rotation; converting the center takes the
-    /// translations. UIKit sizes a preview to its visible path and puts the
-    /// path's middle at the target's center, so a preview drawn in part of its
-    /// view (a balloon's outline above the room its box keeps for a tail it
-    /// does not draw) aims at the middle of that part, `around`, in the view's
-    /// own space; else it would show offset by half what it leaves out.
+    /// Where UIKit highlights, lifts and returns `view` (a pull-down's invoker, a title's avatar, a grouped row's
+    /// cell, a node lifted in place): in its parent (`standing(of:)`), which moves and clips it as it is, or
+    /// `detached`, over its controller's view (`container(of:)`), above every clip. Centered on the view, with the
+    /// view's transform, as UIKit's own target for a view carries it (`UITargetedPreview(view:parameters:)`), and each
+    /// ancestor's scale and rotation; converting the center takes the translations. UIKit sizes a preview to its
+    /// visible path and puts the path's middle at the target's center, so a preview drawn in part of its view (a
+    /// balloon's outline above the room its box keeps for a tail it does not draw) aims at the middle of that part,
+    /// `around`, in the view's own space; else it would show offset by half what it leaves out.
     package static func target(_ view: UIView, around region: CGRect? = nil, detached: Bool = false) -> UIPreviewTarget? {
         guard let container = detached ? container(of: view) : standing(of: view), let parent = view.superview else { return nil }
         var transform = view.transform
@@ -235,7 +234,7 @@ final class LiftStage: UIView {
     /// its space would leave out)
     static func carries(_ view: UIView) -> Bool {
         guard let parent = view.superview, let container = LiftTarget.container(of: view) else { return false }
-        return planar(from: parent, to: container) && [view.layer, view.layer.presentation()].compactMap { $0 }.allSatisfy(upright)
+        return planar(from: parent, to: container) && [view.layer, view.layer.presentation()].compactMap { $0 }.allSatisfy { upright($0.transform) }
     }
 
     /// Whether a stage can take the space from `parent` up to `container`: each box maps a plane to a plane, and
@@ -250,20 +249,13 @@ final class LiftStage: UIView {
             && sequence(first: parent, next: { $0.superview }).prefix { $0 !== container }.allSatisfy { view in
                 layers(view).allSatisfy { CATransform3DIsAffine($0.transform) && CATransform3DIsAffine($0.sublayerTransform) }
                     && (!strictly || view.layer.mask == nil && (!view.layer.masksToBounds || view.layer.cornerRadius == 0)
-                        && layers(view).allSatisfy { upright($0) && uprightChildren($0) })
+                        && layers(view).allSatisfy { upright($0.transform) && upright($0.sublayerTransform) })
             }
     }
 
-    /// Whether `layer`'s transform of its children turns none of them
-    private static func uprightChildren(_ layer: CALayer) -> Bool {
-        let t = layer.sublayerTransform
-        return CATransform3DIsAffine(t) && abs(t.m12) < 1e-6 && abs(t.m21) < 1e-6
-    }
-
-    /// Whether `layer` is turned by no 3D transform, rotation or skew: scaled and moved only
-    private static func upright(_ layer: CALayer) -> Bool {
-        let t = layer.transform
-        return CATransform3DIsAffine(t) && abs(t.m12) < 1e-6 && abs(t.m21) < 1e-6
+    /// Whether `t` turns nothing: no 3D transform, rotation or skew, only scale and translation
+    private static func upright(_ t: CATransform3D) -> Bool {
+        CATransform3DIsAffine(t) && abs(t.m12) < 1e-6 && abs(t.m21) < 1e-6
     }
 
     /// The parent's coordinate space, where the stage's superview shows it now: as an ancestor's running animation

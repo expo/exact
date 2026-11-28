@@ -64,6 +64,31 @@ extension SplitIOSTests {
         }
     }
 
+    /// LLP 1127 D3: a ground its author wrote wins in every place. Under a style other than the sidebar's, which an
+    /// embedder may set, the list beside the detail is on no material; collapsed and expanded again, its collection
+    /// view stays clear over the written ground rather than taking a page's opaque one.
+    func testAWrittenListGroundStaysClearUnderAnotherStyleThroughAFold() throws {
+        let session = try boot("SPLIT_GROUND_WRITTEN", size: CGSize(width: 1100, height: 800), width: .regular)
+        let agent = Agent(session: session)
+        let split = try split(session)
+        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
+        let books = try node(session, "books").id
+        let host = try XCTUnwrap(session.presenter.groupedLists as? GroupedListHost)
+        until("the list is laid out") { host.lists[books] != nil }
+        let list = try XCTUnwrap(host.lists[books])
+        XCTAssertTrue(list.writesGround, "its author wrote its ground")
+        setStyle(split, .none)
+        for width in [UIUserInterfaceSizeClass.compact, .regular] {
+            split.controller.traitOverrides.horizontalSizeClass = width
+            let collapsed = width == .compact
+            // The list's update that follows the fold sets its sidebar look and its ground together
+            until(collapsed ? "collapsed" : "expanded again") {
+                split.controller.isCollapsed == collapsed && list.sidebar != collapsed && !agent.nativeInFlight()
+            }
+            XCTAssertEqual(list.collection.backgroundColor, .clear, collapsed ? "collapsed" : "expanded again, on no material")
+        }
+    }
+
     /// LLP 1127 D3: a split in a tab not selected follows its style changed in place too, its route and its list
     /// painting their grounds under `.none` and showing the material again under `.sidebar`, with no batch.
     func testAnInactiveSplitsSidebarFollowsItsStyle() throws {

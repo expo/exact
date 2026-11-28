@@ -205,13 +205,15 @@ public final class ExactView: UIView {
     /// layout, and the end of the last one under way fits whatever UIKit did not lay out.
     package func sizeTransitionBegins(_ coordinator: any UIViewControllerTransitionCoordinator) {
         sizeTransitions += 1
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+        let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
             guard let self else { return }
             sizeTransitions -= 1
             guard sizeTransitions == 0 else { return }
             fitAheadOfLayout()
             if orientationOwed { orientationOwed = false; session.tellPreferencesSoon() }
         }
+        // Release the hold at once when UIKit queued nothing, since the completion then never runs
+        if !queued { sizeTransitions -= 1 }
     }
 
     private func resized() {

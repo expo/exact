@@ -71,12 +71,6 @@ final class ScrollToTopIOSTests: XCTestCase {
         while Date() < deadline { RunLoop.main.run(mode: .default, before: deadline) }
     }
 
-    private func until(_ what: String, _ done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(5)
-        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
-        XCTAssertTrue(done(), what)
-    }
-
     /// A scroll to the top whose animation outlasts its second-long bound:
     /// at the bound the offset is still past the top, so the new size still
     /// waits, and it is set once the offset is back in range.
@@ -160,7 +154,7 @@ final class ScrollToTopIOSTests: XCTestCase {
         sv.contentInset.top += 40
         XCTAssertGreaterThanOrEqual(sv.contentOffset.y, -sv.adjustedContentInset.top - 0.5, "the offset in range with the inset grown under it")
         XCTAssertEqual(sv.contentSize.height, 1200, "which no scroll reported")
-        until("the second scroll's bound sets the size") { sv.contentSize.height == 1300 }
+        waitFor("the second scroll's bound sets the size") { sv.contentSize.height == 1300 }
     }
 
     /// A list sets its own content size, from its rows' extent

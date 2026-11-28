@@ -61,11 +61,10 @@ impl<D: DataSource> Bridge<D> {
     /// f32 x, y, width, height, then the u32 containing view and f32 content
     /// offsets x and y (36 bytes). Kind 6 is a fixed allocation and ignores
     /// the offsets; kind 13 is a scrollport, including at offset zero.
-    /// Kind 7 forgets either placement. Kind 8 reports UIKit's grouped-list
-    /// card and cell margins: f32 the card's left and right
-    /// insets, then the cell's left and right margins; kind 9 clears them.
-    /// Kind 30 reports the card's left inset, the cell's left and right
-    /// margins, and the measured cell width in the same layout.
+    /// Kind 7 forgets either placement. Kind 30 reports UIKit's grouped-list
+    /// card and cell margins in one layout: f32 the card's left inset, the
+    /// cell's left and right margins, and the measured cell width; kind 9
+    /// clears them.
     /// Kind 12 reports scrollbar gutters in the right and bottom fields.
     /// Kind 14 shows a split's own placeholder (LLP 1116.006 D2,
     /// `Runner::show_split_placeholder`) and kind 15 hides it again; their
@@ -102,14 +101,6 @@ impl<D: DataSource> Bridge<D> {
                 let edge = |i: usize| f32::from_le_bytes(word(i));
                 let (view, kind) = (u32::from_le_bytes(word(0)), u32::from_le_bytes(word(4)));
                 match kind {
-                    8 => margins.push((
-                        view,
-                        Some(exact_kernel::GroupedMargins {
-                            card: [edge(8), edge(12)],
-                            cell: [edge(16), edge(20)],
-                            width: None,
-                        }),
-                    )),
                     30 => margins.push((
                         view,
                         Some(exact_kernel::GroupedMargins {

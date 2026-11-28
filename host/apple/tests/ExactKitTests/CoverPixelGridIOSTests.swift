@@ -25,7 +25,7 @@ final class CoverPixelGridIOSTests: XCTestCase {
         let insets = route.additionalSafeAreaInsets
         route.additionalSafeAreaInsets = UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: insets.right)
         route.view.layoutIfNeeded()
-        until("the route is told its left side") { left().map { abs($0 - side) < 0.5 } == true && p.navigationHost.delivered == p.navigationHost.covers }
+        waitFor("the route is told its left side") { left().map { abs($0 - side) < 0.5 } == true && p.navigationHost.delivered == p.navigationHost.covers }
         // The side held as the layout's round trip leaves it, an ulp off: what the box laid out in it measures again
         let told = try XCTUnwrap(left())
         guard case .edges(var held)? = p.navigationHost.covers[route.node.id] else { return XCTFail("the route has no sides") }
@@ -39,9 +39,10 @@ final class CoverPixelGridIOSTests: XCTestCase {
         var reports = 0
         let tell = p.onCovers
         p.onCovers = { reports += 1; tell?($0) }
-        until("the covers settle") { p.navigationHost.delivered == p.navigationHost.covers }
+        waitFor("the covers settle") { p.navigationHost.delivered == p.navigationHost.covers }
         let settled = reports
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        // Once everything in flight has landed, nothing has reported again
+        XCTAssertEqual(agent.clock(["settle": true])["settled"] as? Bool, true)
         XCTAssertEqual(reports, settled, "no report follows once the covers settle")
     }
 
@@ -56,12 +57,6 @@ final class CoverPixelGridIOSTests: XCTestCase {
         window = nil
         host = nil
         super.tearDown()
-    }
-
-    private func until(_ what: @autoclosure () -> String, _ seconds: Double = 5, _ done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
-        XCTAssertTrue(done(), what())
     }
 
     /// The pushed-title fixture booted in a window of the test host's scene, `size` large.
@@ -84,7 +79,7 @@ final class CoverPixelGridIOSTests: XCTestCase {
         XCTAssertNil(session.boot(plan: plan, size: size).error)
         view.frame = host.view.bounds
         view.layoutIfNeeded()
-        until("the stack is installed") { session.presenter.navigationHost.primaryOwner != nil }
+        waitFor("the stack is installed") { session.presenter.navigationHost.primaryOwner != nil }
         if session.firstDrawMs == nil { session.firstDrawMs = ExactEnv.wall() }
         return session
     }

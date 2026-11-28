@@ -28,6 +28,18 @@ final class ContextMenuIOSTests: XCTestCase {
         let part = try XCTUnwrap(LiftTarget.target(view, around: CGRect(x: 0, y: 0, width: 100, height: 60)))
         XCTAssertEqual(part.center.y, 130, accuracy: 0.5)
         XCTAssertEqual(part.center.x, 150, accuracy: 0.5)
+        // On a stage, where a parent that clips would cut the view as UIKit grows it, the lift aims at the same middle
+        let strip = UIView(frame: view.frame)
+        strip.clipsToBounds = true
+        screen.view.addSubview(strip)
+        let clipped = UIView(frame: strip.bounds)
+        strip.addSubview(clipped)
+        XCTAssertTrue(LiftStage.cut(clipped), "the strip would cut the grown view")
+        let stage = try XCTUnwrap(LiftStage(for: clipped))
+        defer { stage.release() }
+        let staged = try XCTUnwrap(LiftTarget.target(clipped, around: CGRect(x: 0, y: 0, width: 100, height: 60), on: stage))
+        XCTAssertEqual(shown(staged).y, 130, accuracy: 0.5)
+        XCTAssertEqual(shown(staged).x, 150, accuracy: 0.5)
     }
 
     /// A sidebar's row lifts in the ground UIKit draws its press in, inset
@@ -123,11 +135,6 @@ final class ContextMenuIOSTests: XCTestCase {
     private func text(_ node: NodeView) -> String { node.paragraphSpec().runs.map(\.text).joined() }
     private func interaction(_ node: NodeView) -> UIContextMenuInteraction? {
         node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first
-    }
-    private func until(_ what: String, _ seconds: Double = 3, _ done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
-        XCTAssertTrue(done(), what)
     }
     /// `peek`'s parent made a strip as tall and wide as it that clips, as
     /// Landscapes' strips are, where UIKit's growing lift would be cut and the
@@ -244,15 +251,15 @@ final class ContextMenuIOSTests: XCTestCase {
         let highlight = UIView(frame: peek.frame)
         stage.addSubview(highlight)
         strip.bounds.origin.x += 40
-        until("it moves with the strip's scroll") { self.near(self.shown(target), self.shown(peek)) }
+        waitFor("it moves with the strip's scroll") { self.near(self.shown(target), self.shown(peek)) }
         strip.bounds.origin.x += 1000
-        until("it hides once the card has scrolled out of the strip") { stage.isHidden }
+        waitFor("it hides once the card has scrolled out of the strip") { stage.isHidden }
         strip.bounds.origin.x -= 1000
-        until("and shows again as the card comes back") { !stage.isHidden }
+        waitFor("and shows again as the card comes back") { !stage.isHidden }
         host.contextMenuInteraction(interaction, willEndFor: configuration, animator: nil)
         XCTAssertNotNil(stage.superview, "UIKit's return outlasts the presentation")
         highlight.removeFromSuperview()
-        until("it goes once UIKit takes its view back") { stage.superview == nil }
+        waitFor("it goes once UIKit takes its view back") { stage.superview == nil }
     }
 
     /// An authored close lets the presentation's record go at once; UIKit's
@@ -275,7 +282,7 @@ final class ContextMenuIOSTests: XCTestCase {
         drawn.removeFromSuperview()
         var turned = false
         DispatchQueue.main.async { turned = true }
-        until("a turn passes") { turned }
+        waitFor("a turn passes") { turned }
         XCTAssertNotNil(stage.window, "held for the menu that showed")
         host.close(try XCTUnwrap(host.open?.popover))
         XCTAssertNil(host.open)
