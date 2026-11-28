@@ -205,7 +205,12 @@ extension NavigationHost {
             return
         }
         if let root = routes.first, let runtime = presenter.session?.runtime {
-            if let rule = runtime.stackSplitAnswer(root.node.id, retaining: columns.listNode, excluding: candidateSearchResult(in: root)?.id) {
+            #if os(iOS)
+            let results = candidateSearchResult(in: root)?.id
+            #else
+            let results: UInt32? = nil // tvOS has no bar search
+            #endif
+            if let rule = runtime.stackSplitAnswer(root.node.id, retaining: columns.listNode, excluding: results) {
                 columns.rule = rule
                 columns.listNode = rule?.list
             } else {
