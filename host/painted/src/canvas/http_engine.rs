@@ -296,24 +296,48 @@ impl Transport for Engine {
         let engine = transport().expect("the process's engine is the one that opens");
         let deadline = request.timeout.map(|timeout| Instant::now() + timeout);
         let fetch = self.with(|env| unsafe {
+            // Each step stops at the first failure: a failed allocation or a
+            // throw leaves an exception pending, under which only
+            // `DeleteGlobalRef` may run before `with` clears it.
+            let failed = || Err("the platform's HttpEngine did not start".to_string());
             let chunk = ((**env).NewByteArray.expect("jni"))(env, CHUNK);
+            if chunk.is_null() {
+                return failed();
+            }
             let url = super::field::java(env, &request.url);
+            if url.is_null() {
+                return failed();
+            }
             let headers = super::field::java(env, &joined(&request.headers));
-            // Last, so a throw (a header the engine refuses) is the call's
-            // final JNI step and `with` clears it.
+            if headers.is_null() {
+                return failed();
+            }
+            let chunk = ((**env).NewGlobalRef.expect("jni"))(env, chunk);
+            if chunk.is_null() {
+                return failed();
+            }
             let object = ((**env).CallStaticObjectMethodA.expect("jni"))(
                 env,
                 self.class,
                 self.start,
                 [jvalue { l: url }, jvalue { l: headers }].as_ptr(),
             );
-            if object.is_null() || chunk.is_null() {
-                return Err("the platform's HttpEngine did not start".into());
+            if object.is_null() || ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                ((**env).DeleteGlobalRef.expect("jni"))(env, chunk);
+                return failed();
+            }
+            let global = ((**env).NewGlobalRef.expect("jni"))(env, object);
+            if global.is_null() {
+                // The request started: clear the error to cancel it.
+                ((**env).ExceptionClear.expect("jni"))(env);
+                ((**env).CallVoidMethodA.expect("jni"))(env, object, self.cancel, [].as_ptr());
+                ((**env).DeleteGlobalRef.expect("jni"))(env, chunk);
+                return failed();
             }
             Ok(Fetch {
                 engine,
-                object: ((**env).NewGlobalRef.expect("jni"))(env, object),
-                chunk: ((**env).NewGlobalRef.expect("jni"))(env, chunk),
+                object: global,
+                chunk,
             })
         })?;
         let fetch = Arc::new(fetch);
