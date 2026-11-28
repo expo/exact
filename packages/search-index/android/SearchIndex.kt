@@ -74,6 +74,7 @@ class SearchIndexModule(context: ExtensionContext) : ExactExtension(context) {
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: return null
             val parents = row.optJSONArray("within") ?: return null
+            if ((0 until parents.length()).any { parents.optString(it).isEmpty() || parents.get(it) !is String }) return null
             val entry = entries.firstOrNull { it.optString("id") == row.optString("id") } ?: return null
             entry.put("within", parents)
         }

@@ -30,6 +30,8 @@ component App
     addContentIndexEntry(description=ContentDescription(id=i, kind=some("author"), title=i, description=none, category=none, icons=none, url=url, apple=none))
   action place(ids: string[], of: string, parent: string)
     setContentIndex(kind="book", entries=ids.map(i => ContentDescription(id=i, kind=none, title=i, description=none, category=none, icons=none, url=`/book/${i}`, apple=none)), within=[ContentParents(id=of, within=[parent])])
+  action placeTwice(ids: string[], of: string, first: string, second: string)
+    setContentIndex(kind="book", entries=ids.map(i => ContentDescription(id=i, kind=none, title=i, description=none, category=none, icons=none, url=`/book/${i}`, apple=none)), within=[ContentParents(id=of, within=[first]), ContentParents(id=of, within=[second])])
   action addWithin(i: string, parent: string)
     addContentIndexEntry(description=ContentDescription(id=i, kind=some("author"), title=i, description=none, category=none, icons=none, url=`/book/${i}`, apple=none), within=[parent])
   action remove(i: string)
@@ -176,9 +178,11 @@ fn an_entrys_parents_name_an_entry_of_the_call_and_no_empty_id() {
         "{}",
         logs(&r)
     );
-    for (of, parent) in [("a", ""), ("z", "reading"), ("", "reading")] {
+    for (of, parent) in [("c", ""), ("z", "reading"), ("", "reading")] {
         act(&mut r, "place", vec![ids(&["c"]), s(of), s(parent)]);
     }
+    let twice = vec![ids(&["c"]), s("c"), s(""), s("reading")];
+    act(&mut r, "placeTwice", twice);
     act(&mut r, "addWithin", vec![s("octavia"), s("")]);
     let index = extension(&r, "search-index");
     assert_eq!(
@@ -190,7 +194,7 @@ fn an_entrys_parents_name_an_entry_of_the_call_and_no_empty_id() {
     assert_eq!(
         logs.matches("within= names entries of the call by id=")
             .count(),
-        4,
+        5,
         "{logs}"
     );
 }

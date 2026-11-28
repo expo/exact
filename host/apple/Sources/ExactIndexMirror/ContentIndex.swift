@@ -158,8 +158,8 @@ public enum ExactContentIndex {
         guard case .array(let rows) = within else { return nil }
         var parents: [String: JSONValue] = [:]
         for row in rows {
-            guard case .object(let fields) = row, let id = fields["id"]?.string, case .array? = fields["within"],
-                  entries.contains(where: { $0["id"]?.string == id }) else { return nil }
+            guard case .object(let fields) = row, let id = fields["id"]?.string, case .array(let list)? = fields["within"],
+                  list.allSatisfy({ $0.string?.isEmpty == false }), entries.contains(where: { $0["id"]?.string == id }) else { return nil }
             parents[id] = fields["within"]
         }
         return entries.map { entry in

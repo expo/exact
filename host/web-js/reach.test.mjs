@@ -17,7 +17,8 @@ test('an entry\'s parents name an entry of the call and no empty id', () => {
   expect(place(null)).toBeNull();
   expect(place([{ id: 'a', within: ['reading'] }, { id: 'b', within: [] }])).toBeNull();
   expect(join(['fr'])).toBeNull();
-  for (const within of [[{ id: 'a', within: [''] }], [{ id: 'z', within: ['reading'] }], [{ id: '', within: ['reading'] }], [{ id: 'a', within: [7] }], [{ id: 'a' }], 'a', [7]]) {
+  for (const within of [[{ id: 'a', within: [''] }], [{ id: 'z', within: ['reading'] }], [{ id: '', within: ['reading'] }], [{ id: 'a', within: [7] }], [{ id: 'a' }], 'a', [7],
+    [{ id: 'a', within: [''] }, { id: 'a', within: ['reading'] }]]) {
     expect(place(within), JSON.stringify(within)).toMatchObject({ error: 'TypeError' });
   }
   for (const within of [[''], [7], 'fr']) expect(join(within), JSON.stringify(within)).toMatchObject({ error: 'TypeError' });

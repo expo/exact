@@ -102,7 +102,8 @@ final class ContentIndexTests: XCTestCase {
             within(book("4", "Nowhere", "Nobody"), []),
         ]))
         let unplaced = (1...4).map { book("\($0)", "Book \($0)", "") }
-        for refused in [[["id": "9", "within": ["reading"]]], [["id": "1", "within": [""]]], [["id": "1"]], ["1"], "1"] as [Any] {
+        for refused in [[["id": "9", "within": ["reading"]]], [["id": "1", "within": [""]]], [["id": "1"]], ["1"], "1",
+                        [["id": "1", "within": [""]], ["id": "1", "within": ["reading"]]]] as [Any] {
             XCTAssertEqual(ExactContentIndex.set(kind: "book", unplaced, within: JSONValue.from(refused)), "TypeError", "\(refused)")
         }
         XCTAssertEqual(ExactContentIndex.add(book("5", "Alone", ""), within: JSONValue.from([""])), "TypeError")
