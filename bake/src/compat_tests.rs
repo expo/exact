@@ -231,6 +231,11 @@ fn an_entity_kinds_relations_require_a_new_binary_cohort() {
             build_for(target, &hidden),
             "{target} has no system search to keep a kind out of"
         );
+        assert_eq!(
+            build_for(target, &manifest),
+            build_for(target, &within),
+            "{target} offers no row that follows another"
+        );
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

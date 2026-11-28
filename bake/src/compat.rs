@@ -902,9 +902,20 @@ pub(crate) fn compatibility_with_trust(
     }
     let widgets = manifest.widgets()?;
     if !widgets.is_empty() {
+        // Only iOS and the Mac offer a row that follows another.
+        let follows = matches!(module_platform, "ios" | "macos");
         inputs["widgets"] = json!(widgets
             .iter()
-            .map(|w| json!({"kind":w.kind,"families":w.families,"watchFamilies":w.watch_families,"requiresSecrets":w.requires_secrets,"title":w.title,"description":w.description,"configuration":w.configuration.as_ref().map(contract::Configuration::json)}))
+            .map(|w| {
+                let mut configuration = w.configuration.as_ref().map(contract::Configuration::json);
+                let rows = (configuration.iter_mut())
+                    .flat_map(|c| c["parameters"].as_array_mut())
+                    .flatten();
+                for row in rows.filter(|_| !follows) {
+                    row.as_object_mut().map(|row| row.remove("within"));
+                }
+                json!({"kind":w.kind,"families":w.families,"watchFamilies":w.watch_families,"requiresSecrets":w.requires_secrets,"title":w.title,"description":w.description,"configuration":configuration})
+            })
             .collect::<Vec<_>>());
     }
     let activities = manifest.live_activities()?;

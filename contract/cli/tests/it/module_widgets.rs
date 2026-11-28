@@ -56,7 +56,12 @@ fn compile(
     inject: &str,
     inner: &str,
 ) -> Result<(), Vec<contract::CompileError>> {
-    let dir = Scratch::new(format!("exact-placed-widgets-{}", std::process::id()));
+    let dir = app("widgets", resource, answer, inject, inner);
+    contract::compile_path_all(&dir.join("app.contract"), false).map(|_| ())
+}
+
+fn app(name: &str, resource: &str, answer: &str, inject: &str, inner: &str) -> Scratch {
+    let dir = Scratch::new(format!("exact-placed-{name}-{}", std::process::id()));
     let package = dir.join("node_modules/@exact/widgets");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/widgets");
     for file in ["package.json", "exact.json", "apple/exact.json"] {
@@ -88,7 +93,7 @@ fn compile(
         APP.replace("INJECT", inject).replace("INNER", inner),
     )
     .unwrap();
-    contract::compile_path_all(&dir.join("app.contract"), false).map(|_| ())
+    dir
 }
 
 const SLOT: &str = "inject\n    snapshot_configuration: Choice";
@@ -113,6 +118,33 @@ fn placed_widgets_in_another_file_answers_the_configuration_its_widget_injects()
                 && e.file.as_deref().is_some_and(|f| f.ends_with("stats.contract"))),
             "{resource} as {answer}: {errors:?}"
         );
+    }
+}
+
+/// A frame of the reading component leaves the widget's component out of
+/// the file, so the shape it injects is the app's build to compare. The
+/// kind is still checked there.
+#[test]
+fn a_frame_without_the_widgets_component_builds() {
+    for (resource, refusal) in [
+        ("kind=\"card\"", None),
+        ("kind=\"cards\"", Some("names no widget of app.json")),
+    ] {
+        let dir = app("frame", resource, "Placed", SLOT, "");
+        let frame = dir.join("frames/stats.contract");
+        std::fs::create_dir_all(frame.parent().unwrap()).unwrap();
+        let source = "use Stats from \"../stats.contract\"\n\ncomponent App\n  view\n    Stats()\n";
+        std::fs::write(&frame, source).unwrap();
+        let (built, _) =
+            contract::compile_frame_with_warnings(&dir.join("app.contract"), &frame, false);
+        match (built, refusal) {
+            (Ok(_), None) => {}
+            (Err(errors), Some(refusal)) => assert!(
+                errors.iter().any(|e| e.message.contains(refusal)),
+                "{resource}: {errors:?}"
+            ),
+            (built, _) => panic!("{resource}: {:?}", built.err()),
+        }
     }
 }
 

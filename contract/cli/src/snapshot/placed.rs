@@ -61,6 +61,10 @@ pub(crate) fn check(file: &File, app_root: &Path) -> Result<(), Vec<CompileError
             errors.push(fail(format!("widget `{kind}` has no configuration, so its placements carry nothing to read; read a widget with a `configuration`")));
             continue;
         }
+        // A frame's file holds only its own tree: the app's build compares the shape.
+        if !file.components.iter().any(|c| c.name == widget.component) {
+            continue;
+        }
         let Some(injected) = injected(file, &widget.component) else {
             errors.push(fail(format!("widget `{kind}` reads its configuration in no component, so `{}` has no shape to answer; inject `{}: <shape>` in `{}` or one it uses", resource.name, super::CONFIGURATION_SLOT, widget.component)));
             continue;
