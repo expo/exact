@@ -82,8 +82,11 @@ export function androidNotificationResources(manifest, dir, res, { channels, loc
     mkdirSync(resolve(res, `drawable-${density}`), { recursive: true });
     writeFileSync(resolve(res, `drawable-${density}`, 'exact_notification.png'), encodePng(image));
   }
-  if (!usesChannels) return null;
   const write = (path, text) => { mkdirSync(dirname(resolve(res, path)), { recursive: true }); writeFileSync(resolve(res, path), text); };
+  if (icon && manifest.audio_session === 'playback') {
+    write('values/exact_playback_icon.xml', '<resources><item type="drawable" name="exact_playback_icon">@drawable/exact_notification</item></resources>\n');
+  }
+  if (!usesChannels) return null;
   const strings = new Map();
   const items = channels.map((c) => {
     const name = `exact_channel_${c.id}`;

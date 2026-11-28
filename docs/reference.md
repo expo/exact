@@ -5367,6 +5367,7 @@ recently started playing, across every session of a process on Apple.
 In `app.json`, `"media_session": { "default_artwork": "assets/cover.png" }` supplies a bundled
 cover for iOS and Android when an item has no artwork or its image cannot be loaded.
 Android playback notifications use the app's `icons` entry with `purpose: "monochrome"` for their small icon.
+Signed updates may replace this file at the same path. Updates for an installed binary must include the path it declares.
 
 On iOS the lock screen and Control Center show only a non-mixable playback
 session, and audio stops at the lock without the `audio` background mode, so

@@ -26,7 +26,7 @@ test('the default media cover belongs to the bundled assets', () => inDir(dir =>
   symlinkSync(resolve(dir, 'outside.png'), resolve(dir, 'assets', 'link.png'));
   const problems = path => mediaArtworkProblems({ media_session: { default_artwork: path } }, dir);
   assert.deepEqual(problems('assets/cover.png'), []);
-  for (const path of ['assets/missing.png', 'assets/link.png', 'assets/../outside.png', 'https://example.com/a.png']) {
+  for (const path of ['assets/COVER.png', 'ASSETS/cover.png', 'assets/missing.png', 'assets/link.png', 'assets/../outside.png', 'https://example.com/a.png']) {
     assert.equal(problems(path).length, 1, path);
   }
 }));

@@ -128,6 +128,26 @@ final class NowPlayingIOSTests: XCTestCase {
         }
     }
 
+    func testActiveGenerationReplacesTheSameNamedCover() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let p = claimant("Station", "audio")
+        np.joined(p)
+        defer { np.left(p) }
+        for (width, png) in [(2, "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAC0lEQVR4nGNgAAMAAAcAAbKGrPQAAAAASUVORK5CYII="), (4, "iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAIAAAB2XpiaAAAAC0lEQVR4nGNgQAIAAA0AATBGj/4AAAAASUVORK5CYII=")] {
+            let directory = root.appendingPathComponent("generation-\(width)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("cover.png")
+            try XCTUnwrap(Data(base64Encoded: png)).write(to: file)
+            p.sessionProps["mediaDefaultArtwork"] = file.absoluteString
+            np.updated(p)
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                (self.center[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)?.bounds.width == CGFloat(width)
+            }, object: nil)
+            wait(for: [changed], timeout: 5)
+        }
+    }
+
     /// Two claimants play in one commit (LLP 1098 D5). The episode is earlier
     /// in the document and its `timeControlStatus` callback arrives last; the
     /// later claimant still owns Now Playing.

@@ -1,7 +1,7 @@
 // App icons (LLP 1163): the manifest's `icons` and `color_scheme_dark.icons`,
 // what each file is, which file a host's slot takes, and the web's head.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { decodePng, encodePng, shrink } from './png.mjs';
 import { within } from './paths.mjs';
@@ -72,6 +72,13 @@ export function appIconProblems(manifest, dir) {
   return [...iconListProblems(manifest, dir), ...alternateProblems(manifest, dir)];
 }
 
+/** An installed phone binary keeps its declared path across signed updates. */
+export function missingMediaArtwork(inputs, assets) {
+  const cover = inputs.capabilities?.defaultMediaArtwork;
+  return cover && !assets.some(asset => asset.name === cover)
+    ? [`media_session.default_artwork: this binary requires ${cover}`] : [];
+}
+
 export function mediaArtworkProblems(manifest, dir) {
   const cover = manifest.media_session?.default_artwork;
   if (!cover) return [];
@@ -79,6 +86,11 @@ export function mediaArtworkProblems(manifest, dir) {
   if (!cover.startsWith('assets/') || cover.split('/').some(part => !part || part === '.' || part === '..') ||
       !existsSync(file) || !statSync(file).isFile() || !within(resolve(realpathSync(dir), 'assets'), realpathSync(file))) {
     return ['media_session.default_artwork must name a bundled file under assets/'];
+  }
+  let parent = dir;
+  for (const part of cover.split('/')) {
+    if (!readdirSync(parent).includes(part)) return ['media_session.default_artwork must match the case of the bundled path'];
+    parent = resolve(parent, part);
   }
   return [];
 }

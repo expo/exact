@@ -71,7 +71,11 @@ test('the small icon is the monochrome glyph trimmed into 22 of 24 dp per densit
   assert.ok(pixel(icon, 90, 48)[3] < 255 && pixel(icon, 90, 48)[3] > 0);
   assert.equal(androidNotificationResources({ ...manifest, audio_session: 'playback' }, dir, res, {}), null);
   assert.ok(files(res).includes('drawable-xxxhdpi/exact_notification.png'));
+  assert.ok(files(res).includes('values/exact_playback_icon.xml'));
   assert.ok(!files(res).includes('xml/exact_channels.xml'));
+  androidNotificationResources({ audio_session: 'playback' }, dir, res, { channels: [], base: 'en' });
+  assert.ok(files(res).includes('drawable/exact_notification.xml'));
+  assert.ok(!files(res).includes('values/exact_playback_icon.xml'));
 }));
 
 test("google-services.json's client for the app becomes Firebase's string resources, the configured path first (LLP 1133.004.000 D6)", () => inDir((dir) => {

@@ -26,7 +26,7 @@ import dev.exact.canvas.ForegroundServices
 class PlaybackService : MediaSessionService() {
     private val notifications get() = getSystemService(NotificationManager::class.java)
     private val smallIcon by lazy {
-        resources.getIdentifier("exact_notification", "drawable", packageName).takeIf { it != 0 }
+        resources.getIdentifier("exact_playback_icon", "drawable", packageName).takeIf { it != 0 }
             ?: androidx.media3.ui.R.drawable.exo_notification_small_icon
     }
     private val appName by lazy { applicationInfo.loadLabel(packageManager).toString() }
@@ -162,7 +162,8 @@ class PlaybackService : MediaSessionService() {
         private var starting = false
 
         fun claim(context: Context, player: Player, artwork: BitmapLoader): Playback? {
-            val claim = Playback(player, artwork)
+            val loader = if (player is CoverPlayer) FallbackArtwork(artwork) { player.cover } else artwork
+            val claim = Playback(player, loader)
             claims.add(claim)
             val live = service
             if (live == null && !starting) {

@@ -36,6 +36,8 @@ import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
+import dev.exact.canvas.AssetRoot
 import dev.exact.canvas.AudioClaim
 import dev.exact.canvas.AudioFocus
 import dev.exact.canvas.MediaRecord
@@ -116,12 +118,11 @@ class MediaPlayer(
     private var pendingSeek: Double? = null
     private var seekLanded = false
     private var claim: AudioClaim? = null
-    private val defaultArtwork: Uri? by lazy {
+    private val defaultCover by lazy {
         context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
             .metaData?.getString("dev.exact.defaultMediaArtwork")?.takeIf { it.startsWith("assets/") }
-            ?.let { Uri.Builder().scheme("asset").path("/app/$it").build() }
     }
-
+    private var coveredPlayer: CoverPlayer? = null
     private val focusType: String? = audioSession(context).takeIf { it == "playback" }
     private var playback: AutoCloseable? = null
     private var wakeMode = C.WAKE_MODE_NONE
@@ -170,6 +171,11 @@ class MediaPlayer(
     }
 
     override fun update(props: JSONObject, width: Int, height: Int, from: MediaRecord.Resume?) {
+        if (claimPlayback != null) defaultCover?.let { path ->
+            val cover = Uri.fromFile(File(AssetRoot.of(context), path))
+            val existing = coveredPlayer
+            if (existing == null) coveredPlayer = CoverPlayer(exo, cover) else existing.cover = cover
+        }
         val before = if (from != null) runCatching { JSONObject(from.applied) }.getOrNull() else applied
         generation = props.optInt("generation")
         // Full screen holds the player on the controller it was entered with.
@@ -248,9 +254,7 @@ class MediaPlayer(
             fail("src-not-supported")
             return
         }
-        val item = MediaItem.Builder().setUri(uri)
-        defaultArtwork?.let { item.setMediaMetadata(MediaMetadata.Builder().setArtworkUri(it).build()) }
-        exo.setMediaItem(item.build(), if (restoring) from.positionMs else 0L)
+        exo.setMediaItem(MediaItem.fromUri(uri), if (restoring) from.positionMs else 0L)
         exo.setPlaybackParameters(PlaybackParameters(speed, if (pitchPreserved) 1f else speed))
         if (restoring && from.ended) projection.end()
         if (props.optString("preload") != "none" || (restoring && !from.paused)) prepare()
@@ -426,7 +430,7 @@ class MediaPlayer(
             return if (key == "mediaArtwork") loadedArtwork(text) else text
         }
         return MediaMetadata.Builder().setTitle(field("mediaTitle")).setArtist(field("mediaArtist"))
-            .setAlbumTitle(field("mediaAlbum")).setArtworkUri(field("mediaArtwork")?.let(Uri::parse) ?: defaultArtwork).build()
+            .setAlbumTitle(field("mediaAlbum")).setArtworkUri(field("mediaArtwork")?.let(Uri::parse)).build()
     }
 
     override fun hidden() = full.leave()
@@ -783,7 +787,7 @@ class MediaPlayer(
             return
         }
         if (playback == null) {
-            playback = claimPlayback.invoke(exo)
+            playback = claimPlayback.invoke(coveredPlayer ?: exo)
             if (playback != null) applied?.let(::updateMetadata)
         }
         if (playback != null) setWakeMode(playbackWakeMode(exo.currentMediaItem?.localConfiguration?.uri))
