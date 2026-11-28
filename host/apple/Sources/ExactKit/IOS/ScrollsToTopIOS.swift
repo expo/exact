@@ -58,7 +58,7 @@ extension NodeView {
     @objc package func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         presenter?.elementScrolls.userScrolled(scrollView)
         guard scrollView === self.scrollView else { return true }
-        dropCarriedScroll()
+        dropCarriedScroll(); afterScrollAnimation = nil
         scrollsToTop()
         guard let collections = presenter?.collections, let snapshot = collections.snapshot(id), !snapshot.horizontal else { return true }
         collections.readerMoves(id)

@@ -7,7 +7,7 @@ import { Refusal } from './shape.js';
 import { regions } from './regions.js';
 import { declare } from './declarations.js';
 import { backdropValue as backdropCss } from './backdrop.js';
-import { onEnd, effect, untracked, say, inflight, After, Paint, Probes, Media, Links, Scrolls, Selects } from './rt.js';
+import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes, Media, Links, Scrolls, Selects } from './rt.js';
 import { Adopt, adopting, PrepareTasks } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -40,7 +40,7 @@ export function h(p, tag, cls, attrs, text, ns) {
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
       }
     if (tag === 'a') Links?.made(e, attrs);
-    if ('data-scrolldocument' in attrs) Docs.add(e);
+    if ('data-scrolldocument' in attrs) onMount(() => Docs.add(e));
     if (tag === 'img') Hooks.image?.(e);
   }
   if (Paint) e.$paintFacts = bits;
@@ -114,10 +114,10 @@ function adopt(p, tag, cls, attrs) {
       const v = rel(k, attrs[k]);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
-      else if (e.getAttribute(k) !== v) e.setAttribute(k, v);
+      else if (e.getAttribute(k) !== String(v)) e.setAttribute(k, v);
     }
     if (tag === 'a') Links?.made(e, attrs, rendered);
-    if ('data-scrolldocument' in attrs) Docs.add(e);
+    if ('data-scrolldocument' in attrs) onMount(() => Docs.add(e));
     if (tag === 'img') Hooks.image?.(e);
   }
   Paint?.list(e);
@@ -220,7 +220,7 @@ const navigable = v => {
 export function P(e, name, f) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
-  if (name === 'data-scrolldocument') Docs.add(e);
+  if (name === 'data-scrolldocument') onMount(() => Docs.add(e));
   effect(() => {
     let v = f();
     v = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
@@ -230,6 +230,10 @@ export function P(e, name, f) {
     if (name === 'href' && v != null && (!navigable(v) || v === '')) v = null;
     // no material, cleared as the runner clears it (bridge.rs `prop_value`)
     if (name === 'backgroundMaterial' && v === 'none') v = null;
+    if (name === 'src' && e.localName === 'img' && e.$authoredSrc !== v) {
+      e.$authoredSrc = v;
+      e.$srcGen = (e.$srcGen ?? 0) + 1;
+    }
     if (PropHooks[name]?.(e, v)) return;
     if (NOT_DOM.test(name)) return void (e['$' + name] = v);
     // media.js: `paused`, `volume`, `currentTime` … are the glue's; an `app:/` source its own
@@ -240,7 +244,7 @@ export function P(e, name, f) {
       if (!e.childElementCount && e.textContent !== (v ?? '')) e.textContent = v ?? '';
     } else if (name === 'value') {
       if (e.localName === 'select') {
-        Selects.add(e);
+        onMount(() => Selects.add(e), (e.$selectMountKey ??= {}));
         e.$value = v ?? '';
         e.$set = true;
       }
@@ -250,8 +254,12 @@ export function P(e, name, f) {
       e.exactDecorations?.sync();
     } else if (name === 'scrollTop' || name === 'scrollLeft') {
       // Kept as `$scrollTop`, `$scrollLeft`: where the scroller opens when its page arrives (fragment.js, LLP 1153 D5.1).
-      e['$' + name] = v == null ? undefined : Number(v);
-      if (v != null) (Scrolls.get(e) ?? Scrolls.set(e, {}).get(e))[name] = Number(v);
+      const at = v == null ? undefined : Number(v);
+      e['$' + name] = at;
+      if (at != null)
+        onMount(() => {
+          if (e['$' + name] === at) (Scrolls.get(e) ?? Scrolls.set(e, {}).get(e))[name] = at;
+        }, (e['$scrollMountKey' + name] ??= {}));
     } else if (BOOL.test(name)) {
       if (name === 'inert') e.authoredInert = v === 'true';
       if (name === 'autofocus') autofocusProp(e, v === 'true');
@@ -283,6 +291,9 @@ export function md(e, f, prepared) {
 export const Views = new Map();
 export const Ids = new WeakMap();
 let NextView = 1;
+/** Allocate a unique positive view id without registering a DOM node in `Views`
+ * (for virtualized-list fixed-content measurement slots, matching `runner/`). */
+export const reserveViewId = () => NextView++;
 const forgetView = e => {
   const i = Ids.get(e);
   if (!e.isConnected && Views.get(i) === e) Views.delete(i);
@@ -291,7 +302,7 @@ let ViewObserver = null;
 export function viewId(e) {
   let i = Ids.get(e);
   if (!i) {
-    i = NextView++;
+    i = reserveViewId();
     Ids.set(e, i);
   }
   if (!Views.has(i)) onEnd(() => queueMicrotask(() => forgetView(e)));
@@ -312,15 +323,191 @@ function watchViews() {
 }
 export const mapped = (v, map, clear) =>
   typeof v === 'string' && !v.trim() ? (clear === undefined ? map(null) : clear) : map(v);
+function splitCssValues(text) {
+  const parts = [];
+  let depth = 0, start = -1;
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i];
+    if (c === '(') { if (start < 0) start = i; depth++; }
+    else if (c === ')') {
+      if (--depth < 0) return null;
+      if (depth === 0 && start >= 0) { parts.push(text.slice(start, i + 1)); start = -1; }
+    } else if ((c === undefined || /\s/.test(c)) && depth === 0) {
+      if (start >= 0) { parts.push(text.slice(start, i)); start = -1; }
+    } else if (start < 0) start = i;
+  }
+  return depth === 0 ? parts : null;
+}
+function cssSupports(prop, text) {
+  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' ? CSS.supports(prop, text) : false;
+}
+export function translateParts(v) {
+  const text = String(v ?? '').trim();
+  if (!text || /^(?:none|unset|initial|revert|revert-layer)$/i.test(text) || !cssSupports('translate', text)) return null;
+  const parts = splitCssValues(text.replace(/\/\*[\s\S]*?\*\//g, ' ').trim());
+  return parts && parts.length >= 1 && parts.length <= 3 ? parts : null;
+}
+export function scaleAxis(v, axis) {
+  const text = String(v ?? '').trim();
+  if (!text || /^(?:none|unset|initial|revert|revert-layer)$/i.test(text) || !cssSupports('scale', text)) return '1';
+  const parts = splitCssValues(text.replace(/\/\*[\s\S]*?\*\//g, ' ').trim());
+  if (!parts || parts.length < 1 || parts.length > 3) return '1';
+  const n = parts[axis] ?? parts[0];
+  return n.endsWith('%') ? parseFloat(n) / 100 : n;
+}
+const LH_UNIT = /^(?:px|in|cm|mm|q|pt|pc|ch|lh|rem|[sld]?v[wh]|vmin|vmax|cq[whib]|cqmin|cqmax)$/i;
+const LH_CONST = /^(?:e|pi|-?infinity|nan)$/i;
+const LH_FN = /^(?:calc|min|max|clamp)$/i;
+function lhTokens(raw) {
+  const out = [];
+  let i = 0, ws = false, n = raw.length;
+  const esc = () => {
+    if (i + 1 >= n || /[\n\f\r]/.test(raw[i + 1])) return null;
+    i++;
+    const hex = /^[0-9a-f]{1,6}/i.exec(raw.slice(i));
+    if (hex) {
+      i += hex[0].length;
+      if (i < n && /[\t\n\f\r ]/.test(raw[i])) { if (raw[i] === '\r' && raw[i + 1] === '\n') i++; i++; }
+      const cp = parseInt(hex[0], 16);
+      return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp);
+    }
+    return raw[i++];
+  };
+  const ident = () => {
+    let s = '';
+    while (i < n) {
+      if (raw[i] === '\\') { const c = esc(); if (c === null) return null; s += c; }
+      else if (/[\w\u0080-\uffff-]/.test(raw[i])) s += raw[i++];
+      else break;
+    }
+    return s;
+  };
+  while (i < n) {
+    const c = raw[i];
+    if (/[\t\n\f\r ]/.test(c)) { ws = true; i++; continue; }
+    if (c === '/' && raw[i + 1] === '*') { const end = raw.indexOf('*/', i + 2); i = end < 0 ? n : end + 2; continue; }
+    if ('(),*/'.includes(c)) { out.push({ k: c, ws }); ws = false; i++; continue; }
+    if ((c === '+' || c === '-') && (i + 1 >= n || (!/[\d.]/.test(raw[i + 1]) && !(c === '-' && (raw[i + 1] === '\\' || /[a-z_\u0080-\uffff-]/i.test(raw[i + 1])))))) {
+      out.push({ k: c, ws }); ws = false; i++; continue;
+    }
+    const num = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/i.exec(raw.slice(i));
+    if (num) {
+      i += num[0].length;
+      if (raw[i] === '%') return null;
+      const unit = raw[i] === '\\' || /[a-z_\u0080-\uffff-]/i.test(raw[i] ?? '') ? ident() : '';
+      if (unit === null) return null;
+      out.push({ k: unit ? 'd' : 'n', v: num[0], u: unit.toLowerCase(), ws });
+      ws = false;
+      continue;
+    }
+    if (c === '\\' || /[a-z_\u0080-\uffff-]/i.test(c)) {
+      const id = ident();
+      if (!id) return null;
+      if (raw[i] === '(') { i++; out.push({ k: 'f', v: id.toLowerCase(), ws }); }
+      else out.push({ k: 'i', v: id.toLowerCase(), ws });
+      ws = false;
+      continue;
+    }
+    return null;
+  }
+  return out;
+}
+function parseLineHeightMath(raw) {
+  const toks = lhTokens(raw);
+  if (!toks || !toks.length || toks[0].k !== 'f' || !LH_FN.test(toks[0].v)) return null;
+  let i = 0, values = 0;
+  const sum = d => {
+    let left = prod(d);
+    if (!left) return null;
+    while (i < toks.length && (toks[i].k === '+' || toks[i].k === '-')) {
+      const op = toks[i];
+      if (!op.ws || i + 1 >= toks.length || !toks[i + 1].ws) return null;
+      i++;
+      const right = prod(d);
+      if (!right || right.t !== left.t) return null;
+      left = { t: left.t, s: `${left.s} ${op.k} ${right.s}` };
+    }
+    return left;
+  };
+  const prod = d => {
+    let left = atom(d);
+    if (!left) return null;
+    while (i < toks.length && (toks[i].k === '*' || toks[i].k === '/')) {
+      const op = toks[i++].k;
+      const right = atom(d);
+      if (!right || (op === '/' ? right.t !== 'n' : left.t === 'l' && right.t === 'l')) return null;
+      left = { t: left.t === 'l' || right.t === 'l' ? 'l' : 'n', s: `${left.s} ${op} ${right.s}` };
+    }
+    return left;
+  };
+  const atom = d => {
+    const t = toks[i++];
+    if (!t) return null;
+    if (t.k === 'n') return ++values <= 32 ? { t: 'n', s: t.v } : null;
+    if (t.k === 'i') return LH_CONST.test(t.v) && ++values <= 32 ? { t: 'n', s: t.v } : null;
+    if (t.k === 'd') {
+      if (!LH_UNIT.test(t.u) || ++values > 32) return null;
+      if (t.u === 'ch' || t.u === 'lh') {
+        const px = Number(t.v) * (t.u === 'ch' ? 8 : 16);
+        return { t: 'l', s: Number.isFinite(px) ? `${px}px` : `(${px < 0 ? '-infinity' : 'infinity'} * 1px)` };
+      }
+      return { t: 'l', s: `${t.v}${t.u}` };
+    }
+    if (t.k === '(') {
+      if (d >= 32) return null;
+      const v = sum(d + 1);
+      const close = toks[i++];
+      if (!v || (close && close.k !== ')')) return null;
+      return { t: v.t, s: `(${v.s})` };
+    }
+    if (t.k === 'f' && LH_FN.test(t.v)) {
+      if (d >= 32) return null;
+      if (t.v === 'calc') {
+        const v = sum(d + 1);
+        const close = toks[i++];
+        if (!v || (close && close.k !== ')')) return null;
+        return { t: v.t, s: `calc(${v.s})` };
+      }
+      const args = [];
+      let ty = null;
+      for (;;) {
+        const none = t.v === 'clamp' && args.length !== 1 && toks[i]?.k === 'i' && toks[i].v === 'none'
+          && (!toks[i + 1] || toks[i + 1].k === ',' || toks[i + 1].k === ')');
+        if (none) { i++; args.push('none'); }
+        else {
+          const a = sum(d + 1);
+          if (!a || (ty && ty !== a.t)) return null;
+          ty = a.t;
+          args.push(a.s);
+        }
+        const sep = toks[i++];
+        if (sep?.k === ',') continue;
+        if (!sep || sep.k === ')') break;
+        return null;
+      }
+      if (!ty || (t.v === 'clamp' && args.length !== 3)) return null;
+      return { t: ty, s: `${t.v}(${args.join(', ')})` };
+    }
+    return null;
+  };
+  const res = atom(0);
+  return res && res.t === 'l' && i >= toks.length ? res.s : null;
+}
 // Both line-height and its inheritance marker read this binding. Journal a refused value once per change.
 export function lineHeight(e, value) {
   const t = typeof value === 'string' && value.trim();
   // Theme and metric names are resolved by the next projection. A CSS value
   // the browser accepts still has to fit the kernel's line-height grammar.
-  const length = t && /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|rem|em|ch|lh|[sld]?v[wh]|vmin|vmax)$/i.exec(t);
-  const accepted = length && Number(length[1]) >= 0 && Number.isFinite(Math.fround(Number(length[1]))) &&
-    (length[2].toLowerCase() !== 'px' || length[2] === 'px');
-  if (t && (!Number.isNaN(Number(t)) || (CSS.supports('line-height', t) && !accepted && !/^(?:normal|unset|inherit)$/i.test(t) && !t.startsWith('var(')))) {
+  const length = t && /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(px|rem|em|ch|lh|[sld]?v[wh]|vmin|vmax|cq[whib]|cqmin|cqmax)$/i.exec(t);
+  if (length && Number(length[1]) >= 0 && Number.isFinite(Math.fround(Number(length[1]))) &&
+    (length[2].toLowerCase() !== 'px' || length[2] === 'px')) {
+    delete e.$badLeading;
+    return value;
+  }
+  const math = typeof value === 'string' ? parseLineHeightMath(value) : null;
+  if (math) { delete e.$badLeading; return math; }
+  if (t && ((t.includes('(') && !t.startsWith('var(')) || !Number.isNaN(Number(t)) ||
+    (cssSupports('line-height', t) && !/^(?:normal|unset|inherit)$/i.test(t) && !t.startsWith('var(')))) {
     if (value !== e.$badLeading) invalidStyle(e, 'line-height', value);
     e.$badLeading = value;
     return 'unset';
@@ -387,8 +574,10 @@ export function css(e, prop, unit, v, rendered) {
     return;
   }
   // The `animation` shorthand resets the longhands a timeline's consumer writes again after it (LLP 1057.003 D5).
+  // Mark them as `null` rather than deleting them so a follow-up `null` (auto/none/clock) does not
+  // `removeProperty('animation-play-state')` and clear a `paused` written by the shorthand.
   if (prop === 'animation')
-    for (const p of ['animation-timeline', 'animation-range', 'animation-play-state']) delete last[p];
+    for (const p of ['animation-timeline', 'animation-range', 'animation-play-state']) last[p] = null;
   // An adopted node's inline style is the renderer's: a value it already shows is not written again (a write
   // restyles and repaints the node). (`transparent` is the color the renderer writes as rgba(0, 0, 0, 0).)
   const valid = t == null || prop.startsWith('--') || t === 'unset' || normal(prop, t);
@@ -401,8 +590,17 @@ export function css(e, prop, unit, v, rendered) {
   const placement = GPU_PLACEMENT && e.exactPlaced && /^(position|transform|transform-origin|z-index|visibility|clip-path)$/.test(prop)
     ? globalThis.exact?.gpu : null;
   placement?.beforeStyle(e);
-  if (t == null) e.style.removeProperty(prop);
-  else {
+  if (t == null) {
+    if (prop === 'animation-play-state' && last.animation) {
+      const s = (Scratch ??= document.createElement('i').style);
+      s.cssText = '';
+      s.setProperty('animation', last.animation);
+      const ps = s.getPropertyValue('animation-play-state');
+      s.cssText = '';
+      if (ps) e.style.setProperty(prop, ps);
+      else e.style.removeProperty(prop);
+    } else e.style.removeProperty(prop);
+  } else {
     // A value not yet seen is probed on the detached style `normal` keeps, so the live node gets only the final
     // write (LLP 1071.001 A8). Every property takes `unset`: one that reads back empty is a property this browser
     // does not have (Chrome's `-moz-osx-font-smoothing`), not a refusal.
@@ -452,8 +650,15 @@ export function Sr(e, prop, unit, f) {
           v == null
             ? v
             : String(v).replace(/url\(\s*["']?#([^"')\s]+)["']?\s*\)/g, (m, name) => {
+                const findId = (root, target) => {
+                  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+                    return root.querySelector(`[data-exact-id="${CSS.escape(target)}"]`);
+                  for (const el of root.getElementsByTagName('*'))
+                    if (el.getAttribute('data-exact-id') === target) return el;
+                  return null;
+                };
                 for (let a = e.parentElement; a; a = a.parentElement) {
-                  const c = a.querySelector(`[data-exact-id="${CSS.escape(name)}"]`);
+                  const c = findId(a, name);
                   if (c) return `url(#${c.id})`;
                 }
                 missing = true;

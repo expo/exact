@@ -1,7 +1,14 @@
 // Experimental (EXACT_EXPERIMENTAL=1; host/apple/toolchain.mjs): a development device archive from a previous one's native
 // build, which a development archive made with the same switch can be:
 //
-//   EXACT_EXPERIMENTAL=1 bun host/apple/repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions <kinds>] <app>
+//   EXACT_EXPERIMENTAL=1 bun host/apple/repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions <kinds>] [--simulator] <app>
+//
+// With --simulator, an iOS simulator development build instead, from a previous one's (`build.mjs --ios`), each as an
+// archive of the bundle in an IPA's layout (Payload/<App>.app). The simulator reads its entitlements from the
+// executable's __TEXT,__entitlements section, which the link wrote with room to spare (sections.mjs reserveEntitlements):
+// this writes the app's own there, so the base may be another app's, and refuses a base without room for them. It signs
+// the bundle ad hoc without entitlements, as assembleIOS does for a simulator. An app
+// with widgets or Live Activities builds in full there.
 //
 // The caller has established that nothing native changed since the base build: the same checkout, toolchain and flags.
 // This bakes the app (the Contract and TypeScript into the plan, compat.json and module bytecode, with no Cargo and no
@@ -18,9 +25,9 @@
 // An app with widgets or Live Activities links its plan into its own copy of ExactCore, not its executable
 // (widgets.mjs placeCoreFramework). It repacks only on its own previous build, and only while what its extension's
 // binary is generated from is the base's (receipt `build.widgets`, widgets.mjs widgetsDigest): ExactCore's sections are
-// refitted; the bake's entry trees (plans/, typescript/, activities/) are written into the bundle and the extension;
-// the app's widget keys (ExactWidgetGeneration, ExactKeychainAccessGroup, ExactWidgetTypeScript) and the extension's
-// Info.plist are written as a full build writes them; and ExactCore and the extension are signed again.
+// refitted; the bake's entry trees (plans/, typescript/, activities/) are written into the extension, as into every
+// app's bundle; the app's widget keys (ExactWidgetGeneration, ExactKeychainAccessGroup, ExactWidgetTypeScript) and the
+// extension's Info.plist are written as a full build writes them; and ExactCore and the extension are signed again.
 //
 // The base may be another app's (for example a template built once from `exact new`): the app's identity
 // (its id and name) reaches no compiled code, only the bundle, executable and framework names and Info.plists,
@@ -37,24 +44,28 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appleArtifacts, appClip, COMPATIBLE_SDK, compiledTargets, designCompatible, distributionKeys, entitlements, infoPlist, receipt, shippedReceipt, writeUsageStrings, copyAppleStaticTrees } from './build.mjs';
+import { appleArtifacts, appClip, COMPATIBLE_SDK, compiledTargets, designCompatible, distributionKeys, entitlements, infoPlist, iosTarget, receipt, shippedReceipt, writeUsageStrings, copyAppleStaticTrees } from './build.mjs';
 import { modulePlist } from './plist.mjs';
 import { awaitBuildOutput, bakedBackendOrigin, bakeOutput, bakeWatchEnv, developmentBuildEnv, appleExecutableName, gpuModules, HOST_DEV, resolveApp, verifyBakeFiles } from '../../scripts/app.mjs';
 import { HOST_MACOS, withHostDeployment } from '../../scripts/filesystem.mjs';
 import { prepareRustBundle, nativeSource } from '../../scripts/rust.mjs';
-import { bakeOutside, linkedInputs } from '../../scripts/linked-plan.mjs';
+import { bakeOutside, bakedEntryAssets, linkedInputs } from '../../scripts/linked-plan.mjs';
 import { bakedSettings } from '../../js/bake/src/__exact_env.mjs';
-import { hasEntries, platformWidgetEntries, widgetExtensionInfo, widgetId, widgetsDigest } from './widgets.mjs';
+import { copyWidgetFonts, hasEntries, platformWidgetEntries, widgetExtensionInfo, widgetId, widgetsDigest } from './widgets.mjs';
 import { EXTENSION_KINDS, extensionKinds, notificationService, withoutExtensions } from './extensions.mjs';
 import { appleAssetsKey, bakedAssetInputs, frameworkInfo, frameworkVersions, iosAssets, plistFile } from './assets.mjs';
 import { buildInfo } from './buildinfo.mjs';
-import { fitLinkedSections, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
+import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
 import { nativeExtras } from './native-extras.mjs';
+import { signsGrant } from './presence.mjs';
 import { renameZipPrefix } from './zip-rename.mjs';
 import { listAssets } from '../web/serve.mjs';
+import { thinTextures } from '../../scripts/texture-families.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const TARGET = 'aarch64-apple-ios', SDK_NAME = 'iphoneos';
+/** What a repack makes: an iPhone development archive, or (--simulator) an iOS simulator development build. */
+const DEVICE = { device: true, target: 'aarch64-apple-ios', sdk: 'iphoneos', platform: 'iPhoneOS', destination: 'ios' };
+const SIMULATOR = { device: false, target: iosTarget, sdk: 'iphonesimulator', platform: 'iPhoneSimulator', destination: 'ios-simulator' };
 export class RepackRefused extends Error { constructor(why) { super(`repack refused: ${why}`); } }
 const refuse = (why) => { throw new RepackRefused(why); };
 const tool = (cmd, args, opts = {}) => {
@@ -69,11 +80,30 @@ const tool = (cmd, args, opts = {}) => {
 // fingerprint it matches. Since the privacy check (40377f0086) every bundle has one, and refusing it ended every repack.
 /** An app with widgets' shared framework, which holds its plan's sections, and its one extension. */
 const CORE = 'Frameworks/ExactCore.framework/ExactCore', WIDGET_EXTENSION = 'PlugIns/ExactWidgets.appex';
-/** The bake's entry trees a full build copies into the bundle root (build.mjs, from `<bake>.entries`). */
+/** The bake's entry trees a full build copies into every app's bundle root (build.mjs, from `<bake>.entries`): a widget
+ * app's plans, TypeScript and activities, and any TypeScript app's module pair (typescript/app.hbc, app.module.json). */
 const ENTRY_TREES = ['plans', 'typescript', 'activities'];
 const NATIVE_ENTRIES = new Set(['Frameworks', 'ExactSvgFilter.metallib', 'Metadata.appintents', 'PrivacyInfo.xcprivacy']);
 /** What this repack writes again (assembleIOS's bundle-level resources) and the signature it replaces. */
 const REBUILT = (name) => ['Info.plist', 'receipt.json', '_CodeSignature', 'assets', 'deck', 'Assets.car'].includes(name) || /^AppIcon.*\.png$/.test(name) || name.endsWith('.lproj');
+/** The first of a base bundle's entries that repack neither keeps (its executable, `kept`) nor writes again, or null. */
+export const unrebuiltEntry = (entries, executable, kept) =>
+  entries.find(entry => entry !== executable && !kept.has(entry) && !REBUILT(entry) && !ENTRY_TREES.includes(entry)) ?? null;
+/** Copy the bake's entry trees (`plans/`, `typescript/`, `activities/`) directly from the validated `baked` directory,
+ * guided by `compat.embedded.assets`, so cached bakes never depend on a separate `.entries` side directory. */
+export function copyBakedEntryTrees(baked, compat, destination) {
+  for (const tree of ENTRY_TREES) rmSync(resolve(destination, tree), { recursive: true, force: true });
+  for (const card of bakedEntryAssets(compat)) {
+    if (card.name.startsWith('/') || card.name.split('/').includes('..')) throw new Error(`unsafe baked entry path: ${card.name}`);
+    const bytes = readFileSync(resolve(baked, card.name));
+    if (bytes.length !== card.bytes || createHash('sha256').update(bytes).digest('hex') !== card.sha256) {
+      throw new Error(`baked entry differs from compat.json: ${card.name}`);
+    }
+    const target = resolve(destination, card.name);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+  }
+}
 /** compat.json's parts the binary acts on: what it was built to provide (`inputs`, but for the app's identity and
  * grants), its target and trust. A plan-only change leaves all of them as they were. */
 const BINDING = ['inputs', 'target', 'embedded'];
@@ -94,6 +124,9 @@ export const bindingChanges = (baseCompat, compat) => {
 
 /** A base's version and build number, from its Info.plist (XML as plistFile writes it), as frameworkInfo takes them. */
 export const versionsOf = (plist) => Object.fromEntries(['CFBundleVersion', 'CFBundleShortVersionString'].map(key => [key, new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1] ?? null]));
+
+/** A base's ExactBuildPurpose (buildinfo.mjs: `local-development` on a simulator build made to run), which a repack keeps. */
+export const purposeOf = (plist) => /<key>ExactBuildPurpose<\/key>\s*<string>([^<]*)<\/string>/.exec(plist)?.[1] ?? null;
 
 /** Whether a base's full build stamped it as an archive (Info.plist's ExactBuildKind, XML as plistFile writes it):
  * a repack's kind is its base's, so it is the kind a full build of the same upload gets. */
@@ -136,7 +169,8 @@ export async function repack(args) {
   const at = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : null;
   const baseIpa = at('--base'), ipa = at('--archive') && resolve(process.cwd(), at('--archive'));
   const appArg = args.find((a, i) => !a.startsWith('--') && !['--base', '--archive', '--extensions'].includes(args[i - 1]));
-  if (!baseIpa || !ipa || !appArg) throw new Error('usage: repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions kinds] <app>');
+  if (!baseIpa || !ipa || !appArg) throw new Error('usage: repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions kinds] [--simulator] <app>');
+  const made = args.includes('--simulator') ? SIMULATOR : DEVICE, TARGET = made.target, SDK_NAME = made.sdk;
   const started = Date.now(), times = {}, mark = (name) => { times[name] = (Date.now() - started) / 1000; };
   const app = resolveApp(appArg);
   // The extensions this build packages, as build.mjs takes them (--extensions): a widget left out is no widget here.
@@ -152,10 +186,11 @@ export async function repack(args) {
   if (app.hasGpu || gpuModules(app.manifest).length) refuse('a GPU crate is part of the bundle\'s native build');
   if (existsSync(resolve(app.dir, 'data/Cargo.toml'))) refuse('an app with a Rust data crate bakes with its own compiled code');
   if (existsSync(resolve(app.dir, 'library')) || app.manifest.library) refuse('a package framework builds in full');
+  if (!made.device && widgets) refuse('a simulator build with widgets or Live Activities builds in full');
 
   // The app's build claim, as build.mjs holds it: the one writer of its bake directory (bakeOutside) until this is done.
   const release = awaitBuildOutput(app, appleArtifacts(app).lock, () => console.error(`waiting for the Apple build of ${app.name} already running`));
-  let work = null, unzipping = null;
+  let work = null, unzipping = null, staged = null;
   try {
   // The bake, as build.mjs's buildBake prepares it for a development device archive, outside Cargo.
   const sdk = tool('xcrun', ['--sdk', SDK_NAME, '--show-sdk-path']).stdout.trim();
@@ -183,7 +218,7 @@ export async function repack(args) {
     mark('unzip');
     const apps = readdirSync(resolve(work, 'Payload')).filter(name => name.endsWith('.app'));
     if (apps.length !== 1) refuse('the base IPA does not hold exactly one app');
-    const paths = appleArtifacts(app, { destination: 'ios', composition: compat.inputs.store?.L === '0' ? 'embedded' : 'updating', trust: 'development' });
+    const paths = appleArtifacts(app, { destination: made.destination, composition: compat.inputs.store?.L === '0' ? 'embedded' : 'updating', trust: 'development' });
     // NFD and iOS's flat-bundle name, as the Apple build names the executable and CFBundleExecutable (scripts/app.mjs
     // appleExecutableName(app, true), expo/exact#467: " App" after a name the bundle root reserves): an
     // app named with an accent ("Caf\u00e9") otherwise looks up and writes an NFC name the base bundle never had.
@@ -210,10 +245,27 @@ export async function repack(args) {
     const extras = nativeExtras(app, 'ios', graph.extensions, graph.contractSources); mark('extras');
     if (baseReceipt.build.nativeExtras !== extras) refuse('the app\'s Swift module inputs changed (a package use or import, data words, or the theme of an app with Swift)');
     const basePlist = readFileSync(resolve(base, 'Info.plist'), 'utf8');
+    // The bundle its plan names, not a sibling holding that plan (build.mjs --host: ExactHostIOS.app, id <app>.host), whose
+    // own identity (its id, a simulator's entitlements) this writes over.
+    const baseBundleId = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(basePlist)?.[1].replace(/&amp;/g, '&');
+    if (baseBundleId !== baseCompat.inputs?.app) refuse(`the base bundle is ${baseBundleId ?? 'unnamed'}, not the app its plan names (${baseCompat.inputs?.app})`);
     const differs = widgets && widgetBaseRefusal({ app: app.id, digest: widgetsDigest(app, [...packaged]) }, { app: baseCompat.inputs?.app, digest: baseReceipt.build.widgets, alarm: basePlist.includes('<key>ExactAlarmCountdown</key>') });
     if (differs) refuse(differs);
+    // The host events its signed grants let packages take, as the full build gives them (CKSharingSupported, ExactHostEvents).
+    const appleReach = modulePlist(app, compat.reach, 'ios', graph.extensions, graph.contractSources, (line) => signsGrant(line, compat));
+    mark('reach');
+    // The entitlements, as the full build writes them: a simulator's are linked into the executable (build.mjs
+    // entitledArgs) and written into its __TEXT,__entitlements below, where the base's room allows; a device archive's
+    // are its signature's, written here.
+    const entitled = made.device ? entitlements({ ...app, id: app.id, widgetTV: false, widgetHost: false }, undefined, false, appleReach, { simulator: false, prefix: undefined, allows: [], distributed: false })
+      : entitlements({ ...app, id: app.id, widgetTV: false, widgetHost: false }, null, true, appleReach, { simulator: true, distributed: false });
+    if (!made.device) {
+      try { readLinkedSections(baseExecutable, ENTITLEMENTS_SECTION); }
+      catch (error) { refuse(`the base's executable has no linked simulator entitlements (${error.message})`); }
+    }
     const kept = widgets ? new Set([...NATIVE_ENTRIES, 'PlugIns']) : NATIVE_ENTRIES;
-    for (const entry of readdirSync(base)) if (entry !== baseName && !kept.has(entry) && !REBUILT(entry) && !(widgets && ENTRY_TREES.includes(entry))) refuse(`the base bundle holds ${entry}, which repack does not rebuild`);
+    const unknown = unrebuiltEntry(readdirSync(base), baseName, kept);
+    if (unknown) refuse(`the base bundle holds ${unknown}, which repack does not rebuild`);
     if (widgets) for (const entry of readdirSync(resolve(base, 'PlugIns'))) if (entry !== 'ExactWidgets.appex') refuse(`the base bundle holds PlugIns/${entry}, which repack does not rebuild`);
 
     // A new bundle: the base's native entries, then what assembleIOS writes for an unsigned development archive.
@@ -235,41 +287,48 @@ export async function repack(args) {
       // names the file: it is every app's, and is kept as it is. An app with widgets' ExactCore is written below.
       if (entry.endsWith('.dylib') || (widgets && entry === 'ExactCore.framework')) continue;
       const framework = resolve(bundle, 'Frameworks', entry), name = basename(entry, '.framework'), plist = resolve(framework, 'Info.plist');
-      if (!entry.endsWith('.framework') || !existsSync(plist) || readFileSync(plist, 'utf8') !== plistFile(frameworkInfo(name, { ...app, id: baseId }, 'iPhoneOS', baseVersions))) refuse(`the base's ${entry} is not one repack can rename`);
-      writeFileSync(plist, plistFile(frameworkInfo(name, app, 'iPhoneOS', versions)));
+      if (!entry.endsWith('.framework') || !existsSync(plist) || readFileSync(plist, 'utf8') !== plistFile(frameworkInfo(name, { ...app, id: baseId }, made.platform, baseVersions))) refuse(`the base's ${entry} is not one repack can rename`);
+      writeFileSync(plist, plistFile(frameworkInfo(name, app, made.platform, versions)));
       tool('codesign', ['--force', '--sign', '-', '--timestamp=none', framework], { stdio: 'ignore' });
     }
     mark('copy');
     // The sections, as the full build fits them (placeCoreFramework for an app with widgets).
     const sections = resolve(bundle, widgets ? CORE : executable);
-    try { fitLinkedSections(sections, { plan, compat: compatText, bytecode }, { renewUuid: true }); }
+    // A simulator's UUID also takes its entitlements, which it fits below: they are bytes of its executable.
+    try { fitLinkedSections(sections, { plan, compat: compatText, bytecode }, { renewUuid: true, uuidWith: made.device ? [] : [Buffer.from(entitled)] }); }
     catch (error) { if (error.code === 'EXACT_SECTION_ROOM') refuse(`${error.message} (a base built before sections were reserved, or a plan that outgrew them)`); throw error; }
     // The executable's identity is the compat.json just fitted (assertAppleIdentity scans the whole file for it).
     const fitted = JSON.parse(readLinkedSections(sections).compat.toString('utf8'));
     if (fitted.id !== compat.id || fitted.inputs?.app !== app.id) throw new Error('the fitted executable does not name this bake');
+    // A simulator's entitlements, this app's: another app's base (a template) linked them with room (reserveEntitlements).
+    if (!made.device) {
+      try { fitEntitlements(resolve(bundle, executable), entitled); }
+      catch (error) { if (error.code === 'EXACT_SECTION_ROOM') refuse(`the app's simulator entitlements do not fit the base's (${error.message}; a base built before they were reserved)`); throw error; }
+      if (readLinkedSections(resolve(bundle, executable), ENTITLEMENTS_SECTION).entitlements.toString('utf8') !== entitled) throw new Error('the fitted executable does not hold this app\'s entitlements');
+    }
     mark('sections');
-    const appleReach = modulePlist(app, compat.reach, 'ios', graph.extensions, graph.contractSources);
-    mark('reach');
     // Keys the native build computed and repack cannot: the module roster's first-frame modules (none on Linux).
     // (Converting the plist is a process of its own: only when the key is there at all.)
     const baseInfo = readFileSync(resolve(base, 'Info.plist')).includes('ExactFirstFrameModules') ? JSON.parse(tool('plutil', ['-convert', 'json', '-o', '-', resolve(base, 'Info.plist')]).stdout) : {};
     const rosterKeys = baseInfo.ExactFirstFrameModules ? { ExactFirstFrameModules: baseInfo.ExactFirstFrameModules } : {};
-    writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, true, { development: null, distributed: false, reach: appleReach, tv: false }));
+    writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, made.device, { development: null, distributed: false, reach: appleReach, tv: false }));
     mark('plist1');
     copyAppleStaticTrees(app.dir, bundle, [['assets', 'assets'], ['deck', 'deck']]);
-    // The bake's entry trees, as build.mjs captures them into the bundle (B1), and the widgets' own copies of the plans
-    // and TypeScript in the extension, as packageWidgets copies them (the base's are the old bake's).
+    thinTextures(bundle, compat.inputs.textureFamily);
+    // The bake's entry trees, copied directly from the validated `baked` directory (B1: plans/, typescript/, activities/),
+    // and the widgets' own copies of the plans and TypeScript in the extension, as packageWidgets copies them
+    // (the base's are the old bake's).
+    copyBakedEntryTrees(baked, compat, bundle);
     if (widgets) {
-      copyAppleStaticTrees(resolve(env.EXACT_BAKE_OUTPUT, `ios-${TARGET}.entries`), bundle, ENTRY_TREES.map(tree => [tree, tree]));
       const extension = resolve(bundle, WIDGET_EXTENSION);
       for (const tree of ['plans', 'typescript']) {
         rmSync(resolve(extension, tree), { recursive: true, force: true });
         if (existsSync(resolve(bundle, tree))) cpSync(resolve(bundle, tree), resolve(extension, tree), { recursive: true });
       }
       if (!existsSync(resolve(extension, 'plans')) && platformWidgetEntries(app).length) throw new Error('the bake wrote no plans tree for the widget extension');
-      // What the bundle now holds of the bake's files is what its compat.json embeds, as assembleIOS checks it.
-      verifyBakeFiles(compat, plan, listAssets(bundle, true, ['typescript']));
     }
+    // What the bundle now holds of the bake's files is what its compat.json embeds, as the full build checks it.
+    verifyBakeFiles(compat, plan, listAssets(bundle, true, ['typescript']));
     mark('trees');
     const linkRoot = paths.scratch; mkdirSync(linkRoot, { recursive: true });
     // The compiler the base's icons were keyed by: the same one, since the native fingerprint pins the toolchain.
@@ -277,14 +336,14 @@ export async function repack(args) {
     // Icons drawn from the same inputs as the base's are the base's (development archives record what theirs were made
     // from, bundle.mjs): taken from the base bundle with the Info.plist keys they gave, else drawn again.
     mark('swiftc');
-    const assetsKey = appleAssetsKey(app, { platform: 'ios', device: true, catalog: false, stamp: swiftc, ...bakedAssetInputs(graph) });
+    const assetsKey = appleAssetsKey(app, { platform: 'ios', device: made.device, catalog: false, stamp: swiftc, ...bakedAssetInputs(graph) });
     let assetKeys;
     if (baseReceipt.build.assets?.key === assetsKey && baseReceipt.build.assets.keys) {
       for (const entry of readdirSync(base)) if (entry === 'Assets.car' || /^AppIcon.*\.png$/.test(entry)) cpSync(resolve(base, entry), resolve(bundle, entry));
       assetKeys = baseReceipt.build.assets.keys;
-    } else assetKeys = iosAssets(app, bundle, true, { tv: false, catalog: false, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(graph) });
+    } else assetKeys = iosAssets(app, bundle, made.device, { tv: false, catalog: false, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(graph) });
     mark('assets');
-    const stampSdk = { sdk: SDK_NAME, sdkVersion: designCompatible(app, 'ios') ? COMPATIBLE_SDK.ios : null };
+    const stampSdk = { sdk: SDK_NAME, sdkVersion: designCompatible(app, 'ios') ? COMPATIBLE_SDK.ios : null, purpose: purposeOf(basePlist) };
     // The toolchain and store keys (distributionKeys: DT*, UIRequiredDeviceCapabilities, orientations, versions) are in
     // a development archive only where this SDK's full build writes them (bundle.mjs: every archive, or only a
     // production one, as SDKs differ): as the base, which that full build made, has them.
@@ -293,14 +352,14 @@ export async function repack(args) {
     // distributed (bundle.mjs), `archive` where it stamps every one.
     const stamped = basePlist.includes('<key>DTSDKName</key>');
     const stamp = { ...rosterKeys, ...(stamped ? distributionKeys(SDK_NAME) : {}), ...buildInfo(app, { root, archive: archivedBase(basePlist), production: false, ...stampSdk }) };
-    writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, true, { development: null, distributed: false, reach: appleReach, icon: assetKeys, distribution: stamp, tv: false }));
+    writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, made.device, { development: null, distributed: false, reach: appleReach, icon: assetKeys, distribution: stamp, tv: false }));
     // What assembleIOS adds after it for an app with widgets, in its order (plutil -insert, as it writes them).
     const infoPath = resolve(bundle, 'Info.plist');
     if (widgets) tool('plutil', ['-insert', 'ExactWidgetGeneration', '-string', createHash('sha256').update(JSON.stringify([compat.id, graph.artifacts])).digest('hex'), infoPath]);
     writeUsageStrings(appleReach, bundle);
     mark('plist');
     const ent = resolve(work, 'entitlements.plist');
-    writeFileSync(ent, entitlements({ ...app, id: app.id, widgetTV: false, widgetHost: false }, undefined, false, appleReach, { simulator: false, prefix: undefined, allows: [], distributed: false }));
+    writeFileSync(ent, entitled);
     if (widgets) {
       const group = JSON.parse(tool('plutil', ['-convert', 'json', '-o', '-', ent]).stdout)['keychain-access-groups'][0];
       tool('plutil', ['-insert', 'ExactKeychainAccessGroup', '-string', group, infoPath]);
@@ -313,10 +372,12 @@ export async function repack(args) {
       if (inherited(appInfo) !== inherited(baseApp)) refuse('the app\'s minimum OS or device capabilities changed, which ExactCore\'s Info.plist carries');
       const coreInfo = resolve(bundle, 'Frameworks/ExactCore.framework/Info.plist');
       writeFileSync(coreInfo, plistFile({ ...json(coreInfo), CFBundleVersion: appInfo.CFBundleVersion, CFBundleShortVersionString: appInfo.CFBundleShortVersionString }));
-      // The extension's Info.plist, from this app's, then its signature with its own entitlements, as packageWidgets
-      // signs it for an unsigned device archive.
+      // Refresh the extension's fonts and Info.plist from this app's, then sign it with its own entitlements, as
+      // packageWidgets does for an unsigned device archive.
       const extension = resolve(bundle, WIDGET_EXTENSION);
-      writeFileSync(resolve(extension, 'Info.plist'), widgetExtensionInfo(app, appInfo, 'ios'));
+      rmSync(resolve(extension, 'assets'), { recursive: true, force: true });
+      const widgetFonts = copyWidgetFonts(bundle, extension);
+      writeFileSync(resolve(extension, 'Info.plist'), widgetExtensionInfo(app, appInfo, 'ios', widgetFonts));
       const extensionEnt = resolve(work, 'widget-entitlements.plist');
       writeFileSync(extensionEnt, entitlements({ ...app, id: widgetId(app), widgetAppId: app.id }, undefined, false, null, { simulator: false, prefix: undefined }));
       tool('codesign', ['--force', '--sign', '-', '--timestamp=none', '--entitlements', extensionEnt, extension], { stdio: 'ignore' });
@@ -328,14 +389,16 @@ export async function repack(args) {
     const whole = 'linkedPlan' in (baseReceipt.build ?? {}) || Array.isArray(baseReceipt.build?.binary?.inputs);
     const build = repackedBuild(baseReceipt.build, baked, app, { compat, graph, assets: { key: assetsKey, keys: assetKeys, stamp: swiftc } });
     mark('entitlements');
-    const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: 'ios', target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });
+    const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: made.destination, target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });
     writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));
     mark('receipt');
-    tool('codesign', ['--force', '--sign', '-', '--timestamp=none', '--entitlements', ent, bundle], { stdio: 'ignore' });
+    tool('codesign', ['--force', '--sign', '-', '--timestamp=none', ...(made.device ? ['--entitlements', ent] : []), bundle], { stdio: 'ignore' });
     mark('sign');
     const payload = resolve(work, 'out', 'Payload');
     mkdirSync(payload, { recursive: true }); renameSync(bundle, resolve(payload, name));
-    mkdirSync(dirname(ipa), { recursive: true }); rmSync(ipa, { force: true });
+    // Written beside the archive and renamed into place once whole: the base may be the archive itself (a template
+    // repacked in place), which the copy below still reads.
+    mkdirSync(dirname(ipa), { recursive: true }); staged = `${ipa}.repack-${process.pid}`; rmSync(staged, { force: true });
     // The base IPA, patched: only the entries whose bytes changed are removed and compressed again (the frameworks,
     // most of the archive, keep the base's compressed bytes).
     // (A renamed base: its entries take this bundle's name, and its executable is compared as this app's.)
@@ -345,14 +408,15 @@ export async function repack(args) {
     mark('compare');
     const changed = [...now.keys()].filter(rel => !before.has(rel) || !before.get(rel).equals(now.get(rel)));
     const removed = [...before.keys()].filter(rel => !now.has(rel));
-    if (apps[0] === name) cpSync(resolve(baseIpa), ipa); else renameZipPrefix(resolve(baseIpa), ipa, `Payload/${apps[0]}/`, prefix);
+    if (apps[0] === name) cpSync(resolve(baseIpa), staged); else renameZipPrefix(resolve(baseIpa), staged, `Payload/${apps[0]}/`, prefix);
     mark('copy-ipa');
     // (A renamed base's executable is in the archive under its old name: that entry goes, and this one is added.)
     const drop = [...[...changed.filter(rel => before.has(rel) && !(renamedAway.length && rel === executable)), ...removed].map(rel => prefix + rel), ...renamedAway];
-    if (drop.length) tool('zip', ['-q', '-d', ipa, '-@'], { input: drop.join('\n') + '\n' });
+    if (drop.length) tool('zip', ['-q', '-d', staged, '-@'], { input: drop.join('\n') + '\n' });
     mark('zip-delete');
     if (process.env.EXACT_REPACK_DEBUG) console.log(`changed: ${changed.join(' ')}`);
-    if (changed.length) tool('zip', ['-q', '-1', '-X', '-y', ipa, '-@'], { cwd: resolve(work, 'out'), input: changed.map(rel => prefix + rel).join('\n') + '\n' });
+    if (changed.length) tool('zip', ['-q', '-1', '-X', '-y', staged, '-@'], { cwd: resolve(work, 'out'), input: changed.map(rel => prefix + rel).join('\n') + '\n' });
+    renameSync(staged, ipa); staged = null;
     mark('archive');
     console.log(`host/apple: ${ipa} (repacked from the base's native build: ${Object.entries(times).map(([step, s], i, all) => `${step} ${(s - (all[i - 1]?.[1] ?? 0)).toFixed(2)}`).join(', ')})`);
     return { times, compat: compat.id };
@@ -360,6 +424,7 @@ export async function repack(args) {
     // An unzip still running on an early failure stops before its destination goes.
     if (unzipping) { unzipping.kill(); await unzipping.exited; }
     if (work) rmSync(work, { recursive: true, force: true });
+    if (staged) rmSync(staged, { force: true });
     release();
   }
 }

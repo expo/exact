@@ -2,6 +2,8 @@ import { views, ask, shownValue, host, INHERITED_CSS, now, root, iframeLoading, 
 import { inertAncestor, routeFlags, navigation, environment, preferFold, FOLD_EVENT, preferDisplayMode, foldEnv, typedControl, settleValue } from "../navigation.js";
 import { applyBatch, sendBatch } from "./commit.js";
 import { replacements } from "./boot.js";
+import { loadOnce } from '../load-once.js';
+
 function nodeDetail(id, plan = false) {
   const el = views.get(id);
   if (!el || !el.isConnected) {
@@ -224,10 +226,14 @@ export async function waitForInflight(deadline, includeRequests = false) {
   }
   return true;
 }
-async function settleGpu() {
+async function settleGpu(wakes = false) {
   loadGpuIfNeeded();
   await host.gpuLoading;
-  return await globalThis.exact.gpu?.settled() ?? [];
+  if (globalThis.exact.gpu) return await globalThis.exact.gpu.settled(wakes);
+  if (host.gpuFailedPermanent) return [];
+  return (globalThis.exact.pendingSurfaces ?? [])
+    .filter((s) => s.generation === globalThis.exact.generation)
+    .map((s) => ({ name: `GPU module ${s.name}`, canvas: s.id }));
 }
 function gpuPendingReply(request, pending) {
   const names = pending.map((item) => item.name ?? "GPU work");
@@ -245,11 +251,11 @@ export function agentInputReady() {
   if (host.viewBox) {
     return Promise.resolve();
   }
-  return host.agentInputLoading ??= loadAfterPaint("./agent-input.js", "agentInput").then((helpers) => {
+  return loadOnce(host, "agentInputLoading", () => loadAfterPaint("./agent-input.js", "agentInput").then((helpers) => {
     ({guestOutline: host.guestOutline, guestTap: host.guestTap, guestType: host.guestType, reveal: host.reveal, backButton: host.backButton, viewBox: host.viewBox, textBaseline: host.textBaseline, layoutBoxes: host.layoutBoxes, scrollRange: host.scrollRange, selectAll: host.selectAll, typeControl: host.typeControl, glidesSettled: host.glidesSettled, scrollsSeen: host.scrollsSeen} = helpers);
     helpers.watchGlides?.();
     // a scroller gliding on its own holds `clock settle` (agent-input.js)
-  });
+  }));
 }
 // Synchronous once inspection and the agent's input helpers are ready (LLP 1043.000 D7/D8).
 export function agent(request) {
@@ -639,9 +645,9 @@ function agentReply(request) {
       case "reveal": return tagged(host.reveal(views.get(request.id), request.id, inertAncestor));
       // before a tap or a type (agent-input.js)
       case "axStamp":
-        // @ref LLP 1080.002 D4 — each live view's id where CDP's DOM snapshot reads it, and the document's nonce
+        // @ref LLP 1080.002 D4 — each live element view's id where CDP's DOM snapshot reads it, and the document's nonce
         for (const [id, el] of views) {
-          if (el.isConnected && el.getAttribute("data-agent-view") !== String(id)) {
+          if (el.nodeType === 1 && el.isConnected && el.getAttribute("data-agent-view") !== String(id)) {
             el.setAttribute("data-agent-view", id);
           }
         }
@@ -786,7 +792,7 @@ async function clock(request) {
     }
     // rows a list shows are built at this clock, before it moves (as the JS agent does): their animations start here
     if (gpuInPlay()) {
-      const pending = await settleGpu();
+      const pending = await settleGpu(true);
       if (pending.length) {
         return gpuPendingReply(request, pending);
       }
@@ -835,7 +841,7 @@ async function clock(request) {
       };
     }
     if (gpuInPlay()) {
-      const pending = await settleGpu();
+      const pending = await settleGpu(true);
       if (pending.length) {
         return gpuPendingReply(request, pending);
       }

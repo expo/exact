@@ -127,13 +127,18 @@ package enum RouteGeometry {
     /// confirmations, written between its header and its scroller or after
     /// the scroller, leave the scroller its route's top and bottom edges. A
     /// dialog given back to layout to show in Exact's views counts as laid out.
+    /// Whether a computed CSS `position` participates in normal flow.
+    package static func isInFlowPosition(_ position: String) -> Bool {
+        position != "absolute" && position != "fixed"
+    }
+
     package static func inFlow(_ v: NodeView) -> Bool {
         // A head is the document's metadata: no box (LLP 1048.003 D1)
         if v.kind == "head" { return false }
         // A popover lays out absolute (`layoutPosition`), unless sticky; a
         // sticky one is in flow while laid out, as a dialog is (`MenuHost.layOut`).
         let dialog = v.props["semanticTag"] == "dialog" || v.props["popover"] != nil
-        return v.style["display"]?.string != "none" && !["absolute", "fixed"].contains(v.layoutPosition)
+        return v.style["display"]?.string != "none" && isInFlowPosition(v.layoutPosition)
             && (!dialog || v.presenter?.menus.isLaidOut(v) == true)
     }
 
@@ -432,6 +437,9 @@ package protocol NavigationHosting: AnyObject {
     /// Whether `view` is in a split's inspector column while the split is expanded, beside the detail on the column
     /// UIKit paints.
     func showsInInspector(_ view: UIView) -> Bool
+    /// Whether UIKit's sidebar material is `view`'s ground: it shows as the sidebar and the split's style is
+    /// `.sidebar`, which an embedder may set otherwise (LLP 1127 D3).
+    func sidebarMaterial(_ view: UIView) -> Bool
     /// The row of a sidebar list whose detail shows, which stays selected;
     /// `.some(nil)` for none, and nil while the runner cannot say.
     func sidebarSelection(_ list: UIView) -> UInt32??
@@ -766,6 +774,7 @@ package final class NoNavigation: NavigationHosting {
     package var barItemBlocks: [UInt32: HostBlock] { [:] }
     package func showsAsSidebar(_ list: UIView) -> Bool { false }
     package func showsInInspector(_ view: UIView) -> Bool { false }
+    package func sidebarMaterial(_ view: UIView) -> Bool { false }
     package func sidebarSelection(_ list: UIView) -> UInt32?? { .some(nil) }
     package func listPress(_ row: UInt32, in list: UIView, _ press: () -> Void) { press() }
 

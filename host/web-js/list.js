@@ -11,7 +11,10 @@
 import { scrollPadding } from "./navigation.js";
 import { inactive } from "./document.js";
 import { rt as runtime } from './rt-link.js';
-import { sig, effect, scope, end, untracked, write, writeItem, owner, onEnd, viewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows } from "./rt.js";
+import { sig, effect, scope, end, untracked, write, writeItem, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows } from "./rt.js";
+import { loadOnce } from '../web/load-once.js';
+
+const loads = {};
 
 const BOOTSTRAP_ROWS = 16, ESTIMATED = 32, LEAD_SECONDS = 0.25, FAR_VIEWPORTS = 2, KEPT = 4096;
 // A port less than END_SLACK from a followed end already sent is at it: hosts round or floor offsets (start.rs `at_target`).
@@ -302,7 +305,7 @@ function collectionKey(value, unique) {
 /** Every mounted collection by its list's view id. */
 const Lists = new Map(), SelectionLists = new Map();
 let Selection;
-let Controller = null, Loading = null, Published = "";
+let Controller = null, Published = "";
 const Deferred = []; // [collection, targets]: an end edge waits for the first edge's requests (runner/collection.rs)
 
 const Held = new Set(); // collections whose edge waits for their covered route to show (runner/collection.rs `held_edges`)
@@ -340,7 +343,7 @@ class Collection {
       }
     }
   }
-  fixedSide(view) { return this.fixed ? [viewId(this.fixed.a), viewId(this.fixed.b)].indexOf(view) : -1; }
+  fixedSide(view) { return this.fixed ? this.fixed.views.indexOf(view) : -1; }
   fixedItems() {
     const groups = [[], []]; let side = 0;
     for (const el of this.el.childNodes) {
@@ -348,7 +351,7 @@ class Collection {
       if (el === this.fixed.b) { side = 1; continue; }
       if (side >= 0 && el.nodeType === 1) groups[side].push(viewId(el));
     }
-    return [this.fixed.a, this.fixed.b].map((el, side) => ({ view: viewId(el), roots: groups[side], size: this.index.fixed[side], epoch: 1, hidden: side === 1 && !!this.fixed.hidden }));
+    return this.fixed.views.map((view, side) => ({ view, roots: groups[side], size: this.index.fixed[side], epoch: 1, hidden: side === 1 && !!this.fixed.hidden }));
   }
   snapshot() {
     const g = this.geometry;
@@ -521,11 +524,14 @@ class Collection {
     this.endTravel = velocity ? this.endTravel + 1 : 0;
     if (this.endTravel >= 2) this.atEnd = false;
   }
-  /** Opened: a report at the end that changed nothing (every mounted row
-   * measured, the extent as it was before them), nothing owed or corrected. */
-  settleStart(extent) {
+  /** Opened: a report that shows the port at rest at its end, its rows there (each displayed mounted row measured;
+   * one not displayed takes no room and is reported no size; none mounted passes, as fixed content taller than the
+   * window leaves no data row in it), no window fill pending, nothing owed or corrected. The report that
+   * measures the last row opens a list already at its end, as a short list is (start.rs `settle_start`). */
+  settleStart() {
     const g = this.geometry;
-    if (g && this.atEnd && (this.index.len || this.fixed) && !this.pending && !this.correction && Math.abs(this.index.total - extent) < 0.01 && this.mounted.every(m => this.index.measured(m.key))
+    if (g && g.port_main > 0 && this.atEnd && (this.index.len || this.fixed) && !this.pending && !this.animating && !this.correction
+      && this.mounted.every(m => m.undisplayed || this.index.measured(m.key))
       && this.index.maxOffset(g.port_main) - g.offset < END_SLACK) this.atEnd = false;
   }
   restore(a) {
@@ -676,7 +682,7 @@ class Collection {
     // The document may have painted before adoption; this is the row's live mount.
     if (served && w.hasAttribute("data-exact-await-view")) {
       for (const a of w.getAnimations({ subtree: true })) {
-        if (a.animationName !== undefined && (!a.timeline || a.timeline instanceof DocumentTimeline)
+        if (a.animationName !== undefined && a.timeline instanceof DocumentTimeline
           && a.effect?.target?.getAttribute("data-exact-animation-trigger") !== "none") a.currentTime = 0;
       }
     }
@@ -913,7 +919,6 @@ class Collection {
     }
     const height = this.geometry ? this.geometry.port_main : f.port_main;
     this.leaveEndIfMoved(fill.velocity ?? 0);
-    const extent = this.index.total;
     // The rows this report measures for the first time, as `measure` takes them (mod.rs `first_measured`)
     const firstMeasured = changedWidth ? [] : measurements.flatMap(r => {
       const m = this.fixedSide(r.view) < 0 ? this.mounted[byView.get(r.view)] : undefined, key = m && this.index.order[m.position];
@@ -933,7 +938,7 @@ class Collection {
     if (doneNested) doneNested();
     // A nested request whose outer part was admitted: the inner list in its row begins the rest (into_view.rs `begin_inner`).
     if (landing && this.target?.inner) { const inner = this.target.inner; this.target.inner = null; inner(); }
-    this.settleStart(extent);
+    this.settleStart();
     const now = this.snapshot();
     now.scrollSequence = previous.scrollSequence;
     const changed = paddingChanged || JSON.stringify(previous) !== JSON.stringify(now);
@@ -1188,7 +1193,7 @@ export function vl(el, subject, key, row, o) {
       while (at && (at.hasAttribute?.('data-listitemkey') || at.hasAttribute?.('data-exact-list-spacer'))) at = at.nextSibling;
       el.insertBefore(b, at); el.$n = at;
     } else el.append(a, b);
-    o.fixed[1](el); c.fixed = { a, b };
+    o.fixed[1](el); c.fixed = { a, b, views: [reserveViewId(), reserveViewId()] };
   }
   el.$n = null;
   el.$jump = (name, at) => { if (el[name] !== at) (jumps ??= []).push([c.view, at, name]); };
@@ -1317,10 +1322,10 @@ After.push(() => {
   Selection?.after();
 });
 export function load() {
-  if (Loading || typeof requestAnimationFrame !== "function" || globalThis.__exactRender) return;
+  if (loads.Loading || typeof requestAnimationFrame !== "function" || globalThis.__exactRender) return;
   runtime.collectionScrollPending = () => Controller?.scrollPending() ?? false;
   inflight.n++;
-  Loading = new Promise(r => requestAnimationFrame(() => r())).then(() => Promise.all([import("./collection-glue.js"), import("./list-selection.js"), import("./list-text.js")])).then(([{ collectionController }, , { listText, useRuntime }]) => {
+  loadOnce(loads, "Loading", () => new Promise(r => requestAnimationFrame(() => r())).then(() => Promise.all([import("./collection-glue.js"), import("./list-selection.js"), import("./list-text.js")])).then(([{ collectionController }, , { listText, useRuntime }]) => {
     useRuntime({ scope, end, untracked });
     Controller = collectionController({ root: document.getElementById("exact-root"), views: Views, report, agent: clock.agent, settled() {} });
     Selection = globalThis.exact.installListSelection({ root: document.getElementById("exact-root"), lists: SelectionLists,
@@ -1329,8 +1334,8 @@ export function load() {
     Published = "";
     publish();
     Selection.after();
-  }).catch(e => console.error("exact: collections:", e)).finally(() => inflight.n--);
-  (globalThis.exact ??= {}).lists = { settle: () => Controller?.settle(), pending: () => Loading, fireOwedScrolls: async () => await Controller?.fireOwedScrolls() ?? { fired: false, owed: 0 }, owedScrolls: () => Controller?.owedScrolls() ?? 0, scrollsFired: () => Controller?.scrollsFired() ?? 0,
+  }), e => console.error("exact: collections:", e)).finally(() => inflight.n--);
+  (globalThis.exact ??= {}).lists = { settle: () => Controller?.settle(), pending: () => loads.Loading, fireOwedScrolls: async () => await Controller?.fireOwedScrolls() ?? { fired: false, owed: 0 }, owedScrolls: () => Controller?.owedScrolls() ?? 0, scrollsFired: () => Controller?.scrollsFired() ?? 0,
     into: (view, key, block = "start", inline = "nearest") => {
       for (const a of [block, inline]) if (!ALIGN.includes(a)) throw Object.assign(new Error(`no alignment ${a}: start, center, end or nearest`), { malformed: true });
       return intoView(`#${view}`, key, block, inline, null, view);

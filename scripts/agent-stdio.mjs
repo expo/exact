@@ -17,6 +17,7 @@ import { nativeKey, mouseContact } from './agent-keys.mjs';
 import { activateIOS, backgroundIOS, jsonLines, hangup, waitAtMost, bootRefusal, REPLY_MS } from './agent-wire.mjs';
 import { platformWheel } from './agent-wheel.mjs';
 import { missingInputChanges } from './cargo-dep-info.mjs';
+import { withSeedTempFile } from './agent-secrets.mjs';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 // A descendant can retain the pipes after its carrier exits, even after the parent kills the carrier.
@@ -28,6 +29,10 @@ export async function closeStdio(child, closed, cleanup) {
     finally { for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.destroy(); }
   });
 }
+
+/** When Linux drives a live dev loop (`--url`), Contract and TypeScript edits reload over HTTP without rebuilding the native binary (LLP 1156.008.000 D9.4). */
+export const linuxDevStaleChanges = (changes, liveUrl) =>
+  liveUrl ? changes.filter(path => !/\.(?:contract|tsx?)$/.test(path)) : changes;
 
 /** The command that builds what an Android drive runs: the APK (`reader`), else the Linux host for Android. */
 export function androidRebuild(a, reader) {
@@ -55,20 +60,22 @@ export function apkChanges(a, apk) {
     ...record.sources.filter((root) => root.sha256 && digest(root.file) !== root.sha256).map((root) => shown(root.file))];
 }
 
-export async function phoneScreenshot({ ask, udid, appId, container, path, window, film, own, skipMotion, run = spawnSync }) {
+export async function phoneScreenshot({ ask, udid, appId, container, path, window, film, own, skipMotion, checkCapture = false, run = spawnSync }) {
   // Held-contact stills set film to skip the motion wait. They still picture the display.
   const display = window === 'display' || (!own && (!film || skipMotion));
   const source = 'tmp/exact-agent.png';
-  const request = { op: 'screenshot', window: display ? 'display' : window, ...(skipMotion ? { skipMotion } : {}) };
+  const request = { op: 'screenshot', window: display ? 'display' : window, ...(skipMotion ? { skipMotion } : {}), ...(checkCapture ? { checkCapture: true } : {}) };
   const observe = async (req, deadline) => {
     try {
       const reply = await ask(req, deadline);
+      if (reply?.stale) return reply;
       return reply?.error ? null : reply;
     } catch { return null; }
   };
   // Preparation can wait for images, motion and a canvas. The post-capture probe only reads geometry and focus.
   const r = display ? (await observe(request, 30000) ?? {})
     : await ask({ ...request, path: `${container}/${source}`, ...(film ? { film } : {}) });
+  if (r.stale) return r;
   if (r.error) throw new Error(r.error);
   const args = display
     ? ['capture', 'screenshot', '--device', udid]
@@ -84,7 +91,7 @@ export async function phoneScreenshot({ ask, udid, appId, container, path, windo
       throw new Error(`phone screenshot (${display ? 'devicectl capture' : 'devicectl copy'}): ${detail}`);
     }
     if (!display) return { ...r, screenshot: path, pixels: 'app' };
-    const reply = await displayPictureReply(req => observe(req, 2000), r, destination, { keepPixels: true });
+    const reply = await displayPictureReply(req => observe({ ...req, ...(checkCapture ? { checkCapture: true } : {}) }, 2000), r, destination, { keepPixels: true });
     renameSync(destination, out);
     return { ...reply, screenshot: path };
   } finally {
@@ -130,7 +137,7 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
   }
   else if ((linux && process.env.EXACT_LINUX_BIN) || (android && process.env.EXACT_ANDROID_BIN)) unchecked(host, android ? 'EXACT_ANDROID_BIN' : 'EXACT_LINUX_BIN');
   else if (android && bin.endsWith('.apk')) refuseStale(host, bin, [...apkChanges(a, bin), ...bakedSettingChanges(bin, a)], androidRebuild(a, true));
-  else if (linux || android) refuseStale(host, bin, [...depInfoChanges(bin, a), ...bakedSettingChanges(bin, a, { launch: linux ? childEnv : null })], android ? androidRebuild(a, false) : linuxRebuild(a));
+  else if (linux || android) refuseStale(host, bin, [...(linux ? linuxDevStaleChanges(depInfoChanges(bin, a), !!(extra.EXACT_DEV_PLAN || process.env.EXACT_DEV_PLAN)) : depInfoChanges(bin, a)), ...bakedSettingChanges(bin, a, { launch: linux ? childEnv : null })], android ? androidRebuild(a, false) : linuxRebuild(a));
   else if (!device && process.env.EXACT_MAC_BIN) unchecked(host, 'EXACT_MAC_BIN');
   if (device && (plan || extra.EXACT_PLAN || extra.EXACT_ASSETS)) throw new Error('a phone cannot read host-local plan/assets paths; use --url or its embedded app');
   const ph = device ? phone(pick) : null;
@@ -146,6 +153,12 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
     if (world) extra = { ...extra, EXACT_WORLD: copyFixture(world, 'exact-agent.world') };
     if (extra.EXACT_AGENT_SUBSTITUTES?.startsWith('@')) {
       extra = { ...extra, EXACT_AGENT_SUBSTITUTES: '@' + copyFixture(extra.EXACT_AGENT_SUBSTITUTES.slice(1), 'exact-agent-substitutes.json') };
+    }
+    if (extra.EXACT_AGENT_STORED) {
+      const seedName = `exact-agent-stored-${process.pid}-${Date.now().toString(36)}.json`;
+      const remote = withSeedTempFile(extra.EXACT_AGENT_STORED, (file) => copyFixture(file, seedName));
+      const { EXACT_AGENT_STORED: _omitted, ...rest } = extra;
+      extra = { ...rest, EXACT_AGENT_STORED_FILE: remote };
     }
   };
   // A Mac bundle carries its own assets (bundle.mjs copies the capture into Contents/Resources); a bare binary
@@ -270,9 +283,9 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
         if (r.error) throw new Error(r.error);
         return r;
       },
-      async screenshot(path, window = false, film = false, { own, skipMotion } = {}) {
+      async screenshot(path, window = false, film = false, { own, skipMotion, checkCapture = false } = {}) {
         if (device) return phoneScreenshot({ ask: (req, optionalMs) => ask(req, state.session, optionalMs),
-          udid: ph.udid, appId: a.id, container: ready.container, path, window, film, own, skipMotion });
+          udid: ph.udid, appId: a.id, container: ready.container, path, window, film, own, skipMotion, checkCapture });
         // A sandboxed Mac app writes only in its container (`mac --sandbox`, LLP 1030.005 D4); the driver moves the file out.
         const contained = macBuild && macSandboxed(a) ? resolve(homedir(), 'Library/Containers', a.id, 'Data/tmp', `exact-agent-${process.pid}${extname(path)}`) : null;
         const remote = droid ? droid.shot : contained ?? path;

@@ -35,10 +35,11 @@ extension GroupedListView {
             return made
         }()
         // The list's own background in each appearance, as its layer paints it: the author's, else the platform's.
-        let sides = [owner.cgColor("background_color", dark: false), owner.cgColor("background_color", dark: true)]
-        if sides != skirtKey || view.backgroundColor == nil {
+        let sides = (colours: [owner.cgColor("background_color", dark: false), owner.cgColor("background_color", dark: true)], writes: writesGround, material: material)
+        if skirtKey.map({ $0 != sides }) ?? true || view.backgroundColor == nil {
             skirtKey = sides
             view.backgroundColor = UIColor { [weak self, weak owner] traits in
+                if let self, !writesGround, let ground = sidebarGround { return ground.resolvedColor(with: traits) }
                 if let colour = owner?.cgColor("background_color", dark: traits.userInterfaceStyle == .dark) { return UIColor(cgColor: colour) }
                 // A background written with no colour (`initial`) is none, as the list's box is.
                 guard let self, !writesGround else { return .clear }

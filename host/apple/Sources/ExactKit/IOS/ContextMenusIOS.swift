@@ -55,6 +55,9 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         /// row), decided once so the highlight, the preview and the
         /// dismissal agree (`liftsAvatar`)
         var avatarOnly: Bool?
+        /// Whether it lifts the cell a grouped list carries its row in,
+        /// decided at the first ask so the highlight and the dismissal agree
+        var liftsCell: Bool?
         let point: CGPoint
         /// Whether the source's own `contextmenu` has fired (once, lazily).
         var fired = false
@@ -529,8 +532,14 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         fire(owner)
         // A menu that ended gives none: a batch, its `contextmenu`'s included, may end it before UIKit asks
         guard open === owner, let menus, let pop = current(owner) else { return nil }
-        let items = menus.items(of: pop, opener: owner.source) // a row's popover opens from the pressed node (LLP 1021)
-        return items.isEmpty ? nil : UIMenu(title: pop.props["accessibilityLabel"] ?? "", children: items)
+        // A row's popover opens from the pressed node (LLP 1021); the keyboard's edit menu, with no interaction, keeps no row open.
+        let items = menus.items(of: pop, opener: owner.source, keeping: owner.interaction != nil)
+        return items.isEmpty ? nil : UIMenu(title: pop.props["accessibilityLabel"] ?? "", identifier: MenuHost.menuIdentifier, children: items)
+    }
+    /// The interaction showing the long-press menu of `pop` from `source`, while its source still names it (`current`).
+    func keptInteraction(showing pop: NodeView, from source: NodeView) -> UIContextMenuInteraction? {
+        guard let owner = open, owner.source === source, owner.toggled, let interaction = owner.interaction, current(owner) === pop else { return nil }
+        return interaction
     }
 
     /// The preview row, moved into a controller sized by its layout; nil
@@ -620,20 +629,39 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
             if owner.titleLift == nil { owner.titleLift = .some((shown as? TitleMenuSurface)?.avatarLift) }
             if case let avatar?? = owner.titleLift {
                 // One its `contextmenu` hid or removed has no place to return to
-                guard avatar.view.window != nil, !avatar.view.isHidden, let target = LiftTarget.target(avatar.view) else { return nil }
+                // Its outline now: the title may have resized it while its menu was up
+                let current = (shown as? TitleMenuSurface)?.avatarLift
+                let outline = current?.view === avatar.view ? current?.outline ?? avatar.outline : avatar.outline
+                guard avatar.view.window != nil, !avatar.view.isHidden, let target = LiftTarget.target(avatar.view, around: outline.bounds) else { return nil }
                 let parameters = UIPreviewParameters()
-                parameters.visiblePath = avatar.outline
+                parameters.visiblePath = outline
                 parameters.backgroundColor = .clear
                 return UITargetedPreview(view: avatar.view, parameters: parameters, target: target)
             }
         }
         if source.placedAncestor?.placement != nil { return Self.placedPreview(of: shown, in: source) }
+        // A row a grouped list carries lifts its cell, as a collection view
+        // lifts its own: the row's full width, and its press's highlight.
+        // Decided at the first ask, and returned to while a cell in the window
+        // shows the row, whatever its press since; one scrolled away has no
+        // place to return to.
+        if shown === source {
+            if owner.liftsCell == nil { owner.liftsCell = presenter?.groupedLists?.cell(carrying: source) != nil }
+            if owner.liftsCell == true {
+                guard let cell = presenter?.groupedLists?.carrier(of: source), cell.window != nil, source.isDescendant(of: cell) else { return nil }
+                let parameters = UIPreviewParameters()
+                // Its shape as the cell shows now: a return finds it as it is, resized or out of the sidebar
+                parameters.visiblePath = presenter?.groupedLists?.liftShape(of: source)
+                guard let target = LiftTarget.target(cell, around: parameters.visiblePath?.bounds) else { return nil }
+                return UITargetedPreview(view: cell, parameters: parameters, target: target)
+            }
+        }
         let parameters = LiftTarget.parameters(of: shown, source: source)
         // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
         // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
         // cards) and a stage can take its parent's space
         guard LiftStage.cut(shown), LiftStage.carries(shown) else {
-            return LiftTarget.target(shown).map { UITargetedPreview(view: shown, parameters: parameters, target: $0) }
+            return LiftTarget.target(shown, around: parameters.visiblePath?.bounds).map { UITargetedPreview(view: shown, parameters: parameters, target: $0) }
         }
         let key = ObjectIdentifier(configuration)
         let kept = lift(for: configuration).map { $0.view === shown && $0.stage.holds(shown) } ?? false

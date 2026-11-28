@@ -1,4 +1,4 @@
-import { fixtureResponse, parseFaults } from '../host/web/faults.js';
+import { fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
 export { faultSpecOf } from '../host/web/faults.js';
 import {gameNonInput, proofInputFiles, executionInputFiles} from '../game/inputs.mjs';
 export {gameNonInput} from '../game/inputs.mjs';
@@ -617,7 +617,7 @@ export function parseFlags(argv) {
     else if (argv[i] === '--timing') flags.timing = value();
     else if (argv[i] === '--touch') flags.touch = value();
     else if (argv[i] === '--chrome') flags.chrome = value();
-    else if (argv[i] === '--phone' || argv[i] === '--display') flags[argv[i].slice(2)] = value(); // --display: a Mac drive's window's display (LLP 1012, "where a driven Mac window opens")
+    else if (argv[i] === '--phone' || argv[i] === '--display' || argv[i] === '--only') flags[argv[i].slice(2)] = value(); // --display: a Mac drive's window's display (LLP 1012, "where a driven Mac window opens")
     else if (argv[i] === '--sim') flags.sim = value();
     else if (argv[i] === '--variant') { process.env.EXACT_VARIANT = value(); delete process.env.EXACT_VARIANT_APP; }
     else if (argv[i] === '--storage') flags.storage = value();
@@ -717,7 +717,8 @@ export function parityScript({ mediaClock = 'wall', lineHeight = null } = {}) {
 export function faultSpec(spec) {
   const lines = String(spec ?? '').split('\n').filter(l => l.trim());
   for (const line of lines) {
-    const [prefix, ...fields] = line.split('\t'), counts = fields.slice(0, 4); if (fields[4]) fixtureResponse(JSON.parse(fields[4]));
+    const [prefix, ...fields] = line.split('\t'), counts = fields.slice(0, 4);
+    if (fields[4]) { const o = JSON.parse(fields[4]), st = o && typeof o === 'object' && o.stream !== undefined && o.status === undefined; if (st) { const s = fixtureStream(o.stream); if (fields[6]?.toUpperCase() === 'HEAD' && s.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule'); } else fixtureResponse(o); }
     if (!prefix) throw new Error('fail fetch: each fault names a non-empty URL prefix');
     if (fields.length > 7 || (fields[5] !== undefined && !/^\d+$/.test(fields[5])) || counts.some((c, i) => !(c === '-' || /^\d+$/.test(c)) && !(i === 3 && /^[01]$/.test(c)))) throw new Error(`fail fetch: an unreadable fault line: ${JSON.stringify(line)}`);
     if (counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
@@ -776,7 +777,7 @@ export function launchFacts({seed, locale, formatLocale, timeZone, epoch, failFe
 }
 
 export function launchEnvironment(facts, host) {
-  return {...(facts.substitutes && host !== 'web' ? {EXACT_AGENT_SUBSTITUTES: JSON.stringify({ values: facts.substitutes, restore: !!facts.restoreSubstitutes, target: host })} : {}), EXACT_AGENT_SEED: String(facts.seed), EXACT_AGENT_LOCALE: facts.locale, EXACT_AGENT_TIME_ZONE: facts.timeZone, EXACT_AGENT_EPOCH: String(facts.epoch), ...(facts.formatLocale ? {EXACT_AGENT_FORMAT_LOCALE: facts.formatLocale} : {}), ...(facts.failFetch ? {EXACT_AGENT_FAIL_FETCH: facts.failFetch} : {})};
+  return {...(facts.substitutes && host !== 'web' ? {EXACT_AGENT_SUBSTITUTES: JSON.stringify({ values: facts.substitutes, restore: !!facts.restoreSubstitutes, target: host })} : {}), ...(host !== 'web' ? {TZ: facts.timeZone} : {}), EXACT_AGENT_SEED: String(facts.seed), EXACT_AGENT_LOCALE: facts.locale, EXACT_AGENT_TIME_ZONE: facts.timeZone, EXACT_AGENT_EPOCH: String(facts.epoch), ...(facts.formatLocale ? {EXACT_AGENT_FORMAT_LOCALE: facts.formatLocale} : {}), ...(facts.failFetch ? {EXACT_AGENT_FAIL_FETCH: facts.failFetch} : {})};
 }
 
 // Each carrier checks the inputs its build recorded (LLP 1012.001.000 D1).
@@ -1199,7 +1200,7 @@ export function webInputPresent(app, path) {
 }
 
 /** Changed inputs of the build in `dist`; modification times nominate candidates, digests compare their bytes. */
-export function webChanges(dist, app) {
+export function webChanges(dist, app, sourceRoots = webSourceRoots) {
   const marker = resolve(dist, '.exact-build.json');
   if (!existsSync(marker)) return { app: [], shared: [], all: [] };
   const built = JSON.parse(readFileSync(marker, 'utf8'));
@@ -1210,7 +1211,7 @@ export function webChanges(dist, app) {
   const since = typeof built.inputsAt === 'number' ? built.inputsAt - 2000 : statSync(marker).mtimeMs;
   let inputRoots = built.inputRoots;
   // A root query that fails (Cargo's lock, a manifest) leaves the build unverified: the build says why.
-  if (!inputRoots) try { inputRoots = webSourceRoots(app, built.target === 'js'); } catch { return { app: [], shared: [shown(marker)], all: [shown(marker)] }; }
+  if (!inputRoots) try { inputRoots = sourceRoots(app, built.target === 'js'); } catch { return { app: [], shared: [shown(marker)], all: [shown(marker)] }; }
   const recorded = new Set(inputRoots.filter(root => root.file).map(root => resolve(root.file)));
   const unusedContract = notBuildInput(app.dir, shaderWatchRoots(app), new Set());
   const byContractReceipt = path => contract && path.endsWith('.contract') && !recorded.has(resolve(ROOT, path))

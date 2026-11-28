@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { copyStaticTreeIfPresent, syncStaticTree } from '../host/web/serve.mjs';
 
 test.each([
-  ['host/web-js/build.mjs', "copyStaticTreeIfPresent(resolve(appDir, 'assets')", '\nif (devReload)', '', ['assets', 'deck'], false],
+  ['host/web-js/build.mjs', "for (const tree of ['assets', 'deck']) copyStaticTreeIfPresent", '\nif (devReload)', '', ['assets', 'deck'], false],
   ['host/windows/build.mjs', "  for (const name of ['assets','deck'])", '\n  copyShaders', '', ['assets', 'deck'], true],
   ['host/apple/watch.mjs', '    for (const entry of entries) copyFileSync', '\n    const appInfo', '', ['assets', 'deck'], false],
   ['host/apple-painted/build.mjs', "  writeFileSync(resolve(bundle, 'Contents/Info.plist')", "\n  run('codesign'", 'Contents/Resources', ['assets'], true],
@@ -489,14 +489,14 @@ test.each(['rlib', 'staticlib', 'executable', 'windows-executable', 'build-scrip
   } finally { rmSync(root, {recursive:true, force:true}); }
 });
 
-test.each(['wasm', 'executable', 'windows-executable'].flatMap(kind => [null, 'intermediate', 'output/intermediate'].map(split => [kind, split])))('copied %s with build directory %s requires unique compiler evidence', async (kind, split) => {
+test.each(['wasm', 'cdylib', 'dylib', 'windows-cdylib', 'executable', 'windows-executable'].flatMap(kind => [null, 'intermediate', 'output/intermediate'].map(split => [kind, split])))('copied %s with build directory %s requires unique compiler evidence', async (kind, split) => {
   const { compilerPaths, unitDepInfo } = await import('./app.mjs');
   const root = mkdtempSync(resolve(tmpdir(), 'exact-copied-dep-'));
   try {
     const metadata = {target_directory:resolve(root, 'output'), build_directory:resolve(root, split ?? 'output'),
       packages:[{id:'game-id', name:'game-gpu'}]};
-    const executable = kind !== 'wasm', extension = executable ? (kind === 'windows-executable' ? '.exe' : '') : '.wasm';
-    const folder = executable ? 'release' : 'wasm32-unknown-unknown/web', name = 'game_gpu' + extension;
+    const executable = kind.endsWith('executable'), extension = {wasm:'.wasm', cdylib:'.so', dylib:'.dylib', 'windows-cdylib':'.dll', 'windows-executable':'.exe'}[kind] ?? '';
+    const folder = {wasm:'wasm32-unknown-unknown/web', cdylib:'aarch64-linux-android/release', dylib:'aarch64-apple-darwin/release', 'windows-cdylib':'x86_64-pc-windows-msvc/release'}[kind] ?? 'release', name = (kind === 'cdylib' || kind === 'dylib' ? 'libgame_gpu' : 'game_gpu') + extension;
     const dir = resolve(metadata.target_directory, folder), src = resolve(root, executable ? 'gpu/src/main.rs' : 'gpu/src/lib.rs');
     mkdirSync(dir, {recursive:true});
     const artifact = resolve(dir, executable ? 'game-gpu' + extension : name);
@@ -1343,7 +1343,7 @@ test('game web, release and unwired gpu-dev bakes never open registry generation
       let calls=0, lints=0, receipts=0;
       const builds=[];
       mock.module(${JSON.stringify(resolve(import.meta.dir,'../game/app/crates.mjs'))},()=>({keptGameCrates(){calls++;return {take(){calls++;},keep(){calls++;}};}}));
-      mock.module(${JSON.stringify(resolve(import.meta.dir,'../game/app/shells.mjs'))},()=>({gameDefaults(){},prepareGame(){},lintGame(){lints++;}}));
+      mock.module(${JSON.stringify(resolve(import.meta.dir,'../game/app/shells.mjs'))},()=>({gameCargoEnv(e){return e;},gameDefaults(){},prepareGame(){},lintGame(){lints++;}}));
       const appPath=${JSON.stringify(resolve(import.meta.dir,'app.mjs'))}, checkPath=${JSON.stringify(resolve(import.meta.dir,'cargo-check.mjs'))};
       // Each stub is written into the module that defines its function, and the check refuses a run without both.
       const stubbed=new Set();

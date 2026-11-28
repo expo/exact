@@ -62,6 +62,9 @@ public final class Agent {
     /// The held contact on a `pan` node, recognized (LLP 1057 §10.6).
     var panContact: AgentPan?
     var checkPicture: AgentPicturePreparation?
+    var checkEpoch: UInt64 = 0
+    var pictureHoldGeneration: Int?
+    var pictureHeld: Bool { pictureHoldGeneration == session.generation }
     #endif
     #if EXACT_WIDGET_GALLERY && (os(iOS) || os(macOS))
     var widgetPreview: WidgetPreview?
@@ -252,6 +255,11 @@ public final class Agent {
             emit(["error": "session \(session.label): destroyed (runtime \(session.runtime.rt): no such runtime)"])
             return
         }
+        #if os(iOS) || os(tvOS)
+        let isCheckCapture = op == "screenshot" && req["checkCapture"] as? Bool == true
+        if let prepared = checkPicture, prepared.generation != session.generation { finishCheckPicture() }
+        if !isCheckCapture, op != "check", (checkPicture != nil || pictureHeld) { finishCheckPicture() }
+        #endif
         // The bounded recorder must not enable legacy samplers or wait for rendering work.
         if op == "perf", req["frames"] as? Bool == true {
             let selected = req["source"] as? String == "scroll" ? session.frameHealth.nativeHealth : session.frameHealth
@@ -302,9 +310,9 @@ public final class Agent {
             }
             #else
             #if os(iOS)
-            emit(["error": "widget gallery is unavailable; rebuild: bun host/apple/build.mjs --ios --widget-gallery"])
+            emit(["error": "widget gallery is unavailable; rebuild: bun exact.mjs ios --widget-gallery (or bun host/apple/build.mjs --ios --widget-gallery)"])
             #else
-            emit(["error": "widget gallery is unavailable; rebuild: bun host/apple/build.mjs --widget-gallery"])
+            emit(["error": "widget gallery is unavailable; rebuild: bun exact.mjs mac --widget-gallery (or bun host/apple/build.mjs --widget-gallery)"])
             #endif
             return
             #endif
@@ -431,6 +439,14 @@ public final class Agent {
             // inputs: they answer at once, within its own deadline.
             if req["aim"] == nil, req["log"] == nil { r = completingInput(r) }
             session.canvases.settle(now: session.now())
+            // Screenshot mode: settle in the tap's own main-queue turn, one request per state. Only a tap that
+            // landed, as agent-session.mjs's `landed`: not a refused one (`delivery: "unsupported"`, no input
+            // delivered) nor one that closed the window (no session left to settle).
+            if ScreenshotMode.tapSettle, r["error"] == nil, r["delivery"] as? String != "unsupported", r["closed"] as? Bool != true,
+               req["aim"] == nil, req["log"] == nil {
+                let c = clock(["op": "clock", "settle": true]); session.tellAgentOffset()
+                r["settle"] = c
+            }
             emit(tagged(r))
         case "type" where req["message"] != nil:
             let r = completingInput(post(req))
@@ -543,6 +559,8 @@ public final class Agent {
                 frames["health"] = session.frameHealth.reply(virtual: session.clock != nil)
                 emit(frames)
             }
+        case "pictureHold":
+            emit(["error": "pictureHold is internal to the agent"])
         default:
             // The library's operations take the request without the
             // carrier's routing field.
@@ -1052,12 +1070,21 @@ public final class Agent {
             // Every list reported and filled where it shows, nested ones
             // included, before the fixed point is read (LLP 1070 G3).
             if settle { presenter.settlePump() }
-            // What hatches asked of elements (LLP 1075.003.000.001 §2.5): drained
-            // here, on the thread this loop holds, each drain a snapshot. A hatch
-            // whose acts keep causing acts is named after 16.
-            if settle, presenter.elements.inFlight > 0 {
+            // What hatches asked of elements (LLP 1075.003.000.001 §2.5) and
+            // deferred native bar presses: drained here on the thread this loop
+            // holds, each drain a snapshot. A hatch whose acts keep causing acts
+            // is named after 16.
+            #if os(iOS) || os(tvOS)
+            let deferredInFlight = presenter.deferredPresses.inFlight > 0
+            #else
+            let deferredInFlight = false
+            #endif
+            if settle, presenter.elements.inFlight > 0 || deferredInFlight {
                 hatchDrains += 1
                 if hatchDrains > 16 { return reply(landed, false, reason: "hatches") }
+                #if os(iOS) || os(tvOS)
+                presenter.deferredPresses.drain()
+                #endif
                 presenter.elements.drain()
                 continue
             }
@@ -1146,8 +1173,13 @@ public final class Agent {
                 // or queuing its answer's `then` during the wait above. Recheck
                 // the runner before claiming the fixed point (LLP 1012 §2).
                 let afterNative = max(landed, self.settle() ?? landed)
+                #if os(iOS) || os(tvOS)
+                let stillDeferred = presenter.deferredPresses.inFlight > 0
+                #else
+                let stillDeferred = false
+                #endif
                 if pendingCount() > 0 || session.timerDue.map({ $0 <= landed }) == true
-                    || afterNative > landed || launchQueued() || presenter.elements.inFlight > 0 {
+                    || afterNative > landed || launchQueued() || presenter.elements.inFlight > 0 || stillDeferred {
                     rounds += 1
                     if rounds >= 16 || Date() >= deadline { return reply(landed, false) }
                     to = afterNative

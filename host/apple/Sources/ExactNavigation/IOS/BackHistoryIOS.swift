@@ -48,13 +48,14 @@ extension NavigationHost {
     }
 
     /// A nested detail controller and UIKit's More items are native neighbors,
-    /// with no authored successor control of their own.
+    /// with no authored successor control of their own; a split's list root
+    /// carries its detail's first route's (`splitFirstDetail`).
     func reconcileBackHistory(in nav: UINavigationController) {
         guard stacks[ObjectIdentifier(nav)] != nil else { return }
         let items = nav.viewControllers
         for (index, item) in items.enumerated() {
             guard let route = item as? RouteController, let source = route.projectedSource else { continue }
-            let successor = items.indices.contains(index + 1) ? items[index + 1] as? RouteController : nil
+            let successor = (items.indices.contains(index + 1) ? items[index + 1] as? RouteController : nil) ?? (index == 0 ? splitFirstDetail(of: nav) : nil)
             if projectBack(route, before: successor, heading: source.bar == .hidden ? nil : source.title, in: nav) {
                 hatchRoute(route, in: nav, source: source, scroll: contentScrollView(of: route))
             }

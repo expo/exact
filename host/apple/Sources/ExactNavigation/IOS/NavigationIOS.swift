@@ -58,6 +58,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     private var syncYieldReported = false
     /// A pop UIKit committed with no call Exact heard is followed in the next turn (`followPopsNextTurn`).
     var followOwed = false
+    /// A navigation-bar Back tap queued via `UINavigationItem.backAction` awaits its deferred turn.
+    var backActionPending = false
     private var mounting = false
     private(set) weak var container: NodeView?
     private(set) var routeIDs: [UInt32] = []
@@ -134,9 +136,14 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// Where the authored tablist was when its covers were last measured.
     var measuredTablist: CGRect?
     /// The root whose tablist last decided the bar, and whether Exact hid the
-    /// bar for a root's hidden tablist (LLP 1075.003 §3.7, amended).
+    /// bar: for a root's hidden tablist, or as a route that hides it by UIKit's
+    /// flag came on top (iOS 18); Exact shows only a bar it hid (LLP 1075.003
+    /// §3.7, amended).
     weak var tablistRoot: RouteController?
     var tablistHidBar = false
+    /// The route whose wish the bar's kept hidden state last took (`followTabBarWish`). The same route shown again, as
+    /// UIKit shows it after moving its tab between the bar and More, writes nothing, so a hatch's own write stands.
+    weak var tabBarWishRoute: UIViewController?
     /// The transitions whose end runs what they held (`runHeld(after:)`), held weakly so that one gone without completing
     /// leaves the table
     let heldTransitions = NSHashTable<AnyObject>.weakObjects()
@@ -716,6 +723,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             // The split's own transition (`show(_:)`, a rotation) ends where no stack's delegate hears it
             if let transition = split?.controller.transitionCoordinator { runHeld(after: transition) }
             owePress()
+            refreshScrollEdgesInTransition()
             reportCovers()
             return
         }
@@ -785,6 +793,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             if let transition = nav.transitionCoordinator, !nav.stackRoutes.elementsEqual(stack, by: ===) {
                 held = true
                 runHeld(after: transition)
+                refreshScrollEdgesInTransition(in: nav.stackRoutes.compactMap { $0 as? RouteController })
                 continue
             }
             prepareRoutes(stack, in: nav)
@@ -1264,6 +1273,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             guard let self, let navigationController else { return }
             transitionEnded(navigationController, swipe: swipe, cancelled: context.isCancelled)
         }
+        #if os(iOS)
+        crossFlights(transition, to: viewController, in: navigationController)
+        #endif
         // That paints what shows as it starts. A swipe reveals the route a
         // strip at a time, and painting stopped there until the swipe ended
         // (a back swipe showed the list's top half, then its bottom half).
@@ -1475,6 +1487,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         controllers.removeAll()
         routeIDs = []
         projectionHeld = false
+        backActionPending = false
         modalWaiting = false
         pendingPress?.pending = false; pendingPress?.settle(); pendingPress = nil
         lastTransition = "idle"; reselected = nil; tabsHeld = false

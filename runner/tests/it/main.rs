@@ -2,6 +2,11 @@
 //! `tests/surface_record.rs` stays its own binary: it installs a counting
 //! global allocator.
 
+mod activation_answered;
+mod activation_handoff;
+mod activation_lineage;
+mod activation_overrun;
+mod activation_upload;
 mod active_route;
 mod app_module;
 mod arguments;
@@ -22,6 +27,7 @@ mod format_locales;
 mod frame_origin;
 mod frames_agent;
 mod gate_settlement;
+mod geometry_budget;
 mod geometry_facts;
 mod height_binding;
 mod idle_timers;
@@ -41,6 +47,7 @@ mod now_screen;
 mod owned;
 mod owned_sends;
 mod owned_tasks;
+mod page_geometry_facts;
 mod queued_then_origin;
 mod reach_margin;
 mod reorder_codec;

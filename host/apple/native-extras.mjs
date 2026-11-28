@@ -4,7 +4,7 @@
 // refuses when it differs. The Contract and TypeScript reach this dylib without changing compat.json: a `use` or an
 // import of a package with an Apple implementation (even one of the SDK's own @exact/* packages, which no package.json
 // lists) composes that package's Swift into it (ExactComposed), and when the app composes at all, app.json's data words
-// (ExactDataKeys) and app.tamber's token names (tamber.swift) are compiled into it as well.
+// (ExactDataKeys) and app.forma's token names (forma.swift) are compiled into it as well.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, relative, resolve } from 'node:path';
@@ -15,12 +15,12 @@ import { experimental } from './toolchain.mjs';
 import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
 import { widgetsDigest } from './widgets.mjs';
 
-/** Experimental (`EXACT_EXPERIMENTAL=1`): whether an iPhone development archive is one repack.mjs can rebuild from a
- * later bake. Its executable links the plan's sections with room to spare (an app with widgets links its plan into its
- * own ExactCore, which reserves room already), and its receipt records repackReceipt. Never a distributed build, nor
- * one that bakes production trust. */
+/** Experimental (`EXACT_EXPERIMENTAL=1`): whether an iPhone development archive, or an iOS simulator development
+ * build, is one repack.mjs can rebuild from a later bake. Its executable links the plan's sections with room to spare
+ * (an app with widgets links its plan into its own ExactCore, which reserves room already), and its receipt records
+ * repackReceipt. Never a distributed build, nor one that bakes production trust. */
 export const repackBase = ({ ios, tv, device, ipa, developmentArchive, distribution = false }, env = process.env) =>
-  !!(ios && !tv && device && ipa && developmentArchive && !distribution && env.EXACT_UPDATE_TRUST !== 'production' && experimental(env));
+  !!(ios && !tv && (device ? ipa && developmentArchive : !ipa) && !distribution && env.EXACT_UPDATE_TRUST !== 'production' && experimental(env));
 /** The linked plan directory a repack base links from: its sections reserved (sections.mjs). */
 export const reservedPlan = (dir, base) => dir && base ? reserveLinkedPlan(dir) : dir;
 /** A repack base's plan, fitted into its reserved sections after the link. */
@@ -45,8 +45,8 @@ export function nativeExtras(app, platform = 'ios', extensions, contractSources 
   const own = (modules.apple ?? []).map(file => [relative(app.dir, file), sha(readFileSync(file))]);
   const frameworks = (modules.frameworks ?? []).map(file => relative(app.dir, file));
   const composing = packages.length > 0 || own.length > 0;
-  const tamber = composing && existsSync(`${app.dir}/app.tamber`) ? sha(readFileSync(`${app.dir}/app.tamber`)) : null;
+  const forma = composing && existsSync(`${app.dir}/app.forma`) ? sha(readFileSync(`${app.dir}/app.forma`)) : null;
   // The packages' configuration, which the composed module carries (compose.mjs `composedModule`).
   const config = composing ? nativePackageConfig(app.manifest, platform, process.env, true) : {};
-  return sha(canonical({ version: 1, packages, own, frameworks, composing, tamber, data: composing ? app.manifest.data ?? null : null, tags: modules.tags ?? [], ...(Object.keys(config).length ? { config } : {}), ...(shipped.length ? { shipped } : {}) }));
+  return sha(canonical({ version: 1, packages, own, frameworks, composing, forma, data: composing ? app.manifest.data ?? null : null, tags: modules.tags ?? [], ...(Object.keys(config).length ? { config } : {}), ...(shipped.length ? { shipped } : {}) }));
 }

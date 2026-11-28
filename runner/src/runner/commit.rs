@@ -78,6 +78,9 @@ impl<D: DataSource> Runner<D> {
 
     /// [`Self::checkpoint`] of a commit already started.
     fn started_checkpoint(&mut self) -> Checkpoint {
+        // Nothing applied or asked before this commit is its own.
+        self.begin_geometry();
+        self.begin_asks();
         self.derives_evaluated = 0;
         self.copied_at_checkpoint = self.store.copied_bytes();
         let store = self.store.checkpoint();
@@ -140,6 +143,8 @@ impl<D: DataSource> Runner<D> {
     ) {
         let refused = result.is_err();
         self.conclude_router(refused);
+        self.conclude_geometry(!refused);
+        self.conclude_asks(!refused);
         match result {
             Ok(_) => {
                 self.send_undo.truncate(c.send_undo);
@@ -167,9 +172,10 @@ impl<D: DataSource> Runner<D> {
                 let kept = self.restore_store_refused(c.store);
                 self.slots = c.slots;
                 let mut resources = c.resources;
-                // A refused call still drew randomness; the bake must not keep its answer.
+                // A refused call still drew randomness or read the clock; bake must not keep its answer.
                 for (old, attempted) in resources.iter_mut().zip(&self.resources) {
                     old.entropy_reader |= attempted.entropy_reader;
+                    old.clock_reader |= attempted.clock_reader;
                 }
                 self.resources = resources;
                 self.readers_restore(c.module_readers);
@@ -280,8 +286,14 @@ impl<D: DataSource> Runner<D> {
     /// Run an action by name with `args` as the person's act — what a test
     /// or an agent does.
     pub fn act(&mut self, name: &str, args: Vec<Value>) -> Result<CommitReceipt, RunnerError> {
-        let person = super::provenance::Cause::person();
-        self.as_cause(person, |r| r.act_named(name, args))
+        // A named action is an identified input (LLP 1123 D6).
+        let person = super::provenance::Cause::person_act();
+        let receipt = self.as_cause(person, |r| r.act_named(name, args));
+        // An action that ran is an identified input; a name that names none is not.
+        if receipt.is_ok() {
+            self.renew_geometry();
+        }
+        receipt
     }
 
     /// [`Self::act`] under the cause installed.
@@ -577,7 +589,7 @@ impl<D: DataSource> Runner<D> {
                 }
                 continue;
             }
-            let write = self.accept_write(target, source, sargs);
+            let write = self.accept_write(target, source, sargs, self.cause());
             if early {
                 if let Err(e) = self.check_send_arguments(m, sargs) {
                     self.discard_later(&later);
@@ -1036,6 +1048,7 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn ask_at_launch(&mut self, r: usize) {
         if !self.source_ready(self.plan.str(self.resource_row(r).source)) {
             self.resources[r].stale = true;
+            self.note_boot_ask(r);
         } else if !self.refresh_next.contains(&r) {
             self.launch.push(r);
             self.refresh_next.push(r);
@@ -1067,7 +1080,10 @@ impl<D: DataSource> Runner<D> {
         let single =
             requests.len() == 1 && self.pending.iter().filter(|p| p.target == target).count() == 1;
         let request = &requests[0];
-        if single && Self::keepable(target, request) && !forced {
+        if let (Target::Resource(i), true) =
+            (target, single && Self::keepable(target, request) && !forced)
+        {
+            let identity_len = self.identity_len(i);
             if let Some(p) = self.pending.iter_mut().find(|p| {
                 p.target == target
                     && !p.refused
@@ -1084,16 +1100,17 @@ impl<D: DataSource> Runner<D> {
                             }
                     })
             }) {
+                // An upload's status read still belongs to the upload.
+                if !p.upload
+                    && request.is_plain_http()
+                    && p.args.get(identity_len..) != args.get(identity_len..)
+                {
+                    p.ask_again.context = true;
+                }
                 p.args = args;
                 // (new arguments: a new streak after a turn over its budget)
                 p.reasks = 0;
-                if let Target::Resource(i) = target {
-                    p.inspection_generation = self
-                        .resources
-                        .get(i)
-                        .map(|row| &row.inspection)
-                        .map_or(0, |w| w.request);
-                }
+                p.inspection_generation = self.resources[i].inspection.request;
                 let (ticket, upload) = (p.ticket, p.upload);
                 // An upload kept for newer arguments is asked at them too (D10).
                 if upload {
@@ -1102,6 +1119,7 @@ impl<D: DataSource> Runner<D> {
                 }
                 // The newer arguments' causes join the request's (LLP 1133.035 D16 item 6).
                 self.note_kept(target, ticket);
+                self.finish_activation_wait(i);
                 // A source that parks calls hears the kept ticket's newer
                 // arguments and drops the call parked under the old ones.
                 self.forgot = true;
@@ -1134,6 +1152,9 @@ impl<D: DataSource> Runner<D> {
         for p in &mut self.pending[first..] {
             p.origin = origin;
             p.reasks = reasks;
+        }
+        if let Target::Resource(i) = target {
+            self.finish_activation_wait(i);
         }
     }
 
@@ -1206,7 +1227,7 @@ impl<D: DataSource> Runner<D> {
                 })
                 .flatten()
                 .map(str::to_string),
-            ask_again: false,
+            ask_again: Default::default(),
             module_again: None,
             effects: request.has_effects(),
             replay_unsafe: request.has_effects(),
@@ -1218,6 +1239,27 @@ impl<D: DataSource> Runner<D> {
             held: request.is_held(),
             long_poll: request.stream && request.long_poll.is_some(),
             replied: false,
+            fixture_opened: false,
+            stream_meta: (request.stream
+                && !request.upload_progress
+                && request.long_poll.is_none()
+                && request.listen.is_none())
+            .then(|| {
+                Box::new(super::advance::stream_fixtures::StreamReqMeta {
+                    url: request.url.clone(),
+                    is_head: request.method.eq_ignore_ascii_case("HEAD"),
+                    stream_open: request.stream_open,
+                    bytes: request.bytes,
+                    idle_timeout_ms: request.idle_timeout_ms,
+                    max_response_bytes: match request.http {
+                        crate::HttpScheduling::Independent { max_response_bytes } => {
+                            max_response_bytes as usize
+                        }
+                        _ => 64 * 1024 * 1024,
+                    },
+                    fixture: false,
+                })
+            }),
             reask_at: None,
             launch,
             reasks: 0,
@@ -1238,6 +1280,7 @@ impl<D: DataSource> Runner<D> {
                 target: name,
                 class: match target {
                     Target::Resource(_) if request.is_plain_http() => RequestClass::Read,
+                    Target::Resource(_) if request.is_local_work() => RequestClass::Local,
                     Target::Sent(m, _) if request.is_plain_http() => {
                         RequestClass::Parallel(m as u32)
                     }
@@ -1323,7 +1366,7 @@ impl<D: DataSource> Runner<D> {
         if let Some(dispatch) = self.module_dispatch(token).or(Self::held_dispatch(token)) {
             return dispatch;
         }
-        self.store.set_clock_ms(self.now_ms);
+        self.sync_store_clock();
         self.data.dispatch(token, &self.store)
     }
 

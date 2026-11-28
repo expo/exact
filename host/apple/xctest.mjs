@@ -19,7 +19,7 @@ export async function packageViewFixture(root, fixtureDir, triple, appId, env, r
   const dir = resolve(fixtureDir, 'package-screen'), fixtures = resolve(root, 'host/apple/tests/fixtures');
   const tags = ['probe-table', 'probe-plain', 'probe-cleared'];
   const packages = [{ extension: 'screen-probe', module: 'ScreenProbe', className: 'ScreenPackage', views: tags }];
-  packageCompiler({ packages, packageDir: dir, packagesRoot: dir, packageTargets: new Map([[dir, ['iphonesimulator', ['-target', triple]]]]),
+  await packageCompiler({ packages, packageDir: dir, packagesRoot: dir, packageTargets: new Map([[dir, ['iphonesimulator', ['-target', triple]]]]),
     seam: resolve(root, 'host/apple/modules/ExactPackage.swift'), packageCopies: [[resolve(fixtures, 'ScreenPackage.swift'), resolve(fixtures, 'AppearanceTable.swift')]],
     ios: true, swiftc: read('xcrun', ['swiftc', '--version']).stdout }).place(dir);
   const composition = resolve(dir, 'ExactComposed.swift');
@@ -71,6 +71,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/table-access.contract'), '-o', env[`${prefix}_TABLE_ACCESS_PLAN`] = resolve(dir, 'table-access.plan')]);
   contract([resolve(root, 'scripts/fixtures/prose-list.contract'), '-o', env[`${prefix}_PROSE_LIST_PLAN`] = resolve(dir, 'prose-list.plan')]);
   if (prefix === 'TEST_RUNNER_EXACT') {
+    contract([resolve(root, 'host/apple/tests/fixtures/header-family.contract'), '-o', env[`${prefix}_HEADER_FAMILY_PLAN`] = resolve(dir, 'header-family.plan')]);
+    contract([resolve(root, 'host/apple/tests/fixtures/header-family-hatch.contract'), '-o', env[`${prefix}_HEADER_FAMILY_HATCH_PLAN`] = resolve(dir, 'header-family-hatch.plan')]);
     // LaunchColorIOSTests reads the build's XML and compiled catalogue as an app bundle.
     const fixtures = env[`${prefix}_LAUNCH_COLOR_FIXTURES`] = resolve(dir, 'launch-colors');
     for (const [name, manifest] of [
@@ -143,12 +145,18 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   env[`${prefix}_STRICT_LOCAL_INSETS`] = '1';
   contract([resolve(root, 'host/apple/tests/fixtures/lazy-tab-title.contract'), '-o', env[`${prefix}_LAZY_TAB_TITLE_PLAN`] = resolve(dir, 'lazy-tab-title.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/headless-reply.contract'), '-o', env[`${prefix}_HEADLESS_REPLY_PLAN`] = resolve(dir, 'headless-reply.plan')]);
+  // SplitIOSTests' authored sidebar: split-back's list in the sidebar style (LLP 1127 D17).
+  const sidebar = resolve(dir, 'split-sidebar.contract');
+  writeFileSync(sidebar, readFileSync(resolve(root, 'scripts/fixtures/split-back.contract'), 'utf8').replace('listStyle="inset-grouped"', 'listStyle="sidebar"'));
+  contract([sidebar, '-o', env[`${prefix}_SPLIT_SIDEBAR_PLAN`] = resolve(dir, 'split-sidebar.plan')]);
   for (const [name, key] of [['saved-scheme', 'SAVED_SCHEME'], ['grouped-card', 'GROUPED_CARD'], ['frame-health', 'FRAME_HEALTH'], ['store-refresh', 'STORE_REFRESH'], ['headless', 'HEADLESS'], ['headless-markdown', 'HEADLESS_MARKDOWN'], ['headless-hidden-markdown', 'HEADLESS_HIDDEN_MARKDOWN'], ['headless-live', 'HEADLESS_LIVE'], ['headless-back', 'HEADLESS_BACK'], ['native-navigation-scroll', 'NATIVE_SCROLL'], ['intersect', 'INTERSECT'], ['native-buttons', 'BUTTONS'], ['keyboard-form', 'KEYBOARD'], ['tab-edge', 'TAB_EDGE'], ['repaint', 'REPAINT'], ['still-title', 'STILL_TITLE'], ['navigation-bars', 'NAVIGATION_BARS'], ['large-title', 'LARGE_TITLE'], ['transparent-bar', 'TRANSPARENT_BAR'], ['bar-band', 'BAR_BAND'], ['pad-bar', 'PAD_BAR'], ['pushed-title', 'PUSHED_TITLE'], ['inline-frame', 'INLINE_FRAME'], ['fieldless', 'FIELDLESS'], ['web-documents', 'WEB_DOCUMENTS'], ['iframe-post-messages', 'IFRAME_POST_MESSAGES'], ['iframe-partition', 'IFRAME_PARTITION'], ['iframe-windows', 'IFRAME_WINDOWS'], ['iframe-pdf', 'IFRAME_PDF'], ['iframe-resident-popover', 'IFRAME_RESIDENT_POPOVER'], ['tab-owner', 'TAB_OWNER'], ['grouped-list-reveal', 'GROUPED_REVEAL'], ['due-now', 'DUE_NOW'], ['caret-reveal', 'CARET_REVEAL'], ['cover-scroll', 'COVER_SCROLL'], ['page-edges', 'PAGE_EDGES'], ['barless-route', 'BARLESS_ROUTE'], ['page-edges-grouped', 'PAGE_EDGES_GROUPED'], ['control-bars', 'CONTROL_BARS'], ['cover-tabs', 'COVER_TABS'], ['root-tabs-order', 'ROOT_TABS_ORDER'], ['layout-insert', 'LAYOUT_INSERT'], ['search-scope', 'SEARCH_SCOPE'], ['barless-tab', 'BARLESS_TAB'], ['pull-refresh', 'PULL_REFRESH'], ['edge-effect', 'EDGE_EFFECT'], ['sticky-bar', 'STICKY_BAR'], ['glass-press', 'GLASS_PRESS'], ['surface-pairs', 'SURFACE_PAIRS'], ['prevent-focus', 'PREVENT_FOCUS'], ['accent-bars', 'ACCENT_BARS'], ['accent-tabs', 'ACCENT_TABS'], ['search-tabs', 'SEARCH_TABS'], ['beside-routes', 'BESIDE_ROUTES'], ['bar-insets', 'BAR_INSETS'], ['bar-hero', 'BAR_HERO'], ['bar-control', 'BAR_CONTROL'], ['tips', 'TIPS'], ['boot-control-top', 'BOOT_CONTROL_TOP'], ['boot-control-bottom', 'BOOT_CONTROL_BOTTOM'], ['boot-control-tab', 'BOOT_CONTROL_TAB'], ['boot-dialog', 'BOOT_DIALOG'], ['boot-tabs', 'BOOT_TABS'], ['boot-clipboard', 'BOOT_CLIPBOARD'], ['boot-motion', 'BOOT_MOTION'], ['boot-plain', 'BOOT_PLAIN'], ['boot-padded', 'BOOT_PADDED'], ['boot-transform', 'BOOT_TRANSFORM'], ['boot-tip', 'BOOT_TIP'], ['split-custom', 'SPLIT_CUSTOM'], ['split-tabs', 'SPLIT_TABS'], ['split-back', 'SPLIT_BACK'], ['split-boot', 'SPLIT_BOOT'], ['split-change', 'SPLIT_CHANGE'], ['split-late', 'SPLIT_LATE'], ['search-levels', 'SEARCH_LEVELS']]) {
     contract([resolve(root, `scripts/fixtures/${name}.contract`), '-o', env[`${prefix}_${key}_PLAN`] = resolve(dir, `${name}.plan`)]);
   }
   // NamedWindowsTests' links that name a window (LLP 1030.004).
   contract([resolve(root, 'host/apple/tests/fixtures/named-windows.contract'), '-o', env[`${prefix}_NAMED_WINDOWS_PLAN`] = resolve(dir, 'named-windows.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/sticky-transition.contract'), '-o', env[`${prefix}_STICKY_TRANSITION_PLAN`] = resolve(dir, 'sticky-transition.plan')]);
+  // KeyboardDismissIOSTests' bar field: a route's search over a scroller a finger drags (LLP 1123 D7).
+  contract([resolve(root, 'host/apple/tests/fixtures/bar-field-drag.contract'), '-o', env[`${prefix}_BAR_FIELD_DRAG_PLAN`] = resolve(dir, 'bar-field-drag.plan')]);
   // DiscreteSwipeTests': `swipe` on a bar with a field and inside an inert node.
   contract([resolve(root, 'host/apple/tests/fixtures/discrete-swipe.contract'), '-o', env[`${prefix}_DISCRETE_SWIPE_PLAN`] = resolve(dir, 'discrete-swipe.plan')]);
   // SwipeScrollDragTests': swipeleft and swiperight rows and a scroller's drag events.
@@ -157,12 +165,18 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/swipe-push.contract'), '-o', env[`${prefix}_SWIPE_PUSH_PLAN`] = resolve(dir, 'swipe-push.plan')]);
   // SnapshotDriverTests' live tree: a bar and a ring under an ancestor's accent.
   contract([resolve(root, 'host/apple/tests/fixtures/live-accent.contract'), '-o', env[`${prefix}_LIVE_ACCENT_PLAN`] = resolve(dir, 'live-accent.plan')]);
+  // HeaderSearchFieldIOSTests' route search over a scroller whose keyboard dismissal is unsaid.
+  contract([resolve(root, 'host/apple/tests/fixtures/header-search-keys.contract'), '-o', env[`${prefix}_HEADER_SEARCH_KEYS_PLAN`] = resolve(dir, 'header-search-keys.plan')]);
+  // CollectionRideIOSTests' first edit after a list settles on UIKit's reports (LLP 1010 §6.12).
+  contract([resolve(root, 'host/apple/tests/fixtures/list-first-edit.contract'), '-o', env[`${prefix}_LIST_FIRST_EDIT_PLAN`] = resolve(dir, 'list-first-edit.plan')]);
   // HeldStateTests' own (a card that presses over a flat leaf), beside them.
   contract([resolve(root, 'host/apple/tests/fixtures/held-state.contract'), '-o', env[`${prefix}_HELD_STATE_PLAN`] = resolve(dir, 'held-state.plan')]);
   // ScrollTimelineTests': a scroll timeline's and a view timeline's consumers (LLP 1057.003 D5).
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-timelines.contract'), '-o', env[`${prefix}_SCROLL_TIMELINES_PLAN`] = resolve(dir, 'scroll-timelines.plan')]);
   // AgentStickyReveal{Mac,IOS}Tests': rows under a sticky header and dock.
   contract([resolve(root, 'host/apple/tests/fixtures/sticky-tap.contract'), '-o', env[`${prefix}_STICKY_TAP_PLAN`] = resolve(dir, 'sticky-tap.plan')]);
+  // AgentCheckAppearanceIOSTests': dynamic text colours with CSS transitions under dark `check`.
+  contract([resolve(root, 'host/apple/tests/fixtures/check-dark-transition.contract'), '-o', env[`${prefix}_CHECK_DARK_TRANSITION_PLAN`] = resolve(dir, 'check-dark-transition.plan')]);
   // GroupedCustomHeadersIOSTests': section headers of an avatar beside a name.
   contract([resolve(root, 'host/web-js/conformance/grouped-settings.contract'), '-o', env[`${prefix}_GROUPED_SETTINGS_PLAN`] = resolve(dir, 'grouped-settings.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/grouped-header.contract'), '-o', env[`${prefix}_GROUPED_HEADER_PLAN`] = resolve(dir, 'grouped-header.plan')]);
@@ -207,6 +221,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/bar-hosted.contract'), '-o', env[`${prefix}_BAR_HOSTED_PLAN`] = resolve(dir, 'bar-hosted.plan')]);
   // NavigationBarIOSTests': a header's title drawn as a face, in an ink per scheme.
   contract([resolve(root, 'host/apple/tests/fixtures/bar-face-scheme.contract'), '-o', env[`${prefix}_BAR_FACE_SCHEME_PLAN`] = resolve(dir, 'bar-face-scheme.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/nav-back-guard.contract'), '-o', env[`${prefix}_NAV_BACK_GUARD_PLAN`] = resolve(dir, 'nav-back-guard.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/split-back-guard.contract'), '-o', env[`${prefix}_SPLIT_BACK_GUARD_PLAN`] = resolve(dir, 'split-back-guard.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/dialog-sheet-reads.contract'), '-o', env[`${prefix}_DIALOG_SHEET_READS_PLAN`] = resolve(dir, 'dialog-sheet-reads.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/route-backdrop.contract'), '-o', env[`${prefix}_ROUTE_BACKDROP_PLAN`] = resolve(dir, 'route-backdrop.plan')]);
   // RouteAllocationIOSTests': a route's controller allocation and vertical bar (LLP 1123 D4).
@@ -219,6 +235,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/intersect-route.contract'), '-o', env[`${prefix}_INTERSECT_ROUTE_PLAN`] = resolve(dir, 'intersect-route.plan')]);
   // KeyboardSheetIOSTests': a sheet's field, its keyboard toolbar and the keyboard's overlap as a value.
   contract([resolve(root, 'host/apple/tests/fixtures/keyboard-sheet.contract'), '-o', env[`${prefix}_KEYBOARD_SHEET_PLAN`] = resolve(dir, 'keyboard-sheet.plan')]);
+  // PushedNoticeIOSTests': a pushed route whose row above navigationScroll mounts mid-push (#2055).
+  contract([resolve(root, 'host/apple/tests/fixtures/pushed-notice.contract'), '-o', env[`${prefix}_PUSHED_NOTICE_PLAN`] = resolve(dir, 'pushed-notice.plan')]);
   // PlatformDefaultsIOSTests': Next fields whose submit moves the focus through the runner.
   contract([resolve(root, 'host/apple/tests/fixtures/return-focus.contract'), '-o', env[`${prefix}_RETURN_FOCUS_PLAN`] = resolve(dir, 'return-focus.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/view-transition.contract'), '-o', env[`${prefix}_VIEW_TRANSITION_PLAN`] = resolve(dir, 'view-transition.plan')]);

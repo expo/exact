@@ -68,8 +68,21 @@ async function scriptModuleTags(dist, base, factoryTags) {
   } catch { return null; } finally { clearTimeout(timer); }
 }
 
+/** The `Bun.WebView` backend used to read a DOM-dependent module roster.
+ * Off macOS, pass `--no-sandbox` (and `--disable-dev-shm-usage` on Linux) so
+ * Chromium starts on CI runners, containers and root build environments. */
+export function webModuleBackend(chrome, platform = process.platform) {
+  if (platform === 'darwin') return 'webkit';
+  if (chrome.unavailable) throw new Error(chrome.unavailable);
+  return {
+    type: 'chrome',
+    path: chrome.executable,
+    argv: ['--no-sandbox', ...(platform === 'linux' ? ['--disable-dev-shm-usage'] : [])],
+  };
+}
+
 /** Read the table in the staged page when its initialization needs a browser. */
-export async function webModuleTags(dist, base, required, release) {
+export async function webModuleTags(dist, base, required, release, { platform = process.platform } = {}) {
   const entry = resolve(dist, 'modules/index.js');
   if (!existsSync(entry)) return [];
   let view, server, timer;
@@ -87,13 +100,12 @@ export async function webModuleTags(dist, base, required, release) {
         'Content-Security-Policy': "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'",
       } });
     } });
-    let backend = 'webkit';
-    if (process.platform !== 'darwin') {
+    let chrome = null;
+    if (platform !== 'darwin') {
       const { chromium } = await import('../../scripts/agent-launch.mjs');
-      const chrome = chromium();
-      if (chrome.unavailable) throw new Error(chrome.unavailable);
-      backend = { type: 'chrome', path: chrome.executable };
+      chrome = chromium();
     }
+    const backend = webModuleBackend(chrome, platform);
     view = new Bun.WebView({ backend });
     const read = async () => {
       await view.navigate(new URL(base, server.url).href);
@@ -289,7 +301,7 @@ const held = new Map();
 // fails, `input` copied there unoptimized and said so, as host/web/build.mjs
 // does: a missing tool is named, never left for a later ENOENT to report.
 const unoptimized = new Set();
-const OPT = ['-Oz', '--enable-bulk-memory', '--enable-nontrapping-float-to-int', '--enable-sign-ext', '--enable-mutable-globals'];
+const OPT = ['-Oz', '--enable-bulk-memory', '--enable-nontrapping-float-to-int', '--enable-sign-ext', '--enable-mutable-globals', '--enable-simd'];
 function optimized(opt, input, output, label) {
   if (opt.status === 0) return output;
   // Not optimized: a leaf is not kept for other checkouts (`buildLeaf`).
@@ -565,6 +577,7 @@ function moduleMeta(instance, path) {
   const e = instance.exports, abi = e.exact_logic_abi();
   if (abi !== 12) throw new Error(`${path}: Rust module ABI ${abi} is not 12; rebuild it with this checkout`);
   const session = e.exact_logic_create(), request = new Uint8Array(5), p = e.exact_logic_alloc(request.length);
+  if (!p) throw new Error(`${path}: Rust module refused to allocate ${request.length} bytes for meta`);
   new DataView(request.buffer).setUint32(0, abi, true);
   new Uint8Array(e.memory.buffer, p, request.length).set(request);
   if (e.exact_logic_call(session, p, request.length) !== 0) return null;

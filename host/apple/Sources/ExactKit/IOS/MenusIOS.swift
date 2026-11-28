@@ -106,8 +106,8 @@ package final class MenuHost {
         var placement = PositionArea.History()
         /// The region its option sized it in, as the kernel was told it (`PositionArea.place`).
         var block: HostBlock?
-        /// Anchored to its opener at least once.
-        var placed = false
+        /// Where its opener last showed in its layer and its scroll, once anchored to it: an opener out of the window keeps it.
+        var anchor: (rect: CGRect, scroll: CGPoint)?
         var checkHidden = false
         let incarnation: UInt64
         let source: UInt32?
@@ -140,6 +140,7 @@ package final class MenuHost {
     }
 
     init(presenter: Presenter) { self.presenter = presenter }
+    let kept = KeptMenu() // The menu `items(of:)` last built (MenuUpdateIOS.swift).
     #if os(iOS)
     /// The context menus (LLP 1021 §5.1, ContextMenusIOS.swift).
     private(set) lazy var context = ContextMenuHost(presenter: presenter!, menus: self)
@@ -445,8 +446,8 @@ package final class MenuHost {
     /// `UIMenu(title:)`, taller header and all (LLP 1021, amended 2026-10-16).
     package func pullDown(of v: NodeView, titled heading: String, bar: (() -> UIView?)? = nil) -> UIMenu {
         let rows = rows(of: v, bar: bar, heading: heading)
-        if heading.isEmpty { return UIMenu(children: [rows]) }
-        return bar != nil ? UIMenu(title: heading, children: [rows]) : UIMenu(children: [UIMenu(title: heading, options: .displayInline, children: [rows])])
+        if heading.isEmpty { return UIMenu(identifier: Self.menuIdentifier, children: [rows]) }
+        return bar != nil ? UIMenu(title: heading, identifier: Self.menuIdentifier, children: [rows]) : UIMenu(identifier: Self.menuIdentifier, children: [UIMenu(title: heading, options: .displayInline, children: [rows])])
     }
     /// A `heading` outside a bar is an inline section's, whose title UIKit
     /// draws only over rows of its own: the first untitled section's rows
@@ -473,9 +474,7 @@ package final class MenuHost {
             let stale = bar != nil && self.barMenuClosed() // (closed unseen: Escape, VoiceOver's escape)
             let items = self.items(of: invocation.target, opener: invoker)
             if let bar, !items.isEmpty { self.barMenuOpened(invocation.target, from: invoker, in: bar, afterClose: stale) }
-            if self.recordsGiven, !heading.isEmpty { self.givenHeaders[invocation.target.id, default: []].insert(heading) }
-            guard headed, let first = items.first as? UIMenu, first.options.contains(.displayInline), first.title.isEmpty else { return completion(items) }
-            completion(first.children + items.dropFirst())
+            completion(self.shown(items, of: invocation.target, heading: heading, headed: headed))
         }
     }
     func eligible(_ node: NodeView, contextMenu: Bool = false, inertBoundary: UIView? = nil, inBar: Bool = false) -> Bool {
@@ -754,9 +753,8 @@ package final class MenuHost {
         }
         return waiting
     }
-    /// After one closes: what shows in Exact's views no more is covered
-    /// again, after this turn, unless it has stopped being a box of the top
-    /// layer (the host gave it back for good).
+    /// After one closes: what shows in Exact's views no more is covered again,
+    /// after this turn, unless it stopped being a top-layer box.
     package func coverClosed() {
         guard !laidOut.isEmpty, !coverPending else { return }
         coverPending = true
@@ -765,14 +763,15 @@ package final class MenuHost {
     private func coverClosedNow() {
         coverPending = false
         guard let presenter, let session = presenter.session else { return }
-        var covers: [(UInt32, HostCover?)] = []
-        for id in laidOut {
-            guard let node = presenter.views[id] else { laidOut.remove(id); continue }
-            guard !showsInViews(node) else { continue }
-            laidOut.remove(id)
-            if node.props["popover"] != nil || isDialog(node) { covers.append((id, .whole)) }
+        session.whenIdle(bound: true) { [weak self, weak presenter, weak session] in
+            guard let self, let presenter, let session else { return }
+            let covers: [(UInt32, HostCover?)] = laidOut.compactMap { id in
+                guard let node = presenter.views[id] else { self.laidOut.remove(id); return nil }
+                guard !self.showsInViews(node) else { return nil }; self.laidOut.remove(id)
+                return (node.props["popover"] != nil || self.isDialog(node)) ? (id, .whole) : nil
+            }
+            if !covers.isEmpty { session.apply(session.runtime.covers(covers)) }
         }
-        if !covers.isEmpty { session.apply(session.runtime.covers(covers)) }
     }
     private func showsInViews(_ node: NodeView) -> Bool {
         if sheets.owns(node) || agentOpen.values.contains(where: { $0.popover === node }) { return true }
@@ -811,56 +810,57 @@ package final class MenuHost {
     /// Revisit only the hosts captured at opening, including after UIKit detaches one.
     package func rehostPopovers() {
         guard !agentOpen.isEmpty else { return }
-        for entry in agentOpen.values.sorted(by: { $0.order < $1.order }) { lift(entry) }
+        for entry in agentOpen.values.sorted(by: { $0.order < $1.order }) { relift(entry) }
     }
     package func replacePopoverHost(_ old: UIViewController, with controller: UIViewController) {
         for entry in agentOpen.values { entry.layer.replaceHost(old, with: controller) }
     }
 
-    private func lift(_ entry: Lifted) {
+    func lift(_ entry: Lifted) {
         guard let presenter, let pop = entry.popover else { return }
         #if os(iOS)
         if entry.relay == nil { entry.relay = MountRelay(presenter, mount: entry.layer) }
         #endif
         entry.layer.mount(in: presenter)
         if pop.superview !== entry.layer { pop.movingRoute(into: entry.layer) { entry.layer.addSubview(pop) } }
+        // Still lifted once mounted and moved, which can run an embedded controller's containment callbacks
+        guard lifts(entry) else { return }
         #if os(iOS)
         if checking, entry.substitutesMenu { entry.checkHidden = true }
         #endif
         if pop.isHidden != entry.checkHidden { pop.isHidden = entry.checkHidden }
-        var placement = entry.layer.bounds
-        if let top = presenter.keyboardTop {
-            let end = entry.layer.convert(CGPoint(x: 0, y: top), from: nil).y
-            placement.size.height = max(0, min(placement.maxY, end) - placement.minY)
-        }
-        defer {
-            if presenter.keyboardTop != nil {
-                let height = pop.bounds.height
-                let y = max(placement.minY + height / 2, min(pop.center.y, placement.maxY - height / 2))
-                if pop.center.y != y { pop.center.y = y }
-            }
-        }
+        // Over the keys when the opening may lie there, else above them (KeysCoverIOS.swift)
+        placeOverOrAboveKeys(entry, pop) { place(entry, pop, in: $0) }
+    }
+
+    private func place(_ entry: Lifted, _ pop: NodeView, in placement: CGRect) {
+        guard let presenter else { return }
         let opener = entry.source.flatMap { presenter.views[$0] }
-        guard let source = opener, source.window != nil else {
-            // An opener out of the window for now (its sheet leaving) keeps the place it gave; one gone
-            // recentres it, or one placed by its insets goes there.
-            if !entry.placed || opener == nil {
+        // An opener out of the window for now (its sheet leaving) keeps the place it gave while the card fits the
+        // region; one that no longer fits it (the keys back) is measured again from that place
+        let keeps = opener?.window == nil && entry.anchor != nil && placement.insetBy(dx: -0.5, dy: -0.5).contains(pop.frame)
+        guard let source = opener, source.window != nil || entry.anchor != nil, !keeps else {
+            // An opener gone recentres it, or one placed by its insets goes there.
+            if opener == nil || entry.anchor == nil {
                 if let at = presenter.placeAtInset(pop, laid: pop.bounds.size, told: &entry.block, in: entry.layer, bounds: placement) {
                     pop.center = CGPoint(x: at.origin.x + at.size.width / 2, y: at.origin.y + at.size.height / 2)
                 } else { pop.center = CGPoint(x: placement.midX, y: placement.midY) }
             }
             return
         }
-        let anchorView: UIView = source.isNativeButton ? presenter.controls.controls[source.id] ?? source : source
-        var anchor = anchorView.convert(anchorView.bounds, to: entry.layer), scroll = presenter.anchorScroll(anchorView, outside: entry.layer)
-        // A popover opens from what the bar draws for its source (`barAnchor`), not the hidden node (`agentOpen(barItem:)`).
-        if let drawn = presenter.barAnchor(of: source, in: entry.layer) { (anchor, scroll) = (drawn, .zero) }
+        var (anchor, scroll) = entry.anchor ?? (.zero, .zero)
+        if source.window != nil {
+            let anchorView: UIView = source.isNativeButton ? presenter.controls.controls[source.id] ?? source : source
+            (anchor, scroll) = (anchorView.convert(anchorView.bounds, to: entry.layer), presenter.anchorScroll(anchorView, outside: entry.layer))
+            // A popover opens from what the bar draws for its source (`barAnchor`), not the hidden node (`agentOpen(barItem:)`).
+            if let drawn = presenter.barAnchor(of: source, in: entry.layer) { (anchor, scroll) = (drawn, .zero) }
+            entry.anchor = (anchor, scroll)
+        }
         // Sized in its option's region, as the web's (PopoverRegion.swift). The overflow's page: the
         // document less the bands past its area (status bar, home indicator).
         let at = presenter.placePainted(pop, laid: pop.bounds.size, anchor: anchor, scroll: scroll, pageScroll: presenter.viewport.contentOffset, overflow: PositionArea.overflow(of: pop, page: presenter.viewport.convert(CGRect(origin: .zero, size: presenter.viewport.contentSize).inset(by: presenter.pageMargins), to: entry.layer)),
                                         history: &entry.placement, told: &entry.block, in: entry.layer, bounds: placement)
         let center = CGPoint(x: at.origin.x + at.size.width / 2, y: at.origin.y + at.size.height / 2)
-        entry.placed = true
         // The size it was placed at, now: the region's frame comes with the layout its tell starts.
         if pop.bounds.size != at.size { pop.bounds.size = at.size }
         if pop.center != center { pop.center = center }
@@ -868,8 +868,8 @@ package final class MenuHost {
     /// Out of the top layer, hidden, back where it was; the popovers nested
     /// in it first, as hiding a popover hides those above it in the stack.
     func drop(_ name: String) {
-        for (nested, entry) in agentOpen where entry.ancestor == name { drop(nested) }
         guard let entry = agentOpen.removeValue(forKey: name) else { return }
+        for (nested, child) in agentOpen where child.ancestor == name { drop(nested) }
         if let pop = entry.popover { presenter?.tellRegion(pop.id, nil, told: &entry.block) }
         coverClosed()
         entry.popover?.endEditing(true)
@@ -949,8 +949,9 @@ package final class MenuHost {
         #endif
     }
     func agentShow(_ pop: NodeView, named name: String, from row: UInt32?, context: Bool = false, invoked: Bool = false) {
+        guard agentOpen[name] == nil, !agentOpen.values.contains(where: { $0.popover === pop }) else { return }
         layOut(pop)
-        guard let presenter, live(pop) else { return }
+        guard let presenter, live(pop), agentOpen[name] == nil, !agentOpen.values.contains(where: { $0.popover === pop }) else { return }
         // A row of an open menu opens a popover that is no menu as the menu's own invoker would (LLP 1021's menu rule).
         let holder = { (id: UInt32?) in self.agentOpen.values.first { m in
             guard m.substitutesMenu, let menu = m.popover else { return false }
@@ -996,13 +997,12 @@ package final class MenuHost {
             props = run.props
         } else { props = node.props }
         guard let name = props["contextPopover"] else { return false }
-        // `agentShow` nests it in the open popovers holding `node`, as HTML's
-        // stack does, and closes every other auto popover, as a tap outside
-        // them would; a manual one stays.
+        // `agentShow` nests in open popovers holding `node` and closes other auto popovers; manual ones stay.
         guard let pop = presenter.carrying("popover").first(where: { $0.props["id"] == name && !isConfirmation($0) }) else {
             presenter.session?.log("context menu \(name) refused: no popover has that id")
             return false
         }
+        guard !isOpen(pop), agentOpen[name] == nil else { return false }
         agentShow(pop, named: name, from: node.id, context: true)
         return true
     }

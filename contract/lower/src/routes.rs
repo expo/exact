@@ -6,6 +6,7 @@ pub(crate) mod allocation;
 pub(crate) mod arrangement;
 pub(crate) mod bottom_toolbar;
 pub(crate) mod popover;
+pub(crate) mod split_items;
 pub(crate) mod tab_accessory;
 
 impl Lowerer<'_> {
@@ -463,6 +464,7 @@ impl NavPlace {
         let path = |p: &[String]| [p, &[tag.to_string()]].concat();
         let root = self.is_root(first_root, attrs);
         self.check_accessory_place(tag, attrs)?;
+        split_items::check(self, tag, attrs, self.is_route(attrs))?;
         if has("navigationKey") && has("navigationBack") && !root {
             return err(
                 "lower-route-place",
@@ -531,6 +533,20 @@ impl NavPlace {
         }
         popover::check(attrs, self.is_route(attrs))?;
         allocation::check(attrs, self.is_route(attrs))?;
+        // AppKit's full-size content, read on a popover route and the window's root route (LLP 1123 D7, D16)
+        if let Some(a) = attrs
+            .iter()
+            .rev()
+            .find(|a| a.name == "navigationFullSizeContent")
+        {
+            if !self.is_route(attrs) {
+                return err(
+                    "lower-attr-value",
+                    "`navigationFullSizeContent` is read only on a route (an element with a `navigationKey`): on a popover route, whether its content runs under the popover's arrow; on the window's root route, whether the window's content runs under its title bar; elsewhere no host reads it",
+                    a.span,
+                );
+            }
+        }
         // A sheet opens at, and a route may hold it at, one of its own heights, which its route
         // says; a list the compiler cannot read is given the benefit of the doubt (iOS journals
         // a miss).

@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { decodePng, encodePng } from '../../scripts/png.mjs';
-import { chooseSimulator, crashReports, crashSummary, crashWatch, displayAsIs, forwardedEnv, phoneLaunch, installedAlready, simulator, simulatorTempDirectory, withDisplay, withMaterials, phoneBridge, phoneStartupFailure, softwareKeyboard, replacedNote, keepInstalledRelease } from './devices.mjs';
+import { chooseSimulator, crashReports, crashSummary, crashWatch, displayAsIs, forwardedEnv, phoneLaunch, installedAlready, simulator, simulatorAsync, forgetSimulator, simulatorTempDirectory, withDisplay, withMaterials, phoneBridge, phoneStartupFailure, softwareKeyboard, replacedNote, keepInstalledRelease } from './devices.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
@@ -231,6 +231,38 @@ test('a simulator is chosen without booting it, and is the drive\'s own only whe
     expect(simulator(undefined).bootedHere).toBeUndefined();
   } finally {
     for (const k of ['PATH', 'DEVELOPER_DIR', 'SIM_BOOT']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test('a boot past its limit is left to bootstatus, which boots the device and waits for it', async () => {
+  // A fake `xcrun simctl`: one shut-down iPhone; `boot` outlasts the limit, and `bootstatus` succeeds, or fails when SIM_STATUS says so.
+  const bin = mkdtempSync(resolve(tmpdir(), 'devices-boot-bin-'));
+  const saved = { PATH: process.env.PATH, DEVELOPER_DIR: process.env.DEVELOPER_DIR, SIM_STATUS: process.env.SIM_STATUS }, calls = resolve(bin, 'calls');
+  const list = JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-27-0': [{ udid: 'U1', name: 'iPhone 17 Pro', state: 'Shutdown', deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro' }] } });
+  const said = () => readFileSync(calls, 'utf8').trim().split('\n');
+  try {
+    writeFileSync(resolve(bin, 'list.json'), list);
+    writeFileSync(resolve(bin, 'xcrun'), `#!/bin/sh\necho "$2 $4" >> '${calls}'\ncase "$2" in\n  list) cat '${resolve(bin, 'list.json')}' ;;\n  boot) exec sleep 5 ;;\n  bootstatus) [ "$SIM_STATUS" = fail ] && { echo 'device failed to boot' >&2; exit 1; } ;;\nesac\nexit 0\n`);
+    chmodSync(resolve(bin, 'xcrun'), 0o755);
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    process.env.DEVELOPER_DIR ??= '/Applications/Xcode.app/Contents/Developer';
+    expect(simulator(undefined, { timeoutMs: 200 }).bootedHere).toBe(true);
+    expect(said().slice(-2)).toEqual(['boot ', 'bootstatus -b']);
+    let owned = false;
+    expect((await simulatorAsync(undefined, { timeoutMs: 200, onBooted() { owned = true; } })).bootedHere).toBe(true);
+    expect(owned).toBe(true);
+    expect(said().slice(-2)).toEqual(['boot ', 'bootstatus -b']);
+    // A wait that fails after a timed-out boot says so, shuts down the simulator this call booted, and is retried as a failed boot is
+    process.env.SIM_STATUS = 'fail';
+    forgetSimulator('U1', { retryBoot: true });
+    let failure;
+    try { simulator(undefined, { timeoutMs: 200, cached: true }); } catch (e) { failure = e; }
+    expect(failure?.message).toMatch(/simctl bootstatus: device failed to boot\s+\(after `simctl boot` timed out/);
+    expect(failure?.retrySimulator).toBe(true);
+    expect(said().slice(-1)).toEqual(['shutdown']);
+  } finally {
+    for (const k of ['PATH', 'DEVELOPER_DIR', 'SIM_STATUS']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
     rmSync(bin, { recursive: true, force: true });
   }
 });
@@ -1242,3 +1274,79 @@ test.skipIf(process.platform !== 'darwin')('Mac aborts print the real delayed di
     expect(existsSync(report.slice('crash report: '.length).split(' (')[0])).toBe(true);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 }, 20_000);
+
+test('multi-display simulators resolve --display by matching screen or pixel dimensions and cache the table', async () => {
+  const { parseSimulatorDisplays, simulatorScreenshot, forgetSimulator } = await import('./devices.mjs');
+  const stderr = [
+    'An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=22):',
+    'Cannot choose between 2 displays. Specify one with --display:',
+    '    --display=3  LCD-1 (primary-1) 2007x2853',
+    '    --display=1  LCD (primary) 1398x2034',
+    'Invalid argument',
+  ].join('\n');
+  expect(parseSimulatorDisplays(stderr)).toEqual([
+    { display: '3', width: 2007, height: 2853 },
+    { display: '1', width: 1398, height: 2034 },
+  ]);
+
+  const dir = mkdtempSync(resolve(tmpdir(), 'devices-duo-'));
+  const saved = { PATH: process.env.PATH, DEVELOPER_DIR: process.env.DEVELOPER_DIR };
+  const calls = resolve(dir, 'calls'), openPng = solid(6, 8, [10, 20, 30, 255]), closedPng = solid(4, 6, [40, 50, 60, 255]);
+  const udid = 'DUO-MULTI-TEST';
+  try {
+    writeFileSync(resolve(dir, 'open.png'), openPng);
+    writeFileSync(resolve(dir, 'closed.png'), closedPng);
+    // Fake xcrun: refuses calls without --display, accepts --display=3 (6x8) and --display=1 (4x6).
+    writeFileSync(resolve(dir, 'xcrun'), `#!/bin/sh
+echo "$*" >> '${calls}'
+disp=""
+for arg in "$@"; do
+  case "$arg" in --display=*) disp="$arg" ;; esac
+  last="$arg"
+done
+if [ -z "$disp" ]; then
+  printf 'Cannot choose between 2 displays. Specify one with --display:\\n    --display=3  LCD-1 (primary-1) 6x8\\n    --display=1  LCD (primary) 4x6\\nInvalid argument\\n' >&2
+  exit 22
+fi
+if [ "$disp" = "--display=3" ]; then cp '${resolve(dir, 'open.png')}' "$last"; exit 0; fi
+if [ "$disp" = "--display=1" ]; then cp '${resolve(dir, 'closed.png')}' "$last"; exit 0; fi
+exit 1
+`);
+    chmodSync(resolve(dir, 'xcrun'), 0o755);
+    process.env.PATH = `${dir}:${saved.PATH}`;
+    process.env.DEVELOPER_DIR ??= '/Applications/Xcode.app/Contents/Developer';
+
+    // 1. First simulatorScreenshot discovers the display table and picks --display=3 for rotated 8x6 pixels.
+    const out1 = resolve(dir, 'out1.png');
+    expect(simulatorScreenshot(udid, out1, { type: 'png', pixels: { width: 8, height: 6 } }).status).toBe(0);
+    expect(readFileSync(out1)).toEqual(openPng);
+
+    // 2. Second call uses the cached table directly without a failed probe, picking --display=1 for 2x3 points @2x.
+    const out2 = resolve(dir, 'out2.png');
+    expect(simulatorScreenshot(udid, out2, { type: 'png', screen: { w: 2, h: 3 } }).status).toBe(0);
+    expect(readFileSync(out2)).toEqual(closedPng);
+
+    // 3. withDisplay passes the app PNG dimensions so displayReads selects the matching display on Duo.
+    const appShot = resolve(dir, 'app.png');
+    writeFileSync(appShot, openPng);
+    const reply = await withDisplay(
+      { screenshot: appShot, w: 3, h: 4, scale: 2, front: true, epoch: 1, incarnation: 1, clock: 0, opaque: [[1, 1]] },
+      appShot,
+      udid,
+      0,
+      { gap: 10, probe: async () => ({ front: true, epoch: 1, incarnation: 1, clock: 0 }) },
+    );
+    expect(reply.pixels).toBe('display');
+
+    const lines = readFileSync(calls, 'utf8').trim().split('\n');
+    // Only the very first call lacked --display; every subsequent call reused the cached display table.
+    expect(lines.filter((l) => !l.includes('--display=')).length).toBe(1);
+    expect(lines[1]).toContain('--display=3');
+    expect(lines[2]).toContain('--display=1');
+  } finally {
+    forgetSimulator(udid);
+    process.env.PATH = saved.PATH;
+    if (saved.DEVELOPER_DIR === undefined) delete process.env.DEVELOPER_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

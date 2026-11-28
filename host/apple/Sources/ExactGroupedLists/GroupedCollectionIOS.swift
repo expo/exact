@@ -68,7 +68,12 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
+        // Once Exact's own writes to a controller above settle (LLP 1123 D11), so the list reads the settled band
+        SafeAreaSteps.react(self) { [weak self] in self?.placementChanged() }
     }
+    /// UIKit changed the collection's safe area, or put it in a window, with no mount of the list: the list places it
+    /// by its reach again (`GroupedListView.placeReach`)
+    var placementChanged: () -> Void = {}
     /// An inset UIKit moves outside a layout of the list reaches the arrangement, as a plain scroller's does
     /// (`ScrollView.adjustedContentInsetDidChange`).
     override func adjustedContentInsetDidChange() {
@@ -85,7 +90,12 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         } else {
             super.layoutSubviews()
         }
-        paintCardShadows()
+        var paintsShadows = hasCardShadowStyle
+        #if os(iOS)
+        // Reordering defers projection sync while card styles can still change.
+        paintsShadows = paintsShadows || (contact != nil && reorderList?.movingRow != nil)
+        #endif
+        if paintsShadows { paintCardShadows() }
     }
     /// The safe area at the sides the collection reaches over: the kernel's
     /// side reach once it has given one (LLP 1123 D13), else the list's own
@@ -133,7 +143,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { marginsChanged() }
+        if window != nil { marginsChanged(); placementChanged() }
     }
 
     weak var listNode: NodeView?
@@ -151,6 +161,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// The sections' inset regions as the layout last took them (`insetsReferences`).
     private var referred: [UIContentInsetsReference?] = [nil, nil, nil]
     private var insets: [(clip: CALayer, caster: InsetShadowCaster)] = []
+    private var hasCardShadowStyle = false
 
     /// How far a section's card's outer shadows reach; nil when it casts none.
     private func outerReach(_ section: Int) -> CGFloat? {
@@ -179,6 +190,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// came, went or changed its reach, or the regions the list's insets
     /// are measured from changed, then casts every card's shadows.
     func castCardShadows() {
+        hasCardShadowStyle = (0..<numberOfSections).contains { card($0)?.mayCastGroupedCardShadow == true }
         let references = insetsReferences
         if referLayoutInsets(references[0]) || references != referred || (0..<numberOfSections).contains(where: { outerReach($0) != decorated[$0] }) {
             collectionViewLayout.invalidateLayout()

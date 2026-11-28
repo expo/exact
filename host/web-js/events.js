@@ -17,7 +17,7 @@ import {
   liveById,
   isInputClick,
 } from './navigation.js';
-import { Owner, onEnd, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement } from './rt.js';
+import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement } from './rt.js';
 import { clock, advance } from './clock.js';
 import { Mutations } from './resources.js';
 import { start } from './mount.js';
@@ -95,7 +95,7 @@ export function on(e, kind, f, bind) {
 // Each event family's binder, passed to `on` by the generated module only where its plan binds that family
 // (emit.rs `binder`), so a plan carries only the families it hears; any other event is a plain listener.
 // An image's `load` and `error` (elements.js `imageEvent`); another element's are plain listeners.
-export const onImage = (e, kind, f, l) => (e.localName === 'img' ? imageEvent(e, kind, f, inflight) : l(kind, () => f()));
+export const onImage = (e, kind, f, l) => (e.localName === 'img' ? imageEvent(e, kind, f, inflight, onMount, onEnd) : l(kind, () => f()));
 // A link with a press is the app's navigation: the browser's is prevented. A modified or other-button click, a `target`
 // or `download`, is the browser's alone and the press does not run, with a router or without (`router`, input-glue.js).
 // a press action taking one more parameter hears the MouseEvent's modifiers (gallery F20) and point (LLP 1021 D2)
@@ -474,30 +474,38 @@ export const onFileDrop = (e, kind, f, l) => {
 export const onFileDrag = (e, kind, f, l) => {
   return OnHooks.drag?.(e, kind, f);
 };
+// A drag of the node itself, its start and end, which drag-out.js tells it (LLP 1094.000 D16): the point it began at and
+// no data, which is the node's own.
+export const onDragSource = (e, kind, f, l) => {
+  e.exactDragEvents = true;
+  l(`exact${kind}`, ev => {
+    const d = ev.detail;
+    f([d.x, d.y, [], '', '', d.effect, d.shift, d.ctrl, d.alt, d.meta]);
+  });
+};
 // Normal blur commits before focusout chooses its DOM path. Flush callbacks run before post-flush focus commands or
 // autofocus; retired owners never dispatch teardown blur.
 export const onFocus = (e, kind, f, l) => {
   const own = Owner,
-    run = () => e.isConnected && !own?.gone && f();
+    run = () => (e.isConnected || !!e._exactEditor?.isConnected) && !own?.gone && f();
   return l(kind, () => (Flushing ? FocusQueue.push(run) : run()));
 };
 // the nearest handler hears the ClipboardEvent record, a paste's files minted `doc:` handles (files.js); the default (a
 // field's own paste) proceeds unless it calls preventDefault() (#125)
 export const onClipboard = (e, kind, f, l) => {
   if (kind === 'paste') OnHooks.pasteWarm?.();
-  return l(
-    kind,
-    atBody(e, kind, ev => {
-      ev.stopPropagation();
-      const outer = KeyEvent;
-      KeyEvent = ev;
-      try {
-        f([ev.clipboardData?.getData('text/plain') ?? '', kind === 'paste' ? (OnHooks.pasted?.(ev) ?? []) : []]);
-      } finally {
-        KeyEvent = outer;
-      }
-    }),
-  );
+  const handler = atBody(e, kind, ev => {
+    ev.stopPropagation();
+    const outer = KeyEvent;
+    KeyEvent = ev;
+    try {
+      f([ev.clipboardData?.getData('text/plain') ?? '', kind === 'paste' ? (OnHooks.pasted?.(ev) ?? []) : []]);
+    } finally {
+      KeyEvent = outer;
+    }
+  });
+  ((e._exactClipboard ??= {})[kind] ??= []).push(handler);
+  return l(kind, handler);
 };
 export const onToggle = (e, kind, f, l) => l(kind, ev => f([ev.oldState, ev.newState]));
 // a capture's `FrameCapture`, always the refusal (frame-navigation.js, LLP 1020.002 D7)

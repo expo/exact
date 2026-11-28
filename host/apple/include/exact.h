@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 /* The ABI's version: part of the compatibility id (LLP 1030 D3a). */
-#define EXACT_ABI_VERSION 20
+#define EXACT_ABI_VERSION 21
 
 #ifdef __cplusplus
 extern "C" {
@@ -635,6 +635,7 @@ uint32_t exact_share_land(ExactRuntime rt);
  * 19 = media (UTF-8 event name, newline, payload; numeric times in seconds),
  * 21 = select (formats + newline + mixed 0/1 + newline + unavailable + newline + link);
  * 22 = refresh (the platform's pull-to-refresh control fired; no payload);
+ * 67 = pinch, 68 = pinchrelease (UTF-8 scale,clientX,clientY).
  * 28 = panrelease (UTF-8 vx,vy; px/s, once when a pan that began ends; a
  *      cancelled contact releases at 0,0; LLP 1057 §10.6);
  * 29 = pointerdown, 30 = pointerup, 31 = pointermove, 65 = pointercancel (UTF-8
@@ -659,6 +660,10 @@ uint32_t exact_share_land(ExactRuntime rt);
  * 66 = swipe (no payload; the platform's discrete swipe in the node's
  *      `swipe-flick` direction, LLP 1057.001 §8).
  * any other kind is refused with an error batch.
+ * A kind with its high bit set (0x80000000) is that kind's event, marked as a
+ * person's act: a host sets the bit only where only a person can begin the
+ * event. Kind 0x7FFFFFFF with the bit set (0xFFFFFFFF, no payload, any view)
+ * ends such an act once its work has landed (LLP 1123 D6).
  * Format lists are space-separated command tokens. Link keeps the remaining bytes.
  * A change's text, key's name, or guest message is the payload in the input
  * buffer's first len bytes. */
@@ -829,8 +834,9 @@ uint32_t exact_native_timers(ExactRuntime rt, uint32_t enabled);
  * Each of its views is said `renew` before its props and style: the
  * presenter drops what it keeps by view, as a new view has none of it. */
 uint32_t exact_row_reuse(ExactRuntime rt, uint32_t on);
-/* Subsequent boots omit layout-only boxes inside quiet collection rows (LLP 1171 D4). */
-uint32_t exact_flat_nodes(ExactRuntime rt, uint32_t on);
+/* The modes of subsequent boots: bit 0 omits layout-only boxes inside quiet collection rows (LLP 1171 D4),
+ * bit 1 turns on stage 5's owner layout (LLP 1123, "stage 5, the switch"). */
+uint32_t exact_launch_modes(ExactRuntime rt, uint32_t bits);
 /* Deliver only this timer instance. A cancelled generation cannot fire a replacement. */
 uint32_t exact_fire_native_timer(ExactRuntime rt, uint32_t index, uint64_t generation, double now_ms);
 uint32_t exact_advance(ExactRuntime rt, double now_ms, uint32_t mode);
@@ -1123,18 +1129,23 @@ uint32_t exact_radio_group(ExactRuntime rt, uint32_t view);
 uint32_t exact_role_keys(ExactRuntime rt, uint32_t view, uint32_t focused, size_t len);
 /* The runner's answer for the stack whose root route is `view` (LLP 1115.002 D4, LLP 1127 D1), JSON in the
  * output buffer, not a batch: {"asked":bool,"placeholder":view|null,"list":view|null,"width":number|null,
- * "rows":[[route,row]...],"locations":[[route,url]...],"current":view|null,"pressWrites":bool|null}: whether
+ * "rows":[[route,row]...],"locations":[[route,url]...],"current":view|null}: whether
  * the root route asks for the split (LLP 1127 D1), the route's own placeholder box, which the split shows
  * while nothing is selected, the list whose row pushes,
  * the list column's width where `navigationSplit` names one, each route above the
  * root that is a row's detail with that row, each route above the root with its
- * location, the current row, and whether the press of `pressed` writes the router. null for a view that is
+ * location, and the current row. null for a view that is
  * no route, for a root route presented as a sheet (`modal`, `fullscreen`) or saying "none", and for one
  * that does not ask and has no list whose rows push, nor an eligible `retained` list. Each host admits a split from the answer by its own
  * rule (LLP 1127 D22): the Mac where `asked` or where `list` is found. */
-/* `retained` is a previous list to keep while empty and still eligible, or 0;
- * `pressed` is a view being pressed, or 0; `results` is a subtree excluded from the list search, or 0. */
-uint32_t exact_stack_split(ExactRuntime rt, uint32_t view, uint32_t retained, uint32_t pressed, uint32_t results);
+/* `retained` is a previous list to keep while empty and still eligible, or 0; `results` is a subtree excluded from
+ * the list search, or 0. */
+uint32_t exact_stack_split(ExactRuntime rt, uint32_t view, uint32_t retained, uint32_t results);
+/* Whether the press of `view` writes the router (LLP 1127 D16), a fact of the plan at the view's site, not a
+ * batch: 1 where it does, 0 where it does not, 2 for a view that hears no press or a runtime that refuses the
+ * call (gone, or busy). Read before the press is dispatched, it answers for a press that then removes or
+ * recycles its view. */
+uint32_t exact_press_writes_router(ExactRuntime rt, uint32_t view);
 /* A button's face, custom or native (LLP 1069.011.000 D1), JSON in the output
  * buffer, not a batch: {"button":bool,"title":string|null,"symbol":apple-name|null,
  * "raster","leading","fits":bool,"label":string|null,"style",...the native style}. */

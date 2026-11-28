@@ -167,6 +167,21 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   diagnostic:** a literal `\n` in a text whose `white-space` collapses it.
   (Bake-off round 6, unit-converter; LLP 1116.004 D2, 2026-10-11.)
 
+- **A `text` with `line-height` whose child runs all change the font can be taller than its
+  runs.** A code line with `line-height=1.5714` whose child runs set a 14 pt monospace
+  font measured 23 pt high on iOS instead of 22 pt beside a line-number column. Cause:
+  CSS's line-box strut comes from the block `text`'s own font (the inherited 17 pt body
+  font) and keeps every line box at least as tall as that strut (CSS Inline 3 §3). Fix:
+  set the same `font-family` and `font-size` on the parent `text` itself, not only on its
+  child runs. (expo/exact#1937, iOS, 2026-11-26.)
+
+- **Code blocks rendered as one `text` per line copy with blank lines between lines.**
+  Cause: each `text` is a separate paragraph block, so multi-paragraph copy joins separate
+  `text` blocks with `\n\n` on macOS and iOS (matching HTML `<p>` copy semantics). Fix:
+  put a code block's lines in one `text` with `white-space="pre"` (using inline runs for
+  syntax highlighting) so line breaks inside the block copy as single `\n`.
+  (expo/exact#1937, iOS and macOS, 2026-11-26.)
+
 - **A ported `clamp(inset, 15, 60)` never stops at 60.** Cause: React Native
   code's `clamp(value, min, max)` (lodash's order) is not CSS's `clamp(MIN, VAL,
   MAX)`, which is `max(MIN, min(VAL, MAX))`: `clamp(env(safe-area-inset-bottom),
@@ -304,6 +319,11 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   title, as the React Native entry below does with `-exact-hairline`.
 
 ## Lists and scrolling
+
+- Bind both `pinchrelease` and `wheel` on a grid that changes columns, and keep
+  column buttons for hosts where `pinchrelease` is silent (Android, Web, desktop).
+  iOS and iPadOS deliver `pinchrelease`; a Mac or browser trackpad delivers a
+  Control-held `wheel`.
 
 - **A long text on iOS or macOS loses its kerning, ligatures and right-to-left
   order.** A whole document in one `text` (an article, a long Markdown note) is
@@ -505,15 +525,15 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
 ## Native presentation and navigation (iOS)
 
-- **A pushed route never flies by `sharedElement`: the card stays mounted beneath.** A
-  name pairs only when one commit destroys its holder and creates another
-  (`kernel/src/handoff.rs`); a push keeps the screen beneath in the stack, so the card is
-  never destroyed and the product's photo lands without a flight. The platform's way is the
-  zoom: `navigationSource=` on the pushed route's `navigationKey` column, naming the `id`
-  on the card's `image` and on the route's own (`ZoomPushIOS.swift`, iOS 18 and later). Film
-  on the agent's clock skips UIKit's push and zoom, which run on their own: film them under
-  `--timing platform`, whose frames are sampled on the wall clock and not reproducible, or
-  record the simulator (`xcrun simctl io booted recordVideo`) and read its frames.
+- **A name across a push flies with nothing else written (LLP 1013.004).** On iOS a
+  `sharedElement` name the leaving and the arriving route each hold once flies alongside
+  UIKit's push, pop, back swipe and full-screen presentation; no `-exact-layout-transition` is
+  needed. A name held twice in a route, or in a sheet, stays
+  put. The zoom's own element is `navigationSource=`'s `id` (`ZoomPushIOS.swift`, iOS 18 and
+  later); beside a zoom no name flies, and the destination's ride the zoomed card. Film on the agent's clock skips
+  UIKit's transitions, which run on their own: film them under `--timing platform`, whose
+  frames are sampled on the wall clock and not reproducible, or record the simulator
+  (`xcrun simctl io booted recordVideo`) and read its frames.
 
 - **A cold launch flashes the wrong colour, and no screenshot shows it.** The launch
   screen is `host.ios.launchImage` centred on the launch colour, which a top-level
@@ -798,6 +818,15 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   tap anywhere in the row reaches it), the web and macOS a field with its line, corners
   and height (LLP 1116.005 D2), as `apps/shelf`'s add sheet shows. (Shelf recipe,
   2026-10-10; round 7, 2026-10-11.)
+- **A `popover="auto" role="menu"` styled with a literal `background-color` for the web
+  keeps that fill on Android.** Cause: Android's projected dropdown menu honors an
+  explicitly written `background-color` and uniform circular `border-radius` on the menu
+  popover container (LLP 1115.001 D10), deriving legible ink from the fill's luminance;
+  if you write a hardcoded light color such as `#ffffff` solely for the browser, Android
+  will paint a light menu in dark mode too. Fix: omit `background-color` to inherit the
+  platform's Material surface, or use `light-dark(...)` / system color roles so light and
+  dark modes both look right. Non-uniform or elliptical `border-radius` falls back to
+  Material's 4 dp and logs once. (LLP 1115.001 D10, #1956.)
 
 ## Porting a React Native app
 
@@ -1149,24 +1178,27 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `await`, and catch the failure ([recipe](recipes/report-errors.md)).
   (Scratch app under `agent macos` and `agent web`, 2026-11-14.)
 
-- **`Date.now()` in a data module passes its Bun tests and fails on the
-  device.** Since 2026-10-05 the build refuses a direct use by file and line
-  (`Date.now()`, `new Date()`, `Math.random()`, `setInterval` and the frame
-  timers; an answer's own `setTimeout` is allowed since 2026-10-28), including literal
-  bracket access such as `Date['now']()`. An alias or dynamic key still gets
-  past the build and throws on first use on every host but Bun. Take the time
-  from the call's arguments (the Contract's `wallTime.epochAtZero + performanceNow()`), as
-  every source already receives it. (Signal clone build 34, 2026-10-05.)
+- **Repeating timers fail in data modules; ambient clocks skip bake.**
+  The build refuses direct and literal-bracket calls to `setInterval`,
+  `requestAnimationFrame`, and `requestIdleCallback` by file and line, and
+  every executor refuses them at runtime (use `setTimeout` inside an answer or
+  a Contract `task`). `Date.now()`, `new Date()`, `performance.now()`, and
+  `Math.random()` work against the host's deterministic clock and seeded
+  substream (LLP 1195.000 D2), but exclude the resource from launch bake and
+  SSR caching and log `[ambient-clock]`. Pass `exactTime()` or
+  `performanceNow()` from Contract for reactive, baked, or SSR-cached values;
+  under Bun unit tests, pass `--preload ./scripts/test-clock-preload.mjs`.
 
-- **An npm package builds, then stops the page at boot.** The build names a
-  clock or randomness read in the app's own modules by file and line; a
-  package's is found only when it runs. `convex`'s `ConvexHttpClient` builds
-  and throws `Math.random() is unavailable in data sources` from its default
-  logger's constructor, so the page never boots: construct it with `{ logger:
-  false }`. Its reactive client (`ConvexClient`, `BaseConvexClient`) also
-  opens its own socket and arms timers no answer owns: use `@exact/convex`
-  (`bun exact.mjs docs convex live queries`). Drive a new package once (`agent web "clock
-  data" logs`) before building on it. (LLP 1157 §1, 2026-11-10.)
+- **An npm package builds, then fails at runtime on sockets or repeating timers.**
+  The build checks the app's own modules for forbidden timers; a package's use
+  of sockets, repeating timers, or browser globals may only surface when it
+  runs. `convex`'s reactive client (`ConvexClient`, `BaseConvexClient`) opens
+  its own socket and arms timers no answer owns: use `@exact/convex`
+  (`bun exact.mjs docs convex live queries`). For `ConvexHttpClient`, pass
+  `{ logger: false }` so its default logger does not draw ambient
+  `Math.random()` and exclude the resource from launch bake and SSR caching.
+  Drive a new package once (`agent web "clock data" logs`) before building on
+  it. (LLP 1157 §1, 2026-11-10.)
 
 - **A drive against a real Convex deployment: the second launch's
   writes do nothing.** A mutation replies ok and the data does not change.
@@ -1769,7 +1801,7 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 - **A magnified Mac iframe still lays out at its box's width.** For a sharp canvas
   preview with the original line breaks, load your own wrapper with a fixed-size
   HTML iframe and set `apple.magnification` on the outer Exact frame. The child
-  must allow framing. [Sizing and wrapper example](reference.md#mac-iframe-magnification)
+  must allow framing. [Sizing and wrapper example](reference.md#enlarge-an-iframe-on-macos)
 
 - **A browser tab's title comes after its load.** On Apple a partitioned
   `iframe`'s `navigatesuccess` usually carries the old or an empty `title`: WebKit
@@ -2073,7 +2105,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   colour is `-exact-tint-color`; the title's is `color`. Use a custom `button`
   without `appearance="auto"` for aligned image frames or arbitrary children.
   `-exact-control-size` and `-exact-corner-style` are admitted only on an
-  explicit native button, including through classes. (LLP 1069.011.001 D12–D14.)
+  explicit native button, including through classes, and `-exact-control-size`
+  also written on a segmented control, a `tablist` or `radiogroup`.
+  (LLP 1069.011.001 D8, D12–D14.)
 
 - **`Request::continuation` does not compile: "type annotations needed"**, or
   an Apple production build answers a source's request with `Unlinked("io")`.
@@ -2595,3 +2629,31 @@ once, then reports it again only after its valid bindings disappear and return. 
   another writer. Use SQLite statements and constraints for shared collections
   (`pattern list-detail`); close each connection in `finally` so other web tabs
   can acquire it.
+
+- **`role="menu"` popovers are positioned at runtime.** On iOS and macOS the platform
+  presents `role="menu"` as a native menu (and under the driver as a managed popover),
+  so manual `top`/`left` coordinates on the menu box are overridden or drift. Anchor
+  the menu via `popovertarget` on its trigger button instead of explicit offsets.
+
+- **A `:hover` rule can override `:checked` or active button styling.** When a `:hover`
+  background or color shares specificity with (or follows) a selected/checked state, it
+  paints over the active state while the pointer stays on the control. Narrow hover
+  selectors with `:not(:checked)` or `:not([aria-pressed="true"])`, or omit custom
+  hover paint on platform controls.
+
+- **Same-origin absolute `href` links open outside the router unless `target="_self"` is set.**
+  A `link` with an `http(s)://` URL opens externally by default even on the same origin.
+  Use a relative path (`path(...)`) for in-app routes, or add `target="_self"` when an
+  absolute same-origin URL should navigate in place.
+
+- **Web tests exercising `showNotification` need notifications granted.** Headless Chrome
+  denies notification permission by default; add `prefer permission.notifications granted`
+  at the top of the `.test.contract` test (or in an interactive `agent web` drive) before
+  triggering the notification path.
+
+- **Live clocks cannot feed a `resource` argument directly.** Passing `performanceNow()`
+  into a `resource` argument re-requests data every frame (`analyze-resource-clock`), while
+  reading `Date.now()` inside `app.ts` does not trigger reactive updates and excludes the
+  resource from launch bake and SSR caching. Sample the current timestamp or day key into
+  `state` inside an action or timer task (`task` `every(...)`), then pass that state to
+  the `resource`.

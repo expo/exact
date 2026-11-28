@@ -1,21 +1,20 @@
-// The GPU module's page side (host code, LLP 1009 D2/D4): injected by glue.js
-// after the first painted frame, only when the page has a canvas. It fetches
-// the app's GPU wasm (wgpu on the browser's WebGPU, wasm-bindgen glue) and
-// runs each canvas's surface: bind on new inputs, render while dirty or
-// wanted, resize from the element's box and devicePixelRatio.
+// The GPU module's page side (host code, LLP 1009 D2/D4): injected by glue.js after the first painted frame, only when
+// the page has a canvas. It fetches the app's GPU wasm (wgpu on the browser's WebGPU, wasm-bindgen glue) and runs each
+// canvas's surface: bind on new inputs, render while dirty or wanted, resize from the element's box and
+// devicePixelRatio.
 //
-// One artifact per instance (LLP 1009 D6): with no query this is the app's
-// one module, `gpu.js`, and it is `exact.gpu`. An app with declared modules
-// loads gpu-modules.js instead, which imports this file once per artifact as
-// `gpu-glue.js?artifact=<stem>` — a URL is one module instance, so each
-// artifact keeps its own device, surfaces, recovery and frame loop — and each
-// instance registers with that router rather than taking `exact.gpu`.
+// One artifact per instance (LLP 1009 D6): with no query this is the app's one module, `gpu.js`, and it is `exact.gpu`.
+// An app with declared modules loads gpu-modules.js instead, which imports this file once per artifact as
+// `gpu-glue.js?artifact=<stem>` — a URL is one module instance, so each artifact keeps its own device, surfaces,
+// recovery and frame loop — and each instance registers with that router rather than taking `exact.gpu`.
 import { pacer } from "./pace.js";
 import { assetDelivery } from "./gpu-assets.js";
-import { inertAncestor } from "./navigation.js";
+import { inertAncestor } from "./navigation/layers.js";
 import { padPoller } from "./gpu-pads.js";
 import { chooseTier, TIERS } from "./gpu-tier.js";
 import { showRefusal } from "./gpu-refusal.js";
+import { placementStyle, restoreChild, supplyChildren as supplySurfaceChildren, placeChildren as placeSurfaceChildren } from "./gpu-children.js";
+import { retryTransient, isTransientLoadError, classifyScriptError, withTry, fetchText, initWasm, armOnline, clearOnline, watchOnline } from "./load-once.js";
 const artifact = new URL(import.meta.url).searchParams.get("artifact");
 const stem = artifact ?? "gpu";
 let gpu, stopJobs;
@@ -53,7 +52,7 @@ const exact = globalThis.exact;
 const motionQuery = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 const reducedMotion = () => motionQuery?.matches === true;
 motionQuery?.addEventListener('change', () => {
-  if (!loaded || recoveringDevice || terminalDevice || trapped()) return;
+  if (!loaded || recoveryBusy() || terminalDevice || trapped()) return;
   gpu.gpu_reduced_motion(reducedMotion());
   schedule();
 });
@@ -86,6 +85,7 @@ const surfaces = new Map(); // view id -> surface, input listeners and journal c
 // that name is live, then delivered in order to the live one with the lowest view.
 const posts = new Map(); // surface name -> posted message events awaiting its canvas
 function deliverPosts(name) {
+  if (trapped() || recoveryBusy()) return;
   const queued = posts.get(name);
   const entry = [...surfaces.values()].filter(e => e.name === name && e.id && !e.terminal && live(e.view) === e).sort((a, b) => a.view - b.view)[0];
   if (!entry || !queued?.length) return;
@@ -93,27 +93,20 @@ function deliverPosts(name) {
   for (const json of queued) if (!gpu.gpu_input(entry.id, json)) console.error("exact gpu:", gpu.gpu_error());
   messages(entry); schedule();
 }
-// A surface's fade of a placed child (LLP 1133.039 D8). The child carries the factor in a property no author
-// writes, and one rule multiplies it into the child's picture, shadows included, so the child is not moved and its
-// opacity, mask and animations stay the author's. A box around the child is the only other place CSS takes group
-// opacity without writing an authored property, and it would change what the child's percentages, flex or grid
-// placement and containing block resolve against. The rule outranks the shell's (index.html: `all: unset` and
-// `all: revert` on a control would clear it) and yields to the author's, a class under `#exact-root#exact-root`
-// (emit.rs) or inline. So a `filter` the author wrote wins and that child is not faded: the web's known difference.
-const PLACEMENT_OPACITY = "--exact-placement-opacity";
-const placementStyle = `#exact-root#exact-root :where([style*="${PLACEMENT_OPACITY}"]){filter:opacity(var(${PLACEMENT_OPACITY}))}`;
 const glueStyle = document.createElement("style");
 glueStyle.textContent = "[data-gpu-input]:focus{outline:none}" + placementStyle;
 document.head.append(glueStyle);
-let loaded = false, loadMs;
-let recoveringDevice;
-let pendingCutover;
-const RECOVERY_LIMIT = 5;
-let recoveryTimer, recoveryFailures = 0, recoveryErrorLogged = false, recoveryTerminalLogged = false, lossDuringRecovery = false;
-let terminalDevice = false;
-let tierCode = 0; // the GPU tier this page told its modules (gpu-tier.js `TIERS`)
-let raf = null;
-let finishReady;
+let loaded = false, loadMs, moduleGen = 0, booting = null, swapping = false, retryAfterSwap = false, initialBooting = false, loadFailedTransient = false;
+let glueModule, glueImportTries = 0; const onlineSlot = {};
+let recoveringDevice, recovering = false, recoveryTimer, recoveryFailures = 0;
+let recoveryErrorLogged = false, recoveryTerminalLogged = false, lossDuringRecovery = false, recoveryQueued = false, recoveryNeedsCleanFrame = false, terminalDevice = false;
+const RECOVERY_LIMIT = 5, recoveryWaiters = [];
+const recoveryBusy = () => Boolean(recovering || recoveringDevice || recoveryTimer || recoveryQueued);
+const afterRecovery = fn => { if (!recoveryBusy()) fn(); else recoveryWaiters.push(fn); };
+function flushRecoveryWaiters() {
+  while (!recoveryBusy() && recoveryWaiters.length) { try { recoveryWaiters.shift()(); } catch (error) { console.error("exact gpu:", error); } }
+}
+let tierCode = 0, raf = null, finishReady; // tierCode: GPU tier this page told its modules (gpu-tier.js `TIERS`)
 const ready = new Promise((resolve) => { finishReady = resolve; });
 
 function reportError(error, entry) {
@@ -137,64 +130,50 @@ function reportRestore(entry) {
 function finishRestore(entry, module, error) {
   const pending = entry.pendingRestore;
   if (!pending) return;
-  if (error) {
-    entry.restoreError = `surface ${entry.name}: restore refused: ${String(error).replace(/^restore refused: /, "")}`;
-    delete entry.pendingRestore;
-    reportRestore(entry);
-    return;
-  }
+  if (error) { entry.restoreError = `surface ${entry.name}: restore refused: ${String(error).replace(/^restore refused: /, "")}`; delete entry.pendingRestore; reportRestore(entry); return; }
   const world = JSON.parse(module.gpu_agent(entry.id, JSON.stringify({op:"state"})) || "null")?.world;
   if (world && !world.restored) return;
-  if (pending.carrier?.worldCarry === pending.bytes) {
-    delete pending.carrier.worldCarry;
-    if (pending.carrier === exact) delete globalThis.exactWorldCarry;
-  }
+  if (pending.carrier?.worldCarry === pending.bytes) { delete pending.carrier.worldCarry; if (pending.carrier === exact) delete globalThis.exactWorldCarry; }
   delete entry.pendingRestore; delete entry.attemptedCarry; delete entry.carry;
   delete entry.restoreError; delete entry.restoreReported;
-  entry.restoredCarry = true;
-  entry.resampleHeld?.();
+  entry.restoredCarry = true; entry.resampleHeld?.();
 }
 const pendingRecovery = () => {
   const entries = [...surfaces.values()].filter(entry => !entry.terminal);
   return entries.length ? entries.map(entry => ({name:`GPU recovery ${entry.name}`,canvas:entry.view})) : [{name:"GPU recovery"}];
 };
-async function settleModule() {
+async function settleModule(wakes = false) {
   await ready;
+  while (booting) await booting;
+  if (!loaded && loadFailedTransient && surfaces.size) return pendingRecovery();
   await Promise.all([...surfaces.values()].map(e => e.refusalPage?.ready));
   if (trapped()) return [];
   const deadline = performance.now() + 2500;
   while ((recoveringDevice || recoveryTimer) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 0));
   if (recoveringDevice || recoveryTimer) return pendingRecovery();
   const pending = await delivery.settled(() => surfaces.values());
-  // Presentation keeps at least the 2.5 s it has when nothing is delivered,
-  // counted from the moment every asset is in: a world declaring hundreds of
-  // models (garden's 202) can spend the shared wait on delivery and leave its
-  // first frame's preparation none. A recovery that begins while presenting
-  // is waited for within the same budget.
   const presented = Math.max(deadline, performance.now() + 2500);
   if (!pending.length) {
-      // Agent operations return after presentation reaches the committed clock,
-      // including a child-text update published by the rendered world.
-      // GPU pipeline validation completes on browser promises, independently of
-      // simulation time. Surface::preparing keeps gpu_dirty true until usable.
-      if (exact.now) for (;;) {
+      // Settle preparation and committed-clock renders; pure async wakes stay
+      // latched until an explicit clock step (`wakes = true`, bounded once).
+      const nonWake = e => gpu.gpu_dirty_no_wake ? gpu.gpu_dirty_no_wake(e.id) : gpu.gpu_dirty(e.id);
+      if (exact.now) for (const wokeOnce = new Set(); ;) {
         if (recoveringDevice || recoveryTimer) {
-          if (performance.now() >= presented) {
-            pending.push(...pendingRecovery());
-            break;
-          }
+          if (performance.now() >= presented) { pending.push(...pendingRecovery()); break; }
           await new Promise(resolve => setTimeout(resolve, 0));
           continue;
         }
         if (trapped()) return [];
         let drew = false;
-        for (const entry of surfaces.values()) if (entry.id && !entry.terminal && (gpu.gpu_dirty(entry.id) || entry.renderedAt !== exact.now())) {
-          render(entry, exact.now()); drew = true;
+        for (const entry of surfaces.values()) if (entry.id && !entry.terminal) {
+          const base = nonWake(entry) || entry.renderedAt !== exact.now();
+          const woke = !base && wakes && !wokeOnce.has(entry.id) && gpu.gpu_dirty(entry.id);
+          if (base || woke) { if (woke) wokeOnce.add(entry.id); render(entry, exact.now()); drew = true; }
         }
         flush();
         if (!drew) break;
         if (performance.now() >= presented) {
-          for (const entry of surfaces.values()) if (entry.id && !entry.terminal && gpu.gpu_dirty(entry.id)) pending.push({name:`GPU presentation ${entry.name}`,canvas:entry.view});
+          for (const entry of surfaces.values()) if (entry.id && !entry.terminal && nonWake(entry)) pending.push({name:`GPU presentation ${entry.name}`,canvas:entry.view});
           break;
         }
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -204,8 +183,8 @@ async function settleModule() {
   return pending;
 }
 
-async function settled() {
-  try { return await settleModule(); }
+async function settled(wakes = false) {
+  try { return await settleModule(wakes); }
   catch (error) { retainTrap(error); return []; }
 }
 
@@ -213,17 +192,17 @@ function size(el, r = el.getBoundingClientRect()) {
   return { w: Math.max(r.width, 1), h: Math.max(r.height, 1), s: devicePixelRatio || 1 };
 }
 
-// exact.now() follows each batch `at` marker while surface commits are applied.
-// The surfaces' clock: the page's in agent mode (LLP 1012: the driver owns
-// time, and a picture is a function of it), else the frame's.
+// exact.now() follows each batch `at` marker while surface commits are applied. The surfaces' clock: the page's in
+// agent mode (LLP 1012: the driver owns time, and a picture is a function of it), else the frame's.
 const clockFor = (frameNow) => exact.now?.() ?? frameNow;
 
 let hidden = document.hidden;
 function lifecycle(code) {
   if (trapped()) return;
   if (code === 0 || code === 1) hidden = code === 0;
-  const deliver = () => { for (const entry of surfaces.values()) if (entry.id) gpu?.gpu_lifecycle(entry.id, code); };
-  if (recoveringDevice) recoveringDevice.then(deliver); else deliver();
+  const gen = moduleGen;
+  const deliver = () => { if (moduleGen !== gen || trapped()) return; for (const entry of surfaces.values()) if (entry.id) gpu?.gpu_lifecycle(entry.id, code); };
+  if (recoveryBusy()) afterRecovery(deliver); else deliver();
   if (hidden && !exact.now && raf !== null) { cancelAnimationFrame(raf); raf = null; }
   if (!hidden) schedule();
   schedulePerformance();
@@ -235,119 +214,30 @@ window.addEventListener("pageshow", event => lifecycle(event.persisted || !docum
 // it, as the Contract sound player resumes its own (sound-glue.js): a press on a Contract control never reaches the
 // canvas, and a game whose controls are those has sound from its first press.
 const activated = (event) => {
-  if (!event.isTrusted || trapped() || recoveringDevice) return;
+  if (!event.isTrusted || trapped() || recoveryBusy()) return;
   for (const entry of surfaces.values()) if (entry.id && !entry.terminal) gpu?.gpu_lifecycle(entry.id, 4);
 };
 for (const type of ["pointerdown", "keydown", "touchend"]) document.addEventListener(type, activated, true);
 
-// A homography maps child-local points to canvas points. CSS adds the child's
-// kernel offset after its transform, so subtract that offset in homogeneous space.
-function childFrames(entry) {
-  const children = [...entry.host.children].filter(el => !el.hasAttribute("data-surface"));
-  return children.map(el => ({el, name:el.getAttribute("data-testid") ?? "", frame:[el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]}));
-}
-// A placed child's fade, which `placementStyle` paints; 1 removes it.
-function placementOpacity(el, factor) {
-  const value = factor === 1 ? "" : String(factor);
-  if (el.style.getPropertyValue(PLACEMENT_OPACITY) !== value) el.style.setProperty(PLACEMENT_OPACITY, value);
-}
-function restoreChild(row) {
-  if (!row.original) return;
-  placementOpacity(row.el, 1);
-  Object.assign(row.el.style, row.original.style); row.el.inert = row.original.inert;
-  delete row.el.exactPlaced;
-  delete row.original;
-}
-function supplyChildren(entry, module = gpu, staging = false) {
-  if (module.gpu_children_mode?.(entry.id) !== 3) {
-    if (!staging) for (const row of entry.children ?? []) restoreChild(row);
-    if (entry.children) {
-      module.gpu_children_count(entry.id, 0);
-      if (!staging) entry.el.style.zIndex = "-1";
-    }
-    entry.children = undefined; return;
-  }
-  const previous = entry.children ?? [];
-  const rows = childFrames(entry);
-  if (!staging) for (const row of previous) if (!rows.some(next => next.el === row.el)) restoreChild(row);
-  for (const [i, row] of rows.entries()) {
-    const old = previous.find(old => old.el === row.el);
-    row.original = old?.original;
-    row.hidden = old?.hidden;
-    if (staging || previous[i]?.el !== row.el || previous[i]?.name !== row.name || row.frame.some((n, j) => n !== previous[i].frame[j]))
-      module.gpu_child_view(entry.id, i, row.name, ...row.frame);
-  }
-  if (staging || !entry.children || previous.length !== rows.length) module.gpu_children_count(entry.id, rows.length);
-  entry.children = rows;
-}
-// The child's box, in its own points, cut by a placement's two clip rows
-// (each ax + by + c >= 0), as Linux clips its composite: "" when they cut nothing.
-function clipPath(h, width, height) {
-  let points = [[0,0],[width,0],[width,height],[0,height]], cut = false;
-  for (const [a,b,c] of [h.subarray(10,13), h.subarray(13,16)]) {
-    const d = ([x,y]) => a*x + b*y + c, next = [];
-    points.forEach((q, i) => {
-      const p = points.at(i - 1), dp = d(p), dq = d(q);
-      if ((dp >= 0) !== (dq >= 0)) next.push([p[0] + (q[0]-p[0]) * dp / (dp - dq), p[1] + (q[1]-p[1]) * dp / (dp - dq)]);
-      if (dq >= 0) next.push(q); else cut = true;
-    });
-    points = next;
-  }
-  return cut ? `polygon(${(points.length ? points : [[0,0]]).map(([x,y]) => `${x}px ${y}px`).join(",")})` : "";
-}
+const supplyChildren = (entry, module = gpu, staging = false, force = staging) => supplySurfaceChildren(entry, module, staging, force);
+const placeChildren = (entry, module = gpu) => placeSurfaceChildren(entry, module);
 function beforeStyle(el) {
   for (const entry of surfaces.values()) for (const row of entry.children ?? [])
     if (row.el === el) restoreChild(row);
 }
 function afterStyle(el) {
-  for (const entry of surfaces.values()) if (entry.children?.some(row => row.el === el)) {
+  if (trapped() || recoveryBusy() || terminalDevice) return;
+  for (const entry of surfaces.values()) if (entry.id && !entry.terminal && entry.children?.some(row => row.el === el)) {
     supplyChildren(entry); placeChildren(entry);
   }
 }
-function placeChildren(entry) {
-  if (!entry.children) return;
-  const h = new Float32Array(16), placed = [];
-  for (const [i, row] of (entry.children ?? []).entries()) {
-    // Rows that cut nothing, for a module that writes only the first ten floats.
-    h.set([0,0,1,0,0,1], 10);
-    const outcome = gpu.gpu_placement(entry.id, i, h), el = row.el;
-    row.hidden = outcome === 2;
-    if (outcome === 0) { restoreChild(row); continue; }
-    if (!row.original) {
-      row.original = {
-        style:Object.fromEntries(["transform","transformOrigin","zIndex","visibility","position"].map(k => [k, el.style[k]])),
-        inert:el.inert, staticPosition:getComputedStyle(el).position === "static",
-      };
-      el.exactPlaced = true;
-    }
-    el.style.visibility = outcome === 2 ? "hidden" : row.original.style.visibility;
-    el.inert = outcome === 2 || row.original.inert;
-    // Read only for a child the surface places and shows; a module without the export fades nothing.
-    const opacity = outcome === 2 ? 1 : gpu.gpu_placement_opacity?.(entry.id, i);
-    placementOpacity(el, Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1);
-    if (outcome === 2) continue;
-    const [x,y] = row.frame;
-    el.style.transformOrigin = "0 0";
-    // Relative positioning makes z-index apply to ordinary block children too.
-    if (row.original.staticPosition) el.style.position = "relative";
-    el.style.transform = `matrix3d(${[h[0]-x*h[6],h[3]-y*h[6],0,h[6],h[1]-x*h[7],h[4]-y*h[7],0,h[7],0,0,1,0,h[2]-x*h[8],h[5]-y*h[8],0,h[8]].join(",")})`;
-    // The authored clip-path is kept, and restored, once a placement has cut the child.
-    const clip = clipPath(h, row.frame[2], row.frame[3]);
-    if (clip) row.original.style.clipPath ??= el.style.clipPath ?? "";
-    if ("clipPath" in row.original.style) el.style.clipPath = clip || row.original.style.clipPath;
-    placed.push({el, depth:h[9], index:i});
-  }
-  // Integer CSS ranks preserve the full float ordering. At equal depth the later
-  // Contract child draws/hits last, on native and web alike.
-  placed.sort((a,b) => a.depth-b.depth || a.index-b.index);
-  entry.el.style.zIndex = String(-placed.length-1);
-  placed.forEach((row,i) => { row.el.style.zIndex = String(i-placed.length); });
-}
 
-// Both code replacement and device recovery replace the presentation context.
+// Development code replacement stages a detached canvas before cutover.
 const replacementCanvas = entry => {
   const el = entry.el.cloneNode(false);
   el.style.visibility = "hidden";
+  el.style.touchAction = "";
+  el.style.zIndex = "-1";
   return el;
 };
 function installCanvas(old, entry) {
@@ -356,10 +246,10 @@ function installCanvas(old, entry) {
   if (old.host === old.el) { entry.host = entry.el; exact.views.set(entry.view, entry.el); }
 }
 function resetRecovery() {
-  recoveryFailures = 0;
-  recoveryErrorLogged = false;
-  recoveryTerminalLogged = false;
-  terminalDevice = false;
+  if (recoveryTimer) { clearTimeout(recoveryTimer); recoveryTimer = null; }
+  recovering = false; recoveringDevice = null; recoveryQueued = false; recoveryFailures = 0;
+  recoveryErrorLogged = false; recoveryTerminalLogged = false;
+  lossDuringRecovery = false; recoveryNeedsCleanFrame = false; terminalDevice = false;
 }
 function fallback(entry) {
   if (entry.fallbackApplied) return;
@@ -375,18 +265,16 @@ function fallback(entry) {
   entry.el.style.zIndex = "-1";
   entry.el.style.visibility = "hidden";
   // Discard stale pixels while retaining the drawing element's CSS box.
-  entry.el.width = 1;
-  entry.el.height = 1;
+  entry.el.width = 1; entry.el.height = 1;
 }
 function terminalRecovery(outcome) {
-  terminalDevice = true;
-  recoveryFailures = RECOVERY_LIMIT;
-  api.recovery = outcome;
+  if (recoveryTimer) { clearTimeout(recoveryTimer); recoveryTimer = null; }
+  terminalDevice = true; recoveryFailures = RECOVERY_LIMIT; api.recovery = outcome;
   for (const entry of [...surfaces.values()]) fallback(entry);
 }
 function reportRecovery(error, terminal) {
   if (!recoveryErrorLogged || (terminal && !recoveryTerminalLogged)) {
-    exact.devError?.(String(error)); console.error("exact gpu recovery:", error);
+    exact.devError?.(String(error), stem); console.error("exact gpu recovery:", error);
   }
   recoveryErrorLogged = true;
   recoveryTerminalLogged ||= terminal;
@@ -400,68 +288,109 @@ function failureOutcome(error) {
   return {status:"failed", code:error?.code ?? "recovery", error:text};
 }
 function recoverDevice() {
-  if (recoveringDevice || recoveryTimer || recoveryFailures >= RECOVERY_LIMIT || !loaded) return recoveringDevice;
+  if (recovering || recoveringDevice || recoveryTimer || recoveryFailures >= RECOVERY_LIMIT || !loaded) return recoveringDevice;
+  if (raf !== null) { cancelAnimationFrame(raf); raf = null; }
   lossDuringRecovery = false;
-  const module = gpu, entries = [...surfaces.values()].filter(e => e.id);
-  const staged = pendingCutover?.module === module ? pendingCutover.staged : entries.map(old => [old, {...old, el:replacementCanvas(old), observer:null, unlisten:null}]);
-  const detached = new Set();
+  recovering = true;
+  const module = gpu, gen = moduleGen, entries = [...surfaces.values()].filter(e => e.id && !e.terminal);
   recoveringDevice = (async () => {
-    const outcome = pendingCutover?.module === module ? pendingCutover.outcome : JSON.parse(await module.gpu_recover(new Uint32Array(entries.map(e => e.id)), staged.map(([,e]) => e.el)));
-    if (gpu !== module) { for (const [, e] of staged) e.el.remove(); return; }
-    if (outcome.status === "healthy" || outcome.status === "recovered") module.gpu_reduced_motion(reducedMotion());
+    // Reconfigure the existing HTML canvas nodes on the replacement device: GPUCanvasContext.configure() accepts a new
+    // device on the same context, keeping DOM identity, focus, listeners, and observers intact.
+    const outcome = JSON.parse(await module.gpu_recover(new Uint32Array(entries.map(e => e.id)), entries.map(e => e.el)));
+    if (gpu !== module || moduleGen !== gen) return;
+    if (outcome.status === "healthy" || outcome.status === "recovered") {
+      module.gpu_tier?.(tierCode);
+      module.gpu_reduced_motion(reducedMotion());
+      if (sentPeriod) module.gpu_period?.(sentPeriod);
+    }
     if (outcome.status === "healthy") {
-      for (const [, e] of staged) e.el.remove();
-      api.recovery = outcome; resetRecovery(); schedule(); return;
+      api.recovery = outcome;
+      if (!recoveryNeedsCleanFrame && !lossDuringRecovery) {
+        recoveryFailures = 0;
+        recoveryErrorLogged = false;
+        recoveryTerminalLogged = false;
+        terminalDevice = false;
+      }
+      return;
     }
     if (outcome.status === "no device") {
-      for (const [, e] of staged) e.el.remove();
       terminalRecovery(outcome); return;
     }
     if (outcome.status !== "recovered") throw Object.assign(new Error(outcome.error ?? JSON.stringify(outcome)), {code:outcome.code});
-    pendingCutover = {module, staged, outcome};
-    for (const [old, entry] of staged) {
-      if (live(old.view) !== old) { retainEdits(entry, module); module.gpu_destroy(entry.id); continue; }
-      entry.values = old.values; entry.bound = null;
-      detached.add(old);
-      installCanvas(old, entry);
-      surfaces.set(entry.view, entry);
-      if (publishers.get(old.name) === old) publishers.set(old.name, entry);
-      entry.wants = true; delete entry.renderedAt;
-      attach(entry); assets(entry);
+    let liveCount = 0;
+    for (const entry of entries) {
+      if (live(entry.view) !== entry) {
+        try { retainEdits(entry, module); module.gpu_destroy(entry.id); } catch (error) { if (error instanceof WebAssembly.RuntimeError) retainTrap(error); }
+        continue;
+      }
+      liveCount++;
+      entry.el.style.visibility = "hidden";
+      for (const row of entry.children ?? []) restoreChild(row);
+      entry.children = undefined;
+      entry.bound = null;
+      entry.wants = true;
+      delete entry.renderedAt;
+      exact.devError?.(null, entry.host);
+      cancelAssets(entry);
+      tellSize(entry, module);
+      supplyChildren(entry, module, false, true);
+      assets(entry);
     }
-    pendingCutover = null;
+    exact.devError?.(null, stem);
     api.recovery = outcome;
-    resetRecovery();
-    schedule();
+    if (liveCount === 0) {
+      recoveryNeedsCleanFrame = false;
+      if (!lossDuringRecovery) { recoveryFailures = 0; recoveryErrorLogged = false; recoveryTerminalLogged = false; }
+    } else recoveryNeedsCleanFrame = true;
   })().catch(error => {
-    for (const [old, entry] of staged) {
-      cancelAssets(entry); entry.observer?.disconnect(); entry.unlisten?.();
-      if (detached.has(old) && surfaces.has(old.view)) {
-        entry.el.replaceWith(old.el); surfaces.set(old.view, old);
-        if (publishers.get(old.name) === entry) publishers.set(old.name, old);
-        if (old.host === old.el) exact.views.set(old.view, old.el);
-      }
-      if (detached.has(old) && live(old.view) === old) {
-        old.observer?.disconnect(); old.unlisten?.(); attach(old);
-      }
-      if (!pendingCutover) { entry.el.width = 0; entry.el.height = 0; entry.el.remove(); }
-    }
+    if (gpu !== module || moduleGen !== gen) return;
     const message = String(error);
-    // An adapter cannot appear during this page's recovery episode. Retrying
-    // requestAdapter after it has said none exists only churns Chromium's
-    // failed WebGPU presentation path and can starve the renderer itself.
-    // Other device-loss failures retain the bounded exponential retry.
+    // An adapter cannot appear during this page's recovery episode. Retrying requestAdapter after it has said none
+    // exists only churns Chromium's failed WebGPU presentation path and can starve the renderer itself. Other
+    // device-loss failures retain the bounded exponential retry.
     const noAdapter = error?.code === "no-adapter";
+    recoveryNeedsCleanFrame = false;
     recoveryFailures = noAdapter ? RECOVERY_LIMIT : recoveryFailures + 1;
     const terminal = recoveryFailures >= RECOVERY_LIMIT;
     const outcome = {status:terminal ? "no device" : "failed", code:error?.code ?? "recovery", error:message};
     if (terminal) terminalRecovery(outcome);
     else {
       api.recovery = outcome;
-      recoveryTimer = setTimeout(() => { recoveryTimer = null; recoverDevice(); }, 100 * 2 ** (recoveryFailures - 1));
+      recoveryTimer = setTimeout(() => { recoveryTimer = null; if (gpu === module && moduleGen === gen) recoverDevice(); }, 100 * 2 ** (recoveryFailures - 1));
     }
     reportRecovery(error, terminal);
-  }).finally(() => { recoveringDevice = null; if (lossDuringRecovery && !recoveryFailures) queueMicrotask(recoverDevice); });
+  }).finally(() => {
+    if (gpu !== module || moduleGen !== gen) {
+      flushRecoveryWaiters();
+      return;
+    }
+    recovering = false;
+    recoveringDevice = null;
+    if (lossDuringRecovery && !recoveryTimer && !terminalDevice) {
+      lossDuringRecovery = false;
+      recoveryNeedsCleanFrame = false;
+      recoveryFailures += 1;
+      if (recoveryFailures >= RECOVERY_LIMIT) {
+        const outcome = {status:"no device", code:"recovery", error:"WebGPU device lost repeatedly during recovery"};
+        terminalRecovery(outcome);
+        reportRecovery(new Error(outcome.error), true);
+      } else {
+        recoveryQueued = true;
+        queueMicrotask(() => { if (moduleGen !== gen) return; recoveryQueued = false; recoverDevice(); });
+        return;
+      }
+    }
+    flushRecoveryWaiters();
+    if (!recoveryBusy() && !terminalDevice && loaded && !trapped()) {
+      for (const entry of [...surfaces.values()]) {
+        if (entry.id && !entry.terminal && live(entry.view) === entry) {
+          messages(entry, false);
+          deliverPosts(entry.name);
+        }
+      }
+      schedule();
+    }
+  });
   return recoveringDevice;
 }
 
@@ -470,10 +399,10 @@ function recoverDevice() {
 // task that rendered ends, which is when the browser presents the canvases.
 function flush(module = gpu) {
   if (trapped()) return;
-  if (!module || (module === gpu && terminalDevice)) return;
+  if (!module || (module === gpu && (terminalDevice || recoveryBusy()))) return;
   if (!module.gpu_flush()) reportError(module.gpu_error());
-  // A submitted callback can publish after render drained the surface's output.
-  if (module === gpu) for (const entry of [...surfaces.values()]) {
+  // A submitted callback or first-frame mark on a healthy canvas can publish even when a peer failed.
+  if (module === gpu && !terminalDevice && !recoveryBusy() && !trapped()) for (const entry of [...surfaces.values()]) {
     if (entry.id && !entry.terminal && live(entry.view) === entry) messages(entry, false);
   }
 }
@@ -504,6 +433,16 @@ function renderModule(entry, now) {
   }
   if (r === 3) {
     entry.wants = false;
+    if (recoveryNeedsCleanFrame) {
+      recoveryNeedsCleanFrame = false;
+      recoveryFailures += 1;
+      if (recoveryFailures >= RECOVERY_LIMIT) {
+        const outcome = {status:"no device", code:"recovery", error:"WebGPU surface stayed lost after recovery"};
+        terminalRecovery(outcome);
+        reportRecovery(new Error(outcome.error), true);
+        return;
+      }
+    }
     recoverDevice();
     return;
   }
@@ -529,12 +468,12 @@ function render(entry, now) {
 // lattice (pace.js): a world drawn at the raw timestamp judders by the
 // timestamp's own jitter. The agent's clock (exact.now) bypasses this in clockFor.
 const pace = pacer();
-let liveWindow = false; // `perf frames live` (frames.js liveFrames): the world draws on its own frames at the lent clock
+let liveWindow = false, wakeQueued = false; // `perf frames live` (frames.js liveFrames): the world draws on its own frames at the lent clock
 let frameAt = null; // the last paced frame time: a render outside the frame loop redraws at it, never ahead of it
 let sentPeriod = 0, frameGeneration = 0, frameRaw = 0;
 function frame(now) {
   raf = null;
-  if (trapped()) return;
+  if (trapped() || recoveryBusy() || terminalDevice) return;
   if (hidden && !exact.now) return;
   const at = frameAt = pace(now);
   frameRaw = now; frameGeneration++;
@@ -545,7 +484,7 @@ function frame(now) {
   gpu?.gpu_host_frame?.(now, performance.now(), 0, 0);
   let more = false;
   for (const entry of surfaces.values()) {
-    if (!entry.id || entry.terminal) continue;
+    if (!entry.id || entry.terminal || recoveryBusy()) continue;
     const owed = entry.wants || gpu.gpu_dirty(entry.id);
     // Under its frame-rate cap (Surface::max_fps) a canvas skips the callbacks before its deadline.
     if (owed && gpu.gpu_due?.(entry.id, clockFor(at)) === false) { more = true; continue; }
@@ -560,7 +499,7 @@ function frame(now) {
   if (more && (!exact.now || liveWindow)) schedule();
 }
 
-function schedule() { if (!trapped() && (!hidden || exact.now) && raf === null) raf = requestAnimationFrame(frame); }
+function schedule() { if (!trapped() && !recoveryBusy() && !terminalDevice && (!hidden || exact.now) && raf === null) raf = requestAnimationFrame(frame); }
 // An editable element takes the keyboard from a world (its `focusin` blurs it), and the pads with it.
 const editable = target => target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
 // Pads go to the world whose canvas has focus, as keys do.
@@ -624,7 +563,14 @@ function attach(entry) {
   syncPerformance();
   // A canvas that rested draws again at its new size, at the present time (its last frame's is
   // the start of its rest); one that now wants more frames gets them.
-  entry.observer = new ResizeObserver(() => { if (entry.id && !entry.terminal) { tellSize(entry, gpu); render(entry, entry.wants ? frameAt ?? performance.now() : performance.now()); flush(); if (entry.wants) schedule(); } });
+  entry.observer = new ResizeObserver(() => {
+    if (entry.id && !entry.terminal && !trapped() && !recoveryBusy() && live(entry.view) === entry) {
+      tellSize(entry, gpu);
+      render(entry, entry.wants ? frameAt ?? performance.now() : performance.now());
+      flush();
+      if (entry.wants) schedule();
+    }
+  });
   entry.observer.observe(entry.el);
   entry.wantsInput = gpu.gpu_wants_input(entry.id);
   entry.hdr = gpu.gpu_high_dynamic_range?.(entry.id) === true;
@@ -652,7 +598,11 @@ function ensure(entry) {
   if (entry.id) return;
   if (terminalDevice) { fallback(entry); return; }
   if (!loaded) return;
-  if (recoveringDevice) { recoveringDevice.then(() => { if (surfaces.get(entry.view) === entry) ensure(entry); }); return; }
+  if (recoveryBusy()) {
+    const gen = moduleGen;
+    afterRecovery(() => { if (moduleGen === gen && surfaces.get(entry.view) === entry) ensure(entry); });
+    return;
+  }
   try {
     create(entry, gpu, entry.carry);
     if (!entry.restoreError && !entry.pendingRestore) delete entry.carry;
@@ -740,7 +690,10 @@ function messages(entry, drainAssets = true) {
     if (!empty && !entry.terminal && entry.el.style.visibility === "hidden") {
       // Malformed records still reach the runner's refusal handling.
       try {
-        if (JSON.parse(record)?.presented === true) entry.el.style.visibility = "";
+        if (JSON.parse(record)?.presented === true) {
+          entry.el.style.visibility = "";
+          if (recoveryNeedsCleanFrame) resetRecovery();
+        }
       } catch {}
     }
     if (publishers.get(entry.name) === entry) surfaceRecord(entry.name, record);
@@ -765,14 +718,15 @@ function listen(entry) {
     if (live(entry.view) !== entry) return;
     // Preserve device ordering. Sim clamps queued live stamps to the paced frame
     // at advance; an already delivered event is never future to that callback.
-    const id = entry.id, json = JSON.stringify({ ...value, at: exact.now?.() ?? event.timeStamp });
+    const id = entry.id, gen = moduleGen, owner = entry, json = JSON.stringify({ ...value, at: exact.now?.() ?? event.timeStamp });
     const deliver = () => {
+      if (moduleGen !== gen || trapped()) return;
       const current = live(entry.view);
-      if (current?.id !== id) return;
+      if (current !== owner || current?.id !== id) return;
       if (!gpu.gpu_input(id, json)) console.error("exact gpu:", gpu.gpu_error());
       messages(current); schedule();
     };
-    if (recoveringDevice) recoveringDevice.then(deliver); else deliver();
+    if (recoveryBusy()) afterRecovery(deliver); else deliver();
   };
   const controls = entry.controls ??= new Map(), controlKeys = entry.controlKeys ??= new Map();
   // The pads this world was last sent (gpu-pads.js); a blur forgets them, so a pad still held reports again.
@@ -796,11 +750,9 @@ function listen(entry) {
   mutations.observe(el, {subtree:true, childList:true, attributes:true, attributeFilter:["data-action"]});
   const fallsThrough = (event) => event.target === el || event.target === entry.el;
   const point = (event) => { const r = el.getBoundingClientRect(); return { x: event.clientX - r.left, y: event.clientY - r.top }; };
-  // A canvas marked data-pointer-lock="true" (mouse look) captures the mouse on a
-  // press. Locked, a pointer event's motion is the device's (movementX/Y), so the
-  // world's deltas never stop at the canvas or screen edge though the position
-  // stays put; unlocked it is the position's change, as on every other host. A
-  // down or up carries none.
+  // A canvas marked data-pointer-lock="true" (mouse look) captures the mouse on a press. Locked, a pointer event's
+  // motion is the device's (movementX/Y), so the world's deltas never stop at the canvas or screen edge though the
+  // position stays put; unlocked it is the position's change, as on every other host. A down or up carries none.
   const modifiers = (event) => ({ shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey });
   const lockable = () => (el.dataset.pointerLock ?? entry.el.dataset?.pointerLock) === "true";
   const last = new Map(); // each pointer's last point on the canvas
@@ -955,8 +907,7 @@ function agent(view, request) {
   let reply;
   try { reply = gpu.gpu_agent(entry.id, JSON.stringify({ ...request, ...(exact.now ? { now: exact.now() } : {}), width: w, height: h, scale: s })); }
   catch (error) { return retainTrap(error); }
-  messages(entry);
-  schedule();
+  if (!recoveryBusy()) { messages(entry); schedule(); }
   if (!reply) return null;
   try {
     const value = JSON.parse(reply);
@@ -995,13 +946,39 @@ function worlds(request) {
 }
 
 const api = {
-  deviceLost() { if (recoveringDevice) lossDuringRecovery = true; else queueMicrotask(() => recoverDevice()); },
+  deviceLost() {
+    if (recovering || recoveringDevice) { lossDuringRecovery = true; return; }
+    if (terminalDevice || recoveryTimer || recoveryQueued) return;
+    if (recoveryNeedsCleanFrame) {
+      recoveryNeedsCleanFrame = false;
+      recoveryFailures += 1;
+      if (recoveryFailures >= RECOVERY_LIMIT) {
+        const outcome = {status:"no device", code:"recovery", error:"WebGPU device lost before presenting a clean frame"};
+        terminalRecovery(outcome);
+        reportRecovery(new Error(outcome.error), true);
+        return;
+      }
+    }
+    const gen = moduleGen;
+    recoveryQueued = true;
+    queueMicrotask(() => { if (moduleGen !== gen) return; recoveryQueued = false; recoverDevice(); });
+  },
+  wake() {
+    if (wakeQueued) return;
+    wakeQueued = true;
+    queueMicrotask(() => {
+      wakeQueued = false;
+      if (!loaded || recoveryBusy() || terminalDevice || trapped() || (exact.now && !liveWindow)) return;
+      if ([...surfaces.values()].some(e => e.id && !e.terminal && gpu.gpu_dirty(e.id))) schedule();
+    });
+  },
   drainRecords,
   syncPerformance,
   agent,
   settled,
   async surfaceWork(name, mode, bytes, active) {
     await ready;
+    while (booting) await booting;
     const matches=[...surfaces.values()].filter(e=>e.name===name&&answering(e.view)===e);
     if(matches.length!==1)throw Object.assign(new Error(`surface ${name}: expected one live surface, found ${matches.length}`),{kind:2});
     const entry=matches[0], id=entry.id;
@@ -1137,7 +1114,8 @@ const api = {
   // The existing clock loop owns the 16-round bound; this is its next candidate.
   clock(settle) {
     const world = worlds({ op: "clock", settle });
-    const pending = settle && world.some((w) => w.quiescent === false);
+    const dirty = loaded && !trapped() && [...surfaces.values()].some(e => e.id && !e.terminal && gpu.gpu_dirty(e.id));
+    const pending = settle && (world.some((w) => w.quiescent === false) || dirty);
     const candidates = world.filter((w) => w.quiescent === false && Number.isFinite(w.settleAt)).map((w) => w.settleAt);
     const ticks = world.map(w => w.nextTickAt).filter(Number.isFinite);
     return { pending, settleAt: candidates.length ? Math.max(...candidates) : undefined, nextTickAt: ticks.length ? Math.min(...ticks) : undefined,
@@ -1168,29 +1146,42 @@ const api = {
         && exact.views.get(publisher.view) === publisher.host;
       // Each canvas of a surface runs its own world; the first live one alone publishes the surface's record (LLP 1046.003).
       if (!publisher || !publisherRegistered || !publisher.el.isConnected) publishers.set(name, entry);
-      ensure(entry); return; }
+      if (!loaded && loadFailedTransient && !booting && !initialBooting) retryBoot(); else ensure(entry); return; }
     entry.values = values;
+    if (!loaded && loadFailedTransient && !booting && !initialBooting) { retryBoot(); return; }
     if (entry.id && !entry.terminal) {
-      const id = entry.id, at = exact.now?.();
+      const id = entry.id, gen = moduleGen, owner = entry, at = exact.now?.();
       const bind = () => {
-        const current = live(view); if (current?.id !== id) return;
+        if (moduleGen !== gen || trapped() || recoveryBusy()) return;
+        const current = live(view); if (current !== owner || current?.id !== id || current.terminal) return;
         if (!bindValues(current, gpu, values, at)) reportError(gpu.gpu_error(), current);
         current.values = values; messages(current); schedule();
       };
-      if (recoveringDevice) recoveringDevice.then(bind); else bind();
+      if (recoveryBusy()) afterRecovery(bind); else bind();
     }
   },
   destroy(view) {
     const entry = surfaces.get(view);
-    if (entry) { exact.devError?.(null, entry.host); cancelAssets(entry); for (const row of entry.children ?? []) restoreChild(row); entry.refusalPage?.remove(); }
-    if (entry?.id) { retainEdits(entry); gpu.gpu_destroy(entry.id); }
-    // The observer would fire once more as the element leaves the page, for
-    // a surface the module no longer has (found by the agent smoke, which
-    // is the first thing to navigate away from a canvas and back).
-    if (entry) { entry.observer?.disconnect(); entry.unlisten?.(); entry.id = 0; }
+    if (!entry) return;
+    // Retire host bookkeeping and listeners first so a Wasm trap or agent error
+    // in GPU teardown can never leave DOM navigation or listeners stuck.
     surfaces.delete(view);
+    if (!surfaces.size) clearOnline(onlineSlot, "boot");
+    const id = entry.id;
+    entry.id = 0;
+    exact.devError?.(null, entry.host);
+    cancelAssets(entry);
+    for (const row of entry.children ?? []) restoreChild(row);
+    entry.children = undefined;
+    entry.refusalPage?.remove();
+    entry.observer?.disconnect();
+    entry.unlisten?.();
     schedulePerformance();
-    if (entry && publishers.get(entry.name) === entry) { publishers.delete(entry.name); surfaceRecord(entry.name, null); surfaceRecord(entry.name, null, true); }
+    if (publishers.get(entry.name) === entry) { publishers.delete(entry.name); surfaceRecord(entry.name, null); surfaceRecord(entry.name, null, true); }
+    if (id && gpu && !trapped()) {
+      try { retainEdits({ ...entry, id }); } catch (error) { if (error instanceof WebAssembly.RuntimeError) retainTrap(error); else console.error("exact gpu:", error); }
+      if (!trapped()) try { gpu.gpu_destroy(id); } catch (error) { if (error instanceof WebAssembly.RuntimeError) retainTrap(error); else console.error("exact gpu:", error); }
+    }
   },
   // A plan restart reassigns view ids. Unique surface names can carry across it;
   // duplicate instances are ambiguous and are deliberately left fresh.
@@ -1229,10 +1220,9 @@ const api = {
   },
   // Dev only; callers serialize versions. Agent pages never receive automatic swaps.
   swap(version) { return exact.mutate(() => swap(version)); },
-  /// A shader's text (LLP 1030 D8) — the dev loop's edit, or the first
-  /// registration: validated, its interface checked against the module's;
-  /// every surface renders again through the new pipeline. False, with the
-  /// reason on the console, when the module refuses it.
+  /// A shader's text (LLP 1030 D8) — the dev loop's edit, or the first registration: validated, its interface checked
+  /// against the module's; every surface renders again through the new pipeline. False, with the reason on the console,
+  /// when the module refuses it.
   shader(name, text) {
     if (!loaded) return false;
     const ok = gpu.gpu_shader(name, text);
@@ -1257,7 +1247,7 @@ const api = {
     return false;
   },
   beforeStyle, afterStyle,
-  layout() { for (const entry of surfaces.values()) if (entry.id && !entry.terminal) { supplyChildren(entry); placeChildren(entry); } schedule(); },
+  layout() { if (trapped() || recoveryBusy() || terminalDevice) return; for (const entry of surfaces.values()) if (entry.id && !entry.terminal) { supplyChildren(entry); placeChildren(entry); } schedule(); },
   /// A live window opens (`perf frames live`, frames.js): each world leaves the seek for its own frame loop
   /// at the page's lent clock with empty, armed rings. Closing returns the world's perf and hook diagnostics.
   live(on) {
@@ -1279,14 +1269,14 @@ const api = {
   /// world and surface; a rung is otherwise read once, when a renderer is made.
   retier(tier) {
     tierCode = Math.max(0, TIERS.indexOf(tier));
-    if (!loaded || terminalDevice || trapped()) return;
+    if (!loaded || recoveryBusy() || terminalDevice || trapped()) return;
     gpu.gpu_tier?.(tierCode);
     gpu.gpu_retier?.();
     for (const entry of surfaces.values()) if (entry.id && !entry.terminal) entry.wants = true;
     schedule();
   },
   /// Time moved (the agent's `clock`): render what wants a frame, once.
-  schedule() { for (const entry of surfaces.values()) if (entry.id && !entry.terminal && entry.wants) { entry.wants = false; bindValues(entry, gpu, entry.values, exact.now?.()); } schedule(); },
+  schedule() { if (trapped() || recoveryBusy() || terminalDevice) return; for (const entry of surfaces.values()) if (entry.id && !entry.terminal && entry.wants) { entry.wants = false; bindValues(entry, gpu, entry.values, exact.now?.()); } schedule(); },
 };
 // Standalone, the one module is `exact.gpu`. Routed, the router hands this
 // instance the surfaces queued for its artifact before its script arrived.
@@ -1307,13 +1297,13 @@ function replaceShaders(rows, module = gpu) {
   for (const [name, text] of rows) if (!module.gpu_shader(name, text)) throw new Error(module.gpu_error());
 }
 async function loadShaders(module) {
-  const rows = [];
-  if (exact.devAssets === null) for (const name of JSON.parse(module.gpu_shader_names())) {
-    const r = await fetch(new URL(`./shaders/${name}.wgsl`, import.meta.url));
-    if (!r.ok) throw new Error(`shaders/${name}.wgsl: HTTP ${r.status}`);
-    rows.push([name, await r.text()]);
-  }
-  return exact.devAssets === null ? rows : shaderRows(exact.devAssets, module);
+  if (exact.devAssets !== null) return shaderRows(exact.devAssets, module);
+  const ac = typeof AbortController === "function" ? new AbortController() : null;
+  try {
+    return await Promise.all(JSON.parse(module.gpu_shader_names()).map(async name => [
+      name, await fetchText(new URL(`./shaders/${name}.wgsl`, import.meta.url), `shaders/${name}.wgsl`, ac ? { signal: ac.signal } : undefined),
+    ]));
+  } catch (error) { ac?.abort(); throw error; }
 }
 function bindWorkerJobs(module, memory, glue) {
   const bindings = exact.gpu.jobs ??= new WeakMap();
@@ -1360,126 +1350,150 @@ function bindWorkerJobs(module, memory, glue) {
 async function loadModule(version, first = true) {
   if (!version) {
     const glue = new URL(`./${stem}.js`, import.meta.url).href;
-    const module = await import(glue);
-    const exports = await module.default({ module_or_path: new URL(`./${stem}_bg.wasm`, import.meta.url) });
+    const module = glueModule ??= await retryTransient(async () => {
+      const target = withTry(glue, glueImportTries);
+      try { return await import(target); }
+      catch (error) { const next = await classifyScriptError(target, error); if (isTransientLoadError(next)) glueImportTries++; throw next; }
+    });
+    const exports = await initWasm(module.default, new URL(`./${stem}_bg.wasm`, import.meta.url));
     if (typeof module.gpu_child_view !== "function") throw new Error("GPU module is missing gpu_child_view");
-    if (first) try {
+    if (first && !stopJobs) try {
       if (typeof module.exact_game_worker_module === "function" && exports?.memory) bindWorkerJobs(module, exports.memory, glue);
     } catch (error) { console.warn('exact: GPU jobs: using inline jobs', error); }
     return module;
   }
-  const response = await fetch(new URL(`./${stem}.js?g=${version}`, import.meta.url));
-  if (!response.ok) throw new Error(`GPU loader HTTP ${response.status}`);
-  const module = new Function(`${await response.text()}; return wasm_bindgen;`)();
-  await module({ module_or_path: new URL(`./${stem}_bg.wasm?g=${version}`, import.meta.url) });
+  const source = await fetchText(new URL(`./${stem}.js?g=${version}`, import.meta.url), "GPU loader");
+  const module = new Function(`${source}; return wasm_bindgen;`)();
+  await initWasm(module, new URL(`./${stem}_bg.wasm?g=${version}`, import.meta.url));
   if (typeof module.gpu_child_view !== "function") throw new Error("GPU module is missing gpu_child_view");
   return module;
 }
 async function swap(version) {
   await ready;
-  await recoveringDevice;
+  while (booting) await booting;
+  while (recoveringDevice) await recoveringDevice;
   if (loaded && version === api.version) return { ms: 0, errors: [] };
-  const start = performance.now(), next = guardedModule(await loadModule(version, false)), staged = [];
-  let lost = false;
-  const carrier = { worldCarry: exact.worldCarry };
+  swapping = true;
   try {
-    next.gpu_tier?.(tierCode);
-    checkSurfaceOwners(next);
-    await next.gpu_load();
-    if (exact.now) next.gpu_seekable(true);
-    if (sentPeriod) next.gpu_period(sentPeriod);
-    const rows = await loadShaders(next);
-    for (const [name, text] of rows) if (!await next.gpu_shader_check(name, text)) throw new Error(next.gpu_error());
-    replaceShaders(rows, next);
-    next.gpu_reduced_motion(reducedMotion());
-    // A canvas context belongs to one device. Stage on detached replacement
-    // canvases; the old canvases and their worlds remain untouched until commit.
-    // No await from carry through cutover; input cannot arrive between them.
-    for (const old of surfaces.values()) {
-      const entry = { ...old, el: replacementCanvas(old), id: 0, observer: null, unlisten: null, terminal: false, fallbackApplied: false };
-      delete entry.refusalPage; delete entry.unsupported; delete entry.refused;
-      delete entry.restoreError; delete entry.attemptedCarry;
-      delete entry.pendingRestore; delete entry.restoreReported;
-      staged.push([old, entry]);
-      const carry = old.id ? gpu.gpu_carry(old.id) : old.carry;
-      create(entry, next, carry);
-      restorePending(entry, next, carrier);
-      const {w,h,s} = size(old.host);
-      supplyChildren(entry, next, true);
-      const result = next.gpu_render(entry.id, w, h, s, clockFor(frameAt ?? performance.now()));
-      if (result === 2) throw new Error(`surface ${entry.name}: render: ${next.gpu_error()}`);
-      entry.wants = result === 1;
-      lost ||= result === 3;
+    const start = performance.now(), next = guardedModule(await loadModule(version, false)), staged = [];
+    let lost = false;
+    const carrier = { worldCarry: exact.worldCarry };
+    try {
+      next.gpu_tier?.(tierCode);
+      checkSurfaceOwners(next);
+      await next.gpu_load();
+      if (exact.now) next.gpu_seekable(true);
+      if (sentPeriod) next.gpu_period(sentPeriod);
+      const rows = await loadShaders(next);
+      for (const [name, text] of rows) if (!await next.gpu_shader_check(name, text)) throw new Error(next.gpu_error());
+      replaceShaders(rows, next);
+      next.gpu_reduced_motion(reducedMotion());
+      // Wait for any recovery that began while loading the candidate module before reading old carry state.
+      while (recoveringDevice || recoveryQueued) {
+        if (recoveringDevice) await recoveringDevice;
+        else await Promise.resolve();
+      }
+      // A canvas context belongs to one device. Stage on detached replacement
+      // canvases; the old canvases and their worlds remain untouched until commit.
+      // No await from carry through cutover; input cannot arrive between them.
+      for (const old of surfaces.values()) {
+        const entry = { ...old, el: replacementCanvas(old), id: 0, observer: null, unlisten: null, terminal: false, fallbackApplied: false };
+        delete entry.refusalPage; delete entry.unsupported; delete entry.refused;
+        delete entry.restoreError; delete entry.attemptedCarry;
+        delete entry.pendingRestore; delete entry.restoreReported;
+        staged.push([old, entry]);
+        const carry = old.id ? gpu.gpu_carry(old.id) : old.carry;
+        create(entry, next, carry);
+        restorePending(entry, next, carrier);
+        const {w,h,s} = size(old.host);
+        supplyChildren(entry, next, true);
+        const result = next.gpu_render(entry.id, w, h, s, clockFor(frameAt ?? performance.now()));
+        if (result === 2) throw new Error(`surface ${entry.name}: render: ${next.gpu_error()}`);
+        entry.wants = result === 1;
+        lost ||= result === 3;
+      }
+      if (!next.gpu_flush()) throw new Error(`surfaces: flush: ${next.gpu_error()}`);
+    } catch (error) {
+      if (!trapped(next)) {
+        try { for (const [,entry] of staged) if (entry.id) { retainEdits(entry, next); next.gpu_destroy(entry.id); } if (!trapped(next)) next.gpu_unload(); }
+        catch (cleanup) { console.error(cleanup); }
+      }
+      exact.devError?.(String(error)); throw error;
     }
-    if (!next.gpu_flush()) throw new Error(`surfaces: flush: ${next.gpu_error()}`);
+    if (raf !== null) { cancelAnimationFrame(raf); raf = null; }
+    const oldModule = gpu;
+    for (const [old, entry] of staged) {
+      old.refusalPage?.remove();
+      installCanvas(old, entry);
+      if (publishers.get(old.name) === old) publishers.set(old.name, entry);
+      surfaces.set(entry.view, entry);
+      if (old.id) { retainEdits(old, oldModule); oldModule.gpu_destroy(old.id); }
+    }
+    stopJobs?.();
+    oldModule?.gpu_unload(); gpu = next; moduleGen++; loaded = true; loadFailedTransient = false; retryAfterSwap = false;
+    clearOnline(onlineSlot, "boot"); exact.devError?.(null, stem); resetRecovery();
+    flushRecoveryWaiters();
+    // The replacement has its own device: the failure of the one it replaced no longer describes it.
+    delete api.recovery;
+    for (const [old, entry] of staged) {
+      for (const row of old.children ?? []) if (!entry.children?.some(next => next.el === row.el)) restoreChild(row);
+      placeChildren(entry);
+    }
+    for (const [, entry] of staged) if (entry.pendingRestore?.carrier === carrier) entry.pendingRestore.carrier = exact;
+    api.version = version;
+    if (carrier.worldCarry === undefined) { delete exact.worldCarry; delete globalThis.exactWorldCarry; }
+    const depth = exact.applyDepth ?? 0; exact.applyDepth = depth + 1;
+    try { for (const [,entry] of staged) attach(entry); }
+    finally { exact.applyDepth = depth; drainRecords(); }
+    const errors = staged.flatMap(([,e]) => e.restoreError ? [e.restoreError] : []);
+    // A staged render that found the new device already lost recovers it now that it is the module.
+    if (lost) recoverDevice();
+    return { ms: performance.now() - start, errors };
+  } finally { swapping = false; if (retryAfterSwap) { retryAfterSwap = false; if (!loaded && loadFailedTransient && surfaces.size) retryBoot(); } }
+}
+async function boot(initial = false) {
+  const t0 = performance.now(), online = watchOnline(); let mod, reconnected = false;
+  try {
+    const version = (stem === "gpu" ? exact.gpuVersion : exact.gpuVersions?.[stem]) ?? 0;
+    // The tier is chosen before the device is made, from the adapter's facts (LLP 1139.003 D2).
+    tierCode = Math.max(0, TIERS.indexOf(await chooseTier(exact.pageFacts)));
+    mod = guardedModule(await loadModule(version));
+    checkSurfaceOwners(mod); mod.gpu_tier?.(tierCode); await mod.gpu_load();
+    if (exact.now) mod.gpu_seekable(true);
+    replaceShaders(await loadShaders(mod), mod); mod.gpu_reduced_motion(reducedMotion());
+    if (loaded || terminalDevice) { if (!trapped(mod)) mod.gpu_unload(); return false; }
+    gpu = mod; api.version = version; loaded = true; loadFailedTransient = false; retryAfterSwap = false;
+    clearOnline(onlineSlot, "boot"); exact.devError?.(null, stem); delete api.recovery; resetRecovery();
+    loadMs = performance.now() - t0; if (stem === "gpu") exact.root.dataset.gpuMs = loadMs.toFixed(1);
   } catch (error) {
-    if (!trapped(next)) {
-      try { for (const [,entry] of staged) if (entry.id) { retainEdits(entry, next); next.gpu_destroy(entry.id); } if (!trapped(next)) next.gpu_unload(); }
-      catch (cleanup) { console.error(cleanup); }
+    if (mod && !trapped(mod)) try { mod.gpu_unload(); } catch {}
+    if (!loaded) {
+      stopJobs?.();
+      const failure = failureOutcome(error), transient = isTransientLoadError(error);
+      if (transient) { loadFailedTransient = true; reconnected = online.seen(); api.recovery = { ...failure, status: "failed" }; }
+      else { loadFailedTransient = false; clearOnline(onlineSlot, "boot"); terminalRecovery({ ...failure, status: "no device" }); }
+      reportRecovery(Object.assign(new Error(failure.error), { code: failure.code }), !transient);
     }
-    exact.devError?.(String(error)); throw error;
-  }
-  if (raf !== null) { cancelAnimationFrame(raf); raf = null; }
-  const oldModule = gpu;
-  for (const [old, entry] of staged) {
-    old.refusalPage?.remove();
-    installCanvas(old, entry);
-    if (publishers.get(old.name) === old) publishers.set(old.name, entry);
-    surfaces.set(entry.view, entry);
-    if (old.id) { retainEdits(old, oldModule); oldModule.gpu_destroy(old.id); }
-  }
-  stopJobs?.();
-  oldModule?.gpu_unload(); gpu = next; loaded = true; resetRecovery();
-  // The replacement has its own device: the failure of the one it replaced no longer describes it.
-  delete api.recovery;
-  for (const [old, entry] of staged) {
-    for (const row of old.children ?? []) if (!entry.children?.some(next => next.el === row.el)) restoreChild(row);
-    placeChildren(entry);
-  }
-  for (const [, entry] of staged) if (entry.pendingRestore?.carrier === carrier) entry.pendingRestore.carrier = exact;
-  api.version = version;
-  if (carrier.worldCarry === undefined) { delete exact.worldCarry; delete globalThis.exactWorldCarry; }
-  const depth = exact.applyDepth ?? 0; exact.applyDepth = depth + 1;
-  try { for (const [,entry] of staged) attach(entry); }
-  finally { exact.applyDepth = depth; drainRecords(); }
-  const errors = staged.flatMap(([,e]) => e.restoreError ? [e.restoreError] : []);
-  // A staged render that found the new device already lost recovers it now that it is the module.
-  if (lost) recoverDevice();
-  return { ms: performance.now() - start, errors };
-}
-const t0 = performance.now();
-try {
-  const version = (stem === "gpu" ? exact.gpuVersion : exact.gpuVersions?.[stem]) ?? 0;
-  // The tier is chosen before the device is made, from the adapter's facts (LLP 1139.003 D2).
-  tierCode = Math.max(0, TIERS.indexOf(await chooseTier(exact.pageFacts)));
-  gpu = guardedModule(await loadModule(version));
-  checkSurfaceOwners(gpu);
-  gpu.gpu_tier?.(tierCode);
-  await gpu.gpu_load();
-  if (exact.now) gpu.gpu_seekable(true);
-  replaceShaders(await loadShaders(gpu));
-  gpu.gpu_reduced_motion(reducedMotion());
-  api.version = version;
-  loaded = true;
-} catch (error) {
-  stopJobs?.();
-  if (!trapped()) gpu?.gpu_unload(); gpu = undefined;
-  const failure = failureOutcome(error);
-  terminalRecovery({...failure, status:"no device"});
-  reportRecovery(Object.assign(new Error(failure.error), {code:failure.code}), true);
-}
-if (loaded) { loadMs = performance.now() - t0; if (stem === "gpu") exact.root.dataset.gpuMs = loadMs.toFixed(1); }
-try {
+  } finally { online.stop(); }
   const waiting = [...surfaces.values()];
   // Routed, the router delivered this artifact's queued surfaces at registration.
-  if (artifact === null) {
-    for (const s of exact.pendingSurfaces ?? []) if (s.generation === exact.generation) {
-      try { api.surface(s.id, s.name, s.values); } catch (error) { reportError(error); }
-    }
-    exact.pendingSurfaces = [];
-    for (const p of exact.pendingPosts ?? []) if (p.generation === exact.generation) api.post(p.name, p.text, p.at);
-    exact.pendingPosts = [];
+  if (initial && artifact === null) {
+    initialBooting = true;
+    try {
+      for (const s of exact.pendingSurfaces ?? []) if (s.generation === exact.generation) { try { api.surface(s.id, s.name, s.values); } catch (error) { reportError(error); } }
+      for (const p of exact.pendingPosts ?? []) if (p.generation === exact.generation) api.post(p.name, p.text, p.at);
+      exact.pendingSurfaces = []; exact.pendingPosts = [];
+    } finally { initialBooting = false; }
   }
+  if (!loaded && loadFailedTransient && surfaces.size && !reconnected) armOnline(onlineSlot, "boot", () => { if (!loaded && loadFailedTransient && surfaces.size) retryBoot(); });
   // A refused initial surface must not prevent independent canvases from loading.
-  for (const entry of waiting) { try { ensure(entry); } catch (error) { reportError(error); } }
-} finally { finishReady(loaded); }
+  for (const entry of waiting) if (!entry.id) { try { ensure(entry); } catch (error) { reportError(error); } }
+  return reconnected;
+}
+function retryBoot() {
+  if (swapping) { if (!loaded && loadFailedTransient) retryAfterSwap = true; return null; }
+  if (booting || loaded || terminalDevice) return booting;
+  const p = boot(false).then(replay => { if (booting === p) booting = null; if (replay && !loaded && loadFailedTransient && surfaces.size) return retryBoot(); });
+  return booting = p;
+}
+try { if (await boot(true) && !loaded && loadFailedTransient && surfaces.size) await retryBoot(); } finally { finishReady(loaded); }

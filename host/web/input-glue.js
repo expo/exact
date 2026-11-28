@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent, modalLayers } from './navigation.js';
 import { receive, takes } from './drag-in.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
@@ -233,17 +233,18 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         && event.altKey === modifiers.has("Alt") && event.shiftKey === modifiers.has("Shift")
         && (event.key?.toLowerCase() === key.toLowerCase() || physical === key.toLowerCase());
     };
-    // Nothing behind the frontmost modal — a modal `dialog`, or the last
-    // shown `aria-modal` view (gallery F22) — and never Enter or Space while
-    // the focus is a control they activate (onboarding F27).
-    const modal = document.activeElement.closest("dialog:modal") ?? [...root.querySelectorAll('[aria-modal="true"]')].findLast(m => m.getClientRects().length && !inertAncestor(m));
+    // Nothing behind the frontmost modal — a modal `dialog` (and popovers opened
+    // above it), or the last visible `aria-modal` view (gallery F22) — and never
+    // Enter or Space while the focus is a control they activate (onboarding F27).
+    const layers = modalLayers();
+    const ariaModal = [...root.querySelectorAll('[aria-modal="true"]')].findLast(m => (!layers || layers.some(l => l.contains(m))) && m.getClientRects().length && !inertAncestor(m) && getComputedStyle(m).visibility === "visible");
     const focus = document.activeElement, activates = focus?.matches?.("button, a[href], summary, input[type=checkbox], input[type=radio], [data-exact-on~=press]");
     for (const el of root.querySelectorAll("button[aria-keyshortcuts]")) {
-      if (modal && !modal.contains(el)) continue;
+      if (ariaModal ? !ariaModal.contains(el) : layers && !layers.some(l => l.contains(el))) continue;
       if (activates && focus !== el && (event.key === "Enter" || event.key === " ") && !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) continue;
       // A hidden Back control takes its shortcut through the visible bar button, in a header or in content.
       const target = backButton(el) ?? el;
-      if (!target.isConnected || !(target.getClientRects().length || target.hasAttribute("data-exact-bar-back")) || inertAncestor(el) || getComputedStyle(target).visibility !== "visible") continue;
+      if (!target.isConnected || !(target.getClientRects().length || target.getAttribute("data-exact-bar-back") === "") || inertAncestor(el) || getComputedStyle(target).visibility !== "visible") continue;
       if (!(el.getAttribute("aria-keyshortcuts") ?? "").split(/\s+/).some(matches)) continue;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -313,6 +314,41 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   };
   const presses = new Map();
   const DEFAULT_TIMING = [120, 0, "cubic-bezier(.16,1,.3,1)"]; // LLP 1061 D7
+  const CSS_WIDE = /^(?:unset|initial|inherit|revert|revert-layer)$/i;
+  // A cleared or refused custom property can carry a CSS-wide keyword (e.g. `unset`);
+  // treat it as absent rather than an authored press row or JSON timing map.
+  const ownPress = (el, name) => {
+    const value = el.style.getPropertyValue(name).trim();
+    return value && !CSS_WIDE.test(value) ? value : "";
+  };
+  // Validate easing via Web Animations (`KeyframeEffect`) so lists, CSS-wide keywords,
+  // `var()`, and non-finite curves never throw in `Element.animate()`.
+  const validEasing = s => {
+    if (typeof s !== "string" || !s.trim()) return false;
+    if (typeof KeyframeEffect === "function") {
+      try { new KeyframeEffect(null, null, { easing: s }); return true; } catch { return false; }
+    }
+    return typeof CSS === "undefined" || typeof CSS.supports !== "function"
+      || (!s.includes(",") && !CSS_WIDE.test(s.trim()) && !/^\s*var\(/i.test(s) && CSS.supports("animation-timing-function", s));
+  };
+  const validTiming = e => Array.isArray(e) && e.length >= 3
+    && typeof e[0] === "number" && Number.isFinite(e[0]) && e[0] >= 0
+    && typeof e[1] === "number" && Number.isFinite(e[1])
+    && validEasing(e[2]);
+  const parsePressTiming = row => {
+    if (!row) return null;
+    try {
+      const value = JSON.parse(row);
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      const entries = Object.entries(value);
+      if (!entries.length) return {};
+      const out = {};
+      for (const [k, v] of entries) if (validTiming(v)) out[k] = v;
+      return Object.keys(out).length ? out : null;
+    } catch {
+      return null;
+    }
+  };
   const DISABLED = ":disabled,[disabled]:not([disabled='false'])";
   const unavailable = el => !el.isConnected || !root.contains(el) || el.closest(`${DISABLED},[data-exiting]`) || inertAncestor(el);
   let held = null;
@@ -391,7 +427,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     // Re-read with only the kept declarations on, under the same key: the look beneath of what isn't kept, and the
     // node's own images and masks.
     if (state.rule) hold(el, state, Object.values(kept).join("; "), []);
-    const cs = getComputedStyle(el), own = name => el.style.getPropertyValue(name) ? cs.getPropertyValue(name).trim() : "";
+    const cs = getComputedStyle(el), own = name => ownPress(el, name) ? cs.getPropertyValue(name).trim() : "";
     // A transition the read itself started (Firefox's transition styles see the animation, so taking a kept
     // declaration off is a change there) toward the very look beneath the kept one was written from: none of the
     // node's, cancelled at once. One toward another look is the base's own move, the node's to time (D8).
@@ -515,7 +551,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     // Each boundary below it eases from the colour it shows (a look's included; its own rule is off) to the press's,
     // resolved in the boundary's modes: the JS target's is a token's property, which resolves there; the wasm host
     // resolves it on each boundary, by the pressed view (`--exact-press-color-below-<view>`, host/web/src/host/looks.rs).
-    const own = el.style.getPropertyValue("--exact-press-color"), view = el.getAttribute("data-view");
+    const own = ownPress(el, "--exact-press-color"), view = el.getAttribute("data-view");
     const pressed = own && view ? `var(--exact-press-color-below-${view}, ${own})` : own;
     below.forEach((b, n) => {
       const base = getComputedStyle(b).color, mark = `${state.key}.${n}`;
@@ -534,7 +570,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     for (const [b, mark] of below) if (b.getAttribute("data-x-pr") === mark) b.removeAttribute("data-x-pr");
   };
   const targets = (el, state) => {
-    const own = row => el.style.getPropertyValue(row);
+    const own = row => ownPress(el, row);
     const authored = PRESS_PAINT ? Object.keys(PAINT_ROWS).filter(p => PAINT_ROWS[p].some(own)) : [];
     state.painted = authored.length > 0;
     if (own("--exact-press")) authored.push("scale");
@@ -653,8 +689,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     el.toggleAttribute("data-pressed", down);
     const current = targets(el, state);
     refreshPaint(el, state);
-    const row = el.style.getPropertyValue("--exact-press-timing");
-    const timings = row ? JSON.parse(row) : null;
+    const timings = parsePressTiming(ownPress(el, "--exact-press-timing"));
     for (const property of new Set([...state.tracks.keys(), ...current])) {
       const timing = property === "button" || property === "dim" ? DEFAULT_TIMING
         : timings ? timings[property] : nativeButton(el) ? null : DEFAULT_TIMING;
@@ -1145,16 +1180,19 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   const lands = el => !!el?.isConnected && !inertAncestor(el) && el.getClientRects().length > 0 && !el.matches(":disabled");
   const titleOf = route => viewChildren(route).find(c => c.localName === "header")?.querySelector("h1, h2, h3, h4, h5, h6, [role=heading]");
   // @ref LLP 1115.000 D4.5 — a modal route (a sheet) is a dialog to assistive technology: `role="dialog"` and
-  // `aria-modal`, named by its header's heading, and the focus moves into it and returns on close as it does for any
+  // `aria-modal` (none on a popover route the browser presents, which is nonmodal), named by its header's heading, and the focus moves into it and returns on close as it does for any
   // route (`arrive`). The host's marks (`data-exact-dialog`: "named" when the name is its own too) are not the app's:
   // a role or a label the author wrote is left as written, and the agent's tree leaves the marks out (agent.js).
   const dialog = route => {
-    const mark = route.getAttribute("data-exact-dialog"), modal = /^(modal|fullscreen)$/.test(route.getAttribute("navigationPresentation") ?? "") && (mark != null || !route.hasAttribute("role"));
+    const mark = route.getAttribute("data-exact-dialog"), modal = /^(modal|fullscreen|popover)$/.test(route.getAttribute("navigationPresentation") ?? "") && (mark != null || !route.hasAttribute("role"));
     if (!modal) { if (mark != null) for (const name of ["data-exact-dialog", "role", "aria-modal", ...(mark ? ["aria-labelledby"] : [])]) route.removeAttribute(name); return; }
     const title = titleOf(route), names = !!title && !route.hasAttribute("aria-label") && (!!mark || !route.hasAttribute("aria-labelledby"));
     if (names) { title.id ||= `exact-title-${route.getAttribute("navigationKey")}`; if (route.getAttribute("aria-labelledby") !== title.id) route.setAttribute("aria-labelledby", title.id); }
     else if (mark) route.removeAttribute("aria-labelledby");
-    if (mark !== (names ? "named" : "")) { route.setAttribute("data-exact-dialog", names ? "named" : ""); route.setAttribute("role", "dialog"); route.setAttribute("aria-modal", "true"); }
+    if (mark !== (names ? "named" : "")) { route.setAttribute("data-exact-dialog", names ? "named" : ""); route.setAttribute("role", "dialog"); }
+    // A popover route the browser presents is nonmodal (LLP 1123 D7, route-popovers.js): the page under it stays live
+    const nonmodal = route.hasAttribute("data-exact-route-popover");
+    if (route.hasAttribute("aria-modal") === nonmodal) nonmodal ? route.removeAttribute("aria-modal") : route.setAttribute("aria-modal", "true");
   };
   const arrive = () => {
     const navs = root.querySelectorAll("[navigationBack]");

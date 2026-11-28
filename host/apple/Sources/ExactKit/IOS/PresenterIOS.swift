@@ -109,7 +109,7 @@ package final class Presenter {
     package func carrying(_ key: String) -> [NodeView] { chrome.ids(key).sorted().compactMap { views[$0] } }
     package func takeChangedNames() -> Set<String> { chrome.takeChangedNames() }
     var scrollers: Set<UInt32> = []
-    var pendingScrolls: Set<UInt32> = []
+    var pendingScrolls: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     var materialNodes: Set<UInt32> = []
@@ -174,6 +174,7 @@ package final class Presenter {
     package lazy var fieldSelections = FieldSelections(self)
     /// Nodes marked `hatch="word"` (LLP 1075.003.000).
     package internal(set) lazy var elements: any ElementHatching = NativeModuleLink.makeElements?(self) ?? NoElementHatches()
+    let deferredPresses = DeferredPresses()
     lazy package var navigation: any NavigationHosting = NavigationLink.make?(self) ?? NoNavigation(self)
     /// Each navigation root's tabs, as the last batch to say them gave them (`takeRootTabs`).
     package var rootTabs: [UInt32: RootTabs] = [:]
@@ -357,9 +358,8 @@ package final class Presenter {
         releaseOrientationLock()
         focusEvents.reset(); TipLink.installed?.withdraw(owner: self)
         // Every hatched node ends first, its view and platform object there.
-        elements.reset()
-        flightHost.reset()
-        canvasKey = nil
+        elements.reset(); deferredPresses.reset()
+        flightHost.reset(); canvasKey = nil
         session?.transformInputHold?.cancel()
         reorders.abandon()
         session?.rasters?.reset()
@@ -393,8 +393,8 @@ package final class Presenter {
         root.subviews.forEach { $0.removeFromSuperview() }
         chrome = ChromeIndex()
         AriaCarriers.forget(presenter: self)
-        views.removeAll()
-        inlineOwners.removeAll()
+        views.removeAll(); inlineOwners.removeAll()
+        stickies.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
         scrollers.removeAll(); pendingScrolls.removeAll(); materialNodes.removeAll(); contextNodes.removeAll()
         hoveredInline = nil
         scrollPump.reset()
@@ -599,11 +599,10 @@ package final class Presenter {
             return
         }
         let responder: UIView = target.headerField ?? textEditor ?? projectedGrip ?? target
-        if selectText, textEditor == nil {
-            session?.log("selectText \"\(name)\" refused: not a text editor")
-            return
-        }
+        if selectText, textEditor == nil { session?.log("selectText \"\(name)\" refused: not a text editor"); return }
         chooseFocus(target)
+        // Focused already: select, without asking UIKit to focus it again.
+        if selectText, responder.isFirstResponder { fieldSelections.selectAll(target); return }
         guard responder.canBecomeFirstResponder else {
             session?.log("focus \"\(name)\" refused: not focusable")
             return
@@ -769,7 +768,7 @@ package final class Presenter {
     var regionMeasures = PositionArea.MeasureCache()
     /// Paragraphs whose text or style the batch invalidated (`paintChangedText`).
     var changedText: Set<UInt32> = []
-    private func send(_ id: UInt32, _ f: @escaping () -> Void) {
+    func send(_ id: UInt32, _ f: @escaping () -> Void) {
         guard textHost(id) != nil else { return }
         if applying { waiting.append((id, f)) } else { navigation.finishBootOwner(); f() }
     }
@@ -857,13 +856,12 @@ package final class Presenter {
     /// and makes its correction without the presenter's whole finalization
     /// pass, unless work waits on a batch (a focus, a callback, a scroll).
     private func applySnapshots(_ batch: Batch) -> Bool {
-        guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
+        guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
               waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil else { return false }
         collections.beginBatch(batch)
         collections.endBatch()
         return true
     }
-
     func apply(_ batch: Batch) {
         NodeView.scrollLayoutEpoch &+= 1
         defer { NodeView.scrollLayoutEpoch &+= 1 }
@@ -882,7 +880,8 @@ package final class Presenter {
         defer { fieldsWaiting = outerWaiting }
         let outerInput = inputStarted; inputStarted = batch.input
         defer { inputStarted = outerInput }
-        defer { applyLanguage(batch); applyWakeLock(batch); applyOrientationLock(batch) }
+        let languageChanged = takeLanguage(batch)
+        defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
         if applySnapshots(batch) { return }
         takeRootTabs(batch)
         PaintOrder.begin(); let schemes = ColorSchemes.begin(); defer { schemes.end() }
@@ -925,7 +924,7 @@ package final class Presenter {
         #if os(iOS)
         if outermost { carryFocus(batch) }
         #endif
-        applying = true
+        applying = true; if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Hatched nodes this batch destroys end first, so a reusable hatch has
         // undone its additions before the pool looks at their rows; inside
         // the batch, so what a hatch clicks waits for it (`afterBatch`).
@@ -1240,7 +1239,7 @@ package final class Presenter {
         focusGuides.sync()
         #endif
         attachRegionPopovers()
-        ApplyProfile.time("pass.menus") { menus.sync() }
+        ApplyProfile.time("pass.menus") { menus.sync(); menus.updateKeptMenu() }
         #if os(iOS)
         ApplyProfile.time("pass.dragOut") { dragOut?.sync() }
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
@@ -1413,7 +1412,7 @@ package final class Presenter {
     private(set) var title: String?
     var onTitle: ((String?) -> Void)?
     #if os(iOS)
-    lazy var textSelection: any TextSelecting = TextSelectionLink.make?(self) ?? NoTextSelection() // `user-select: text` (LLP 1115.000 D11.6)
+    package lazy var textSelection: any TextSelecting = TextSelectionLink.make?(self) ?? NoTextSelection() // `user-select: text` (LLP 1115.000 D11.6)
     /// The status bar's resolved style (LLP 1105), the controllers' `preferredStatusBarUpdateAnimation`, and who is told of a change.
     package var statusBar = StatusBarChoice(), statusBarUpdateAnimation = UIStatusBarAnimation.none
     var onStatusBar: ((StatusBarChoice) -> Void)?
@@ -1432,7 +1431,7 @@ package final class Presenter {
         // The root's colour, resolved and compared only when what it is made
         // of changes: every batch asked UIKit for a colour it then compared.
         let first = root.subviews.first as? NodeView
-        let key = CanvasKey(root: first.map(ObjectIdentifier.init), channels: first?.channels("background_color"))
+        let key = CanvasKey(root: first.map(ObjectIdentifier.init), channels: first?.textChannels("background_color"))
         guard key != canvasKey else { return }
         canvasKey = key
         // A root without a background shows the platform's (LLP 1115 D2).

@@ -38,7 +38,9 @@ struct AimedGradient {
 final class TextSpecs {
     var rasterKey: TextRasterKey?
     var rasterSpec: Spec?
-    var cached: Spec? { didSet { headroom = nil } }
+    var cached: Spec? { didSet { headroom = nil; if cached == nil { cachedKey = nil; needsTint = nil } } }
+    var cachedKey: TextSpecKey?
+    var needsTint: Bool?
     var headroom: Float?
     var raster: TextInk?
     var rasterLayer: CALayer?
@@ -130,6 +132,10 @@ final class NodeExtras {
     var swipeHold: SwipeHold?
     /// Its `swipe`'s recognizer (`DiscreteSwipeIOS.swift`).
     var discreteSwipe: UISwipeGestureRecognizer?
+    #if os(iOS)
+    var reportingPinch: ReportingPinch?
+    var reportingIndirectPinch: ReportingIndirectPinch?
+    #endif
     var heightRecognizer: UIPanGestureRecognizer?
     var heightHold: DragInput?
     var contextTransform = CGAffineTransform.identity
@@ -226,12 +232,13 @@ final class NodeExtras {
     /// A `scrollZoom` written and not yet applied (`ScrollZoomIOS.swift`).
     var pendingZoom: Double?
     var pendingScrollTransfer = false
-    /// A collapsing title's scroller (LLP 1075.003 Stage 3): its expanded
-    /// title's inset, where `scrollTop` 0 rests; 0 for every other scroller.
+    var afterScrollAnimation: (() -> CGPoint?)?
+    var lastScrollAsk: UInt64 = 0
     package var controlRide: CGFloat = 0
+    /// A scroller under a route's bar (LLP 1075.003 Stage 3): the inset where
+    /// `scrollTop` 0 lays its content out, with a large title open, as it last
+    /// rested at its top; 0 for every other scroller.
     package var scrollOrigin: CGFloat = 0
-    /// …and the smallest inset it has had: its title collapsed.
-    package var scrollCollapsed: CGFloat = 0
     /// What the style last said of the scroll view's indicators and deceleration.
     weak var nativeScrollView: UIScrollView?
     weak var nativeScrollDelegate: (any UIScrollViewDelegate)?
@@ -288,6 +295,8 @@ extension NodeView {
     /// have left behind since (`invalidateText` keeps the old pixels up).
     var textRasterSpec: Spec? { get { specs?.rasterSpec } set { if newValue != nil || specs != nil { textMore.rasterSpec = newValue } } }
     var cachedTextSpec: Spec? { get { specs?.cached } set { if newValue != nil || specs != nil { textMore.cached = newValue } } }
+    var cachedTextSpecKey: TextSpecKey? { get { specs?.cachedKey } set { if newValue != nil || specs != nil { textMore.cachedKey = newValue } } }
+    var cachedNeedsTint: Bool? { get { specs?.needsTint } set { if newValue != nil || specs != nil { textMore.needsTint = newValue } } }
     var cachedTextHeadroom: Float? { get { specs?.headroom } set { if newValue != nil || specs != nil { textMore.headroom = newValue } } }
     var textRaster: TextInk? { get { specs?.raster } set { if newValue != nil || specs != nil { textMore.raster = newValue } } }
     var textRasterLayer: CALayer? { get { specs?.rasterLayer } set { if newValue != nil || specs != nil { textMore.rasterLayer = newValue } } }
@@ -548,7 +557,18 @@ extension NodeView {
 extension NodeView {
     package var controlRide: CGFloat { get { extras?.controlRide ?? 0 } set { if newValue != 0 || extras != nil { more.controlRide = newValue } } }
     package var scrollOrigin: CGFloat { get { extras?.scrollOrigin ?? 0 } set { if newValue != 0 || extras != nil { more.scrollOrigin = newValue } } }
-    package var scrollCollapsed: CGFloat { get { extras?.scrollCollapsed ?? 0 } set { if newValue != 0 || extras != nil { more.scrollCollapsed = newValue } } }
+    /// Asked when UIKit's scroll animation on its scroller ends (`scrollViewDidEndScrollingAnimation`), once: where
+    /// the scroll goes on to, or nil where it ends. A drag, a reveal or another write drops it.
+    package var afterScrollAnimation: (() -> CGPoint?)? { get { extras?.afterScrollAnimation } set { if newValue != nil || extras != nil { more.afterScrollAnimation = newValue } } }
+    /// When the app last asked its scroller to move, on the presenter's count (`scrollAskCount`): a `scrollTop` or
+    /// `scrollLeft` write, or a `scrollIntoView` of something inside it. A host default that would move it gives way
+    /// to an ask made after the press it answers began (LLP 1070.000 §2.6).
+    package var lastScrollAsk: UInt64 { extras?.lastScrollAsk ?? 0 }
+    func askedToScroll() {
+        guard let presenter else { return }
+        presenter.scrollAskCount &+= 1
+        more.lastScrollAsk = presenter.scrollAskCount
+    }
     var scrollWritten: String? { get { extras?.scrollWritten } set { if newValue != nil || extras != nil { more.scrollWritten = newValue } } }
     package var hatchReusable: Bool { get { extras?.hatchReusable ?? false } set { if newValue || extras != nil { more.hatchReusable = newValue } } }
     package var navigationPaint: NavigationPaintRole { get { extras?.navigationPaint ?? .sibling } set { if newValue != .sibling || extras != nil { more.navigationPaint = newValue } } }
@@ -683,6 +703,24 @@ extension UIColor {
     }
 }
 extension NodeView {
+    /// Whether this is the ground of a split's sidebar beside its detail, the list column's
+    /// route or a list in it, on the background the compiler gave it, its author having written
+    /// none: UIKit's sidebar material is that ground, as a hand-built split clears its lists
+    /// there (LLP 1127 D3).
+    package var groundIsSidebar: Bool {
+        #if os(iOS)
+        guard kind == "list" || props["navigationKey"] != nil, !wrote("background_color") else { return false }
+        return presenter?.navigation.sidebarMaterial(self) == true
+        #else
+        return false
+        #endif
+    }
+    /// Paint the box again, its layer and what it draws itself, after its ground changed
+    /// (`groundIsSidebar`).
+    package func groundChanged() {
+        applyBoxLayer()
+        setNeedsDisplay()
+    }
     /// Whether this is a modal route on the system background the compiler
     /// gave it (LLP 1116.009 D3), its author having said none: on iOS that
     /// ground is its sheet's surface, which the presentation paints
@@ -697,13 +735,15 @@ extension NodeView {
         return false
         #endif
     }
-    /// Whether this node's ground is the split column's it shows in, its author having said none: a grouped list UIKit
-    /// shows as the sidebar, on the ground the compiler gave it (`list_rows`, LLP 1115.000 D2), and a route UIKit shows
+    /// Whether this node's ground is the split column's it shows in, its author having said none: the sidebar's
+    /// (`groundIsSidebar`), a grouped list UIKit shows as the sidebar, on the ground the compiler gave it (`list_rows`,
+    /// LLP 1115.000 D2), and a route UIKit shows
     /// in the inspector column, with the grouped lists in it, on the ground a sheet would have (LLP 1116.009 D3). The
     /// split's column paints that ground (LLP 1127 D7), so the detail under the column shows through it as through a
     /// hand-built split's, and UIKit draws the lists there on the column's glass.
     package var groundIsSplitColumns: Bool {
         #if os(iOS)
+        if groundIsSidebar { return true }
         // Read the presenter's navigation, which its first read makes, only for a grouped list or an inspector's route:
         // every box asks as it paints
         let inspector = props["navigationInspector"] == "true"

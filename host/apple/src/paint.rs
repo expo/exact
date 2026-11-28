@@ -81,6 +81,12 @@ impl<D: DataSource> Host<D> {
             };
             shown.filter = Some(exact_kernel::motion::filter_list(&f, text));
         }
+        // @ref LLP 1003.003 D7 — the clip the engine samples, drawn and
+        // hit-tested as the box's own
+        shown.clip = self
+            .engine
+            .presented_clip(node)
+            .and_then(|c| exact_kernel::clip::ClipPath::from_motion(&c));
         shown
     }
 
@@ -96,6 +102,18 @@ impl<D: DataSource> Host<D> {
             self.now_ms / 1000.0,
         ) {
             self.retire_paint(retired, &mut batch);
+            self.svg.all_dirty();
+            self.present(&mut batch, false);
+        }
+        self.finish(batch, None)
+    }
+
+    /// Hold every running transition at its settled target without moving the
+    /// clock or retiring curves (LLP 1116.003 D8), then present the resulting
+    /// styles and layers. Releasing restores the clock's presentation.
+    pub fn set_picture_hold(&mut self, held: bool) -> String {
+        let mut batch = Batch::new();
+        if self.engine.set_picture_hold(held) {
             self.svg.all_dirty();
             self.present(&mut batch, false);
         }
@@ -285,5 +303,55 @@ mod tests {
         host.tick(0.0);
         let shown = run_opacity(&host.tick(500.0), run).expect("a frame repaints the run");
         assert!((shown - 0.6).abs() < 0.01, "half way: {shown}");
+    }
+
+    fn last_style(batch: &str, id: u32) -> Option<serde_json::Value> {
+        let ops: serde_json::Value = serde_json::from_str(batch).unwrap();
+        let ops = ops.get("ops").unwrap_or(&ops).as_array().unwrap();
+        ops.iter()
+            .filter(|op| op["op"] == "style" && op["id"] == id)
+            .map(|op| op["style"].clone())
+            .next_back()
+    }
+
+    #[test]
+    fn picture_hold_restores_dynamic_text_colors_during_a_scheme_transition() {
+        let (mut host, _) = opacity_host(
+            "component App\n  view\n    column color=\"light-dark(#1c1c1e, #f2f2f7)\" transition=\"color 0.2s\"\n      text \"Inherited\" testId=\"inherited\"\n      text \"Role\" testId=\"role\" color=\"-exact-secondary-label\" transition=\"color 0.2s\"\n",
+        );
+        let inherited = test_view(&host, "inherited");
+        let role = test_view(&host, "role");
+        // First scheme report corrects boot without motion; switching to dark
+        // starts transitions held at t = 0 on the frozen agent clock.
+        host.set_scheme(false);
+        let to_dark = host.set_scheme(true);
+        let dark_role = last_style(&to_dark, role).expect("role transitions on dark");
+        assert!(
+            dark_role["text_color"][0].is_number(),
+            "at t = 0 a running color transition sends its fixed light color: {dark_role}"
+        );
+        assert!(dark_role["system_colors"].is_null());
+
+        let held = host.set_picture_hold(true);
+        let held_inherited = last_style(&held, inherited).expect("inherited text restyles");
+        assert!(
+            held_inherited["text_color"][0].is_array(),
+            "picture hold restores the light-dark pair on inherited text: {held_inherited}"
+        );
+        let held_role = last_style(&held, role).expect("role text restyles");
+        assert!(
+            held_role["text_color"].is_object() && held_role["text_color"]["sys"].is_string(),
+            "picture hold restores the system color role: {held_role}"
+        );
+        assert_eq!(host.now_ms, 0.0);
+
+        let released = host.set_picture_hold(false);
+        let back_role = last_style(&released, role).expect("release restores t = 0 color");
+        assert!(back_role["text_color"][0].is_number(), "{back_role}");
+        assert_eq!(host.now_ms, 0.0);
+
+        // Restoring light cancels the frame-0 transition cleanly.
+        host.set_scheme(false);
+        assert!(host.engine.quiescent());
     }
 }

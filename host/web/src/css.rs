@@ -56,13 +56,21 @@ pub(crate) fn css_text_in(
     bound_press: exact_kernel::StyleMask,
 ) -> (String, Vec<Skipped>) {
     let authored = |out: &mut String, id| {
-        use exact_kernel::style::relative::Unit;
-        let Some((unit, n)) = style
-            .relative
-            .get(id)
-            .filter(|(unit, _)| relative || matches!(unit, Unit::Em | Unit::Viewport(_)))
-        else {
+        use exact_kernel::style::relative::{LengthSpec, Unit};
+        let Some(spec) = style.relative.get_spec(id) else {
             return false;
+        };
+        let (unit, n) = match spec {
+            LengthSpec::Math(c) => {
+                c.css(out);
+                return true;
+            }
+            LengthSpec::Scaled(unit, n)
+                if relative || matches!(unit, Unit::Em | Unit::Viewport(_)) =>
+            {
+                (*unit, *n)
+            }
+            LengthSpec::Scaled(..) => return false,
         };
         match unit {
             Unit::Rem => {
@@ -151,7 +159,7 @@ pub(crate) fn css_text_in(
                 );
             }
             (StyleId::Transition, RowValue::Transitions(t)) => {
-                let (mut text, spring_skipped) = transition_css(t);
+                let (mut text, _) = transition_css(t);
                 // Transition the authored base below the press's animation stack.
                 for (compose, property, name, bases) in [
                     (
@@ -198,18 +206,22 @@ pub(crate) fn css_text_in(
                 if !text.is_empty() {
                     push_text!(&mut out, "transition:{};", text);
                 }
-                if spring_skipped {
-                    skipped.push(Skipped {
-                        row: id,
-                        reason: "spring transitions are lowered to keyframes by the host, not to CSS `transition`",
-                    });
-                }
             }
             // @ref LLP 1055 D5/D7 — the browser runs it; the rule it names
             // is in the page's stylesheet (`Batch::keyframes`).
             (StyleId::Animation, RowValue::Animations(a)) => {
                 if let Some(link) = crate::link::linked().animations.filter(|_| !a.0.is_empty()) {
                     push_text!(&mut out, "animation:{};", (link.list)(a, press || shift));
+                    if a.0.iter().any(|entry| entry.paused) {
+                        out.push_str("--exact-animation-play-state:");
+                        for (i, entry) in a.0.iter().enumerate() {
+                            if i > 0 {
+                                out.push(',');
+                            }
+                            out.push_str(if entry.paused { "paused" } else { "running" });
+                        }
+                        out.push(';');
+                    }
                 }
             }
             // @ref LLP 1063 — not CSS properties: custom properties the page's
@@ -270,11 +282,16 @@ pub(crate) fn css_text_in(
             (StyleId::AnimationTimeline, RowValue::AnimationTimeline(t)) => {
                 if let Some(clock) = t.clock() {
                     push_text!(&mut out, "--exact-animation-clock:{};", clock);
+                } else if t.is_none() {
+                    // `none` detaches the timeline without overriding an
+                    // authored `animation-play-state: paused`; browsers without
+                    // `animation-timeline: none` pause it via index.html.
+                    out.push_str("--exact-animation-timeline:none;animation-timeline:none;");
                 } else if t.anonymous().is_some() {
                     let t = t.css();
                     push_text!(
                         &mut out,
-                        "--exact-animation-timeline:{};animation-timeline:{};animation-play-state:var(--exact-timeline-play,paused);--exact-css-timeline:1;",
+                        "--exact-animation-timeline:{};animation-timeline:{};--exact-css-timeline:1;",
                         t,
                         t
                     );
@@ -574,7 +591,9 @@ pub(crate) fn css_text_in(
                 // --exact-accent: what a spinner reads (LLP 1121 D9). The
                 // page's sheet takes a bound or live one from the element
                 // that writes --exact-accent itself (neutral.css).
-                if !auto {
+                if auto {
+                    out.push_str("--exact-accent-said:var(--exact-accent-design);");
+                } else {
                     out.push_str("--exact-accent-said:");
                     declared(&mut out, id, &value);
                     out.push(';');
@@ -1256,25 +1275,24 @@ fn transition_property(tr: &Transition) -> &'static str {
 }
 
 /// A `-exact-layout-transition` row as the presence module reads it: duration and
-/// delay in milliseconds, then a CSS easing (LLP 1063). A spring is
-/// `spring(stiffness, damping, mass)`: the module lowers each move itself,
-/// from its displacement and velocity in points, to the grid and rest
-/// threshold the engine settles on natively. `None` when no declaration
-/// covers layout.
+/// delay in milliseconds, then a CSS easing (LLP 1063 D6). A spring is `spring`
+/// and its curve from rest, over the time a move of
+/// [`exact_motion::LAYOUT_EXTENT`] points settles in (`SpringConfig::easing_over`):
+/// the module adds a spring's moves to the moves under way, which follows the
+/// engine's retarget as LLP 1063 D6 says, and restarts an easing as CSS does.
+/// `None` when no declaration covers layout.
 pub fn layout_transition_css(t: &Transitions) -> Option<String> {
     let tr = t.matching(exact_motion::Property::Layout)?;
-    let easing = match &tr.timing {
-        TimingFunction::Easing(e) => easing_css(e),
-        TimingFunction::Spring(c) => format!(
-            "spring({}, {}, {})",
-            num(c.stiffness as f32),
-            num(c.damping as f32),
-            num(c.mass as f32)
-        ),
+    let (duration, easing) = match &tr.timing {
+        TimingFunction::Easing(e) => (tr.duration, easing_css(e)),
+        TimingFunction::Spring(c) => {
+            let (duration, easing) = c.easing_over(exact_motion::LAYOUT_EXTENT);
+            (duration, format!("spring {}", easing.css()))
+        }
     };
     Some(format!(
         "{} {} {easing}",
-        num((tr.duration * 1000.0) as f32),
+        num((duration * 1000.0) as f32),
         num((tr.delay * 1000.0) as f32)
     ))
 }
@@ -1443,7 +1461,7 @@ mod writer_tests {
             names.join(" "),
             "opacity 1s ease 0s,all 0s ease 0s,stroke-dashoffset r color background-color fill stroke cx cy x y \
              rx ry border-color --exact-tint box-shadow font-weight font-stretch \
-             font-variation-settings d filter "
+             font-variation-settings d filter clip-path "
         );
     }
 }

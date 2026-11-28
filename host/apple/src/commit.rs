@@ -120,7 +120,7 @@ impl<D: DataSource> Host<D> {
             for key in &r.touched {
                 if let Some(node) = self.runner.kernel().node_by_key(*key) {
                     let id = node.id;
-                    self.update(id, &mut batch);
+                    self.update_node(id, node.paragraph_stamp(), &mut batch);
                 }
             }
             if let Some(node) = r
@@ -225,7 +225,14 @@ impl<D: DataSource> Host<D> {
         } else if inert {
             self.inert_layout(&mut batch, !receipts.is_empty()).err()
         } else {
-            self.layout(&mut batch).err()
+            // The flag ends with this layout, even when a panic unwinds
+            // through it to a caller that keeps the host
+            self.presence.committed = !receipts.is_empty();
+            let laid =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.layout(&mut batch)));
+            self.presence.committed = false;
+            laid.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                .err()
         };
         if layout_error.is_some() && !receipts.is_empty() {
             self.emit_ranks(&mut batch);
@@ -279,5 +286,23 @@ impl<D: DataSource> Host<D> {
         }
         self.present(&mut batch, false);
         self.finish(batch, error)
+    }
+
+    /// Like [`Self::commit_finish`], also flagging any failed `persist()` store
+    /// write (including writes produced during `resize_rounds`) as an error and
+    /// returning `(batch_json, ok)` in lockstep with the emitted batch.
+    pub(super) fn commit_finish_checked(
+        &mut self,
+        mut batch: Batch,
+        error: Option<String>,
+        error_prefix: Option<&str>,
+    ) -> (String, bool) {
+        self.persist();
+        self.emit_language(&mut batch);
+        if let Some(drag) = self.turn.drag {
+            (drag.emit_transforms)(self, &mut batch);
+        }
+        self.present(&mut batch, false);
+        self.finish_checked(batch, error, error_prefix, true)
     }
 }

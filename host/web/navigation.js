@@ -1,6 +1,7 @@
 export { liveById, sheetLeaves, panelsOf, overPage, pushingList, splitOf, unselected, unselectedForHead, routeFlags, historyURL, markBars, routeTitle, pageTitle, navigation, focusStack, shownStacks, holdRoutes } from "./navigation/routes.js";
 export { listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem } from "./navigation/lists.js";
 export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks } from "./navigation/motion.js";
+export { carry } from "./navigation/inputs.js";
 export { scrollFollowers, scrollDrag, scrollPadding } from "./navigation/scroll.js";
 export { declaredScheme, navigableURL, navigates, opaqueSandbox, dataURL, frameURL, pageGivenFiles, refuseURL, commitGuestOrigin, guestMessageAuthorized } from "./navigation/urls.js";
 export { renderMarkup } from "./navigation/markup.js";
@@ -10,6 +11,7 @@ export { isInputClick, clickFromInput, focusController, runFocusCommands } from 
 export { modalLayers, inertAncestor, stampOpenings } from "./navigation/layers.js";
 export { environment, resolveShortcuts, shortcutKeyboard, formatShortcut, keyboardInset, onKeyboard, fitVisualViewport, onVisualViewport, fold, foldEnv, foldBits, onFold, evenSegments, preferFold, FOLD_EVENT, preferDisplayMode, preferences, screenOrientation, orientationCode, displayMode, UPDATES, updateCode, handheld, onPreferences, pageReporter, placeReporter, timeReporter, launchLocation, launchVisits, reportTime, reportPlace } from "./navigation/environment.js";
 export { contextAt, modalCommand, popoverCommand, popoverSource, placePopovers } from "./navigation/popover.js";
+export { drawnBox } from "./navigation/facts.js";
 export { appRootFontSize, fitText, noteFit, refitTexts, installFits } from "./navigation/type.js";
 export { noteSymbolEffect, playSymbolEffects, installSymbolEffects } from "./navigation/symbol.js";
 export { storeInPage, pageStore } from "./navigation/store.js";

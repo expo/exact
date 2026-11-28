@@ -58,8 +58,11 @@ pub enum PlayedCurve {
 impl Engine {
     /// Whether the host plays the transition on `property` of `node`: handed
     /// over, and since neither ended, retargeted, cancelled nor held.
+    /// Suppressed while `picture_hold` presents settled targets so Core
+    /// Animation drops its in-flight playback and restores it on release.
     pub fn is_played(&self, node: u64, property: Property) -> bool {
-        self.played.contains(&(node, property))
+        !(self.picture_hold && property != Property::Height)
+            && self.played.contains(&(node, property))
     }
 
     /// The transitions running now, which a host may play instead.
@@ -139,6 +142,9 @@ impl Engine {
         node: u64,
         property: Property,
     ) -> Option<PlayedTransition> {
+        if self.picture_hold && property != Property::Height {
+            return None;
+        }
         let key = (node, property);
         let at = self.sample_time();
         let slot = self.slots.get_mut(&key)?;
@@ -201,11 +207,37 @@ impl Engine {
         node: u64,
     ) -> Option<(Arc<PathValue>, Arc<PathValue>, f64, PlayedCurve)> {
         let key = (node, Property::D);
-        if !self.played.contains(&key) {
+        if self.picture_hold || !self.played.contains(&key) {
             return None;
         }
         let running = self.slots.get(&key)?.running()?;
         let track = self.paths.get(&node)?;
+        Some((
+            track.from.clone(),
+            track.target.clone(),
+            running.start,
+            played_curve(running)?,
+        ))
+    }
+
+    /// A box's `clip-path` transition its host plays (LLP 1003.003 D7): the
+    /// clips at its ends, when it starts moving and its curve, from progress
+    /// 0 to 1. `None` when the clip is not moving or the engine samples it.
+    pub fn played_clip(
+        &self,
+        node: u64,
+    ) -> Option<(
+        Arc<crate::clip::ClipValue>,
+        Arc<crate::clip::ClipValue>,
+        f64,
+        PlayedCurve,
+    )> {
+        let key = (node, Property::ClipPath);
+        if self.picture_hold || !self.played.contains(&key) {
+            return None;
+        }
+        let running = self.slots.get(&key)?.running()?;
+        let track = self.clips.get(&node)?;
         Some((
             track.from.clone(),
             track.target.clone(),

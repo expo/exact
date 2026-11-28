@@ -37,8 +37,10 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     var paintsPlaceholder = false
     /// The field's `value` the bar last showed: one that differs is the app's write.
     var value: String?
-    /// The field's text is drawn in its own colour or the design's FieldText; its fill is the design's Field, not UIKit's capsule.
-    var paintsInk = false, paintsGround = false
+    /// The search bar's fields whose text Exact drew in the field's own colour or the design's FieldText, and those it
+    /// filled with the design's Field over UIKit's capsule: each is reset once the colour goes unsaid, since the search
+    /// bar can show again a field it showed before (the folded iPhone Duo's collapsed one).
+    private let inked = NSHashTable<UITextField>.weakObjects(), grounded = NSHashTable<UITextField>.weakObjects()
     /// The scope bar's tabs, and the segment last chosen or set (LLP 1134 D3).
     var scopeTabs: [UInt32] = [], scopeIDs: [String?] = [], scopeSettled: Int?
     weak var scopeList: NodeView?
@@ -53,15 +55,40 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         // The field's own tint is its node's accent: its text, placeholder and caret in the tint resolve by it
         text.tintColor = field.ownAccent
         // Any `backgroundColor`, nil too, replaces UIKit's capsule (iOS 26, measured): written only where a design names a Field, cleared (unfilled) only where one was.
-        if let ground = field.fieldGroundColor { text.backgroundColor = ground; paintsGround = true }
-        else if paintsGround { text.backgroundColor = nil; paintsGround = false }
+        if let ground = field.fieldGroundColor { text.backgroundColor = ground; grounded.add(text) }
+        else { for painted in grounded.allObjects { painted.backgroundColor = nil }; grounded.removeAllObjects() }
         if field.showsOwnTextColor || ThemeRoles.color("FieldText", in: field) != nil {
             text.textColor = field.fieldInk
-            paintsInk = true
-        } else if paintsInk {
-            text.textColor = .label
-            paintsInk = false
+            inked.add(text)
+        } else {
+            for painted in inked.allObjects { painted.textColor = .label }
+            inked.removeAllObjects()
         }
+        #endif
+    }
+    /// Writes what the authored field says of the search bar's field: its placeholder, its test id and its name.
+    /// `fresh` writes the placeholder even where the authored one is unchanged, for a field UIKit made since.
+    func dress(fresh: Bool = false) {
+        #if os(iOS)
+        guard let field, let presenter = host?.presenter else { return }
+        let bar = controller.searchBar, text = bar.searchTextField
+        let placeholder = field.props["placeholder"] ?? ""
+        // Unsaid, the placeholder is the search field's own, which UIKit
+        // draws darker than an ordinary field's `placeholderText`; an
+        // authored `::placeholder` colour or theme role wins (LLP 1104 D3).
+        if field.placeholderColor != nil || ThemeRoles.color("placeholder", in: presenter.root) != nil {
+            field.applyPlaceholder(text)
+            paintsPlaceholder = true
+        } else if fresh || paintsPlaceholder || bar.placeholder != placeholder {
+            paintsPlaceholder = false
+            text.attributedPlaceholder = nil
+            bar.placeholder = placeholder
+        }
+        // The field itself, which XCUITest finds as a search field and a
+        // person types in, carries the test id (LLP 1116 D2).
+        if text.accessibilityIdentifier != field.props["testId"] { text.accessibilityIdentifier = field.props["testId"] }
+        // Its name is the field's `aria-label`, as an `input`'s is; with none, UIKit's (the placeholder).
+        if text.accessibilityLabel != field.props["accessibilityLabel"] { text.accessibilityLabel = field.props["accessibilityLabel"] }
         #endif
     }
     weak var field: NodeView? {
@@ -124,13 +151,19 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     @discardableResult
     func bindEditor() -> UISearchTextField {
         let editor = controller.searchBar.searchTextField
-        if boundEditor !== editor || editor.delegate !== self {
+        let fresh = boundEditor !== editor
+        if fresh || editor.delegate !== self {
             boundEditor = editor
             if editor.delegate !== self { textDelegate = editor.delegate; editor.delegate = self }
         }
         if editor.pasteDelegate !== field { editor.pasteDelegate = field }
-        if editor.accessibilityIdentifier != field?.props["testId"] { editor.accessibilityIdentifier = field?.props["testId"] }
-        if editor.accessibilityLabel != field?.props["accessibilityLabel"] { editor.accessibilityLabel = field?.props["accessibilityLabel"] }
+        // A field UIKit made since (the search bar takes a new one as its search opens in the toolbar on the folded
+        // iPhone Duo) gets the authored field's direction, ink, placeholder and name, which UIKit does not carry over
+        if fresh {
+            field?.applyFieldDirection()
+            ink()
+            dress(fresh: true)
+        }
         return editor
     }
 
@@ -309,6 +342,9 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         #endif
     }
     func willPresentSearchController(_ search: UISearchController) {
+        #if os(iOS)
+        _ = bindEditor()
+        #endif
         acceptingDismissal = false
         presenting = true
         presentation &+= 1
@@ -350,6 +386,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     #endif
     func didPresentSearchController(_ search: UISearchController) {
         #if os(iOS)
+        _ = bindEditor()
         showScopes()
         #endif
         #if os(iOS)
@@ -443,6 +480,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     func didDismissSearchController(_ search: UISearchController) {
         #if os(iOS)
+        _ = bindEditor()
         fade(along: nil)
         if paired {
             host?.scheduleSplitProjection()
@@ -597,7 +635,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         if editingCompletion == nil {
             editingCompletion = (editor.text ?? "", completion)
             close()
-            controller.searchBar.endEditing(true)
+            // The field that edits, which on the folded iPhone Duo is out of the search bar's views
+            editor.endEditing(true)
         }
         return true
     }

@@ -1069,11 +1069,12 @@ Use the epoch to identify the batch. Subtracting those times cannot give tap-to-
 latency. The frame's `apply` measures batch application and `commit` measures Core
 Animation commit duration. The trace has no physical presentation timestamp for the tab.
 
-In the ordered run the rows 200 journal entry reported `wall 623 ms; delivery wait 1020 ms`.
-Wall time includes the fixture holding the rows reply. Delivery wait measures the
-time from transport completion to delivery, including the wait behind history.
-History can opt into independent delivery because neither its GET nor its parser
-changes what rows will read. [Native HTTP scheduling](reference.md#what-a-data-module-can-use)
+In the ordered comparison before LLP 1162 §8 Q2, the rows 200 journal entry reported
+`wall 623 ms; delivery wait 1020 ms`, where delivery wait measured the time from transport
+completion to delivery behind history. Resource reads now deliver on completion, while
+writes and mutations keep their order; `exactIndependentHttp` remains the opt-out for
+requests that leave the ordered sequence altogether (including bypassing send barriers and
+using the independent lane's budget). [Native HTTP scheduling](reference.md#what-a-data-module-can-use)
 
 To capture a slow return in your own development app on a connected iPhone, tap
 with four fingers and choose **Save Trace**. On the Mac run
@@ -1337,12 +1338,14 @@ those fetches as a lost connection, so the banner says "You're offline".
 
 `with` takes one or more expressions, before `as shape`, and appends them to the
 source's arguments. All arguments still trigger re-asks and identify live
-requests. Only an eligible persisted answer admitted while the source is unready
+requests. An eligible persisted answer admitted while the source is unready
 at boot matches the call arguments alone; it can then stand while activation is
 pending. Without `with`, every argument identifies that kept answer. Keep
 account/tenant IDs and representation choices in the call, credentials below
-the seam, and use `refresh`/`refreshes` for counters whose only purpose is another
-ask. The default web JS target keeps no persisted resource answers
+the seam. Use `with` for a live event counter when an in-flight read should
+land and the view should keep showing its answer during the follow-up.
+Use `refresh` for an explicit reload or `refreshes` when a mutation changes
+the resource. For a plain read, both force a new ask that joins nothing in flight. The default web JS target keeps no persisted resource answers
 (LLP 1027.005).
 
 Resource inputs are not asynchronous prerequisites, and HTTP request lanes do
@@ -1436,21 +1439,19 @@ a general async workflow or a per-reply event log.
 A long poll (`/changes?since=…&wait=…`) is a stream too: add
 `exactLongPoll: { cursor: 'since', from: 'seq' }` beside `exactStream`, and the
 host asks again with each reply's cursor, skipping heartbeats and backing off
-on failures (`docs/reference.md`, LLP 1016.000 D8). Refresh the snapshot when
-an event advances the counter. Here `live.seq` starts at zero.
-
-```text
-  resource view = load() as shape Snapshot else empty()
-  task reloadOnEvent when live.seq > 0 key=live.seq
-    change(reload)
-  action reload
-    refresh view
-```
-
-With `load() with live.seq`, an event can keep an identical request already
-in flight and record its older reply as current. A forced refresh replaces
-the in-flight read, so a read slower than the gap between events lands only
-after events pause.
+on failures (`docs/reference.md`, LLP 1016.000 D8). Re-read on each event with
+`resource view = load() with live.seq`. If `load` returns the same single
+plain HTTP request while a read is in flight, that reply lands with the newest arguments.
+One ordinary read follows, however many events arrived during the first read.
+An event during the follow-up earns another read after that reply.
+Use revalidation or `no-store` if a cached response could hide the change.
+A Rust source returning `Later(GET /state)` supports this rule. A plain
+TypeScript `fetch` returns a separate promise on each ask and can still be
+replaced mid-read. Keep a counter used only to signal freshness out of the
+request. Putting it in the URL or a header makes each event replace the read.
+If events arrive every 100 ms and reads take 200 ms, none lands until the
+events stop. Uploads keep their once-per-identity record. A stream keeps its
+existing rules for opening and replacing its transport.
 
 A native app has 16 network stream slots. Long polls, event feeds, WebSockets, listeners and running uploads each use one. Use one poll carrying changes for all open documents. Desktop apps have 16 additional slots for streaming children.
 
@@ -1702,9 +1703,13 @@ makes the folders above it too), or the write fails with `ENOENT`.
 The [human guide's data-module section](contract-for-humans.md#writing-the-data-module)
 has a complete `app.ts`: synchronous, `fetch` and SQLite sources, the grants
 each needs (one per line: `['sqlite.open app:/data/books.db', 'net.fetch https://…'].join('\n')`;
-`net.fetch` takes an `http` or `https` origin, `http://127.0.0.1:8080` too, or a
-whole scheme, `net.fetch https:` (any host and port, for a server the person names
-at run time; `net.websocket` takes `wss:` or `ws:` the same way); on iOS
+`net.fetch` takes an `http` or `https` origin, `http://127.0.0.1:8080` too,
+`net.fetch loopback` for a local helper process on any ephemeral port
+(`127.0.0.0/8`, `[::1]`, or exact `localhost`, `http:` and `https:`, with no
+`device.local-network` grant; `net.websocket loopback` does the same for `ws:`
+and `wss:`, LLP 1016 D6), or a whole scheme, `net.fetch https:` (any host and
+port, for a server the person names at run time; `net.websocket` takes `wss:` or
+`ws:` the same way); on iOS
 cleartext `http` reaches only a local host, and only with `app.json`'s
 `host.ios.localNetworking` set, unless ATS is off (below); a device on the local
 network the person names or the app finds is `net.fetch local-network` with
@@ -1717,9 +1722,11 @@ app makes, frames included, and which App Store review asks the app to justify;
 an `iframe` of `http://` from a named host, or such a sub-resource of the app's
 own `assets/` page, needs `host.macos.appTransportSecurity` or
 `host.ios.appTransportSecurity` set to `{ "allowsArbitraryLoadsInWebContent": true }`,
-which relaxes web views only (ATS lets an IP address or a `.local` name through
+which relaxes web views only (ATS lets a local-network IP address or a `.local` name through
 without it, LLP 1020.001 §4 Q6, though on an iPhone those also ask for Local
-Network access), and how to drive it with storage. The macOS driver launches the assembled app
+Network access; non-LAN IPs such as Tailscale `100.64.0.0/10` or public IPs are still blocked
+over plain `http://` unless served over HTTPS or permitted in development with
+`allowsArbitraryLoads`), and how to drive it with storage. The macOS driver launches the assembled app
 bundle, so its ATS policy also applies during drives. A path grant covers its path and what is below
 it, by whole names: `sqlite.open app:/data` covers `app:/data/inbox-amy.sqlite`,
 `sqlite.open app:/data/inbox` does not. A refused open names the file it wanted
@@ -2253,15 +2260,26 @@ out (LLP 1157).
   memory, and `test` and `verify` start it (`apps/mosaic/server.ts`); its
   `app.json` needs `"server": { "database": false }`, since the stand-in keeps
   no database. A function's second argument is who asks, `{ identity }`: the
-  `sub` of the JWT the client sent, unchecked, or `null` signed out. Convex's
+  `sub` of the JWT the client sent, unchecked, or `null` signed out. The
+  stand-in takes the socket on any path that ends in `/sync`, and Convex's
   HTTP API answers too (`POST /api/mutation`, `/api/query`, `/api/action`,
   `Authorization: Bearer <jwt>`), so a test's `request` can write as another
-  client; `http: (request) => Response | undefined` answers the app's other
-  routes (an auth endpoint), with CORS headers added. Keep the
+  client; after both, `http: (request) => Response | undefined` answers the
+  app's other routes (an auth endpoint), with CORS headers added. Keep the
   rules both run in a file with no Convex import (`convex/tiles.ts`). Each
   test starts an empty stand-in, including with `database: false`. Remote
   servers stay shared. Only `test` and `agent --test` share an ancestor's server,
   saying so; `verify` refuses an answering local server, including an ancestor's.
+- **The socket origin of a test build.** `test` and `verify` start the
+  stand-in at the socket origin the build reads, when that origin is a loopback
+  address with a port (`ws://127.0.0.1:3210`). With a cloud origin, no stand-in
+  starts and the tests run against that deployment. A setting
+  (`"env": ["CONVEX_SOCKET_URL"]` in app.json, read as
+  `import.meta.env.CONVEX_SOCKET_URL`) has the same value in a test or check
+  build as in any build: the environment's, else `.env.local`'s, else `.env`'s,
+  else the default in app.ts. Give tests, checks and drives the stand-in's
+  origin in the environment:
+  `CONVEX_SOCKET_URL=ws://127.0.0.1:3210 bun exact.mjs verify`.
 - **Driving a native host against a real deployment.** The driver seeds a
   native host's randomness (`EXACT_AGENT_SEED`, 1 by default), so two launches
   draw the same session id and Convex answers the second's writes with the
@@ -2271,8 +2289,9 @@ out (LLP 1157).
 - **Hosts.** The web, macOS, iOS, Linux and Windows. A worker-placed source
   and any other host have no socket to send on. There, and for a read that
   need not be live, use Convex's HTTP client under `net.fetch`: `new
-  ConvexHttpClient(CONVEX, { logger: false })` from `convex/browser` (its
-  default logger calls `Math.random()`, which a data module refuses), then
+  ConvexHttpClient(CONVEX, { logger: false })` from `convex/browser` (`{ logger:
+  false }` avoids its default logger drawing ambient `Math.random()`, which
+  excludes the resource from launch bake and SSR caching), then
   `await http.query(api.messages.list, { channel })`.
 
 #### Convex Auth
@@ -2548,11 +2567,9 @@ if (!res.ok) throw new Error((await res.json()).message);
 - **`@supabase/auth-js`, and so `@supabase/supabase-js`.** The build refuses
   both for their uses of the DOM's and Node's globals: the Auth client reads
   `window`, `location`, `localStorage` and `navigator.locks` on browser-only
-  paths, and Realtime's socket factory reads `process`. With that refusal
-  lifted, Auth still fails: each session call reads `Date.now()`, which every
-  executor refuses (LLP 1027.000). The umbrella client with `accessToken`
-  would serve tables, Storage and Functions, at 403 KB of web JavaScript to
-  these three packages' 92 KB.
+  paths, and Realtime's socket factory reads `process`. The umbrella client
+  with `accessToken` would serve tables, Storage and Functions, at 403 KB of
+  web JavaScript to these three packages' 92 KB.
 - **Realtime.** Its socket outlives an answer; `QUEUE.md`, "A stream that can
   send: Supabase Realtime without polling".
 
@@ -2859,8 +2876,9 @@ to UIKit's projected rest when a drag ends; macOS eases there when a trackpad
 lifts (from where its momentum would carry the scroll) or once a mouse wheel
 stops, on a scroller that has its `scroll-snap-type` when it first shows (one
 that gains it later, or a reused list row that lacked it, glides as AppKit
-flings it); Android aims its fling there; a Linux or Windows wheel moves one position
-a notch, finer ticks adding up to a notch first. On iOS, areas whose snap
+flings it); Android aims its fling there; on Linux and Windows a whole wheel
+notch moves one position at once, and finer ticks scroll freely and glide to
+rest once the wheel stops. On iOS, areas whose snap
 positions (alignment and `scroll-margin` applied) are each multiple of the
 scrollport, every one `scroll-snap-stop="always"` with nothing insetting the
 snapport, page as UIKit's `isPagingEnabled` (SwiftUI's `.paging`) does. An oversized area stays freely scrollable while it covers the snapport.
@@ -2979,7 +2997,10 @@ spacing. Absent means the platform's spacing, not zero; title-to-subtitle
 spacing stays the platform's. `align-items` and `justify-content` accept only
 `center`. `-exact-control-size` takes `mini`, `small`, `medium`, `large`;
 `-exact-corner-style` takes `dynamic`, `small`, `medium`, `large`, `capsule`.
-Both are style rows admitted only on native buttons, including in a class.
+Both are style rows admitted only on native buttons, including in a class;
+`-exact-control-size` written on a segmented control (a `tablist` or
+`radiogroup`) sizes it as the platform's segmented control of that size
+(`large` is SwiftUI's large segmented picker on iOS).
 With explicit `appearance="auto"`, `border-radius` sets the authored radius
 and wins over the named corner style; under the default it makes the button bare.
 `padding` and its longhands set content insets. Absent leaves the native
@@ -3107,10 +3128,11 @@ custom circle.
 `appearance="none"` without `buttonStyle`. It is a styleable host-policy prop;
 its names and allowable branches
 are checked against `schema.json`'s `buttonStyles`. Backgrounds, borders,
-shadows, filters, `font-family`, other typography or inner layout and
-`-exact-press-scale` are refused with `lower-button-style-attr`, naming a custom
-`button` as the alternative. A native button still takes size, place, opacity
-and transform rows. Hosts implementing the measure hook supply its fitting
+shadows, filters, `font-family`, `overflow` and `direction` are refused with
+`lower-button-style-attr`, naming a custom `button` as the alternative. A native button still takes size, place, opacity
+and transform rows, and `-exact-layout-transition`: it takes its new size at
+once and moves by its centre, so a button pinned by one edge that changes width
+shows that edge off its place until the move settles. Hosts implementing the measure hook supply its fitting
 size before the first frame, including height-for-width; hosts without it
 keep the existing intrinsic-size report. Test the actual
 platform look; macOS can report stand-ins for gap, subtitle and wrapping.
@@ -3130,6 +3152,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | `button` (`buttonStyle`, native by default) | `UIButton` |
 | `list appearance="auto" listStyle="inset-grouped"` of `section`s (`header`, rows, `footer`) | `UICollectionView` list, as Settings ([human guide](contract-for-humans.md#choosing-a-native-button)); a row of your own parts starts and ends at the cell's margin, as UIKit's own rows do, so write no padding at its ends. Android shows Material's list items, with no line between rows |
 | the same, `listStyle="plain"`, each `section`'s `header` one letter (Contacts) | the list with UIKit's A–Z section index at its trailing edge, when every section has a row; sections above the letters (Favorites) stay out of it; a name that starts with no letter A–Z goes under `#`, not nowhere. Its headers pin as the list scrolls, over UIKit's blur; a `grouped` list's scroll away |
+| the same, `listStyle="sidebar"`, a list of places to go (folders, sections) | UIKit's sidebar list (`.sidebar`) at every width: its ground, no separators; the web, the Mac and the painted hosts draw the plain list |
 | a `section`'s `header` holding boxes of your own, not one `text`: `header` › `row gap=8 align-items="center"` › a sized `image` (or a box around one) and a `text` | UIKit's header holding your views (an avatar beside a name), laid out as you wrote them and starting at the cell's margin, so write no padding at its ends; a `padding-left` or `padding-right` you write is from the card's edge, as UIKit's header view spans the card (16 for a hand-built view pinned 16 inside it). Above and below them is UIKit's header inset, 10 points; `padding-top` and `padding-bottom` on the `header` replace it (12 for a hand-built header view's). Pinned in a plain list as a one-text header is, and one VoiceOver heading named by its texts (a header that holds a button keeps each part its own element). Several bare `text`s are refused: put them in a `row` or a `column`. A `footer` holds one `text` |
 | `list` with no `appearance`, its rows down the page (each child is a row) | a plain list's cells: UIKit's separators, the cell's grey ground while a row is pressed, the row selected under the screen it pushed. Draw none of it, and no inset either: a row's content stands at the cell's margin (16 at each end; UIKit's, 20 in an iPhone's landscape) where you write no padding, the row `border-box` (LLP 1138); write a padding to choose your own. The row is your box; a border you write on a row is yours and replaces the separator there (`border-bottom="none"`: none), and `appearance="none"` keeps rows of your own (a transcript, a feed of cards). The Mac shows a table, the web and the Linux desktop one line between rows, Android none (LLP 1115.000 D16) |
 | `delete=remove(id)` on either list's row (`disabled` beside it: no delete) | the cell's swipe action Delete, which a full swipe performs (`contract vocab swipe`) |
@@ -3142,7 +3165,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | `select` of `option`s (no wider than what holds it, however long its options) | a pop-up button with its menu |
 | `progress value=done max=goal` (a goal, an upload; as wide as what holds it) | `UIProgressView`, tinted by `accent-color` (LLP 1116 D8); never a drawn track and fill |
 | `progress` (no `value`) | `UIActivityIndicatorView`, `.large` from a 37-point box (LLP 1069.001); on Android Material's circular indicator, turning (LLP 1115.001 D9) |
-| `popover="auto" role="menu"` of `button`s, opened by `popovertarget` (a row whose `popovertarget` names another menu: its submenu; one naming any other popover opens it from the menu's own invoker, Exact's menu rule; a `role="group"` box of rows with an `aria-label`: a titled section) | `UIMenu`, nested; a section an inline `UIMenu(title:)` (LLP 1021) |
+| `popover="auto" role="menu"` of `button`s, opened by `popovertarget` (a row whose `popovertarget` names another menu: its submenu; one naming any other popover opens it from the menu's own invoker, Exact's menu rule; a `role="group"` box of rows with an `aria-label`: a titled section) | `UIMenu`, nested; a section an inline `UIMenu(title:)` (LLP 1021). On Android's Material 3 dropdown menu, an explicitly written `background-color` (composited opaquely over the menu surface, with legible ink derived from its luminance) and a uniform circular `border-radius` (clamped to half the menu's shorter side) are honored on the popover container; `border`, `color`, `box-shadow`, `padding` and width stay Material's (LLP 1115.001 D10) |
 | `dialog role="alertdialog" aria-label="Remove book?"` of a `text`, its action(s) and one Cancel; or a `text` and one closing button alone | `UIAlertController(.alert)`: the label its title, the text its message; the one-button alert when it has no action (LLP 1115 D6; recipe [below](#a-confirmation)) |
 | a `dialog` whose own `background-color` or `background-image` you write (your panel, your colours), of any rows | HTML's top layer (LLP 1035.001 D11): presented full screen over whatever is up, a sheet included, with no transition of UIKit's, laid out as written and centred in the window, over UIKit's 20% dimming (a `::backdrop` block's `background-color` in its place, below). Its `animation` is its entrance; removed by an `if`, it stays until its `-exact-exit-animation` ends. `closedby="any"` closes it on a tap outside its box, Escape and VoiceOver's escape are its close request, and a field in it is centred above the keyboard. A box in the page with `z-index` stays under every sheet: use this |
 | any other `dialog` (a field, Save, Cancel), opened by `showModal(id)` or a button's `command="show-modal"` | a sheet as tall as its content, up to the large detent, its content laid out as written and centred across it. The `dialog` has `fit-content` width, as in HTML. Put `width="100%" box-sizing="border-box"` on the `dialog` itself to fill the sheet between its side insets; a percentage width on a child alone resolves against the dialog's width. `close(id)`, its `command="close"` button or a swipe down closes it. `closedby="none"` refuses the swipe, `"any"` also takes a tap on the page behind, and a dismissal the person made fires `cancel` (LLP 1115.000 D11.5). A `header` as its first child is the sheet's bar, below |
@@ -3789,6 +3812,16 @@ call `fastSeek(id, seconds)`, which seeks each time it runs. `load(id)` loads th
 source again: a retry after an `error`, or a file written since. Both name the
 element by its `id`, as `focus` does.
 
+For a URL-backed `video`, gate a custom PiP button on the bool field
+`pictureInPictureEnabled` of an `exactPage()` resource. Its press calls
+`requestPictureInPicture("clip")`. Bind `enterpictureinpicture` and
+`leavepictureinpicture` on the video to reflect the actual presentation,
+including a change from the player's own controls. A refused request fires
+`pictureinpictureerror(reason)`. The browser needs transient user activation.
+A task or a reply can start PiP only while that activation still holds.
+`exitPictureInPicture()` closes the floating video. The image options below
+apply only to images. [Host support](reference.md#video-picture-in-picture)
+
 Pictures that are not a video (a page a server streams as JPEG frames, a
 camera's stills) float in the platform's picture-in-picture window with
 `requestPictureInPicture("id")` on the `image` that shows them: the window
@@ -4028,6 +4061,15 @@ axis and a second pointer before interception stay with the hosted view.
 A `modal` route's sheet takes an up-and-down drag the same way: the view keeps
 it only if it made the request before the crossing move, so a map in a sheet
 pans every way and a button there lets the sheet be dragged by it.
+A control that needs one drag axis while leaving the other to enclosing
+scrollers (such as a horizontal scrubber inside a vertical `scroll` under an
+authored drawer `pan`) instead overrides `NativeModule.dragAxes(view)`
+(`ExactExtension.dragAxes(view)` for package views) to return
+`NativeModule.DRAG_HORIZONTAL` or `NativeModule.DRAG_VERTICAL` without calling
+`requestDisallowInterceptTouchEvent` on down. The declared axis beats an
+ancestor `pan`, same-axis scrollers and sheets once movement passes touch slop,
+while exclusive Exact gestures (`swipe`, `transform`, `height`, `group`/`lift`
+or a `pan` on the hosted element itself) still win.
 See the [Android module seam](../host/android/README.md).
 
 ### Native views: accessibility
@@ -5021,9 +5063,18 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   on it), draw the header as written. What the compiler cannot see (a value computed as
   the app runs) iOS keeps out of the bar.
 - On the other targets:
-  - **Android's top app bar and tvOS's bar leave out a readout**, and Android the title's
-    own parts too: the subtitle, the avatar and the tap on the title. The Mac's toolbar
-    takes a header only when it has a place for every part: the heading, the first text
+  - **Android's top app bar and tvOS's bar leave out a readout**, and Android also leaves
+    out the title's avatar, glyph-line subtitles and tap on the title (plain-text subtitles
+    after the heading project into Material's small top app bar, LLP 1115.001 D11).
+    Projected bars own their container height on every projecting host (UIKit's bar on iOS,
+    AppKit's toolbar and 48 pt sheet title row on macOS, and Material 3's 64 dp small app
+    bar expanding with `font_scale` on Android pushed and `modal` sheet routes) and ignore
+    `height` or `min-height` written on `header`. When a route needs a specific authored bar
+    height (such as a 56 dp compact sheet toolbar), set `navigationBar="none"` on the route
+    or `appearance="none"` on `header` and size it in flow (for example `min-height=56`, so
+    large text still grows the header while keeping the sheet's native container, scrim,
+    detents, drag gestures and TalkBack pane title).
+    The Mac's toolbar takes a header only when it has a place for every part: the heading, the first text
     after it (in a box or not) as the window's subtitle, buttons whose face is words,
     symbols, dots and at most one picture, readouts of words, symbols and dots, one
     search field and a tablist of two or more tabs that each show a title alone.
@@ -5132,6 +5183,14 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   tablist links, in the `footer` the sidebar shows, or a radio or a tab of its group), a
   development build on iOS 26 and later writes the reason to `logs` while Exact's own
   tab container shows the tabs. To see it, drive iOS with `--chrome platform`.
+- **A row of your own above the tab bar**: a row written between the panels and the root
+  tablist that the tablist does not name keeps its own box and look, and on iOS sits on
+  the shown tab bar where the web puts it above the tab strip, with the routes' content
+  ending at its top. Write the tablist in flow at the end of a flex column whose child
+  holding the panels grows (`flex=1`), and the row in that column between the two, or
+  after the panels inside that child where it is itself such a column. Elsewhere, such
+  as a column beside the tablist, a tablist placed with `position="absolute"` or moved
+  first with `order`, iOS leaves the row under the shown bar (LLP 1083.000 D4).
 - A tab bar that minimizes as content scrolls (`tabBarMinimizeBehavior`) is not a
   Contract word: unsaid, the bar is UIKit's default, and an app that wants it sets it
   from the `tabs` hatch, which hands it the `UITabBarController` (docs/reference.md,
@@ -5216,7 +5275,12 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   `medium`, a point height, a percentage of the sheet's maximum height (`"45%"`,
   React Native's `sheetAllowedDetents: [0.45]`; above 0% and at most 100%) or
   `fit-content` (the route's content height; a menu or
-  a short dialog), which goes alone or as `"fit-content large"`. Write a share of
+  a short dialog), which goes alone, as `"fit-content large"`, or last after
+  ascending stops below `large` as a content-height ceiling (e.g.
+  `"medium fit-content"`, `"50% fit-content"`, `"300 fit-content"`: preceding
+  stops at or above content height are omitted, so short content opens fitted
+  and tall content opens at the preceding stop and expands to content height
+  within the available screen). Write a share of
   the screen as a percentage, never points computed from a measure. Heights go
   shortest to tallest on every screen, as UIKit takes them: before `large`, which
   goes last, use one kind (points, or percentages with `medium` as half), each
@@ -5396,8 +5460,8 @@ and `then`s (`TIMER_FIRE_LIMIT`), those that change nothing included; the rest i
 refused, what committed is kept, and the clock stays at the last one's time. A
 fast `every` under a long `clock +N` can reach it: tick slower or move the clock in steps.
 A firing whose action changes nothing commits nothing: it wrote no state a new value, and
-sent, refreshed and commanded nothing. Where a binding, derive or resource argument reads
-`performanceNow()`, every firing commits and shows the time.
+sent, refreshed and commanded nothing. Where a binding, derive, or a resource's argument,
+`when` or `for … in` list reads `performanceNow()`, every firing commits and shows the time.
 
 Use `change(action)` for work that must follow an input change, such as reading
 layout or issuing a host command:
@@ -5600,8 +5664,9 @@ component App
 
 - **Timelines:** `scroll-timeline` (or `-name` and `-axis`) on a scroller is its offset;
   `view-timeline` (`-name`, `-axis`, `-inset`) on any node is that node crossing its nearest
-  scroller. `animation-timeline` names one, or is `scroll()` or `view()`; a sibling's name
-  needs `timeline-scope` on a shared ancestor. One timeline per node and kind.
+  scroller. `animation-timeline` names one, or is `scroll()`, `view()`, or `none` (detached,
+  so the animation never advances on the clock); a sibling's name needs `timeline-scope` on a
+  shared ancestor. One timeline per node and kind.
 - **Ranges:** `animation-range` takes lengths and percentages of the timeline, and on a view
   timeline `cover`, `contain`, `entry`, `exit`, `entry-crossing` and `exit-crossing`, each
   with an optional length or percentage.
@@ -5631,6 +5696,11 @@ with `transition="none"`.
 Computed animation longhands cannot accompany a literal list in `animation` or
 another longhand. For a list that changes with state, compute the complete `animation`
 shorthand, including each animation's play state or duration.
+
+On iOS and iPadOS, a touch pinch reports its scale and viewport midpoint
+alongside a scroll. Use `pinchrelease` to [change a grid’s columns](#changing-a-grids-columns)
+when either finger lifts; keep buttons (and `wheel` with `ctrlKey` on desktop)
+for hosts where `pinchrelease` is silent.
 
 For drawing and pointer-tracking, `pointerdown`, `pointermove` and `pointerup`
 hand an action that takes it a `PointerEvent` (`offsetX`/`offsetY` from the
@@ -5732,6 +5802,22 @@ finger, and `"automatic"`, the default, is the platform's. iOS and tvOS set it a
 `preferredMenuElementOrder`; the web, the Mac and the other hosts always show the rows
 as written, so they have nothing to apply.
 
+A pick closes a native menu unless the author keeps it open, for a menu that takes several
+picks in a row, such as a filter's tags. `keepsMenuPresented=true` on a menu's or a
+submenu's popover column keeps it open for that column's own rows, not for the rows of
+the submenus they open; on a row it says it for that row, and `false` there closes the
+menu again. Those rows leave out `popovertargetaction="hide"`, which still closes the
+menu, as it does on the web; so does a row that follows a link or opens a dialog or
+another popover. iOS sets UIKit's `keepsMenuPresented` on the row and, after each pick,
+updates the open menu in place: its checks, titles and subtitles, rows that come or go,
+and an open submenu's header. Two UIKit limits apply on iOS: a row that hides only its
+submenu closes the whole menu, and a bar button's menu closes when the button's image
+changes. A long-press menu that a hardware keyboard's menu key opens is an edit menu,
+which UIKit cannot update, so it closes at every pick. The web already keeps a menu open
+until a row hides it. macOS, tvOS, Android,
+Linux and Windows close the menu at every pick, and it shows the new checks when it
+opens again.
+
 #### Ask Siri
 
 On iOS 27, where the new Siri is available, UIKit adds its Ask Siri item to a
@@ -5760,6 +5846,44 @@ Windows and the terminal have no tip system and show none: put nothing essential
 A plan that binds `tip` links the `tips` capability (TipKit and SwiftUI on Apple). The
 driver's `state.tips` lists each tip's TipKit status, whether it shows and what it points
 at. Recipe: `tips`.
+
+#### Changing a grid's columns
+
+Pocket Lab groups frames into fixed-height rows keyed by row number. Give
+each cell its frame's stable id (`frame-0`, `frame-1`, …). Before changing
+columns, read the hit cell and its vertical position inside the grid. The
+keyed scroll restores that position for the frame's new row. Its column
+follows its index in the new layout. This example uses an untransformed
+list with zero border and padding. The wheel's offsets are from its content box.
+
+```contract
+component Grid
+  state columns = 4
+  state wheelColumns = 4
+  action reflow(next: number, x: number, y: number)
+    let cell = match elementsFromPoint(x, y).filter(id => id.startsWith("frame-")).at(0) { case some(id) => id, case none => "" }
+    let index = match parseNumber(cell.slice(6)) { case some(n) => n, case none => -1 }
+    if index >= 0 and next != columns
+      let top = frame(cell).y - frame("grid").y
+      columns = next
+      scrollIntoView("grid", floor(index / next), offset=-top)
+  action pinched(scale: number, x: number, y: number)
+    let next = min(7, max(2, round(columns / scale)))
+    reflow(next, x, y)
+    wheelColumns = next
+  action wheelZoom(e: WheelEvent)
+    if e.ctrlKey and e.deltaY != 0
+      preventDefault()
+      let next = min(7, max(2, wheelColumns + e.deltaY / 100))
+      wheelColumns = next
+      reflow(round(next), frame("grid").x + e.offsetX, frame("grid").y + e.offsetY)
+  view
+    list id="grid" appearance="none" virtualized=true height="100%" pinchrelease=pinched wheel=wheelZoom
+      for r in range(ceil(10000 / columns)) key=r
+        row
+          for c in range(min(columns, 10000 - r * columns)) key=c
+            box id=`frame-${r * columns + c}` width=`${100 / columns}%` height=80
+```
 
 #### A list inside a draggable sheet on iOS
 
@@ -6853,9 +6977,10 @@ report.
 
 `perf frames health` exposes the metrics. `state.frameHealthUI` contains only the
 card's visibility and window-local bounds, marked as host controls outside app nodes.
-On iOS 18 and later the card's face shows every UI update of the app on its screen and
-the main thread's work, which it measures only while it shows; `perf frames` reports
-Exact's own frames (LLP 1079.000 §7.4).
+On iOS 18 and later the card's face shows every UI update of the app on its screen, how
+much of each window's time the main thread was held up past one refresh, and its longest
+hold-up, which it measures only while it shows; `perf frames` reports Exact's own frames
+(LLP 1079.000 §7.4).
 Embedders opt in by passing a host view as `DevMenu.install`'s `frameHealthContainer`.
 
 `app.json` may set `"frame_health": { "mode": "off" }` or `"core"`. Without a mode, a
@@ -7140,6 +7265,9 @@ Actions follow the responder chain to the eligible window; an embedder opts in b
 passing `frameHealthContainer` to `DevMenu.install`. The standalone adapter supplies its
 host slot. The card takes the clicks within its bounds and moves without changing the
 app's viewport. Details shows within the card on both platforms, with the app's frames.
+Clear starts a new measurement on both platforms, discarding the figures, charts and
+retained hitches for every source the card measures. It preserves the paused state and
+the app's requested frame rate. On iOS this also clears the screen-update measurements.
 Active reader updates are coalesced at half-second intervals across the process.
 Lifecycle changes may publish immediately; there is no idle publication timer, and only
 an iOS card measuring the screen reads on a timer of its own, twice a second while it
@@ -7609,9 +7737,15 @@ Fixtures keep request validation, file-read grants and upload limits, deadlines,
 response limits and native HTTP caching. Native prefetch and its foreground
 fallback use the same fixture. A web response and its clones keep the request URL
 and read-only headers.
-Unmatched URLs still go to the network. These are immediate, buffered responses;
-streams, redirects and `exactBodyTo` are not supported. See the
-[authored-test grammar](contract-grammar.md#authored-tests) for limits.
+Unmatched URLs still go to the network. `answer fetch` covers buffered HTTP
+responses; redirects and `exactBodyTo` are not supported. For HTTP(S)
+`exactStream` event and byte streams, use `answer stream "<prefix>" [method POST]
+with 200` followed by indented `event`, `bytes`, `end` or `fail` lines with
+cumulative `after <ms>` delays, and `pass stream "<prefix>"` to disarm it.
+`after 0` events land on `clock data`; later events park across `clock settle`
+and advance on `clock +<ms>`, letting a test interact mid-stream without a live
+server. See the [authored-test grammar](contract-grammar.md#authored-tests) for
+limits.
 
 To write through the app's own server as another person, `request POST "/items"
 {"title": "Bread"} as grace` is the driver calling it (`Authorization: Bearer grace`,
@@ -8069,7 +8203,7 @@ on the web, macOS, iOS, Android and Linux. `action act(s: Selection)` gets `s.te
 `s.end` in the node's own text ("" at 0, 0 when nothing there is selected).
 On web, macOS and Linux, `s.rects` is a list of `Geometry` snapshots for the selected
 fragments in viewport space. It is empty when cleared. iOS and Android report an empty list.
-`removeAllRanges()` clears the reader selection, and
+`removeAllRanges()` clears the reader selection on web, macOS and iOS, and
 `setSelectionRange(id, start, end[, direction])` selects a `text` on web and
 macOS using source UTF-16 offsets. Both report changed parts through
 `selectionchange`; see [text selection](contract-grammar.md#text-selection).
@@ -8382,10 +8516,26 @@ a label inside a button, link or other control, or in a `header`, `nav`,
 `footer`, toolbar, tablist or menu, is not selectable, while an `article`'s text
 and other content text is (so put prose a reader copies in `article`, not a
 `header`). On iOS `auto` is UIKit's, where a label selects nothing: write
-`user-select="text"` on prose a reader copies (on the text or anything above
+`user-select="text"` on prose a reader copies (on the text or a container above
 it), and a long press or a double tap there selects a word with the system's
-handles and its Copy, Look Up, Translate and Share menu, one paragraph (one
-`text`) at a time. A label inside a control stays unselectable unless the
+handles and its Copy, Select All, Look Up, Translate, Search Web and Share menu.
+Putting `user-select="text"` on a container around multiple selectable `text`
+paragraphs spans all of them with one shared selection (`SelectionDocument`),
+provided there is more than one selectable paragraph, none of them has a
+`contextmenu`, context popover or inline context menu, and no scroll container
+or pressable sits between the touched paragraph and that container. A `user-select="all"` container spans all of its selectable paragraphs as one
+atomic unit when none of them has a `contextmenu`, context popover or inline
+context menu (even across a nested scroll container or pressable, per CSS UI 4
+§6.1). A selectable paragraph inside a scroll container below a
+`user-select="text"` container (such as a horizontally scrolling code box inside
+a comment) joins the outer shared selection while a selection started outside
+the scroll container is active, while a selection started inside the scroll
+container stays within it. On both macOS and iOS, Copy joins separate selected `text` blocks with a
+blank line (`\n\n`), so a code block whose lines should copy with single line
+breaks belongs in one `text` with `white-space="pre"` (using inline runs for
+highlighting). Tapping outside an active iOS selection clears it, and
+`removeAllRanges()` clears it from Contract. A label inside a control stays
+unselectable unless the
 `text` is said on it or inside the control. On the web `auto` leaves the
 choice to the page's stylesheet, but a control's label (a button, link,
 pressable or control role) is not selectable there either; a text's own runs
@@ -8394,8 +8544,8 @@ UI 4 has it (a path, a device code): on the web and macOS one click in it
 selects all of it, and a drag, a Shift-click
 or Shift with an arrow that reaches into it takes it whole. On iOS a long
 press or a double tap in it selects it instead of a word, and a tap selects
-nothing, as on a `UITextView`; an element around a paragraph selects that
-paragraph (one selection is one paragraph there). An inline run that says
+nothing, as on a `UITextView`; an element around one or more paragraphs selects
+all of its paragraphs together. An inline run that says
 `all` is selectable in text that is not (a label, a `header`), alone, on
 all three. Text that presses (`press=`) still presses on each click or
 tap; on macOS it does not select, and on iOS a tap while it holds a
@@ -8465,6 +8615,8 @@ is the large title's, any other's the inline title's), on the Mac in a modal
 route's sheet title. The Mac's window title keeps AppKit's font, which no public
 API changes. A heading inside an iOS pressable title group takes the same
 authored typography over the bar's headline font.
+On an iOS route, set the inline and large title, text item and Back title fonts
+through the header's `font-family` or through a Swift hatch, choosing one per route.
 On iOS, a route's level-1 heading gives a large navigation title; other levels
 give an inline title. Set UIKit's `largeTitleDisplayMode` through a native access
 hatch to change presentation while keeping the semantic rank. Check the host's

@@ -132,6 +132,10 @@ pub struct MotionSync {
     /// or booted): a node it already knew that has no filter kept moves from
     /// `none`. `None` for a list that never interpolates.
     pub filters: Vec<(u64, Option<exact_motion::FilterValue>, bool)>,
+    /// Each synced box's `path()` clip (LLP 1003.003 D6): `None` for any
+    /// other clip, for an SVG element (its scene reads the authored clip), and
+    /// for a box that is not rendered, which forgets what moved it.
+    pub clips: Vec<(u64, Option<exact_motion::ClipValue>)>,
 }
 
 impl MotionSync {
@@ -167,6 +171,7 @@ impl MotionSync {
                     f.as_ref().filter(|f| !f.0.is_empty()).map(|_| *node)
                 }),
             )
+            .chain((self.clips.iter()).filter_map(|(node, clip)| clip.as_ref().map(|_| *node)))
             .collect();
         moving.sort_unstable();
         moving
@@ -229,15 +234,22 @@ impl MotionSync {
         for (node, filter, new) in &self.filters {
             engine.observe_filter(*node, filter.clone(), *new);
         }
+        for (node, clip) in &self.clips {
+            engine.observe_clip(*node, clip.clone());
+        }
         for (node, clock) in &self.clocks {
             engine.set_animation_clock(*node, clock.as_deref());
         }
+        // Apply timeline bindings before animations so a new animation added
+        // alongside a timeline switch never inherits the old timeline's progress.
+        for (node, source, _) in &self.timelines {
+            engine.set_drag_timeline(*node, *source);
+        }
+        for (node, _, binding) in &self.timelines {
+            engine.set_animation_timeline(*node, *binding);
+        }
         for (node, animations) in &self.animations {
             engine.set_animations(*node, animations)?;
-        }
-        for (node, source, binding) in &self.timelines {
-            engine.set_drag_timeline(*node, *source);
-            engine.set_animation_timeline(*node, *binding);
         }
         Ok(())
     }
@@ -504,7 +516,9 @@ impl Kernel {
     /// placed in. That is its parent, except for the root of a virtualized
     /// list's row: its wrapper (the node carrying `listItemKey`) exists only
     /// to position it, so the row is placed in the list content and a wrapper
-    /// moving is the row moving. `None` too while it or an ancestor is
+    /// moving is the row moving. A native button's is its centre with no size:
+    /// the platform draws its chrome at its laid-out size, so only its place
+    /// moves (LLP 1069.011 D6). `None` too while it or an ancestor is
     /// `display: none`: it has no box, and one shown again is first seen, as
     /// CSS starts no transition from `display: none`.
     pub fn layout_box(&self, key: NodeKey) -> Option<Value> {
@@ -532,12 +546,13 @@ impl Kernel {
         let parent = parent.filter(|_| self.host_block(node.id).is_none());
         let (px, py) = parent.map_or((0.0, 0.0), |p| (p.frame.x, p.frame.y));
         let f = node.frame;
-        Some(Value::four(
-            (f.x - px) as f64,
-            (f.y - py) as f64,
-            f.width as f64,
-            f.height as f64,
-        ))
+        let (x, y) = ((f.x - px) as f64, (f.y - py) as f64);
+        let (w, h) = (f.width as f64, f.height as f64);
+        Some(if arena.is_native_button(key.index) {
+            Value::four(x + w / 2.0, y + h / 2.0, 0.0, 0.0)
+        } else {
+            Value::four(x, y, w, h)
+        })
     }
 
     /// The border sides a node paints in `currentcolor` (CSS's initial
@@ -841,6 +856,27 @@ impl Kernel {
                     };
                     sync.animations.push((motion_node(d.key), row));
                 }
+                if d.style.rare.clip_path.motion().is_some() {
+                    sync.clips.push((motion_node(d.key), self.clip_value(&d)));
+                }
+                stack.extend(d.children());
+            }
+        }
+        // @ref LLP 1003.003 D6 — a subtree detached, attached or moved: each
+        // clip below it is observed as it is rendered now, so one no root
+        // reaches stops, and one attached again takes its clip at once.
+        for key in &receipt.reparented {
+            let Some(node) = self.node_by_key(*key) else {
+                continue;
+            };
+            let mut stack = vec![node.id];
+            while let Some(id) = stack.pop() {
+                let Some(d) = self.node(id) else {
+                    continue;
+                };
+                if d.style.rare.clip_path.motion().is_some() {
+                    sync.clips.push((motion_node(d.key), self.clip_value(&d)));
+                }
                 stack.extend(d.children());
             }
         }
@@ -937,6 +973,29 @@ impl Kernel {
         row
     }
 
+    /// A box's clip as a transition moves it (LLP 1003.003 D6): its `path()`
+    /// while it is rendered, `None` otherwise and for an SVG element, whose
+    /// scene reads its authored clip (D1). Rendered: no `display: none` on
+    /// it or an ancestor, and a root above it (CSS Transitions 2 §3).
+    fn clip_value(&self, node: &crate::kernel::NodeRef<'_>) -> Option<exact_motion::ClipValue> {
+        if node.node_type.is_svg_element() || node.node_type == NodeType::Svg {
+            return None;
+        }
+        let clip = node.style.rare.clip_path.motion()?;
+        let arena = self.arena();
+        let mut slot = node.key.index;
+        loop {
+            if arena.style(slot).display == Display::None {
+                return None;
+            }
+            match arena.parent(slot) {
+                Some(parent) => slot = parent,
+                None => break,
+            }
+        }
+        arena.is_root(slot).then_some(clip)
+    }
+
     /// Whether the node or an ancestor is `display: none`: CSS runs no
     /// animation there (CSS Animations 1 §3).
     fn hidden(&self, node: &crate::kernel::NodeRef<'_>) -> bool {
@@ -1003,6 +1062,7 @@ impl Kernel {
             // with no row. The engine keeps nothing for a settled `none`.
             let filter = filter_value(&node.style.filter);
             sync.filters.push((id, filter, new));
+            sync.clips.push((id, self.clip_value(&node)));
             if node.node_type.is_svg_shape() {
                 let targets = self.svg_targets(*key);
                 // A geometry row that is not a length now (a percentage)

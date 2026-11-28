@@ -63,6 +63,8 @@ package protocol FlightHosting: AnyObject {
     func landInside(_ view: PlatformView)
     func reset()
     func isFlying(_ view: NodeView) -> Bool
+    /// Whether `view` or any ancestor is currently in an active flight.
+    func hasFlyingAncestor(_ view: PlatformView) -> Bool
     /// Each flight's slot placed on the pixel grid.
     func regridSlots()
     /// The slot a flying `view` lands in, while it flies.
@@ -76,6 +78,16 @@ package protocol FlightHosting: AnyObject {
     func frame(_ id: UInt32, _ frame: NSRect) -> Bool
     #else
     func frame(_ op: BatchOp) -> Bool
+    #endif
+    #if os(iOS)
+    /// The leavers of a route change about to start, kept before a batch destroys the leaving route,
+    /// for `cross` to fly.
+    func hold(leaving: UIView, arriving: UIView, zoom: String?)
+    /// A route change UIKit runs on `coordinator`, from the route `leaving` to the route `arriving`: the
+    /// names both hold once fly alongside it (LLP 1013.004 D3). `zoom` is the `navigationSource` the
+    /// change zooms by, which carries its own element. What flies is cut out of `picture`, a picture of the
+    /// leaving route taken before. True when something flies.
+    func cross(_ coordinator: UIViewControllerTransitionCoordinator, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> Bool
     #endif
 }
 
@@ -91,6 +103,7 @@ package final class NoFlights: FlightHosting {
     package func landInside(_ view: PlatformView) {}
     package func reset() {}
     package func isFlying(_ view: NodeView) -> Bool { false }
+    package func hasFlyingAncestor(_ view: PlatformView) -> Bool { false }
     package func regridSlots() {}
     package func slot(of view: NodeView) -> PlatformView? { nil }
     package func owns(_ view: PlatformView) -> Bool { false }
@@ -98,6 +111,10 @@ package final class NoFlights: FlightHosting {
     package func frame(_ id: UInt32, _ frame: NSRect) -> Bool { false }
     #else
     package func frame(_ op: BatchOp) -> Bool { false }
+    #endif
+    #if os(iOS)
+    package func hold(leaving: UIView, arriving: UIView, zoom: String?) {}
+    package func cross(_ coordinator: UIViewControllerTransitionCoordinator, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> Bool { false }
     #endif
 }
 

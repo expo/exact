@@ -151,7 +151,8 @@ impl Em<'_> {
                     .into_iter()
                     .flatten()
                 {
-                    values.push(format!("{getter}()"));
+                    let g = scope.frame_binding(getter, frame.depth);
+                    values.push(format!("{g}()"));
                 }
             }
         }
@@ -257,8 +258,9 @@ impl Em<'_> {
                 _ => {}
             }
         }
+        let site = scope.operand(format!("\"{i}\""));
         Ok(format!(
-            "{{x:{x},ph:[{}],pw:[{}],est:{est},gap:{gap},init:{init},atEnd:{at_end},follow:{follow},manual:{manual},reach:{reach},keep:{keep},start:{},end:{},site:\"{i}\",animations:{}}}",
+            "{{x:{x},ph:[{}],pw:[{}],est:{est},gap:{gap},init:{init},atEnd:{at_end},follow:{follow},manual:{manual},reach:{reach},keep:{keep},start:{},end:{},site:{site},animations:{}}}",
             ph.join(","),
             pw.join(","),
             edges[0],

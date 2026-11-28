@@ -1408,46 +1408,46 @@ fn press_transforms_compose_and_bound_transitions_write_press_timing() {
     let plan = contract::compile(
         r#"component App
   state shown = false
+  state activeColor = "initial"
   action toggle
     shown = not shown
   view
     column
       view scale=(shown ? 1 : 0.01) press=toggle -exact-press-scale=0.92 transition="scale 200ms ease"
       view scale=(shown ? 1 : 0.01)
-      view press=toggle -exact-press-scale=(shown ? 1 : 0.9) transition="scale 300ms linear"
-      view press=toggle -exact-press-opacity=0.7 transition=(shown ? "none" : "opacity 250ms")
+      view press=toggle -exact-press-scale=(shown ? "" : 0.9) transition="scale 300ms linear"
+      view press=toggle -exact-press-opacity=0.7 transition=(shown ? "" : "opacity 250ms")
+        :active
+          color=(shown ? activeColor : "red")
 "#,
     )
     .unwrap();
     let output = crate::emit::emit(&plan, false, false).unwrap();
-    assert!(
-        output.js.contains(",\"--exact-scale\",\"\",()=>"),
-        "{}",
-        output.js
-    );
-    assert!(output.js.contains(",\"scale\",\"\",()=>"), "{}", output.js);
-    assert!(
-        output.css.contains("scale 0s,--exact-scale 0.3s linear 0s"),
-        "{}",
-        output.css
-    );
-    assert!(output
-        .js
-        .contains(r#"--exact-press-timing:{\"scale\":[300.0,0.0,\"linear\"]}"#));
-    assert!(output.js.contains(",\"--exact-press-timing\",\"\",()=>"));
+    assert!(output.css.contains("scale 0s,--exact-scale 0.3s linear 0s"));
+    for needle in [
+        ",\"--exact-scale\",\"\",()=>",
+        ",\"scale\",\"\",()=>",
+        r#"--exact-press-timing:{\"scale\":[300.0,0.0,\"linear\"]}"#,
+        ",\"--exact-press-timing\",\"\",()=>",
+        ",\"{}\")",
+        "unset|initial|inherit|revert|revert-layer",
+    ] {
+        assert!(output.js.contains(needle), "{needle}:\n{}", output.js);
+    }
+    assert!(!output.js.contains(",\"0.9\")"), "{}", output.js);
 }
 
-/// LLP 1094.000 D2: a bound drag's files and `url` reach the page by the
-/// names `drag.js` hooks to admit them, so a DOM name of their own would
-/// pass them unadmitted.
+/// LLP 1094.000 D2, D14: a bound drag's files and names and its `url` reach
+/// the page by the names `drag.js` hooks to admit them, so a DOM name of
+/// their own would pass them unadmitted.
 #[test]
 fn a_drags_bound_data_is_written_by_the_names_drag_js_admits() {
     let plan = contract::compile(
-        "component App\n  state files = [\"assets/a.jpg\"]\n  state link = \"https://example.com/a\"\n  view\n    column draggable=true dataTransfer=DataTransfer(files=files, url=link)\n      text \"a\"\n",
+        "component App\n  state files = [\"assets/a.jpg\"]\n  state names = [\"A\"]\n  state link = \"https://example.com/a\"\n  view\n    column draggable=true dataTransfer=DataTransfer(files=files, names=names, url=link)\n      text \"a\"\n",
     )
     .unwrap();
     let js = crate::emit::emit(&plan, false, false).unwrap().js;
-    for name in ["data-datatransferfiles", "data-datatransferurl"] {
+    for name in ["data-datatransferentries", "data-datatransferurl"] {
         assert!(js.contains(&format!("\"{name}\"")), "{name}:\n{js}");
     }
     // And `draggable` as HTML's own attribute, which the browser drags by.
@@ -1457,15 +1457,15 @@ fn a_drags_bound_data_is_written_by_the_names_drag_js_admits() {
 
 /// A drag's `url` and `files` the compiler folds to constants are bound
 /// too, never written into the markup, so `drag.js` admits them as the
-/// runner does (LLP 1094.000 D1, D2).
+/// runner does (LLP 1094.000 D1, D2, D14).
 #[test]
 fn a_drags_constant_data_is_bound_for_drag_js_to_admit() {
     let plan = contract::compile(
-        "component App\n  view\n    column draggable=true dataTransfer=DataTransfer(files=[\"app:/data/a.pdf\"], url=`https://${\"example.com\"}/a b`)\n      text \"a\"\n",
+        "component App\n  view\n    column draggable=true dataTransfer=DataTransfer(files=[\"app:/data/a.pdf\"], names=[\"A\"], url=`https://${\"example.com\"}/a b`)\n      text \"a\"\n",
     )
     .unwrap();
     let js = crate::emit::emit(&plan, false, false).unwrap().js;
-    for name in ["data-datatransferfiles", "data-datatransferurl"] {
+    for name in ["data-datatransferentries", "data-datatransferurl"] {
         assert!(js.contains(&format!(",\"{name}\",")), "{name} bound:\n{js}");
         assert!(
             !js.contains(&format!("\"{name}\":")),

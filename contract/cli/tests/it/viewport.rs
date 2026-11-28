@@ -253,6 +253,32 @@ component App
 }
 
 #[test]
+fn a_postures_type_is_checked_when_its_value_is_unread_or_interpolated() {
+    for (ty, text) in [
+        ("number", "`${fold.devicePosture}`"),
+        ("bool", "`${fold.devicePosture}`"),
+        ("option<string>", "\"fold\""),
+        ("string[]", "\"fold\""),
+    ] {
+        let source = format!("shape Fold\n  devicePosture: {ty}\ncomponent App\n  resource fold = exactViewport() as shape Fold\n  view\n    text {text}\n");
+        let plan = contract::compile(&source).unwrap();
+        let why = match contract::bake(plan, boxed(NoData)) {
+            Err(contract::BakeError::Runner(RunnerError::Shape { resource, why })) => {
+                assert_eq!(resource, "fold");
+                why
+            }
+            other => panic!("devicePosture: {ty}: expected a shape refusal, got {other:?}"),
+        };
+        assert!(
+            why.contains("Fold.devicePosture") && why.contains("continuous"),
+            "{why}"
+        );
+        let repaired = source.replace(&format!("devicePosture: {ty}"), "devicePosture: string");
+        contract::bake(contract::compile(&repaired).unwrap(), boxed(NoData)).unwrap();
+    }
+}
+
+#[test]
 fn display_ratio_is_optional_host_data_and_updates_without_display_lengths() {
     let plan = contract::bake(contract::compile(
         "shape Viewport\n  devicePixelRatio: option<number>\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text \"Display\"\n",
@@ -660,6 +686,13 @@ fn bottom_toolbar_warns_only_for_a_proven_visit_under_native_tabs() {
     ] {
         check(&route.replace(toolbar, &block), &[]);
     }
+    check(
+        &route.replace(
+            toolbar,
+            &format!("{toolbar}                  if last == \"\"\n                    {row}\n                      spacer\n"),
+        ),
+        names,
+    );
     // Detail itself is pushed, but its Section parent starts a presented stack.
     let presented = route.replace("              else\n                Page", "              else if e.name == \"section\"\n                column navigationKey=`${e.id}` navigationPresentation=\"modal\"\n                  text \"Section\"\n              else\n                Page");
     check(&presented, &["typography", "swift", "single"]);
@@ -677,6 +710,7 @@ fn bottom_toolbar_warns_only_for_a_proven_visit_under_native_tabs() {
     for host in [
         r#"{"app":{"id":"dev.test.tabs","name":"Tabs"},"host":{"ios":{"deviceFamily":["ipad"]}}}"#,
         r#"{"app":{"id":"dev.test.tabs","name":"Tabs"},"host":{"web":{}}}"#,
+        r#"{"app":{"id":"dev.test.tabs","name":"Tabs"},"host":{"android":{}}}"#,
     ] {
         std::fs::write(&manifest, host).unwrap();
         check(route, &[]);

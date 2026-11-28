@@ -22,11 +22,12 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { createConnection } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
-import { pushDrops, readerReply } from './agent-android-requests.mjs';
+import { adbInstallError, pushDrops, readerReply, readerScreenshotReply } from './agent-android-requests.mjs';
 import { within } from './paths.mjs';
 import { packageDirectories } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
+import { withSeedTempFile } from './agent-secrets.mjs';
 import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, claimLive, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
 import { ANDROID_MIN_API } from './hermes-android.mjs';
 import { ANDROID_TARGET, ANDROID_ABIS, androidAbis, androidSdk, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageSoundLibrary } from './android-abi.mjs';
@@ -219,6 +220,13 @@ export function androidDeploy(app, bin, env, appServerUrl, backend) {
     vars.EXACT_PLAN = `${dir}/${basename(plan)}`;
   }
   pushSubstitutes(vars, dir, run);
+  if (vars.EXACT_AGENT_STORED) {
+    const remote = `${dir}/seed-${process.pid}.json`;
+    withSeedTempFile(vars.EXACT_AGENT_STORED, (file) => run(['push', file, remote], 'push stored seed'));
+    run(['shell', `chmod 600 ${quote(remote)}`], 'chmod stored seed');
+    vars.EXACT_AGENT_STORED_FILE = remote;
+    delete vars.EXACT_AGENT_STORED;
+  }
   Object.assign(vars, { HOME: home, EXACT_ASSETS: dir, EXACT_NATIVE_LIBS: dir, EXACT_PAINTER: env.EXACT_PAINTER ?? 'cpu' });
   const assignments = Object.entries(vars).map(([k, v]) => `${k}=${quote(v)}`).join(' ');
   const shot = `${dir}/agent-shot.png`, { lease, release: releasePorts } = reverse(tool, serial, vars);
@@ -337,7 +345,7 @@ function readerDeploy(app, apk, env, reverse) {
   const dir = `/data/local/tmp/exact/${id}`, shot = `${dir}/reader-shot-${process.pid}.png`;
   const run = (args, what) => {
     const r = spawnSync(tool, ['-s', serial, ...args], { encoding: 'utf8' });
-    if (r.status !== 0 || /^Failure/m.test(r.stdout)) throw new Error(`adb ${what}: ${(r.stderr || r.stdout || r.error?.message || '').trim()}`);
+    if (r.status !== 0 || /^Failure/m.test(r.stdout)) throw new Error(adbInstallError(r.stderr || r.stdout || r.error?.message, `adb ${what}`));
   };
   // An APK the device already holds, byte for byte, is not installed again: an install is tens of seconds on an emulator.
   const local = createHash('sha256').update(readFileSync(apk)).digest('hex');
@@ -358,9 +366,11 @@ function readerDeploy(app, apk, env, reverse) {
     if (fixture) spawnSync(tool, ['-s', serial, 'shell', 'rm', '-f', fixture], { timeout: 5000 });
     releasePorts();
   };
+  const { EXACT_AGENT_STORED: storedSeed, ...publicVars } = vars;
   return {
     serial, dir, shot, cleanup,
-    spawn: () => spawnCarrier(['relay', serial, id, JSON.stringify(vars), JSON.stringify(lease)], env)
+    spawn: () => spawnCarrier(['relay', serial, id, JSON.stringify(publicVars), JSON.stringify(lease)],
+      storedSeed ? { ...env, EXACT_ANDROID_RELAY_STORED: storedSeed } : env)
       .on('close', cleanup).on('error', releasePorts),
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
@@ -676,8 +686,10 @@ async function relay([serial, id, vars, encodedLease]) {
   try {
     // EXACT_AGENT_INTENT: `am start` words the launch carries besides the drive's, for a drive that starts the app
     // as another app would (a share's `-a android.intent.action.SEND …`, LLP 1133.024 D5).
-    const { EXACT_AGENT_INTENT: intent = '', ...launch } = JSON.parse(vars);
+    const { EXACT_AGENT_INTENT: intent = '', EXACT_AGENT_STORED: argStored = '', ...launch } = JSON.parse(vars || '{}');
+    const storedSeed = process.env.EXACT_ANDROID_RELAY_STORED || argStored;
     const extras = Object.entries(launch).flatMap(([k, v]) => ['--es', `x_${k.slice('EXACT_'.length).toLowerCase()}`, quote(v)]);
+    if (storedSeed) extras.push('--es', 'x_agent_seed_wait', '1');
     console.error(`Android screen before launch: ${await prepareAndroidScreen(tool, serial)}`);
     sh('shell', 'am', 'force-stop', id);
     try {
@@ -709,6 +721,7 @@ async function relay([serial, id, vars, encodedLease]) {
     socket.on('close', () => done(1));
     socket.on('error', () => done(1));
     const answer = () => ready.length ? Promise.resolve(ready.shift()) : new Promise((r) => waiting.push(r));
+    if (storedSeed) socket.write(JSON.stringify({ op: 'seed', stored: storedSeed }) + '\n');
     const say = (line) => process.stdout.write(line + '\n');
     say(await answer()); // the app's `ready`
     connected = true;
@@ -727,9 +740,7 @@ async function relay([serial, id, vars, encodedLease]) {
       if (req.film) return say(JSON.stringify({ error: 'the reader carrier films nothing: its picture is a screencap of the device' }));
       await new Promise((r) => setTimeout(r, SHOT_SETTLE_MS));
       const shot = sh('shell', `screencap -p ${quote(req.path)}`);
-      socket.write('{"op":"tags"}\n');
-      const tags = JSON.parse(await answer());
-      say(JSON.stringify(shot.status === 0 ? { screenshot: req.path, device: true, ...tags } : { error: `screencap: ${(shot.stderr || shot.stdout).trim()}` }));
+      say(JSON.stringify(await readerScreenshotReply(req.path, shot, (next) => { socket.write(next + '\n'); return answer(); })));
     };
     input = d => { const lines = (pending + d).split('\n'); pending = lines.pop(); for (const l of lines) if (l.trim()) turn = turn.then(() => one(l)); };
     input(buffered); buffered = '';
@@ -1354,7 +1365,7 @@ function installApk(app, apk, { run = false, url = null, built = 0, installed: o
   }
   const id = androidPackageId(app.manifest ?? { app }), started = Date.now();
   const installed = spawnSync(adb(), ['-s', serial, 'install', '-r', apk], { encoding: 'utf8' });
-  if (installed.status !== 0 || /^Failure/m.test(installed.stdout)) { console.error(`adb install: ${(installed.stderr || installed.stdout).trim()}`); return 1; }
+  if (installed.status !== 0 || /^Failure/m.test(installed.stdout)) { console.error(adbInstallError(installed.stderr || installed.stdout)); return 1; }
   console.error(`built in ${(built / 1000).toFixed(1)} s, installed on ${serial} as ${id} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
   onInstalled(serial);
   if (!run) return 0;

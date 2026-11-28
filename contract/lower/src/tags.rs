@@ -429,6 +429,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
     if exact_kernel::style::safe_area_properties::is_author_name(name) {
         return Some(AttrTarget::Styles(&[StyleId::SafeAreaProperties]));
     }
+    if let Some(target) = crate::transfer::attr(name) {
+        return Some(target);
+    }
     Some(match name {
         "datetime" => AttrTarget::Prop(PropId::Datetime),
         "format" => AttrTarget::Prop(PropId::TimeFormat),
@@ -526,15 +529,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // declares it hears each message from an input its `midiinputs` lists.
         "midimessage" => AttrTarget::Handler("midimessage"),
         "midiinputs" => AttrTarget::Prop(p("midiInputs")),
-        // DOM's `wheel` (studio diary R3), `drop` of files (R19), and the
-        // `dragenter` and `dragleave` of a file drag over the node.
+        // DOM's `wheel` (studio diary R3); a drag's are `transfer::attr`'s.
         "wheel" => AttrTarget::Handler("wheel"),
-        "drop" => AttrTarget::Handler("drop"),
-        "dragenter" => AttrTarget::Handler("dragenter"),
-        "dragleave" => AttrTarget::Handler("dragleave"),
-        // @ref LLP 1094.000 D1 — a drag out of the app, and what it carries.
-        "draggable" => AttrTarget::Prop(p("draggable")),
-        "dataTransfer" => AttrTarget::DataTransfer,
         // A press on an inline atom (LLP 1045.000 D7).
         "atompress" => AttrTarget::Handler("atompress"),
         "copy" => AttrTarget::Handler("copy"),
@@ -553,6 +549,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "scrolldragstart" => AttrTarget::Handler("scrolldragstart"),
         "scrolldragend" => AttrTarget::Handler("scrolldragend"),
         "pan" => AttrTarget::Handler("pan"),
+        "pinch" => AttrTarget::Handler("pinch"),
+        "pinchrelease" => AttrTarget::Handler("pinchrelease"),
         "panrelease" => AttrTarget::Handler("panrelease"),
         "navigate" => AttrTarget::Handler("navigate"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
@@ -598,12 +596,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "playbackVisibilityThreshold" => AttrTarget::Prop(p("playbackVisibilityThreshold")),
         "preservesPitch" => AttrTarget::Prop(p("preservesPitch")),
         "allowsPictureInPicturePlayback" => AttrTarget::Prop(p("allowsPictureInPicturePlayback")),
-        "canStartPictureInPictureAutomaticallyFromInline" => {
-            AttrTarget::Prop(p("canStartPictureInPictureAutomaticallyFromInline"))
-        }
-        "entersFullScreenWhenPlaybackBegins" => {
-            AttrTarget::Prop(p("entersFullScreenWhenPlaybackBegins"))
-        }
+        "canStartPictureInPictureAutomaticallyFromInline" => AttrTarget::Prop(p(name)),
+        "entersFullScreenWhenPlaybackBegins" => AttrTarget::Prop(p(name)),
         "exitsFullScreenWhenPlaybackEnds" => AttrTarget::Prop(p("exitsFullScreenWhenPlaybackEnds")),
         "showsTimecodes" => AttrTarget::Prop(p("showsTimecodes")),
         "allowsVideoFrameAnalysis" => AttrTarget::Prop(p("allowsVideoFrameAnalysis")),
@@ -613,11 +607,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1042.000 D2, D3 — which rendition an HLS stream plays.
         "preferredMaximumResolution" => AttrTarget::Prop(p("preferredMaximumResolution")),
         "startsOnFirstEligibleVariant" => AttrTarget::Prop(p("startsOnFirstEligibleVariant")),
-        "automaticallyWaitsToMinimizeStalling" => {
-            AttrTarget::Prop(p("automaticallyWaitsToMinimizeStalling"))
-        }
-        "preventsDisplaySleepDuringVideoPlayback" => {
-            AttrTarget::Prop(p("preventsDisplaySleepDuringVideoPlayback"))
+        "automaticallyWaitsToMinimizeStalling" => AttrTarget::Prop(p(name)),
+        "audiovisualBackgroundPlaybackPolicy" | "preventsDisplaySleepDuringVideoPlayback" => {
+            AttrTarget::Prop(p(name))
         }
         // `head`'s fields (LLP 1048.003 D1); they belong to `head` alone.
         "title" => AttrTarget::Prop(p("headTitle")),
@@ -631,8 +623,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "document" => AttrTarget::Prop(p("scrollDocument")),
         "virtualized" => AttrTarget::Prop(p("virtualized")),
         "testId" => AttrTarget::Prop(p("testId")),
-        // @ref LLP 1115.000 D5.2 — a route's say over the platform's bar:
-        // `none` for a full-bleed screen.
+        // @ref LLP 1115.000 D5.2 — a route's say over the platform's bar (`none`: full bleed).
         "navigationWidthFollowsPreferredContentSize" | "navigationKey" => AttrTarget::Prop(p(name)),
         "navigationEdgeAttachedInCompactHeight" | "navigationGrabber" => AttrTarget::Prop(p(name)),
         "navigationExtendsUnderOpaqueBars" | "navigationInitialDetent" => AttrTarget::Prop(p(name)),
@@ -641,6 +632,13 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationPopoverAdaptation" | "navigationUndimmedDetent" => AttrTarget::Prop(p(name)),
         "navigationPopoverMargins" | "navigationExtendedLayout" => AttrTarget::Prop(p(name)),
         "navigationPopoverAnchor" | "navigationPopoverArrows" => AttrTarget::Prop(p(name)),
+        "navigationFullSizeContent" | "navigationSplitItemFullHeight" => AttrTarget::Prop(p(name)),
+        // @ref LLP 1123 D15 — a Mac split item's controls, and its accessories' own.
+        "navigationSplitItemAdjustsForOverlays" => AttrTarget::Prop(p(name)),
+        "navigationSplitItemTopAccessory" => AttrTarget::Prop(p(name)),
+        "navigationSplitItemBottomAccessory" => AttrTarget::Prop(p(name)),
+        "navigationAccessoryContentInsets" => AttrTarget::Prop(p(name)),
+        "navigationAccessoryScrollEdgeEffect" => AttrTarget::Prop(p(name)),
         "navigationPresentation" | "navigationVerticalBar" => AttrTarget::Prop(p(name)),
         "navigationHistory" | "navigationDetent" | "navigationSizing" => AttrTarget::Prop(p(name)),
         "navigationBack" | "navigationBar" | "navigationInspector" => AttrTarget::Prop(p(name)),
@@ -670,8 +668,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "backgroundMaterial" => AttrTarget::Prop(p("backgroundMaterial")),
         "glassGroup" => AttrTarget::Prop(p("glassGroup")),
         "glassInteractive" => AttrTarget::Prop(p("glassInteractive")),
-        // The order a trigger's menu shows its rows in (LLP 1115 §2).
-        "menuOrder" => AttrTarget::Prop(p("menuOrder")),
+        "menuOrder" | "keepsMenuPresented" => AttrTarget::Prop(p(name)),
         "buttonStyle" => AttrTarget::Prop(p("buttonStyle")),
         "listStyle" => AttrTarget::Prop(p("listStyle")),
         "toolbarPlacement" => AttrTarget::Prop(p("toolbarPlacement")),
@@ -990,8 +987,9 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",
         "viewportFit" | "safeArea" | "safeAreaView" => "viewport-fit",
         "statusBarStyle" | "barStyle" | "StatusBar" => "status-bar-style",
-        // UIKit's and SwiftUI's names for a menu's order.
+        // UIKit's and SwiftUI's names for a menu's order and for keeping it open.
         "preferredMenuElementOrder" | "menu-order" | "menuElementOrder" => "menuOrder",
+        "keeps-menu-presented" | "menuActionDismissBehavior" => "keepsMenuPresented",
         // UIKit's `UIGlassEffect` properties and SwiftUI's `.tint`/`.interactive()`.
         "background-material-tint" | "backgroundMaterialTint" | "glassTint" | "glass-tint" => {
             "-exact-glass-tint"
@@ -1051,9 +1049,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-// A list's row-size estimate is the virtualized list's host policy (LLP 1010
-// §6.5); the fixed-height windowed list it once also named is deleted (LLP
-// 1070 stage 1), so a hint without `virtualized=true` says how to migrate.
+// A row estimate on the former fixed-height list needs a migration to `virtualized=true` (LLP 1010 §6.5, LLP 1070 stage 1).
 pub(crate) fn validate_list(
     tag: &str,
     expanded: &[contract_syntax::Attr],

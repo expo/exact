@@ -31,6 +31,19 @@ for synchronous OPFS selects IndexedDB. On either store, opening a path held by
 another connection follows D10's ten-second Web Lock wait. A timeout returns
 `Unavailable`/`EBUSY` and never switches stores.
 
+**Lifting JS restrictions — Stage 1 (Charlie, 2026-11-26, "Q1-5 recs are ok. 2. accept as is, start impl").**
+LLP 1195.000. Moves npm package global checks past tree-shaking (warning on surviving
+DOM/Node globals while keeping hard refusals on `.node` addons, surviving unresolved
+`node:*` imports, and dynamic `require`/`import`), adds a minimal frozen `process` shim,
+harmonizes `typeof WebSocket === "undefined"` across web and Hermes, virtualizes
+`Date`/`performance.now()`/`Math.random()` over the host clock and isolated `--seed`
+substreams with dedicated `clock_reader` and module-sticky bake/SSR taint (hard-refusing
+`render=build`, warning once per ambient-clock app resource), and ships `Blob`, `File`,
+`FormData`, `Request`, `Event`/`EventTarget`/`CustomEvent`, and `crypto.subtle`
+(HMAC, AES-GCM, PBKDF2, HKDF, RSASSA-PKCS1-v1_5 verify, Ed25519) on Hermes in one
+`typescriptRuntime` bump (19). Still out on Exact2: actor-owned `WebSocket`/`EventSource`/
+`setInterval` (reserved for Exact3 LLP 1192) and global `Buffer`.
+
 **iPad split views (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0).** LLP 1127 D19. An iPad tab splits only when its first route says `navigationSplit="split"`. The untabbed directory default stays automatic. Column counts, display mode, split behaviour, compact column, column width controls and a split event wait for an app that needs them. A presented route as the root of a split is deferred.
 
 **Expanded (James, 2026-11-24: "We can make the ruling"):** `swipe=action`
@@ -464,6 +477,10 @@ drawn as written in its bar item; swipe actions whose controls all say
 `appearance="none"` keep their paint. Take: none offered; waived by that
 instruction. Still out: an arbitrary subtree as a bar item (expanded for iOS
 below, 2026-11-21), a prompt with several fields.
+**Clarified (2026-11-26, #1945, 4/4 panel):** Android's painted top app bar
+lowers the same constrained `BadgeFace` header button (a single filled box
+holding a picture, initial text or symbol) already shipped on Apple, keeping
+arbitrary bar subtrees and Android readouts out.
 **Expanded (James, 2026-10-17: "Exact should allow the developer to
 configure this on platforms that support it"):** a sheet route's
 `navigationInitialDetent` names the `navigationDetent` word it opens at
@@ -501,6 +518,12 @@ none offered; waived by James, whom Charlie gave the call (James, 2026-11-21:
 "Charlie has given us permission to make decisions"). Still out: a readout as
 an item on the Mac, Android and tvOS; a header per platform in an app that
 ships iOS; the heading's own box drawn as written.
+**Route header typography (Charlie, 2026-11-24, "recs ok").** Unblocks one
+`font-family` on an iOS route's header for its title, item titles and Back title
+(LLP 1141.004 D1). The heading can override the title alone. Take: a header
+that sets the family owns the route's bar fonts, including any its Swift hatch
+sets (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel").
+A native button still refuses `font-family`.
 **Expanded (Charlie, 2026-10-03: "A native grouped-list role mapped to
 UICollectionView list layout"):** `list appearance="auto"` is a grouped list
 (LLP 1084): sections with a header and footer, rows read by shape, UIKit's
@@ -787,6 +810,8 @@ change can break.
   file. If a platform needs different behavior, that is a branch inside the component or
   a bug in the presenter. A terminal entry (LLP 1101) is a separate application root on
   a separate medium, not a platform override; GUI surfaces still have one source.
+
+**Live reads (panel, 2026-11-25).** AW1 lets a chat snapshot catch up after an event changes its `with` counter during an equal plain HTTP read. The kept reply lands, followed by one ordinary ask (LLP 1054.000.000 D3, LLP 1162 D2).
 
 **Package calls in one answer (Charlie, 2026-11-24, "recs ok").** The overlap experiment kept a live call's state in several places that fell out of step under review, so package calls remain sequential within an answer. Before reopening LLP 1162 D2, land one durable record per admitted call in a refactor that preserves scheduling.
 
@@ -1275,6 +1300,14 @@ reading. Nothing that isn't HTML is added by it.
   `host-context-changed` updates. Take: QUEUE "Shared elements, stage 2" (LLP 1013.000
   §3) moves to Later. Structured clone, broadcast, a permission broker and Linux
   delivery stay no.
+- **Expanded (Charlie, 2026-11-27, waived; LLP 1156.008.001 B1b):** Android-only
+  grant-gated `WebChromeClient.onPermissionRequest` on unpartitioned app `iframe`s:
+  grants `RESOURCE_VIDEO_CAPTURE` / `RESOURCE_AUDIO_CAPTURE` only when the app's
+  immutable boot grants include `device.camera` / `device.microphone`, the Android
+  process holds the corresponding runtime permission, and `request.origin` matches
+  the frame's authored `src` origin; partitioned frames and all other requests call
+  `request.deny()`. Apple keeps denying frame media capture (`FrameWindows.swift`);
+  `allow` attributes and a general permission broker stay no.
 - **Expanded (Daehyeon Mun, 2026-10-23; trade; LLP 1020.002):** a browser shell on
   the `iframe`: `partition` makes a guest a top-level page with its own storage (LLP
   1020's `top` topology, for a partitioned frame only); its new windows, external
@@ -1369,6 +1402,10 @@ reading. Nothing that isn't HTML is added by it.
   hearing it on an Android device remains unqualified under this waiver, so
   the change lands as `Part of #356`. Linux and Windows output, Android MIDI output,
   timed haptics and background sound playback stay out.
+- **Video background playback (panel, 2026-11-25, BA1, #1803).** LLP 1042.001 D8 admits
+  `audiovisualBackgroundPlaybackPolicy` for Pocket Lab's per-player switch. A playing,
+  audible video may continue under the app's playback session on iOS and Android.
+  The Android service publishes the element's metadata. Other videos pause on Home.
 - **Expanded (LLP 1098; admitted by the orchestrator under Charlie's
   2026-10-04 delegation, "make decisions without me"):** the media session,
   by the Media Session API's names, on HTML's media element:
@@ -1421,9 +1458,12 @@ reading. Nothing that isn't HTML is added by it.
   `pictureinpictureerror`, on macOS (AVKit's sample-buffer source in the
   video arm) and the web's JS target; iOS, tvOS, the wasm target, Linux and
   Windows refuse it. Consumer: the T3 Code clone's server-rendered Browser
-  tab, which T3 Code floats from its JPEG stream. Still out: picture in
-  picture for a `video` by command (AVKit's controls reach it, LLP 1042
-  §3), a capability read for it, and iOS.
+  tab, which T3 Code floats from its JPEG stream.
+  **Expanded (panel, 2026-11-25).** AZ1 (#1799, LLP 1042 §9.3) admits
+  the commands and events for URL-backed video on the web's JS target and
+  Android, AVKit's own lifecycle events on iOS, and the page capability
+  `pictureInPictureEnabled` for a video command. Pocket Lab is the consumer.
+  The iOS command, automatic entry and commands for tracks remain deferred.
   **Expanded (Daehyeon Mun, 2026-11-02: picture in picture as "an
   author-requested floating window drawn by Exact", waiving the 2026-11-01
   ruling that kept AVKit's panel for it; take waived, none offered; LLP 1042
@@ -1728,6 +1768,14 @@ reading. Nothing that isn't HTML is added by it.
   Still refused (LLP 1133.033 §11): foreground services for an app's own
   work, ringing an app that is not running (PushKit, FCM), a call's media
   transport, and the rest of §11's list.
+- **Expanded (Charlie, 2026-11-27, waived; LLP 1156.008.001 B2):** host-owned
+  `device.geolocation-service` foreground location service on Android
+  (`ForegroundService.Location` with `FOREGROUND_SERVICE_LOCATION`, deriving iOS's
+  `location` background mode; requires `device.geolocation`, conflicts with
+  `device.geolocation-approximate`). Package-declared location foreground services
+  in `scripts/android-manifest.mjs` and continuous background location outside a
+  person-started foreground session stay refused; `device.geolocation-background`
+  stays geofencing-only.
 - **Expanded (Charlie, 2026-10-23, "Admit all three, no take", on LLP
   1133.018 §15 question 9):** contacts and calendars (`@exact/contacts`,
   `@exact/calendar`) on the web, iOS, macOS and Android. Choosing contacts
@@ -2115,6 +2163,12 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   target to `min-height`. Only a drag that moved the sheet sends
   `heightrelease`, once, with its displayed height and velocity. A scroll-only
   release and its deceleration belong to the scroller (LLP 1041 §8.5).
+  **Expanded (panel, 2026-11-25):** BA2 (3–1, expo/exact#1804 part A;
+  LLP 1057.001 §4.1) admits `pinch` and `pinchrelease` on any node.
+  Pocket Lab's scrolling photo grid hears the cumulative scale and viewport
+  focal point on iOS and iPadOS while scrolling and pointer delivery keep their
+  contacts. Android and touch-web recognizers stay queued on
+  `fable/pinch-report-1804`; both hosts accept the bindings silently meanwhile.
   **Expanded (Charlie, 2026-09-28: approved `panrelease`, with Spark as the
   consumer LLP 1057 asked for):** `panrelease=action`, fired once when a `pan`
   that began ends, with its release velocity (vx, vy) in pan's units per
@@ -2176,6 +2230,17 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   element's picture in a drag, a drag that gathers several nodes, drags from
   a grouped list's rows, and a gesture arena; drags into the app are
   LLP 1094.001's, next.
+  **Amended (LLP 1094.000 D14; James Ide, 2026-11-26: "Yes I think it's
+  good for the sending app to be able to choose a name optionally if the
+  host platform makes it easy"):** `names=` beside `files=` gives the name
+  a destination is offered for each file, where the host takes one.
+  **Amended (LLP 1094.000 D4 and D16; James Ide, 2026-11-26: "What
+  features are expected on each host platform? Ensure we have support for
+  each of those."):** a drag that gathers several nodes, by a tap on each
+  on iOS and iPadOS; and `dragstart` and `dragend` on a draggable node, as
+  notifications after the platform began the drag and once it ended,
+  `dragend`'s `DragEvent.dropEffect` its outcome, on iOS, iPadOS, macOS, the
+  web, Android and Linux. `drag` stays out.
   **Expanded (LLP 1094.001; the waiver that covers LLP 1094.000, no take;
   James Ide, 2026-11-23: "Yes, we have a waiver"):** drags into the app:
   `drop`'s `DragEvent` carries the drag's `text` and `url` beside its

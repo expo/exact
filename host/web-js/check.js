@@ -226,7 +226,7 @@ export function observe(views, inactive = () => false) {
       const overlaps = (lo, hi, start, length, allowZero) => length > 0 && (allowZero && hi === lo
         ? lo >= start && lo <= start + length : Math.min(hi, start + length) > Math.max(lo, start));
       if (!overlaps(b.left, b.right, clip.x, clip.w, !y) || !overlaps(b.top, b.bottom, clip.y, clip.h, y)) continue;
-      const sheet = el.closest('[navigationPresentation="modal"], [data-exact-in-sheet]');
+      const sheet = el.closest('[navigationPresentation="modal"], [navigationPresentation="popover"], [data-exact-in-sheet]');
       if (y && sheet && W < 900 && H >= 480 && (sheet.getAnimations().some(a => a.playState === 'running') ||
           sheet.$sheetCanGrow && sheet.getBoundingClientRect().height < H - 12 && !fixedHeightBetween(el, sheet))) continue;
       // Only a measured row supports a claim about a positive port. A zero port hides even an unmounted row.
@@ -308,6 +308,8 @@ export function observe(views, inactive = () => false) {
     const b = box(el), scroller = el.dataset.scroll === 'true';
     if (!shown(el, b, scroller)) continue;
     const cs = getComputedStyle(el), item = { id: ids.get(el), x: r2(b.x), y: r2(b.y), w: r2(b.width), h: r2(b.height) };
+    const pop = el.closest('[popover]:popover-open');
+    if (pop) item.layer = viewOf(pop) ?? 'popover';
     if (scroller) {
       observeScroll(el, cs, b, item);
       if (!b.width || !b.height) continue;
@@ -433,6 +435,10 @@ export function observe(views, inactive = () => false) {
         if (p && p.textContent.trim() !== el.textContent.trim()) item.inline = true;
       }
       if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') item.disabled = true;
+      if (item.on === undefined) {
+        const under = backing(el, b);
+        if (under) { item.on = under.by === item.id ? 'own' : under.by ?? 'page'; if (under.solid) item.solid = true; }
+      }
     }
     // What lets taps through (`pointer-events: none`) is no target, and a hit test cannot say what lies over it. In an
     // announcement laid over the page (a toast: a live region out of flow), it lies over what is beneath by design.

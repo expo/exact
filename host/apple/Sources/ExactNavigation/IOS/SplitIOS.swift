@@ -231,6 +231,8 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     private var told: Showing?
     private struct Showing: Equatable {
         let collapsed: Bool, mode: UISplitViewController.DisplayMode, nested: Bool
+        // The list column's ground follows the style, which an embedder may change in place (LLP 1127 D3)
+        let material: Bool
     }
     /// UIKit's expansion or collapse, from the question it asks the delegate
     /// until it says it is done (`moving`).
@@ -254,7 +256,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone {
             controller.minimumSecondaryColumnWidth = 320
         }
-        // The list's column is a sidebar, in UIKit's style for one, as SwiftUI's split sets it (LLP 1127 D7)
+        // The list's column is a sidebar, in UIKit's style for one, as SwiftUI's split sets it (LLP 1127 D3)
         controller.primaryBackgroundStyle = .sidebar
         #endif
         (controller as? SplitController)?.laidOut = { [weak self] in self?.laidOut() }
@@ -328,6 +330,19 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// the result branch's own Back whatever the pop decided (LLP 1127.000 D3): the routes N1 then holds behind the
     /// results are kept, out of sight
     func forgetListPop() { armed = false; decided = nil }
+    /// Whether the list's column has UIKit's sidebar material (`primaryBackgroundStyle`, which tvOS has not).
+    var material: Bool {
+        #if os(iOS)
+        controller.primaryBackgroundStyle == .sidebar
+        #else
+        false
+        #endif
+    }
+    /// Paint the list column's root route's backdrop again, which follows whether the split shows it as its sidebar
+    /// (LLP 1127 D3), after UIKit or a write changed what the column holds or how the split shows it.
+    func paintSidebar() {
+        (list.stackRoutes.first as? RouteController)?.paintBackdrop()
+    }
     /// The routes N1 holds.
     var detailRoutes: [RouteController] { detail.stackRoutes.compactMap { $0 as? RouteController } }
     /// The controller whose top the person sees.
@@ -755,7 +770,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     private func laidOut() {
         _ = listPop()
         if move != nil, !moving || (move == .collapsing && controller.isCollapsed && controller.transitionCoordinator == nil) { settle() }
-        let now = Showing(collapsed: controller.isCollapsed, mode: controller.displayMode, nested: nested)
+        let now = Showing(collapsed: controller.isCollapsed, mode: controller.displayMode, nested: nested, material: material)
         guard now != told else { return }
         told = now
         DispatchQueue.main.async { [weak self] in self?.changed() }

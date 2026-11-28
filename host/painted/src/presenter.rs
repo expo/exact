@@ -58,6 +58,9 @@ pub mod drag_out;
 mod drag_out_mouse_tests;
 #[cfg(test)]
 mod drag_out_tests;
+mod drag_source;
+#[cfg(test)]
+mod drag_source_tests;
 pub mod edit_menu;
 mod events;
 mod feedback;
@@ -129,8 +132,10 @@ mod height_drag_tests;
 mod hosted;
 mod images;
 mod links;
+mod owners;
 pub(crate) mod palette;
 pub mod preferences;
+mod reach;
 pub(crate) mod remote;
 mod requests;
 mod retained_action;
@@ -230,9 +235,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) host: Host<D>,
     /// The scroller the last wheel moved.
     last_wheel: Option<ViewId>,
-    /// Per snapping scroller, where its wheel would have put it unsnapped and
-    /// where it put it (`snap.rs`).
-    wheel_free: BTreeMap<ViewId, snap::WheelFree>,
+    /// Per snapping scroller, an unsettled fine-tick wheel gesture (`snap.rs`).
+    wheel_snap: BTreeMap<ViewId, snap::WheelSnap>,
     /// The snap geometry each scroller last had a chance to settle in.
     snap_layout: snap::Layouts,
     /// The display's clock while it owns time, given to every host (`clock.rs`)
@@ -650,7 +654,7 @@ impl<D: DataSource> Presenter<D> {
         brush.canvases.drawings = host.canvas_snapshots().clone();
         let mut p = Presenter {
             last_wheel: None,
-            wheel_free: BTreeMap::new(),
+            wheel_snap: BTreeMap::new(),
             snap_layout: Default::default(),
             host,
             executor,
@@ -883,11 +887,11 @@ impl<D: DataSource> Presenter<D> {
 
     /// Whether the picture is stale.
     pub fn dirty(&self) -> bool {
-        // A hold no picture has carried owes one, to carry it to a present
-        // (LLP 1003.001 D9).
+        // A hold no picture has carried owes one (LLP 1003.001 D9).
         self.dirty
             || self.picture_dirty
             || !self.surfaces.captures.is_empty()
+            || self.surfaces.has_pending_readback(self.host.kernel())
             || self.host.holds_uncarried()
             || self.host.press_picture_owed()
             || self.host.runner().canvas_owed(&|_| true)
@@ -918,7 +922,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// A display needs another animation or GPU canvas frame.
     pub fn wants_display_frames(&self) -> bool {
-        self.wants_frames() || self.surfaces.has_rendered_canvas()
+        self.wants_frames() || self.surfaces.wants_rendered_frame(self.host.kernel())
     }
 
     /// The viewport changed.
@@ -950,6 +954,7 @@ impl<D: DataSource> Presenter<D> {
 
     fn finish_commit(&mut self) -> Option<String> {
         let error = self.service_commit();
+        self.drag_committed();
         self.size_controls();
         // This turn consumes the reports now. Only refinement left over may
         // wake another turn; waking here makes an idle list redraw forever.
@@ -1174,6 +1179,7 @@ impl<D: DataSource> Presenter<D> {
         if renewed.is_empty() {
             return None;
         }
+        self.renew_reach(&renewed);
         for id in &renewed {
             self.ime_forget(*id);
             self.field_history.invalidate(*id);
@@ -1186,6 +1192,7 @@ impl<D: DataSource> Presenter<D> {
                 self.window_focus = None;
             }
             self.scroll_end.forget(*id);
+            self.wheel_snap.remove(id);
             self.dirty |= self.scroll.remove(id).is_some();
         }
         self.renew_scroll_anchors(&renewed);
@@ -1434,36 +1441,6 @@ impl<D: DataSource> Presenter<D> {
         let e = self.host.set_delivery_from_compat(json);
         let after = self.after_commit();
         e.or(after)
-    }
-
-    /// A motion frame.
-    pub fn tick(&mut self, now_ms: f64) {
-        let animating = self.arrange.is_some()
-            || self.group.is_some()
-            || self.focus.is_some()
-            || self.brush.moving()
-            || self.bars_ripple_moving()
-            || self.surface_ripple_moving()
-            || self.stage_moving();
-        let (layout, paint) = self.host.tick_effects(now_ms);
-        self.release_overdue();
-        if layout {
-            self.hatches.stale = true;
-            self.dirty = true;
-            self.clamp_scroll();
-            self.queue_collections();
-            if let Some(error) = self.refresh_transform_geometry() {
-                self.host.log(error);
-            }
-        }
-        self.tick_arrange(self.host.now());
-        self.tick_field_drag(self.host.now());
-        self.step_glides(now_ms);
-        self.step_zooms(now_ms);
-        if let Some(error) = self.deliver_scroll_ends() {
-            self.host.log(error);
-        }
-        self.dirty |= paint || animating;
     }
 
     /// The box of a node, if painted.

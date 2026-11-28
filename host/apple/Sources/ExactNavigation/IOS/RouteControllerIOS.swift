@@ -95,6 +95,10 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// The header's search field as UIKit's search controller (§9.6).
     var search: HeaderSearch?
     var hidesBack = false
+    #if os(iOS)
+    /// Where UIKit had put the search field when the route's filter was last projected (`searchLayout`, `scope`).
+    var searchLayoutRead: [Int]?
+    #endif
     /// The title Exact drew from the heading's group, and the subtitle it
     /// wrote; whether the root's tablist was hidden when it last looked (§9.10).
     let titleInk = NavigationTitleInk()
@@ -107,6 +111,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.init(nibName: nil, bundle: nil)
         #if os(iOS)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (c: RouteController, _: UITraitCollection) in c.reopenTitle() }
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (c: RouteController, _: UITraitCollection) in c.widthClassChanged() }
         #endif
     }
     /// Whether UIKit is making it appear as the destination of its stack's pop: from `viewIsAppearing` until
@@ -177,6 +182,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     #if os(iOS)
     /// Whether the route said `navigationVerticalBar="disabled"`.
     private var verticalBarDisabled = false
+    /// Whether UIKit sets its bar in the vertical bar (an iPhone Duo).
+    var inVerticalBar: Bool { traitCollection.placesVerticalBar && !verticalBarDisabled }
     @available(iOS 27.1, *)
     override var preferredVerticalBarBehavior: UIVerticalBarBehavior { verticalBarDisabled ? .disabled : .automatic }
     #endif
@@ -194,6 +201,26 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     // Exact's own writes settle (LLP 1123 D11).
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        // While UIKit presents the route it changes the safe area from inside the presentation's setup, as it adds the
+        // sheet to the window, having armed the transition's alongside animations to run at the end of the next
+        // animation block. Laid out there, a control of the route's animates (a segmented control's indicator), which
+        // runs UIKit's layout of the sheet early, inside that animation: it holds the route's scroller at the size it
+        // had then until the animation ends, over Exact's layout from the sheet's own size and safe area. A native view
+        // only invalidates its layout here; the route takes its safe area in UIKit's next layout pass.
+        if inPresentation {
+            safeAreaOwed = true
+            viewIfLoaded?.setNeedsLayout()
+            return
+        }
+        takeSafeArea()
+    }
+    /// A safe-area change that came while UIKit presented the route, taken in its next layout (`viewDidLayoutSubviews`).
+    private(set) var safeAreaOwed = false
+    /// Whether UIKit is presenting the route's controller or a container holding it.
+    var inPresentation: Bool {
+        sequence(first: self as UIViewController, next: \.parent).contains { $0.isBeingPresented }
+    }
+    private func takeSafeArea() {
         SafeAreaSteps.react(self) { [weak self] in
             guard let self else { return }
             safeAreaNeedsLayout = true
@@ -237,6 +264,10 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     // Its route is laid out in this view's bounds (LLP 1123 D2).
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if safeAreaOwed {
+            safeAreaOwed = false
+            takeSafeArea()
+        }
         fitContentViewport()
         if safeAreaNeedsLayout {
             safeAreaNeedsLayout = false
@@ -247,6 +278,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         #if os(iOS)
         search?.bindEditor()
         search?.labelScopes()
+        // A fold or a width class can move where a filter the bar projects belongs (LLP 1134 and 1135, amended)
+        filterPlacementMoved()
         #endif
     }
 
@@ -256,8 +289,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         node.movingRoute(into: view) { view.addSubview(node) }
     }
 
-    /// The backdrop's colours last written, light and dark.
-    private var backdropKey: [[Double]?]?
+    /// The backdrop's colours last written, light and dark, and whether its ground was its own.
+    private var backdropKey: (own: Bool, colours: [[Double]?])?
     /// Whether the route was on a split's column at its last backdrop.
     private var wasOnColumn = false
     /// The controller's view paints what shows behind the route: a dynamic colour resolved for the
@@ -287,15 +320,16 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         let onColumn = !node.wrote("background_color") && (navigation?.showsAsSidebar(view) == true || navigation?.showsInInspector(view) == true)
         if onColumn != wasOnColumn {
             wasOnColumn = onColumn
-            node.layer.setNeedsDisplay()
+            node.groundChanged()
             host?.presenter.groupedLists?.placeChanged(under: node)
         }
         let overPage = node.paintsOverPage || onColumn
-        let key = overPage ? []
+        let colours = overPage ? []
             : modal ? [ownBackdrop(dark: false), ownBackdrop(dark: true)]
             : [backdrop(dark: false), backdrop(dark: true)]
-        guard view.backgroundColor == nil || key != backdropKey else { return }
-        backdropKey = key
+        let unchanged = backdropKey.map { $0.own == modal && $0.colours == colours } ?? false
+        guard view.backgroundColor == nil || !unchanged else { return }
+        backdropKey = (modal, colours)
         if overPage { view.backgroundColor = .clear; return }
         #if os(tvOS)
         // tvOS has no system backgrounds; white stands in, as the viewport's.
@@ -315,6 +349,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// resolves it, the tint by the view's (`channels(_:in:)`), which is the route's accent.
     private func ownBackdrop(dark: Bool, in traits: UITraitCollection? = nil) -> [Double]? {
         if node.groundIsSheets { return nil }
+        // A sidebar's route on the background the compiler gave it shows UIKit's material instead
+        if node.groundIsSidebar { return nil }
         return Self.painted(node, dark: dark, in: traits)
     }
     private static func painted(_ node: NodeView, dark: Bool, in traits: UITraitCollection?) -> [Double]? {
@@ -453,6 +489,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         }
         presenter.owners.publish()
         presenter.stickies.scrolled(node.id)
+        #if os(iOS)
+        presenter.textSelection.scrolled(scrollView)
+        #endif
         presenter.transformGeometry.changed()
         presenter.videoVisibility?.changed()
         presenter.scrollPump.scrolled(nil)
@@ -465,6 +504,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     private var dragOrigin: CGPoint?
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         if scrollView === contentViewport { dragOrigin = scrollView.contentOffset }
+        #if os(iOS)
+        host?.presenter.textSelection.scrollWillBeginDragging(scrollView)
+        #endif
         host?.presenter.elementScrolls.userScrolled(scrollView)
         if let session = host?.presenter.session { session.frameHealth.beginScroll(scrollView, session: session) }
     }
@@ -513,6 +555,15 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         (viewIfLoaded as? PresentationMount)?.didLeaveWindow = nil
         retiringRoot.removeFromSuperview()
     }
+    /// The pixels `freeze` laid over the route.
+    weak var frozen: UIView?
+    #if os(iOS)
+    /// The `navigationSource` it zooms by, whose element the zoom carries.
+    var zoomSource: String? {
+        guard #available(iOS 18.0, *), preferredTransition != nil else { return nil }
+        return node.props["navigationSource"]
+    }
+    #endif
     /// The exit it declares, kept while it is its stack's top: it has left
     /// the tree when UIKit asks for its pop's animator (RouteTransitionIOS).
     var exitPart: RoutePart?

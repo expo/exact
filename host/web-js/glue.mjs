@@ -9,7 +9,7 @@ import { dirname, relative, resolve } from 'node:path';
 
 export const HOST_WEB_GLUE = [
   // Loaded after first paint: motion.js, a pan, `select`, text flow, rt.js `pr`, native.js, rt.js `geo`, media.js, sounds.js; wakelock.js imports wakelock-glue.js, orientationlock.js orientationlock-glue.js.
-  'frames.js', 'motion-glue.js', 'group-glue.js', 'input-glue.js', 'agent-input.js', 'markup-editor.js', 'atoms.js', 'decorations.js', 'textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js',
+  'load-once.js', 'frames.js', 'motion-glue.js', 'group-glue.js', 'input-glue.js', 'agent-input.js', 'markup-editor.js', 'atoms.js', 'decorations.js', 'textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js',
   'presence-glue.js', 'native-glue.js', 'geometry-glue.js', 'resize-glue.js', 'intersect-glue.js', 'media-glue.js',
   'sound-glue.js', 'midi-glue.js', 'prompt-glue.js', 'alert-message.js', 'wakelock-glue.js', 'orientationlock-glue.js', 'menu-rows.js',
   // Virtualized lists' browser half; animated images on the agent's clock (agent.js only); Canvas 2D's replayer.
@@ -62,7 +62,7 @@ export const localImports = text => text.replace(/(\b(?:from|import)\s*\(?\s*)([
 // A group's files import statically only from it or base (web-host-groups.test.mjs): base's documents-glue.js
 // reads storage-environment.js, so it ships in base, not only with storage.
 const WEB_HOST_GROUPS = {
-  base: ['glue.js', 'navigation.js', 'audio-session.js', 'frame-messages.js', 'frame-navigation.js', 'textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js', 'input-glue.js', 'agent-input.js',
+  base: ['load-once.js', 'glue.js', 'navigation.js', 'audio-session.js', 'frame-messages.js', 'frame-navigation.js', 'textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js', 'input-glue.js', 'agent-input.js',
     'http-body.js', 'grant-admission.js', 'faults.js', 'address-space.js', 'media-glue.js', 'drag-out.js', 'drag-in.js', 'list-selection.js', 'markup-editor.js', 'atoms.js', 'decorations.js', 'live-time-glue.js', 'document-glue.js',
     'motion-glue.js', 'group-glue.js', 'collection-glue.js', 'canvas2d-glue.js', 'presence-glue.js', 'picker-glue.js',
     'documents-glue.js', 'storage-environment.js', 'auth-glue.js', 'image-glue.js', 'geometry-glue.js', 'resize-glue.js', 'intersect-glue.js', 'sound-glue.js', 'midi-glue.js', 'prompt-glue.js', 'alert-message.js', 'wakelock-glue.js', 'orientationlock-glue.js', 'menu-rows.js', 'fragment.js'],
@@ -70,7 +70,7 @@ const WEB_HOST_GROUPS = {
   storage: ['storage-request.js', 'storage.js', 'storage-fs.js', 'storage-image.js', 'storage-sqlite.js',
     'storage-worker.js', 'sqlite3.mjs', 'sqlite3.wasm'],
   rust: ['rust-glue.js'],
-  gpu: ['gpu-glue.js', 'pace.js', 'gpu-assets.js', 'gpu-pads.js', 'gpu-tier.js', 'gpu-refusal.js'],
+  gpu: ['gpu-glue.js'],
   gpuModules: ['gpu-modules.js'],
   gpuJobs: ['gpu-jobs.js', 'gpu-jobs-worker.js'],
   native: ['native-glue.js'],
@@ -78,9 +78,9 @@ const WEB_HOST_GROUPS = {
   development: ['frames.js'],
 };
 
-// Each built as one module. drag-out.js carries the input helper it imports, so the wasm target's retry of it from a
-// fresh URL (views.js) fetches the helper again too.
-const HOST_ENTRIES = ['glue.js', 'navigation.js', 'drag-out.js'];
+// Each built as one module. drag-out.js, gpu-glue.js and gpu-modules.js carry the helpers they import, so a retry
+// from a fresh URL never reuses a browser-cached failed sub-import.
+const HOST_ENTRIES = ['glue.js', 'navigation.js', 'drag-out.js', 'gpu-glue.js', 'gpu-modules.js'];
 const BUILT_HOST_FILES = [...HOST_ENTRIES, 'grant-admission.js', 'module-prelude.js'];
 
 /** Public filename -> repo-relative source; omit groups to inventory every host file. */
@@ -95,10 +95,9 @@ export function webHostFiles(...groups) {
 /** The data module realm's prelude (LLP 1027 D1a): these scripts, in this order, after module-binary.js, as
  * js/build.rs joins them natively. The realm evaluates them as one script, `module-prelude.js`, whose hash the
  * served page's CSP names; each file is a script of its own whose prelude.js takes the parts the others leave. */
-export const MODULE_PRELUDE = ['time.js', 'crypto.js', 'module-work.js', 'fetch.js', 'auth.js', 'store.js', 'storage.js', 'reply.js', 'errors.js', 'prelude.js'].map(f => 'js/src/' + f);
+export const MODULE_PRELUDE = ['time.js', 'crypto.js', 'blob.js', 'module-work.js', 'fetch.js', 'auth.js', 'store.js', 'storage.js', 'reply.js', 'errors.js', 'prelude.js'].map(f => 'js/src/' + f);
 /** `module-prelude.js`'s text, from the repository at `root`. */
 export const modulePrelude = root => MODULE_PRELUDE.map(f => readFileSync(resolve(root, f), 'utf8')).join('\n');
-
 
 /** The entry modules' static sources, for build invalidation. */
 export function hostModuleSources(root, entries = HOST_ENTRIES.map(name => 'host/web/' + name)) {
@@ -133,12 +132,12 @@ export async function bundleModuleGlue(root, file, { production, minify = true }
  * behaviours the page leaves out (navigation.flag; LLP 1047.002 D2.1). */
 export async function bundleHostModule(root, name, { grants = false, production = false, unused = [], packageViews = false } = {}) {
   const web = resolve(root, 'host/web');
-  const external = name === 'glue.js' ? 'navigation.js' : grants ? 'grant-admission.js' : null;
+  const externals = name === 'glue.js' ? ['navigation.js'] : name === 'gpu-glue.js' ? ['gpu-jobs.js', 'picker-glue.js'] : grants ? ['grant-admission.js'] : [];
   const { rolldown } = await import('rolldown'), { gateAgent } = production ? await import('./agent-gate.mjs') : {};
   const bundle = await rolldown({
     input: resolve(web, name),
     transform: { define: { HAS_PACKAGE_VIEWS: String(Boolean(packageViews)), PACKAGE_VIEW_OWNERS: JSON.stringify(packageViews || {}) } },
-    treeshake: false,
+    treeshake: name === 'gpu-glue.js' || name === 'gpu-modules.js',
     optimization: { inlineConst: false },
     plugins: [{
       name: 'host-module-boundary',
@@ -147,9 +146,9 @@ export async function bundleHostModule(root, name, { grants = false, production 
         return production ? gateAgent(code, id) : code;
       },
       resolveId(source, importer) {
-        if (external && importer && resolve(dirname(importer), source) === resolve(web, external)) {
-          return { id: './' + external, external: true };
-        }
+        if (!importer) return;
+        const hit = externals.find(file => resolve(dirname(importer), source) === resolve(web, file));
+        if (hit) return { id: './' + hit, external: true };
       },
     }],
   });

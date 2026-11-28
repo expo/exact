@@ -880,6 +880,14 @@ extension Agent {
             presenter.textSelection.clear()
             return delivered(["tapped": Int(text.id), "at": at, "selection": "cleared"], hit)
         }
+        if plain, let surface = hit as? any SharedSelectionSurface, let owner = surface.owner,
+           presenter.textSelection.owns(surface) {
+            presenter.textSelection.clear()
+            return delivered(["tapped": Int(owner.id), "at": at, "selection": "cleared"], hit)
+        }
+        if plain, presenter.textSelection.hasActiveSelection, !presenter.textSelection.owns(hit) {
+            presenter.textSelection.clear()
+        }
         if plain, req["at"] != nil, let stepped = steppedTap(v, hit: hit, at: p, tapped: at) { return delivered(stepped, hit) }
         #endif
         // What the finger reaches, taken where it lands (`fingerReach`):
@@ -1021,7 +1029,7 @@ extension Agent {
     /// grouped list's cell or accessory).
     func obscured(_ v: UIView, at p: CGPoint, hit: UIView, barItem: Bool = false, request: [String: Any] = [:]) -> String? {
         let location = ["at", "x", "y"].contains { request[$0] != nil } ? "the requested point" : "its middle"
-        if let container = presenter.keyboardContainer,
+        if let container = presenter.keyboardContainer, !KeysCover.takes(hit, at: p),
            let top = presenter.keyboardGuideTop(in: container), p.y >= container.convert(CGPoint(x: 0, y: top), to: nil).y {
             return "\(location) is under the software keyboard; dismiss it or scroll the target above it first (state shows keyboard.top)"
         }
@@ -1029,6 +1037,9 @@ extension Agent {
         // A child lifted over the tab container is still the target's (LLP 1083.000 D4)
         let inside = sequence(first: hit, next: { self.presenter.layoutParent(of: $0) }).contains { $0 === v }
         if hit === v || inside || (hit is NodeView && v.isDescendant(of: hit)) { return nil }
+        if presenter.flightHost.hasFlyingAncestor(v) {
+            return "it is in an active sharedElement flight (flight views take no touches until they land; run `clock settle` first)"
+        }
         return Agent.covers(hit, at: location)
     }
 
@@ -1451,20 +1462,33 @@ extension Agent {
     /// Settings switch sits beneath an app's choice.
     /// An app whose Info.plist fixes `UIUserInterfaceStyle` (the manifest's
     /// `userInterfaceStyle`) ignores it, as it ignores the device's switch.
-    func systemScheme(dark: Bool) {
-        guard !["Light", "Dark"].contains(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String ?? "") else { return }
-        guard let window = session.presenter.viewport.window else { return }
-        window.windowScene?.traitOverrides.userInterfaceStyle = dark ? .dark : .light
-        window.updateTraitsIfNeeded()
+    private func updateSceneTraits(in window: UIWindow) {
+        let windows = window.windowScene?.windows ?? [window]
+        for w in windows {
+            w.updateTraitsIfNeeded()
+            var vc = w.rootViewController
+            while let current = vc {
+                current.updateTraitsIfNeeded()
+                current.viewIfLoaded?.updateTraitsIfNeeded()
+                vc = current.presentedViewController
+            }
+        }
         session.view?.updateTraitsIfNeeded()
     }
-    var systemDark: Bool { session.presenter.viewport.window?.windowScene?.traitCollection.userInterfaceStyle == .dark }
+
+    func systemScheme(dark: Bool) {
+        guard !["Light", "Dark"].contains(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String ?? "") else { return }
+        guard let window = session.presenter.viewport.window ?? session.view?.window else { return }
+        window.windowScene?.traitOverrides.userInterfaceStyle = dark ? .dark : .light
+        updateSceneTraits(in: window)
+    }
+    var systemDark: Bool { (session.presenter.viewport.window ?? session.view?.window)?.windowScene?.traitCollection.userInterfaceStyle == .dark }
     /// `prefer contrast more` (LLP 1095 D7): the scene's contrast trait, so
     /// platform colours resolve as Increased Contrast shows them.
     func systemContrast(more: Bool) {
-        guard let window = session.presenter.viewport.window else { return }
+        guard let window = session.presenter.viewport.window ?? session.view?.window else { return }
         window.windowScene?.traitOverrides.accessibilityContrast = more ? .high : .normal
-        window.updateTraitsIfNeeded()
+        updateSceneTraits(in: window)
     }
     #if os(iOS)
     /// `prefer ask-siri` (LLP 1094.000 D10): whether UIKit adds its Ask Siri

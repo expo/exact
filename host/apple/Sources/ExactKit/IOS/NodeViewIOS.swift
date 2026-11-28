@@ -26,6 +26,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     private(set) var textRasterWhole = false
     var textRasterReady = false { didSet { if oldValue != textRasterReady { presenter?.noteOwedText(self) } } }
     var textRasterFailed = false { didSet { if oldValue != textRasterFailed { presenter?.noteOwedText(self) } } }
+    /// `draw(_:)` painted fallback text into this view's backing store while no raster was shown.
+    var drewFallbackText = false
     var proseMarker: CATextLayer?
     var textLayoutValid = false
     /// Whether a frame has shown it where it is (`Presenter.showed`).
@@ -131,6 +133,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             if handlers.contains("scroll") || handlers.contains("scrollend") { needScroll() }
             #if !os(tvOS)
             updateDiscreteSwipe()
+            updateReportingPinch()
             if handlers.contains("hover"), hoverRecognizer == nil {
                 let g = UIHoverGestureRecognizer(target: self, action: #selector(hovering(_:)))
                 // Hover observes pointer movement; it must never hold or cancel
@@ -246,7 +249,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     /// A nested editor owns its selection gestures, including read-only
     /// text. Plain gestures and native context menus use the same boundary.
-    func hitsNativeEditor(_ view: UIView?) -> Bool { Self.nativeEditor(view, below: self) }
+    package func hitsNativeEditor(_ view: UIView?) -> Bool { Self.nativeEditor(view, below: self) }
     /// Whether `view` is in a native editor's view below `boundary`, which
     /// owns its selection gestures.
     static func nativeEditor(_ view: UIView?, below boundary: UIView) -> Bool {
@@ -709,7 +712,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if window == nil, pressContact?.routesBubbledPress == true { cancelPressContact() }
         presenter?.transformGeometry.changed()
         presenter?.videoVisibility?.changed(); presenter?.unshown(self)
-        if window != nil { presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass() }
+        if window != nil { presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass(); refreshTextForAppearance() }
         if window == nil, textRaster != nil { DispatchQueue.main.async { [weak self] in self?.dropTextRasterOffWindow() } }
     }
     /// Glass content participates in UIKit's interactive effect. Other
@@ -720,22 +723,30 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var grid: GridPlace?
 
     package func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        #if os(iOS)
+        PinchLift.clearIfEnded(for: scrollView)
+        presenter?.textSelection.scrollWillBeginDragging(scrollView)
+        #endif
         if let session = presenter?.session { session.frameHealth.beginScroll(scrollView, session: session) }
         presenter?.elementScrolls.userScrolled(scrollView) // its own scroller, or a grouped list's collection
         guard scrollView === self.scrollView else { return }
         followingEndAnimated = false; authoredScrollAnimating = false; pageIfPager(scrollView)
         presenter?.collections.animationEnded(id, dragging: true)
         presenter?.collections.userIntent(id, travel: true)
-        retainedScrollTop = nil; dropCarriedScroll(); endScrollToTop(dragging: true)
+        retainedScrollTop = nil; dropCarriedScroll(); afterScrollAnimation = nil; endScrollToTop(dragging: true)
         if handlers.contains("scrolldragstart") { presenter?.scrollDrag(id, nil) }
         #if os(iOS)
         if swipeOwner { presenter?.swipeActions.paintedBegan(self) }
         #endif
     }
 
+    /// The host is putting a scroller somewhere and back in one turn to read where UIKit lays it out (a tab's
+    /// reselect finding the top with the bar open): nothing here hears those offsets, which nothing draws.
+    package static var probingScroll = false
+
     /// A scroll under a canvas repaints it (LLP 1014 D4 c).
     package func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === self.scrollView, let presenter else { return }
+        guard scrollView === self.scrollView, let presenter, !Self.probingScroll else { return }
         #if os(iOS)
         if (heightRecognizer as? SheetScrollGesture)?.correctOffset(in: scrollView) == true { return }
         #endif
@@ -759,6 +770,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         presenter.stickies.scrolled(id); presenter.collections.changed(id, user: true, sequenceAdvanced: true)
         #if os(iOS)
         if swipeOwner, scrollView.isTracking { presenter.swipeActions.paintedScrolled(self) }
+        presenter.textSelection.scrolled(scrollView)
         #endif
         presenter.transformGeometry.changed()
         presenter.tipsScrolled()
@@ -860,7 +872,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if placedAncestor?.placementHidden == true || hidesBack() || presenter?.navigation.searchCovers(self) == true { return nil }
         let matrix = layer.transform
         if CATransform3DIsAffine(matrix), matrix.m11 * matrix.m22 - matrix.m12 * matrix.m21 == 0 { return nil }
-        if let clipPath, !clipPath.contains(point, using: clipRule) { return nil }
+        if let clip = presentedClipPath, !clip.contains(point, using: clipRule) { return nil }
         if !fragmentHit(point) { return nil }
         if props["swipeIndicator"] == "true" { return nil }
         if isSurfaceControl, !inert, !isHidden, !cssVisibilityHidden, isUserInteractionEnabled, hitBounds.contains(point) { return self }
@@ -1055,15 +1067,18 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     func applyProps(set: [String: String], clear: [String]) {
         if clear.contains("action") { cancelSurfaceControls() }
         if clear.contains("scrollLeft") { pendingScrollLeft = nil }
-        if let raw = set["scrollLeft"], let left = Double(raw), left.isFinite { pendingScrollLeft = left }
+        if let raw = set["scrollLeft"], let left = Double(raw), left.isFinite { pendingScrollLeft = left; askedToScroll() }
         if clear.contains("scrollTop") { pendingScrollTop = nil }
-        if let raw = set["scrollTop"], let top = Double(raw), top.isFinite { pendingScrollTop = top }
+        if let raw = set["scrollTop"], let top = Double(raw), top.isFinite { pendingScrollTop = top; askedToScroll() }
         if let raw = set["scrollZoom"], let zoom = Double(raw), zoom.isFinite, zoom > 0 { more.pendingZoom = zoom }
+        let popoverTouched = set["popover"] != nil || clear.contains("popover")
+        let wasOutOfFlow = popoverTouched ? ["absolute", "fixed"].contains(layoutPosition) : false
         // One assignment: `props` tells the presenter of each.
         var next = props
         for k in clear { next.removeValue(forKey: k) }
         for (k, v) in set { next[k] = v }
         props = next
+        if popoverTouched { popoverFlowChanged(wasOutOfFlow: wasOutOfFlow) }
         if set["listMarker"] != nil || clear.contains("listMarker") { layoutProseMarker() }
         if isParagraph, set.keys.contains(where: Self.paragraphProps.contains) || clear.contains(where: Self.paragraphProps.contains) { invalidateText() }
         #if os(iOS)
@@ -1250,7 +1265,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// layer's `masksToBounds`, except on a scroller drawn into a band (`clipsItself`).
     package var overflowClips: Bool {
         let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
-        return ["hidden", "clip"].contains(ox) || ["hidden", "clip"].contains(oy) || scrollDormant
+        return ox == "hidden" || ox == "clip" || oy == "hidden" || oy == "clip" || scrollDormant
     }
 
     func syncScroll() {
@@ -1408,6 +1423,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
 
     package override func draw(_ rect: CGRect) {
+        drewFallbackText = false
         repaintThrough(); syncDrawnRange()
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         if !cssVisibilityHidden, Capture.capturing, kind == "canvas", let picture = canvases?.picture(of: self) {
@@ -1471,8 +1487,12 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                     HostPhases.shared.end(phase)
                 }
                 let spec = paragraphSpec()
-                if let paragraph = paragraphLayout() { eachFragment(ctx) { box, at, lines in
-                    drawParagraph(ctx, paragraph: paragraph, spec: spec, in: box, dirty: rect.offsetBy(dx: -at.x, dy: -at.y), lines: lines) } }
+                if let paragraph = paragraphLayout() {
+                    drewFallbackText = true
+                    eachFragment(ctx) { box, at, lines in
+                        drawParagraph(ctx, paragraph: paragraph, spec: spec, in: box, dirty: rect.offsetBy(dx: -at.x, dy: -at.y), lines: lines)
+                    }
+                }
             }
         }
         if !cssVisibilityHidden, Capture.capturing, let picture = Capture.web[id] {

@@ -91,6 +91,10 @@ impl<D: DataSource> Presenter<D> {
                 self.paint_frame(FrameTarget::Geometry, false, true);
                 if self.last_frame_succeeded {
                     if resnap {
+                        #[cfg(test)]
+                        {
+                            self.snap_layout.probe_paints += 1;
+                        }
                         self.resnap_before_paint();
                     }
                     self.reveal_before_paint();
@@ -160,7 +164,6 @@ impl<D: DataSource> Presenter<D> {
         canvas_frame: bool,
         reveal_probe: bool,
     ) -> Option<Arc<Pixmap>> {
-        self.brush.shared.update(&self.host);
         self.brush.composition = self.ime_paint();
         self.alert_sync();
         self.prepare_overlay();
@@ -209,10 +212,18 @@ impl<D: DataSource> Presenter<D> {
         self.brush.numerals.still = self.host.runner().viewport().preferences.reduced_motion;
         // A geometry paint records no layer, and leaves a played ripple played.
         self.brush.ripples.reader = self.host.lowering && target != FrameTarget::Geometry;
-        self.brush.rows_dirty(self.host.kernel(), dirty);
         self.sync_stage();
+        // After the stage seeks this frame's flights: a container's names move with its box.
+        self.brush.shared.update(&self.host);
         let stage = self.stage_paint();
+        // A container's source is drawn in the container: its row records
+        // again without it.
+        for cross in stage.crossing.iter().filter_map(|c| c.lift) {
+            dirty.node(cross.0);
+        }
+        self.brush.rows_dirty(self.host.kernel(), dirty);
         self.brush.set_stage(self.host.kernel(), stage);
+        self.unpose_flights();
         let shows = self.stage_shows();
         let roots = self.host.roots();
         let collection_limits = if self.host.content_region().is_some() {
@@ -230,6 +241,7 @@ impl<D: DataSource> Presenter<D> {
             self.focus,
         );
         let model_scroll = deferred.then(|| self.collection_paint_scroll()).flatten();
+        let displaced = self.displaced_scroll(model_scroll.as_ref().unwrap_or(&self.scroll));
         // Display submission temporarily takes the boxes that place the menu.
         let menu = self.menu_paint().or_else(|| self.display.menu.clone());
         let selection = self.focus.map(|id| self.field_selection(id));
@@ -254,7 +266,8 @@ impl<D: DataSource> Presenter<D> {
             scaled_presented: host.scaled_presented(),
             paths: &|id| host.presented_path(id),
             filters: &|id| host.presented_filter(id),
-            scroll: model_scroll.as_ref().unwrap_or(&self.scroll),
+            clips: &|id| host.presented_clip(id),
+            scroll: (displaced.as_ref().or(model_scroll.as_ref())).unwrap_or(&self.scroll),
             page,
             images: &self.images.bitmaps,
             focus: self.focus,

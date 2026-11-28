@@ -37,6 +37,7 @@ enum ResetGate {
         "tick(now:frame:presentOnly:)": (.advance, "a frame's tick is the clock's: the new runtime's due work advances once its tree is in"),
         "frame(now:wall:admitted:)": (.advance, "a display frame is the clock's, as a tick is"),
         "covers(_:)": (.covers, "the old tree's covers clearing is moot, but the new tree's bar covers its content: they are told again"),
+        "coversAsync(_:done:)": (.covers, "a cover report sent to the owner, as `covers`'s"),
         "view(_:)": (.fit, "a resize the teardown set off (a keyboard it ended) is the window's: the view fits again"),
         "resize(width:height:)": (.fit, "the AppKit view's size, as `view` is the UIKit one's: it fits again"),
         "insets(top:right:bottom:left:)": (.fit, "the AppKit view's insets, told with its size: it fits again"),
@@ -62,7 +63,7 @@ enum ResetGate {
 
     /// Held calls dropped, by `Runtime` method, and why; any other held call is dropped too (as about the old tree).
     static let dropped: [String: String] = [
-        "ownerReports(updates:registrations:)": "the old tree's owner updates are moot, and the new tree's owners report their own; a registration is the session's, and the new kernel is told every live one when the new tree is in (`treeIsIn`)",
+        "ownerReports(updates:registrations:session:)": "the old tree's owner and session updates are moot, and the new tree's owners and session report their own; a registration is the session's, and the new kernel is told every live one when the new tree is in (`treeIsIn`)",
         "holdBegin(_:property:now:)": "a gesture beginning on the old tree",
         "hostRoot(_:now:)": "a link in another window retargeting this rooted one over the teardown (LLP 1030.004 D2): it keeps its screen, as a press on the old tree would",
         "heightDragBegin(_:targetKey:now:)": "a height drag beginning on the old tree",
@@ -112,6 +113,7 @@ enum ResetGate {
         "refresh(_:now:)": "a pull to refresh on the old tree's list",
         "intoView(_:key:block:inline:)": "the agent's scroll into an old list",
         "dropStream(_:)": "the test reports that the runtime is held",
+        "setPictureHold(_:)": "a picture's transition hold belongs to the old tree",
         "heightDragUpdate(_:height:now:at:)": "a height drag moving on the old tree",
         "heightDragRelease(_:height:now:at:)": "a height drag released as its view goes",
         "reorderBegin(_:scrollTop:now:)": "a reorder beginning on the old tree",
@@ -149,6 +151,7 @@ enum ResetGate {
         "listMargins(_:)": "UIKit's cell margins: the presenter's reset clears what was told (`RowCells.reset`), and the new rows report their own",
         "groupedMargins(_:)": "UIKit's grouped-card margins: the new tree's grouped lists measure and report their own",
         "localInsets(_:)": "content owners' local insets (LLP 1123 D9): the navigation's reset clears what was told, and each route and block reports its own as the new tree lays out",
+        "localInsetsAsync(_:done:)": "content owners' local insets sent to the owner, as `localInsets`'s",
         "resizeBox(_:width:height:)": "a resize grip's drag on the old tree: a restart takes the size back to the plan's, as a reload does the browser's",
         "setTime(epochAtZero:utcOffset:)": "the date, told by a check an input the teardown sets off makes (`followOffset`): forgotten when held, so the next check tells it again (boot and the agent tell it outside the hold)",
         // Never reached while held: their entry points wait for the replay first.
@@ -186,7 +189,7 @@ enum ResetGate {
         "setModes(_:check:)": "mode pins: not applied",
         "navigate(_:_:now:)": "a URL opened from outside (`openIncoming`), or a navigation from the old tree: the URL is not followed",
         "hostGo(_:now:)": "a URL followed without a navigate handler: not taken",
-        "share(_:now:)": "an incoming share: its inbox is deleted after delivery (`ShareReceive.claimInbox`), so it is gone",
+        "share(_:now:)": "an incoming share: held shares stay in the inbox and are retried after the reset (`ShareReceive.claimDeferredInbox`)",
         "picked(_:_:now:)": "a picker's chosen files, copied before the pick is told: told once, not again",
         "change(_:_:selection:now:)": "an edit the teardown ends (the Mac commits it as its field goes) is the old field's, moot; but a document's delivered file paths ride it too (`ExactDocuments.deliver`), and are lost",
         "deliverySync()": "the delivery facts after an app-level event: `applyTogether` asks again after its resets, but a dev-menu fresh boot or a single session's `apply` does not",
@@ -226,7 +229,10 @@ extension ExactSession {
     /// After the committed batch: the held calls ResetGate replays, each once, in order; the rest dropped.
     @discardableResult func replayHeld() -> [ResetGate.Replay] {
         let replays = ResetGate.replays(runtime.takeHeldCalls()), entered = runtime.entered
-        defer { if !replays.isEmpty { ResetGate.spy?(.replayed(replays, entered: runtime.entered - entered)) } }
+        defer {
+            if !replays.isEmpty { ResetGate.spy?(.replayed(replays, entered: runtime.entered - entered)) }
+            shareHost.claimPending(self)
+        }
         for replay in replays {
             switch replay {
             case .advance: advanceIfDue()

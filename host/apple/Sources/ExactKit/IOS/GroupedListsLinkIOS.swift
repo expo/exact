@@ -57,8 +57,25 @@ package protocol GroupedLists: AnyObject {
     func reveal(_ id: UInt32, port: (UIScrollView) -> CGRect) -> Bool?
     /// Where a real finger aimed at `node` lands, for a row a list draws.
     func shown(_ node: NodeView) -> GroupedAim?
-    /// Show a press on a standard native row; false when its authored view owns it.
+    /// Show a press on a row a list draws or carries as its cell's highlight;
+    /// false when the row's own view shows it.
     func press(_ node: NodeView, down: Bool) -> Bool
+    /// The cell a list carries custom row `node` in, where its press is the
+    /// cell's highlight (`press`): a context menu lifts the whole cell, its
+    /// highlight with it, as a collection view lifts its own; nil otherwise.
+    func cell(carrying node: NodeView) -> UIView?
+    /// The cell a list shows custom row `node` in, whatever its press: where
+    /// a menu that lifted it returns to.
+    func carrier(of node: NodeView) -> UIView?
+    /// The shape a context menu lifts carried row `node`'s cell in: beside
+    /// its detail, a sidebar's row is inset and rounded, as UIKit draws its
+    /// press and selection; nil elsewhere, where the whole cell lifts.
+    func liftShape(of node: NodeView) -> UIBezierPath?
+    /// Runs the press of a tapped custom row `node` whose press is its
+    /// cell's as UIKit's selection runs a tapped standard row's
+    /// (`GroupedListView.pressSelected`); false for any other node, whose
+    /// press its caller runs.
+    func pressSelected(_ node: NodeView, _ press: () -> Void) -> Bool
     /// The agent's `tap` on a row UIKit draws.
     func activate(_ node: NodeView, before: (CGPoint?) -> Bool) -> [String: Any]?
     /// The custom choice row whose carried radio is `node`.
@@ -121,6 +138,12 @@ package enum GroupedListsLink {
 /// node's context popover: a grouped list's cell, or a navigation bar's title.
 package protocol GroupedMenuSurface: AnyObject {
     var menuSource: NodeView? { get }
+    /// The outline its lift takes in place of its bounds' rounded rectangle: a plain list's cell whose ground runs on
+    /// past its frame (`GroupedCell.groundPath`); nil for none
+    var liftOutline: UIBezierPath? { get }
+}
+extension GroupedMenuSurface {
+    package var liftOutline: UIBezierPath? { nil }
 }
 
 /// A navigation bar's title that stands for its header's pressable group,

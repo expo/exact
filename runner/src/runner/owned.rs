@@ -380,7 +380,8 @@ impl<D: DataSource> Runner<D> {
             let Some(state) = row.state.as_ref().filter(|s| !s.placeholder) else {
                 continue;
             };
-            let skip = row.pending || row.entropy_reader || row.store_reader;
+            let (clock, entropy) = self.resource_ambient_taint(r);
+            let skip = row.pending || entropy || clock || row.store_reader;
             let id = exact_plan::ResourcesId(o.site as u32);
             if skip
                 || dated.get(o.site) == Some(&true)
@@ -408,7 +409,7 @@ impl<D: DataSource> Runner<D> {
 /// One commit's receipt for two renders, `a` then `b`: what a host reads
 /// of the commit as if it had been one batch. A node made by `a` and
 /// destroyed by `b` is in neither list.
-fn merged(mut a: CommitReceipt, b: CommitReceipt) -> CommitReceipt {
+pub(super) fn merged(mut a: CommitReceipt, b: CommitReceipt) -> CommitReceipt {
     use std::collections::BTreeSet;
     let gone: BTreeSet<_> = b.destroyed.iter().copied().collect();
     let made: BTreeSet<_> = a.created.iter().copied().collect();
@@ -424,6 +425,7 @@ fn merged(mut a: CommitReceipt, b: CommitReceipt) -> CommitReceipt {
     for (into, from) in [
         (&mut a.touched, b.touched),
         (&mut a.display_changed, b.display_changed),
+        (&mut a.reparented, b.reparented),
         (&mut a.timelines, b.timelines),
         (&mut a.renewed, b.renewed),
         (&mut a.revealed, b.revealed),
@@ -434,6 +436,7 @@ fn merged(mut a: CommitReceipt, b: CommitReceipt) -> CommitReceipt {
     }
     a.touched.retain(live);
     a.display_changed.retain(|k| !gone.contains(k));
+    a.reparented.retain(|k| !gone.contains(k));
     a.timelines.retain(|k| !gone.contains(k));
     a.renewed.retain(|k| !gone.contains(k));
     a.revealed.retain(|k| !gone.contains(k));

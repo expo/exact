@@ -266,10 +266,12 @@ pub struct Node {
 pub(super) struct State {
     /// What the last tree was built from: nothing is built while it stands.
     key: Option<Key>,
-    /// The last tree told, which surface it was (0: the page), and its pane.
+    /// The last tree told, which surface it was (0: the page), its pane,
+    /// and the display scale its boxes were scaled to.
     nodes: Vec<Node>,
     host: u32,
     pane: (i32, String),
+    scale: u32,
     told: bool,
     /// The page's tree and its route while a surface's is the tree told:
     /// what a live region of the page came to say meanwhile is spoken when
@@ -291,6 +293,7 @@ struct Key {
     bars: u32,
     frame: [i32; 4],
     menu: Option<(ViewId, u32)>,
+    scale: u32,
 }
 
 fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -417,7 +420,7 @@ impl<D: DataSource> Presenter<D> {
         words: impl FnOnce() -> Option<(String, String)>,
     ) -> Option<i32> {
         let kernel = self.host.kernel();
-        if !self.display.allows(kernel, node.id) {
+        if !self.display.allows(kernel, node.id) || !crate::paint::paints(kernel, node.id, None) {
             return None;
         }
         let painted = b
@@ -541,6 +544,7 @@ impl<D: DataSource> Presenter<D> {
             Some("radio" | "menuitemradio") => (role::RADIO, check),
             Some("tab") => (role::TAB, 0),
             Some("link") => (role::LINK, 0),
+            Some("article" | "group") => (role::GROUP, 0),
             None | Some("button") if matches!(pressed, Some("true" | "false" | "mixed")) => {
                 let on = if pressed == Some("true") {
                     flag::CHECKED
@@ -627,34 +631,14 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// The top app bar's nodes: the Up arrow, the leading buttons, the
-    /// title as a heading, the trailing buttons. And the pane: the route
-    /// and its title.
-    fn access_top(&mut self, b: &mut Build) -> (i32, String) {
-        // Under a sheet the bars are the page's, inert: the sheet is the
-        // pane, titled by its first heading (LLP 1115.001 D13).
-        if let Some((route, _)) = self.top_sheet() {
-            let kernel = self.host.kernel();
-            let role = |props: &exact_kernel::PropList| {
-                props.str(PropId::AccessibilityRole) == Some("heading")
-            };
-            let title = (kernel
-                .preorder_where(&[route], |_, props| role(props))
-                .first())
-            .and_then(|heading| kernel.bar_text(*heading))
-            .or_else(|| kernel.node(route).and_then(|n| self.access_label(&n)))
-            .unwrap_or_default();
-            return (identity(kernel, route), title);
-        }
-        let (top, _) = self.bar_plans();
-        let Some(plan) = top.cloned() else {
-            return (0, String::new());
-        };
-        let (bar, _) = self.bars();
-        let Some(bar) = bar else {
-            return (0, String::new());
-        };
-        let (frame, targets, texts) = (bar.frame, bar.targets.to_vec(), bar.texts);
+    fn access_top_bar(
+        &self,
+        b: &mut Build,
+        plan: &bars::Top,
+        frame: [f32; 4],
+        targets: &[bars::Target],
+        texts: &[(ViewId, Rect4)],
+    ) {
         let target = |what: bars::What| targets.iter().find(|t| t.what == what).copied();
         let enabled = |on: bool| if on { flag::CLICK } else { flag::DISABLED };
         if let Some(up) = target(bars::What::Up).filter(|_| plan.up) {
@@ -680,10 +664,96 @@ impl<D: DataSource> Presenter<D> {
             let title = plan.title.clone();
             self.access_bar_node(b, *heading, 0, role::HEADING, 0, title, place);
         }
+        if let Some((sub_node, rect)) = texts
+            .iter()
+            .find(|(node, _)| Some(*node) == plan.subtitle_node)
+        {
+            if !self.bar_node_aria_hidden(*sub_node, plan.heading)
+                && !self.host.authored_visibility(*sub_node).1
+            {
+                let label = self
+                    .host
+                    .kernel()
+                    .node(*sub_node)
+                    .map(|n| self.access_name(&n))
+                    .unwrap_or_default();
+                if !label.trim().is_empty() {
+                    self.access_bar_node(b, *sub_node, 0, role::TEXT, 0, label, (*rect, frame));
+                }
+            }
+        }
         for item in &plan.trailing {
             button(self, b, item);
         }
+    }
+
+    /// The top app bar's nodes: the Up arrow, the leading buttons, the
+    /// title as a heading, the trailing buttons. And the pane: the route
+    /// and its title.
+    fn access_top(&mut self, b: &mut Build) -> (i32, String) {
+        // Under a sheet the page's bars are inert behind the scrim; if the sheet
+        // route has its own projected header bar (LLP 1156.008.001 B5), expose
+        // its nodes here, else title the sheet pane by its first heading.
+        if let Some((route, _)) = self.top_sheet() {
+            if let Some((plan, frame, targets, texts)) = self.sheet_bar_access() {
+                self.access_top_bar(b, &plan, frame, &targets, &texts);
+                return (identity(self.host.kernel(), route), plan.title);
+            }
+            let kernel = self.host.kernel();
+            let role = |props: &exact_kernel::PropList| {
+                props.str(PropId::AccessibilityRole) == Some("heading")
+            };
+            let title = (kernel
+                .preorder_where(&[route], |_, props| role(props))
+                .first())
+            .and_then(|heading| kernel.bar_text(*heading))
+            .or_else(|| kernel.node(route).and_then(|n| self.access_label(&n)))
+            .unwrap_or_default();
+            return (identity(kernel, route), title);
+        }
+        let (top, _) = self.bar_plans();
+        let Some(plan) = top.cloned() else {
+            return (0, String::new());
+        };
+        let (bar, _) = self.bars();
+        let Some(bar) = bar else {
+            return (0, String::new());
+        };
+        let (frame, targets, texts) = (bar.frame, bar.targets.to_vec(), bar.texts);
+        self.access_top_bar(b, &plan, frame, &targets, &texts);
         (identity(self.host.kernel(), plan.route), plan.title)
+    }
+
+    fn bar_node_aria_hidden(&self, view: ViewId, heading: Option<ViewId>) -> bool {
+        let kernel = self.host.kernel();
+        let holds_heading = |ancestor: ViewId| {
+            let Some(mut cur) = heading else {
+                return false;
+            };
+            loop {
+                if cur == ancestor {
+                    return true;
+                }
+                let Some(parent) = kernel.node(cur).and_then(|n| n.parent) else {
+                    return false;
+                };
+                cur = parent;
+            }
+        };
+        let mut at = Some(view);
+        while let Some(id) = at {
+            if holds_heading(id) {
+                break;
+            }
+            let Some(node) = kernel.node(id) else {
+                break;
+            };
+            if node.props.bool(PropId::AccessibilityElementsHidden) == Some(true) {
+                return true;
+            }
+            at = node.parent;
+        }
+        false
     }
 
     /// The navigation bar's nodes: the bar, and its destinations in it.
@@ -780,7 +850,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// What the tree is built from, read cheaply.
-    fn access_key(&mut self) -> Key {
+    fn access_key(&mut self, scale: u32) -> Key {
         let ten = |v: f32| (v * 10.0).round() as i32;
         let surface = self.surface().map(|s| (s.serial, s.revision));
         let bars = self.bars_revision();
@@ -795,6 +865,7 @@ impl<D: DataSource> Presenter<D> {
             bars,
             frame: self.chrome().frame.map(ten),
             menu: (self.menu).map(|id| (id, self.menu_scroll.to_bits())),
+            scale,
         }
     }
 
@@ -1048,14 +1119,16 @@ impl<D: DataSource> Presenter<D> {
     ///   ([`Node::grid`]: four words), and three strings: its name, its
     ///   value and its description.
     pub fn reader_access(&mut self, scale: f32, again: bool) -> Option<Vec<i32>> {
-        let key = self.access_key();
+        let scale_bits = scale.to_bits();
+        let key = self.access_key(scale_bits);
         if !again && self.access.told && self.access.key.as_ref() == Some(&key) {
             return None;
         }
         let (nodes, host, pane) = self.access_tree();
         self.access.key = Some(key);
         let same = self.access.told && host == self.access.host;
-        if !again && same && nodes == self.access.nodes && pane == self.access.pane {
+        let same_scale = self.access.scale == scale_bits;
+        if !again && same && same_scale && nodes == self.access.nodes && pane == self.access.pane {
             return None;
         }
         let state = &mut self.access;
@@ -1063,15 +1136,15 @@ impl<D: DataSource> Presenter<D> {
             c.into_iter().filter(|c| c.1 == change::LIVE).collect()
         };
         // Told whole: to a shell that holds nothing, when the tree is
-        // another window's, and when too much changed to tell apart. What a
-        // live region came to say is spoken even so, but to a shell that
-        // holds nothing.
+        // another window's, when the display scale changed (every pixel box
+        // moved), and when too much changed to tell apart. What a live region
+        // came to say is spoken even so, but to a shell that holds nothing.
         let (changes, whole) = match (again, same, &state.page) {
             (true, ..) => (Vec::new(), true),
             (_, true, _) => {
                 let new_pane = pane.0 != state.pane.0;
                 let all = Self::access_changes(&state.nodes, &nodes, new_pane);
-                match all.len() <= MOST_CHANGES {
+                match same_scale && all.len() <= MOST_CHANGES {
                     true => (all, false),
                     false => (spoken(all), true),
                 }
@@ -1120,7 +1193,8 @@ impl<D: DataSource> Presenter<D> {
                 string(&mut out, name);
             }
         }
-        (state.nodes, state.host, state.pane, state.told) = (nodes, host, pane, true);
+        (state.nodes, state.host, state.pane, state.scale, state.told) =
+            (nodes, host, pane, scale_bits, true);
         Some(out)
     }
 
@@ -1219,11 +1293,13 @@ impl<D: DataSource> Presenter<D> {
                 // handler may have moved it, bounded it anew, disabled it or
                 // made it inert.
                 let range = |p: &Self| {
-                    (p.host.kernel().node(view))
+                    let kernel = p.host.kernel();
+                    (kernel.node(view))
                         .filter(|n| {
                             n.node_type == NodeType::Control
                                 && n.props.bool(PropId::Disabled) != Some(true)
                                 && !p.host.route_visibility(view).1
+                                && !events::css_hidden(kernel, view, p.alert_root())
                         })
                         .map(|n| exact_kernel::Range::of(n.props))
                 };
@@ -1265,7 +1341,12 @@ impl<D: DataSource> Presenter<D> {
     /// (ARIA's keys for one) or an `aria-orientation="vertical"` slider.
     /// Whether it was such a node.
     pub(crate) fn access_step_range(&mut self, view: ViewId, up: bool, now_ms: f64) -> bool {
-        let Some(node) = self.host.kernel().node(view) else {
+        let kernel = self.host.kernel();
+        if self.host.route_visibility(view).1 || events::css_hidden(kernel, view, self.alert_root())
+        {
+            return false;
+        }
+        let Some(node) = kernel.node(view) else {
             return false;
         };
         let aria = node.props.str(PropId::AccessibilityRole);

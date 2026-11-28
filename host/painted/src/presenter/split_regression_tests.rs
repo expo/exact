@@ -493,22 +493,26 @@ fn split_recycled_action_row_forgets_the_previous_selection() {
 }
 
 #[test]
-fn split_row_recycled_by_its_own_press_is_not_selected() {
-    // The runner recycles rows as they scroll, so a press whose commits
-    // recycle its own row is staged: the press is captured, its row renewed,
-    // then the route it pushed is associated.
+fn split_row_renewed_before_its_press_commits_is_not_selected() {
+    // A staged renewal: the press is captured, its row renewed as the host's
+    // commit processing renews a row the runner recycles (`State::renewed`),
+    // then the route its own commit opened is credited without the row.
     let mut p = boot(1200., "");
     let row = id(&p, "a");
-    let press = p.capture_split_row(row);
-    assert!(press.is_some());
+    let receipt = p.capture_split_row(row);
+    assert!(receipt.is_some());
     let key = p.host.kernel().node(row).unwrap().key;
     let mut state = std::mem::take(&mut p.host.navigation.split);
     state.renewed(p.host.kernel(), &[key]);
     p.host.navigation.split = state;
-    act(&mut p, "open", vec![Value::str("a")]);
-    p.associate_split_row(press);
+    let at = p.host.now();
+    assert_eq!(
+        p.host.dispatch_at_with(row, Event::Press, at, receipt),
+        None
+    );
     assert_eq!(p.after_commit(), None);
     let item = id(&p, "route-item");
+    assert!(p.host.navigation.split.actions[&item].row.is_none());
     assert_eq!(split(&p).base, Some(item));
     assert_eq!(split(&p).row, None);
 }
@@ -846,4 +850,136 @@ fn a_split_detail_plays_its_motion_in_its_pane() {
     );
     assert!(!red(pane.0 + pane.2 * 0.75), "half of it gone");
     assert!(!red(pane.0 - DIVIDER - 20.), "none of it over the list");
+}
+
+#[test]
+fn a_refused_split_is_tried_again_for_another_column_width() {
+    // A root that cannot narrow below 400 px refuses the default 320 px column, and takes a 400 px one once asked
+    let source = APP
+        .replace("\"SPLIT\"", "column")
+        .replace(
+            "  state value = \"\"",
+            "  state value = \"\"\n  state column = \"split\"",
+        )
+        .replace(
+            "  action back\n",
+            "  action widen\n    column = \"400\"\n  action back\n",
+        )
+        .replace(
+            "position=\"absolute\" inset=0 testId",
+            "position=\"absolute\" inset=0 min-width=400 testId",
+        );
+    let mut p = boot_source(1200., &source);
+    p.sync_split();
+    assert!(state(&mut p).is_null());
+    act(&mut p, "widen", vec![]);
+    p.sync_split();
+    assert!(!state(&mut p).is_null());
+}
+
+#[test]
+fn a_split_refused_for_several_columns_tries_each_once() {
+    // A root that cannot narrow below 400 px refuses the default 320 px column and a 250 px one; asked for either
+    // again, it lays out no more than any commit does
+    let source = APP
+        .replace("\"SPLIT\"", "column")
+        .replace(
+            "  state value = \"\"",
+            "  state value = \"\"\n  state column = \"split\"",
+        )
+        .replace(
+            "  action back\n",
+            "  action narrower\n    column = \"250\"\n  action default\n    column = \"split\"\n  action back\n",
+        )
+        .replace(
+            "position=\"absolute\" inset=0 testId",
+            "position=\"absolute\" inset=0 min-width=400 testId",
+        );
+    let mut p = boot_source(1200., &source);
+    p.sync_split();
+    assert!(state(&mut p).is_null());
+    // A trial lays the split out and rolls it back, two layouts more than the request's own
+    let passes = |p: &Presenter<()>| p.host.kernel().layout_stamp().2;
+    let before = passes(&p);
+    act(&mut p, "narrower", vec![]);
+    p.sync_split();
+    let tried = passes(&p) - before;
+    assert!(state(&mut p).is_null());
+    let before = passes(&p);
+    act(&mut p, "default", vec![]);
+    p.sync_split();
+    let back = passes(&p) - before;
+    assert!(back < tried, "the refused 320 px column is not tried again");
+    assert!(state(&mut p).is_null());
+    let before = passes(&p);
+    act(&mut p, "narrower", vec![]);
+    p.sync_split();
+    assert_eq!(passes(&p) - before, back, "nor the refused 250 px one");
+    assert!(state(&mut p).is_null());
+}
+
+#[test]
+fn a_refused_split_is_tried_again_once_the_viewport_its_lengths_resolve_against_changes() {
+    // A root whose minimum is 30% of the viewport cannot narrow to the 320 px column against a 1200 px viewport, and
+    // can against a 1000 px one, though its 1000 px container and its style stay the same: first the layout viewport
+    // narrows, then, the layout viewport 1200 px again, the window a host sets apart from it (`Env.screen`), which
+    // viewport lengths read where it is set
+    let source = APP
+        .replace("\"SPLIT\"", "\"split\"")
+        .replace(
+            "navigate=follow width=\"100%\"",
+            "navigate=follow width=1000",
+        )
+        .replace(
+            "position=\"absolute\" inset=0 testId",
+            "position=\"absolute\" inset=0 min-width=\"30vw\" testId",
+        );
+    let mut p = boot_source(1200., &source);
+    p.sync_split();
+    assert!(state(&mut p).is_null());
+    assert_eq!(p.resize(1000., 800.), None);
+    p.sync_split();
+    assert!(!state(&mut p).is_null(), "the layout viewport narrowed");
+    let window = |p: &mut Presenter<()>, width: f32| {
+        let env = p.host.kernel().env();
+        let env = env.with_screen(Some((width, env.viewport_height)));
+        assert_eq!(
+            p.host.runner_mut().kernel_mut().set_env(env).map(|_| ()),
+            Ok(())
+        );
+        assert!(p.host.layout().is_ok());
+    };
+    assert_eq!(p.resize(1200., 800.), None);
+    p.sync_split();
+    assert!(
+        state(&mut p).is_null(),
+        "back at 1200 px, the refusal kept at boot stands"
+    );
+    window(&mut p, 1150.);
+    p.sync_split();
+    assert!(state(&mut p).is_null(), "a 1150 px window refuses it");
+    window(&mut p, 1000.);
+    p.sync_split();
+    assert!(
+        !state(&mut p).is_null(),
+        "a 1000 px window, narrower than the layout viewport"
+    );
+}
+
+#[test]
+fn a_shown_split_is_not_laid_out_again_for_a_resize_it_does_not_read() {
+    // A split shown in a fixed 1000 px container reads nothing a window resize moves: once the page is laid out for
+    // the new window, the split's sync lays out nothing more, as what a refusal is kept against is not part of it
+    let source = APP.replace("\"SPLIT\"", "\"split\"").replace(
+        "navigate=follow width=\"100%\"",
+        "navigate=follow width=1000",
+    );
+    let mut p = boot_source(1200., &source);
+    p.sync_split();
+    assert!(!state(&mut p).is_null());
+    assert_eq!(p.host.resize(1100., 800.), None);
+    let before = p.host.kernel().layout_stamp().2;
+    p.sync_split();
+    assert_eq!(p.host.kernel().layout_stamp().2, before);
+    assert!(!state(&mut p).is_null());
 }

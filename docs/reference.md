@@ -1004,8 +1004,14 @@ the app first publishes it). The receipt admits both the entry plan and bytecode
 It can return immediately or await `fetch`
 and `storage.fs` reads from `app:/`. File writes, SQLite, document handles and
 native modules are unavailable in stage 1; `secret.keep` values are read from
-the shared Keychain only during refresh. The extension never persists store
+the shared Keychain only during refresh. Because SQLite is unavailable in a
+refresh, apps backed by SQLite should mirror widget-needed fields into a small
+JSON file under `app:/data/` with `storage.fs.atomicWriteFile` alongside
+mutations so the refresh reads it directly. The extension never persists store
 writes. The app reloads widget timelines after a successful write readable by a refresh, once the store has been quiet for half a second, so a burst of writes asks once.
+Successful refreshes return a WidgetKit timeline with reload policy
+`.after(max(now + 15 min, lastEntry + 1 s))`. Widget views take literal colors
+only (not runtime-computed color bindings).
 Refresh has a 900 ms deadline starting when it begins, including boot. Each JS
 turn gets the time remaining to that deadline, rather than the app's 100 ms
 per-call budget. This leaves 100 ms below LLP 1126 D8's one-second
@@ -1679,17 +1685,46 @@ The release signs GPU modules before baking their digests and preserves those
 signatures through packaging. iOS archives package primary and named GPU modules
 as signed frameworks; development builds keep their loose dylibs.
 Combining `--device --archive out.ipa --embed` produces both the IPA and the
-embed directory without a connected phone. The embed directory contains the
-static library, C header, assets, shaders, compatibility and capability metadata,
-receipt, and signed GPU frameworks (primary and named modules). Copy those
-frameworks intact into the embedding app's `Frameworks/`; their binaries must
-retain the baked digests.
+embed directory without a connected phone. On iOS, `--embed` emits a complete
+App Store-ready artifact directory (`LLP 1031.000`):
+
+- `lib<crate>.a` and `include/*.h` (`embed.link.mode = "static-archive"`), or
+  `Frameworks/ExactCore.framework` (`embed.link.mode = "shared-core"`, replacing
+  `lib<crate>.a` so the Rust runtime is linked once across the app and its widget
+  extension) when the app declares widgets or Live Activities.
+- `ExactEmbedComposition.swift`, a deterministic generated Swift file importing
+  only the SwiftPM products in `capabilities.json` with zero build-environment
+  variables; add it to the Xcode target and call `ExactEmbedComposition.install()`
+  before creating sessions (or use `ExactEmbedComposition.app`).
+- `Frameworks/<Name>.framework` for every iOS dynamic library the app's baked
+  composition reaches: signed GPU frameworks (copy intact to preserve baked
+  digests), required host arms (`ExactWeb`, `ExactVideo`, `ExactSound`, `ExactMIDI`,
+  `ExactSvg`, `ExactCanvasGpu`), native modules (`ExactModules`, package frameworks,
+  `ExactSwiftDependencies`, launch service frameworks), and `ExactWidgetReload` /
+  `ExactActivity` when widgets or activities are declared.
+- `PrivacyInfo.xcprivacy` declaring `ExactKit` and the Rust runtime's
+  required-reason APIs (each wrapped `.framework` also carries its own manifest).
+- `Resources/` carrying `host.ios.resources`, SwiftPM resource bundles, compiled
+  asset catalogs/icons when declared, and localized `InfoPlist.strings`.
+- `intents/` (`ExactIntents.swift` and any `LaunchParts/*.swift`) compiled by the
+  Xcode target so Xcode merges `Metadata.appintents` with host intents; link flags
+  are in `capabilities.json` `embed.intents.launchLink`.
+- `widgets/` (`Sources/`, `plans/`, `typescript/`, and widget fonts) compiled by a
+  consumer-owned WidgetKit extension target linking `ExactCore.framework` and
+  `ExactSnapshot`, with `embed.widgets.infoPlist` and `embed.widgets.entitlements`
+  (excluding `applinks:`).
+- `compat.json`, `receipt.json`, and `capabilities.json` (preserving top-level
+  `products`, `install`, `optimize`, `swiftFlags`, and `frameworks` alongside the
+  `embed` manifest). Static-only iOS apps compile no Swift during `--embed`.
 
 ### Optional Apple host products
 
 An external Swift host links `ExactKit` plus each capability product its plans
-use, then calls that product's public `install()` before creating sessions.
-The generated `--embed` composition lists the capabilities to link.
+use, then adds `ExactEmbedComposition.swift` (or calls each product's public
+`install()` in `capabilities.json` order) before creating sessions. Implement
+`ExactSessionDelegate`'s `exactSession(_:command:args:)` on the embedding host
+to handle `openURL` (for links and deep links) and `setScheme` (to apply the
+app's appearance choice to the embedding window or scene).
 
 | Product | Capability | Installation |
 | --- | --- | --- |
@@ -1835,6 +1870,24 @@ development profile, `production` otherwise; CloudKit uses `Development` and
 `Production`), embeds the profile as
 `Contents/embedded.provisionprofile`, and always assembles the `.app`, where
 the profile holds.
+
+To prepare a native Mac app for a separate Developer ID signer, run
+`bun exact.mjs mac --distribution --unsigned --json`. The ad-hoc `.app` keeps
+production update trust and the baked HTTPS callback requirements in
+`Contents/Resources/receipt.json` (`build.compat`), isolates its bake output,
+capture, standalone products and `.app` under `unsigned/` so signed or local
+builds and publish receipts are untouched, and reports `requiresResigning: true`
+in the `--json` output only (not inside `receipt.json`). The build embeds no
+profile or restricted entitlements and refuses other profile requirements,
+extensions, `--run`, `EXACT_MAC_PROFILE`, `EXACT_PROFILE`, and any
+`EXACT_DEVELOPER_ID` other than `-`. Before distribution, the signer must verify
+the receipt, embed a matching Developer ID profile, sign inside out with
+hardened runtime, a secure timestamp and the derived entitlements (including
+re-signing `Contents/MacOS/libexact_gpu*.dylib` in place, whose `code_digest`
+excludes the signature blob), and notarize. Any whole-file-verified
+`Contents/Resources/rust/*.dylib` companions must arrive already signed for the
+final app's team (for example via `EXACT_RUST_SIGN_IDENTITY`) and remain
+untouched, because re-signing them changes the verified bytes.
 
 With no profile that fits, a development build signs none of them and says,
 for each grant, what the app then reports (`available: false`,
@@ -2204,6 +2257,33 @@ unset variable. No `app.json` version key is defined. `exactDelivery().productio
 is `true` in a binary baked with production trust (for example, Apple's
 `--release`, `--distribution`, or `exact release`) and `false` in a development
 build.
+
+### Video picture in picture
+
+A URL-backed `video` uses the page commands `requestPictureInPicture(id)`
+and `exitPictureInPicture()`. Read `exactPage().pictureInPictureEnabled`
+to decide whether to show a custom button. The element reports a successful
+presentation with `enterpictureinpicture` and `leavepictureinpicture`.
+A failed request reports its reason through `pictureinpictureerror`.
+
+| Host | Command and verification |
+| --- | --- |
+| Web JS | Reads `document.pictureInPictureEnabled`. Headed Chromium ran the Contract button, the element events, repeat entry, exit and removal with a bundled MP4. Its own controls delivered one enter and one leave. A request from a task without user activation received `NotAllowedError`. |
+| Web wasm | Reads false and reports a request error. |
+| Android reader | An enabled APK reads the device’s picture-in-picture feature. On API 35 and 36 emulators the button pinned the player. Expansion, system close, command exit and removal each delivered one leave. Rotation kept the activity pinned. A request followed immediately by exit delivered one enter and one leave. A video removed while Android is entering picture in picture receives no events, and the activity returns to its normal mode. |
+| iOS | Reads false and reports that the command is unavailable on iOS. AVKit’s control reports enter, leave and failure. Delegate callbacks passed on iOS 27.2 and 26.5 simulators. The iOS events have not been run on a physical iPhone. |
+| macOS | The fixture received the named command refusal. The Mac’s ordinary video uses AVPlayerView. |
+| tvOS | The host declares the command unavailable. No tvOS drive was run. |
+| Painted Linux host, terminal | Both delivered the element error when driven headless on macOS. |
+| Windows | Uses the painted refusal. No Windows drive was run. |
+
+Android supplies its system controls for expanding and closing the pinned
+activity. The existing player and its media session continue. Exact adds no
+remote actions or automatic entry. A release APK declares PiP support when
+its plan includes a video and a request command. An unlocked development
+APK also declares support so a live edit can add the command. The flag
+allows the activity to enter PiP when asked. An app that never requests
+it stays in its ordinary window.
 
 ## Over-the-air updates
 
@@ -2731,7 +2811,7 @@ or `open({host, seed: 42, locale: "fr-CA", timeZone: "America/Toronto", epoch: "
 a test file writes them as launch lines (`epoch "2026-09-21T14:13:20Z"`, `time-zone "America/Toronto"`,
 [authored tests](contract-grammar.md#authored-tests)), which override the flags.
 
-<a id="mac-iframe-magnification"></a>
+### Enlarge an iframe on macOS
 
 On macOS, `scale` enlarges an `iframe` after WebKit lays out the guest. Use it to
 keep line breaks during a transform. Size the parent to reserve the space. A
@@ -2770,16 +2850,17 @@ iframe "https://example.com/wrapper.html" width=(1440 * z) height=(900 * z) appl
 ```html
 <!doctype html>
 <style>
-  html, body { margin: 0; overflow: hidden; scrollbar-width: none }
+  html, body { margin: 0; width: 1440px; height: 900px; overflow: hidden; scrollbar-width: none }
   iframe { display: block; width: 1440px; height: 900px; border: 0 }
 </style>
 <iframe src="/page.html"></iframe>
 <script>addEventListener("scroll", () => scrollTo(0, 0))</script>
 ```
 
-The wrapper hides its own legacy scrollbars and returns to the origin if focusing
-content scrolls it. The child can see `window !== window.top` and must allow
-framing. In a Mac window the child kept all four lines and their endings at 1×,
+The wrapper sizes `html` and `body` to the child's 1440 × 900 box so the document covers
+the frame at `apple.magnification` below 1, hides its own legacy scrollbars and returns to
+the origin if focusing content scrolls it. The child can see `window !== window.top` and
+must allow framing. In a Mac window the child kept all four lines and their endings at 1×,
 2× and 4×. The fixed outline went from solid to white in one device pixel at 2×
 and 4×. The reporter measured a ceiling of 8192 device pixels
 across one composited layer. On a 2× display a 1440 CSS-pixel-wide layer reaches
@@ -2795,6 +2876,8 @@ iOS and other hosts ignore the word.
 On macOS the first displayed frame after a resize or zoom remains unknown to Exact.
 A WebKit snapshot completes when its image is ready, even in a hidden window.
 [Apple’s snapshot API](https://developer.apple.com/documentation/webkit/wksnapshotconfiguration/afterscreenupdates)
+
+### Drive and attach to a running app
 
 On the web (same-origin frames), macOS and iOS, `tap live at 40 80` presses
 40 points right and 80 down from the top left of the iframe named `live`.
@@ -2937,10 +3020,15 @@ its presented frame. An iframe or a snapshot-capable native view supplies
 its guest picture. Other Metal and OpenGL layers need a snapshot from
 their owner. Video contributes the displayed frame when the player makes
 it readable. Playing or protected video can withhold its frame, and a
-live camera preview exposes no displayed buffer. If a point needs missing
-pixels, the reply names the node and the reason. An opaque cover can still
-be sampled. On iOS 27 the layer renderer clips native extended-range
-gradients and omits layer shadows.
+live camera preview exposes no displayed buffer. On macOS, native glass
+(`NSGlassEffectView`) has no CPU pixels, so its content composites over an
+unavailable backdrop: opaque content samples normally while bare or
+translucent glass pixels refuse. Inside a glass group (`NSGlassEffectContainerView`),
+direct glass members composite above ordinary group siblings and potential merge bridges
+within `spacing` refuse conservatively. If a point needs missing pixels, the reply
+names the node and the reason. An opaque cover can still be sampled. On iOS 27
+the layer renderer clips native extended-range gradients and omits layer
+shadows.
 
 On iOS and the JS web target, `check` and `verify` count the part of
 `-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
@@ -3086,7 +3174,9 @@ The globals beyond the language are the browser's on the web and these on Hermes
 | `DecompressionStream`, `CompressionStream` | WHATWG Compression's `"deflate"`, `"deflate-raw"` and `"gzip"`, worked by native code in the turn that writes each chunk: 8 MB of JSON inflates from 1.4 MB in about 25 ms of that turn's budget, and writing it in slices with `await scheduler.yield()` between spreads it over turns of their own. Its errors are the standard's `TypeError`s: corrupt data, data after the end, input that ends before its end at `close()`, a chunk that is not an `ArrayBuffer` or view. One stream may span many writes: Discord's `zlib-stream` (one zlib stream across a socket's messages, each ending in a sync flush) inflates message by message, each write's output queued once it settles; keep a `read()` pending, as a write waits for one |
 | `TextEncoder`, `TextDecoder` | `TextEncoder` emits UTF-8. Hermes 0.4's built-in WHATWG decoder keeps the browser-style encoding labels, including UTF-8 and UTF-16LE/BE, plus `fatal`, streaming and `ignoreBOM` behavior |
 | `URL`, `URLSearchParams`, `atob`, `btoa` | |
-| `crypto.getRandomValues`, `crypto.randomUUID`, `crypto.subtle` | Inside an answer. Under the driver every host draws a repeatable stream from the launch seed (`agent --seed <n>`, 1 unless given), so every launch at one seed draws the same bytes, and `logs` says so at the first draw (the internal wasm web target draws it unsaid); a server that remembers a client by an id drawn here meets the same client again. A native drive of the real device (`EXACT_DEVICE=real`) draws the system's. `subtle` digests (SHA-256/384/512) and ECDSA P-256 keys (LLP 1069.005), and refuses the rest by name |
+| `Blob`, `File`, `FormData`, `Request`, `Event`, `EventTarget`, `CustomEvent` | Available on every executor (LLP 1195.000 D5 P0a, `typescriptRuntime` 19). `File.lastModified` reads the virtualized clock. `Blob`, `File`, and `FormData` (RFC 7578 multipart) are accepted as `fetch` and `Response` bodies, and `Response` provides `blob()` and `bytes()`. `Request` wraps URL, method, headers, body, redirect, cache, and signal for `fetch()` |
+| `process` | Minimal frozen shim `{ env: { NODE_ENV }, versions: {}, release: {} }` for isomorphic packages (LLP 1195.000 D1.3) |
+| `crypto.getRandomValues`, `crypto.randomUUID`, `crypto.subtle` | `getRandomValues` and `randomUUID` run inside an answer. Under the driver every host draws a repeatable stream from the launch seed (`agent --seed <n>`, 1 unless given), so every launch at one seed draws the same bytes, and `logs` says so at the first draw; a native drive of the real device (`EXACT_DEVICE=real`) draws the system's. `subtle` supports SHA-256/384/512 `digest`, ECDSA P-256 (`generateKey`, `sign`, `verify`, `importKey`/`exportKey` JWK, kept keys), `HMAC` (SHA-256/384/512), `AES-GCM` (128/256, 12-byte IV, 128-bit tag), `PBKDF2`, `HKDF`, `RSASSA-PKCS1-v1_5` (`verify`, SPKI/JWK), and `Ed25519` (`raw`/`spki`/`pkcs8`/`jwk`) (LLP 1069.005, LLP 1195.000 D5 P0b, `typescriptRuntime` 19), and refuses the rest by name |
 | `AbortController`, `AbortSignal` | `AbortSignal.timeout(ms)` is an answer's timer (below) |
 | `setTimeout`, `clearTimeout` | Inside an answer, on the app's clock (below) |
 | `queueMicrotask`, `Promise` | |
@@ -3095,27 +3185,38 @@ The globals beyond the language are the browser's on the web and these on Hermes
 | `console` | To the runner's logs after each answer and reply, including refused calls; available through the agent's `logs` on native hosts. Each line the app's code logs also goes to the system's log: on Apple the unified log, subsystem the app's bundle identifier, category `console` (`console.debug` at debug level, `console.error` at error, the rest at the default level); on Android logcat, tagged with the app's package name (`adb logcat -s com.example.app`), at the method's priority; and on Linux and Windows standard error, as `console: …`. Every build writes them, where anyone with the device can read them. Outside a drive the web writes it to the browser's console too |
 
 A `net.fetch` line names one origin (`https://api.example.com`), every host
-under one domain (`https://*.example.com`), or a whole scheme, written as CSP
-writes a scheme source: `net.fetch https:` or `net.fetch http:` admits any host
-at any port of that scheme, for a server the person names at run time (a URL
-they type, a local server on a port chosen at launch). `net.websocket` takes an
-origin, a subdomain wildcard (`wss://*.example.com` or `ws://*.example.com`),
-or `wss:`/`ws:` the same way; its scheme is `wss` or `ws`, and a line with
-another (`net.websocket https://example.com`) fails the build. In either family's subdomain wildcard, `*` must
-be the whole leftmost label, the suffix must have at least two labels and
-must not be an IP address, and userinfo, paths, queries and fragments are
-refused (a trailing `/` is allowed). Only hosts strictly under the suffix
-match, at the grant's scheme and port (explicit or the scheme's default);
-the bare suffix and sibling domains do not. A scheme no line names is refused (`wss:`
-does not admit `ws:`). The platform's own refusals still apply: App Transport
+under one domain (`https://*.example.com`), `loopback`, `local-network`, or a
+whole scheme, written as CSP writes a scheme source: `net.fetch https:` or
+`net.fetch http:` admits any host at any port of that scheme, for a server the
+person names at run time. `net.fetch loopback` admits `http:` and `https:` to a
+loopback host (`127.0.0.0/8`, `[::1]`, an IPv4-mapped IPv6 address carrying
+`127.0.0.0/8`, or exact ASCII case-insensitive `localhost` with at most one
+trailing dot) at any port, with no trailing modifier, for a local helper process
+on an ephemeral port (LLP 1016 D6); it requires no `device.local-network` grant
+and sets no Apple Local Network or ATS keys. `net.websocket` takes an origin, a
+subdomain wildcard (`wss://*.example.com` or `ws://*.example.com`), `loopback`
+(`ws:` and `wss:` to the same loopback hosts at any port), `local-network`, or
+`wss:`/`ws:` the same way; its scheme is `wss` or `ws`, and a line with another
+(`net.websocket https://example.com`) fails the build. In either family's
+subdomain wildcard, `*` must be the whole leftmost label, the suffix must have
+at least two labels and must not be an IP address, and userinfo, paths, queries
+and fragments are refused (a trailing `/` is allowed). Only hosts strictly under
+the suffix match, at the grant's scheme and port (explicit or the scheme's
+default); the bare suffix and sibling domains do not. A scheme no line names is
+refused (`wss:` does not admit `ws:`), and `net.fetch loopback` does not admit
+WebSockets or vice versa. The platform's own refusals still apply: App Transport
 Security refuses `http:` beyond the local network unless the platform's
 `appTransportSecurity` in `app.json` (`host.macos`, `host.ios`) sets
 `allowsArbitraryLoads`, which turns it off for every connection the app makes
 and which App Store review asks the app to justify (LLP 1030); a browser
 refuses `ws:` from an `https:` page except to loopback. A render-server page's
-`connect-src` carries the scheme source as written. The render server itself
-doesn't hold a scheme-wide `net.fetch` line: a source that needs one keeps its
-placeholder in the rendered page, and the client fetches it after adoption.
+`connect-src` carries a scheme source as written and expands `loopback` to its
+CSP3-spellable subset (`127.0.0.1:*`, `localhost:*`, and `localhost.:*`) for
+that family's schemes (narrower than the grant, since CSP3 cannot express CIDR
+ranges or bracketed IPv6 literals). The render server itself holds only named
+`net.fetch` origins and subdomains (not `self`, scheme-wide, `local-network`, or
+`loopback` lines): a source that needs one keeps its placeholder in the rendered
+page, and the client fetches it after adoption.
 
 In the browser, a website's `fetch('/_data/page.json')` starts at the base URL's origin root and
 `fetch('data/page.json')` starts at the document base, including a `<base href>`.
@@ -3158,11 +3259,14 @@ sandbox page code: it can call browser `fetch` directly, subject to the
 rendered page's CSP where one is served.
 
 On native hosts, a resource's plain HTTP requests overlap, up to six at a
-time, and their replies are delivered in the order asked (LLP 1162 D1, D2).
-A TypeScript resource's answer hands over every request it has made, so
-`Promise.all` overlaps too. Reads wait for earlier sends, storage steps and
-native continuations; those wait for the reads before them. In the sequence,
-requests with `exactBodyFrom` or `exactBodyTo` still run one at a time.
+time, and settle as their replies arrive without waiting for earlier reads
+(LLP 1162 D1, D2, §8 Q2). Resource storage steps and local continuations
+(`scheduler.yield`, timers, re-asks) also run ahead of held HTTP reads while
+staying FIFO with one another. A TypeScript resource's answer hands over every
+request it has made, so `Promise.all` overlaps too. Reads and local work wait
+for earlier sends and mutations; sends wait for the reads and local work
+before them. In the sequence, requests with `exactBodyFrom` or `exactBodyTo`
+still run one at a time.
 
 Resource `GET`/`HEAD` reads retain the bound of 128 queued, running and
 unconsumed requests, with at most 64 MiB of waiting request buffers. A
@@ -3222,10 +3326,11 @@ only the 1 MiB it can hold, whatever its ceiling. A browser has no lanes and sch
 there only the ceiling applies. On every host a reply larger than
 `maxResponseBytes` fails as `refused`. The ceiling is 1 byte to 64 MiB (1 GiB
 with `exactBodyTo`), and anything else is a `TypeError`. A `GET` is
-not independent by default: ordinary resource reads already overlap, while
-an independent reply settles as it arrives. Leave writes, and any read whose
-parse depends on an earlier reply, in the queue. Storage steps and native
-continuations cannot opt out of it.
+not independent by default: ordinary resource reads already overlap and settle
+on arrival, while still respecting earlier sends and mutations. Use
+`exactIndependentHttp` when a read must bypass send barriers or use the
+independent lane's budget. Leave writes in the ordered sequence. Storage steps
+and native continuations cannot opt out of it.
 
 A Hermes data module has a 64 MiB heap limit by default. Terminal heap exhaustion
 fails its outstanding requests and tool invocations with
@@ -3343,28 +3448,34 @@ A poll loop (`for (;;) { await sleep(5000); … }`) belongs in a Contract
 `task`, not in an answer: an answer that always has a timer armed never
 settles, so every `clock settle` stops at its bound and says `settled: false`.
 
+Ambient clock and randomness in a data module (LLP 1195.000 D2): `Date.now()`,
+`new Date()`, `Date()`, `performance.now()`, omitted-argument
+`Intl.DateTimeFormat`, and `Math.random()` read the host's deterministic clock
+(`epochAtZero + clock_ms` for wall time; `clock_ms` for `performance.now()`)
+and an isolated `--seed` substream (`ts-random` / `ts-init`, separate from
+`crypto.randomUUID()`) under the driver or platform CSPRNG in production.
+Resources that read the ambient clock or draw ambient randomness are excluded
+from launch bake, excluded from SSR response caching (`keep = 0`), refused in
+`render=build`, and emit a once-per-resource `[ambient-clock]` journal warning
+pointing to `exactTime()` for reactive or SSR-safe time. Under Bun unit tests,
+pass `--preload ./scripts/test-clock-preload.mjs` (`EXACT_TEST_EPOCH`,
+`EXACT_TEST_SEED`, `EXACT_TEST_TIME_ZONE`).
+
 Not in a data module, by design (LLP 1027.000): `setInterval`,
-`requestAnimationFrame`, `performance.now()`, `Date.now()`, `new Date()`
-without a value and `Math.random()`: time and seeds are source arguments.
-Every executor refuses them by name, with the same message, on first use:
-Hermes, the web's module realm, and the web build, whose bundler gives the
-app's own modules guarded `Date`, `Math`, `Intl`, timers and `performance` in
-place of the page's (LLP 1027.000 D3), so an app that reads the clock fails in
-the web loop as it would on a device. The type check cannot see the difference, but every
-build refuses a direct use in a module `app.ts` reaches, by file and line
-(`logic.ts:2:28: Date.now() is unavailable in data sources; …`), so a test that
-runs the module under Bun, which has no such guard, cannot hide it.
-Literal bracket access such as `Date['now']()` and `globalThis['setInterval']()`
-gets the same diagnostic as dot access, including in the web build's summary.
-Aliases and dynamic property keys still reach the runtime guard. In a running
-session, a refused TypeScript answer fails its resource and keeps its last value
-or placeholder; the typed input or action still commits. `failure(x).code` is
-`error` for the module's own error, unless its nonempty `reason` supplies a domain code. A failed send ends unsent, retains its previous
-result and runs no `then`, including when queued. The journal names the failure.
-Module initialization, bake and replacement validation still refuse failures.
-Development JS builds name a derive
-whose value fails its type check and report failed resource/source dependencies
-that it read.
+`requestAnimationFrame`, and `requestIdleCallback` (use `setTimeout` inside an
+answer or a Contract `task`). Every build refuses direct and literal-bracket
+calls to those timers in `app.ts` by file and line, and every executor refuses
+them at runtime. `XMLHttpRequest`, `WebSocket`, and `EventSource` are absent
+(`typeof WebSocket === "undefined"`) on every executor; use `fetch()` with
+`exactStream`. In a running session, a refused TypeScript answer fails its
+resource and keeps its last value or placeholder; the typed input or action
+still commits. `failure(x).code` is `error` for the module's own error, unless
+its nonempty `reason` supplies a domain code. A failed send ends unsent,
+retains its previous result and runs no `then`, including when queued. The
+journal names the failure. Module initialization, bake and replacement
+validation still refuse failures. Development JS builds name a derive whose
+value fails its type check and report failed resource/source dependencies that
+it read.
 ES2024's resizable `ArrayBuffer`, shared memory and the RegExp `v` flag are not
 in Hermes, so they are not in the library.
 
@@ -3754,9 +3865,29 @@ message's ceiling, wait for the runtime; one more ends the stream with
 receive-only socket's says `4096 messages`) after the mapper has seen those
 waiting, so nothing is dropped unseen. `coalesced` is 0 for every event: only
 an upload's progress folds (below). The end is
-`{type: 'error', kind, message, status}`: `kind` is `Network` (the far side
+`{type: 'error', kind, message, status, headers?}`: `kind` is `Network` (the far side
 closed: `the socket closed (1000)`), `Refused` (outside the grants), `Aborted`,
-or `Response` with the status and body of a reply that was not an event stream.
+or `Response` with the status, immutable `headers` (`Headers`), and body of a
+reply that was not an event stream.
+
+Pass `exactStreamOpen: true` beside `exactStream` on an `http:`/`https:` event
+or byte stream to receive one standalone `open` event before any event or byte
+chunk when the 2xx response opens:
+`{type: 'open', status, headers, data: '', lastEventId: '', coalesced: 0}`,
+where `headers` is an immutable WHATWG `Headers` (on the web wasm target's
+unhardened browser realms, `Headers` carries no guard, as for `Response.headers`;
+LLP 1016.000 D12). Check `event.type === 'open' && event.headers` to
+distinguish the host's open event from a server-sent `event: open`. Receiving
+the head counts as the stream's first message for `pending` and `clock settle`
+once mapped, and does not reset `exactIdleTimeout` (only body bytes count, D11).
+On Apple hosts, `NSURLSession` delays delivering the head until the first body
+bytes arrive (content sniffing); servers that need `open` before the first
+application event should flush an initial SSE comment (`:\n\n`). On the web,
+cross-origin servers must list custom headers in `Access-Control-Expose-Headers`.
+`exactStreamOpen` must be a boolean; `true` without `exactStream` or on a
+WebSocket, non-HTTP scheme, long poll, upload, listener, or child process throws
+a `TypeError` before I/O. A bundle that names `exactStreamOpen` needs
+`typescriptRuntime` 20.
 
 For authentication, use the runnable [single-use ticket recipe](recipes/socket-ticket.md):
 an authorized HTTPS request obtains a ticket, and a second source opens its WSS
@@ -3889,6 +4020,18 @@ and reads each message with `Message::sent()`; the Rust module seam refuses
 it. An upload that must finish after the person leaves the app is a
 background transfer instead ([recipe](recipes/background-transfers.md), LLP
 1133.017), whose progress a live source reports at most once a second.
+
+For an event feed that signals a separate snapshot, write
+`resource view = load() with live.seq`. If `load` returns the same single
+plain HTTP read in flight, its reply lands with the newest arguments. One ordinary
+ask follows its success or failure, however many times `seq` changed.
+The view keeps its last answer while that read runs. A change confined to
+call arguments keeps the equal request without a follow-up. Use `refresh`
+to replace the read immediately. Keep the signal out of the request itself
+so a source returning a constant `Later(GET /state)` lets slow reads land.
+A plain TypeScript `fetch` produces a fresh promise and can still replace
+the pending read (LLP 1054.000.000 D3). Uploads keep their once-per-identity
+record. Streams follow their existing transport rules.
 
 A **long poll** (LLP 1016.000 D8) is a stream with `exactLongPoll: {cursor,
 from}` beside `exactStream`, for an endpoint that holds each request until it
@@ -4212,7 +4355,8 @@ grant beside this one: see [Push](#push).
   when the category name stays the same. `e.action` remains the authored name.
   Data code's
   post may name only a list the app's Contract writes (`TypeError`
-  otherwise). `placeholder=some("Note")` makes the action a text field;
+  otherwise). `placeholder=some("Note")` makes the action a text field.
+  On iOS and macOS, Exact passes the action’s `title` as its submit button title.
   `destructive` and `authenticationRequired` are the platform's flags (the
   device must be unlocked first). Choosing one is `notificationclick` with
   `action` its name and `reply` what the person typed; it never opens the
@@ -4298,7 +4442,7 @@ posts in the shade. A channel controls their settings. Apple's
 own tag and use one more tag for the summary. For example, an app that declares
 the `field_trip` channel can pass its current count with each post.
 
-```contract
+```text
   action specimen(title: string, tag: string, count: number)
     showNotification(title=title, tag=tag, android.channelId="field_trip", android.group="field-trip")
     showNotification(title="Field trip", body=`${count} specimens`, tag="trip-summary", android.channelId="field_trip", android.group="field-trip", android.groupSummary=true)
@@ -5018,6 +5162,30 @@ A call keeps its category, mode and options when a sound or player ends, and
 leaves activation to the system until its last claim ends and the system
 deactivates it. Either playback value can continue in the background with
 `"audio"` in `host.ios.backgroundModes`.
+
+A `video` pauses on Home on iOS and Android by default.
+Set `audiovisualBackgroundPlaybackPolicy="continuesIfPossible"` to keep its
+sound playing while the app is in the background. The player must already
+be playing an audio track, with `muted=false` and volume above zero. On iOS it requires
+either playback session and the audio background mode. A player with
+`metadata=` requires `"playback"` for Now Playing. On Android it requires
+`"playback"`. The media notification uses the player's metadata, or the
+app name when the video has none. Returning to the app reattaches the picture.
+
+The other values, `"automatic"` and `"pauses"`, pause on Home. Bind the
+policy to a player's settings to change it while playing. In the background,
+turning continuation off or muting the player pauses it. Turning continuation
+on leaves a paused player paused. On the web, a page that wants to pause other
+videos when the tab is hidden handles visibility itself. Other hosts accept
+the attribute and ignore it.
+
+On iOS 27.2 and 26.5 simulators, the opted-in clip continued submitting
+audio buffers after Home at Now Playing rate 1. On Android API 35 and 36
+emulators, the media session stayed active and the picture returned at its
+advanced position with one load. On both hosts the default, muted and
+zero-volume players paused. A physical phone, the Lock Screen and Control
+Center UI, and real process suspension have not been tested.
+
 Before a GPU module makes a surface, the host sets a session that nothing
 holds to ambient, without activating it: a module's output that opens before
 its `exact:audio` request is handled mixes and obeys the switch until the
@@ -6359,7 +6527,8 @@ component Reopen
 
 A `drop` hands its action a `DragEvent` whose `files` are `doc:` handles of
 any type, a folder's included, whose `text` is the drag's plain text and
-whose `url` is its link, each `""` when it has none; a `paste`'s
+whose `url` is its link, each `""` when it has none, and whose `dropEffect`
+is `"copy"`; a `paste`'s
 `ClipboardEvent` has `files` too, image data with no file (a screenshot) as
 one `image.png`. Read files as any `doc:` path, under `fs.read doc:/`;
 `storage.fs.stat(path).isDirectory` tells a folder. A file drag over a
@@ -6393,7 +6562,7 @@ column dragenter=entered dragleave=left drop=took
 | tvOS | none | empty: tvOS has no pasteboard |
 | Windows | yes, files and folders in Explorer selection order, `CF_UNICODETEXT` and the shell's URL, including over an editable field | empty (text only) |
 | Android | yes: files, text and links from another app or this one, each file a copy of a `content:` item, no folders and no `file:` paths. Another app's files are copied under the read permission Android grants for the drop; without one, that drop brings its text and link alone. While a drop has no `url`, a text item whose whole last line is an `http://` or `https://` link gives that link as the `url`, and its lines before it, such as the title Chrome sends, as the `text`; a field keeps text, links and text files, as Android's text views do, unless it declares `drop`, and gives a file to the `drop` above it | empty (text only) |
-| Linux | yes, in the Wayland window, from another app, taken as a copy: files and folders in the source's order, plain text, and a link from the URI list or a browser's titled link (`text/x-moz-url`); image data is not taken, so a browser's picture arrives as the link or file it offers beside the data, as on Windows; fields take no drag, so a text drag over one goes to the nearest `drop`; Wayland tells the window no keys, so the modifiers are those it holds | empty (text only) |
+| Linux | yes, in the Wayland window, from another app or this one, taken as a copy: files and folders in the source's order, plain text, and a link from the URI list or a browser's titled link (`text/x-moz-url`); image data is not taken, so a browser's picture arrives as the link or file it offers beside the data, as on Windows; fields take no drag, so a text drag over one goes to the nearest `drop`; Wayland tells the window no keys, so the modifiers are those it holds; in a Flatpak sandbox the files come from the document portal's file transfer key, else only those the sandbox shares with the host | empty (text only) |
 | terminal | none | empty (text only) |
 
 The driver: `tap <target> drop [<path…>] [--text "…"] [--url "…"]` (files,
@@ -7763,6 +7932,17 @@ the shared native sampler after resize settlement and presented scrolling.
 Native inline runs, moving presentation geometry, rotated roots and SVG clip references remain unqualified;
 percentage margins follow Chrome (LLP 1001). See LLP 1005's intersection
 visibility deviation; other native hosts remain unqualified.
+
+### Reporting a pinch
+
+| Host | Input delivered to `pinch` and `pinchrelease` |
+| --- | --- |
+| iOS and iPadOS | UIKit's simultaneous pinch recognizer. A drifting pair scrolls the list as it pinches. Lifting the pair leaves the list at its release offset; a surviving or later finger that moves again can still fling. An iPad trackpad pinch reaches this recognizer (unverified on hardware). |
+| Android, Web JS, Web wasm, macOS, painted Linux and Windows, terminal | Both bindings compile and stay silent. Android and touch-web recognizers are queued on `fable/pinch-report-1804`. |
+
+Use `wheel` with `ctrlKey` for trackpad magnification on macOS and the web.
+On other desktops the same handler can consume a Control-held wheel where
+the host delivers one. [Grid example](contract-for-agents.md#changing-a-grids-columns)
 
 ### Scroll drags and swipes
 

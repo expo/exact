@@ -1,5 +1,6 @@
 // UIKit paragraph layers consume pixels from the same workers and paint routine
 // as AppKit. Native views, inline links and accessibility keep their identities.
+// Run `bun bench/scroll-pump/run.mjs` when changing text prefetch during scrolling.
 // @ref LLP 1044.000 §6 S5
 #if os(iOS) || os(tvOS)
 import UIKit
@@ -623,6 +624,10 @@ extension NodeView {
         textMore.rasterCovered = result.covered; textMore.rasterBand = key.clip != nil; textMore.rasterInk = (result.ink, result.shadows)
         textMore.rasterRoom = key.room ?? key.box
         textRasterReady = true; textRasterFailed = false
+        if drewFallbackText {
+            drewFallbackText = false
+            setNeedsDisplay()
+        }
         if (coverage != nil) != (textRasterLayer?.delegate is CoverageImageView), let old = textRasterLayer {
             old.dropTextCast()
             if let view = old.delegate as? CoverageImageView { view.removeFromSuperview() } else { old.removeFromSuperlayer() }

@@ -192,7 +192,7 @@ pub fn static_tree(
                 // implied it: LLP 1115.000 D2), which the page's marks read (`data-exact-said`).
                 (BindingKind::Style, Some(v)) => {
                     bridge::set_binding_style(&mut patch, &row, &v, plan)
-                        .map_err(|e| format!("node {i}: {e:?}"))?;
+                        .map_err(|e| style_binding_error(i, e))?;
                     styled = true;
                 }
                 (BindingKind::Style, None) => {}
@@ -242,7 +242,7 @@ pub fn static_tree(
                     continue;
                 }
                 bridge::set_binding_style(&mut patch, &row, &v, plan)
-                    .map_err(|e| format!("node {i}: {e:?}"))?;
+                    .map_err(|e| style_binding_error(i, e))?;
             }
             looks.push((look.state, patch));
         }
@@ -266,6 +266,18 @@ pub fn static_tree(
         .apply(0, 1, &ops)
         .map_err(|e| format!("kernel refused the static tree: {e:?}"))?;
     Ok((kernel, tree))
+}
+
+fn style_binding_error(node: usize, err: bridge::BridgeError) -> String {
+    match err {
+        bridge::BridgeError::StyleKind {
+            style: StyleId::FontFamily,
+            value,
+        } => format!(
+            "node {node}: computed `font-family` cannot take a CSS family string ({value:?}): declare `style` classes with literal `font-family` stacks (or theme tokens) and switch `class` instead"
+        ),
+        other => format!("node {node}: {other:?}"),
+    }
 }
 
 /// Every node's parts, by node index (`None` for a head, which is no element).
@@ -812,17 +824,26 @@ pub fn style_fallback(name: &str) -> String {
 /// css.rs writes no declaration for the row's empty value.
 const NONE: &str = "v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v";
 
-/// `animation-timeline` as CSS's own row where a name may be a drag's: only
+/// `animation-timeline` as CSS's own row where a name may be a drag's: `none`,
 /// `scroll()` and `view()` (css.rs).
-pub(super) const ANONYMOUS_TIMELINE: &str = "v=>v!=null&&/^\\s*(scroll|view)\\(/i.test(v)?v:null";
+pub(super) const ANONYMOUS_TIMELINE: &str =
+    "v=>v!=null&&/^\\s*(?:none\\s*$|(?:scroll|view)\\()/i.test(v)?v:null";
 
 /// `animation-range` as CSS's own row.
 pub(super) const ANIMATION_RANGE: &str = "v=>v==null||/^\\s*normal\\s*$/i.test(v)?null:v";
 
-/// A name's consumer is paused for the drag code; `scroll()` or `view()`
-/// only where the browser has no `animation-timeline` (css.rs, index.html).
+/// Per-entry authored `animation-play-state` from an `animation` shorthand,
+/// recorded only when at least one entry has a standalone `paused` token so
+/// `motion-glue.js` and the unsupported-browser fallback preserve pauses.
+pub(super) const AUTHORED_PLAY_STATE: &str =
+    "v=>{if(v==null)return null;const s=v.replace(/\\([^()]*\\)/g,\"\").split(\",\").map(e=>/(?:^|[\\t\\n\\f\\r ])(running|paused)(?:$|[\\t\\n\\f\\r ])/i.exec(e)?.[1]?.toLowerCase()===\"paused\"?\"paused\":\"running\");return s.includes(\"paused\")?s.join(\",\"):null}";
+
+/// A name's consumer is paused for the drag code; `scroll()`, `view()`, `none`,
+/// `auto`, `unset` and clocks leave an authored `animation-play-state`
+/// untouched (browsers without `animation-timeline` cancel `--exact-css-timeline`
+/// or pause `--exact-animation-timeline: none` in index.html).
 pub(super) const TIMELINE_PLAY_STATE: &str =
-    "v=>v==null||/^\\s*(unset|auto|(-exact-)?clock\\(.*\\))?\\s*$/i.test(v)?null:/^\\s*(scroll|view)\\(/i.test(v)?\"var(--exact-timeline-play,paused)\":\"paused\"";
+    "v=>v==null||/^\\s*(unset|auto|none|(-exact-)?clock\\([\\s\\S]*\\)|(scroll|view)\\([\\s\\S]*\\))?\\s*$/i.test(v)?null:\"paused\"";
 
 /// A bound corner's map: a list (white space outside parentheses, or a
 /// `/`) is the elliptical radius no row holds, refused whole with the
@@ -935,15 +956,17 @@ fn one(name: impl Into<String>, unit: impl Into<String>) -> Vec<Write> {
     }]
 }
 
-/// A blank's declarations come from the wasm serializer, including companion
-/// properties. A property absent here keeps its map's internal absence rule.
-pub(super) fn clear_css(id: StyleId, press: bool) -> String {
+/// A blank's declarations come from the wasm serializer, including companion properties.
+pub(super) fn clear_css(id: StyleId, press: bool, has_press: bool) -> String {
     let mut style = exact_kernel::StyleProps::default();
     style.written.set(id);
-    if press {
-        style
-            .set_dynamic(StyleId::PressScale, &exact_kernel::StyleValue::Number(0.9))
-            .expect("a press scale");
+    if let Some((row, val)) = match (id, press, has_press) {
+        (i, true, _) if i != StyleId::PressScale => Some((StyleId::PressScale, 0.9)),
+        (StyleId::Transition, _, true) => Some((StyleId::PressOpacity, 0.5)),
+        _ => None,
+    } {
+        let v = exact_kernel::StyleValue::Number(val);
+        style.set_dynamic(row, &v).expect("a press row");
     }
     exact_web::css::css_text(&style, &[]).0
 }
@@ -1081,6 +1104,7 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         StyleId::AccentColor => vec![
             with("accent-color", "v=>v"),
             with("--exact-accent", "v=>v==null||typeof v===\"string\"&&v.trim()===\"var(--exact-accent, AccentColor)\"?null:/^\\s*auto\\s*$/i.test(v)?\"AccentColor\":typeof v===\"string\"&&v.trim()===\"var(--exact-accent-text, AccentColorText)\"?\"AccentColorText\":v"),
+            with("--exact-accent-said", "v=>typeof v===\"string\"&&/^\\s*auto\\s*$/i.test(v)?\"var(--exact-accent-design)\":null"),
         ],
         StyleId::PositionTryFallbacks => vec![with(
             "position-try-fallbacks",
@@ -1094,12 +1118,12 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         StyleId::AnimationTimeline => vec![
             with(
                 "--exact-animation-timeline",
-                "v=>v==null||/^\\s*(unset|auto|(-exact-)?clock\\(.*\\))\\s*$/i.test(v)?null:v",
+                "v=>v==null||/^\\s*(unset|auto|(-exact-)?clock\\([\\s\\S]*\\))?\\s*$/i.test(v)?null:/^\\s*none\\s*$/i.test(v)?\"none\":v",
             ),
             with("animation-timeline", ANONYMOUS_TIMELINE),
             with(
                 "--exact-css-timeline",
-                "v=>v!=null&&/^\\s*(scroll|view)\\(/i.test(v)?\"1\":null",
+                "v=>v!=null&&/^\\s*(?:scroll|view)\\(/i.test(v)?\"1\":null",
             ),
             with(
                 "--exact-animation-clock",
@@ -1436,7 +1460,7 @@ pub(super) fn transition_map(entries: &str, press: bool, shift: bool) -> String 
 
 /// The live offset and its CSS axes; `none` removes the composition selector.
 pub(crate) fn press_translation_writes() -> Vec<(String, String, Option<String>)> {
-    let valid = r#"v=>{const t=String(v??'').trim();return /^(?:[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?(?:px|%)?|none)(?:\s+[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?(?:px|%)?)?$/i.test(t)&&CSS.supports('translate',t)&&!/^none$/i.test(t)?t:null}"#;
+    let valid = r#"v=>{const t=String(v??'').trim();return /^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:px|%)|[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?)(?:\s+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:px|%)|[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?))?$/i.test(t)&&(typeof CSS==='undefined'||!CSS.supports||CSS.supports('translate',t))?t:null}"#;
     let mut writes = vec![(
         "--exact-press-translate".into(),
         String::new(),
@@ -1452,4 +1476,24 @@ pub(crate) fn press_translation_writes() -> Vec<(String, String, Option<String>)
         ));
     }
     writes
+}
+
+#[cfg(test)]
+mod font_family_error_tests {
+    use super::*;
+
+    #[test]
+    fn computed_font_family_string_error_suggests_style_classes() {
+        let msg = style_binding_error(
+            4,
+            bridge::BridgeError::StyleKind {
+                style: StyleId::FontFamily,
+                value: exact_plan::Value::str("Inter, sans-serif"),
+            },
+        );
+        assert!(
+            msg.contains("computed `font-family`") && msg.contains("`style` classes"),
+            "{msg}"
+        );
+    }
 }

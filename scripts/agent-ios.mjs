@@ -27,6 +27,7 @@ import {
   forwardedEnv,
   simulatorLaunch,
   simulatorAppContainer,
+  simulatorScreenshot,
 } from '../host/apple/devices.mjs';
 import { appleExecutableName, resolveApp } from './app.mjs';
 export const simulatorOrientation = name => simulatorTurns.some(turn => turn.scene === name);
@@ -99,7 +100,7 @@ function stuckLaunch(udid, pid) {
     }
   } catch {}
   const shot = resolve(tmpdir(), `exact-ios-launch-${Date.now()}.png`);
-  const io = spawnSync('xcrun', ['simctl', 'io', udid, 'screenshot', shot], { encoding: 'utf8', timeout: 10000 });
+  const io = simulatorScreenshot(udid, shot, { timeout: 10000 });
   return [
     pid ? `its process ${pid} ${running ? 'is still running' : 'has exited'}` : 'simctl named no process for it',
     io.status === 0 ? `the simulator's display is in ${shot}` : "the simulator's display could not be captured",
@@ -446,24 +447,27 @@ async function openIOSOwned({ a, bundle, id, dev, plan, size, extra, session, ho
         if (r.error) throw new Error(r.error);
         return r;
       },
-      async screenshot(path, window = false, film = false, { status = false, own = false, skipMotion = false } = {}) {
+      async screenshot(path, window = false, film = false, { status = false, own = false, skipMotion = false, checkCapture = false } = {}) {
         if (window === 'display') return simulatorDisplay(dev.udid, () => displayAsIs(ask, path, dev.udid, { skipMotion }));
         const take = async () => {
           const motion = skipMotion && !film ? { skipMotion } : {};
-          const r = await ask({ op: 'screenshot', path, window, ...motion, ...(film ? { film } : {}) });
+          const checkFlag = checkCapture ? { checkCapture: true } : {};
+          const r = await ask({ op: 'screenshot', path, window, ...motion, ...checkFlag, ...(film ? { film } : {}) });
+          if (r.stale) return r;
           if (r.error) throw new Error(r.error);
           const bar = r.statusBar;
           if (!status) delete r.statusBar;
           // The host draws the window (with an alert or sheet up, or asked); its pixels are then the display's, `simctl
           // io` captures (about 1 s), which draw glass as the device does and hold the keyboard; the status bar's only
           // when asked. `probe` asks the app, after the display is read, whether it was still in front.
-          const probe = () => ask({ op: 'screenshot', probe: true });
+          const probe = () => ask({ op: 'screenshot', probe: true, ...checkFlag });
           if (film) return r; // a page picture over glass takes the window's display pixels, cut to it:
           if (!(window || r.window === true))
             return own
               ? (delete r.materials, r)
               : withMaterials(r, path, async p => {
-                  const w = await ask({ op: 'screenshot', path: p, window: true, ...motion });
+                  const w = await ask({ op: 'screenshot', path: p, window: true, ...motion, ...checkFlag });
+                  if (w.stale) return w;
                   if (w.error) throw new Error(w.error);
                   return withDisplay(w, p, dev.udid, w.statusBar ?? 0, { probe });
                 });
