@@ -250,7 +250,7 @@ final class SearchLevelsIOSTests: XCTestCase {
         try fixture.tap("result-a")
         waitFor("UIKit reveals the secondary again") { fixture.split.nested }
         fixture.settle("the repeated selection settles")
-        XCTAssertEqual((detail.topViewController as? RouteController)?.key.isEmpty, false)
+        XCTAssertEqual((detail.topViewController as? RouteController)?.node.props["testId"], "book-a")
         XCTAssertFalse(fixture.search.bindEditor().isFirstResponder, fixture.searchFacts)
     }
 
@@ -416,6 +416,10 @@ final class SearchLevelsIOSTests: XCTestCase {
         let card = try XCTUnwrap((list as? UICollectionView)?.visibleCells.min { $0.frame.minY < $1.frame.minY })
         XCTAssertEqual(card.convert(card.bounds, to: window).minX - before.minX, results.systemMinimumLayoutMargins.leading, accuracy: 0.5,
                        "the first card sits the system minimum in from the results' edge, as a hand-built list's")
+        func rows() -> [CGRect] {
+            list.subviews.filter { $0 is UICollectionViewCell && !$0.isHidden }.map(\.frame).sorted { $0.minY < $1.minY }
+        }
+        let placed = rows()
         func animating(_ view: UIView) -> Bool { !(view.layer.animationKeys() ?? []).isEmpty || view.subviews.contains(where: animating) }
         var moved: Set<String> = []
         let sampler = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in
@@ -429,7 +433,9 @@ final class SearchLevelsIOSTests: XCTestCase {
         sampler.invalidate()
         XCTAssertTrue(results.visible, "the results stay")
         XCTAssertEqual(try frame(), before, "the results keep their frame")
-        XCTAssertEqual(moved, [], "no row moves or animates as the keys go down")
+        // Compare only the rows shown before: the keys going down uncover more of the list, where UIKit can add rows
+        XCTAssertEqual(Array(rows().prefix(placed.count)), placed, "no row is laid out again")
+        XCTAssertEqual(moved, [], "no row animates as the keys go down")
     }
 
     /// LLP 1127.000 D2: with a query in the field, the results come into the detail column as UIKit presents the
@@ -1337,7 +1343,6 @@ final class SearchLevelsIOSTests: XCTestCase {
 
         func openQuery(_ text: String) throws {
             search.controller.isActive = true
-            test.waitFor("the search presentation is open") { search.controller.isActive }
             settle("the search presentation settles")
             if !search.bindEditor().isFirstResponder { XCTAssertTrue(search.bindEditor().becomeFirstResponder()) }
             test.waitFor("the current search editor is live") { search.bindEditor().isFirstResponder }

@@ -17,17 +17,21 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     let results: HeaderSearchResults?
     let resultsContainer: UIViewController?
     var placesResultsInDetail: Bool { resultsContainer != nil }
+    /// The detail session: from the search's presentation until its close, through covers and folds that make UIKit
+    /// deactivate the controller (LLP 1127.000 D3).
     private(set) var open = false
-    #if os(iOS)
     /// The snapshot over N1's swap, until the search's move begins (`swapAlongTransition`)
     private var fading: UIView?
-    #endif
     /// Whether the results hold the detail column: from the search's presentation until the person's close begins, so
     /// the detail they covered comes back as UIKit dismisses the search (LLP 1127.000 D2). The host's own close keeps
     /// them there until it settles.
     var resultsHoldDetail: Bool { open && pairedClose.map { $0.cause == .projection } ?? true }
+    /// A cover or a fold may deactivate the controller: activate it again once the owner shows
+    /// (`restoreActivationAfterPosture`).
     private var restoreActivation = false
+    /// The field was editing as a fold began: give it editing back once it shows (`restoreEditingAfterPosture`).
     private var restoreEditing = false
+    /// The field's selection as a fold began, as offsets from the start of its text.
     private var savedSelection: (start: Int, end: Int)?
     var hasDeferredPostureRestore: Bool { restoreActivation || restoreEditing || savedSelection != nil }
     package var shownField: UITextField { bindEditor() }
@@ -101,7 +105,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             }
             #if os(iOS)
             field?.headerSearch = self
-            _ = bindEditor()
+            bindEditor()
             field?.applyFieldDirection()
             #endif
         }
@@ -117,7 +121,9 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         let cause: CloseCause
         let projection: UInt64
     }
+    /// The close in flight, from its first report until the controller is inactive and settled (`settlePairedClose`).
     private var pairedClose: Close?
+    /// Counts the query's changes: a close empties only the query it began with.
     private var queryRevision = 0
     #endif
     private var editingCompletion: (value: String, finish: () -> Void)?
@@ -145,7 +151,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         #if os(iOS)
         controller.searchResultsUpdater = self
         (controller as? SearchControllerIOS)?.willMove = { [weak self] transition in self?.fade(along: transition) }
-        _ = bindEditor()
+        bindEditor()
         if results != nil { controller.showsSearchResultsController = false }
         #endif
         controller.obscuresBackgroundDuringPresentation = false
@@ -205,6 +211,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 
     func settlePairedClose() {
         guard let close = pairedClose, !controller.isActive, controller.transitionCoordinator == nil else { return }
+        // Remove a snapshot no callback of the dismissal took
+        fade(along: nil)
         pairedClose = nil
         dismissing = false
         guard let host, let field, host.presenter.views[field.id] === field, close.presentation == presentation else { return }
@@ -216,6 +224,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         if userClose {
             endDetailSession()
             let keep = cancelKeepsText()
+            // The app's `cancel` has run: check again that the same field and presentation are still closed
             if !keep, !close.query.isEmpty, queryRevision == close.queryRevision, presentation == close.presentation,
                !controller.isActive, self.field === field, host.presenter.views[field.id] === field,
                field.props["value"] == close.query {
@@ -223,6 +232,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
                 host.presenter.commitEdit(field.id, "", change: field.handlers.contains("change"))
             }
         }
+        // The app's `cancel` and `change` may have run: check again before writing the field's value to the bar
         if presentation == close.presentation, !controller.isActive, self.field === field, host.presenter.views[field.id] === field {
             setValue(field.props["value"] ?? "")
             applyHiding()
@@ -275,6 +285,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         if !controller.isActive {
             if !restoreEditing { resignsWhenPresented = true }
             controller.isActive = true
+            // Drop the request when UIKit began no move to carry it
+            if !presenting { resignsWhenPresented = false }
         }
         if let field { setValue(field.props["value"] ?? "") }
     }
@@ -311,6 +323,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 
     func reconcilePresentation() {
         if presenting, !controller.isBeingPresented, controller.transitionCoordinator == nil {
+            // Remove a snapshot no callback of the presentation took
+            fade(along: nil)
             presented(presentation)
         }
     }
@@ -348,16 +362,19 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     func willPresentSearchController(_ search: UISearchController) {
         #if os(iOS)
-        _ = bindEditor()
+        bindEditor()
         #endif
+        // Reopening supersedes an older dismissal, whose end UIKit may not report
         acceptingDismissal = false
+        dismissing = false
+        closingItself = false
+        closingText = nil
         presenting = true
         presentation &+= 1
         #if os(iOS)
         if paired {
-            // Reopening supersedes an older dismissal, including its final text reset.
+            // The older dismissal's final text reset goes with it
             pairedClose = nil
-            dismissing = false
             if placesResultsInDetail { open = true }
             if let field { setValue(field.props["value"] ?? "") }
             if !placesResultsInDetail || host?.split?.searchState.resultBase == nil && host?.split?.searchState.ownerMoving != true {
@@ -391,10 +408,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     #endif
     func didPresentSearchController(_ search: UISearchController) {
         #if os(iOS)
-        _ = bindEditor()
+        bindEditor()
         showScopes()
-        #endif
-        #if os(iOS)
         fade(along: nil)
         #endif
         // Inside UIKit's completion of the move its refocus may still come: what the host held back goes after it
@@ -417,7 +432,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             editor.resignFirstResponder()
         }
         #if os(iOS)
-        _ = bindEditor()
+        bindEditor()
         if paired { host?.scheduleSplitProjection() }
         else { host?.searchPresented() }
         #else
@@ -485,7 +500,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     func didDismissSearchController(_ search: UISearchController) {
         #if os(iOS)
-        _ = bindEditor()
+        bindEditor()
         fade(along: nil)
         if paired {
             host?.scheduleSplitProjection()
@@ -552,7 +567,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     func settle() {
         #if os(iOS)
-        _ = bindEditor()
+        bindEditor()
         if paired {
             results?.update(self)
             return
@@ -584,7 +599,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     func searchBarTextDidBeginEditing(_ bar: UISearchBar) {
         #if os(iOS)
-        _ = bindEditor()
+        bindEditor()
         #endif
         host?.presenter.searchEditingChanged()
         // UIKit begins the field's editing again while a close it began goes on, after the close took the keys away
@@ -652,7 +667,7 @@ extension HeaderSearch: BarSearch {}
 
 extension HeaderSearch: UISearchResultsUpdating {
     func updateSearchResults(for search: UISearchController) {
-        _ = bindEditor()
+        bindEditor()
         if paired {
             results?.update(self)
             return
@@ -662,8 +677,7 @@ extension HeaderSearch: UISearchResultsUpdating {
         searchBar(search.searchBar, textDidChange: search.searchBar.text ?? "")
     }
 }
-#endif
-#if os(iOS)
+
 /// UIKit's search controller, which tells its owner as UIKit begins to present or dismiss it, with the move's
 /// coordinator, while an animation can still be queued in its context: the delegate's `willPresentSearchController(_:)`
 /// and `willDismissSearchController(_:)` come before UIKit names the coordinator, and a turn later

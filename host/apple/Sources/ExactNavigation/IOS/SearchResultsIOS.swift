@@ -99,10 +99,10 @@ final class HeaderSearchResults: UIViewController {
         clearance.clear()
         root = next
         if let previous {
-            if host.presenter.views[previous.id] === previous,
-               let index = host.searchChildIDs(of: owner.node).firstIndex(of: previous.id) {
+            let siblings = host.searchChildIDs(of: owner.node)
+            if host.presenter.views[previous.id] === previous, let index = siblings.firstIndex(of: previous.id) {
                 let parent = owner.node.container
-                let following = host.searchChildIDs(of: owner.node).dropFirst(index + 1).compactMap { host.presenter.views[$0] }.first { $0.superview === parent }
+                let following = siblings.dropFirst(index + 1).compactMap { host.presenter.views[$0] }.first { $0.superview === parent }
                 if let following { parent.insertSubview(previous, belowSubview: following) }
                 else { parent.addSubview(previous) }
                 host.presenter.regrid(previous)
