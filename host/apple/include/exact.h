@@ -1090,8 +1090,10 @@ uint32_t exact_intrinsics(ExactRuntime rt, size_t len);
  * unused. Kind 24 gives a column header its track width in the first float.
  * NaN restores automatic sizing. Kind 27 says whether a given block is a
  * navigation bar's item (LLP 1141.004 D3): float 1 for one, 0 for none; then
- * three unused. Kind 30 reports the grouped card's left inset, the
- * cell's left and right margins, and the measured cell width, all floats. */
+ * three unused. Kind 30 is a box a native bar replaces in place: float its
+ * height, then three unused. Kind 31 reports the grouped card's left inset,
+ * the cell's left and right margins, and the measured cell width, all floats;
+ * kind 9 clears them. */
 uint32_t exact_host_covers(ExactRuntime rt, size_t len);
 /* What a block's root would measure in another block (a popover's
  * position-area option, LLP 1021 D2): each axis a length and a policy as
