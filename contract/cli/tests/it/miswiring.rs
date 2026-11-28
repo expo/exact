@@ -6,9 +6,8 @@
 use crate::scratch::Scratch;
 
 /// The ids and lines of the warnings `src` earns, after checking that it
-/// still compiles.
-/// The warnings of `src` but Back's history warning, which the fixtures' routes, untitled, all carry
-/// (`back_history_warns_only_for_statically_unnamed_routes`)
+/// still compiles. Back's history warning is left out: the fixtures' routes
+/// are all untitled.
 fn warned(src: &str) -> Vec<(String, u32)> {
     let (result, warnings) = contract::compile_warned(src);
     if let Err(e) = result {

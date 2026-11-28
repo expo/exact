@@ -595,7 +595,6 @@ uint32_t exact_location_behind(ExactRuntime rt);
 uint32_t exact_location_ahead(ExactRuntime rt);
 /* A retained visit's canonical location, UTF-8 in exact_out; 0 when absent. */
 uint32_t exact_visit_location(ExactRuntime rt, uint64_t id);
-
 /* Return from source to an earlier destination in the selected stack, one commit. A batch. */
 uint32_t exact_host_back_to(ExactRuntime rt, uint64_t source, uint64_t destination, double now_ms);
 /* LLP 1133.016 D15 item 1: a package's call of the app's handler, the JSON

@@ -24,10 +24,7 @@ extension NavigationBarIOSTests {
         guard search.transitionCoordinator != nil else { throw XCTSkip("UIKit moved the bar into search at once: no transition to outlast") }
         session.presenter.blurElement(["action-search"])
         XCTAssertTrue(field.isFirstResponder, "the blur waits for the move into search")
-        let over = Date().addingTimeInterval(10)
-        while (search.isActive || search.transitionCoordinator != nil) && Date() < over { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertNil(search.transitionCoordinator, "the transitions are over")
-        XCTAssertFalse(search.isActive, "the empty search closes")
+        waitFor("the empty search closes and its transitions end") { !search.isActive && search.transitionCoordinator == nil }
         XCTAssertFalse(field.isFirstResponder, "UIKit's transition does not make the field the first responder again")
         session.presenter.focusElement(["action-search"])
         XCTAssertTrue(field.isFirstResponder, "the field focuses again")

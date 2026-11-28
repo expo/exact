@@ -219,9 +219,9 @@ final class NavigationRulesTests: XCTestCase {
         XCTAssertFalse(NavigationRules.dispatchesBack(shownKey: "journal", rootKey: "day", sourceKey: nil, sourceReplaced: true, modalActive: true))
     }
 
-    /// LLP 1127 D14: the inspector's column shows the selected route, above
-    /// the detail's top in the app's stack, so a pop of the detail's top is
-    /// judged against the route beneath the inspector's.
+    /// The inspector (LLP 1127 §7, as built): its column shows the selected
+    /// route, above the detail's top in the app's stack, so a pop of the
+    /// detail's top is judged against the route beneath the inspector's.
     func testAPopUnderTheInspectorIsJudgedAgainstTheRouteBeneathIt() {
         let shown = ["home", "landmarks", "landmark", "info"]
         XCTAssertEqual(NavigationRules.poppedTop(selected: "info", inspecting: "info", shownKeys: shown), "landmark")
