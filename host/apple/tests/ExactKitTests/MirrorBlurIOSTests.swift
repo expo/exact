@@ -58,15 +58,12 @@ final class MirrorBlurIOSTests: XCTestCase {
         let doubled = sigmas.map { $0 * 2 }
         XCTAssertTrue(zip(store.images(MirrorBlurs.Key(source: first, load: 1, sigmas: doubled)), made).allSatisfy { $0 === $1 })
         // Decoded again before those land: the latest is what lands last
-        let again = edge(width: 300)
-        XCTAssertTrue(zip(store.images(MirrorBlurs.Key(source: again, load: 1, sigmas: doubled)), made).allSatisfy { $0 === $1 })
-        let start = Date()
-        while store.images(MirrorBlurs.Key(source: again, load: 1, sigmas: doubled)).first === made.first, Date().timeIntervalSince(start) < 10 {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-        }
-        XCTAssertFalse(landed.isEmpty, "the new decode's blurs landed")
-        XCTAssertEqual(landed.last?.first?.width, MirrorBlurs(MirrorBlurs.Key(source: again, load: 1, sigmas: doubled)).images.first?.width,
-                       "what landed last is the latest decode's, at its size")
+        let again = edge(width: 300), latest = MirrorBlurs.Key(source: again, load: 1, sigmas: doubled)
+        XCTAssertTrue(zip(store.images(latest), made).allSatisfy { $0 === $1 })
+        // The blurs for the first decode at the new size may land first, then the latest decode's are made
+        let width = MirrorBlurs(latest).images.first?.width
+        waitFor("the store serves the latest decode's blurs", cap: 10) { store.images(latest).first?.width == width }
+        XCTAssertEqual(landed.last?.first?.width, width, "what landed last is the latest decode's, at its size")
         // Another load is another picture: blurred at once, never drawn from the last one's blurs
         let other = store.images(MirrorBlurs.Key(source: edge(), load: 2, sigmas: sigmas))
         XCTAssertFalse(other.contains { image in landed.last?.contains { $0 === image } == true })
