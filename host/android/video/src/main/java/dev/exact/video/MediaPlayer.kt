@@ -143,7 +143,7 @@ class MediaPlayer(
     override fun bind(sink: MediaSink) {
         // A borrowed player carries nothing of the node before (D1), and reports nothing of it to this one.
         this.sink = null
-        artworkRequest = null
+        clearArtwork()
         if (full.on) {
             full.leave(notify = false)
             controls?.let { it.player = exo } ?: exo.setVideoTextureView(texture)
@@ -222,7 +222,7 @@ class MediaPlayer(
 
     /** A source loaded, or the record's prepared again where it was (D7's restoration). */
     private fun load(props: JSONObject, source: String, uri: String, from: MediaRecord.Resume?) {
-        artworkRequest = null
+        clearArtwork()
         src = source
         val restoring = from != null && from.src == source
         prepared = false; rendered = false; error = null; unavailable = null; pendingSeek = null; seekLanded = false
@@ -377,6 +377,15 @@ class MediaPlayer(
 
     private var artworkRequest: ListenableFuture<Bitmap>? = null
 
+    private var artworkSource: String? = null
+
+    private fun clearArtwork() {
+        val previous = artworkRequest
+        artworkRequest = null
+        artworkSource = null
+        previous?.cancel(true)
+    }
+
     private fun updateMetadata(props: JSONObject) {
         val item = exo.currentMediaItem ?: return
         val metadata = mediaMetadata(props)
@@ -387,13 +396,16 @@ class MediaPlayer(
 
     private fun loadedArtwork(source: String?): String? {
         val loader = artworkLoader ?: return source
-        val request = source?.let { loader.loadBitmap(Uri.parse(it)) }
-        if (request !== artworkRequest) {
+        if (source != artworkSource) {
+            clearArtwork()
+            artworkSource = source
+            val request = source?.let { loader.loadBitmap(Uri.parse(it)) }
             artworkRequest = request
             if (request != null && !request.isDone) request.addListener({
                 if (request === artworkRequest && !released) applied?.let(::updateMetadata)
             }, context.mainExecutor)
         }
+        val request = artworkRequest
         // Publish the title immediately. Media3 can then read the new URI from the same warm cache.
         return source?.takeIf { request != null && request.isDone && runCatching { request.get() }.isSuccess }
     }
@@ -439,6 +451,7 @@ class MediaPlayer(
     }
 
     override fun release() {
+        clearArtwork()
         released = true
         access?.removeTouchExplorationStateChangeListener(exploring)
         sink = null

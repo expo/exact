@@ -68,6 +68,7 @@ class MediaPlayerTest {
         val image = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         station("First", first.toString())
         station("Second", second.toString())
+        assertTrue(loads.getValue(first).isCancelled)
         loads.getValue(second).set(image)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(second, native.currentMediaItem!!.mediaMetadata.artworkUri)
@@ -76,6 +77,16 @@ class MediaPlayerTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("Third", native.currentMediaItem!!.mediaMetadata.title)
         assertEquals(null, native.currentMediaItem!!.mediaMetadata.artworkUri)
+        val retry = Uri.parse("https://example.com/retry.png")
+        station("Offline", retry.toString())
+        loads.remove(retry)!!.setException(java.io.IOException("offline"))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(loads.containsKey(retry))
+        station("No image", "")
+        station("Online", retry.toString())
+        loads.getValue(retry).set(image)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(retry, native.currentMediaItem!!.mediaMetadata.artworkUri)
     }
 
     @Test fun streamingPlaybackKeepsWifiAwake() {

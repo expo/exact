@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.util.Log
 import androidx.annotation.OptIn
@@ -15,6 +16,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.Futures
 import androidx.media3.session.MediaSessionService
 import dev.exact.canvas.ForegroundServices
 
@@ -23,6 +26,7 @@ import dev.exact.canvas.ForegroundServices
 class PlaybackService : MediaSessionService() {
     private val notifications get() = getSystemService(NotificationManager::class.java)
     private val appName by lazy { applicationInfo.loadLabel(packageManager).toString() }
+    private var selected: Playback? = null
     private var session: MediaSession? = null
     private var promoted = false
 
@@ -44,6 +48,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun refresh() {
         val claim = claims.lastOrNull()
+        selected = claim
         val player = claim?.player
         if (session != null && player != null) {
             if (session?.player !== player) session?.player = player
@@ -52,10 +57,7 @@ class PlaybackService : MediaSessionService() {
         if (player == null && promoted) { finish(); return }
         // A pause can arrive before onStartCommand. Satisfy Android's foreground deadline even for that start.
         val made = claim?.let { owner ->
-            val loader = object : BitmapLoader by owner.artwork {
-                override fun loadBitmapFromMetadata(metadata: MediaMetadata) =
-                    (claims.lastOrNull { it.player === session?.player } ?: owner).artwork.loadBitmapFromMetadata(metadata)
-            }
+            val loader = SessionArtwork(owner.artwork) { selected?.artwork ?: owner.artwork }
             val builder = MediaSession.Builder(this, owner.player).setBitmapLoader(loader)
             packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
                 builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE))
@@ -129,6 +131,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun forgetSession() {
         promoted = false
+        selected = null
         val previous = session ?: return
         session = null
         if (isSessionAdded(previous)) removeSession(previous)
@@ -192,4 +195,16 @@ class PlaybackService : MediaSessionService() {
 
 internal class Playback(val player: Player, val artwork: BitmapLoader) : AutoCloseable {
     override fun close() = PlaybackService.end(this)
+}
+
+/** Media3 1.11 supersedes its legacy metadata callback only when the new load returns a future. */
+@OptIn(UnstableApi::class)
+internal class SessionArtwork(initial: BitmapLoader, private val active: () -> BitmapLoader) : BitmapLoader by initial {
+    private var hasAsyncImage = false
+
+    override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap>? {
+        val image = active().loadBitmapFromMetadata(metadata)
+        if (image != null && !image.isDone) hasAsyncImage = true
+        return image ?: if (hasAsyncImage) Futures.immediateCancelledFuture() else null
+    }
 }
