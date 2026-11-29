@@ -63,28 +63,37 @@ class FallbackArtworkTest {
     @Test fun embeddedCoverWinsAndMissingOrBrokenArtUsesTheActiveGeneration() {
         val photo = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888)
         val bundled = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-        val loaded = mutableListOf<Uri>()
+        val trackReads = mutableListOf<Uri>()
+        val bundledReads = mutableListOf<Uri>()
         val images = object : BitmapLoader {
             override fun supportsMimeType(mimeType: String) = true
             override fun decodeBitmap(data: ByteArray) = Futures.immediateFuture(photo)
             override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
-                loaded += uri
-                return if (uri.lastPathSegment == "broken") Futures.immediateFailedFuture(IOException())
-                    else Futures.immediateFuture(bundled)
+                trackReads += uri
+                return Futures.immediateFailedFuture(IOException())
+            }
+        }
+        val covers = object : BitmapLoader by images {
+            override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+                bundledReads += uri
+                return Futures.immediateFuture(bundled)
             }
         }
         val player = ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
         try {
             val owner = CoverPlayer(player, Uri.parse("file:///one/cover.png"))
-            val loader = FallbackArtwork(owner, images, images)
+            val loader = FallbackArtwork(owner, images, covers)
             val embedded = MediaMetadata.Builder().setArtworkData(byteArrayOf(1), MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()
             assertSame(photo, loader.loadBitmapFromMetadata(embedded).get())
-            assertEquals(emptyList<Uri>(), loaded)
+            assertEquals(emptyList<Uri>(), bundledReads)
             assertSame(bundled, loader.loadBitmapFromMetadata(MediaMetadata.EMPTY).get())
+            val publishedFallback = MediaMetadata.Builder().setArtworkUri(owner.cover).build()
+            assertSame(bundled, loader.loadBitmapFromMetadata(publishedFallback).get())
             owner.cover = Uri.parse("file:///two/cover.png")
             val broken = MediaMetadata.Builder().setArtworkUri(Uri.parse("file:///broken")).build()
             assertSame(bundled, loader.loadBitmapFromMetadata(broken).get())
-            assertEquals(listOf("/one/cover.png", "/broken", "/two/cover.png"), loaded.map { it.path })
+            assertEquals(listOf("/broken"), trackReads.map { it.path })
+            assertEquals(listOf("/one/cover.png", "/one/cover.png", "/two/cover.png"), bundledReads.map { it.path })
         } finally { player.release() }
     }
 }
