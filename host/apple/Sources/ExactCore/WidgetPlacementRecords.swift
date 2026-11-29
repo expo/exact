@@ -125,6 +125,8 @@ public enum WidgetPlacementRecords {
     public enum Write: Equatable {
         /// The stored read started later, or is this one.
         case kept
+        /// There is no App Group, or the file could not be written.
+        case failed
         /// Only the time of the read changed.
         case readAt
         /// The placements changed; the app is pinged.
@@ -136,7 +138,7 @@ public enum WidgetPlacementRecords {
     /// reader again, and a reader can cause a reload, which would make another read.
     @discardableResult
     public static func record(kind: String, _ record: Record, root: URL?, appID: String?) -> Write {
-        guard let root else { return .kept }
+        guard let root else { return .failed }
         return queue.sync {
             var all = read(root: root)
             let stored = all[kind]
@@ -144,7 +146,7 @@ public enum WidgetPlacementRecords {
             all[kind] = record
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            guard let data = try? encoder.encode(all), (try? data.write(to: file(root), options: .atomic)) != nil else { return .kept }
+            guard let data = try? encoder.encode(all), (try? data.write(to: file(root), options: .atomic)) != nil else { return .failed }
             if stored?.holdsTheSame(as: record) == true { return .readAt }
             if let appID {
                 CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName((appID + ".widget-placements") as CFString), nil, nil, true)

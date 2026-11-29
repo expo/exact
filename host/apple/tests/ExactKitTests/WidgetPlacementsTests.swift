@@ -63,7 +63,7 @@ final class WidgetPlacementsTests: XCTestCase {
         XCTAssertNil(ask(kind: "cover").readAt, "another kind has its own record")
     }
 
-    func testAnEarlierReadNeverReplacesALaterOne() {
+    func testAnEarlierReadNeverReplacesALaterOne() throws {
         XCTAssertEqual(extensionReads([piranesi], order: 1), .placements)
         XCTAssertEqual(extensionReads([finished], order: 3), .placements, "a later read replaces it")
         XCTAssertEqual(extensionReads([piranesi], order: 2), .kept, "a slow read that started before it does not")
@@ -73,6 +73,9 @@ final class WidgetPlacementsTests: XCTestCase {
         extensionReads([finished, piranesi], kind: "cover")
         XCTAssertEqual(ask().books, [nil], "a write of another kind keeps this one")
         XCTAssertEqual(ask(kind: "cover").books, [nil, "b1"])
+
+        try FileManager.default.removeItem(at: root)
+        XCTAssertEqual(extensionReads([piranesi]), .failed, "a write that fails is not taken for a kept read")
     }
 
     func testTheClockDoesNotOrderReads() {
