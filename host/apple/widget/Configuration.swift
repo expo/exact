@@ -51,7 +51,7 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
     }
     func timeline(for configuration: Intent, in context: Context) async -> Timeline<ExactWidgetEntry> {
         #if !os(watchOS)
-        Self.recordPlacements(kind: kind)
+        Self.recordPlacements(kind: kind, asked: configuration.exactSaved)
         #endif
         let chosen = Self.chosen(configuration)
         return await withCheckedContinuation { done in
@@ -63,11 +63,11 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
     #if !os(watchOS)
     /// Started beside the refresh and never awaited (LLP 1126.005 D4): the timeline
     /// goes back as soon as the refresh has checked it against the store revision.
-    private static func recordPlacements(kind: String) {
+    private static func recordPlacements(kind: String, asked: [String: String]) {
         let read = ExactPlacementsFile.Read()
         WidgetCenter.shared.getCurrentConfigurations { result in
             guard case .success(let infos) = result else { return read.failed(kind: kind) }
-            read.record(kind: kind, parameters: Intent.exactParameters, digest: Intent.exactDigest,
+            read.record(kind: kind, parameters: Intent.exactParameters, digest: Intent.exactDigest, asked: asked,
                         saved: infos.filter { $0.kind == kind }.map { $0.widgetConfigurationIntent(of: Intent.self)?.exactSaved })
         }
     }

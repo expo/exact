@@ -970,12 +970,13 @@ Spotlight. Each still needs a `url` that starts with `/`, because a tool or
 the app may open it; name the page that lists or filters by it (Shelf's
 shelves open the library). An update that adds `"search": false` removes the
 kind's entries from Spotlight once, at the next launch, and one that removes it
-gives them to Spotlight again. A change to such an entry asks Spotlight to
-delete it again, so an entry that a failed removal left there goes then. On iOS and macOS a build that declares an entity kind
-links the content index whether or not it calls it, so the removal, and the
-return to search, also run for an update with no call left. Declaring the
-first kind is a binary compatibility input; adding another is not. Android has no system search for app content, so nothing changes
-there.
+gives them to Spotlight again. Each change to such an entry asks Spotlight to
+delete it, which also removes one that a failed removal left there. On iOS and
+macOS a build that declares an entity kind links the content index whether or
+not it calls it, so the removal, and the return to search, also run for an
+update with no call left. Declaring the first kind is a binary compatibility
+input; adding another is not. Android has no system search for app content,
+so nothing changes there.
 
 In the shape the field is `option<string>`: `none` until the person chooses, then
 the entry's `id`. The refresh receives the same field (`string | null` in
@@ -1087,12 +1088,22 @@ resource reads a kind in an activation, the app asks WidgetKit to reload that
 kind's timelines, so the extension reads again soon; WidgetKit does not count
 that reload against the widget's budget while the app is in the foreground.
 
-The list can be old, and `readAt` says how old. Right after Edit Widget,
-WidgetKit can still list the configuration the sheet replaced, for up to about
-a minute (seen on iOS 27.2). A removed widget runs no timeline, so the last
-widget of a kind stays in the list until a widget of that kind runs a
-timeline again. Other hosts have no
-implementation, and the resource keeps its `else`.
+`readAt` is when the list was read, not proof that it is still the placed
+set. The extension reads only when WidgetKit asks it for a timeline, so the
+list keeps what WidgetKit listed then until the next read:
+
+- Right after Edit Widget or a removal, WidgetKit can still list the
+  configuration that is gone, for up to about a minute (seen on iOS 27.2). A
+  read in that minute keeps it until a later read.
+- A removed widget runs no timeline, so the last widget of a kind stays in the
+  list until a widget of that kind runs a timeline again.
+- The system can suspend the extension before a read answers; the list then
+  waits for the next timeline.
+
+A read holds the configuration of the timeline it was started for, even when
+WidgetKit's list lacks it, and leaves out a placement whose settings do not
+decode. Other hosts have no implementation, and the resource keeps its
+`else`.
 
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value
