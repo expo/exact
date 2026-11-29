@@ -248,6 +248,19 @@ fn an_entity_kinds_relations_require_a_new_binary_cohort() {
     let mut searchable = manifest.clone();
     searchable.json["intents"]["entities"]["shelf"]["search"] = serde_json::json!(true);
     assert_eq!(original, build(&searchable), "search is the default");
+    let mut more = manifest.clone();
+    more.json["intents"]["entities"]["tag"] = serde_json::json!({"title":"Tag"});
+    assert_eq!(original, build(&more), "another kind links nothing more");
+    let mut none = manifest.clone();
+    none.json["intents"] = serde_json::json!({"entities":{}});
+    none.json["widgets"] = serde_json::json!([]);
+    let mut no_widgets = manifest.clone();
+    no_widgets.json["widgets"] = serde_json::json!([]);
+    assert_ne!(
+        build(&none),
+        build(&no_widgets),
+        "a declared kind links the content index, which restores a kind back in search"
+    );
     for target in ["aarch64-apple-tvos", "aarch64-apple-watchos"] {
         assert_eq!(
             build_for(target, &manifest),

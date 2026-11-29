@@ -895,15 +895,18 @@ pub(crate) fn compatibility_with_trust(
         }
     }
     if matches!(module_platform, "ios" | "macos") {
-        let hidden: Vec<&String> = (manifest.json.pointer("/intents/entities"))
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
+        let kinds = (manifest.json.pointer("/intents/entities")).and_then(Value::as_object);
+        let hidden: Vec<&String> = (kinds.into_iter().flatten())
             .filter(|(_, kind)| kind.get("search") == Some(&Value::Bool(false)))
             .map(|(name, _)| name)
             .collect();
         if !hidden.is_empty() {
             inputs["searchHidden"] = json!(hidden);
+        }
+        // Spotlight may hold a declared kind's entries from an earlier build, so
+        // the content index is linked to remove or restore them (LLP 1126.005 D3).
+        if kinds.is_some_and(|kinds| !kinds.is_empty()) {
+            inputs["declaresEntities"] = Value::Bool(true);
         }
     }
     let widgets = manifest.widgets()?;

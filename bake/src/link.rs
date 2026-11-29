@@ -246,8 +246,9 @@ pub(crate) fn production_uses<'a>(
         uses = uses.with(Capability::Share);
     }
     // The launch after a kind leaves search removes its entries from
-    // Spotlight, with or without a call to the content index.
-    if (inputs["searchHidden"].as_array()).is_some_and(|kinds| !kinds.is_empty()) {
+    // Spotlight, and the launch after it returns gives them back, with or
+    // without a call to the content index.
+    if inputs["declaresEntities"] == true {
         uses = uses.with(Capability::ContentIndex);
     }
     // The app's own module artifact is loaded by the native module family.
@@ -677,20 +678,17 @@ mod tests {
         }
     }
 
-    /// A kind kept out of search links the content index with no call to
-    /// it: the launch after the update removes the kind's entries from
-    /// Spotlight, also when the same update drops the last such call.
+    /// A declared entity kind links the content index with no call to it:
+    /// the launch after an update removes a kind kept out of search from
+    /// Spotlight, and gives back a kind searched again, also when no call
+    /// is left in that update.
     #[test]
-    fn a_kind_kept_out_of_search_links_the_content_index() {
+    fn a_declared_entity_kind_links_the_content_index() {
         let app = contract::compile("component A\n  view\n    text \"a\"\n").unwrap();
-        for (hidden, linked) in [
-            (Some(serde_json::json!(["shelf"])), true),
-            (Some(serde_json::json!([])), false),
-            (None, false),
-        ] {
+        for (declared, linked) in [(Some(true), true), (None, false)] {
             let mut inputs = serde_json::json!({ "platform": "ios", "grantCeiling": "" });
-            if let Some(kinds) = &hidden {
-                inputs["searchHidden"] = kinds.clone();
+            if let Some(declared) = declared {
+                inputs["declaresEntities"] = serde_json::json!(declared);
             }
             let uses = super::production_uses(
                 std::path::Path::new(""),
@@ -699,7 +697,7 @@ mod tests {
                 &inputs,
                 false,
             );
-            assert_eq!(uses.has(Capability::ContentIndex), linked, "{hidden:?}");
+            assert_eq!(uses.has(Capability::ContentIndex), linked, "{declared:?}");
         }
     }
 

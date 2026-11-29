@@ -971,9 +971,10 @@ the app may open it; name the page that lists or filters by it (Shelf's
 shelves open the library). An update that adds `"search": false` removes the
 kind's entries from Spotlight once, at the next launch, and one that removes it
 gives them to Spotlight again. A change to such an entry asks Spotlight to
-delete it again, so an entry that a failed removal left there goes then. A build with such a kind links the content index
-whether or not it calls it, so the removal also runs for an update that stops
-publishing. Android has no system search for app content, so nothing changes
+delete it again, so an entry that a failed removal left there goes then. On iOS and macOS a build that declares an entity kind
+links the content index whether or not it calls it, so the removal, and the
+return to search, also run for an update with no call left. Declaring the
+first kind is a binary compatibility input; adding another is not. Android has no system search for app content, so nothing changes
 there.
 
 In the shape the field is `option<string>`: `none` until the person chooses, then
