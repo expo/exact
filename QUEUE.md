@@ -1727,6 +1727,7 @@ sits on that list carries the trade it would take.
 
 ## Cheap, any time
 
+- **The content-index mirror keys entries by Swift strings** (2026-11-29, expo/exact#2089 review). Swift's string equality is canonical equivalence, so two ids that differ only in Unicode normalization (`é` as U+00E9 and as `e` + U+0301) are one key in `ExactContentIndex.set` (`was`, `now`), `placed`, `delete(id:)`, `location(ofItem:)`, the pending keys and the stamps: setting both forms and then one of them drops the other from the mirror without telling Spotlight. The parent filter, the id lookup and the widgets' list already compare bytes (`ContentIndexEntries`). Check first whether `CSSearchableItem` identifiers distinguish the two forms.
 - In Chrome forced colours, turn on `forced-color-adjust: none` on the parent of a red div. The computed background returns to red but the displayed div stays white until repainted (a transform suffices). Reproduces in plain HTML.
 - Exercise a web GPU colour on WebKit and Gecko across relative-colour serialization, static rendering and hydration. The JS host expects computed `color(srgb-linear …)` and installs the observer on the client. Check whether each fixed slot’s CSS can be emitted with the plan.
 - Check the web generator’s diagnostic for a decoded plan whose checked colour is missing from the base theme table, and the compiler’s diagnostic for a `color()` argument on a Canvas 2D draw or a `color` function imported from another file.
