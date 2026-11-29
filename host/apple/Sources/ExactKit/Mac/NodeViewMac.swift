@@ -90,7 +90,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             // projection that means it hides again on its next pass.
             let css = style["display"]?.string == "none"
             if !(newValue && css && !hostHidden && super.isHidden) { hostHidden = newValue }
+            let was = super.isHidden
             super.isHidden = hostHidden || css || sectionInTable
+            if super.isHidden != was { NodeView.hitGeometryChanged() }
             if shadowStand != nil { followShadowStand() }
         }
     }
@@ -98,7 +100,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package var handlers: Set<String> = [] { didSet { video?.update(); if handlers.contains("hover") != oldValue.contains("hover") || handlers.contains("pointermove") != oldValue.contains("pointermove") { syncHoverTracking() }; if handlers.intersection(FileDrag.events) != oldValue.intersection(FileDrag.events) { syncDropTypes() }; syncDisabledLook() } } // the media events the player reports; a hover handler's tracking area; a drop handler's dragged types; a disabled pressable's look
     var translatePx = CGPoint.zero, translatePercent = CGPoint.zero // `translate`: its lengths, and its percentages of the box (chess diary #4)
     var layoutOffset = CGPoint.zero, layoutResize = CGSize.zero // layout*: the box layout moved it from, and its surface's size from the laid-out one (LLP 1063)
-    var surface: SurfaceLayer? { didSet { layerPaintCache = nil } } // its surface at a layout transition's size (`Surface.swift`)
+    var surface: SurfaceLayer? { didSet { layerPaintCache = nil; NodeView.hitGeometryChanged() } } // its surface at a layout transition's size (`Surface.swift`)
     /// How far its frame stands from layout's: a lifted Arrange row's
     /// translation plus `stickyOffset` (`applyTransform`).
     package var arrangeShift = CGPoint.zero
@@ -175,7 +177,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// they are painted into its children texture and this view composites
     /// at alpha 0. `needsCapture`: painted again at the next capture;
     /// `paintedThisTurn`: a draw on this turn is the capture's own.
-    package var overlay: FlippedView?
+    package var overlay: FlippedView? { didSet { NodeView.hitGeometryChanged() } }
+    /// Where it or a view inside it can take a hit, kept for the hit epoch it was measured in (`HitReachMac.swift`).
+    var keptHitReach: (epoch: UInt64, reach: CGRect?)?
     package var needsCapture = false
     package var paintedThisTurn = false
     /// Where a canvas's surface put this direct child (LLP 1014 D5): a 3×3
@@ -184,12 +188,13 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// Hit-testing inverts it, nearest child first; accessibility reports the
     /// mapped box.
     package var placement: [Double]? {
-        didSet { notePlacement(wasPlaced: oldValue != nil || placementHidden) }
+        didSet { notePlacement(wasPlaced: oldValue != nil || placementHidden); NodeView.hitGeometryChanged() }
     }
     private var hiddenBeforePlacement = false
     package var placementHidden = false {
         didSet {
             notePlacement(wasPlaced: placement != nil || oldValue)
+            NodeView.hitGeometryChanged()
             if placementHidden && !oldValue { hiddenBeforePlacement = hostHidden }
             if placementHidden { isHidden = true }
             else if oldValue { isHidden = hiddenBeforePlacement }
@@ -612,6 +617,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// without them, and then the canvas itself is the hit.
     package override func hitTest(_ point: NSPoint) -> NSView? {
         if isProjectedSectionWrapper { return nil }
+        // Nowhere near what this box and everything in it can take: nothing here is hit (`HitReachMac.swift`).
+        if let reach = hitReach, !reach.contains(point) { return nil }
         // A plain leaf or clipped box cannot hit beyond its frame. Visible
         // overflow and transformed or placed children still need the full walk.
         if overlay == nil, !frame.contains(point), (clipsToBounds || subviews.isEmpty),
@@ -1086,7 +1093,18 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         }
     }
 
+    package override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        NodeView.hitGeometryChanged()
+    }
+
+    package override func willRemoveSubview(_ subview: NSView) {
+        super.willRemoveSubview(subview)
+        NodeView.hitGeometryChanged()
+    }
+
     package override func viewDidMoveToSuperview() {
+        NodeView.hitGeometryChanged()
         pressMoves &+= 1
         super.viewDidMoveToSuperview()
         overflowClipGeometryChanged()
@@ -1107,7 +1125,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func setFrameOrigin(_ newOrigin: NSPoint) {
         let moved = newOrigin != frame.origin
         super.setFrameOrigin(newOrigin)
-        if moved { overflowClipGeometryChanged() }
+        if moved { NodeView.hitGeometryChanged(); overflowClipGeometryChanged() }
         if moved, !backdropOperations.isEmpty { applyBackdrop() }
     }
 
@@ -1116,6 +1134,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         guard changed else { return }
+        NodeView.hitGeometryChanged()
         overflowClipGeometryChanged()
         if let row = superview as? NodeView, row.style["appearance"] != nil { row.needsLayout = true } // its bezel (FormRowsMac.swift)
         if focusVisible { noteFocusRingMaskChanged() } // the ring follows the box

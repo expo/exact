@@ -1094,6 +1094,9 @@ package final class Presenter {
 
     func apply(_ batch: Batch) {
         let pressChanged = pressPaintChanges(batch)
+        // A batch's styles (overflow, hit slop, clips) and structure can move where nodes take hits (`HitReachMac.swift`).
+        NodeView.hitGeometryChanged()
+        defer { NodeView.hitGeometryChanged() }
         // Keep the surface's explicit transactions inside the batch: a top-level
         // commit can submit its size before the following sibling transforms.
         CATransaction.begin()

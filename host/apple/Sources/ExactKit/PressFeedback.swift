@@ -387,6 +387,13 @@ extension NodeView {
     /// scale takes them off until it lands.
     package func applyTransform() {
         let flying = flightLook?.scale != nil
+        // A turn, a scale or a press moves where the box takes a hit (`HitReachMac.swift`).
+        let wasTransform = layer?.transform ?? CATransform3DIdentity, wasAnchor = layer?.anchorPoint ?? .zero
+        defer {
+            if !CATransform3DEqualToTransform(wasTransform, layer?.transform ?? CATransform3DIdentity) || wasAnchor != layer?.anchorPoint ?? .zero {
+                NodeView.hitGeometryChanged()
+            }
+        }
         routeGlassTransform()
         let ownsTransform = presenter?.boxAnimations.playsTransform(id, flying: flying, clock: presenter?.session?.clock) == true
         layerOwnsTransform = ownsTransform
