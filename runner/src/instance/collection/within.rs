@@ -218,7 +218,16 @@ impl Collection {
             .all(|p| within.next().is_some_and(|r| r.position == p));
         let past = || self.mounted.iter().filter(|r| !inside(r.position));
         let hold = if self.reusing(u) { reuse::HOLD } else { 0 };
-        if !whole || past().count() > hold || past().any(|r| !self.spare(r)) {
+        // A row held past the window stays within [`far_viewports`] of what
+        // shows, as the full pass keeps it: a jump inside a tall row moves
+        // what shows, not the window's rows, and its neighbours were held
+        // however far they had fallen behind.
+        let (top, end) = (window.offset, window.offset + feedback.port_main);
+        let far = far_viewports(fill) * feedback.port_main;
+        if !whole
+            || past().count() > hold
+            || past().any(|r| !self.spare(r) || self.distance(r.position, top, end).1 > far)
+        {
             return Ok(None);
         }
         for i in 0..self.mounted.len() {

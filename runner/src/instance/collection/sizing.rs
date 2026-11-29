@@ -345,6 +345,7 @@ impl Collection {
             target: None,
             scrolling: false,
             animating: false,
+            deep: false,
             view_offset: None,
             port_unknown: false,
             request: 0,

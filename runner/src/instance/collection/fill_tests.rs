@@ -501,6 +501,225 @@ fn a_window_that_leans_keeps_half_a_viewport_behind_its_travel() {
     assert_eq!(rows(true, 0.0), rows(false, 0.0));
 }
 
+/// A deep window ([`CollectionFill::deep`], the Mac's) keeps two viewports
+/// behind its travel and on each side at rest, where a window keeps one; the
+/// side it travels toward leads as far either way.
+#[test]
+fn a_deep_window_keeps_two_viewports_behind_its_travel_and_at_rest() {
+    let rows = |deep: bool, velocity: f64| {
+        let mut h = Harness::new(1_000, false, false);
+        h.send(h.feedback(3200.0));
+        h.send_filled(
+            h.feedback(3840.0),
+            CollectionFill {
+                velocity,
+                deep,
+                ..Default::default()
+            },
+        );
+        let rows = h.snapshot().rows;
+        (rows[0].index, rows[rows.len() - 1].index)
+    };
+    // 320 px of port, 32 px rows, the view at rows 120 to 129.
+    let (first, last) = rows(false, 1_600.0);
+    let (deep_first, deep_last) = rows(true, 1_600.0);
+    assert!((109..=110).contains(&first), "a viewport behind: {first}");
+    assert!((99..=100).contains(&deep_first), "two: {deep_first}");
+    assert_eq!(deep_last, last, "the same ahead");
+    // At rest, ten rows (a viewport) more each side.
+    let (rest_first, rest_last) = rows(false, 0.0);
+    let (deep_rest_first, deep_rest_last) = rows(true, 0.0);
+    assert!(
+        (10..=11).contains(&(rest_first - deep_rest_first)),
+        "{deep_rest_first} {rest_first}"
+    );
+    assert!(
+        (10..=11).contains(&(deep_rest_last - rest_last)),
+        "{deep_rest_last} {rest_last}"
+    );
+}
+
+/// At rest a deep window's slices keep what its travel built ahead, within
+/// [`far_viewports`]: retired there, the next scroll's lead built it again
+/// in its first frames. A window that is not deep retires it slice by slice.
+#[test]
+fn a_deep_window_at_rest_keeps_what_its_travel_built_ahead() {
+    let last_after_rest = |deep: bool| {
+        let mut h = Harness::new(1_000, false, false);
+        h.send(h.feedback(3200.0));
+        let moving = CollectionFill {
+            velocity: 1_600.0,
+            deep,
+            ..Default::default()
+        };
+        h.send_filled(h.feedback(3840.0), moving);
+        let built = h.snapshot().rows.last().unwrap().index;
+        for _ in 0..4 {
+            let mut rest = h.feedback(3840.0);
+            rest.scroll_sequence += 1;
+            h.send_filled(
+                rest,
+                CollectionFill {
+                    limit: Some(4),
+                    deep,
+                    ..Default::default()
+                },
+            );
+        }
+        (built, h.snapshot().rows.last().unwrap().index)
+    };
+    let (built, kept) = last_after_rest(true);
+    assert_eq!(kept, built, "the deep window keeps row {built} at rest");
+    // What it keeps is its own, not a slice owed: a list pending never
+    // completes a `scrollIntoView` that landed.
+    let mut h = Harness::new(1_000, false, false);
+    h.send(h.feedback(3200.0));
+    let moving = CollectionFill {
+        velocity: 1_600.0,
+        deep: true,
+        ..Default::default()
+    };
+    h.send_filled(h.feedback(3840.0), moving);
+    let mut rest = h.feedback(3840.0);
+    rest.scroll_sequence += 1;
+    let at_rest = CollectionFill {
+        limit: Some(4),
+        deep: true,
+        ..Default::default()
+    };
+    h.send_filled(rest, at_rest);
+    assert!(
+        !h.collection().pending,
+        "a deep window at rest owes nothing"
+    );
+    let (built, kept) = last_after_rest(false);
+    assert!(
+        kept < built,
+        "a window retires past its rest reach: {kept} of {built}"
+    );
+}
+
+/// The runner's own realizations (a data update here) keep the window the
+/// last report asked for: an append far below a deep window at rest
+/// retired the rows past one viewport, and the next report built them again.
+#[test]
+fn a_data_update_keeps_a_deep_window() {
+    let mut h = Harness::new(1_000, false, false);
+    h.send(h.feedback(3200.0));
+    let deep = CollectionFill {
+        deep: true,
+        ..Default::default()
+    };
+    let mut rest = h.feedback(3840.0);
+    rest.scroll_sequence += 1;
+    h.send_filled(rest, deep);
+    let rows = |h: &Harness| {
+        let rows = h.snapshot().rows;
+        (rows[0].index, rows[rows.len() - 1].index)
+    };
+    let before = rows(&h);
+    h.slots[0] = values(1_001);
+    h.update().unwrap();
+    assert_eq!(rows(&h), before, "the append keeps the deep window's rows");
+}
+
+/// A deep window keeps what is past it only at rest: a moving list's
+/// retire-only report retires its outgoing rows as any window's does.
+#[test]
+fn a_deep_window_s_moving_retire_only_report_retires() {
+    let first_after = |deep: bool| {
+        let mut h = Harness::new(1_000, false, false);
+        h.send(h.feedback(3200.0));
+        let moving = CollectionFill {
+            velocity: 1_600.0,
+            deep,
+            ..Default::default()
+        };
+        h.send_filled(h.feedback(3840.0), moving);
+        let before = h.snapshot().rows[0].index;
+        let retire = CollectionFill {
+            velocity: 1_600.0,
+            limit: Some(4),
+            no_build: true,
+            deep,
+            ..Default::default()
+        };
+        h.send_filled(h.feedback(4160.0), retire);
+        (before, h.snapshot().rows[0].index)
+    };
+    let (before, after) = first_after(true);
+    assert!(
+        after > before,
+        "outgoing rows retire while moving: {before} then {after}"
+    );
+}
+
+/// No row stays mounted past [`far_viewports`] of what shows, on the full
+/// pass or the one that finds the window already mounted: with rows taller
+/// than the port, a move inside a row keeps the window's rows, and the rows
+/// a list held past it were kept however far behind they had fallen.
+#[test]
+fn a_deep_window_holds_no_row_past_its_reach_among_tall_rows() {
+    let mut h = Harness::new(200, false, false);
+    let port = 100.0;
+    let report = |h: &Harness, top: f64| {
+        let mut f = h.feedback(top);
+        f.port_main = port;
+        f.measurements = (h.snapshot().rows.iter())
+            .map(|r| RowMeasurement {
+                view: r.view,
+                epoch: r.epoch,
+                size: 125.0,
+            })
+            .collect();
+        f
+    };
+    let check = |h: &Harness, top: f64, note: &str| {
+        let c = h.collection();
+        for m in &c.mounted {
+            let d = c.distance(m.position, top, top + port).1;
+            assert!(
+                d <= 3.0 * port + 0.5,
+                "{note}: row {} is {d} pt from what shows",
+                m.position
+            );
+        }
+    };
+    // Reports from a host that rebinds rows (`Runner::set_row_reuse`), which
+    // lets the list hold rows past its window.
+    let send = |h: &mut Harness, f: CollectionFeedback, fill: CollectionFill| {
+        let mut u = Update::new(env(&h.plan, &h.slots), &h.sites, &mut h.ids);
+        u.reuse = true;
+        h.tree.update_collection(&mut u, f, fill).unwrap();
+        h.batch += 1;
+        h.kernel.apply(0, h.batch, &u.ops).unwrap();
+    };
+    for _ in 0..4 {
+        let f = report(&h, 0.0);
+        send(
+            &mut h,
+            f,
+            CollectionFill {
+                deep: true,
+                ..Default::default()
+            },
+        );
+    }
+    let mut top = 0.0;
+    for step in 0..40 {
+        top += if step % 10 < 7 { 90.0 } else { 20.0 };
+        let fill = CollectionFill {
+            velocity: if step % 10 < 7 { 3_600.0 } else { 0.0 },
+            limit: Some(2),
+            deep: true,
+            ..Default::default()
+        };
+        let f = report(&h, top);
+        send(&mut h, f, fill);
+        check(&h, top, &format!("step {step} at {top}"));
+    }
+}
+
 /// A report's padding takes effect with it, and only if it is accepted (@ref
 /// LLP 1010 §6.9): a stale report's, or a refused build-only one's, leaves
 /// the padding as the last accepted report left it, and a request after them

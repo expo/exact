@@ -148,11 +148,13 @@ final class RowReuseMacTests: XCTestCase {
                 }
             }
             try compare("at the top")
-            for y in stride(from: CGFloat(300), through: 4_000, by: 337) {
+            // Far enough that the rows the state sits in leave the Mac's deep
+            // window (two viewports kept each side, the runner's `deep`).
+            for y in stride(from: CGFloat(300), through: 8_000, by: 337) {
                 reused.scroll(to: y); fresh.scroll(to: y)
                 try compare("at \(y)")
             }
-            for y in stride(from: CGFloat(4_000), through: 0, by: -411) {
+            for y in stride(from: CGFloat(8_000), through: 0, by: -411) {
                 reused.scroll(to: y); fresh.scroll(to: y)
                 try compare("back at \(y)")
             }
@@ -261,7 +263,7 @@ final class RowReuseMacTests: XCTestCase {
         spin("item 4's picture loads") { picture.raster != nil }
         PictureInPictureHost.request(picture, .init(["", "panel"]))
         spin("it floats") { PictureInPictureHost.floating.contains { $0.node === picture } }
-        for y in stride(from: CGFloat(300), through: 4_000, by: 337) { f.scroll(to: y) }
+        for y in stride(from: CGFloat(300), through: 8_000, by: 337) { f.scroll(to: y) } // past the Mac's deep window
         XCTAssertTrue(f.presenter.views[row.id] === row && f.item(row) != 4, "item 4's row was rebound to item \(f.item(row))")
         XCTAssertFalse(PictureInPictureHost.floating.contains { $0.node === picture }, "the old item's window closed with its image")
         let item = f.item(row), wanted = item % 2 == 0 ? "assets/even.png" : "assets/odd.png"

@@ -74,18 +74,53 @@ pub(super) fn update_collection(
 
 /// Travel the window leads by, past its viewport of overscan.
 const LEAD_SECONDS: f64 = 0.25;
-/// A mounted row farther than this many viewports from what shows retires
-/// with any report, whatever its limit.
-const FAR_VIEWPORTS: f64 = 2.0;
+/// How many viewports from what shows a mounted row may be before it
+/// retires with any report, whatever its limit, and is never held for a
+/// rebind: one past what the window keeps ([`keep_viewports`]). A row
+/// leaving the window is farther than the window keeps, and at this bound
+/// or nearer it is held for the next row the window needs, not destroyed.
+fn far_viewports(fill: CollectionFill) -> f64 {
+    keep_viewports(fill) + 1.0
+}
 
 /// What a window that leans ([`CollectionFill::lean`]) keeps behind its
 /// travel, in viewports.
 const LEAN_BEHIND: f64 = 0.5;
 
-/// How far the window reaches past the viewport, before and after it: one
-/// viewport each side, and toward the side the list travels, a quarter
-/// second of that travel more, up to two viewports. A fill that leans keeps
-/// [`LEAN_BEHIND`] of a viewport on the side it travels from.
+/// What a window keeps behind its travel, and on each side at rest, in
+/// viewports.
+const KEEP_VIEWPORTS: f64 = 1.0;
+
+/// What a deep window ([`CollectionFill::deep`]) keeps instead. A turn,
+/// which on a trackpad is a stop and a flick the other way, leads the new
+/// way by up to three viewports at once ([`travel_lead`]). With one kept,
+/// the stop retired all but a viewport of the side it turns to, and the
+/// flick then built two viewports of rows in its first frames: a wide
+/// grid's rows are dozens of cards each, and the turn hitched (20 reports
+/// over 16 ms in a 30-fling Mac drive, up to 27 ms). With two, a turn
+/// builds at most one (none over 8 ms).
+const DEEP_KEEP_VIEWPORTS: f64 = 2.0;
+
+/// Whether a report keeps every row past the window within
+/// [`far_viewports`]: a deep window's at rest, where a slice would retire
+/// what the travel before it built ahead.
+fn keeps_at_rest(fill: CollectionFill) -> bool {
+    fill.deep && fill.velocity == 0.0 && !fill.no_build
+}
+
+fn keep_viewports(fill: CollectionFill) -> f64 {
+    if fill.deep {
+        DEEP_KEEP_VIEWPORTS
+    } else {
+        KEEP_VIEWPORTS
+    }
+}
+
+/// How far the window reaches past the viewport, before and after it:
+/// [`keep_viewports`] each side, and toward the side the list travels, one
+/// viewport and a quarter second of that travel more, up to three
+/// viewports. A fill that leans keeps [`LEAN_BEHIND`] of a viewport on the
+/// side it travels from.
 fn lead(viewport: f64, fill: CollectionFill) -> [f64; 2] {
     let velocity = fill.velocity;
     let extra = travel_lead(viewport, velocity);
@@ -93,12 +128,14 @@ fn lead(viewport: f64, fill: CollectionFill) -> [f64; 2] {
     let behind = if fill.lean && velocity != 0.0 {
         viewport * LEAN_BEHIND
     } else {
-        viewport
+        viewport * keep_viewports(fill)
     };
     if velocity > 0.0 {
         [behind * k, (viewport + extra) * k]
-    } else {
+    } else if velocity < 0.0 {
         [(viewport + extra) * k, behind * k]
+    } else {
+        [behind * k, behind * k]
     }
 }
 
@@ -231,6 +268,10 @@ pub(crate) struct Collection {
     /// The last report said the host animates a smooth correction
     /// ([`CollectionFill::animating`]).
     animating: bool,
+    /// The last report's window was deep ([`CollectionFill::deep`]): what
+    /// the runner realizes on its own (a data update, a pin change, new
+    /// estimates) keeps the window the host asks for.
+    deep: bool,
     /// The actual port, when reports plan a destination instead.
     view_offset: Option<f64>,
     /// A request ended or began while the host animated, which stops the
@@ -419,7 +460,7 @@ impl Collection {
         // Invalidated zeroes now have positive estimates. Re-select the window
         // and emit its spacers in this commit, even if no old rows were mounted;
         // otherwise the host has nothing to lay out and cannot measure again.
-        self.realize_window(u, frames, false, CollectionFill::default())?;
+        self.realize_window(u, frames, false, self.own_fill())?;
         self.bump_revision()?;
         Ok(())
     }
@@ -590,7 +631,7 @@ impl Collection {
         let mounts = remount
             && !changed
             && (self.kept_rows().iter()).any(|p| !self.mounted.iter().any(|m| m.position == *p));
-        let realized = self.realize_window(u, frames, true, CollectionFill::default());
+        let realized = self.realize_window(u, frames, true, self.own_fill());
         self.instant = false;
         realized?;
         if mounts {
@@ -873,7 +914,16 @@ impl Collection {
         // A build-only report retires nothing (LLP 1072 §5): rows past the
         // window stay, and the report is pending until an immediate one.
         if fill.create_only && !update {
-            self.build_needed(u, needed, Vec::new(), Vec::new(), None, 0, frames)?;
+            self.build_needed(
+                u,
+                needed,
+                Vec::new(),
+                Vec::new(),
+                None,
+                0,
+                far_viewports(fill),
+                frames,
+            )?;
             let mut kept = false;
             for (text, mut mounted) in old {
                 match self.index.position(&text) {
@@ -924,11 +974,17 @@ impl Collection {
         }
         if let Some((limit, (top, end))) = limited {
             // A rescue (no limit past what shows) only builds; slices retire,
-            // but a row two viewports past what shows always goes: travel
-            // faster than slices retire must not keep every row it passed.
+            // but a row past [`far_viewports`] always goes: travel faster
+            // than slices retire must not keep every row it passed. A deep
+            // window's slices retire none nearer: what a scroll's lead built
+            // ahead (up to three viewports) stays at rest, where a slice
+            // retired it, and the next scroll's lead built it again in its
+            // first frames (five rows of a grid, about 300 ms, at each start
+            // on a Mac). A moving list's retire-only reports retire as any
+            // window's do: only rest keeps what travel built.
             let cap = if retire_leaving {
                 usize::MAX
-            } else if limit == 0 {
+            } else if limit == 0 || keeps_at_rest(fill) {
                 0
             } else {
                 (2 * limit as usize).max(4)
@@ -945,7 +1001,7 @@ impl Collection {
                 .count();
             let cap = cap.max(leaving.len().saturating_sub(window + needed.len()));
             leaving.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let far = leaving.partition_point(|row| row.0 > FAR_VIEWPORTS * (end - top));
+            let far = leaving.partition_point(|row| row.0 > far_viewports(fill) * (end - top));
             kept = leaving.split_off(far.max(cap).min(leaving.len()));
             for (_, text, mut gone) in leaving {
                 self.keep_positions(&mut gone, &text);
@@ -955,8 +1011,19 @@ impl Collection {
         // Rows still needed after the retiring ones may take the kept rows
         // past the window, farthest first.
         let hold = port.filter(|_| reusing && !update);
-        let kept = self.build_needed(u, needed, retiring, kept, hold, more, frames)?;
-        pending |= !kept.is_empty();
+        let kept = self.build_needed(
+            u,
+            needed,
+            retiring,
+            kept,
+            hold,
+            more,
+            far_viewports(fill),
+            frames,
+        )?;
+        // What a deep window keeps at rest is its own, not a slice owed:
+        // counted pending, a `scrollIntoView` that landed never completed.
+        pending |= !kept.is_empty() && !keeps_at_rest(fill);
         for (_, text, mut mounted) in kept {
             let position = self.index.position(&text).unwrap();
             self.reposition(&mut mounted, position, true);
@@ -1116,6 +1183,15 @@ impl Collection {
         })
     }
     /// Called only after preflight and release of the transferred pin categories.
+    /// The fill for a realization the runner makes on its own: none of a
+    /// report's limits, in the window the last report asked for.
+    fn own_fill(&self) -> CollectionFill {
+        CollectionFill {
+            deep: self.deep,
+            ..CollectionFill::default()
+        }
+    }
+
     fn feedback(
         &mut self,
         u: &mut Update<'_>,
@@ -1127,6 +1203,7 @@ impl Collection {
         self.with_gaps(&mut feedback.measurements, by_view);
         let waited = self.request_waits();
         self.animating = fill.animating;
+        self.deep = fill.deep;
         self.view_offset = fill.view_offset;
         // A report gives where the port is, unless the host animates.
         self.port_unknown &= fill.animating;
@@ -1387,7 +1464,7 @@ impl Collection {
         if categories[1] {
             g.interaction_view = None;
         }
-        self.realize_window(u, frames, false, CollectionFill::default())?;
+        self.realize_window(u, frames, false, self.own_fill())?;
         // Invalidate queued reports that still claim the former ownership,
         // even when its old pinned row happens to remain inside the window.
         self.bump_revision()?;
