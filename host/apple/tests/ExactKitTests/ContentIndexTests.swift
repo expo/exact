@@ -159,16 +159,47 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertEqual(ExactContentIndex.pendingKeys, [])
     }
 
-    func testAKindKeptOutOfSearchIsAnsweredButNeverWaitsOnSpotlight() {
+    func testAKindKeptOutOfSearchIsAnsweredAndEachChangeIsDeletedFromSpotlight() {
+        var deleted: [[String]] = []
+        let real = ExactContentIndex.deleteItems
+        ExactContentIndex.deleteItems = { keys, done in deleted.append(keys); done(nil) }
         ExactContentIndex.hiddenKinds = ["shelf"]
-        defer { ExactContentIndex.hiddenKinds = [] }
+        defer { ExactContentIndex.deleteItems = real; ExactContentIndex.hiddenKinds = [] }
         XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
         XCTAssertEqual(query("shelf"), ["reading"], "widget rows and tool parameters still read it")
+        XCTAssertEqual(deleted, [["shelf:reading"]], "Spotlight is told to drop it, whatever it held before")
         let drained = expectation(description: "main queue")
         DispatchQueue.main.async { drained.fulfill() }
         wait(for: [drained], timeout: 5)
         ExactContentIndex.file = ExactContentIndex.file
-        XCTAssertEqual(ExactContentIndex.pendingKeys, [], "a kept entry is settled without Spotlight's answer")
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [], "settled once Spotlight answers")
+    }
+
+    func testAChangeAfterAFailedDeletionIsDeletedAgainAndStaysPendingUntilSpotlightAnswers() {
+        XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
+        var deleted: [[String]] = []
+        let real = ExactContentIndex.deleteItems
+        var fails = true
+        ExactContentIndex.deleteItems = { keys, done in deleted.append(keys); done(fails ? NSError(domain: "spotlight", code: 1) : nil) }
+        ExactContentIndex.hiddenKinds = ["shelf"]
+        defer { ExactContentIndex.deleteItems = real; ExactContentIndex.hiddenKinds = [] }
+        func drain() {
+            let drained = expectation(description: "main queue")
+            DispatchQueue.main.async { drained.fulfill() }
+            wait(for: [drained], timeout: 5)
+            ExactContentIndex.file = ExactContentIndex.file
+        }
+        ExactContentIndex.applyHiddenKinds()
+        drain()
+        XCTAssertEqual(ExactContentIndex.pendingKeys, ["shelf:reading"], "the failed removal is still owed")
+        XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading now", "")]))
+        drain()
+        XCTAssertEqual(deleted, [["shelf:reading"], ["shelf:reading"]], "the change asks Spotlight to delete it again")
+        XCTAssertEqual(ExactContentIndex.pendingKeys, ["shelf:reading"], "and is not settled while Spotlight refuses")
+        fails = false
+        XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
+        drain()
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [], "a deletion Spotlight confirms settles it")
     }
 
     func testANewlyKeptKindLosesItsOwnEntriesAndNoKindWhoseNameItStarts() {
@@ -233,8 +264,9 @@ final class ContentIndexTests: XCTestCase {
         ExactContentIndex.file = ExactContentIndex.file
         XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, ["shelf"], "the mirror names the kind before Spotlight answers")
         XCTAssertEqual(ExactContentIndex.pendingKeys, ["shelf:reading"], "a change to the entry does not settle a removal Spotlight has not answered")
+        XCTAssertEqual(deleted, [["shelf:reading"], ["shelf:reading"]], "the change asks for the removal too")
         ExactContentIndex.finishPending()
-        XCTAssertEqual(deleted, [["shelf:reading"], ["shelf:reading"]], "the next launch of the same build asks for the removal again")
+        XCTAssertEqual(deleted, [["shelf:reading"], ["shelf:reading"], ["shelf:reading"]], "the next launch of the same build asks for the removal again")
         ExactContentIndex.hiddenKinds = []
         let stamp = ExactContentIndex.stamps["shelf:reading"]
         ExactContentIndex.applyHiddenKinds()

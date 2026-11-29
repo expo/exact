@@ -970,7 +970,8 @@ Spotlight. Each still needs a `url` that starts with `/`, because a tool or
 the app may open it; name the page that lists or filters by it (Shelf's
 shelves open the library). An update that adds `"search": false` removes the
 kind's entries from Spotlight once, at the next launch, and one that removes it
-gives them to Spotlight again. A build with such a kind links the content index
+gives them to Spotlight again. A change to such an entry asks Spotlight to
+delete it again, so an entry that a failed removal left there goes then. A build with such a kind links the content index
 whether or not it calls it, so the removal also runs for an update that stops
 publishing. Android has no system search for app content, so nothing changes
 there.

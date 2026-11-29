@@ -54,8 +54,7 @@ public enum ExactContentIndex {
     static var file: URL = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "app").appendingPathComponent("exact-content-index.json")
-    }() { didSet { mirror = nil; deleting = [] } }
-    private static var deleting: Set<String> = []
+    }() { didSet { mirror = nil } }
 
     /// The kinds the widgets' entity parameters name, from the build, and the App
     /// Group their extension reads; a test names its own.
@@ -264,17 +263,15 @@ public enum ExactContentIndex {
         for k in all.map(key) + gone { stamps[k] = stamp }
         let done = { (keys: [String]) in DispatchQueue.main.async { acknowledge(keys, stamp: stamp) } }
         let changed = all.filter(searchable)
-        let kept = all.filter { !searchable($0) }.map(key).filter { !deleting.contains($0) }
-        if !kept.isEmpty { done(kept) }
+        // An entry kept out of search may still be in Spotlight, from before or from a failed deletion.
+        let gone = gone + all.filter { !searchable($0) }.map(key)
         if !changed.isEmpty {
             index.indexSearchableItems(changed.map(item)) { error in
                 if let error { ExactContentIndex.log("contentIndex: Spotlight refused \(changed.count) entries: \(error.localizedDescription)") } else { done(changed.map(key)) }
             }
         }
         if !gone.isEmpty {
-            deleting.formUnion(gone)
             deleteItems(gone) { error in
-                DispatchQueue.main.async { deleting.subtract(gone) }
                 if let error { ExactContentIndex.log("contentIndex: Spotlight kept \(gone.count) removed entries: \(error.localizedDescription)") } else { done(gone) }
             }
         }
