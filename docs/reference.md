@@ -1064,7 +1064,7 @@ own, each with that kind's shape.
 The answer is what the widget extension last read from WidgetKit:
 `placements` are the configurations of the kind's placed widgets in that read,
 and `readAt` is when the read started, in milliseconds since the Unix epoch,
-or `none` before the extension of this build has read any. Each record has the
+or `none` while there is no read of the kind's current rows. Each record has the
 values the refresh receives, entity rows included, after the rule for a row
 within another. The app applies that rule to the saved choices when it
 answers, so an entry it has published under another parent since is `none` at
