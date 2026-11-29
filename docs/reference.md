@@ -1075,8 +1075,10 @@ On iOS and macOS, the extension starts the read when WidgetKit asks it for a
 timeline, from
 [`getCurrentConfigurations`](https://developer.apple.com/documentation/widgetkit/widgetcenter/getcurrentconfigurations(_:))
 and [`widgetConfigurationIntent(of:)`](https://developer.apple.com/documentation/widgetkit/widgetinfo/widgetconfigurationintent(of:)),
-without holding the timeline, and pings the app when it has written it. A read
-that started earlier never replaces a later one. A record written for other
+without holding the timeline, and writes it to the App Group. It pings the
+app only when the placements change, so a read that changes only `readAt`
+reaches a resource the next time it asks. A read that started earlier never
+replaces a later one. A record written for other
 rows (an update that renamed a row, changed a fixed row's values or default,
 or changed an entity row's kind or the row it follows) is not answered. The
 app reads the record when it becomes active, on the ping, which a suspended

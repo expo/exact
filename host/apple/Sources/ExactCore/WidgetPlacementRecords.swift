@@ -25,6 +25,13 @@ public enum WidgetPlacementRecords {
 
         public static func == (a: Record, b: Record) -> Bool { a.bytes == b.bytes }
 
+        /// The same rows and placements, whenever they were read.
+        func holdsTheSame(as other: Record) -> Bool {
+            var other = other
+            other.readAt = readAt
+            return self == other
+        }
+
         fileprivate var bytes: Data? {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
@@ -56,8 +63,8 @@ public enum WidgetPlacementRecords {
 
     public static func milliseconds(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded(.down) }
 
-    /// The record of this build's rows, after D2's rule on the saved choices; an
-    /// empty list read at no time when there is none.
+    /// The record of this build's rows, after D2's rule on the saved choices. With
+    /// no such record, no placements and no `readAt`.
     public static func answer(_ record: Record?, mark: Mark?, root: URL?) -> Answer {
         guard let mark, let record, record.digest == mark.digest else { return Answer(placements: [], readAt: nil) }
         var rows: [Data: [String?]] = [:]
@@ -80,23 +87,35 @@ public enum WidgetPlacementRecords {
         return (try? JSONDecoder().decode([String: Record].self, from: data)) ?? [:]
     }
 
-    /// Keeps `record` as the kind's unless the stored read started later, and pings
-    /// the app; false when nothing was written. A stored read later than `now`
-    /// means the clock was set back, so it is replaced.
+    public enum Write: Equatable {
+        /// The stored read started later, or is this one.
+        case kept
+        /// Only the time of the read changed.
+        case readAt
+        /// The placements changed; the app is pinged.
+        case placements
+    }
+
+    /// Keeps `record` as the kind's unless the stored read started later. A stored
+    /// read later than `now` means the clock was set back, so it is replaced. The app
+    /// is pinged only when the placements change: a ping asks every reader again, and
+    /// a reader can cause a reload, which would make another read.
     @discardableResult
-    public static func record(kind: String, _ record: Record, root: URL?, appID: String?, now: Date = Date()) -> Bool {
-        guard let root else { return false }
+    public static func record(kind: String, _ record: Record, root: URL?, appID: String?, now: Date = Date()) -> Write {
+        guard let root else { return .kept }
         return queue.sync {
             var all = read(root: root)
-            if let stored = all[kind], stored == record || (stored.readAt > record.readAt && stored.readAt <= milliseconds(now)) { return false }
+            let stored = all[kind]
+            if let stored, stored == record || (stored.readAt > record.readAt && stored.readAt <= milliseconds(now)) { return .kept }
             all[kind] = record
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            guard let data = try? encoder.encode(all), (try? data.write(to: file(root), options: .atomic)) != nil else { return false }
+            guard let data = try? encoder.encode(all), (try? data.write(to: file(root), options: .atomic)) != nil else { return .kept }
+            if stored?.holdsTheSame(as: record) == true { return .readAt }
             if let appID {
                 CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName((appID + ".widget-placements") as CFString), nil, nil, true)
             }
-            return true
+            return .placements
         }
     }
 }

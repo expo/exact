@@ -218,8 +218,8 @@ enum ExactPlacementsFile {
         func record(kind: String, parameters: [String], digest: String, saved: [[String: String]?]) {
             let listed = saved.compactMap { $0 }
             let record = WidgetPlacementRecords.Record(parameters: parameters, digest: digest, listed: listed, readAt: readAt)
-            let changed = WidgetPlacementRecords.record(kind: kind, record, root: WidgetContainer.root, appID: WidgetContainer.appID)
-            widgetLog.notice("placements \(kind, privacy: .public): listed=\(listed.count) unread=\(saved.count - listed.count) changed=\(changed) ms=\(elapsed)")
+            let write = WidgetPlacementRecords.record(kind: kind, record, root: WidgetContainer.root, appID: WidgetContainer.appID)
+            widgetLog.notice("placements \(kind, privacy: .public): listed=\(listed.count) unread=\(saved.count - listed.count) write=\(String(describing: write), privacy: .public) ms=\(elapsed)")
         }
         func failed(kind: String) {
             widgetLog.notice("placements \(kind, privacy: .public): WidgetKit did not list the configurations, ms=\(elapsed)")
