@@ -64,11 +64,14 @@ public enum WidgetPlacementRecords {
 
         private static let process = UUID().uuidString
         private static var started: UInt64 = 0
+        /// Its own lock, not the file's queue: a timeline takes an order as it starts and
+        /// must not wait for an earlier read's write.
+        private static let counting = NSLock()
         public static func next() -> Order {
-            queue.sync {
-                started += 1
-                return Order(process: process, sequence: started)
-            }
+            counting.lock()
+            defer { counting.unlock() }
+            started += 1
+            return Order(process: process, sequence: started)
         }
 
         /// Whether a read in this order started after `stored`'s read. A stored read of
