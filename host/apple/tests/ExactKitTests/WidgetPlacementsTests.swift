@@ -24,12 +24,17 @@ final class WidgetPlacementsTests: XCTestCase {
         WidgetPlacements.marks = [:]
     }
 
-    /// A read that started `ago` seconds before `now`.
+    private var started: UInt64 = 0
+    /// A read that started `ago` seconds before `now`, as the `order`th read of `process`;
+    /// by default after every read before it.
     @discardableResult
-    private func extensionReads(_ listed: [[String: String]], ago: TimeInterval = 0, kind: String = "progress", digest: String? = nil) -> WidgetPlacementRecords.Write {
+    private func extensionReads(_ listed: [[String: String]], ago: TimeInterval = 0, order: UInt64? = nil, process: String = "extension",
+                                kind: String = "progress", digest: String? = nil) -> WidgetPlacementRecords.Write {
+        started = order ?? started + 1
         let record = WidgetPlacementRecords.Record(parameters: rows, digest: digest ?? mark.digest, listed: listed,
-                                                   readAt: WidgetPlacementRecords.milliseconds(now - ago))
-        return WidgetPlacementRecords.record(kind: kind, record, root: root, appID: nil, now: now)
+                                                   readAt: WidgetPlacementRecords.milliseconds(now - ago),
+                                                   order: .init(process: process, sequence: started))
+        return WidgetPlacementRecords.record(kind: kind, record, root: root, appID: nil)
     }
     private func ask(kind: String = "progress") -> (readAt: Double?, books: [String?]) {
         var answer: [String: Any] = [:]
@@ -59,18 +64,28 @@ final class WidgetPlacementsTests: XCTestCase {
     }
 
     func testAnEarlierReadNeverReplacesALaterOne() {
-        XCTAssertEqual(extensionReads([piranesi], ago: 10), .placements)
-        XCTAssertEqual(extensionReads([finished], ago: 4), .placements, "a later read replaces it")
-        XCTAssertEqual(extensionReads([piranesi], ago: 7), .kept, "a slow read that started before it does not")
+        XCTAssertEqual(extensionReads([piranesi], order: 1), .placements)
+        XCTAssertEqual(extensionReads([finished], order: 3), .placements, "a later read replaces it")
+        XCTAssertEqual(extensionReads([piranesi], order: 2), .kept, "a slow read that started before it does not")
         XCTAssertEqual(ask().books, [nil])
-        XCTAssertEqual(extensionReads([finished], ago: 4), .kept, "the same read again writes nothing")
+        XCTAssertEqual(extensionReads([finished], order: 3), .kept, "the same read again writes nothing")
 
         extensionReads([finished, piranesi], kind: "cover")
         XCTAssertEqual(ask().books, [nil], "a write of another kind keeps this one")
         XCTAssertEqual(ask(kind: "cover").books, [nil, "b1"])
+    }
 
-        XCTAssertEqual(extensionReads([piranesi], ago: -60), .placements, "a read from a clock that runs ahead")
-        XCTAssertEqual(extensionReads([finished], ago: 0), .placements, "is replaced once it is later than the present: the clock was set back")
+    func testTheClockDoesNotOrderReads() {
+        XCTAssertEqual(extensionReads([finished], order: 2), .placements)
+        XCTAssertEqual(extensionReads([piranesi], order: 1), .kept, "a read that started first in the same millisecond")
+        XCTAssertEqual(ask().books, [nil])
+
+        XCTAssertEqual(extensionReads([piranesi], ago: 60, order: 4), .placements, "the clock was set back a minute before this read")
+        XCTAssertEqual(extensionReads([finished], ago: 0, order: 3), .kept, "a read that started before the change has the later time")
+        XCTAssertEqual(ask().books, ["b1"])
+        XCTAssertEqual(ask().readAt, WidgetPlacementRecords.milliseconds(now - 60), "readAt is the clock's, as it was then")
+
+        XCTAssertEqual(extensionReads([finished], order: 1, process: "relaunched"), .placements, "a new process of the extension reads after the last one")
         XCTAssertEqual(ask().books, [nil])
     }
 
@@ -85,7 +100,7 @@ final class WidgetPlacementsTests: XCTestCase {
     func testIdsThatDifferOnlyInTheirUnicodeFormAreDifferentPlacements() {
         let composed = ["shelf": "reading", "book": "\u{e9}"], decomposed = ["shelf": "reading", "book": "e\u{301}"]
         extensionReads([composed], ago: 1)
-        XCTAssertEqual(extensionReads([decomposed], ago: 1), .placements, "a read of the other form at the same time is another record")
+        XCTAssertEqual(extensionReads([decomposed], ago: 1), .placements, "a read of the other form in the same millisecond is another record")
         XCTAssertEqual(ask().books.map { $0.map { Array($0.unicodeScalars) } }, [Array("e\u{301}".unicodeScalars)])
         extensionReads([composed, decomposed], ago: -1)
         XCTAssertEqual(ask().books.count, 2, "and the two are kept apart")

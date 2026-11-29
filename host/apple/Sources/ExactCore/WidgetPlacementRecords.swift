@@ -9,12 +9,14 @@ public enum WidgetPlacementRecords {
         public var digest: String
         /// When the read started, in milliseconds since the Unix epoch.
         public var readAt: Double
+        public var order: Order
         public var placements: [[String: String?]]
 
-        public init(parameters: [String], digest: String, listed: [[String: String]], readAt: Double) {
+        public init(parameters: [String], digest: String, listed: [[String: String]], readAt: Double, order: Order) {
             self.parameters = parameters
             self.digest = digest
             self.readAt = readAt
+            self.order = order
             var rows: [Data: [String?]] = [:]
             for values in listed {
                 let row = parameters.map { values[$0] }
@@ -29,6 +31,7 @@ public enum WidgetPlacementRecords {
         func holdsTheSame(as other: Record) -> Bool {
             var other = other
             other.readAt = readAt
+            other.order = order
             return self == other
         }
 
@@ -44,6 +47,35 @@ public enum WidgetPlacementRecords {
 
         fileprivate static func key(_ row: [String?]) -> Data {
             (try? JSONSerialization.data(withJSONObject: row.map { $0.map { $0 as Any } ?? NSNull() })) ?? Data()
+        }
+    }
+
+    /// When a read started relative to the others. The wall clock cannot order reads:
+    /// two can start in the same millisecond, and the clock can be set back while one runs.
+    public struct Order: Codable, Equatable {
+        /// The extension process that read; a new process has a new one.
+        public var process: String
+        /// The read's place among that process's reads, counted as each starts.
+        public var sequence: UInt64
+
+        public init(process: String, sequence: UInt64) {
+            self.process = process; self.sequence = sequence
+        }
+
+        private static let process = UUID().uuidString
+        private static var started: UInt64 = 0
+        public static func next() -> Order {
+            queue.sync {
+                started += 1
+                return Order(process: process, sequence: started)
+            }
+        }
+
+        /// Whether a read in this order started after `stored`'s read. A stored read of
+        /// another process is taken as earlier, as it is when that process has ended. If
+        /// two processes of the extension read at once, the next read corrects the record.
+        func follows(_ stored: Order) -> Bool {
+            process != stored.process || sequence > stored.sequence
         }
     }
 
@@ -96,17 +128,16 @@ public enum WidgetPlacementRecords {
         case placements
     }
 
-    /// Keeps `record` as the kind's unless the stored read started later. A stored
-    /// read later than `now` means the clock was set back, so it is replaced. The app
-    /// is pinged only when the placements change: a ping asks every reader again, and
-    /// a reader can cause a reload, which would make another read.
+    /// Keeps `record` as the kind's unless the stored read started at the same time or
+    /// later. The app is pinged only when the placements change: a ping asks every
+    /// reader again, and a reader can cause a reload, which would make another read.
     @discardableResult
-    public static func record(kind: String, _ record: Record, root: URL?, appID: String?, now: Date = Date()) -> Write {
+    public static func record(kind: String, _ record: Record, root: URL?, appID: String?) -> Write {
         guard let root else { return .kept }
         return queue.sync {
             var all = read(root: root)
             let stored = all[kind]
-            if let stored, stored == record || (stored.readAt > record.readAt && stored.readAt <= milliseconds(now)) { return .kept }
+            if let stored, !record.order.follows(stored.order) { return .kept }
             all[kind] = record
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]

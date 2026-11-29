@@ -1079,7 +1079,9 @@ and [`widgetConfigurationIntent(of:)`](https://developer.apple.com/documentation
 without holding the timeline, and writes it to the App Group. It pings the
 app only when the placements change, so a read that changes only `readAt`
 reaches a resource the next time it asks. A read that started earlier never
-replaces a later one. A record written for other
+replaces a later one: the extension numbers its reads as they start, so two
+reads in the same millisecond, or a change to the clock during a read, do not
+change their order. A record written for other
 rows (an update that renamed a row, changed a fixed row's values or default,
 or changed an entity row's kind or the row it follows) is not answered. The
 app reads the record when it becomes active, on the ping, which a suspended
