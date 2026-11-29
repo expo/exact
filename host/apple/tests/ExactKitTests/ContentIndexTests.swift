@@ -129,6 +129,30 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertEqual(ContentIndexEntries.child(kind: "book", id: "9", parent: "done", root: directory), "9", "an id the list lacks passes")
     }
 
+    func testParentsAndIdsInAnotherUnicodeFormAreOthers() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        ExactContentIndex.widgetKinds = ["book"]
+        ExactContentIndex.widgetRoot = directory
+        defer { ExactContentIndex.widgetKinds = []; ExactContentIndex.widgetRoot = nil }
+        let composed = "\u{e9}", decomposed = "e\u{301}"
+        func place(under parent: String) {
+            XCTAssertNil(ExactContentIndex.set(kind: "book", [book("1", "Piranesi", ""), book(composed, "Composed", ""), book(decomposed, "Decomposed", "")],
+                                               within: JSONValue.from([["id": "1", "within": [parent]]])))
+        }
+        func published(within parent: String) -> [String] {
+            ContentIndexEntries.published(kind: "book", within: parent, root: directory).filter { $0.id == "1" }.map(\.id)
+        }
+        place(under: composed)
+        XCTAssertEqual(published(within: composed), ["1"])
+        XCTAssertEqual(published(within: decomposed), [], "a parent in another form is another parent")
+        XCTAssertNil(ContentIndexEntries.child(kind: "book", id: "1", parent: decomposed, root: directory))
+        place(under: decomposed)
+        XCTAssertEqual(published(within: decomposed), ["1"], "a move between the two forms reaches the widgets' list")
+        XCTAssertEqual(published(within: composed), [])
+        XCTAssertEqual(ContentIndexEntries.published(kind: "book", ids: [decomposed], root: directory).map(\.title), ["Decomposed"],
+                       "a saved id finds its own entry, not one equal to it in another form")
+    }
+
     func testSetReplacesOneKindAndKeepsTheOthers() {
         XCTAssertNil(ExactContentIndex.set(kind: "book", [book("1", "Piranesi", "Susanna Clarke")]))
         XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("s", "Reading", "")]))

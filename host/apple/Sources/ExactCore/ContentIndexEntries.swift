@@ -16,17 +16,27 @@ public enum ContentIndexEntries {
         }
         public func isWithin(_ parent: String?) -> Bool {
             guard let parent, let within else { return true }
-            return within.contains(parent)
+            return within.contains { same($0, parent) }
+        }
+        public static func == (a: Entry, b: Entry) -> Bool {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return (try? encoder.encode(a)) == (try? encoder.encode(b))
         }
     }
+
+    /// Ids compare by their bytes, and so do entries: Swift's string equality is
+    /// canonical equivalence, which would make one id of two that differ only in
+    /// Unicode normalization (LLP 1126.005 D2).
+    static func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
 
     /// D9's answer over one kind's `entries`, which are in the app's order: the `ids`
     /// asked, in their order; else the entries whose title or description contains
     /// `text` (case- and diacritic-insensitive, in the person's locale); else all.
     public static func answer<E>(_ entries: [E], ids: [String]?, matching text: String?, id: (E) -> String, texts: (E) -> [String?]) -> [E] {
         if let ids {
-            let byID = Dictionary(entries.map { (id($0), $0) }, uniquingKeysWith: { first, _ in first })
-            return ids.compactMap { byID[$0] }
+            let byID = Dictionary(entries.map { (Data(id($0).utf8), $0) }, uniquingKeysWith: { first, _ in first })
+            return ids.compactMap { byID[Data($0.utf8)] }
         }
         guard let text, !text.isEmpty else { return entries }
         return entries.filter { entry in
@@ -59,6 +69,6 @@ public enum ContentIndexEntries {
     /// id its query does not answer, and the refresh decides what such an id shows.
     public static func chosen(kind: String, ids: [String], title: String, root: URL? = WidgetContainer.root) -> [Entry] {
         let known = published(kind: kind, ids: ids, root: root)
-        return ids.map { id in known.first { $0.id == id } ?? Entry(id: id, title: title, description: nil) }
+        return ids.map { id in known.first { same($0.id, id) } ?? Entry(id: id, title: title, description: nil) }
     }
 }
