@@ -1078,10 +1078,12 @@ timeline, from
 and [`widgetConfigurationIntent(of:)`](https://developer.apple.com/documentation/widgetkit/widgetinfo/widgetconfigurationintent(of:)),
 without holding the timeline, and writes it to the App Group. It pings the
 app only when the placements change, so a read that changes only `readAt`
-reaches a resource the next time it asks. A read that started earlier never
-replaces a later one: the extension numbers its reads as they start, so two
-reads in the same millisecond, or a change to the clock during a read, do not
-change their order. A record written for other
+reaches a resource the next time it asks. Within one extension process, a
+read that started earlier never replaces a later one: the process numbers its
+reads as they start, so two reads in the same millisecond, or a change to the
+clock during a read, do not change their order. A read of another process
+replaces the record, as a new process's reads come after an ended one's; if two
+processes read at once, the next read corrects the record. A record written for other
 rows (an update that renamed a row, changed a fixed row's values or default,
 or changed an entity row's kind or the row it follows) is not answered. The
 app reads the record when it becomes active, on the ping, which a suspended
