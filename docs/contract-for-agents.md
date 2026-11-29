@@ -8137,7 +8137,10 @@ picture under the bar:
   that clips keeps it in its own box. To draw its content's background or picture under
   the bar, opt the sides out (`-exact-safe-area="left right"` on the route) and inset the
   rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`, and the same on
-  the right.
+  the right. The sides are zero on an upright phone, so the build says what such a screen
+  cannot show: `lower-safe-area-sides` for a `navigationBar="transparent"` route that keeps
+  its sides, and `lower-safe-area-unpadded` for a route that turns a side off where nothing
+  in it reads that side's inset.
 - Where the route's scroller starts at its top (a list under a large title), opt the
   top out and pad the scroller's first box: `-exact-safe-area="top"` on the route,
   `padding-top="var(--exact-safe-area-inset-top)"` on the hero. The scroller then

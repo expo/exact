@@ -36,6 +36,7 @@ mod roles;
 mod route_untitled;
 mod routeless_header;
 mod rows;
+mod safe_area_sides;
 mod screens;
 mod scroll_bound;
 mod select_after_push;
@@ -172,8 +173,8 @@ pub(crate) fn with_text_styles(
     let controlled = roles::controlled(&checked_view);
     let targets = crate::icons::shipped();
     // Back's history names the routes under the top of a stack, so an app whose stacks never hold two routes has none
-    let names_history = (targets.is_empty() || targets.iter().any(|t| t.name == "ios"))
-        && route_untitled::stacks_grow(checked.file.routes.as_ref());
+    let ios = targets.is_empty() || targets.iter().any(|t| t.name == "ios");
+    let names_history = ios && route_untitled::stacks_grow(checked.file.routes.as_ref());
     // The unnamed routes, named once the walk has seen two pushed routes: a stack whose other routes are presented over
     // it never shows Back's history
     let (mut untitled, mut pushed, mut unnamed) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
@@ -305,6 +306,13 @@ pub(crate) fn with_text_styles(
                     }
                 }
                 owner_env::env_in_owner(visit, &checked.file.styles, &mut owned, &mut out);
+                if fresh && ios {
+                    safe_area_sides::transparent_bar(attrs, span, &mut out);
+                }
+            }
+            // @ref LLP 1123 D4 — a side's clearance turned off, and its inset read nowhere.
+            if fresh && has(attrs, "-exact-safe-area") {
+                safe_area_sides::unpadded(visit, &checked.file.styles, &mut out);
             }
             if literal(attrs, "role") == Some("tablist") {
                 tabs::single_tab(visit, &mut out);
