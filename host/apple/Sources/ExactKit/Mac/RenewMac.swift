@@ -52,6 +52,7 @@ enum RowReuse {
         let apply = { [weak session] in
             guard let session else { return }
             session.runtime.useRowReuse(!workspace.isVoiceOverEnabled && !workspace.isSwitchControlEnabled)
+            NodeView.mountEpoch &+= 1 // which rows are kept (`inKeptRow`)
         }
         apply()
         session.presenter.rowReuseWatch = [
@@ -131,6 +132,10 @@ extension NodeView {
         refreshPressOpacity()
         applyTransform()
         liveText = nil
+        // A rasterized label shows the old item's text until the new item's
+        // pixels land: a fresh row has none, and rasterizes its first ones as
+        // it shows (`TextRasterizer.ensure`, urgent).
+        if textRaster != nil { dropTextRaster() }
         renewScroll()
     }
 

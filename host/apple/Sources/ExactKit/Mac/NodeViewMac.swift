@@ -64,6 +64,11 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var textRasterFailed = false
     var textRasterPending = false
     var textRasterUsesStrips = false
+    /// The node this one was last mounted under (`prepareToMount(under:)`),
+    /// which `inKeptRow` asks; nil where a mount named none.
+    weak var mountParent: NodeView?
+    /// `inKeptRow` as of a mount epoch (`NodeView.mountEpoch`).
+    var keptRowCache: (epoch: UInt64, kept: Bool)?
     var flowShapes: [TextFlowShape] = []
     var columnRecord: ColumnRecord?  // LLP 1093 D7: fragments or columns
     var cachedTextLayout: (width: CGFloat, paragraph: Paragraph)?

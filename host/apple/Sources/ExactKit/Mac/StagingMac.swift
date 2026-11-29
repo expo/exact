@@ -419,7 +419,11 @@ extension NodeView {
         alphaValue = alpha
     }
 
-    func prepareToMount() {
+    /// About to be added to `parent`'s container: the parent it mounts under
+    /// (`inKeptRow`), and a paragraph's layer state.
+    func prepareToMount(under parent: NodeView? = nil) {
+        mountParent = parent
+        NodeView.mountEpoch &+= 1
         guard kind == "text" else { return }
         wantsLayer = true
         applyShadow()

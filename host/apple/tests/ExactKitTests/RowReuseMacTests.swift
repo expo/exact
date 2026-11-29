@@ -111,6 +111,19 @@ final class RowReuseMacTests: XCTestCase {
         f.settle()
     }
 
+    /// A row's text is a kept row's (`inKeptRow`, which rasterizes smaller
+    /// labels) only in a list that windows and rebinds its rows: rows built
+    /// anew, as when VoiceOver turns reuse off, and text outside the list
+    /// keep the paragraph's own cutoff.
+    func testRowTextIsKeptOnlyWhereRowsAreRebound() throws {
+        let reused = try TableFixture(count: 200, table: false, source: Self.source(count: 200), reuse: true)
+        let fresh = try TableFixture(count: 200, table: false, source: Self.source(count: 200), reuse: false)
+        fixtures += [reused, fresh]
+        XCTAssertTrue(try reused.node("title-1").inKeptRow, "a row of a list that rebinds its rows")
+        XCTAssertFalse(try reused.node("status").inKeptRow, "text outside the list")
+        XCTAssertFalse(try fresh.node("title-1").inKeptRow, "rows built anew")
+    }
+
     func testAReboundRowShowsItsItemAsAFreshRowDoes() throws {
         for table in [true, false] {
             let reused = try TableFixture(count: 2_000, table: table, source: Self.source(count: 2_000), reuse: true)
