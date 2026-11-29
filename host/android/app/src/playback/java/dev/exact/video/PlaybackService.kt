@@ -15,6 +15,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.Futures
@@ -162,7 +163,9 @@ class PlaybackService : MediaSessionService() {
         private var starting = false
 
         fun claim(context: Context, player: Player, artwork: BitmapLoader): Playback? {
-            val loader = if (player is CoverPlayer) FallbackArtwork(artwork) { player.cover } else artwork
+            val loader = if (player is CoverPlayer) {
+                FallbackArtwork(player, artwork, CacheBitmapLoader(PlaybackArtwork(context)))
+            } else artwork
             val claim = Playback(player, loader)
             claims.add(claim)
             val live = service

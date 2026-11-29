@@ -87,6 +87,15 @@ export function mediaArtworkProblems(manifest, dir) {
       !existsSync(file) || !statSync(file).isFile() || !within(resolve(realpathSync(dir), 'assets'), realpathSync(file))) {
     return ['media_session.default_artwork must name a bundled file under assets/'];
   }
+  const name = cover.slice('assets/'.length);
+  const parts = name.split('/');
+  if (Buffer.byteLength(name) > 128 || /[^ -~]|\\/.test(name)) {
+    return ['media_session.default_artwork must use a printable ASCII path of at most 128 bytes after assets/, with forward slashes'];
+  }
+  // AAPT omits underscored directories, hidden files and common source-control and backup entries.
+  const excluded = parts.find((part, i) => part.startsWith('.') || /^(?:cvs|thumbs\.db|picasa\.ini)$/i.test(part) ||
+    part.endsWith('~') || (i < parts.length - 1 ? part.startsWith('_') : /\.scc$/i.test(part)));
+  if (excluded) return [`media_session.default_artwork: Android omits ${excluded} from packaged assets`];
   let parent = dir;
   for (const part of cover.split('/')) {
     if (!readdirSync(parent).includes(part)) return ['media_session.default_artwork must match the case of the bundled path'];

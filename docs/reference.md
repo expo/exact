@@ -5366,6 +5366,8 @@ recently started playing, across every session of a process on Apple.
 
 In `app.json`, `"media_session": { "default_artwork": "assets/cover.png" }` supplies a bundled
 cover for iOS and Android when an item has no artwork or its image cannot be loaded.
+The path after `assets/` must fit in 128 printable ASCII bytes and match the file’s case.
+Choose a location Android packages. For example, a directory named `_covers` is excluded.
 Android playback notifications use the app's `icons` entry with `purpose: "monochrome"` for their small icon.
 Signed updates may replace this file at the same path. Updates for an installed binary must include the path it declares.
 

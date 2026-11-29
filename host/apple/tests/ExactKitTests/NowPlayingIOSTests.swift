@@ -128,24 +128,23 @@ final class NowPlayingIOSTests: XCTestCase {
         }
     }
 
-    func testActiveGenerationReplacesTheSameNamedCover() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let p = claimant("Station", "audio")
+    func testAChangedFallbackKeepsTheLoadedTrackCover() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAC0lEQVR4nGNgAAMAAAcAAbKGrPQAAAAASUVORK5CYII=")).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let p = claimant("Station", "audio", extra: ["mediaArtwork": "track", "mediaArtworkURL": file.absoluteString])
         np.joined(p)
+        np.updated(p)
         defer { np.left(p) }
-        for (width, png) in [(2, "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAC0lEQVR4nGNgAAMAAAcAAbKGrPQAAAAASUVORK5CYII="), (4, "iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAIAAAB2XpiaAAAAC0lEQVR4nGNgQAIAAA0AATBGj/4AAAAASUVORK5CYII=")] {
-            let directory = root.appendingPathComponent("generation-\(width)")
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let file = directory.appendingPathComponent("cover.png")
-            try XCTUnwrap(Data(base64Encoded: png)).write(to: file)
-            p.sessionProps["mediaDefaultArtwork"] = file.absoluteString
-            np.updated(p)
-            let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                (self.center[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)?.bounds.width == CGFloat(width)
-            }, object: nil)
-            wait(for: [changed], timeout: 5)
-        }
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.center[MPMediaItemPropertyArtwork] != nil
+        }, object: nil)], timeout: 5)
+        let track = try XCTUnwrap(center[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)
+        try FileManager.default.removeItem(at: file)
+        p.sessionProps["mediaDefaultArtwork"] = file.appendingPathExtension("new").absoluteString
+        np.updated(p)
+        XCTAssertTrue(center[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork === track)
+        XCTAssertNil(np.report(p)["artworkError"])
     }
 
     /// Two claimants play in one commit (LLP 1098 D5). The episode is earlier

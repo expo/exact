@@ -223,18 +223,28 @@ final class NowPlaying {
     /// word): a resolved URL loads, a newer source cancels the load in
     /// flight, and an unresolved or failed one sets `artworkError` (D7).
     private func loadArtwork(_ source: String, resolved: String, fallback: String) {
-        guard artwork.source != source || artwork.resolved != resolved || artwork.fallback != fallback else { return }
-        artwork = (source, resolved, fallback, nil, nil, artwork.generation + 1)
         let primary = resolved.isEmpty ? nil : URL(string: resolved)
-        let bundled = fallback.isEmpty ? nil : URL(string: fallback)
-        if !source.isEmpty && primary == nil {
-            artwork.error = source.hasPrefix("app:/") ? "an app:/ artwork is not published until the media element takes an app:/ source (LLP 1098 §7)" : "the artwork's source did not resolve"
+        if artwork.source == source && artwork.resolved == resolved {
+            guard artwork.fallback != fallback else { return }
+            artwork.fallback = fallback
+            // A cover-only update leaves a decoded or pending primary alone. A pending fetch reads the latest fallback on failure.
+            if primary != nil && artwork.error == nil { return }
+            artwork.image = nil
+            artwork.generation += 1
+        } else {
+            artwork = (source, resolved, fallback, nil, nil, artwork.generation + 1)
+            if let primary {
+                fetchArtwork(primary, primary: true, generation: artwork.generation)
+                return
+            }
+            if !source.isEmpty {
+                artwork.error = source.hasPrefix("app:/") ? "an app:/ artwork is not published until the media element takes an app:/ source (LLP 1098 §7)" : "the artwork's source did not resolve"
+            }
         }
-        guard let url = primary ?? bundled else { return }
-        fetchArtwork(url, fallback: primary != nil && primary != bundled ? bundled : nil, generation: artwork.generation)
+        if !fallback.isEmpty, let url = URL(string: fallback) { fetchArtwork(url, primary: false, generation: artwork.generation) }
     }
 
-    private func fetchArtwork(_ url: URL, fallback: URL?, generation: Int) {
+    private func fetchArtwork(_ url: URL, primary: Bool, generation: Int) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let data = try? Data(contentsOf: url)
             DispatchQueue.main.async {
@@ -246,7 +256,9 @@ final class NowPlaying {
                 #endif
                 guard let image else {
                     if self.artwork.error == nil { self.artwork.error = "the artwork did not load" }
-                    if let fallback { self.fetchArtwork(fallback, fallback: nil, generation: generation) }
+                    if primary, !self.artwork.fallback.isEmpty, let fallback = URL(string: self.artwork.fallback), fallback != url {
+                        self.fetchArtwork(fallback, primary: false, generation: generation)
+                    }
                     return
                 }
                 self.artwork.image = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
