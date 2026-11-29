@@ -398,10 +398,12 @@ class MediaPlayer(
         val loader = artworkLoader ?: return source
         if (source != artworkSource) {
             clearArtwork()
+        }
+        if (source != null && playback != null && artworkRequest == null) {
             artworkSource = source
-            val request = source?.let { loader.loadBitmap(Uri.parse(it)) }
+            val request = loader.loadBitmap(Uri.parse(source))
             artworkRequest = request
-            if (request != null && !request.isDone) request.addListener({
+            if (!request.isDone) request.addListener({
                 if (request === artworkRequest && !released) applied?.let(::updateMetadata)
             }, context.mainExecutor)
         }
@@ -772,7 +774,10 @@ class MediaPlayer(
             closePlayback()
             return
         }
-        if (playback == null) playback = claimPlayback.invoke(exo)
+        if (playback == null) {
+            playback = claimPlayback.invoke(exo)
+            if (playback != null) applied?.let(::updateMetadata)
+        }
         if (playback != null) setWakeMode(playbackWakeMode(exo.currentMediaItem?.localConfiguration?.uri))
     }
 
@@ -780,6 +785,8 @@ class MediaPlayer(
         val previous = playback ?: return
         playback = null
         previous.close()
+        val request = artworkRequest
+        if (request != null && (!request.isDone || runCatching { request.get() }.isFailure)) clearArtwork()
         setWakeMode(C.WAKE_MODE_NONE)
     }
 

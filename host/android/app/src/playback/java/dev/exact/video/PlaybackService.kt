@@ -200,11 +200,12 @@ internal class Playback(val player: Player, val artwork: BitmapLoader) : AutoClo
 /** Media3 1.11 supersedes its legacy metadata callback only when the new load returns a future. */
 @OptIn(UnstableApi::class)
 internal class SessionArtwork(initial: BitmapLoader, private val active: () -> BitmapLoader) : BitmapLoader by initial {
-    private var hasAsyncImage = false
+    private var hasPublishedImage = false
 
     override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap>? {
         val image = active().loadBitmapFromMetadata(metadata)
-        if (image != null && !image.isDone) hasAsyncImage = true
-        return image ?: if (hasAsyncImage) Futures.immediateCancelledFuture() else null
+        // An empty result must also evict a previously completed URI from Media3’s one-entry cache.
+        if (image != null) hasPublishedImage = true
+        return image ?: if (hasPublishedImage) Futures.immediateCancelledFuture() else null
     }
 }

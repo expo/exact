@@ -58,14 +58,24 @@ class MediaPlayerTest {
             override fun decodeBitmap(data: ByteArray) = error("unexpected embedded artwork")
             override fun loadBitmap(uri: Uri) = loads.getOrPut(uri) { SettableFuture.create() }
         }
-        val p = MediaPlayer(RuntimeEnvironment.getApplication(), loader, null).also { made += it }
-        p.bind(Events())
+        fun row() = MediaPlayer(RuntimeEnvironment.getApplication(), loader) { AutoCloseable {} }.also {
+            made += it
+            it.bind(Events())
+        }
+        val p = row()
+        val other = row()
+        val audio = java.io.File("../../../apps/metronome/assets/kick.wav").canonicalFile
+        assertTrue(audio.isFile)
         val native = ReflectionHelpers.getField<Player>(p, "exo")
-        fun station(name: String, art: String) = p.update(props("audio" to true, "src" to name,
-            "mediaTitle" to name, "mediaArtwork" to art), 0, 0, null)
+        fun station(name: String, art: String, paused: Boolean = false, row: MediaPlayer = p) =
+            row.update(props("audio" to true, "src" to name, "uri" to Uri.fromFile(audio).toString(),
+                "loop" to true, "paused" to paused, "mediaTitle" to name, "mediaArtwork" to art), 0, 0, null)
         val first = Uri.parse("https://example.com/first.png")
         val second = Uri.parse("https://example.com/second.png")
         val image = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        station("First", first.toString(), paused = true)
+        station("Other", second.toString(), paused = true, row = other)
+        assertTrue(loads.isEmpty())
         station("First", first.toString())
         station("Second", second.toString())
         assertTrue(loads.getValue(first).isCancelled)
@@ -82,8 +92,9 @@ class MediaPlayerTest {
         loads.remove(retry)!!.setException(java.io.IOException("offline"))
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(loads.containsKey(retry))
-        station("No image", "")
-        station("Online", retry.toString())
+        station("Offline", retry.toString(), paused = true)
+        station("Other", "", row = other)
+        station("Offline", retry.toString())
         loads.getValue(retry).set(image)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(retry, native.currentMediaItem!!.mediaMetadata.artworkUri)
