@@ -128,7 +128,25 @@ impl<D: DataSource> Presenter<D> {
 
     /// The runner's clock (timers), from the presenter's loop.
     pub fn advance(&mut self, now_ms: f64) -> Option<String> {
-        let (e, paint) = self.host.advance_effects(now_ms);
+        self.advance_yielding(now_ms).0
+    }
+
+    /// [`Self::advance`], and whether the runner yielded with work still due by `now_ms`: a
+    /// receipt it returned before a change action, which a later turn runs.
+    pub(super) fn advance_yielding(&mut self, now_ms: f64) -> (Option<String>, bool) {
+        let advanced = self.host.runner_mut().advance_timed(now_ms);
+        let yielded = advanced.needs_apply;
+        (self.apply_advance(now_ms, advanced), yielded)
+    }
+
+    /// Apply what an advance of the runner's clock to `now_ms` returned, through the
+    /// presenter's receipt path.
+    pub(super) fn apply_advance(
+        &mut self,
+        now_ms: f64,
+        advanced: exact_runner::Advanced,
+    ) -> Option<String> {
+        let (e, paint) = self.host.advanced(advanced);
         self.dirty |= paint;
         self.release_overdue();
         let after = self.finish_commit();
