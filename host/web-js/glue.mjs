@@ -9,7 +9,7 @@ import { dirname, relative, resolve } from 'node:path';
 
 export const HOST_WEB_GLUE = [
   // Loaded after first paint: motion.js, a pan, `select`, text flow, rt.js `pr`, native.js, rt.js `geo`, media.js, sounds.js; wakelock.js imports wakelock-glue.js, orientationlock.js orientationlock-glue.js.
-  'load-once.js', 'frames.js', 'motion-glue.js', 'group-glue.js', 'input-glue.js', 'agent-input.js', 'markup-editor.js', 'atoms.js', 'decorations.js', 'textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js',
+  'load-once.js', 'frames.js', 'motion-glue.js', 'touch-action.js', 'group-glue.js', 'input-glue.js', 'agent-input.js', 'markup-editor.js', 'atoms.js', 'decorations.js', 'textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js',
   'presence-glue.js', 'native-glue.js', 'geometry-glue.js', 'resize-glue.js', 'intersect-glue.js', 'media-glue.js',
   'sound-glue.js', 'midi-glue.js', 'prompt-glue.js', 'alert-message.js', 'wakelock-glue.js', 'orientationlock-glue.js', 'menu-rows.js',
   // Virtualized lists' browser half; animated images on the agent's clock (agent.js only); Canvas 2D's replayer.
@@ -64,7 +64,7 @@ export const localImports = text => text.replace(/(\b(?:from|import)\s*\(?\s*)([
 const WEB_HOST_GROUPS = {
   base: ['load-once.js', 'glue.js', 'navigation.js', 'audio-session.js', 'frame-messages.js', 'frame-navigation.js', 'textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js', 'input-glue.js', 'agent-input.js',
     'http-body.js', 'grant-admission.js', 'faults.js', 'address-space.js', 'media-glue.js', 'drag-out.js', 'drag-in.js', 'list-selection.js', 'markup-editor.js', 'atoms.js', 'decorations.js', 'live-time-glue.js', 'document-glue.js',
-    'motion-glue.js', 'group-glue.js', 'collection-glue.js', 'canvas2d-glue.js', 'presence-glue.js', 'picker-glue.js',
+    'motion-glue.js', 'touch-action.js', 'group-glue.js', 'collection-glue.js', 'canvas2d-glue.js', 'presence-glue.js', 'picker-glue.js',
     'documents-glue.js', 'storage-environment.js', 'auth-glue.js', 'image-glue.js', 'geometry-glue.js', 'resize-glue.js', 'intersect-glue.js', 'sound-glue.js', 'midi-glue.js', 'prompt-glue.js', 'alert-message.js', 'wakelock-glue.js', 'orientationlock-glue.js', 'menu-rows.js', 'fragment.js'],
   module: ['module-glue.js', 'module-worker.js', 'module-binary.js', 'module-prelude.js'],
   storage: ['storage-request.js', 'storage.js', 'storage-fs.js', 'storage-image.js', 'storage-sqlite.js',
@@ -169,8 +169,12 @@ export async function buildHostGlue(root, { production = false, packageViews = f
     for (const name of HOST_ENTRIES) {
       writeFileSync(resolve(stage, name), await bundleHostModule(root, name, { production, packageViews }));
     }
-    const admission = await import(resolve(root, 'host/web/grant-admission.js'));
-    writeFileSync(resolve(stage, 'grant-admission.js'), `export { ${Object.keys(admission).join(', ')} } from './navigation.js';\n`);
+    // The shipped grant-admission.js asks navigation.js for every name: one it lacks unlinks each importer at run time.
+    const names = Object.keys(await import(resolve(root, 'host/web/grant-admission.js')));
+    const navigation = new Set(new Bun.Transpiler({ loader: 'js' }).scan(readFileSync(resolve(stage, 'navigation.js'), 'utf8')).exports);
+    const missing = names.filter(name => !navigation.has(name));
+    if (missing.length) throw new Error(`host/web/grant-admission.js exports ${missing.join(', ')}, which navigation.js does not re-export`);
+    writeFileSync(resolve(stage, 'grant-admission.js'), `export { ${names.join(', ')} } from './navigation.js';\n`);
     writeFileSync(resolve(stage, 'module-prelude.js'), modulePrelude(root));
     // Readers may already have a published module open while another build finishes.
     for (const name of BUILT_HOST_FILES) {
