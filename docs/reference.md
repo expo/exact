@@ -1045,7 +1045,7 @@ The app can read the configurations of the widgets a person has placed with
 use placedWidgets from "@exact/widgets"
 
 shape Placed
-  ready: bool
+  readAt: option<number>
   placements: Rows[]
 
 component Trains
@@ -1056,57 +1056,38 @@ component Trains
 and `placements` holds the shape that widget's component, or one it uses,
 injects as `snapshot_configuration`; the build refuses anything else, in any
 source file of the app. An app reads each of its kinds with a resource of its
-own, each with that kind's shape. Each record has the values the refresh
-receives, entity rows included, after the rule for a row within another. The
-app applies that rule to the saved choices when it answers, so an entry it has
-published under another parent since is `none` at once. WidgetKit lists
-placements with the same choices once, and placements the rule makes equal are
-one record, so there is one record for each different configuration, not for
-each widget. `ready` is false while
-the app does not know the placed set: treat it as unknown and keep what the
-app did before.
+own, each with that kind's shape.
 
-On iOS and macOS, the widget extension records the placements of a kind before
-it returns each timeline, from WidgetKit's
+The answer is what the widget extension last read from WidgetKit:
+`placements` are the configurations of the kind's placed widgets in that read,
+and `readAt` is when the read started, in milliseconds since the Unix epoch,
+or `none` before the extension of this build has read any. Each record has the
+values the refresh receives, entity rows included, after the rule for a row
+within another. The app applies that rule to the saved choices when it
+answers, so an entry it has published under another parent since is `none` at
+once. WidgetKit lists placements with the same choices once, and placements
+the rule makes equal are one record, so there is one record for each different
+configuration, not for each widget.
+
+On iOS and macOS, the extension starts the read when WidgetKit asks it for a
+timeline, from
 [`getCurrentConfigurations`](https://developer.apple.com/documentation/widgetkit/widgetcenter/getcurrentconfigurations(_:))
 and [`widgetConfigurationIntent(of:)`](https://developer.apple.com/documentation/widgetkit/widgetinfo/widgetconfigurationintent(of:)),
-and pings the app. It waits at most 250 ms for WidgetKit. The app reads the
-record when it becomes active and on that ping, which a suspended app does not
-receive, and asks WidgetKit how many configurations of the kind are placed.
-Otherwise `ready` is true only when the record:
+without holding the timeline, and pings the app when it has written it. A read
+that started earlier never replaces a later one. A record written for other
+rows (an update that renamed a row, changed a fixed row's values or default,
+or changed an entity row's kind or the row it follows) is not answered. The
+app reads the record when it becomes active, on the ping, which a suspended
+app does not receive, and when its published entries change. The first time a
+resource reads a kind in an activation, the app asks WidgetKit to reload that
+kind's timelines, so the extension reads again soon; WidgetKit does not count
+that reload against the widget's budget while the app is in the foreground.
 
-- was written for the rows the kind has in this build: each row's name, a
-  fixed row's values and default, and an entity row's kind and the row it
-  follows. An update that changes one of them does not answer an old record;
-- is complete: WidgetKit answered the extension, and every placement it listed
-  was read;
-- has the count WidgetKit gives the app; and
-- waits for no configuration. A timeline is made for a configuration that is
-  placed, so when WidgetKit's list lacks the one a timeline was made for, the
-  list is old, as it is right after Edit Widget. Only a read by the extension
-  ends the wait: one that lists the configuration, or a complete one without
-  it, four minutes or more after the last timeline made for it. Each new
-  timeline for it starts the four minutes again, and a read that failed or
-  timed out keeps it waiting. The app's own clock ends no wait.
-
-With no placement counted, the app answers an empty list, unless a
-configuration waits. No timeline runs for a kind with no widget, so the app
-then asks for a reload and answers the empty list once four minutes pass with
-no new record.
-
-When one of these fails the app answers `ready: false` and reloads the kind's
-timelines so the extension records again, at most once in 30 seconds for one
-count. While it is active and a resource reads the kind, it asks again every
-30 seconds for four and a half minutes after it became active, the record
-changed or the answer became unknown, and then every 5 minutes for as long as
-the answer is unknown. A removed widget runs no timeline, and WidgetKit keeps listing it, and
-the configuration an Edit Widget sheet replaced, for up to about a minute (seen
-on iOS 27.2), to the app and the extension alike. So for that long a ready
-answer can still hold a configuration that is gone; it does not go without one
-that is placed once the extension has made that widget's timeline, unless
-WidgetKit lists that widget more than four minutes after its last timeline.
-After a mismatch the answer stays `ready: false` until WidgetKit runs the
-reloaded timeline, which it may delay by a minute. Other hosts have no
+The list can be old, and `readAt` says how old. Right after Edit Widget,
+WidgetKit can still list the configuration the sheet replaced, for up to about
+a minute (seen on iOS 27.2). A removed widget runs no timeline, so the last
+widget of a kind stays in the list until a widget of that kind runs a
+timeline again. Other hosts have no
 implementation, and the resource keeps its `else`.
 
 The configuration, labels included, is generated Swift and so a binary

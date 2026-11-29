@@ -76,7 +76,9 @@ pub(crate) fn check(file: &File, app_root: &Path) -> Result<(), Vec<CompileError
         let fits = answer.is_some_and(|shape| {
             shape.fields.len() == 2
                 && shape.fields.iter().all(|f| match (f.name.as_str(), &f.ty) {
-                    ("ready", TypeExpr::Named(t, _)) => t == "bool",
+                    ("readAt", TypeExpr::Option(inner, _)) => {
+                        matches!(inner.as_ref(), TypeExpr::Named(t, _) if t == "number")
+                    }
                     ("placements", TypeExpr::List(item, _)) => {
                         matches!(item.as_ref(), TypeExpr::Named(t, _) if *t == injected)
                     }
@@ -84,7 +86,7 @@ pub(crate) fn check(file: &File, app_root: &Path) -> Result<(), Vec<CompileError
                 })
         });
         if !fits {
-            errors.push(fail(format!("`{}` answers `ready: bool` and `placements: {injected}[]`, the shape widget `{kind}` injects as its configuration", resource.name)));
+            errors.push(fail(format!("`{}` answers `readAt: option<number>` and `placements: {injected}[]`, the shape widget `{kind}` injects as its configuration", resource.name)));
         }
     }
     if errors.is_empty() {

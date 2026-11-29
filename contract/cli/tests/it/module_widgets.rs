@@ -15,11 +15,11 @@ shape Choice
   book: option<string>
 
 shape Placed
-  ready: bool
+  readAt: option<number>
   placements: Choice[]
 
 shape Listed
-  ready: bool
+  readAt: option<number>
   placements: string[]
 
 component Stats
@@ -107,8 +107,8 @@ fn placed_widgets_in_another_file_answers_the_configuration_its_widget_injects()
         ("kind=\"cards\"", "Placed", SLOT, "`placedWidgets(kind=\"cards\")` names no widget of app.json; name one of: card"),
         ("kind=\"count\"", "Placed", SLOT, "widget `count` has no configuration, so its placements carry nothing to read"),
         ("kind=\"ca\" + \"rd\"", "Placed", SLOT, "`placed` reads `placedWidgets` with `kind` a string literal"),
-        ("kind=\"card\"", "Listed", SLOT, "`placed` answers `ready: bool` and `placements: Choice[]`, the shape widget `card` injects as its configuration"),
-        ("kind=\"card\"", "Choice", SLOT, "`placed` answers `ready: bool` and `placements: Choice[]`"),
+        ("kind=\"card\"", "Listed", SLOT, "`placed` answers `readAt: option<number>` and `placements: Choice[]`, the shape widget `card` injects as its configuration"),
+        ("kind=\"card\"", "Choice", SLOT, "`placed` answers `readAt: option<number>` and `placements: Choice[]`"),
         ("kind=\"card\"", "Placed", "", "widget `card` reads its configuration in no component, so `placed` has no shape to answer; inject `snapshot_configuration: <shape>` in `Card` or one it uses"),
     ] {
         let errors = compile(resource, answer, inject, "").unwrap_err();
@@ -158,11 +158,11 @@ shape ShelfBook
   book: option<string>
 
 shape PlacedLibrary
-  ready: bool
+  readAt: option<number>
   placements: Book[]
 
 shape PlacedProgress
-  ready: bool
+  readAt: option<number>
   placements: ShelfBook[]
 
 component App
@@ -252,8 +252,8 @@ fn placed_widgets_of_two_kinds_each_answer_their_own_configuration() {
         r.native_slot().host(Some(Arc::new(move |body: Vec<u8>, reply: Reply| {
             let asked: Json = serde_json::from_slice(&body).unwrap();
             let answer = match asked["args"]["kind"].as_str() {
-                Some("library") => json!({"ready":true,"placements":[{"book":"b1"}]}),
-                Some("progress") => json!({"ready":true,"placements":[{"shelf":"reading","book":null},{"shelf":"done","book":"b2"}]}),
+                Some("library") => json!({"readAt":1764374400000_i64,"placements":[{"book":"b1"}]}),
+                Some("progress") => json!({"readAt":null,"placements":[{"shelf":"reading","book":null},{"shelf":"done","book":"b2"}]}),
                 _ => json!({"error":"NotSupportedError"}),
             };
             reply.send(Outcome::Response(Response { status: 200, headers: Vec::new(), body: answer.to_string().into_bytes() }));
@@ -270,11 +270,11 @@ fn placed_widgets_of_two_kinds_each_answer_their_own_configuration() {
         };
         assert_eq!(
             held("library"),
-            json!({"ready":true,"placements":[{"book":"b1"}]})
+            json!({"readAt":1764374400000_i64,"placements":[{"book":"b1"}]})
         );
         assert_eq!(
             held("progress"),
-            json!({"ready":true,"placements":[{"shelf":"reading","book":null},{"shelf":"done","book":"b2"}]})
+            json!({"readAt":null,"placements":[{"shelf":"reading","book":null},{"shelf":"done","book":"b2"}]})
         );
     }
 }

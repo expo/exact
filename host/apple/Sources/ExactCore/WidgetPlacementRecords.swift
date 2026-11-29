@@ -3,41 +3,25 @@
 import Foundation
 
 public enum WidgetPlacementRecords {
-    public static let lag: TimeInterval = 240
-
+    /// One read of WidgetKit's placed configurations of a kind.
     public struct Record: Codable, Equatable {
-        public struct Waiting: Codable {
-            public var row: [String?]
-            public var asked: Double
-        }
         public var parameters: [String]
         public var digest: String
-        public var count: Int
-        public var complete: Bool
+        /// When the read started, in milliseconds since the Unix epoch.
+        public var readAt: Double
         public var placements: [[String: String?]]
-        public var unlisted: [Waiting]
 
-        public init(parameters: [String], digest: String, listed: [[String: String]?]?, asked: [String: String]?, after earlier: Record? = nil, now: Date = Date()) {
+        public init(parameters: [String], digest: String, listed: [[String: String]], readAt: Double) {
             self.parameters = parameters
             self.digest = digest
-            let decoded = (listed ?? []).compactMap { $0 }
-            count = listed?.count ?? 0
-            complete = listed != nil && decoded.count == count
-            let row = { (values: [String: String]) in parameters.map { values[$0] } }
+            self.readAt = readAt
             var rows: [Data: [String?]] = [:]
-            for values in decoded { rows[Record.key(row(values))] = row(values) }
-            placements = Record.ordered(rows).map { Dictionary(uniqueKeysWithValues: zip(parameters, $0)) }
-            let stamp = now.timeIntervalSinceReferenceDate
-            var waiting: [Data: Waiting] = [:]
-            if earlier?.digest == digest {
-                for entry in earlier?.unlisted ?? [] { waiting[Record.key(entry.row)] = entry }
+            for values in listed {
+                let row = parameters.map { values[$0] }
+                rows[Record.key(row)] = row
             }
-            if let asked { waiting[Record.key(row(asked))] = Waiting(row: row(asked), asked: stamp) }
-            let whole = complete
-            unlisted = Record.ordered(waiting.filter { rows[$0.key] == nil && !(whole && stamp - $0.value.asked >= WidgetPlacementRecords.lag) })
+            placements = Record.ordered(rows).map { Dictionary(uniqueKeysWithValues: zip(parameters, $0)) }
         }
-
-        var waits: Bool { !unlisted.isEmpty }
 
         public static func == (a: Record, b: Record) -> Bool { a.bytes == b.bytes }
 
@@ -56,9 +40,9 @@ public enum WidgetPlacementRecords {
         }
     }
 
-    public enum Answer: Equatable {
-        case placed([[String: String?]])
-        case unknown
+    public struct Answer: Equatable {
+        public var placements: [[String: String?]]
+        public var readAt: Double?
     }
 
     public struct Mark {
@@ -70,12 +54,14 @@ public enum WidgetPlacementRecords {
         }
     }
 
-    public static func answer(_ record: Record?, mark: Mark?, placed: Int, silent: TimeInterval = 0, root: URL?) -> Answer {
-        let current = record.flatMap { $0.digest == mark?.digest ? $0 : nil }
-        if placed == 0 { return current?.waits == true && silent < lag ? .unknown : .placed([]) }
-        guard let current, let mark, current.complete, current.count == placed, !current.waits else { return .unknown }
+    public static func milliseconds(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded(.down) }
+
+    /// The record of this build's rows, after D2's rule on the saved choices; an
+    /// empty list read at no time when there is none.
+    public static func answer(_ record: Record?, mark: Mark?, root: URL?) -> Answer {
+        guard let mark, let record, record.digest == mark.digest else { return Answer(placements: [], readAt: nil) }
         var rows: [Data: [String?]] = [:]
-        for saved in current.placements {
+        for saved in record.placements {
             var values = saved
             for (row, parent) in mark.within {
                 values[row] = ContentIndexEntries.child(kind: parent.kind, id: saved[row] ?? nil, parent: saved[parent.row] ?? nil, root: root)
@@ -83,7 +69,7 @@ public enum WidgetPlacementRecords {
             let row = mark.names.map { values[$0] ?? nil }
             rows[Record.key(row)] = row
         }
-        return .placed(Record.ordered(rows).map { Dictionary(uniqueKeysWithValues: zip(mark.names, $0)) })
+        return Answer(placements: Record.ordered(rows).map { Dictionary(uniqueKeysWithValues: zip(mark.names, $0)) }, readAt: record.readAt)
     }
 
     private static let queue = DispatchQueue(label: "exact.widget-placements")
@@ -94,30 +80,15 @@ public enum WidgetPlacementRecords {
         return (try? JSONDecoder().decode([String: Record].self, from: data)) ?? [:]
     }
 
-    public static func written(root: URL?) -> Date? {
-        guard let root else { return nil }
-        return (try? FileManager.default.attributesOfItem(atPath: file(root).path))?[.modificationDate] as? Date
-    }
-
-    public static func release(kind: String, waitingIn record: Record?, root: URL?) {
-        guard let root, let record, record.waits else { return }
-        queue.sync {
-            var all = read(root: root)
-            guard all[kind] == record else { return }
-            all[kind]?.unlisted = []
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            try? encoder.encode(all).write(to: file(root), options: .atomic)
-        }
-    }
-
+    /// Keeps `record` as the kind's unless the stored read started later, and pings
+    /// the app; false when nothing was written. A stored read later than `now`
+    /// means the clock was set back, so it is replaced.
     @discardableResult
-    public static func record(kind: String, parameters: [String], digest: String, listed: [[String: String]?]?, asked: [String: String]?, root: URL?, appID: String?, now: Date = Date()) -> Bool {
+    public static func record(kind: String, _ record: Record, root: URL?, appID: String?, now: Date = Date()) -> Bool {
         guard let root else { return false }
         return queue.sync {
             var all = read(root: root)
-            let record = Record(parameters: parameters, digest: digest, listed: listed, asked: asked, after: all[kind], now: now)
-            guard record != all[kind] else { return false }
+            if let stored = all[kind], stored == record || (stored.readAt > record.readAt && stored.readAt <= milliseconds(now)) { return false }
             all[kind] = record
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]

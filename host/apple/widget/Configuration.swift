@@ -50,30 +50,26 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
         }
     }
     func timeline(for configuration: Intent, in context: Context) async -> Timeline<ExactWidgetEntry> {
+        #if !os(watchOS)
+        Self.recordPlacements(kind: kind)
+        #endif
         let chosen = Self.chosen(configuration)
-        let timeline = await withCheckedContinuation { done in
+        return await withCheckedContinuation { done in
             base.getTimeline(in: context, configuration: chosen) { timeline in
                 done.resume(returning: Timeline(entries: timeline.entries.map { Self.configured($0, chosen) }, policy: timeline.policy))
             }
         }
-        #if !os(watchOS)
-        await Self.recordPlacements(kind: kind, asked: configuration.exactSaved)
-        #endif
-        return timeline
     }
     #if !os(watchOS)
-    private static var placementsWait: DispatchTimeInterval { .milliseconds(250) }
-    private static func recordPlacements(kind: String, asked: [String: String]) async {
-        let started = DispatchTime.now()
-        let listed: [[String: String]?]? = await withCheckedContinuation { done in
-            let answer = ExactOnce<[[String: String]?]?> { done.resume(returning: $0) }
-            WidgetCenter.shared.getCurrentConfigurations { result in
-                guard case .success(let infos) = result else { return answer(nil) }
-                answer(infos.filter { $0.kind == kind }.map { $0.widgetConfigurationIntent(of: Intent.self)?.exactSaved })
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + placementsWait) { answer(nil) }
+    /// Started beside the refresh and never awaited (LLP 1126.005 D4): the timeline
+    /// goes back as soon as the refresh has checked it against the store revision.
+    private static func recordPlacements(kind: String) {
+        let read = ExactPlacementsFile.Read()
+        WidgetCenter.shared.getCurrentConfigurations { result in
+            guard case .success(let infos) = result else { return read.failed(kind: kind) }
+            read.record(kind: kind, parameters: Intent.exactParameters, digest: Intent.exactDigest,
+                        saved: infos.filter { $0.kind == kind }.map { $0.widgetConfigurationIntent(of: Intent.self)?.exactSaved })
         }
-        ExactPlacementsFile.record(kind: kind, parameters: Intent.exactParameters, digest: Intent.exactDigest, listed: listed, asked: asked, started: started)
     }
     #endif
     #if os(watchOS)
@@ -82,17 +78,4 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
         Intent.exactRecommendations
     }
     #endif
-}
-
-final class ExactOnce<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var first: ((Value) -> Void)?
-    init(_ first: @escaping (Value) -> Void) { self.first = first }
-    func callAsFunction(_ value: Value) {
-        lock.lock()
-        let call = first
-        first = nil
-        lock.unlock()
-        call?(value)
-    }
 }

@@ -738,7 +738,7 @@ public final class ExactWidgetPlacements {
     public func answer(kind: String, reply: @escaping ([String: Any]) -> Void) {
         let body = NSMutableDictionary(dictionary: ["kind": kind, "reply": reply])
         NotificationCenter.default.post(name: Notification.Name("exact.widgets.placed"), object: body)
-        if body["taken"] == nil { reply(["ready": false, "placements": [Any]()]) }
+        if body["taken"] == nil { reply(["readAt": NSNull(), "placements": [Any]()]) }
     }
 }
 

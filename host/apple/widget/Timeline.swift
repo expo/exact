@@ -210,10 +210,21 @@ func footprint() -> UInt64 {
 }
 #endif
 enum ExactPlacementsFile {
-    static func record(kind: String, parameters: [String], digest: String, listed: [[String: String]?]?, asked: [String: String], started: DispatchTime) {
-        let changed = WidgetPlacementRecords.record(kind: kind, parameters: parameters, digest: digest, listed: listed, asked: asked, root: WidgetContainer.root, appID: WidgetContainer.appID)
-        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
-        widgetLog.notice("placements \(kind, privacy: .public): listed=\(listed?.count ?? -1) changed=\(changed) ms=\(elapsed)")
+    /// One read of WidgetKit's placed configurations, from the time it started.
+    struct Read {
+        let started = DispatchTime.now()
+        let readAt = WidgetPlacementRecords.milliseconds(Date())
+        /// `saved` holds nil for a placement whose intent did not decode, which is left out.
+        func record(kind: String, parameters: [String], digest: String, saved: [[String: String]?]) {
+            let listed = saved.compactMap { $0 }
+            let record = WidgetPlacementRecords.Record(parameters: parameters, digest: digest, listed: listed, readAt: readAt)
+            let changed = WidgetPlacementRecords.record(kind: kind, record, root: WidgetContainer.root, appID: WidgetContainer.appID)
+            widgetLog.notice("placements \(kind, privacy: .public): listed=\(listed.count) unread=\(saved.count - listed.count) changed=\(changed) ms=\(elapsed)")
+        }
+        func failed(kind: String) {
+            widgetLog.notice("placements \(kind, privacy: .public): WidgetKit did not list the configurations, ms=\(elapsed)")
+        }
+        private var elapsed: Double { Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000 }
     }
 }
 // An entity parameter's choices are the entries the app published to the App Group

@@ -678,9 +678,9 @@ component Shelf
                     flex=1
                     min-height=0
                     StatsSections(lib=lib, finished=finished, goalBy=goalBy)
-                    if placedProgress.ready and placedProgress.placements.length > 0
+                    if placedProgress.placements.length > 0
                       PlacedSection(placed=placedProgress, books=lib.books)
-                    if placedLibrary.ready and placedLibrary.placements.length > 0
+                    if placedLibrary.placements.length > 0
                       PlacedLibrarySection(placed=placedLibrary, books=lib.books)
                     if shownIcon.available
                       IconSection(status=shownIcon, primary=choosePrimaryIcon, choose=chooseIcon)
@@ -1377,9 +1377,9 @@ component CoverWidget
         text author line-clamp=2
 
 shape PlacedProgress
-  ready: bool
+  readAt: option<number>
   placements: BookChoice[]
 
 shape PlacedLibrary
-  ready: bool
+  readAt: option<number>
   placements: ShelfWidgetChoice[]

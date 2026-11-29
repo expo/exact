@@ -10,12 +10,13 @@ and Spotlight's field took text only key by key.
 WidgetKit's `getCurrentConfigurations` was not a plain list of placed widgets.
 For up to about a minute it kept listing a removed widget, and the
 configuration an Edit Widget sheet had just replaced. It listed two widgets
-with the same choices once. The extension's record and WidgetKit's count can
-therefore agree and both be wrong for a while; the app now checks again every
-30 seconds for two minutes after it becomes active or the record changes.
+with the same choices once. So a count of the kind could not tell which
+configurations were placed, and an answer that claimed to be sure (`ready`)
+was wrong in some order of events in each of three reviews. The app now
+answers what the extension last read and when (`readAt`), and Stats lists it.
 
 A timeline reload that the app asked for 31 seconds after another ran a minute
-later, and the app's answer was `ready: false` until then.
+later.
 
 Two reviews of the pull request found what the build and the one device run
 had not. Stats could not read the placements of a second widget kind, because a
@@ -29,8 +30,9 @@ widget: the generated intent had a member the portable metadata emitter did not
 list, and a test for that was red on the branch with nobody running it. And
 after an edit, Stats could show the replaced book as ready once Shelf had been
 suspended for two minutes, because the record let a waiting configuration go on
-the app's own clock. Only a read by the extension ends that wait now, and Stats
-shows a moved book's widget as its shelf alone at once, with no timeline between.
+the app's own clock. A fourth review found four more such orders, which is
+why `ready` went. Stats shows a moved book's widget as its shelf alone at once,
+with no timeline between.
 
 ### Lean in
 The shelves were already the books' statuses, so publishing them as a kind and
