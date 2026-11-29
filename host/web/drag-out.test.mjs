@@ -10,7 +10,6 @@ import { glueDeclarations } from './tests/glue-fixture.mjs';
 import { EXTENSION_TYPES } from '../../scripts/share-target.mjs';
 import { carried, listen, start, typeOf, writeDraggable } from './drag-out.js';
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from './drag-input.js';
-import { loadOnce } from './load-once.js';
 
 const BASE = 'https://example.com/app/';
 // A node's style as the drag's start reads it, a content box at its border box's corner
@@ -49,6 +48,13 @@ test('the drag carries the text, the url then the files as URIs, an image as HTM
   expect(carried(node({ draggable: 'true' }), BASE)).toBeNull();
   // A name's trailing space is the file's, which the URL parser would strip.
   expect(carried(node({ draggable: 'true', 'data-datatransferfiles': 'assets/report ' }), BASE).uris).toEqual(['https://example.com/app/assets/report%20']);
+});
+
+// LLP 1094.000 D19: the formatted text the page admitted is the drag's `text/html`, each picture at its shipped URL.
+test('a drag with formatted text gives it as HTML, its pictures at their shipped URLs', () => {
+  const card = node({ draggable: 'true', 'data-datatransfertext': 'Fuji',
+    'data-datatransferhtml': '<p><b>Fuji</b> &amp; more</p><p><img src="assets/apple/1016&amp;1017.jpg" alt="Fuji"></p>' });
+  expect(carried(card, BASE).html).toBe('<p><b>Fuji</b> &amp; more</p><p><img src="https://example.com/app/assets/apple/1016&amp;1017.jpg" alt="Fuji"></p>');
 });
 
 // A small element tree: what the listener reads of the page, by the selectors it asks.
@@ -1232,7 +1238,7 @@ function wasmGlue(loadAfterPaint) {
     constructor() { super(); cleanups.push(() => this.abort()); }
   }
   const context = vm.createContext({ host: {}, document, views, retiredViews, log: (line) => logs.push(line), loadAfterPaint, exact,
-    downForDrag, dragPathFrom, elementOf, loadOnce, observeDragInput, pressedAt, AbortController: Controller,
+    downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt, AbortController: Controller,
     setTimeout: (fn, ms) => timers.push([fn, ms]) });
   vm.runInContext(DECLARATIONS, context);
   const element = (id, view, parent = null, localName = 'div', attrs = {}) => {

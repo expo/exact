@@ -30,6 +30,12 @@ test('the kinds kept out of search are an Info.plist key on iOS and the Mac, wid
   assert.match(appleMetadataProblem('host.ios.infoPlist.ExactSearchHiddenKinds: not a known key'), /Exact writes this key itself/);
 });
 
+test('the iOS playback cover names the bundled asset', () => {
+  const app = { id: 'dev.exact.radio', displayName: 'Radio', name: 'radio', manifest: { media_session: { default_artwork: 'assets/cover.png' } } };
+  assert.match(flat(infoPlist(app)), /<key>ExactDefaultMediaArtwork<\/key><string>assets\/cover.png<\/string>/);
+  assert.doesNotMatch(flat(macInfoPlist(app)), /ExactDefaultMediaArtwork/);
+});
+
 test('Bluetooth usage is localized on Apple and its background mode is iOS only', () => {
   const app = { id: 'dev.exact.strap', displayName: 'Strap', name: 'strap', manifest: {} };
   const reach = { base: 'en', locales: ['en', 'fr'], usage: {

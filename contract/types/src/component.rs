@@ -620,6 +620,7 @@ pub(crate) fn handler_attr(name: &str) -> bool {
             | "wheel"
             | "drop"
             | "dragenter"
+            | "dragover"
             | "dragleave"
             | "dragstart"
             | "dragend"

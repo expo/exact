@@ -31,13 +31,18 @@ export function typeOf(name) {
  * link, as AppKit's mouse chain keeps it. */
 const KEEPS_A_MOUSE = `${DRAG_FIELDS},button,a[href],[data-exact-on~="press"]`;
 
+/** A shipped `assets/` path made absolute against `base`, a trailing space encoded, which the URL parser would
+ * otherwise strip. */
+const absolute = (entry, base) => new URL(entry.replace(/ +$/, (spaces) => '%20'.repeat(spaces.length)), base).href;
+const UNESCAPES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+
 /** What `node`'s drag carries, `{ text, uris, html, download }`, or null when it carries nothing. Its files are
- * shipped `assets/` paths (the page admits nothing else), made absolute against `base`. */
+ * shipped `assets/` paths (the page admits nothing else), made absolute against `base`. Its `text/html` is its
+ * formatted text (LLP 1094.000 D19), each picture's `src` its shipped file's URL, else an image file's `<img>`. */
 export function carried(node, base) {
   const names = (node.getAttribute('data-datatransfernames') ?? '').split('\n');
   const files = (node.getAttribute('data-datatransferfiles') ?? '').split('\n').filter(Boolean).map((entry, at) => {
-    // A name's trailing spaces encoded, which the URL parser would otherwise strip
-    const href = new URL(entry.replace(/ +$/, (spaces) => '%20'.repeat(spaces.length)), base).href;
+    const href = absolute(entry, base);
     const own = entry.slice(entry.lastIndexOf('/') + 1);
     // The name D14 admitted, else the file's own; the type is the file's own suffix's
     return { href, name: names[at] || own, type: typeOf(own) };
@@ -45,11 +50,14 @@ export function carried(node, base) {
   const text = node.getAttribute('data-datatransfertext') || '', url = node.getAttribute('data-datatransferurl') || '';
   if (!text && !url && !files.length) return null;
   const image = files.find((f) => f.type.startsWith('image/'));
-  const first = files[0];
+  const first = files[0], formatted = node.getAttribute('data-datatransferhtml') || '';
+  const escaped = (href) => href.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  // The canonical form writes each `src` escaped and quoted (exact_plan::canonical_html)
+  const linked = formatted.replace(/<img src="([^"]*)"/g, (_, src) => `<img src="${escaped(absolute(src.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESCAPES[e]), base))}"`);
   return {
     text,
     uris: [url, ...files.map((f) => f.href)].filter(Boolean),
-    html: image ? `<img src="${image.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">` : '',
+    html: formatted ? linked : image ? `<img src="${escaped(image.href)}">` : '',
     download: first ? `${first.type}:${first.name}:${first.href}` : '',
   };
 }
@@ -260,7 +268,7 @@ let session = null;
  * what the drag carries. The page's own drop of the drag is delivered within its event, before the browser's
  * `dragend`: the drag carries no file item, the one kind a drop waits for (drag-in.js `receive`). */
 function follow(start, node, source, live) {
-  const s = session = { node, start, source, at: offset(node, start), live, started: false };
+  const s = session = { node, start, source, at: offset(node, start), client: [start.clientX, start.clientY], live, started: false };
   setTimeout(() => begun(s));
   // WebKit sends a source removed during the drag its `dragend` alone
   s.onEnd = (event) => ended(s, event);
@@ -294,7 +302,7 @@ function end(s) {
 /** Tells the node the drag's `kind`, unless it is gone from the page or the app. */
 function tell(s, kind, effect, event) {
   if (!s.live(s.node)) return;
-  const detail = { x: s.at[0], y: s.at[1], effect, shift: event.shiftKey, ctrl: event.ctrlKey, alt: event.altKey, meta: event.metaKey };
+  const detail = { x: s.at[0], y: s.at[1], cx: s.client[0], cy: s.client[1], effect, shift: event.shiftKey, ctrl: event.ctrlKey, alt: event.altKey, meta: event.metaKey };
   s.node.dispatchEvent(new CustomEvent(`exact${kind}`, { detail }));
 }
 
