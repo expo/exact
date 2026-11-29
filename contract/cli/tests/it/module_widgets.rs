@@ -22,6 +22,13 @@ shape Listed
   readAt: option<number>
   placements: string[]
 
+shape Titled
+  book: string
+
+shape Retitled
+  readAt: option<number>
+  placements: Titled[]
+
 component Stats
   resource placed = placedWidgets(RESOURCE) as shape ANSWER else empty()
   view
@@ -122,15 +129,19 @@ fn placed_widgets_in_another_file_answers_the_configuration_its_widget_injects()
 }
 
 /// A frame of the reading component leaves the widget's component out of
-/// the file, so the shape it injects is the app's build to compare. The
-/// kind is still checked there.
+/// the file, so the answer's placements are held to the rule the
+/// configuration's inject follows: one field per row, of the row's type.
+/// The kind is still checked there.
 #[test]
 fn a_frame_without_the_widgets_component_builds() {
-    for (resource, refusal) in [
-        ("kind=\"card\"", None),
-        ("kind=\"cards\"", Some("names no widget of app.json")),
+    for (resource, answer, refusal) in [
+        ("kind=\"card\"", "Placed", None),
+        ("kind=\"cards\"", "Placed", Some("names no widget of app.json")),
+        ("kind=\"card\"", "Listed", Some("`placed` answers `readAt: option<number>` and `placements` of a shape with one field per row of widget `card`: `book`")),
+        ("kind=\"card\"", "Retitled", Some("one field per row of widget `card`: `book`")),
+        ("kind=\"card\"", "Choice", Some("`placed` answers `readAt: option<number>` and `placements`")),
     ] {
-        let dir = app("frame", resource, "Placed", SLOT, "");
+        let dir = app("frame", resource, answer, SLOT, "");
         let frame = dir.join("frames/stats.contract");
         std::fs::create_dir_all(frame.parent().unwrap()).unwrap();
         let source = "use Stats from \"../stats.contract\"\n\ncomponent App\n  view\n    Stats()\n";
@@ -141,9 +152,9 @@ fn a_frame_without_the_widgets_component_builds() {
             (Ok(_), None) => {}
             (Err(errors), Some(refusal)) => assert!(
                 errors.iter().any(|e| e.message.contains(refusal)),
-                "{resource}: {errors:?}"
+                "{resource} as {answer}: {errors:?}"
             ),
-            (built, _) => panic!("{resource}: {:?}", built.err()),
+            (built, _) => panic!("{resource} as {answer}: {:?}", built.err()),
         }
     }
 }

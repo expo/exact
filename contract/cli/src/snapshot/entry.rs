@@ -233,6 +233,23 @@ fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
     Ok(())
 }
 
+/// Whether a configuration shape's field of type `ty` carries `parameter`'s
+/// value: a `string` or an enum of exactly its values, or for an entity row
+/// an `option<string>`, the chosen entry's id.
+pub(super) fn field_fits(parameter: &crate::Parameter, ty: &TypeExpr) -> bool {
+    match &parameter.choices {
+        crate::Choices::Fixed { values, .. } => match ty {
+            TypeExpr::Named(n, _) => n == "string",
+            TypeExpr::Enum(written, _) => {
+                written.len() == values.len() && values.iter().all(|(v, _)| written.contains(v))
+            }
+            _ => false,
+        },
+        crate::Choices::Entity { .. } => matches!(ty, TypeExpr::Option(inner, _)
+            if matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "string")),
+    }
+}
+
 /// A component that injects `snapshot_configuration` reads the widget's
 /// configuration: the wrapper holds it in a slot of that name, initially each
 /// parameter's default, which the host replaces with the person's choices. The
@@ -314,16 +331,9 @@ fn configuration(
         let Some(field) = declared.fields.iter().find(|f| f.name == parameter.name) else {
             return Err(fail(format!("`{slot}`: `{name}` has no field `{}`; its fields must be the configuration's parameters: {}", parameter.name, names(parameters)), at));
         };
+        let fits = field_fits(parameter, &field.ty);
         let initial = match &parameter.choices {
             crate::Choices::Fixed { values, default } => {
-                let fits = match &field.ty {
-                    TypeExpr::Named(n, _) => n == "string",
-                    TypeExpr::Enum(written, _) => {
-                        written.len() == values.len()
-                            && values.iter().all(|(v, _)| written.contains(v))
-                    }
-                    _ => false,
-                };
                 if !fits {
                     let values = values
                         .iter()
@@ -335,8 +345,6 @@ fn configuration(
                 Expr::Str(default.clone(), at)
             }
             crate::Choices::Entity { kind, .. } => {
-                let fits = matches!(&field.ty, TypeExpr::Option(inner, _)
-                    if matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "string"));
                 if !fits {
                     return Err(fail(format!("`{slot}`: declare `{name}.{}` as `option<string>`: the id of the `{kind}` entry the person chose, and `none` until they choose", parameter.name), at));
                 }
