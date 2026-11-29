@@ -6556,6 +6556,9 @@
         "name": "presence"
       },
       {
+        "name": "shareAck"
+      },
+      {
         "name": "svg"
       },
       {

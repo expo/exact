@@ -117,10 +117,10 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner/event.rs",
       "Event::acted Event::bare Event::checked_payload Event::focus_payload Event::height_release_payload Event::key Event::pan_payload " +
       "Event::pan_release_payload Event::press Event::pressed Event::record Event::transform_geometry_payload Event::transform_release_payload " +
-      "Event::unacted Event::unmark_kind KeyModifiers::held KeyModifiers::split"],
+      "Event::unacted Event::unmark_kind"],
     ["runner:runner/src/runner/event/binding.rs", "ActionBinding::retained_utf8_bytes"],
     ["runner:runner/src/runner/event/frame_navigation.rs", "FrameNavigation::parse FrameNavigation::value other"],
-    ["runner:runner/src/runner/event/keyboard.rs", "KeyboardEvent::chord KeyboardEvent::parse KeyboardEvent::value"],
+    ["runner:runner/src/runner/event/keyboard.rs", "KeyModifiers::held KeyModifiers::split KeyboardEvent::chord KeyboardEvent::parse KeyboardEvent::value"],
     ["runner:runner/src/runner/field.rs", "Event::edit_payload Event::field_payload FieldSelection::at_end FieldSelection::caret FieldSelection::clamped FieldSelection::parse FieldSelection::through_rewrite SelectionDirection::name SelectionDirection::of utf16_len"],
     ["runner:runner/src/runner/host_kinds.rs", "Event::clipboard_payload Event::media_payload Event::of_host_kind Event::paste_files_payload Event::selection_change_payload Event::selection_payload"],
     ["runner:runner/src/runner/modules/declared/desktop.rs", "chord_refusal"],
@@ -289,6 +289,12 @@ export function helperClassifications(group) {
     "host/painted/src/surfaces/wake.rs and canvas/surface.rs expose the non-blocking socketpair fd signaled by SurfaceWaker::wake (LLP 1009 D12) so Linux and Android event loops poll resting surfaces without creating any runner request.", [
     ["painted:host/painted/src/canvas/surface.rs", "CanvasHost::surface_wake_fd"],
     ["painted:host/painted/src/surfaces/wake.rs", "Presenter::surface_wake_fd"],
+  ]),
+  group("share acknowledgements", ["durable operation"], "active acknowledged inbox share until durable host retirement and token revocation", "durable",
+    "runner/src/share_ack.rs tracks exact-share-ack: tickets, validates canonical UUIDs, and binds/revokes launch share tokens (LLP 1133.024 D3, D4). The Apple host retires the App Group inbox directory atomically via same-volume staging and F_FULLFSYNC before revoking tokens and completing the ticket.", [
+    ["runner:runner/src/request.rs", "Request::is_share_ack Request::share_ack"],
+    ["runner:runner/src/runner/picker/shared.rs", "Claims::claim_inner#tokens:2"],
+    ["runner:runner/src/share_ack.rs", "AckRequest::from_json AckRequest::to_json arm begin_claim bind_id canonical_uuid clear_token complete conflicts_with_live finish_claim forgotten has_live_uuid has_visit is_live_ticket requeue_settled revoke stage_id take_any_settled"],
   ]),
   ];
 }
