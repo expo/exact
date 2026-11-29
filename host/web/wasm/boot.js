@@ -1,7 +1,7 @@
 import { host, loadAfterPaint, localAssetURL, agentMode, now, collections, followOffset, readOut, root, log, pageNative, loadPageNative, pieces, mutate, REPLACE_SETTLE_MS, waiting, encoder, writeIn, loadStage, focus, ask, presence, arrange, motion, views, retiredViews, followedScrolls, followScroll, pendingScrolls, lists, messageFrames, messageViews, controllers, forgettable, inflight, heldAsks, pageFacts, loadGpuIfNeeded, moduleCall, rustImports, dataImports, t0, agentKeepsStore, decoder, assetNamespace, documentsGlue, AGENT_ADMITTED, httpHelpers, track } from "../glue.js";
-import { send, applyBatch, settleGeometry } from "./commit.js";
+import { send, applyBatch, settleGeometry, ACT } from "./commit.js";
 import { navigation, shortcutKeyboard, launchLocation, launchVisits, reportTime, reportPlace, preferences, updateCode, orientationCode, foldBits, appRootFontSize, releaseAssets, afterPaint, grantOrigins, modalLayers, inertAncestor, editMenu } from "../navigation.js";
-import { setInputReady } from "./input.js";
+import { setInputReady, beginActs } from "./input.js";
 import { WINDOW_STATE } from "../navigation/store.js";
 import { startClock } from "./flow.js";
 import { forgetList } from "./views.js";
@@ -348,6 +348,13 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   if (batch.error) {
     throw new Error(batch.error);
   }
+  // @ref LLP 1123 D6 — the page marks the person's acts, so the session keeps one budget of geometry corrections from
+  // its boot; under the agent it marks none, as D6 identifies no agent
+  host.marking = !agentMode && Boolean(host.wasm.exact_mark_inputs);
+  if (host.marking) {
+    host.wasm.exact_mark_inputs();
+    beginActs();
+  }
   // @ref LLP 1063 D6 — the window's size the layout moves are laid out at, which a run of the resize runner at another
   // size changes (glue.js `resizeRunner`)
   host.movesSize = `${innerWidth}x${innerHeight}`;
@@ -621,6 +628,9 @@ export async function main() {
   }
   host.exports = instance.exports;
   host.wasm = guardedExports(instance.exports);
+  // A person's act's dispatches carry its mark (LLP 1123 D6)
+  const dispatch = host.wasm.exact_dispatch;
+  host.wasm.exact_dispatch = (view, kind, len, at) => dispatch(view, host.act ? kind | ACT : kind, len, at);
   const [staged] = WebAssembly.Module.customSections(compiled, "exact.stages");
   if (staged) {
     host.stages = JSON.parse(new TextDecoder().decode(staged)).stages;

@@ -1251,16 +1251,16 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         let held = null, owner = false, last = null, move = null, frame = 0, spent = false, downOf = null;
         const wants = kind => el.exactHandlers?.includes(kind);
         const record = (e, lifted = false, button) => pointerLine(el, e, lifted, button);
-        const flush = () => {
+        const flush = (e) => {
           const m = move; move = null;
-          if (m && wants("pointermove") && ready()) fire(31, record(m));
+          if (m && wants("pointermove") && ready()) fire(31, record(m), e); // the move's own event, when it goes out in it
         };
         // A move goes out in its own event unless one went out since the last animation frame; then the latest goes
         // at the next frame. Chromium and Firefox deliver moves aligned to frames, so each goes out as it comes.
         const tick = () => { frame = 0; spent = move !== null; flush(); if (spent) frame = requestAnimationFrame(tick); };
         const moved = e => {
           last = e; move = e;
-          if (!spent) { spent = true; flush(); }
+          if (!spent) { spent = true; flush(e); }
           if (!frame) frame = requestAnimationFrame(tick);
         };
         // While held: the owner's moves, and every holder's latest point,

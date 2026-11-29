@@ -1,9 +1,69 @@
 import { host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, documentsGlue, agentMode, picker, inflight, encoder, keyChord } from "../glue.js";
-import { guestMessageAuthorized, scrollDrag, sourceField, controlEvent, onSelection, inertAncestor } from "../navigation.js";
-import { send } from "./commit.js";
+import { guestMessageAuthorized, scrollDrag, sourceField, controlEvent, onSelection, inertAncestor, isInputClick } from "../navigation.js";
+import { send, endAct } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce } from '../load-once.js';
 
+// @ref LLP 1123 D6 — the person's acts on the web's wasm target. An act is an input event made with a device, which
+// the browser marks trusted and no script can raise (`ACTS`): a pointer's down or up, a move with a button held, a
+// click, a key, the wheel, a drop, and the click a key forwards (`clickFromInput`, which records the key's provenance).
+// Each listener for that event carries the act's mark while it runs, and so does what a command with lineage does in
+// it; nothing else does, neither what the browser raises from the input afterwards (an edit, a change, a submit) nor a
+// script's work between listeners nor an event a listener's other effects raise. The acts begun since the last end end
+// together, in a task posted after the first, under the runner they began with. Focus, blur, selection, scroll and
+// hover are none, since the page's own script raises trusted ones, and nor is a key an input method composes, which D6
+// does not identify here.
+const ACTS = new Set(["pointerdown", "pointerup", "click", "dblclick", "auxclick", "contextmenu", "keydown", "keyup",
+  "wheel", "drop"]);
+const attested = (e) => (e.isTrusted || isInputClick(e)) && !e.isComposing && e.key !== "Process" && e.keyCode !== 229;
+// The input events that are acts, and the end the acts begun since the last wait for
+const acts = new WeakSet();
+let ending = null;
+// Take `e` as the person's act where it is one
+export function beginAct(e, event = e.type) {
+  if (acts.has(e) || !host.marking || !attested(e) || !(ACTS.has(event) || event === "pointermove" && e.buttons !== 0)) {
+    return;
+  }
+  acts.add(e);
+  if (ending) {
+    return;
+  }
+  const incarnation = host.incarnation;
+  ending = new MessageChannel();
+  ending.port1.onmessage = () => {
+    ending = null;
+    // (a runner a reload put in place meanwhile saw none of these acts)
+    if (host.incarnation === incarnation && !host.trapped) {
+      endAct();
+    }
+  };
+  ending.port2.postMessage(0);
+}
+// Run `handle(e)`, the page's handling of `e`: with the act's mark where `e` is a person's act or a command with
+// lineage raised it, and bare otherwise
+export function heardAsAct(e, event, handle) {
+  beginAct(e, event);
+  return withAct(acts.has(e) || host.effect && host.act, handle, e);
+}
+// Run `handle(e)` with the act's mark or without it
+function withAct(act, handle, e) {
+  const outer = host.act;
+  host.act = act;
+  try {
+    return handle(e);
+  } finally {
+    host.act = outer;
+  }
+}
+// Take each input a person makes as an act, whether or not a view hears it, as a wheel over a list with no handler
+export function beginActs() {
+  if (!host.beginsActs) {
+    host.beginsActs = true;
+    for (const event of [...ACTS, "pointermove"]) {
+      addEventListener(event, (e) => beginAct(e), { capture: true, passive: true });
+    }
+  }
+}
 export function setInputReady(ready) {
   host.inputReady = ready;
   root.setAttribute("aria-busy", String(!ready));
@@ -92,7 +152,7 @@ export function attach(el, id, handlers) {
         "focusin",
         "focusout"
       ].includes(event))) {
-        handle(e);
+        heardAsAct(e, event, handle);
       }
     };
     el.addEventListener(event, heard, capture);
@@ -110,12 +170,14 @@ export function attach(el, id, handlers) {
       if (!h || e.target !== document.body && e.target !== document.documentElement) {
         return;
       }
-      if (t === "keydown") {
-        h.keycapture?.(e);
-        h.key?.(e);
-      } else {
-        h[t]?.(e);
-      }
+      heardAsAct(e, t, () => {
+        if (t === "keydown") {
+          h.keycapture?.(e);
+          h.key?.(e);
+        } else {
+          h[t]?.(e);
+        }
+      });
     }));
   };
   // with nothing focused a key or a clipboard event targets `<body>`, outside the app, where the DOM's `window` listeners hear it: the first root's handlers hear any event whose target is `<body>` or `<html>` (never a node a flow forwards a copy to, detached), on `<html>` as it bubbles, so after the shortcuts and before the document's defaults, its `keycapture` before its `key` (rt.js `atBody`)
@@ -343,7 +405,9 @@ export function attach(el, id, handlers) {
         host.pointerEvent = k === 31 ? null : e;
         host.pointerDepth = host.sending + 1;
         try {
-          send(host.wasm.exact_dispatch(id, k, writeIn(r), now()));
+          const kind = { 29: "pointerdown", 30: "pointerup", 31: "pointermove", 65: "pointercancel" }[k];
+          const dispatch = () => send(host.wasm.exact_dispatch(id, k, writeIn(r), now()));
+          e ? heardAsAct(e, kind, dispatch) : dispatch();
         } finally {
           [host.pointerEvent, host.pointerDepth] = outer;
         }

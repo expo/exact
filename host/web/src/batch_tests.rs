@@ -309,9 +309,10 @@ fn cases() -> Vec<(&'static str, String)> {
         (
             "command",
             one(|b| {
-                b.command(
-                    "copy",
-                    &[
+                b.command(&exact_runner::Command {
+                    window_reach: None,
+                    name: "copy".into(),
+                    args: vec![
                         Value::Number(1.5),
                         Value::Number(f64::NAN),
                         Value::Bool(true),
@@ -319,8 +320,9 @@ fn cases() -> Vec<(&'static str, String)> {
                         Value::Option(None),
                         Value::list(vec![Value::Number(3.0), Value::Unit]),
                     ],
-                    Some(7),
-                )
+                    source: Some(7),
+                    lineage: true,
+                })
             }),
         ),
         ("finish-timers", {
@@ -496,7 +498,7 @@ const GOLDEN: &[(&str, &str)] = &[
     ),
     (
         "command",
-        r#"{"ops":[{"op":"command","name":"copy","args":[1.5,null,true,"t",null,[3,null]],"source":7}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"command","name":"copy","args":[1.5,null,true,"t",null,[3,null]],"source":7,"lineage":true}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "finish-timers",

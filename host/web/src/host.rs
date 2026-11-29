@@ -412,7 +412,7 @@ impl<D: DataSource> Host<D> {
             batch.router(&change);
         }
         for c in host.runner.take_commands() {
-            batch.command(&c.name, &c.args, c.source);
+            batch.command(&c);
         }
         batch.timed(&mut host.runner, true);
         for w in host.runner.take_store_writes() {
@@ -984,7 +984,7 @@ impl<D: DataSource> Host<D> {
             batch.router(&change);
         }
         for c in self.runner.take_commands() {
-            batch.command(&c.name, &c.args, c.source);
+            batch.command(&c);
         }
         for (prefix, method, url, hit, failure) in self.runner.take_stream_fixture_failures() {
             batch.stream_failure(&prefix, method.as_deref(), &url, hit, failure);

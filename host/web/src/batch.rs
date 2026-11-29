@@ -968,8 +968,10 @@ impl Batch {
     }
 
     /// `{"op":"command","name":…,"args":[…]}` — a capability an action
-    /// called (LLP 1005 §3), for the glue to execute after the commit.
-    pub fn command(&mut self, name: &str, args: &[exact_plan::Value], source: Option<u32>) {
+    /// called (LLP 1005 §3), for the glue to execute after the commit, with
+    /// `"lineage":true` when its commit carries an identified input's lineage.
+    pub fn command(&mut self, c: &exact_runner::Command) {
+        let (name, args, source) = (c.name.as_str(), &c.args[..], c.source);
         let mut s = String::from("{\"op\":\"command\",\"name\":");
         quote(name, &mut s);
         s.push_str(",\"args\":[");
@@ -982,6 +984,10 @@ impl Batch {
         s.push(']');
         if let Some(id) = source {
             s.push_str(&text!(",\"source\":{}", id));
+        }
+        // Its commit carries an identified input's lineage (LLP 1123 D6)
+        if c.lineage {
+            s.push_str(",\"lineage\":true");
         }
         s.push('}');
         self.ops.push(s);

@@ -128,6 +128,12 @@ function apply(batch) {
   // goes from one connected place to another.
   const ops = [...(batch.ops ?? [])], late = new Set();
   for (const op of ops) {
+    // A command runs with the person's act's mark exactly when its commit carries an identified input's lineage, and
+    // what it raises keeps that (LLP 1123 D6); every other effect of the batch raises bare events
+    const outer = [host.act, host.effect];
+    if (op.op === "command") {
+      host.effect = host.act = host.marking === true && op.lineage === true;
+    }
     try {
       switch (op.op) {
         case "textflow": break;
@@ -611,7 +617,8 @@ function apply(batch) {
             /* only while its visit still shows that fragment, and no scrollIntoView of the app's came since (LLP 1153 D5) */
             focusCommands.push({
               name: op.name,
-              args: op.args
+              args: op.args,
+              lineage: host.act
             });
             if (op.name === "scrollIntoView") {
               host.fragmentTurn++;
@@ -625,7 +632,8 @@ function apply(batch) {
           ].includes(op.name)) {
             focusCommands.push({
               name: op.name,
-              args: op.args
+              args: op.args,
+              lineage: host.act
             });
           } else if (op.name === "preventDefault") {
             // an element's scrollIntoView (a list row's is the runner's), which a fragment's scroll held or yet to come gives way to
@@ -953,6 +961,8 @@ function apply(batch) {
       // A malformed op is isolated: the runner already committed the whole
       // batch, so leaving the DOM at a prefix would be the worst outcome.
       console.error(`exact: ${String(op?.op ?? "unknown")} op failed`, e);
+    } finally {
+      [host.act, host.effect] = outer;
     }
   }
   if (agentKeepsStore) {
@@ -1027,8 +1037,18 @@ function apply(batch) {
   }
   host.listSelection?.after();
   syncLists();
-  // Focusing can dispatch an action: every node/value of the batch is committed before its focus handler runs.
+  // Focusing can dispatch an action: every node/value of the batch is committed before its focus handler runs. Each
+  // runs with the person's act's mark exactly when its commit carries lineage (LLP 1123 D6).
   for (const command of focusCommands) {
+    const outer = [host.act, host.effect];
+    host.effect = host.act = command.lineage;
+    try {
+      runFocusCommand(command);
+    } finally {
+      [host.act, host.effect] = outer;
+    }
+  }
+  function runFocusCommand(command) {
     if (command.name === "cancelReorder") {
       arrange.cancel(command.args[0]);
     } else if ([
@@ -1274,15 +1294,30 @@ export function applyBatch(batch) {
 let settling = false;
 export function settleGeometry() {
   if (settling || !host.wasm?.exact_geometry_settled || !host.geometry) return;
+  // What a correction starts carries no lineage, though a person's act's batch asked for it (LLP 1123 D6)
+  const act = host.act;
   settling = true;
+  host.act = false;
   try {
     for (let len; (len = host.wasm.exact_geometry_settled());) applyBatch(JSON.parse(readOut(len)));
   } finally {
     settling = false;
+    host.act = act;
   }
 }
 export function send(len) {
   return sendBatch(len).timers;
+}
+// @ref LLP 1123 D6 — a person's act's dispatches carry its mark, the kind's high bit, and its end is the reserved kind
+// with it (`Event::unmark_kind`, `Event::ACT_END_KIND`)
+export const ACT = 0x80000000, ACT_END = 0x7fffffff | ACT;
+// End the person's act, behind everything it dispatched: its end renews the budget of geometry corrections, and the
+// delivery after the page's next layout compares what is owed. The runner reads no view from it, so any live one does
+export function endAct() {
+  const view = [...views.keys()].find((id) => !retiredViews.has(views.get(id)));
+  if (host.wasm && view !== undefined) {
+    send(host.wasm.exact_dispatch(view, ACT_END, 0, now()));
+  }
 }
 export function sendBatch(len) {
   host.sending++;

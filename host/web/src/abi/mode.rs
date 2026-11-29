@@ -71,6 +71,17 @@ impl<D: DataSource> Bridge<D> {
     }
 }
 
+impl<D: exact_runner::DataSource> super::Bridge<D> {
+    /// The page marks the person's acts (LLP 1123 D6): the session keeps one budget of geometry
+    /// corrections from now, which only an identified independent input renews. The glue calls
+    /// it at the boot unless the agent drives the page.
+    pub fn mark_inputs(&mut self) {
+        if let Some(h) = self.host.as_mut() {
+            h.runner_mut().mark_inputs(true);
+        }
+    }
+}
+
 /// The app modes' exports, invoked inside [`crate::host!`].
 #[macro_export]
 macro_rules! mode_exports {
@@ -80,6 +91,12 @@ macro_rules! mode_exports {
         #[no_mangle]
         pub extern "C" fn exact_set_mode(len: u32) -> u32 {
             EXACT_BRIDGE.with(|b| b.borrow_mut().set_mode(len as usize))
+        }
+
+        /// The page marks the person's acts (`Bridge::mark_inputs`; LLP 1123 D6).
+        #[no_mangle]
+        pub extern "C" fn exact_mark_inputs() {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().mark_inputs())
         }
 
         /// The facts a development page holds over the app's own (LLP 1122

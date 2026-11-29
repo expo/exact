@@ -107,7 +107,7 @@ export const classifications = [
     ["runner:runner/src/viewport.rs", "ScreenOrientation::from_code ScreenOrientation::rotated"],
     ["web:host/web/src/abi.rs", "exact_motion exact_report_colors exact_resize exact_set_display_scale exact_set_page exact_set_place exact_set_root_font_size exact_set_screen_reader exact_set_time exact_set_update exact_set_orientation"],
     ["web:host/web/src/abi/geometry.rs", "exact_geometry_settled exact_set_viewport_geometry"],
-    ["web:host/web/src/abi/mode.rs", "exact_set_mode"],
+    ["web:host/web/src/abi/mode.rs", "exact_mark_inputs exact_set_mode"],
     ["web:host/web/src/canvas2d.rs", "exact_surface_record"],
     ["painted:host/painted/src/presenter/zoom.rs", "Presenter::set_shell_taps Presenter::settle_zoom Presenter::sync_zoom"],
   ]),
