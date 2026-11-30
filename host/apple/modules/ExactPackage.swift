@@ -728,9 +728,15 @@ public final class ExactContentIndexStore {
         change("set", ["kind": kind as Any, "entries": entries, "within": within ?? NSNull()])
     }
     public func add(_ entry: [String: Any], within: Any? = nil) -> String? { change("add", ["entry": entry, "within": within ?? NSNull()]) }
-    public func delete(id: String) { _ = post("delete", ["id": id]) }
+    @discardableResult public func delete(id: String) -> String? { change("delete", ["id": id]) }
     /// Every entry, in the order the app set them.
-    public var entries: [[String: Any]] { post("entries", [:])["entries"] as? [[String: Any]] ?? [] }
+    public var entries: [[String: Any]] {
+        get throws {
+            let answer = post("entries", [:])
+            if let error = answer["error"] as? String { throw NSError(domain: error, code: 1) }
+            return answer["entries"] as? [[String: Any]] ?? []
+        }
+    }
 }
 
 public final class ExactWidgetPlacements {

@@ -8,9 +8,11 @@ import ExactCore
 /// The content index's mirror and the door's answers with no session (LLP 1133.023 D4, D9, D7).
 final class ContentIndexTests: XCTestCase {
     private var directory: URL!
+    private let indexItems = ExactContentIndex.indexItems
 
     override func setUp() {
         super.setUp()
+        ExactContentIndex.indexItems = { _, done in done(nil) }
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("content-index-\(UUID().uuidString)")
         ExactContentIndex.file = directory.appendingPathComponent("exact-content-index.json")
         ExactContentIndex.install()
@@ -18,6 +20,7 @@ final class ContentIndexTests: XCTestCase {
     }
     override func tearDown() {
         try? FileManager.default.removeItem(at: directory)
+        ExactContentIndex.indexItems = indexItems
         super.tearDown()
     }
 
@@ -183,6 +186,53 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertEqual(ExactContentIndex.pendingKeys, [])
     }
 
+    func testAnUnreadableMirrorSurvivesEveryCallerAndRecoversWithoutRelaunch() throws {
+        XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
+        let original = try Data(contentsOf: ExactContentIndex.file)
+        let realDelete = ExactContentIndex.deleteItems
+        var deleted: [[String]] = []
+        ExactContentIndex.deleteItems = { keys, _ in deleted.append(keys) }
+        ExactContentIndex.hiddenKinds = ["shelf"]
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ExactContentIndex.file.path)
+            ExactContentIndex.deleteItems = realDelete
+            ExactContentIndex.hiddenKinds = []
+        }
+        ExactContentIndex.file = ExactContentIndex.file
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: ExactContentIndex.file.path)
+        XCTAssertThrowsError(try Data(contentsOf: ExactContentIndex.file))
+        ExactContentIndex.applyHiddenKinds()
+        ExactContentIndex.finishPending()
+        XCTAssertEqual(ExactContentIndex.set(kind: "book", []), "InvalidStateError")
+        XCTAssertEqual(ExactContentIndex.add(book("new", "New", "")), "InvalidStateError")
+        XCTAssertEqual(ExactContentIndex.delete(id: "reading"), "InvalidStateError")
+        let entries = NSMutableDictionary()
+        NotificationCenter.default.post(name: Notification.Name("exact.contentIndex.entries"), object: entries)
+        XCTAssertEqual(entries["error"] as? String, "InvalidStateError")
+        var indexed = false
+        ExactContentIndex.indexItems = { _, done in indexed = true; done(nil) }
+        let reindexed = expectation(description: "deferred reindex")
+        ExactContentIndex.reindex(identifiers: nil) { reindexed.fulfill() }
+        XCTAssertFalse(indexed)
+        _ = query("shelf")
+        XCTAssertTrue(deleted.isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ExactContentIndex.file.path)
+        XCTAssertEqual(try Data(contentsOf: ExactContentIndex.file), original)
+        XCTAssertEqual(query("shelf"), ["reading"])
+        XCTAssertTrue(deleted.contains(["shelf:reading"]))
+        XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, ["shelf"])
+        XCTAssertEqual(ExactContentIndex.pendingKeys, ["shelf:reading"])
+        wait(for: [reindexed], timeout: 5)
+    }
+
+    func testAnUndecodableMirrorIsNotReplacedByAnAppWrite() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let broken = Data("not a mirror".utf8)
+        try broken.write(to: ExactContentIndex.file)
+        XCTAssertEqual(ExactContentIndex.set(kind: "book", []), "InvalidStateError")
+        XCTAssertEqual(try Data(contentsOf: ExactContentIndex.file), broken)
+    }
+
     func testAKindKeptOutOfSearchIsAnsweredAndEachChangeIsDeletedFromSpotlight() {
         var deleted: [[String]] = []
         let real = ExactContentIndex.deleteItems
@@ -309,8 +359,8 @@ final class ContentIndexTests: XCTestCase {
         let blocked = directory.appendingPathComponent("file")
         try Data().write(to: blocked)
         ExactContentIndex.file = blocked.appendingPathComponent("exact-content-index.json")
-        XCTAssertNil(ExactContentIndex.set(kind: "book", [book("2", "Dune", "Frank Herbert")]))
-        XCTAssertEqual(ExactContentIndex.pendingKeys, ["book:2"])
+        XCTAssertEqual(ExactContentIndex.set(kind: "book", [book("2", "Dune", "Frank Herbert")]), "InvalidStateError")
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [])
         XCTAssertNil(ExactContentIndex.stamps["book:2"])
     }
     #endif

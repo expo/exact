@@ -45,16 +45,17 @@ public enum ExactContentIndex {
         var hidden: [String]?
     }
     private static var mirror: Mirror?
+    private static var recovering = false
     private static var installed = false
     /// The keys whose change is pending, as the mirror marks them.
-    static var pendingKeys: [String] { load().pending }
-    static var appliedHiddenKinds: [String] { load().hidden ?? [] }
+    static var pendingKeys: [String] { load()?.pending ?? [] }
+    static var appliedHiddenKinds: [String] { load()?.hidden ?? [] }
 
     /// The mirror's file, in the app's container; a test names its own and forgets what was read.
     static var file: URL = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "app").appendingPathComponent("exact-content-index.json")
-    }() { didSet { mirror = nil } }
+    }() { didSet { mirror = nil; recovering = false } }
 
     /// The kinds the widgets' entity parameters name, from the build, and the App
     /// Group their extension reads; a test names its own.
@@ -82,31 +83,57 @@ public enum ExactContentIndex {
         on("add") { body in
             if let error = add(JSONValue.fields(body["entry"] as? [String: Any] ?? [:]), within: JSONValue.from(body["within"])) { body["error"] = error }
         }
-        on("delete") { body in delete(id: body["id"] as? String ?? "") }
-        on("entries") { body in body["entries"] = load().entries.map { JSONValue.plainFields($0.filter { $0.key != "within" }) } }
+        on("delete") { body in
+            if let error = delete(id: body["id"] as? String ?? "") { body["error"] = error }
+        }
+        on("entries") { body in
+            guard let m = load() else { body["error"] = "InvalidStateError"; return }
+            body["entries"] = m.entries.map { JSONValue.plainFields($0.filter { $0.key != "within" }) }
+        }
         on("query") { body in
             body["entries"] = query(kind: body["kind"] as? String ?? "", ids: body["ids"] as? [String], matching: body["matching"] as? String)
         }
         #if canImport(CoreSpotlight) && !os(tvOS)
         index.indexDelegate = Reindexer.shared
+        for name in ["UIApplicationDidBecomeActiveNotification", "NSApplicationDidBecomeActiveNotification", "UIApplicationProtectedDataDidBecomeAvailable"] {
+            center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in finishPending(); applyHiddenKinds() }
+        }
         DispatchQueue.main.async { finishPending(); applyHiddenKinds() }
         #endif
     }
 
-    private static func load() -> Mirror {
+    private static func load() -> Mirror? {
         if let mirror { return mirror }
-        let read = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Mirror.self, from: $0) } ?? Mirror()
+        let read: Mirror
+        do {
+            read = try JSONDecoder().decode(Mirror.self, from: Data(contentsOf: file))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            read = Mirror()
+        } catch {
+            recovering = true
+            log("contentIndex: the mirror could not be read: \(error.localizedDescription)")
+            return nil
+        }
         mirror = read
-        // An app update can add a widget parameter after the index was written.
         publishToWidgets(read)
-        return read
+        if recovering {
+            recovering = false
+            #if canImport(CoreSpotlight) && !os(tvOS)
+            finishPending()
+            applyHiddenKinds()
+            let waiting = reindexes
+            reindexes = []
+            for retry in waiting { DispatchQueue.main.async(execute: retry) }
+            #endif
+        }
+        return mirror
     }
     /// The mirror, kept and written; false, with a journal line, when the file was not written.
     @discardableResult private static func save(_ m: Mirror) -> Bool {
-        mirror = m
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(m).write(to: file, options: .atomic)
+            mirror = m
             publishToWidgets(m)
             return true
         } catch {
@@ -174,7 +201,7 @@ public enum ExactContentIndex {
     /// told the difference.
     static func set(kind: String?, _ entries: [[String: JSONValue]], within: JSONValue = .null) -> String? {
         guard let entries = placed(entries, within: within) else { return "TypeError" }
-        var m = load()
+        guard var m = load() else { return "InvalidStateError" }
         let tagged = entries.map { e -> [String: JSONValue] in var e = e; if let kind { e["kind"] = .string(kind) }; return e }
         let others = m.entries.filter { $0["kind"]?.string != kind }
         if let refused = refusal(others + tagged) { return refused }
@@ -183,36 +210,34 @@ public enum ExactContentIndex {
         let changed = tagged.filter { was[key($0)] != $0 }
         let gone = m.entries.filter { $0["kind"]?.string == kind && now[key($0)] == nil }.map(key)
         m.entries = others + tagged
-        publish(&m, changed: changed, gone: gone)
-        return nil
+        return publish(&m, changed: changed, gone: gone) ? nil : "InvalidStateError"
     }
 
     static func add(_ entry: [String: JSONValue], within: JSONValue = .null) -> String? {
         var entry = entry
         if within != .null { entry["within"] = within }
-        var m = load()
+        guard var m = load() else { return "InvalidStateError" }
         let k = key(entry)
         var entries = m.entries.filter { key($0) != k }
         entries.append(entry)
         if let refused = refusal(entries) { return refused }
         m.entries = entries
-        publish(&m, changed: [entry], gone: [])
-        return nil
+        return publish(&m, changed: [entry], gone: []) ? nil : "InvalidStateError"
     }
 
-    static func delete(id: String) {
-        var m = load()
+    @discardableResult static func delete(id: String) -> String? {
+        guard var m = load() else { return "InvalidStateError" }
         let gone = m.entries.filter { $0["id"]?.string == id }.map(key)
-        guard !gone.isEmpty else { return }
+        guard !gone.isEmpty else { return nil }
         m.entries.removeAll { $0["id"]?.string == id }
-        publish(&m, changed: [], gone: gone)
+        return publish(&m, changed: [], gone: gone) ? nil : "InvalidStateError"
     }
 
     /// The mirror's entries of `kind` by id, or matching `text` in the title
     /// or description (case- and diacritic-insensitive, in the person's
     /// locale), or all of them in the app's order (D9).
     static func query(kind: String, ids: [String]?, matching text: String?) -> [[String: Any]] {
-        let ofKind = load().entries.filter { $0["kind"]?.string == kind }
+        let ofKind = (load()?.entries ?? []).filter { $0["kind"]?.string == kind }
         return ContentIndexEntries.answer(ofKind, ids: ids, matching: text, id: { $0["id"]?.string ?? "" },
                                           texts: { [$0["title"]?.string, $0["description"]?.string] }).map(JSONValue.plainFields)
     }
@@ -220,7 +245,7 @@ public enum ExactContentIndex {
     /// The location of Spotlight's item `identifier`, from the mirror; nil
     /// when the mirror no longer has it (the app then opens at its start).
     public static func location(ofItem identifier: String) -> String? {
-        load().entries.first { key($0) == identifier }?["url"]?.string
+        load()?.entries.first { key($0) == identifier }?["url"]?.string
     }
 
     // MARK: Spotlight
@@ -243,13 +268,15 @@ public enum ExactContentIndex {
         return item
     }
 
-    private static func publish(_ m: inout Mirror, changed: [[String: JSONValue]], gone: [String]) {
+    @discardableResult private static func publish(_ m: inout Mirror, changed: [[String: JSONValue]], gone: [String]) -> Bool {
         let keys = changed.map(key) + gone
-        guard !keys.isEmpty else { save(m); return }
+        guard !keys.isEmpty else { return save(m) }
         m.pending = Array(Set(m.pending).union(keys))
         // Spotlight is told only what the mirror holds as pending, so a crash leaves it to the next launch.
-        if save(m) { tell(changed: changed, gone: gone) }
+        guard save(m) else { return false }
+        tell(changed: changed, gone: gone)
         parametersChanged()
+        return true
     }
 
     /// Each told key's latest change in this process, by the number of the telling that made it.
@@ -266,7 +293,7 @@ public enum ExactContentIndex {
         // An entry kept out of search may still be in Spotlight, from before or from a failed deletion.
         let gone = gone + all.filter { !searchable($0) }.map(key)
         if !changed.isEmpty {
-            index.indexSearchableItems(changed.map(item)) { error in
+            indexItems(changed.map(item)) { error in
                 if let error { ExactContentIndex.log("contentIndex: Spotlight refused \(changed.count) entries: \(error.localizedDescription)") } else { done(changed.map(key)) }
             }
         }
@@ -282,16 +309,16 @@ public enum ExactContentIndex {
     static func acknowledge(_ keys: [String], stamp: Int) {
         let answered = Set(keys.filter { stamps[$0] == stamp })
         guard !answered.isEmpty else { return }
-        for k in answered { stamps[k] = nil }
-        var m = load()
+        guard var m = load() else { return }
         m.pending.removeAll { answered.contains($0) }
-        save(m)
+        if save(m) { for k in answered { stamps[k] = nil } }
     }
 
+    static var indexItems: ([CSSearchableItem], @escaping (Error?) -> Void) -> Void = { index.indexSearchableItems($0, completionHandler: $1) }
     static var deleteItems: ([String], @escaping (Error?) -> Void) -> Void = { index.deleteSearchableItems(withIdentifiers: $0, completionHandler: $1) }
 
     static func applyHiddenKinds() {
-        var m = load()
+        guard var m = load() else { return }
         let applied = Set(m.hidden ?? [])
         let returned = applied.subtracting(hiddenKinds)
         if !returned.isEmpty {
@@ -308,31 +335,33 @@ public enum ExactContentIndex {
 
     /// What a crash left between the mirror and Spotlight, finished.
     static func finishPending() {
-        let m = load()
+        guard let m = load() else { return }
         guard !m.pending.isEmpty else { return }
         let told = Dictionary(m.entries.filter(searchable).map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         tell(changed: m.pending.compactMap { told[$0] }, gone: m.pending.filter { told[$0] == nil })
     }
 
-    /// The system lost the index, or some items: the mirror again (D4).
+    private static var reindexes: [() -> Void] = []
+
+    static func reindex(identifiers: [String]?, acknowledge: @escaping () -> Void) {
+        guard let m = load() else {
+            reindexes.append { reindex(identifiers: identifiers, acknowledge: acknowledge) }
+            return
+        }
+        let wanted = identifiers.map(Set.init)
+        let entries = m.entries.filter { searchable($0) && (wanted?.contains(key($0)) ?? true) }
+        indexItems(entries.map(item)) { error in
+            if error == nil { acknowledge() }
+        }
+    }
+
     final class Reindexer: NSObject, CSSearchableIndexDelegate {
         static let shared = Reindexer()
-        /// What the system asked, for a person checking it on a device (`packages/search-index/test/checklist.md`).
-        static let log = Logger(subsystem: "dev.exact", category: "search")
         func searchableIndex(_ searchableIndex: CSSearchableIndex, reindexAllSearchableItemsWithAcknowledgementHandler acknowledgementHandler: @escaping () -> Void) {
-            DispatchQueue.main.async {
-                let all = ExactContentIndex.load().entries.filter(ExactContentIndex.searchable)
-                Self.log.log("reindex all: \(all.count) entries from the mirror")
-                ExactContentIndex.index.indexSearchableItems(all.map(ExactContentIndex.item)) { _ in acknowledgementHandler() }
-            }
+            DispatchQueue.main.async { reindex(identifiers: nil, acknowledge: acknowledgementHandler) }
         }
         func searchableIndex(_ searchableIndex: CSSearchableIndex, reindexSearchableItemsWithIdentifiers identifiers: [String], acknowledgementHandler: @escaping () -> Void) {
-            DispatchQueue.main.async {
-                let wanted = Set(identifiers)
-                let some = ExactContentIndex.load().entries.filter { wanted.contains(ExactContentIndex.key($0)) && ExactContentIndex.searchable($0) }
-                Self.log.log("reindex \(identifiers.count) items: \(some.count) in the mirror")
-                ExactContentIndex.index.indexSearchableItems(some.map(ExactContentIndex.item)) { _ in acknowledgementHandler() }
-            }
+            DispatchQueue.main.async { reindex(identifiers: identifiers, acknowledge: acknowledgementHandler) }
         }
     }
 
@@ -343,7 +372,7 @@ public enum ExactContentIndex {
         return location(ofItem: id) ?? "/"
     }
     #else
-    private static func publish(_ m: inout Mirror, changed: [[String: JSONValue]], gone: [String]) { save(m) }
+    @discardableResult private static func publish(_ m: inout Mirror, changed: [[String: JSONValue]], gone: [String]) -> Bool { save(m) }
     public static func location(of activity: NSUserActivity) -> String? { nil }
     #endif
 
