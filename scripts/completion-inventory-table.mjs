@@ -460,7 +460,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/display_frame.rs", "Presenter::activation_refused Presenter::display_input_mapping"],
     ["painted:host/painted/src/presenter/feedback.rs", "Presenter::feedback_at"],
     ["painted:host/painted/src/presenter/field.rs", "Presenter::field_texts"],
-    ["painted:host/painted/src/presenter/field_scroll.rs", "Presenter::caret_frame Presenter::ime_cursor_area"],
+    ["painted:host/painted/src/presenter/field_scroll.rs", "Presenter::caret_frame Presenter::ime_cursor_area Presenter::insertion_frame"],
     ["painted:host/painted/src/presenter/glide.rs", "Presenter::reveal_glides"],
     ["painted:host/painted/src/presenter/hatch.rs", "Presenter::wake_due_ms Presenter::wants_frames"],
     ["painted:host/painted/src/presenter/height_drag.rs", "Presenter::height_candidate"],
