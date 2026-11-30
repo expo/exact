@@ -978,6 +978,12 @@ update with no call left. Declaring the first kind is a binary compatibility
 input; adding another is not. Android has no system search for app content,
 so nothing changes there.
 
+If the stored content index cannot be read, cleanup waits for a successful
+read and retries at activation. Index mutations and `contentIndexEntries`
+refuse `InvalidStateError` while that file is unavailable; they preserve it
+rather than replacing it with an empty index. A failed Spotlight deletion
+stays pending until Spotlight confirms it.
+
 In the shape the field is `option<string>`: `none` until the person chooses, then
 the entry's `id`. The refresh receives the same field (`string | null` in
 TypeScript) and decides what to show for `none` and for an id it does not know.
@@ -1088,9 +1094,13 @@ rows (an update that renamed a row, changed a fixed row's values or default,
 or changed an entity row's kind or the row it follows) is not answered. The
 app reads the record when it becomes active, on the ping, which a suspended
 app does not receive, and when its published entries change. The first time a
-resource reads a kind in an activation, the app asks WidgetKit to reload that
-kind's timelines, so the extension reads again soon; WidgetKit does not count
+resource reads a kind during an activation, while the app is active, the app
+asks WidgetKit to reload that kind's timelines, so the extension reads again
+soon; WidgetKit does not count
 that reload against the widget's budget while the app is in the foreground.
+
+Each kind has its own placement record, so a write by another extension
+process for a different kind cannot erase it.
 
 `readAt` is when the list was read, not proof that it is still the placed
 set. The extension reads only when WidgetKit asks it for a timeline, so the

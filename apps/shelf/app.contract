@@ -1266,7 +1266,7 @@ component PlacedSection
               text chosenShelf(c) color="-exact-secondary-label"
           case none
       footer
-        text "The books and shelves your Reading Progress widgets show on the Home Screen."
+        text "Choices last reported by your Reading Progress widgets. Removed widgets may still appear."
 
 component PlacedLibrarySection
   props
@@ -1283,7 +1283,7 @@ component PlacedLibrarySection
               text keptBook(books, c)
           case none
       footer
-        text "The book each Your Shelf widget keeps in view on the Home Screen."
+        text "Choices last reported by Your Shelf widgets. Removed widgets may still appear."
 
 // What a screen shows with nothing in it (UIKit's ContentUnavailableView).
 component Empty

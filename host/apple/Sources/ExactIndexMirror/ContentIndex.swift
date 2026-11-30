@@ -1,7 +1,7 @@
 // The content index's mirror and Spotlight (LLP 1133.023 D4, D9, D15 item 2;
 // LLP 1047.001 D10, the roster's `content_index`). Only `@exact/search-index`
 // writes the mirror, so an app's composition links it when its plan names
-// one of that package's sends or its source.
+// one of that package's sends or its source, or declares an entity kind.
 //
 // The mirror is what the app set, kept in its container: Spotlight's index
 // cannot be read back, and the system asks the app to index everything again
