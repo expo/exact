@@ -6,6 +6,21 @@ use serde_json::{json, Map, Value};
 /// Refuse `decorations` on any field but a plain `textarea`, even when its
 /// `markup` is computed.
 pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
+    if let Some(attributes) = attrs.iter().find(|a| a.name == "textAttributes") {
+        if tag != "textarea"
+            || attrs.iter().any(|a| {
+                a.name == "decorations"
+                    || (a.name == "markup"
+                        && !matches!(&a.value, Expr::Str(word, _) if word == "none"))
+            })
+        {
+            return err(
+                "lower-text-attributes",
+                "`textAttributes` styles a plain textarea without `decorations`",
+                attributes.span,
+            );
+        }
+    }
     let Some(decoration) = attrs.iter().find(|a| a.name == "decorations") else {
         return Ok(());
     };

@@ -23,6 +23,7 @@ pub(crate) mod case;
 pub mod decorations;
 pub mod inline_box;
 pub mod natural;
+pub mod text_attributes;
 
 /// A payload-free lifetime namespace. Allocation identity is valid only while
 /// retained: it is never a wire id, address handle, or serialized cache key.

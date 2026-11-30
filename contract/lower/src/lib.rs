@@ -1137,6 +1137,21 @@ impl<'a> Lowerer<'a> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
+            "textAttributes" => {
+                let ty_record = Ty::Record("TextAttributes".into());
+                let (code, ty) = self.typed_code(&a.value, scope, locals)?;
+                let fits = ty == ty_record
+                    || matches!(&ty, Ty::Option(inner) if inner.unify(&ty_record).is_some());
+                if tag != "textarea" || !fits {
+                    return err("lower-text-attributes", "`textAttributes` takes a TextAttributes record or none on a plain textarea", a.span);
+                }
+                bindings.push(prop_row(
+                    exact_kernel::PropId::TextAttributes,
+                    code,
+                    a.written,
+                ));
+                return Ok(());
+            }
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
             "atoms" => return self.bind_atoms(a, scope, locals, bindings),
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),

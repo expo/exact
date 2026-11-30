@@ -310,3 +310,70 @@ fn holding_a_selection_beyond_the_textarea_scrolls_until_the_pointer_returns_or_
     p.pointer_cancel(3280.).unwrap();
     assert!(!p.needs_animation_frame());
 }
+
+#[test]
+fn textarea_attributes_wrap_and_edit_the_same_value() {
+    let source = r#"component App
+  state draft = "🦀iiiiiiiiiiiiiiiiiiii"
+  state formatted = false
+  derive span = TextAttributeSpan(start=2,end=22,bold=true,italic=true,monospace=true,underline=true,strike=false)
+  derive attributes = formatted ? some(TextAttributes(value="🦀iiiiiiiiiiiiiiiiiiii",spans=[span])) : none
+  action format
+    formatted = not formatted
+  action edited(value: string)
+    draft = value
+  view
+    column
+      button "Format" press=format testId="format"
+      textarea value=draft textAttributes=attributes input=edited testId="editor" field-sizing="content" appearance="none" width=100 font-size=20
+"#;
+    let (mut p, warning) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (400., 600.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(warning.is_none(), "{warning:?}");
+    let id = |p: &Presenter<()>, name: &str| {
+        let k = p.host.kernel();
+        k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+    };
+    let field = id(&p, "editor");
+    let value = "🦀iiiiiiiiiiiiiiiiiiii";
+    let before = p.rect_of(field).unwrap();
+    let end = exact_runner::FieldSelection::at_end(value);
+    p.tap(id(&p, "format")).unwrap();
+    let after = p.rect_of(field).unwrap();
+    assert!(
+        after.3 > before.3,
+        "formatted textarea failed to grow: {before:?} {after:?}"
+    );
+    p.tap(field).unwrap();
+    p.mark_field(field, value, end, false);
+    p.frame();
+    let caret = p.caret_frame().unwrap();
+    let point = (caret.0 - 0.25, caret.1 + caret.3 / 2.);
+    click(&mut p, point, 4., 1);
+    assert_eq!(p.field_selection(field), end);
+    p.type_key(field, "KeyX", "x", true, false).unwrap();
+    p.type_key(field, "KeyX", "x", false, false).unwrap();
+    assert_eq!(p.field_text(field), format!("{value}x"));
+    p.hold_modifier("ControlLeft", true);
+    p.field_key(field, "z", 6.);
+    p.hold_modifier("ControlLeft", false);
+    assert_eq!(p.field_text(field), value);
+    p.tap(id(&p, "format")).unwrap();
+    assert!(p
+        .host
+        .kernel()
+        .node(field)
+        .unwrap()
+        .props
+        .get(PropId::TextAttributes)
+        .is_none());
+    p.frame();
+    assert_eq!(p.rect_of(field).unwrap(), before);
+}

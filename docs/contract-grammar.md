@@ -1994,6 +1994,18 @@ that paint their own (`contract vocab button`). This adds no tag or new
 expression grammar. Platform looks and stand-ins are documented in
 LLP 1069.011.
 
+### Attributed textarea text
+
+On the painted desktop host, `textAttributes` gives a plain `textarea` font
+and line styles for parts of its value. Use `none` to clear those styles. A
+`TextAttributes(value, spans)` record
+contains ordered, non-overlapping UTF-16 ranges. Each
+`TextAttributeSpan(start, end, bold, italic, monospace, underline, strike)`
+styles that range. The layout, visible text, and caret use the same runs.
+The textarea still edits its plain `value`, with the usual selection, events,
+and undo. The host adjusts spans for provisional edits until their producer
+supplies the new value. A field can use `textAttributes` or `decorations`.
+
 ### Plain textarea decorations
 
 `decorations` colours ranges of a plain `textarea`'s text that the app computes, as a

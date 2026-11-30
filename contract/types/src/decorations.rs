@@ -7,6 +7,28 @@ use super::{Shapes, Ty};
 
 pub(crate) fn declare(shapes: &mut Shapes) {
     shapes.map.insert(
+        "TextAttributes".into(),
+        vec![
+            ("value".into(), Ty::String),
+            (
+                "spans".into(),
+                Ty::List(Box::new(Ty::Record("TextAttributeSpan".into()))),
+            ),
+        ],
+    );
+    shapes.map.insert(
+        "TextAttributeSpan".into(),
+        vec![
+            ("start".into(), Ty::Number),
+            ("end".into(), Ty::Number),
+            ("bold".into(), Ty::Bool),
+            ("italic".into(), Ty::Bool),
+            ("monospace".into(), Ty::Bool),
+            ("underline".into(), Ty::Bool),
+            ("strike".into(), Ty::Bool),
+        ],
+    );
+    shapes.map.insert(
         "TextDecorationSpan".into(),
         vec![
             ("name".into(), Ty::String),

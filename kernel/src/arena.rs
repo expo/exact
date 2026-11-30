@@ -23,9 +23,7 @@ pub mod text_style;
 use taffy::NodeId;
 
 use crate::error::ApplyError;
-use crate::generated::{
-    FieldSizing, InheritedStyle, NodeType, PropId, StyleId, StyleMask, StyleProps,
-};
+use crate::generated::{InheritedStyle, NodeType, PropId, StyleId, StyleMask, StyleProps};
 use crate::id::{Frame, NodeFlags, NodeKey, ViewId};
 use crate::props::{PropList, PropValue};
 use crate::style::Env;
@@ -785,41 +783,7 @@ impl NodeArena {
         };
         let s = slot as usize;
         match self.node_types[s] {
-            NodeType::TextInput => {
-                let mut style = rows.style();
-                self.embolden(slot, &mut style);
-                // An input has a line box even when empty (the web's
-                // `<input>`): its value, else its placeholder, else one space.
-                let props = &self.props[s];
-                // Fixed controls have a preferred size independent of their
-                // current value. HTML's default character width is 20; a
-                // textarea's default is two rows. Explicit CSS dimensions
-                // still win in layout. Content sizing measures the live value.
-                let textarea = props.str(PropId::SemanticTag) == Some("textarea");
-                let content_sizing = self.styles[s].field_sizing == FieldSizing::Content;
-                let text = if content_sizing {
-                    let value = crate::control::bound_field_value(props);
-                    if value.is_empty() {
-                        props
-                            .str(PropId::Placeholder)
-                            .filter(|p| !p.is_empty())
-                            .unwrap_or(" ")
-                            .into()
-                    } else {
-                        value
-                    }
-                } else if textarea {
-                    "00000000000000000000\n00000000000000000000".into()
-                } else {
-                    "00000000000000000000".into()
-                };
-                let caret_line = content_sizing && textarea && text.ends_with('\n');
-                out.push(TextRun::new(text, style));
-                // Shapers can omit a terminal break. Keep the final caret line in the measurement.
-                if caret_line {
-                    out.push(TextRun::new("\u{200b}", style));
-                }
-            }
+            NodeType::TextInput => self.text_input_runs(slot, rows.style(), out),
             _ => {
                 if let Some(text) = self.props[s].str(PropId::Text) {
                     let shown = if self.markup(slot) == crate::text::Markup::Markdown {

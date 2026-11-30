@@ -1,6 +1,7 @@
 //! The inheritance boundary of a platform field or button. @ref LLP 1104 D4.
 use super::*;
-use crate::{Appearance, ControlFont, FieldKind};
+use crate::text::TextStyle;
+use crate::{Appearance, ControlFont, FieldKind, FieldSizing};
 
 /// Contract has no word-spacing row. All its other UA typography rows stop.
 pub(crate) fn stopped_rows() -> StyleMask {
@@ -122,6 +123,53 @@ static NEUTRAL_STARTS: std::sync::LazyLock<[StyleProps; 3]> = std::sync::LazyLoc
 });
 
 impl NodeArena {
+    /// Measure a field's live value using the runs it draws.
+    pub(super) fn text_input_runs<'a>(
+        &'a self,
+        slot: u32,
+        mut style: TextStyle,
+        out: &mut Vec<TextRun<'a>>,
+    ) {
+        self.embolden(slot, &mut style);
+        let props = self.props(slot);
+        let textarea = props.str(PropId::SemanticTag) == Some("textarea");
+        let content_sizing = self.style(slot).field_sizing == FieldSizing::Content;
+        let value = content_sizing.then(|| crate::control::bound_field_value(props));
+        let has_value = value.as_ref().is_some_and(|value| !value.is_empty());
+        // Fixed controls measure their preferred size, not their current value.
+        let text = match value {
+            Some(value) if has_value => value,
+            Some(_) => props
+                .str(PropId::Placeholder)
+                .filter(|p| !p.is_empty())
+                .unwrap_or(" ")
+                .into(),
+            None if textarea => "00000000000000000000\n00000000000000000000".into(),
+            None => "00000000000000000000".into(),
+        };
+        let caret_line = content_sizing && textarea && text.ends_with('\n');
+        let attributes = props
+            .str(PropId::TextAttributes)
+            .filter(|_| textarea && has_value)
+            .and_then(crate::text::text_attributes::TextAttributes::decode);
+        if let Some(attributes) = attributes {
+            out.extend(
+                attributes
+                    .runs(&text)
+                    .into_iter()
+                    .map(|(segment, attributes)| {
+                        TextRun::new(segment.to_owned(), attributes.font(style))
+                    }),
+            );
+        } else {
+            out.push(TextRun::new(text, style));
+        }
+        // Shapers can omit a terminal break. Keep the final caret line.
+        if caret_line {
+            out.push(TextRun::new("\u{200b}", style));
+        }
+    }
+
     /// Native text controls have exactly this predicate (LLP 1104 D1). A
     /// `textfield` is the platform's field too, without a number field's
     /// stepper (LLP 1116.007 D4); only `none` is the author's box.

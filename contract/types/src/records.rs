@@ -15,6 +15,8 @@ pub const COMPILER_RECORDS: &[&str] = &[
     "MediaMetadata",
     "TextDecorations",
     "TextDecorationSpan",
+    "TextAttributes",
+    "TextAttributeSpan",
     "AtomFace",
     "DOMRect",
 ];

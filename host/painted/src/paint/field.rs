@@ -11,7 +11,8 @@
 use super::*;
 use crate::text::decorations::FieldDecorations;
 use crate::text::field::{line_left, Cursor, Geometry};
-use crate::text::{Paragraph, Spec, TextEngine};
+use crate::text::{Paragraph, Run, Spec, TextEngine};
+use exact_kernel::{text::text_attributes::TextAttributes, PropValue};
 use std::borrow::Cow;
 
 #[derive(Clone)]
@@ -41,6 +42,7 @@ pub(crate) struct PaintedField {
     pub(crate) scroll_max: (f32, f32),
     pub(super) transform: Transform,
     decorations: Option<Rc<FieldDecorations>>,
+    attributes: Option<Rc<FieldAttributes>>,
 }
 
 /// The kernel measures an editable value with its whitespace preserved.
@@ -67,6 +69,51 @@ fn field_decorations(
     )
 }
 
+struct FieldAttributes {
+    input: PropValue,
+    record: TextAttributes,
+    base: exact_kernel::TextStyle,
+}
+
+impl FieldAttributes {
+    fn of(node: &NodeRef<'_>, value: &str, previous: Option<&Rc<Self>>) -> Option<Rc<Self>> {
+        if value.is_empty() || node.props.str(PropId::SemanticTag) != Some("textarea") {
+            return None;
+        }
+        let input = node.props.get(PropId::TextAttributes)?;
+        let base = node.text_style();
+        if let Some(previous) =
+            previous.filter(|previous| previous.input == *input && previous.base == base)
+        {
+            return Some(previous.clone());
+        }
+        Some(Rc::new(Self {
+            input: input.clone(),
+            record: TextAttributes::decode(input.as_str()?)?,
+            base,
+        }))
+    }
+
+    fn project(&self, mut spec: Spec, value: &str) -> Spec {
+        use crate::text::markup::{STRIKE, UNDERLINE};
+        if !value.is_empty() {
+            spec.strut = Run::from_style("", self.base);
+            spec.runs = self
+                .record
+                .runs(value)
+                .into_iter()
+                .map(|(text, attributes)| {
+                    let mut run = Run::from_style(text, attributes.font(self.base));
+                    run.mark = u8::from(attributes.underline) * UNDERLINE
+                        | u8::from(attributes.strike) * STRIKE;
+                    run
+                })
+                .collect();
+        }
+        spec
+    }
+}
+
 impl PaintedField {
     pub(crate) fn editor_size(kernel: &exact_kernel::Kernel, node: &NodeRef<'_>) -> (f32, f32) {
         node.field_content_rect()
@@ -87,6 +134,7 @@ impl PaintedField {
         let content = Self::editor_size(kernel, node);
         let stamp = node.paragraph_stamp();
         let prior = previous.map(|field| field.paragraph.as_ref());
+        let prior_attributes = previous.and_then(|field| field.attributes.as_ref());
         let prior_decorations = previous.and_then(|field| field.decorations.as_ref());
         let previous = previous.filter(|f| {
             f.stamp
@@ -118,7 +166,10 @@ impl PaintedField {
                 let base = text_spec(&field_style(node), shown);
                 spec = match field_decorations(node, value, prior_decorations) {
                     Some(decorations) => decorations.project(base, shown).spec,
-                    None => base,
+                    None => match FieldAttributes::of(node, value, prior_attributes) {
+                        Some(attributes) => attributes.project(base, shown),
+                        None => base,
+                    },
                 };
                 &spec
             }
@@ -147,6 +198,7 @@ impl PaintedField {
         masked: bool,
         transform: Transform,
         decorations: Option<Rc<FieldDecorations>>,
+        attributes: Option<Rc<FieldAttributes>>,
         previous: Option<&PaintedField>,
     ) -> Self {
         if let Some(previous) = previous.filter(|_| multiline) {
@@ -247,6 +299,7 @@ impl PaintedField {
             scroll_max,
             transform,
             decorations,
+            attributes,
         }
     }
 
@@ -261,6 +314,9 @@ impl PaintedField {
         spec.runs = vec![run];
         if let Some(decorations) = &self.decorations {
             spec = decorations.project(spec, value).spec;
+        }
+        if let Some(attributes) = &self.attributes {
+            spec = attributes.project(spec, value);
         }
         let paragraph = text.edited_field(
             &spec,
@@ -277,6 +333,7 @@ impl PaintedField {
             self.masked,
             self.transform,
             self.decorations.clone(),
+            self.attributes.clone(),
             Some(self),
         );
         field.set_scroll(self.scroll);
@@ -536,6 +593,15 @@ impl Painter {
             }
             None => (spec, None, None, None),
         };
+        let attributes = FieldAttributes::of(
+            node,
+            value,
+            previous.and_then(|field| field.attributes.as_ref()),
+        );
+        let spec = match &attributes {
+            Some(attributes) => attributes.project(spec, shown),
+            None => spec,
+        };
         let paragraph = self.text.borrow_mut().paragraph_replacing(
             (node.id, 0),
             &spec,
@@ -605,6 +671,7 @@ impl Painter {
                     })
                     .collect(),
             ),
+            None if spec.runs.len() > 1 => Cow::Owned(vec![base; spec.runs.len()]),
             None => Cow::Borrowed(std::slice::from_ref(&base)),
         };
         let padding = inset_sides(outer, computed.border_widths());
@@ -619,6 +686,7 @@ impl Painter {
             node.props.str(PropId::Type) == Some("password"),
             ts,
             decorations,
+            attributes,
             previous,
         );
         field.stamp = node.paragraph_stamp();
@@ -632,6 +700,7 @@ impl Painter {
         #[cfg(windows)]
         if exact_ink::device::d3d11::fields::enabled()
             && field.decorations.is_none()
+            && field.attributes.is_none()
             && node.props.str(PropId::Markup) != Some("markdown")
             && matches!(
                 node.props.str(PropId::Type),
