@@ -47,6 +47,7 @@ struct App<D: DataSource> {
     min_size: (f32, f32),
     config: Config,
     titlebar: Option<titlebar::TitleBar>,
+    own_app: std::rc::Weak<std::cell::RefCell<App<D>>>,
     painter: PainterBoot,
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
@@ -317,6 +318,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         min_size: (opening.min_width, opening.min_height),
         config,
         titlebar: None,
+        own_app: Default::default(),
         painter,
         window: None,
         surface: None,
@@ -374,6 +376,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         presents: Default::default(),
     };
     let state = Rc::new(std::cell::RefCell::new(state));
+    state.borrow_mut().own_app = Rc::downgrade(&state);
     let result = event_loop.run_app(&mut file_drop::Window::new(state.clone()));
     let mut state = state.borrow_mut();
     if let Err(e) = result {
@@ -520,9 +523,13 @@ impl<D: DataSource + Default + 'static> App<D> {
             size.height as f32 / scale as f32,
         );
         let titlebar_changed = match &self.titlebar {
-            Some(bar) => bar.fit(p)?,
+            Some(bar) => bar.fit(window, p)?,
             None => false,
         };
+        if titlebar_changed && window.inner_size() != size {
+            window.request_redraw();
+            return Ok(());
+        }
         if titlebar_changed || self.scale != scale || p.viewport() != viewport {
             self.caret.clear();
             self.scale = scale;
@@ -534,6 +541,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         counters::service(counters::DRAW);
         let service_span = crate::probe::Span::new("draw service", counters::DRAW);
+        let generation = p.host().runner().generation();
         p.pump(now);
         // A presented frame: its tasks, then the hatches' ticks and due
         // `after`s (LLP 1075.003.000.001 §2.4).
@@ -544,6 +552,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         // moments this turn's commits and the window's new size caused; an
         // overlay published here is in the frame painted below.
         p.hatch_turn();
+        if titlebar::refit_replacement(&self.titlebar, window, p, generation)? {
+            return Ok(());
+        }
         let prepared_at = frame_started.elapsed().as_secs_f64() * 1000.;
         p.poll_images();
         drop(service_span);
@@ -621,7 +632,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         };
         let paint_ms = (paint.elapsed().as_secs_f64() * 1000. - direct_present_ms).max(0.);
         self.paint_ms += paint_ms;
-        let (handed, direct) = (frame.is_some() || direct_present_ms > 0., frame.is_none());
+        let direct = frame.is_none();
         let present = Instant::now();
         if let Some(frame) = frame {
             let surface = match &mut *surface {
@@ -650,8 +661,10 @@ impl<D: DataSource + Default + 'static> App<D> {
                 ));
             }
             for (out, pixel) in buffer.iter_mut().zip(frame.data().as_chunks::<4>().0) {
-                *out =
-                    (u32::from(pixel[0]) << 16) | (u32::from(pixel[1]) << 8) | u32::from(pixel[2]);
+                *out = 0xff00_0000
+                    | (u32::from(pixel[0]) << 16)
+                    | (u32::from(pixel[1]) << 8)
+                    | u32::from(pixel[2]);
             }
             if let Some(bar) = &self.titlebar {
                 bar.clear_gdi(&mut buffer, width.get() as usize);
@@ -669,10 +682,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             }
             pending.reveal()?;
         }
-        if painting && handed {
-            if let Some(bar) = &self.titlebar {
-                bar.presented(p);
-            }
+        if painting {
             self.presents.drew(p, direct, self.started);
             // Service work can make the next picture dirty before the idle lookup.
             self.tooltip.update(
@@ -997,7 +1007,12 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
         boot_phase("presenter-ready");
         match booted {
             Ok((mut p, warning)) => {
-                match titlebar::TitleBar::install(&window, &self.config.compat, &mut p) {
+                match titlebar::TitleBar::install(
+                    &window,
+                    &self.config.compat,
+                    &mut p,
+                    titlebar::app_hit(self.own_app.clone()),
+                ) {
                     Ok(bar) => self.titlebar = bar,
                     Err(error) => {
                         self.fail(events, error);

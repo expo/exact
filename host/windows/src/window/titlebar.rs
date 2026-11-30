@@ -1,11 +1,7 @@
 use exact_kernel::Rect;
-use exact_painted::{paint::PaintedBox, Presenter};
+use exact_painted::Presenter;
 use exact_runner::{viewport::DisplayMode, DataSource};
-use std::{
-    cell::{Cell, RefCell},
-    mem::size_of,
-    rc::Rc,
-};
+use std::{cell::Cell, mem::size_of, rc::Rc};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
@@ -14,7 +10,7 @@ use windows_sys::Win32::{
             DWMWA_CAPTION_BUTTON_BOUNDS,
         },
         Gdi::{
-            ClientToScreen, GetMonitorInfoW, MonitorFromRect, ScreenToClient, MONITORINFO,
+            GetMonitorInfoW, MapWindowPoints, MonitorFromRect, MONITORINFO,
             MONITOR_DEFAULTTONEAREST,
         },
     },
@@ -22,16 +18,17 @@ use windows_sys::Win32::{
         Controls::{
             MARGINS, STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN, STATE_SYSTEM_UNAVAILABLE,
         },
-        HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+        HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GetClientRect, GetWindowRect, IsWindowVisible, IsZoomed, SendMessageW, SetWindowPos,
-            HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-            NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZE, SM_CXSIZEFRAME, SM_CYCAPTION,
-            SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-            TITLEBARINFOEX, WM_ACTIVATE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED,
-            WM_GETTITLEBARINFOEX, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SETTINGCHANGE,
-            WM_SHOWWINDOW, WM_SIZE, WM_THEMECHANGED,
+            GetClientRect, GetWindowLongW, GetWindowRect, IsWindowVisible, IsZoomed, SendMessageW,
+            SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON,
+            HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
+            SM_CXSIZE, SM_CXSIZEFRAME, SM_CYCAPTION, SM_CYSIZEFRAME, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TITLEBARINFOEX, WINDOWPOS,
+            WM_ACTIVATE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETTITLEBARINFOEX,
+            WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE,
+            WM_THEMECHANGED, WM_WINDOWPOSCHANGING, WS_EX_LAYOUTRTL, WS_EX_NOREDIRECTIONBITMAP,
         },
     },
 };
@@ -43,13 +40,15 @@ use winit::{
 pub(super) struct TitleBar {
     frame: Rc<Frame>,
     cutout: Rc<dyn Fn() -> Option<[i32; 4]>>,
+    generation: Cell<Option<u64>>,
 }
 
-#[derive(Default)]
 struct Frame {
     geometry: Cell<Option<Geometry>>,
-    hits: RefCell<HitRegions>,
+    draggable: Box<dyn Fn(f32, f32) -> bool>,
     repaint: Cell<bool>,
+    dpi_caption: Cell<i32>,
+    enabled: Cell<bool>,
 }
 
 impl Frame {
@@ -63,59 +62,29 @@ impl Frame {
             self.repaint.set(true);
         }
     }
-}
 
-#[derive(Default)]
-struct HitRegions {
-    area: Option<Rect>,
-    boxes: Vec<(PaintedBox, bool)>,
-}
-
-impl HitRegions {
-    fn draggable(&self, x: f32, y: f32) -> bool {
-        self.area.is_some_and(|area| {
-            x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height
-        }) && self
-            .boxes
-            .iter()
-            .find(|(b, _)| b.contains(x, y))
-            .is_some_and(|(_, drag)| *drag)
-    }
-}
-
-impl TitleBar {
-    pub(super) fn install(
-        window: &Window,
-        compat: &str,
-        presenter: &mut Presenter<impl DataSource>,
-    ) -> Result<Option<Self>, String> {
-        if window.fullscreen().is_some()
-            || serde_json::from_str::<serde_json::Value>(compat)
-                .ok()
-                .and_then(|json| json["windowControlsOverlay"].as_bool())
-                != Some(true)
-            || !presenter.uses_window_drag_regions()
-        {
-            return Ok(None);
-        }
-        let Some(hwnd) = hwnd(window) else {
-            return Ok(None);
-        };
-        let frame = Rc::new(Frame::default());
-        let source = frame.clone();
-        let bar = Self {
-            frame,
-            cutout: Rc::new(move || source.unpainted()),
-        };
+    unsafe fn activate(&self, hwnd: HWND, requested: bool) -> Result<bool, String> {
         unsafe {
-            if !extend_frame(hwnd) {
-                return Ok(None);
+            if requested && !extend_frame(hwnd) {
+                return Ok(false);
             }
-            let data = Rc::into_raw(bar.frame.clone());
-            if SetWindowSubclass(hwnd, Some(message), 0, data as usize) == 0 {
-                drop(Rc::from_raw(data));
-                DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
-                return Ok(None);
+            let previous = self.enabled.replace(requested);
+            if !requested {
+                let glass =
+                    if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_NOREDIRECTIONBITMAP != 0 {
+                        -1
+                    } else {
+                        0
+                    };
+                DwmExtendFrameIntoClientArea(
+                    hwnd,
+                    &MARGINS {
+                        cxLeftWidth: glass,
+                        cxRightWidth: glass,
+                        cyTopHeight: glass,
+                        cyBottomHeight: glass,
+                    },
+                );
             }
             if SetWindowPos(
                 hwnd,
@@ -127,46 +96,106 @@ impl TitleBar {
                 SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
             ) == 0
             {
-                RemoveWindowSubclass(hwnd, Some(message), 0);
+                self.enabled.set(previous);
+                return Err(format!(
+                    "title bar frame: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            if requested {
+                self.refresh(hwnd);
+            } else {
+                self.geometry.set(None);
+            }
+            self.repaint.set(true);
+            Ok(true)
+        }
+    }
+}
+
+impl TitleBar {
+    pub(super) fn install(
+        window: &Window,
+        compat: &str,
+        presenter: &mut Presenter<impl DataSource>,
+        draggable: impl Fn(f32, f32) -> bool + 'static,
+    ) -> Result<Option<Self>, String> {
+        if window.fullscreen().is_some()
+            || serde_json::from_str::<serde_json::Value>(compat)
+                .ok()
+                .and_then(|json| json["windowControlsOverlay"].as_bool())
+                != Some(true)
+        {
+            return Ok(None);
+        }
+        let Some(hwnd) = hwnd(window) else {
+            return Ok(None);
+        };
+        let frame = Rc::new(Frame {
+            geometry: Cell::new(None),
+            draggable: Box::new(draggable),
+            repaint: Cell::new(false),
+            dpi_caption: Cell::new(0),
+            enabled: Cell::new(false),
+        });
+        let source = frame.clone();
+        let bar = Self {
+            frame,
+            cutout: Rc::new(move || source.unpainted()),
+            generation: Cell::new(None),
+        };
+        unsafe {
+            let data = Rc::into_raw(bar.frame.clone());
+            if SetWindowSubclass(hwnd, Some(message), 0, data as usize) == 0 {
                 drop(Rc::from_raw(data));
-                DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
                 return Ok(None);
             }
         }
-        unsafe { bar.frame.refresh(hwnd) };
-        bar.fit(presenter)?;
-        let mut preferences = presenter.host().runner().viewport().preferences;
-        preferences.display_mode = DisplayMode::WindowControlsOverlay;
-        if let Some(error) = presenter.set_preferences(preferences) {
-            return Err(error);
-        }
+        bar.fit(window, presenter)?;
         Ok(Some(bar))
     }
 
-    /// The client area and the caption can change independently across a resize or DPI change.
-    pub(super) fn fit(&self, presenter: &mut Presenter<impl DataSource>) -> Result<bool, String> {
+    pub(super) fn fit(
+        &self,
+        window: &Window,
+        presenter: &mut Presenter<impl DataSource>,
+    ) -> Result<bool, String> {
+        let generation = presenter.host().runner().generation();
+        let mut changed_frame = false;
+        if self.generation.replace(Some(generation)) != Some(generation) {
+            if let Some(hwnd) = hwnd(window) {
+                let enabled = self.frame.enabled.get();
+                let requested = presenter.uses_window_drag_regions();
+                if requested != enabled {
+                    changed_frame = unsafe { self.frame.activate(hwnd, requested) }?;
+                }
+            }
+        }
         if self.frame.repaint.replace(false) {
             presenter.repaint();
         }
-        let geometry = self.frame.geometry.get();
-        let area = geometry.as_ref().map(|g| {
-            let scale = 96.0 / g.dpi as f32;
-            Rect::new(
-                0.,
-                g.area.top as f32 * scale,
-                g.area.right as f32 * scale,
-                (g.area.bottom - g.area.top) as f32 * scale,
-            )
-        });
+        let area = self.frame.geometry.get().map(Geometry::logical_area);
         let kernel = presenter.host_mut().runner_mut().kernel_mut();
-        if kernel.env().titlebar_area == area {
-            return Ok(false);
+        let changed_area = kernel.env().titlebar_area != area;
+        if changed_area {
+            let env = kernel.env().with_titlebar_area(area);
+            kernel
+                .set_env(env)
+                .map_err(|error| format!("title bar: {error:?}"))?;
         }
-        let env = kernel.env().with_titlebar_area(area);
-        kernel
-            .set_env(env)
-            .map_err(|error| format!("title bar: {error:?}"))?;
-        Ok(true)
+        let mut preferences = presenter.host().runner().viewport().preferences;
+        let mode = if self.frame.enabled.get() {
+            DisplayMode::WindowControlsOverlay
+        } else {
+            DisplayMode::Standalone
+        };
+        if preferences.display_mode != mode {
+            preferences.display_mode = mode;
+            if let Some(error) = presenter.set_preferences(preferences) {
+                return Err(error);
+            }
+        }
+        Ok(changed_frame || changed_area)
     }
 
     pub(super) fn clear_gdi(&self, pixels: &mut [u32], width: usize) {
@@ -184,13 +213,39 @@ impl TitleBar {
             row[left..right].fill(0);
         }
     }
+}
 
-    pub(super) fn presented(&self, presenter: &Presenter<impl DataSource>) {
-        let boxes = presenter.title_bar_regions();
-        let mut hits = self.frame.hits.borrow_mut();
-        hits.area = presenter.host().kernel().env().titlebar_area;
-        hits.boxes = boxes;
+pub(super) fn app_hit<D: DataSource + 'static>(
+    weak: std::rc::Weak<std::cell::RefCell<super::App<D>>>,
+) -> impl Fn(f32, f32) -> bool + 'static {
+    move |x, y| {
+        let Some(app) = weak.upgrade() else {
+            return false;
+        };
+        let Ok(app) = app.try_borrow() else {
+            return false;
+        };
+        app.presenter
+            .as_ref()
+            .is_some_and(|p| p.window_drag_hit(x, y))
     }
+}
+
+pub(super) fn refit_replacement(
+    titlebar: &Option<TitleBar>,
+    window: &Window,
+    presenter: &mut Presenter<impl DataSource>,
+    previous: u64,
+) -> Result<bool, String> {
+    let Some(bar) = titlebar.as_ref() else {
+        return Ok(false);
+    };
+    let changed =
+        previous != presenter.host().runner().generation() && bar.fit(window, presenter)?;
+    if changed {
+        window.request_redraw();
+    }
+    Ok(changed)
 }
 
 fn hwnd(window: &Window) -> Option<HWND> {
@@ -228,18 +283,27 @@ struct Geometry {
     dpi: u32,
 }
 
+impl Geometry {
+    fn logical_area(self) -> Rect {
+        let scale = 96.0 / self.dpi as f32;
+        let area = self.area;
+        Rect::new(
+            area.left as f32 * scale,
+            area.top as f32 * scale,
+            (area.right - area.left) as f32 * scale,
+            (area.bottom - area.top) as f32 * scale,
+        )
+    }
+}
+
 /// Title-bar area in client pixels. DWM reports its buttons in window coordinates.
 unsafe fn geometry(hwnd: HWND) -> Option<Geometry> {
     let mut client = RECT::default();
     let mut window = RECT::default();
-    let mut origin = POINT::default();
-    if unsafe {
-        GetClientRect(hwnd, &mut client) == 0
-            || GetWindowRect(hwnd, &mut window) == 0
-            || ClientToScreen(hwnd, &mut origin) == 0
-    } {
+    if unsafe { GetClientRect(hwnd, &mut client) == 0 || GetWindowRect(hwnd, &mut window) == 0 } {
         return None;
     }
+    let origin = unsafe { client_origin(hwnd, client) };
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     if dpi == 0 {
         return None;
@@ -269,33 +333,84 @@ unsafe fn geometry(hwnd: HWND) -> Option<Geometry> {
     } && grouped.left >= 0)
         .then(|| client_rect(grouped, x, y, client))
         .flatten();
-    let buttons = caption_bounds(grouped, &maximized_buttons).map_or_else(
-        || {
-            // DWM does not report caption bounds for a hidden window.
-            let width = unsafe { GetSystemMetricsForDpi(SM_CXSIZE, dpi) } * 3;
-            let height = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) };
-            [
-                (client.right - width).max(0),
-                resize_top,
-                client.right,
-                (resize_top + height).min(client.bottom),
-            ]
-        },
-        |r| [r.left, r.top, r.right, r.bottom],
-    );
+    let width = unsafe { GetSystemMetricsForDpi(SM_CXSIZE, dpi) } * 3;
+    let height = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) };
+    let complete = maximized_buttons.iter().all(Option::is_some);
+    let group = grouped.or_else(|| {
+        (!complete).then(|| {
+            // With no complete native measurement, reserve all three controls on
+            // the side indicated by the individual rectangle or ordinary HWND layout.
+            let left_side = maximized_buttons.iter().flatten().next().map_or_else(
+                || unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYOUTRTL != 0 },
+                |(r, _)| r.left < client.right - r.right,
+            );
+            let width = width.min(client.right);
+            let left = if left_side { 0 } else { client.right - width };
+            RECT {
+                left,
+                top: resize_top,
+                right: left + width,
+                bottom: (resize_top + height).min(client.bottom),
+            }
+        })
+    });
+    let bounds = caption_bounds(group, &maximized_buttons)?;
+    let buttons = [bounds.left, bounds.top, bounds.right, bounds.bottom];
     let [left, top, right, bottom] = buttons;
-    let top = top.max(resize_top);
     Some(Geometry {
-        area: RECT {
-            right: left,
-            top,
-            bottom: bottom.max(top),
-            ..Default::default()
-        },
-        buttons: (left < right && buttons[1] < bottom).then_some(buttons),
+        area: available_area(client.right, buttons, resize_top),
+        buttons: (left < right && top < bottom).then_some(buttons),
         dpi,
         maximized_buttons,
     })
+}
+
+fn available_area(width: i32, [left, top, right, bottom]: [i32; 4], resize_top: i32) -> RECT {
+    let (left, right) = if left >= width - right {
+        (0, left)
+    } else {
+        (right, width)
+    };
+    let top = top.max(resize_top);
+    RECT {
+        left,
+        top,
+        right,
+        bottom: bottom.max(top),
+    }
+}
+
+unsafe fn client_origin(hwnd: HWND, mut client: RECT) -> POINT {
+    // With two points, MapWindowPoints normalizes a mirrored client rectangle.
+    unsafe {
+        MapWindowPoints(
+            hwnd,
+            std::ptr::null_mut(),
+            (&mut client as *mut RECT).cast(),
+            2,
+        )
+    };
+    POINT {
+        x: client.left,
+        y: client.top,
+    }
+}
+
+fn corrected_height(height: i32, stock_caption: i32) -> i32 {
+    height.saturating_sub(stock_caption).max(1)
+}
+
+fn caption_at_dpi(hwnd: HWND, dpi: u32) -> i32 {
+    let mut stock = RECT::default();
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if AdjustWindowRectExForDpi(&mut stock, style, 0, ex_style, dpi) != 0 {
+            (-stock.top).max(0)
+        } else {
+            0
+        }
+    }
 }
 
 fn client_rect(rect: RECT, x: i32, y: i32, client: RECT) -> Option<RECT> {
@@ -380,6 +495,10 @@ unsafe extern "system" fn message(
             drop(Rc::from_raw(data as *const Frame));
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
+        let frame = &*(data as *const Frame);
+        if !frame.enabled.get() {
+            return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
         if msg == WM_NCCALCSIZE && wparam != 0 {
             let params = lparam as *mut NCCALCSIZE_PARAMS;
             let window = (*params).rgrc[0];
@@ -400,10 +519,29 @@ unsafe extern "system" fn message(
             }
             return 0;
         }
-        let frame = &*(data as *const Frame);
         match msg {
+            WM_DPICHANGED => {
+                let previous = frame.dpi_caption.replace(if IsZoomed(hwnd) == 0 {
+                    caption_at_dpi(hwnd, wparam as u16 as u32)
+                } else {
+                    0
+                });
+                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                frame.dpi_caption.set(previous);
+                extend_frame(hwnd);
+                frame.refresh(hwnd);
+                return result;
+            }
+            WM_WINDOWPOSCHANGING => {
+                let position = &mut *(lparam as *mut WINDOWPOS);
+                if position.flags & SWP_NOSIZE == 0 {
+                    let caption = frame.dpi_caption.take();
+                    if caption > 0 {
+                        position.cy = corrected_height(position.cy, caption);
+                    }
+                }
+            }
             WM_ACTIVATE
-            | WM_DPICHANGED
             | WM_DWMCOMPOSITIONCHANGED
             | WM_SHOWWINDOW
             | WM_SETTINGCHANGE
@@ -439,7 +577,7 @@ unsafe extern "system" fn message(
 
 unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, frame: &Frame) -> LRESULT {
     unsafe {
-        let mut point = POINT {
+        let point = POINT {
             x: point as i16 as i32,
             y: (point >> 16) as i16 as i32,
         };
@@ -466,9 +604,18 @@ unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, frame: &Frame) -> LRES
                 HTTOP
             } as LRESULT;
         }
-        if native != HTCLIENT as LRESULT || ScreenToClient(hwnd, &mut point) == 0 {
+        if native != HTCLIENT as LRESULT {
             return native;
         }
+        let mut client = RECT::default();
+        if GetClientRect(hwnd, &mut client) == 0 {
+            return native;
+        }
+        let origin = client_origin(hwnd, client);
+        let point = POINT {
+            x: point.x - origin.x,
+            y: point.y - origin.y,
+        };
         if maximized {
             for (rect, hit) in geometry.maximized_buttons.iter().flatten() {
                 if *hit != 0
@@ -482,11 +629,7 @@ unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, frame: &Frame) -> LRES
             }
         }
         let scale = 96.0 / dpi as f32;
-        if frame
-            .hits
-            .borrow()
-            .draggable(point.x as f32 * scale, point.y as f32 * scale)
-        {
+        if (frame.draggable)(point.x as f32 * scale, point.y as f32 * scale) {
             HTCAPTION as LRESULT
         } else {
             native
@@ -495,48 +638,4 @@ unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, frame: &Frame) -> LRES
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_partial_maximized_caption_measurement_keeps_the_whole_strip() {
-        let client = RECT {
-            right: 1_000,
-            bottom: 600,
-            ..Default::default()
-        };
-        let group = client_rect(
-            RECT {
-                left: 867,
-                top: 0,
-                right: 1_012,
-                bottom: 54,
-            },
-            -13,
-            -13,
-            client,
-        );
-        let close = client_rect(
-            RECT {
-                left: 1932,
-                top: 25,
-                right: 1980,
-                bottom: 81,
-            },
-            -980,
-            -25,
-            client,
-        )
-        .unwrap();
-        assert_eq!(
-            [close.left, close.top, close.right, close.bottom],
-            [952, 0, 1000, 56]
-        );
-        let union =
-            caption_bounds(group, &[None, None, Some((close, HTCLOSE as LRESULT))]).unwrap();
-        assert_eq!(
-            [union.left, union.top, union.right, union.bottom],
-            [854, 0, 1000, 56]
-        );
-    }
-}
+mod tests;

@@ -116,6 +116,11 @@ impl Window {
         self
     }
 
+    /// The physical client region the OS paints itself, when it owns one.
+    pub fn unpainted_rect(&self) -> Option<[i32; 4]> {
+        self.unpainted.as_ref().and_then(|read| read())
+    }
+
     pub fn hwnd(&self) -> usize {
         self.hwnd.0 as usize
     }
@@ -630,6 +635,23 @@ impl D3d11 {
                     },
                 )
                 .map_err(|_| Error::Invalid("composition quad".into()))?;
+            if let Some([left, top, right, bottom]) = unpainted {
+                let rect = [
+                    left as f32,
+                    top as f32,
+                    (right - left) as f32,
+                    (bottom - top) as f32,
+                ];
+                let mut clear = Instance::rounded(rect, [0.; 4], [0.; 4]);
+                clear.flags |= flags::REPLACE;
+                encoder
+                    .push_unclipped_in(
+                        clear,
+                        Bindings::default(),
+                        crate::instance::Scissor::from_rect(rect),
+                    )
+                    .map_err(|_| Error::Invalid("composition cutout".into()))?;
+            }
             let mut frame = encoder.finish();
             frame.batches[0].replace = !opaque;
             let view = view.unwrap();
@@ -640,20 +662,6 @@ impl D3d11 {
                 Some(if opaque { background } else { [0.; 4] }),
                 None,
             )?;
-            if let Some([left, top, right, bottom]) = unpainted {
-                use windows::Win32::Foundation::RECT;
-                let context: ID3D11DeviceContext1 = self.context.cast()?;
-                context.ClearView(
-                    &view,
-                    &[0.; 4],
-                    Some(&[RECT {
-                        left,
-                        top,
-                        right,
-                        bottom,
-                    }]),
-                );
-            }
             let status = swap.Present(1, DXGI_PRESENT(0));
             let composition = self.composition.as_mut().unwrap();
             did_present = complete_present(

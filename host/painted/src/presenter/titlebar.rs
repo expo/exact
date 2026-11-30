@@ -10,39 +10,27 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// Painted hit areas in front-to-back order. The closest authored app
-    /// region on the hit's ancestor path decides whether it moves the window.
-    pub fn title_bar_regions(&self) -> Vec<(PaintedBox, bool)> {
-        let kernel = self.host.kernel();
-        let Some(area) = kernel.env().titlebar_area else {
-            return Vec::new();
-        };
-        if self.top_open() || self.menu.is_some() || self.sheet_open() {
-            return Vec::new();
+    /// Classify a native window drag using the last painted pointer geometry.
+    /// The window procedure may call this while it owns the window's input.
+    pub fn window_drag_hit(&self, x: f32, y: f32) -> bool {
+        if !self.display.contains(x, y)
+            || self.top_open()
+            || self.menu.is_some()
+            || self.sheet_open()
+        {
+            return false;
         }
-        self.boxes
-            .iter()
-            .rev()
-            .filter(|b| b.visible && b.pointer_hit)
-            .filter(|b| {
-                let (x, y, w, h) = b.hit_rect();
-                x < area.x + area.width
-                    && x + w > area.x
-                    && y < area.y + area.height
-                    && y + h > area.y
-            })
-            .map(PaintedBox::for_hit)
-            .map(|b| {
-                let mut view = Some(b.id);
-                while let Some(node) = view.and_then(|id| kernel.node(id)) {
-                    if node.style.mask.has(StyleId::AppRegion) {
-                        return (b, node.style.app_region == AppRegion::Drag);
-                    }
-                    view = node.parent;
-                }
-                (b, false)
-            })
-            .collect()
+        let Some(id) = self.painted_hit(&self.boxes, x, y, PaintHit::Published) else {
+            return false;
+        };
+        let mut cursor = Some(self.inline_hit(id, x, y).unwrap_or(id));
+        while let Some(node) = cursor.and_then(|id| self.host.kernel().node(id)) {
+            if node.style.mask.has(StyleId::AppRegion) {
+                return node.style.app_region == AppRegion::Drag;
+            }
+            cursor = node.parent;
+        }
+        false
     }
 }
 
@@ -60,9 +48,9 @@ mod tests {
     picked = true
   view
     column width=240 height=80
-      row width="env(titlebar-area-width, 0px)" height="env(titlebar-area-height, 0px)" margin-top="env(titlebar-area-y, 0px)" app-region="drag"
+      row width="env(titlebar-area-width, 0px)" height=64 margin-top="env(titlebar-area-y, 0px)" app-region="drag"
         box width=70 height=32 app-region="no-drag"
-          button "Choose" press=choose width=70 height=32
+          button "Choose" press=choose width=70 height=32 -exact-hit-slop-right=8
 "#,
         );
         let (mut presenter, error) = Presenter::boot_with_fixture_fonts(
@@ -85,16 +73,11 @@ mod tests {
         assert_eq!(presenter.resize(240., 80.), None);
         presenter.frame();
 
-        let regions = presenter.title_bar_regions();
-        let at = |x, y| {
-            regions
-                .iter()
-                .find(|(b, _)| b.contains(x, y))
-                .map(|(_, drag)| *drag)
-        };
-        assert_eq!(at(10., 20.), Some(false));
-        assert_eq!(at(100., 20.), Some(true));
-        assert_ne!(at(160., 20.), Some(true));
-        assert_ne!(at(100., 2.), Some(true));
+        assert!(!presenter.window_drag_hit(10., 20.));
+        assert!(!presenter.window_drag_hit(75., 20.));
+        assert!(presenter.window_drag_hit(100., 20.));
+        assert!(presenter.window_drag_hit(100., 48.));
+        assert!(!presenter.window_drag_hit(160., 20.));
+        assert!(!presenter.window_drag_hit(100., 2.));
     }
 }

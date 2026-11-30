@@ -268,10 +268,12 @@ If the manifest's
 the session's own gets the platform's tall title row: an empty unified toolbar over
 the page, whatever its `viewport-fit`. The area is that row beside the traffic lights,
 and `exactViewport().displayMode` is `window-controls-overlay`. On Windows an app
-with an authored app region can extend into the title bar beside the native caption buttons
-and report the same display mode. Mark the ground that moves the window with `app-region="drag"`. A nested control
-can take input with `app-region="no-drag"`. The closest declaration wins. Keep a
-usable drag area on every screen that shows the overlay.
+with an authored app region can extend into the title bar beside the native caption
+buttons. Windows reports the overlay display mode after the native window negotiates
+it, before the first frame. Mark the ground that moves the window with
+`app-region="drag"`. A nested control can take input with `app-region="no-drag"`.
+The closest declaration wins. Keep a usable drag area on every screen that shows
+the overlay.
 Chrome gives the same environment names to an installed app. When the area is
 undefined, as in a browser tab, `env(titlebar-area-height, 0px)` takes its fallback.
 

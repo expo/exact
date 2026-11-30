@@ -30,7 +30,7 @@ pub(super) struct Layers {
 }
 
 impl Surfaces {
-    pub(crate) fn detach_painter_window(&mut self) {
+    fn detach_window_canvas(&mut self) {
         if let Some(abi) = self
             .window_artifact
             .take()
@@ -39,6 +39,10 @@ impl Surfaces {
             unsafe { abi.symbol::<unsafe extern "C" fn()>(b"gpu_window_detach")() };
         }
         self.window_layers = None;
+    }
+
+    pub(crate) fn detach_painter_window(&mut self) {
+        self.detach_window_canvas();
         self.direct_window = None;
         self.startup_device = None;
         self.preparing_device = None;
@@ -46,6 +50,13 @@ impl Surfaces {
     }
 
     pub(super) fn window_canvas(&self) -> Option<u32> {
+        if self
+            .window_owner
+            .as_ref()
+            .is_some_and(|window| window.unpainted_rect().is_some())
+        {
+            return None;
+        }
         if self.canvases.len() != 1 {
             return None;
         }
@@ -78,6 +89,9 @@ impl<D: DataSource> Presenter<D> {
             self.attach_painter_window(window.clone(), window_pixels(self))?;
         }
         self.surfaces.window_owner = Some(window.clone());
+        if window.unpainted_rect().is_some() {
+            self.surfaces.detach_window_canvas();
+        }
         if let Some(mut direct) = self.surfaces.direct_window.take() {
             let frame = direct.frame(self);
             self.surfaces.direct_window = Some(direct);
@@ -89,19 +103,13 @@ impl<D: DataSource> Presenter<D> {
             .flatten();
         if let Some(view) = candidate {
             let artifact = &self.surfaces.canvases[&view].artifact;
-            if let Some(previous) = self
+            if self
                 .surfaces
                 .window_artifact
                 .as_ref()
-                .filter(|old| *old != artifact)
+                .is_some_and(|old| old != artifact)
             {
-                if let Some(abi) = self.surfaces.abis.get(previous) {
-                    unsafe {
-                        abi.symbol::<unsafe extern "C" fn()>(b"gpu_window_detach")();
-                    }
-                }
-                self.surfaces.window_artifact = None;
-                self.surfaces.window_layers = None;
+                self.surfaces.detach_window_canvas();
             }
             let cached = !self.dirty()
                 && self.surfaces.placements(&self.host, true).is_empty()

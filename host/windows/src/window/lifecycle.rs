@@ -407,7 +407,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         self.scale = window.scale_factor();
         if !self.minimized {
             if let Some(bar) = &self.titlebar {
-                if let Err(error) = bar.fit(p) {
+                if let Err(error) = bar.fit(window, p) {
                     eprintln!("exact-windows: {error}");
                 }
             }
