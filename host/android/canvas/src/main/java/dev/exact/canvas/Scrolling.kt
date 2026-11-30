@@ -317,6 +317,7 @@ internal class Scrolling(private val view: ExactView) {
     /** This sequence no longer belongs to scrolling; unrelated refreshes and edge effects stay visible. */
     fun yieldToHosted() {
         settleSheet(0f)
+        dismissal.lifted(0f)
         caughtSharedFling = false
         zooming.stopped()
         if (mode == WATCHING || mode == DRAGGING) mode = IDLE
@@ -526,7 +527,7 @@ internal class Scrolling(private val view: ExactView) {
         val fingerVelocity = if (listTakesRelease) 0f else -velocity
         tell { Native.sheetDrag(s.id, s.generation, s.top, true, fingerVelocity) }
         view.tick()
-        return s.top > s.highest && (velocity > 0f || active.all { it.at(false) <= 0f })
+        return !listTakesRelease
     }
 
     /** The finger moved [delta] px along the drag's axis (toward the end positive), at ([x], [y]). */
