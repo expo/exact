@@ -22,6 +22,13 @@ shape Listed
   readAt: option<number>
   placements: string[]
 
+shape OtherChoice
+  book: option<string>
+
+shape OtherPlaced
+  readAt: option<number>
+  placements: OtherChoice[]
+
 shape Titled
   book: string
 
@@ -128,18 +135,35 @@ fn placed_widgets_in_another_file_answers_the_configuration_its_widget_injects()
     }
 }
 
-/// A frame of the reading component leaves the widget's component out of
-/// the file, so the answer's placements are held to the rule the
-/// configuration's inject follows: one field per row, of the row's type.
-/// The kind is still checked there.
 #[test]
 fn a_frame_without_the_widgets_component_builds() {
     for (resource, answer, refusal) in [
         ("kind=\"card\"", "Placed", None),
-        ("kind=\"cards\"", "Placed", Some("names no widget of app.json")),
-        ("kind=\"card\"", "Listed", Some("`placed` answers `readAt: option<number>` and `placements` of a shape with one field per row of widget `card`: `book`")),
-        ("kind=\"card\"", "Retitled", Some("one field per row of widget `card`: `book`")),
-        ("kind=\"card\"", "Choice", Some("`placed` answers `readAt: option<number>` and `placements`")),
+        (
+            "kind=\"cards\"",
+            "Placed",
+            Some("names no widget of app.json"),
+        ),
+        (
+            "kind=\"card\"",
+            "OtherPlaced",
+            Some("the shape widget `card` injects"),
+        ),
+        (
+            "kind=\"card\"",
+            "Listed",
+            Some("the shape widget `card` injects"),
+        ),
+        (
+            "kind=\"card\"",
+            "Retitled",
+            Some("the shape widget `card` injects"),
+        ),
+        (
+            "kind=\"card\"",
+            "Choice",
+            Some("the shape widget `card` injects"),
+        ),
     ] {
         let dir = app("frame", resource, answer, SLOT, "");
         let frame = dir.join("frames/stats.contract");

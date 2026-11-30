@@ -1,9 +1,13 @@
 use super::refusal;
 use crate::{CompileError, Manifest};
-use contract_syntax::{Expr, File, TypeExpr};
+use contract_syntax::{Component, Expr, File, TypeExpr};
 use std::path::Path;
 
-pub(crate) fn check(file: &File, app_root: &Path) -> Result<(), Vec<CompileError>> {
+pub(crate) fn check(
+    file: &File,
+    app_root: &Path,
+    frame_components: Option<&[Component]>,
+) -> Result<(), Vec<CompileError>> {
     let sources: Vec<(&str, String)> = (file.modules.iter())
         .filter_map(|m| Some((m.name.as_str(), m.answers_widget()?)))
         .collect();
@@ -61,12 +65,7 @@ pub(crate) fn check(file: &File, app_root: &Path) -> Result<(), Vec<CompileError
             errors.push(fail(format!("widget `{kind}` has no configuration, so its placements carry nothing to read; read a widget with a `configuration`")));
             continue;
         }
-        let parameters = widget.configuration.iter().flat_map(|c| &c.parameters);
         let answer = match &resource.shape {
-            TypeExpr::Named(name, _) => file.shapes.iter().find(|s| &s.name == name),
-            _ => None,
-        };
-        let shape = |item: &TypeExpr| match item {
             TypeExpr::Named(name, _) => file.shapes.iter().find(|s| &s.name == name),
             _ => None,
         };
@@ -85,27 +84,10 @@ pub(crate) fn check(file: &File, app_root: &Path) -> Result<(), Vec<CompileError
                         })
             })
         };
-        // A frame's file holds only its own tree: without the widget's
-        // component, the placements follow the rule its inject follows.
-        if !file.components.iter().any(|c| c.name == widget.component) {
-            let fits = |item: &TypeExpr| {
-                shape(item).is_some_and(|record| {
-                    record.fields.len() == parameters.clone().count()
-                        && parameters.clone().all(|p| {
-                            (record.fields.iter())
-                                .any(|f| f.name == p.name && super::entry::field_fits(p, &f.ty))
-                        })
-                })
-            };
-            if !answers(&fits) {
-                let rows = parameters
-                    .map(|p| format!("`{}`", p.name))
-                    .collect::<Vec<_>>();
-                errors.push(fail(format!("`{}` answers `readAt: option<number>` and `placements` of a shape with one field per row of widget `{kind}`: {}", resource.name, rows.join(", "))));
-            }
-            continue;
-        }
-        let Some(injected) = injected(file, &widget.component) else {
+        let Some(injected) = injected(
+            frame_components.unwrap_or(&file.components),
+            &widget.component,
+        ) else {
             errors.push(fail(format!("widget `{kind}` reads its configuration in no component, so `{}` has no shape to answer; inject `{}: <shape>` in `{}` or one it uses", resource.name, super::CONFIGURATION_SLOT, widget.component)));
             continue;
         };
@@ -120,10 +102,10 @@ pub(crate) fn check(file: &File, app_root: &Path) -> Result<(), Vec<CompileError
     }
 }
 
-fn injected(file: &File, component: &str) -> Option<String> {
-    let index = file.components.iter().position(|c| c.name == component)?;
+fn injected(components: &[Component], component: &str) -> Option<String> {
+    let index = components.iter().position(|c| c.name == component)?;
     let mut tree = File {
-        components: file.components.clone(),
+        components: components.to_vec(),
         ..File::default()
     };
     tree.retain_component_tree(index);
