@@ -36,6 +36,8 @@ class ScrollTouchTest {
     class Thread {
         /** Each touch exact2 heard: 0 down, 1 up, 2 move, 3 cancel. */
         val touches = ArrayList<Int>()
+        val touchWaits = ArrayList<Pair<Int, Long>>()
+        val fingers = ArrayList<Pair<Int, Int>>()
         /** How far the reader moved each scroller, by id. */
         val moved = HashMap<Int, Float>()
         var heightRelease: ((IntArray) -> Unit)? = null
@@ -47,10 +49,14 @@ class ScrollTouchTest {
         @Implementation fun under(x: Float, y: Float, done: (IntArray) -> Unit) { answers.addLast(done) }
         @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)?): Boolean {
             touches.add(action)
+            touchWaits.add(action to waitMs)
             if (action == MotionEvent.ACTION_UP) heightRelease = released
             return false
         }
-        @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float, waitMs: Long) = false
+        @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float, waitMs: Long): Boolean {
+            fingers.add(action to id)
+            return false
+        }
         /** What exact2 was told of the touch itself: down, then lifted. */
         val touching = ArrayList<Boolean>()
         @Implementation fun touching(on: Boolean) { touching.add(on) }
@@ -771,6 +777,52 @@ class ScrollTouchTest {
         touch(MotionEvent.ACTION_MOVE, 900f to 200f)
         assertEquals(-400f, thread.moved.getValue(1), 0.01f)
         touch(MotionEvent.ACTION_UP, 900f to 200f)
+    }
+
+    @Test fun twoFingerMoveDoesNotHijackParentVerticalScroll() {
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        // Horizontal claimed (touch-action: pan-y), vertical open to parent scroller.
+        answer(reply(scroller(1, 0f)).also { it[0] = 1 })
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+        // Spread vertically past touch slop with two fingers down: parent scroll must not steal the pinch.
+        touch(MotionEvent.ACTION_MOVE, 100f to 330f, 220f to 470f)
+        assertFalse("two-finger move must not start a single-finger parent scroll", view.scrolling().dragging())
+        assertNull(thread.moved[1])
+        assertFalse("parent scroll must not cancel exact2 during two-finger pinch", thread.touches.contains(3))
+    }
+
+    @Test fun multitouchHistoricalMovesDoNotBlockAndStopCancelsSecondaryFingers() {
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(reply().also { it[0] = 3 })
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+        thread.touchWaits.clear()
+
+        // Build a batched 2-finger MOVE with 2 historical samples before the current sample.
+        val props = Array(2) { k -> MotionEvent.PointerProperties().apply { id = k; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        fun coords(x0: Float, y0: Float, x1: Float, y1: Float) = arrayOf(
+            MotionEvent.PointerCoords().apply { x = x0; y = y0 },
+            MotionEvent.PointerCoords().apply { x = x1; y = y1 },
+        )
+        val batched = MotionEvent.obtain(0, time, MotionEvent.ACTION_MOVE, 2, props, coords(105f, 400f, 225f, 400f),
+            0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+        batched.addBatch(time + 4, coords(110f, 400f, 230f, 400f), 0)
+        batched.addBatch(time + 8, coords(115f, 400f, 235f, 400f), 0)
+        time += 12
+        view.dispatchTouchEvent(batched)
+        batched.recycle()
+
+        // Historical primary-finger samples (first two) must not block the UI thread with waitMs > 0.
+        assertEquals(3, thread.touchWaits.size)
+        assertEquals(0L, thread.touchWaits[0].second)
+        assertEquals(0L, thread.touchWaits[1].second)
+
+        // Primary finger lifts while secondary finger 1 remains down; stopping contacts must cancel finger 1.
+        touch(MotionEvent.ACTION_POINTER_UP, 115f to 400f, 235f to 400f, index = 0)
+        thread.fingers.clear()
+        val contacts = ExactView::class.java.getDeclaredField("contacts").apply { isAccessible = true }.get(view) as Contacts
+        contacts.stop()
+        assertTrue("expected ACTION_CANCEL for remaining secondary finger 1, got ${thread.fingers}",
+            thread.fingers.contains(3 to 1))
     }
 
     private fun ExactView.scrolling(): Scrolling =
