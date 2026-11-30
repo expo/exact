@@ -78,10 +78,17 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
             val s = target ?: return false
             if (!s.port.contains(d.focusX, d.focusY)) return false
             take(d.focusX, d.focusY)
-            endPan(0f, 0f)
+            val wasPanning = panning
+            val restX = s.at(true); val restY = s.at(false)
+            panning = false
             scaling = true; scaled = true
             focusX = d.focusX; focusY = d.focusY
-            host.tell { Native.zoom(s.id, 0, 1f, 0f, 0f, 0f, 0f) }
+            // End any active pan and begin the pinch in one owner turn so scroll_end_release cannot
+            // flush a spurious scrollend before zoom_pinch_began re-holds the scroll session.
+            host.tell {
+                if (wasPanning) Native.scrollDrag(s.id, true, 0f, 0f, true, restX, restY, false)
+                Native.zoom(s.id, 0, 1f, 0f, 0f, 0f, 0f)
+            }
             return true
         }
 
