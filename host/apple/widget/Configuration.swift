@@ -64,11 +64,11 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
     /// Started beside the refresh and never awaited (LLP 1126.005 D4): the timeline
     /// goes back as soon as the refresh has checked it against the store revision.
     private static func recordPlacements(kind: String, asked: [String: String]) {
-        let read = ExactPlacementsFile.Read()
-        WidgetCenter.shared.getCurrentConfigurations { result in
-            guard case .success(let infos) = result else { return read.failed(kind: kind) }
-            read.record(kind: kind, parameters: Intent.exactParameters, digest: Intent.exactDigest, asked: asked,
-                        saved: infos.filter { $0.kind == kind }.map { $0.widgetConfigurationIntent(of: Intent.self)?.exactSaved })
+        ExactPlacementsFile.record(kind: kind, parameters: Intent.exactParameters, digest: Intent.exactDigest, asked: asked) { done in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                guard case .success(let infos) = result else { return done(nil) }
+                done(infos.filter { $0.kind == kind }.map { $0.widgetConfigurationIntent(of: Intent.self)?.exactSaved })
+            }
         }
     }
     #endif

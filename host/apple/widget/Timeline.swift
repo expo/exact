@@ -210,24 +210,16 @@ func footprint() -> UInt64 {
 }
 #endif
 enum ExactPlacementsFile {
-    /// One read of WidgetKit's placed configurations, from the time it started.
-    struct Read {
-        let started = DispatchTime.now()
-        let readAt = WidgetPlacementRecords.milliseconds(Date())
-        let order = WidgetPlacementRecords.Order.next()
-        /// `saved` holds nil for a placement whose intent did not decode, which is left out.
-        /// `asked`, the configuration of the timeline the read was started for, is placed:
-        /// right after an edit WidgetKit's list can still lack it.
-        func record(kind: String, parameters: [String], digest: String, asked: [String: String], saved: [[String: String]?]) {
-            let listed = saved.compactMap { $0 }
-            let record = WidgetPlacementRecords.Record(parameters: parameters, digest: digest, listed: listed + [asked], readAt: readAt, order: order)
-            let write = WidgetPlacementRecords.record(kind: kind, record, root: WidgetContainer.root, appID: WidgetContainer.appID)
-            widgetLog.notice("placements \(kind, privacy: .public): listed=\(listed.count) unread=\(saved.count - listed.count) write=\(String(describing: write), privacy: .public) ms=\(elapsed)")
+    static func record(kind: String, parameters: [String], digest: String, asked: [String: String],
+                       query: (@escaping ([[String: String]?]?) -> Void) -> Void) {
+        WidgetPlacementRecords.recordRead(kind: kind, parameters: parameters, digest: digest, asked: asked,
+                                          root: WidgetContainer.root, appID: WidgetContainer.appID, query: query) { write, elapsed in
+            if let write {
+                widgetLog.notice("placements \(kind, privacy: .public): write=\(String(describing: write), privacy: .public) ms=\(elapsed)")
+            } else {
+                widgetLog.notice("placements \(kind, privacy: .public): WidgetKit did not list the configurations, ms=\(elapsed)")
+            }
         }
-        func failed(kind: String) {
-            widgetLog.notice("placements \(kind, privacy: .public): WidgetKit did not list the configurations, ms=\(elapsed)")
-        }
-        private var elapsed: Double { Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000 }
     }
 }
 // An entity parameter's choices are the entries the app published to the App Group

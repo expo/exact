@@ -16,6 +16,7 @@ final class WidgetPlacementsTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("placements-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         WidgetPlacements.marks = ["progress": mark, "cover": mark]
+        WidgetPlacements.active = false
         WidgetPlacements.activation = 0
         WidgetPlacements.reloadedIn = [:]
     }
@@ -175,6 +176,46 @@ final class WidgetPlacementsTests: XCTestCase {
         XCTAssertEqual(ask().books, [nil], "two placements that now give the same values are one configuration")
         publish(["b1": "reading", "b2": "done"])
         XCTAssertEqual(ask().books, ["b1", nil], "the saved choice is answered again when its entry is back")
+    }
+
+    func testTheProductionQueryStartsBeforeItsCallbackAndKeepsItsOwnConfiguration() {
+        var callbacks: [([[String: String]?]?) -> Void] = []
+        var writes: [WidgetPlacementRecords.Write?] = []
+        func start(_ asked: [String: String]) {
+            WidgetPlacementRecords.recordRead(kind: "progress", parameters: rows, digest: mark.digest, asked: asked, root: root, appID: nil,
+                query: { callbacks.append($0) }, completion: { write, _ in writes.append(write) })
+        }
+        start(piranesi)
+        start(finished)
+        XCTAssertNil(ask().readAt, "neither query has answered; starting it does not wait")
+        callbacks[1]([])
+        callbacks[0]([piranesi])
+        XCTAssertEqual(writes, [.placements, .kept])
+        XCTAssertEqual(ask().books, [nil], "the later timeline's own configuration was absent from WidgetKit's list")
+        start(piranesi)
+        callbacks[2]([finished, nil])
+        XCTAssertEqual(ask().books, [nil, "b1"], "the listed and requested configurations are both kept")
+        start(finished)
+        callbacks[3](nil)
+        XCTAssertNil(writes.last!)
+        XCTAssertEqual(ask().books, [nil, "b1"], "a failed query keeps the previous read")
+    }
+
+    func testAnInactiveReadDoesNotSpendTheNextActivationReload() {
+        WidgetPlacements.install(root: root, appID: nil)
+        #if os(macOS)
+        let prefix = "NSApplication"
+        #else
+        let prefix = "UIApplication"
+        #endif
+        NotificationCenter.default.post(name: Notification.Name(prefix + "DidBecomeActiveNotification"), object: nil)
+        NotificationCenter.default.post(name: Notification.Name(prefix + "WillResignActiveNotification"), object: nil)
+        _ = ask(kind: "cover")
+        XCTAssertTrue(reloads.isEmpty)
+        NotificationCenter.default.post(name: Notification.Name(prefix + "DidBecomeActiveNotification"), object: nil)
+        _ = ask(kind: "cover")
+        _ = ask(kind: "cover")
+        XCTAssertEqual(reloads, ["cover"])
     }
 
     func testEachActivationReloadsAKindOnceAndAsksTheReadersAgain() {

@@ -5,6 +5,7 @@ import ExactCore
 package enum WidgetPlacements {
     private static var installed = false
     /// The activations so far, and the one in which each kind was last reloaded.
+    static var active = false
     static var activation = 0
     static var reloadedIn: [String: Int] = [:]
     static var marks = (Bundle.main.object(forInfoDictionaryKey: "ExactWidgetParameters") as? [String: [String: Any]] ?? [:]).compactMapValues { kind -> WidgetPlacementRecords.Mark? in
@@ -26,7 +27,10 @@ package enum WidgetPlacements {
             DispatchQueue.main.async { answer(kind: kind, root: root, reply: reply) }
         }
         for name in ["UIApplicationDidBecomeActiveNotification", "NSApplicationDidBecomeActiveNotification"] {
-            center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in activation += 1; changed() }
+            center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in active = true; activation += 1; changed() }
+        }
+        for name in ["UIApplicationWillResignActiveNotification", "NSApplicationWillResignActiveNotification"] {
+            center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in active = false }
         }
         guard let appID else { return }
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
@@ -42,7 +46,7 @@ package enum WidgetPlacements {
     /// reads again; WidgetKit does not count a reload from the app in the foreground
     /// against the widget's budget. A launch that never became active reloads nothing.
     package static func answer(kind: String, root: URL?, reload: (String) -> Void = reloadKind, reply: @escaping ([String: Any]) -> Void) {
-        if activation > 0, reloadedIn[kind] != activation {
+        if active, reloadedIn[kind] != activation {
             reloadedIn[kind] = activation
             reload(kind)
         }
@@ -54,6 +58,6 @@ package enum WidgetPlacements {
     }
 
     private static func reloadKind(_ kind: String) {
-        DispatchQueue.main.async { WidgetContainer.reloadAfterStoreChange(kinds: [kind]) }
+        MainActor.assumeIsolated { WidgetContainer.reloadAfterStoreChange(kinds: [kind]) }
     }
 }

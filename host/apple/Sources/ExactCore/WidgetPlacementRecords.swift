@@ -83,6 +83,20 @@ public enum WidgetPlacementRecords {
         }
     }
 
+    public static func recordRead(kind: String, parameters: [String], digest: String, asked: [String: String], root: URL?, appID: String?,
+                                  query: (@escaping ([[String: String]?]?) -> Void) -> Void,
+                                  completion: @escaping (Write?, Double) -> Void) {
+        let started = DispatchTime.now()
+        let readAt = milliseconds(Date())
+        let order = Order.next()
+        query { saved in
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
+            guard let saved else { completion(nil, elapsed); return }
+            let record = Record(parameters: parameters, digest: digest, listed: saved.compactMap { $0 } + [asked], readAt: readAt, order: order)
+            completion(Self.record(kind: kind, record, root: root, appID: appID), elapsed)
+        }
+    }
+
     public struct Answer: Equatable {
         public var placements: [[String: String?]]
         public var readAt: Double?
