@@ -448,6 +448,11 @@ impl<D: DataSource> Presenter<D> {
             .is_some_and(|z| z.animation.is_some())
     }
 
+    /// Whether container `id` has an active shell pinch gesture.
+    pub(super) fn zoom_pinching(&self, id: ViewId) -> bool {
+        self.zooms.by.get(&id).is_some_and(|z| z.pinching)
+    }
+
     /// Each animated zoom's frame at `now`: geometric in the zoom, on a
     /// glide's ease, and one at its end lands.
     pub(super) fn step_zooms(&mut self, now: f64) {

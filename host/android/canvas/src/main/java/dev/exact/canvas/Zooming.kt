@@ -29,8 +29,9 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         fun pan(s: Scrolling.Scroller, dx: Float, dy: Float)
         /** [f], a call that tells exact2, on its thread behind the moves sent before. */
         fun tell(f: () -> Unit)
-        /** The touch is this one's: a drag [Scrolling] had ends where it is, and nothing more of the touch is its. */
-        fun took(x: Float, y: Float, tool: Int)
+        /** The touch is this one's: a drag [Scrolling] had ends where it is, and nothing more of the touch is its.
+         * When [pinching] was held by [Scrolling]'s drag, leaves its end for [Zooming] to batch behind [Native.zoom]. */
+        fun took(x: Float, y: Float, tool: Int, pinching: Scrolling.Scroller? = null): Boolean
     }
 
     private val config = ViewConfiguration.get(view.context)
@@ -77,17 +78,18 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
             val s = target ?: return false
             if (!s.port.contains(d.focusX, d.focusY)) return false
-            take(d.focusX, d.focusY)
-            val wasPanning = panning
-            val restX = s.at(true); val restY = s.at(false)
+            val handed = take(d.focusX, d.focusY, s)
+            val endDrag = panning || handed
+            val restX = if (endDrag) s.at(true) else 0f
+            val restY = if (endDrag) s.at(false) else 0f
             panning = false
             scaling = true; scaled = true
             focusX = d.focusX; focusY = d.focusY
-            // End any active pan and begin the pinch in one owner turn so scroll_end_release cannot
-            // flush a spurious scrollend before zoom_pinch_began re-holds the scroll session.
+            // Begin the pinch before ending the pan in one owner turn so list_drag_ended sees zoom_pinching(id)
+            // and neither flushes zoom_rests nor schedules a spurious scrollend before the pinch finishes.
             host.tell {
-                if (wasPanning) Native.scrollDrag(s.id, true, 0f, 0f, true, restX, restY, false)
                 Native.zoom(s.id, 0, 1f, 0f, 0f, 0f, 0f)
+                if (endDrag) Native.scrollDrag(s.id, true, 0f, 0f, true, restX, restY, false)
             }
             return true
         }
@@ -202,11 +204,11 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         return owns
     }
 
-    /** The touch is this one's from here. */
-    private fun take(x: Float, y: Float) {
-        if (owns && !caught) return
+    /** The touch is this one's from here; returns whether [Scrolling] handed off [pinching]'s open drag. */
+    private fun take(x: Float, y: Float, pinching: Scrolling.Scroller? = null): Boolean {
+        if (owns && !caught) return false
         owns = true
-        host.took(x, y, tool)
+        return host.took(x, y, tool, pinching)
     }
 
     private fun beginPan(x: Float, y: Float) {

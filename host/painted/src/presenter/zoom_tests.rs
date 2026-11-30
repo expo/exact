@@ -556,3 +556,88 @@ fn holding_the_second_tap_past_the_timeout_delivers_no_double_click() {
     p.pointer_up(100., 100., 2150.).unwrap();
     assert_eq!(number(&p, "releases"), 0.);
 }
+
+#[test]
+fn pan_to_pinch_holds_scrollend_and_pending_zoom_writes_until_pinch_ends() {
+    for smooth in [false, true] {
+        let mut src = APP
+            .replace("state ends = 0", "state ends = 0\n  state dragEnds = 0")
+            .replace("scrollend=ended", "scrollend=ended scrolldragend=dragEnded")
+            .replace(
+                "  action ended\n    ends = ends + 1",
+                "  action ended\n    ends = ends + 1\n  action dragEnded(e: ScrollDragEvent)\n    dragEnds = dragEnds + 1",
+            );
+        if smooth {
+            src = src.replace(
+                "scroll testId=\"port\"",
+                "scroll testId=\"port\" scroll-behavior=\"smooth\"",
+            );
+        }
+        let mut p = boot_source(&src);
+        let wall = std::rc::Rc::new(std::cell::Cell::new(0.0));
+        let read = wall.clone();
+        p.set_live_clock(Some(std::rc::Rc::new(move || read.get())));
+        let step = |p: &mut Presenter<NoData>, at: f64| {
+            wall.set(at);
+            p.tick(at);
+            assert_eq!(p.advance(at), None);
+            if p.dirty() {
+                let _ = p.frame();
+            }
+        };
+        step(&mut p, 0.);
+        press(&mut p, "two");
+        step(&mut p, 500.);
+        step(&mut p, 700.);
+        assert_eq!(zoom(&p), 2.);
+        let ends_before = number(&p, "ends");
+        let id = named(&p, "port");
+        p.reader_under(150., 150., 1.);
+        assert_eq!(p.reader_drag_began(id), None);
+        assert_eq!(p.reader_scrolled(id, (25., 0.), 0), Some((25., 0.)));
+        p.scroll_end_reader_sampled(id, 750.);
+        // App writes a new scrollZoom while the pan is active: must stay held across pan -> pinch.
+        press(&mut p, "four");
+        assert_eq!(zoom(&p), 2., "zoom write stays held during pan");
+
+        // Android pan-to-pinch handoff: pinch begins, then pan ends in the same turn.
+        p.zoom_pinch_began(id);
+        assert_eq!(
+            p.reader_drag_ended(id, (0., 0.), Some((25., 0.)), false),
+            None
+        );
+        assert_eq!(number(&p, "dragEnds"), 1.);
+        step(&mut p, 1200.);
+        assert_eq!(
+            number(&p, "ends"),
+            ends_before,
+            "no spurious scrollend on pan->pinch (smooth={smooth})"
+        );
+        assert_eq!(
+            zoom(&p),
+            2.,
+            "pending zoom write must not flush or drop on pan->pinch (smooth={smooth})"
+        );
+
+        // Ending the pinch releases the scroll session once and applies the held zoom write.
+        p.zoom_pinch_ended(id);
+        assert_eq!(p.after_commit(), None);
+        step(&mut p, 1600.);
+        step(&mut p, 2200.);
+        assert_eq!(
+            zoom(&p),
+            4.,
+            "held zoom write applies after pinch ends (smooth={smooth})"
+        );
+        let expected_ends = if smooth {
+            ends_before + 2.
+        } else {
+            ends_before + 1.
+        };
+        assert_eq!(
+            number(&p, "ends"),
+            expected_ends,
+            "scrollend fires once pinch (and smooth zoom settle) ends (smooth={smooth})"
+        );
+    }
+}

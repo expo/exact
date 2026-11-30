@@ -187,10 +187,12 @@ internal class Scrolling(private val view: ExactView) {
     private val zooming = Zooming(view, object : Zooming.Host {
         override fun pan(s: Scroller, dx: Float, dy: Float) = panBoth(s, dx, dy)
         override fun tell(f: () -> Unit) = this@Scrolling.tell(f)
-        override fun took(x: Float, y: Float, tool: Int) {
+        override fun took(x: Float, y: Float, tool: Int, pinching: Scroller?): Boolean {
+            val handed = mode == DRAGGING && pinching != null && held.remove(pinching)
             if (mode == DRAGGING) { edged()?.edges?.forEach { it?.onRelease() }; lifted(0f, false) }
             if (mode != FLINGING) mode = IDLE
             if (!replaying) view.cancelContact(x, y, tool)
+            return handed
         }
     })
 
