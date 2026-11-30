@@ -203,4 +203,59 @@ class LayersTest {
         assertNull(layers.drawn(4))
         assertEquals(0, recorded)
     }
+
+    @Test fun loweredColorTracksApplyWholeTrackEasingAcrossOklabSamples() {
+        val seenBg = ArrayList<Int>()
+        val layers = Layers({ _, words, _, _, _, _ -> seenBg.add(words[1]) })
+        // Dash word -2 marks a colour-transition layer; background op 2's colour is word 1 of its drawing.
+        val colorLayer = layerWords.copyOf().also { it[16] = -2 }
+        layers.set(7, IntBuffer.wrap(colorLayer), 0, colorLayer.size)
+        layers.clock(0, 0)
+
+        // Encode 4 background-color channel tracks (props 13..16) matching host/painted/src/lower.rs:color_tracks:
+        // 9 evenly spaced samples (0..8) with linear per-segment easing (kind=1, 0,0,1,1) and steps(2, end)
+        // (kind=2, count=2, position=1) as the track-level easing.
+        fun colorTrack(prop: Int, from: Float, to: Float, trackEasing: IntArray): IntArray {
+            val out = ArrayList<Int>()
+            out.addAll(listOf(prop, 0, 0, 0, 0, 1f.toRawBits(), 1f.toRawBits(), 0, 2))
+            for (w in trackEasing) out.add(w)
+            out.add(9)
+            for (i in 0..8) {
+                val u = i / 8f
+                out.add(u.toRawBits())
+                out.add((from + (to - from) * u).toRawBits())
+                out.addAll(listOf(1, 0f.toRawBits(), 0f.toRawBits(), 1f.toRawBits(), 1f.toRawBits()))
+            }
+            return out.toIntArray()
+        }
+
+        val steps2End = intArrayOf(2, 2, 1)
+        val stepsWords =
+            colorTrack(13, 220f, 5f, steps2End) +
+            colorTrack(14, 38f, 150f, steps2End) +
+            colorTrack(15, 38f, 105f, steps2End) +
+            colorTrack(16, 255f, 255f, steps2End)
+        layers.tracks(7, IntBuffer.wrap(stepsWords), 0, stepsWords.size)
+
+        // At t = 250ms (25% of 1s), steps(2, end) must hold the initial colour (r=220, g=38, b=38).
+        layers.sample(250_000_000L)
+        assertEquals(0xffdc2626.toInt(), seenBg.last())
+
+        // At t = 500ms (50% of 1s), steps(2, end) jumps to 0.5 (midpoint).
+        layers.sample(500_000_000L)
+        val midRed = (seenBg.last() ushr 16) and 0xff
+        assertEquals(113, midRed)
+
+        // Extreme ease-in cubic-bezier(0.95, 0.05, 0.795, 0.035): at t = 400ms progress is ~0.025, not 0.40.
+        val steepEaseIn = intArrayOf(1, 0.95f.toRawBits(), 0.05f.toRawBits(), 0.795f.toRawBits(), 0.035f.toRawBits())
+        val bezierWords =
+            colorTrack(13, 0f, 255f, steepEaseIn) +
+            colorTrack(14, 0f, 0f, steepEaseIn) +
+            colorTrack(15, 0f, 0f, steepEaseIn) +
+            colorTrack(16, 255f, 255f, steepEaseIn)
+        layers.tracks(7, IntBuffer.wrap(bezierWords), 0, bezierWords.size)
+        layers.sample(400_000_000L)
+        val bezierRed = (seenBg.last() ushr 16) and 0xff
+        assertTrue("expected steep ease-in red < 20 at t=0.4s, got $bezierRed", bezierRed < 20)
+    }
 }
