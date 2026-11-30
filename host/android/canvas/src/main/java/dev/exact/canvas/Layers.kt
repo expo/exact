@@ -70,10 +70,12 @@ internal class Layers(
                 else if (simple == 1.0) Math.floor(overall) - 1.0 else Math.floor(overall)
             val odd = !iteration.isInfinite() && Math.floorMod(iteration.toLong(), 2L) == 1L
             val forwards = when (direction) { 0 -> true; 1 -> false; 2 -> !odd; else -> odd }
-            return valueAt(if (forwards) simple else 1.0 - simple)
+            val u = if (forwards) simple else 1.0 - simple
+            // Colour transitions (props 9..16) sample Oklab linearly between stops with the transition's curve on the track.
+            return if (prop in 9..16) valueAt(progress(easing, u), true) else valueAt(u, false)
         }
 
-        private fun valueAt(p: Double): Float {
+        private fun valueAt(p: Double, wholeTrack: Boolean): Float {
             val n = offsets.size
             var start = 0
             for (i in 0 until n) if (offsets[i] <= p && i + 1 < n) start = i
@@ -85,7 +87,7 @@ internal class Layers(
             val span = offsets[end] - offsets[start]
             if (span <= 0.0) return if (p >= offsets[end]) values[end] else values[start]
             val local = (p - offsets[start]) / span
-            val eased = progress(easings[start] ?: easing, local)
+            val eased = progress(if (wholeTrack) easings[start] else (easings[start] ?: easing), local)
             return (values[start] + (values[end] - values[start]) * eased).toFloat()
         }
     }
