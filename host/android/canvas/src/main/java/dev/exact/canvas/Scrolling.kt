@@ -188,7 +188,12 @@ internal class Scrolling(private val view: ExactView) {
         override fun pan(s: Scroller, dx: Float, dy: Float) = panBoth(s, dx, dy)
         override fun tell(f: () -> Unit) = this@Scrolling.tell(f)
         override fun took(x: Float, y: Float, tool: Int) {
-            if (mode == DRAGGING) { edged()?.edges?.forEach { it?.onRelease() }; lifted(0f, false) }
+            if (mode == DRAGGING) {
+                settleSheet(0f)
+                dismissal.lifted(0f)
+                edged()?.edges?.forEach { it?.onRelease() }
+                lifted(0f, false)
+            }
             if (mode != FLINGING) mode = IDLE
             if (!replaying) view.cancelContact(x, y, tool)
         }
@@ -210,6 +215,7 @@ internal class Scrolling(private val view: ExactView) {
     fun touch(e: MotionEvent, disallowIntercept: Boolean = false): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             settleSheet(0f)
+            dismissal.lifted(0f)
             caughtSharedFling = false
             val ended = early.any { it.actionMasked == MotionEvent.ACTION_UP || it.actionMasked == MotionEvent.ACTION_CANCEL }
             val first = down
@@ -318,6 +324,7 @@ internal class Scrolling(private val view: ExactView) {
     fun yieldToHosted() {
         settleSheet(0f)
         dismissal.lifted(0f)
+        if (mode == DRAGGING) lifted(0f, false)
         caughtSharedFling = false
         zooming.stopped()
         if (mode == WATCHING || mode == DRAGGING) mode = IDLE

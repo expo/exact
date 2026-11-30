@@ -118,6 +118,7 @@ class ScrollTouchTest {
         val owner = Owner(false, false, 0) { null }
         thread = Shadow.extract(owner)
         Host.told.clear(); Host.ends.clear()
+        Host.sheetPositions.clear(); Host.sheetVelocities.clear()
         Host.fieldInputs.clear()
         view.owner = owner
         view.ownerStarted(true)
@@ -778,35 +779,68 @@ class ScrollTouchTest {
     }
 
     @Test fun releasingSheetBelowHighestDetentWithScrolledListDoesNotFlingInnerList() {
-        Host.sheetPositions.clear()
-        Host.sheetVelocities.clear()
         down(500f)
         // Sheet at top=300 (below highest=100, above lowest=600) with inner list already scrolled to 400px.
         val sheetWords = intArrayOf(9, 1, 300f.toBits(), 100f.toBits(), 600f.toBits())
         answer(reply(scroller(1, 400f)).also { it[0] = 32 } + sheetWords)
         // Drag upward past slop to move the sheet (top moves from 300 -> ~236, still > highest 100),
-        // then flick downward <250px so list stays > 0 while velocity < 0: sheet takes the release velocity.
+        // then flick downward 220px so list stays > 0 (180px) while velocity < 0: sheet takes the release velocity.
         move(480f); move(420f)
         move(460f); move(520f); move(580f); move(640f); up(640f)
         assertTrue("sheet should settle with downward finger velocity, got ${Host.sheetVelocities}",
-            Host.sheetVelocities.any { it > 0f })
+            Host.sheetVelocities.single() > 0f)
         assertFalse("inner list must not start a fling while sheet settles; told=${Host.told}",
             view.scrolling().timerActive)
-        assertFalse("inner list must not report flinging while sheet settles; told=${Host.told}",
-            Host.told.contains("end 1 flings"))
+        assertEquals("end 1", Host.told.last())
+        assertEquals(0f, Host.ends.single()[1], 0f)
+
+        // Complement 1: sheet reaches highest=100 with list at 0 and downward flick -> sheet takes release, no list fling.
+        setUp()
+        down(500f)
+        val atTopSheet = intArrayOf(9, 1, 140f.toBits(), 100f.toBits(), 600f.toBits())
+        answer(reply(scroller(1, 0f)).also { it[0] = 32 } + atTopSheet)
+        move(475f); move(440f) // raises sheet from 140 to highest=100, list stays at 0
+        move(480f); move(530f); move(580f); move(630f); up(630f) // strong downward flick with list at 0
+        assertTrue("sheet at/below highest with list at 0 takes downward release, got ${Host.sheetVelocities}",
+            Host.sheetVelocities.single() > 0f)
+        assertFalse("list at 0 must not start a fling when sheet takes downward release", view.scrolling().timerActive)
+
+        // Complement 2: sheet reaches highest=100 with list > 0 and downward flick -> list keeps its fling, sheet gets 0.
+        setUp()
+        down(500f)
+        val reachedTopSheet = intArrayOf(9, 1, 120f.toBits(), 100f.toBits(), 600f.toBits())
+        answer(reply(scroller(1, 400f)).also { it[0] = 32 } + reachedTopSheet)
+        move(480f); move(420f) // reaches highest=100 (s.top <= s.highest), list stays > 400
+        move(460f); move(520f); move(580f); up(640f) // list stays > 0 with downward velocity
+        assertEquals(0f, Host.sheetVelocities.single(), 0f)
+        assertTrue("list must keep its fling once sheet is at highest detent with scrolled content",
+            view.scrolling().timerActive)
+        assertTrue(Host.told.contains("end 1 flings"))
     }
 
-    @Test fun yieldToHostedReleasesActiveInteractiveKeyboardDismissal() {
-        down(400f)
+    @Test fun yieldToHostedAndNewDownReleaseActiveInteractiveKeyboardDismissal() {
+        val dismissalField = Scrolling::class.java.getDeclaredField("dismissal").apply { isAccessible = true }
+        val followingField = Dismissal::class.java.getDeclaredField("following").apply { isAccessible = true }
         val interactive = scroller(1, 0f).also { it[1] = 2 or (Dismissal.INTERACTIVE shl 6) }
+
+        down(400f)
         answer(reply(interactive))
         move(370f); move(320f)
-        val dismissalField = Scrolling::class.java.getDeclaredField("dismissal").apply { isAccessible = true }
         val dismissal = dismissalField.get(view.scrolling())
-        val followingField = Dismissal::class.java.getDeclaredField("following").apply { isAccessible = true }
         assertTrue("interactive dismissal should be active during drag", followingField.getBoolean(dismissal))
         view.scrolling().yieldToHosted()
         assertFalse("yieldToHosted must end active keyboard dismissal", followingField.getBoolean(dismissal))
+        assertEquals("yieldToHosted must close open scroll drag", "end 1", Host.told.last())
+
+        // A fresh ACTION_DOWN after an interrupted drag also clears active interactive dismissal.
+        setUp()
+        down(400f)
+        answer(reply(interactive))
+        move(370f); move(320f)
+        val dismissal2 = dismissalField.get(view.scrolling())
+        assertTrue(followingField.getBoolean(dismissal2))
+        down(400f)
+        assertFalse("new ACTION_DOWN must end prior interactive keyboard dismissal", followingField.getBoolean(dismissal2))
     }
 
     private fun ExactView.scrolling(): Scrolling =
