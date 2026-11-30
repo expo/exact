@@ -405,8 +405,10 @@ class Natives internal constructor(
         } else if (!e.stale) {
             // Draw through ViewGroup.drawChild when untranslated (except TextureView, which latches via draw(c))
             // so View.updateDisplayListIfDirty clears PFLAG_INVALIDATED for subsequent invalidations.
-            if (e.view !is TextureView && e.view.parent === this && e.view.translationX == 0f && e.view.translationY == 0f) drawChild(c, e.view, drawingTime)
-            else { e.view.computeScroll(); c.translate(-e.view.scrollX.toFloat(), -e.view.scrollY.toFloat()); e.view.draw(c) }
+            if (e.view !is TextureView && e.view.parent === this && e.view.translationX == 0f && e.view.translationY == 0f) {
+                if (e.view.left != 0 || e.view.top != 0) c.translate(-e.view.left.toFloat(), -e.view.top.toFloat())
+                drawChild(c, e.view, drawingTime)
+            } else { e.view.computeScroll(); c.translate(-e.view.scrollX.toFloat(), -e.view.scrollY.toFloat()); e.view.draw(c) }
         }
         e.node.endRecording()
     }
