@@ -465,7 +465,7 @@ public enum DevMenu {
         }
         #endif
         let started = CACurrentMediaTime()
-        let batch = session.boot(size: session.presenter.viewportSize)
+        let batch = session.reload()
         guard !batch.pending else { return }
         // stderr, never stdout: stdout is the agent's reply channel on macOS,
         // and a reply-shaped line there answers the driver's next request.

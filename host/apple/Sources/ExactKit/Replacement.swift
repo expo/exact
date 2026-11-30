@@ -93,12 +93,15 @@ extension NodeView {
 }
 
 extension ExactSession {
-    func reloadSelectedPlan(_ plan: Data, size: CGSize) -> Batch {
+    func reload() -> Batch { boot(size: nil, fallbackSize: nil) }
+
+    func reloadSelectedPlan(_ plan: Data, size: CGSize?) -> Batch {
         guard !app.transaction else {
             return Batch(ops: [], timers: false, motion: false, clock: nil, error: "a replacement is already committing")
         }
-        let selected = app.selectedToken
         var batch = Batch(ops: [], timers: false, motion: false, clock: nil, error: nil, pending: true)
+        guard !app.replacements.holdsUpdate else { return batch }
+        let selected = app.selectedToken
         // This reload does not own a delivery candidate.
         let result = app.replacements.submit(token: 0, now: true, session: self, attempt: { [weak self] in
             guard let self, state != .destroyed else { return .refused("the session ended") }
@@ -196,6 +199,7 @@ package final class ReplacementQueue {
     }
     unowned let app: ExactApp
     private var candidate: Candidate?
+    var holdsUpdate: Bool { candidate.map { $0.token != 0 } ?? false }
     private var latestSubmission: UUID?
     /// What the held candidate waits for, and since when.
     private(set) var reason: String?

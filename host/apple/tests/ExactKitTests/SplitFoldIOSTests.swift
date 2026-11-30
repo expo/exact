@@ -30,20 +30,9 @@ final class FoldLaunchIOSTests: XCTestCase {
         }
     }
 
-    func testReloadYieldsAndCommitsAfterChangesToTheRunningState() throws {
-        try withSelectedPlan(label: "selected-reload") { session in
-            let size = CGSize(width: 390, height: 844)
-            let view = ExactView(session: session)
-            view.frame = CGRect(origin: .zero, size: size)
-            view.fit(boot: false)
-            session.clock = 0
-            XCTAssertNil(session.boot(size: size).error)
+    func testReloadYieldsAndCommitsAtTheResizedViewport() throws {
+        try withReloadSession { session, view in
             let generation = session.generation
-            let previousMenuSession = DevMenu.session, previousPlanPath = DevMenu.planPath
-            DevMenu.session = session
-            DevMenu.planPath = nil
-            defer { DevMenu.session = previousMenuSession; DevMenu.planPath = previousPlanPath }
-
             let runtime = session.runtime
             runtime.topLayer = nil
             // Move the running clock between prepare and commit on three successive attempts.
@@ -54,9 +43,20 @@ final class FoldLaunchIOSTests: XCTestCase {
                     Owner.shared.post { _ = runtime.advance(now: time) }
                 }
             }
+            let resized = CGSize(width: 600, height: 700)
+            var committedWidth: CGFloat?
+            session.onApplyForTests = { batch in
+                if let root = batch.ops.first(where: { $0.op == .roots })?.ids.first,
+                   let frame = batch.ops.first(where: { $0.op == .frame && $0.id == root }) {
+                    committedWidth = CGFloat(frame.w)
+                }
+            }
             let mainTurn = expectation(description: "main queue runs before the replacement commits")
             DispatchQueue.main.async {
                 XCTAssertEqual(session.generation, generation)
+                view.frame.size = resized
+                view.fit()
+                XCTAssertEqual(session.presenter.viewportSize, resized)
                 mainTurn.fulfill()
             }
             DevMenu.reload()
@@ -68,7 +68,47 @@ final class FoldLaunchIOSTests: XCTestCase {
             XCTAssertEqual(session.generation, generation + 1)
             XCTAssertEqual(session.state, .ready)
             XCTAssertNil(ExactApp.shared.replacements.reason)
-            withExtendedLifetime(view) {}
+            XCTAssertEqual(committedWidth, resized.width)
+        }
+    }
+
+    func testReloadLeavesTheHeldUpdateInPlaceUntilItApplies() throws {
+        try withReloadSession { session, _ in
+            let queue = ExactApp.shared.replacements
+            let generation = session.generation
+            let completion = expectation(description: "the held update applies")
+            var canApply = false
+            XCTAssertEqual(queue.submit(token: 2306, attempt: {
+                canApply ? .applied : .held("requests")
+            }, finished: { result in
+                XCTAssertEqual(result, .applied)
+                completion.fulfill()
+            }), .held("requests"))
+
+            DevMenu.reload()
+            XCTAssertEqual(queue.reason, "requests")
+            XCTAssertEqual(session.generation, generation)
+            XCTAssertEqual(session.state, .ready)
+            canApply = true
+            queue.changed()
+            wait(for: [completion], timeout: 2)
+            XCTAssertNil(queue.reason)
+        }
+    }
+
+    private func withReloadSession(_ run: (ExactSession, ExactView) throws -> Void) throws {
+        try withSelectedPlan(label: "selected-reload") { session in
+            let size = CGSize(width: 390, height: 844)
+            let view = ExactView(session: session)
+            view.frame = CGRect(origin: .zero, size: size)
+            view.fit(boot: false)
+            session.clock = 0
+            XCTAssertNil(session.boot(size: size).error)
+            let previousMenuSession = DevMenu.session, previousPlanPath = DevMenu.planPath
+            DevMenu.session = session
+            DevMenu.planPath = nil
+            defer { DevMenu.session = previousMenuSession; DevMenu.planPath = previousPlanPath }
+            try run(session, view)
         }
     }
 
