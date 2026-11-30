@@ -92,6 +92,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
     var holder: ((Int) -> android.graphics.RenderNode?)? = null
     var width = 0
     var height = 0
+    /** Display density (`Device.scale`): op 28 divides it out of CSS-transformed matrices because native nodes are already laid out in device pixels. */
+    var density = 1f
     /** The window in the stream's pixels: an edge box's background reaches past the view into its bars' bands. */
     val window = RectF()
     /** The scale an animated layer's node is drawn at beyond the stream's matrices ([Layers]): part of a pixelated
@@ -1019,10 +1021,15 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val square = readRRect(b, i + 3)
                         c.save()
                         if (square) c.clipRect(rect) else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path) }
+                        val d = if (density > 0f) density else 1f
                         current.getValues(throughValues)
-                        val pureTranslate = throughValues[Matrix.MSCALE_X] == 1f && throughValues[Matrix.MSCALE_Y] == 1f &&
-                            throughValues[Matrix.MSKEW_X] == 0f && throughValues[Matrix.MSKEW_Y] == 0f &&
-                            throughValues[Matrix.MPERSP_0] == 0f && throughValues[Matrix.MPERSP_1] == 0f && throughValues[Matrix.MPERSP_2] == 1f
+                        val pureTranslate = Math.abs(throughValues[Matrix.MSCALE_X] - d) <= 1e-4f &&
+                            Math.abs(throughValues[Matrix.MSCALE_Y] - d) <= 1e-4f &&
+                            Math.abs(throughValues[Matrix.MSKEW_X]) <= 1e-4f &&
+                            Math.abs(throughValues[Matrix.MSKEW_Y]) <= 1e-4f &&
+                            Math.abs(throughValues[Matrix.MPERSP_0]) <= 1e-4f &&
+                            Math.abs(throughValues[Matrix.MPERSP_1]) <= 1e-4f &&
+                            Math.abs(throughValues[Matrix.MPERSP_2] - 1f) <= 1e-4f
                         val m = if (pureTranslate) {
                             current.mapRect(backdropBounds, rect)
                             val x = Math.round(backdropBounds.left).toFloat()
@@ -1032,6 +1039,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         } else {
                             Matrix(current).apply {
                                 preTranslate(rect.left, rect.top)
+                                preScale(1f / d, 1f / d)
                                 placed(node, 0f, 0f, matrix = Matrix(this))
                             }
                         }

@@ -70,6 +70,7 @@ internal class Pane(
 
     init {
         player.image = { bitmaps[it] }
+        player.density = Device.scale(context)
         // Keys reach the window's focused view: a hardware keyboard's Tab, arrows and Enter go to exact2 from here.
         isFocusable = key != null
         isFocusableInTouchMode = key != null

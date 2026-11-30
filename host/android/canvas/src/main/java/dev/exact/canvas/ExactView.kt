@@ -109,7 +109,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val placed = android.graphics.Rect()
     /** Resolve the stream's node references against the live scene. */
     private fun resolving(p: Player): Player {
-        p.origins = nativeOrigins
+        p.origins = nativeOrigins; p.density = Device.scale(context)
         p.dotsAtOnce = (context as Activity).intent.getStringExtra("dots") != "0"
         p.layer = { id -> layers.drawn(id)?.also { slots.refill(Slots.layer(id)) } }
         p.shared = { shared.node(it) }
@@ -127,7 +127,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     /** Records a layer again from its kept drawing ([Layers]), which can come while [main] replays a row: a Player's
      * scratch state is one replay's. */
     private val relayer: Player = resolving(Player(fonts))
-    private val background = Player(fonts).also { it.origins = nativeOrigins }
+    private val background = Player(fonts).also { it.origins = nativeOrigins; it.density = Device.scale(context) }
     private val shared = SharedElements(main, { images[it] }, layers::mapShared, layers::sharedOpacity) { id, rect ->
         rect.offset(groupOffsetX(id), groupOffsetY(id))
     }
@@ -208,8 +208,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     /** The view's size is never told to exact2 (LLP 1115.001 D3.3): the activity tells it the window and its insets,
      * the presenter places the page in it, and the view is laid out there ([ExactActivity.chrome]). */
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        main.width = w; main.height = h
-        relayer.width = w; relayer.height = h
+        main.width = w; main.height = h; main.density = Device.scale(context)
+        relayer.width = w; relayer.height = h; relayer.density = Device.scale(context)
         if (owner != null || started || w == 0 || h == 0) return
         if (booting) {
             // exact2 booted (and painted its first frame) while the activity was set up.
@@ -1422,11 +1422,11 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         val named = shared.nodes()
         pending[id] = previous.takeUnless { it == 0 }
         if (coverTrace) definedAt[id] = System.nanoTime()
-        val replacing = previous != 0
+        val replacing = previous != 0; val scale = Device.scale(context)
         worker.execute {
             if (worker.isShutdown) return@execute
             android.os.Trace.beginSection(if (replacing) "exact row again" else "exact row new")
-            background.image = { pictures[it] }
+            background.density = scale; background.image = { pictures[it] }
             background.animated = { playing[it] }
             background.native = { elements[it] ?: hosted[it] }
             background.slot = { held[it] }
