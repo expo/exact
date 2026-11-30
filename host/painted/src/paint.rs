@@ -909,7 +909,8 @@ impl Painter {
         }
         // The roles drawn in the accent read the nearest authored accent color.
         let _accent = accent_scope(&node);
-        let p = (walk.scene.presented)(id);
+        let mut p = (walk.scene.presented)(id);
+        self.symbol_effect(&node, &mut p);
         self.row_node(walk, &node, &p);
         // @ref LLP 1077 D8 — turned or moved in space: painted apart, warped.
         if self.spatial(walk, &node, &p, ts, offset, clip_rect) {

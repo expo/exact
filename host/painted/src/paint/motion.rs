@@ -12,16 +12,16 @@ impl Painter {
         self.numerals.rolling()
             || self.labels.moving()
             || self.ripples.moving(now, still)
-            || self.symbol_effects.moving(now)
+            || self.symbol_effects.moving(now, still)
     }
 
     /// When the last of them comes to rest, ms.
     pub(crate) fn settles_at(&self) -> Option<f64> {
-        let now = self.numerals.now;
+        let (now, still) = (self.numerals.now, self.numerals.still);
         (self.numerals.settles_at().into_iter())
             .chain(self.labels.settles_at())
             .chain(self.ripples.settles_at(now))
-            .chain(self.symbol_effects.settles_at(now))
+            .chain(self.symbol_effects.settles_at(now, still))
             .reduce(f64::max)
     }
 
@@ -30,6 +30,6 @@ impl Painter {
         self.numerals.painted();
         self.labels.painted();
         self.ripples.painted(self.numerals.now, self.numerals.still);
-        self.symbol_effects.painted(kernel);
+        (self.symbol_effects).painted(kernel, self.numerals.now, self.numerals.still);
     }
 }
