@@ -166,6 +166,8 @@ mod status_bar;
 pub(crate) mod still;
 mod swipe;
 mod timeline_scroll;
+#[cfg(any(windows, test))]
+mod titlebar;
 pub mod top;
 mod transform;
 mod transform_geometry;

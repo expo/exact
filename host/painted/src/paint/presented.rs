@@ -199,6 +199,11 @@ pub(super) fn outset((x, y, w, h): Rect4, [top, right, bottom, left]: [f32; 4]) 
 }
 
 impl PaintedBox {
+    #[cfg(any(windows, test))]
+    pub(crate) fn hit_rect(&self) -> Rect4 {
+        self.hit.as_ref().map_or(self.rect, |hit| hit.rect)
+    }
+
     pub(crate) fn for_hit(&self) -> Self {
         let mut result = self.clone();
         result.use_hit();

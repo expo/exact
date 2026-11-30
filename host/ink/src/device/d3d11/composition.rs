@@ -19,6 +19,7 @@ pub struct Window {
     pub(super) hwnd: HWND,
     visual: Rc<RefCell<std::rc::Weak<Visual>>>,
     background: Rc<Cell<[u8; 4]>>,
+    unpainted: Option<Rc<Cell<Option<[i32; 4]>>>>,
     _owner: Rc<dyn Any>,
 }
 impl Window {
@@ -37,6 +38,7 @@ impl Window {
             hwnd: HWND(handle.hwnd.get() as *mut _),
             visual: Default::default(),
             background: Rc::new(Cell::new([255; 4])),
+            unpainted: None,
             _owner: owner,
         })
     }
@@ -76,6 +78,7 @@ impl Window {
                     hwnd,
                     visual: Default::default(),
                     background: Rc::new(Cell::new([255; 4])),
+                    unpainted: None,
                     _owner: Rc::new(Owner(hwnd)),
                 }),
                 Err(e) => {
@@ -105,6 +108,12 @@ impl Window {
 
     pub fn background(&self) -> [u8; 4] {
         self.background.get()
+    }
+
+    /// A client-pixel rectangle where the compositor must show system chrome.
+    pub fn with_unpainted(mut self, rect: Rc<Cell<Option<[i32; 4]>>>) -> Self {
+        self.unpainted = Some(rect);
+        self
     }
 
     pub fn hwnd(&self) -> usize {
@@ -585,6 +594,7 @@ impl D3d11 {
         let activating = !composition.active
             || composition.scene.content.get() != composition.swap.as_raw() as usize;
         let swap = composition.swap.clone();
+        let unpainted = composition._window.unpainted.as_ref().and_then(|r| r.get());
         let opaque = !composition.scene.backdrop.get().available;
         let background = composition
             ._window
@@ -618,13 +628,28 @@ impl D3d11 {
                 .map_err(|_| Error::Invalid("composition quad".into()))?;
             let mut frame = encoder.finish();
             frame.batches[0].replace = !opaque;
+            let view = view.unwrap();
             self.draw(
                 &frame,
-                &view.unwrap(),
+                &view,
                 size,
                 Some(if opaque { background } else { [0.; 4] }),
                 None,
             )?;
+            if let Some([left, top, right, bottom]) = unpainted {
+                use windows::Win32::Foundation::RECT;
+                let context: ID3D11DeviceContext1 = self.context.cast()?;
+                context.ClearView(
+                    &view,
+                    &[0.; 4],
+                    Some(&[RECT {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    }]),
+                );
+            }
             let status = swap.Present(1, DXGI_PRESENT(0));
             let composition = self.composition.as_mut().unwrap();
             did_present = complete_present(
