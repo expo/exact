@@ -225,7 +225,7 @@ row beside the same paint's `-exact-press-` row is `lower-state-press-paint`.
 The node's block wins over its class's, row by row.
 
 A width media block (`@media`, LLP 1048.003 D3) overrides static style rows at
-layout-viewport width breakpoints, inside a `style` declaration or under a view
+breakpoints of the viewport's width (the window's, as `exactViewport().width`), inside a `style` declaration or under a view
 element before its children (never nested, and never inside a `:state` part):
 `@media (min-width: 900px)`, `@media (max-width: 899px)`, `@media (min-width: 600px) and (max-width: 1199px)`,
 or Media Queries Level 4 ranges (`@media (width >= 900px)`, `@media (600px <= width < 1200px)`).
@@ -284,6 +284,13 @@ the page, whatever its `viewport-fit`. The area is that row beside the traffic l
 and `exactViewport().displayMode` is `window-controls-overlay`. Chrome gives the same
 names to the installed app. Everywhere else it is undefined, as in a browser tab: `env(titlebar-area-height, 0px)` takes its
 fallback, and without one the row takes its initial value.
+Under `viewport-fit="cover"` alone the title bar stays the window's. A press in it moves
+the window, over whatever the page shows there, and a box the page paints there takes no
+click. In the tall row the page's presses are its own: a `button`, a `press` or a
+`dblclick` there is clicked as anywhere else, and the row's empty ground moves the window
+and takes the title bar's double click. So a title row with pressables of its own asks for
+the tall row. The agent's `tap` is sent inside the app and presses either way; on the Mac
+the driver notes a tap that landed where a person's click may move the window.
 
 `-exact-fit="shrink"` on a `text` (CSS has no such property; LLP 1116.001 D1.4) draws
 a line too wide for its content box at the scale that fits: its whole line under
@@ -915,6 +922,8 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "rotate" ( "portrait" | "portraitUpsideDown" | "landscapeLeft" | "landscapeRight" ) NL
               | "fold" NUMBER NL        (* hinge angle from 0 through 180 degrees on an iOS simulator with a hinge *)
               | "background" NUMBER NL  (* whole milliseconds on iOS *)
+              | "session" ( IDENT | STRING ) NL
+                                                     (* the later steps go to that window: main, a link's target, window-<n> *)
               | "clock" ( "settle" | "data" | "+" NUMBER [ "real" ] | NUMBER ) NL
               | "clock" "held" { IDENT } [ NUMBER ( "s" | "ms" ) ] NL
                                                      (* real time, the clock frozen, until held requests reply *)
@@ -1165,6 +1174,15 @@ test "a draft survives a window resize" on web, macos, linux
   resize 390x844
   expect text "draft" == "Eggs"
 ```
+
+`session settings` sends the later steps to another window of the app, by its name:
+`main`, a link's `target`, or `window-<n>` for a window with no name, which is quoted
+(`session "window-2"`). A test starts in the app's first window, `main`. Each window has its own clock and journal, so `clock settle` settles the window
+the test is in, and `expect no failures` reads every window the test visited. The Mac
+routes by name, as the sample hosts route by their sessions' labels. A host with one
+window takes only `main`, the web driver reads one tab and refuses the step, and a `perf`
+block measures one window, so `session` goes before it. A label no window has fails the
+step, naming the windows there are.
 
 The drivers that perform `resize` are web, macOS and Linux; iOS refuses a
 mid-test `resize`. Initial `size` sets the launch viewport. Live iPad window resizing

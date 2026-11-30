@@ -1021,27 +1021,23 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val square = readRRect(b, i + 3)
                         c.save()
                         if (square) c.clipRect(rect) else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path) }
+                        current.mapRect(backdropBounds, rect)
+                        current.getValues(values)
+                        val plain = values[1] == 0f && values[3] == 0f && values[0] > 0f && values[4] > 0f &&
+                            Math.abs(backdropBounds.width() - node.width) < 1f &&
+                            Math.abs(backdropBounds.height() - node.height) < 1f
+                        val x = Math.round(backdropBounds.left).toFloat()
+                        val y = Math.round(backdropBounds.top).toFloat()
                         val d = if (density > 0f) density else 1f
-                        current.getValues(throughValues)
-                        val pureTranslate = Math.abs(throughValues[Matrix.MSCALE_X] - d) <= 1e-4f &&
-                            Math.abs(throughValues[Matrix.MSCALE_Y] - d) <= 1e-4f &&
-                            Math.abs(throughValues[Matrix.MSKEW_X]) <= 1e-4f &&
-                            Math.abs(throughValues[Matrix.MSKEW_Y]) <= 1e-4f &&
-                            Math.abs(throughValues[Matrix.MPERSP_0]) <= 1e-4f &&
-                            Math.abs(throughValues[Matrix.MPERSP_1]) <= 1e-4f &&
-                            Math.abs(throughValues[Matrix.MPERSP_2] - 1f) <= 1e-4f
-                        val m = if (pureTranslate) {
-                            current.mapRect(backdropBounds, rect)
-                            val x = Math.round(backdropBounds.left).toFloat()
-                            val y = Math.round(backdropBounds.top).toFloat()
+                        val m = if (plain) {
                             placed(node, x, y)
                             Matrix().apply { setTranslate(x, y) }
-                        } else {
-                            Matrix(current).apply {
-                                preTranslate(rect.left, rect.top)
-                                preScale(1f / d, 1f / d)
-                                placed(node, 0f, 0f, matrix = Matrix(this))
-                            }
+                        } else Matrix(current).apply {
+                            preTranslate(rect.left, rect.top)
+                            if (node.width > 0 && node.height > 0 && rect.width() > 0f && rect.height() > 0f) {
+                                preScale(rect.width() / node.width, rect.height() / node.height)
+                            } else preScale(1f / d, 1f / d)
+                            placed(node, 0f, 0f, matrix = Matrix(this))
                         }
                         c.setMatrix(m)
                         c.drawRenderNode(node)

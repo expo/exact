@@ -6453,6 +6453,12 @@ overrides out of a shipped binary, and an over-the-air update cannot change it.
 Gate a developer-only control on it, and gate what that control reads as well, so
 a production build never asks for it:
 `resource overrides = loadOverrides() when not build.production as shape Overrides`.
+`exactDelivery()` also carries `refusedReason` (string, `""` when none) and
+`refusedSeq` (number, `0` when unknown or none), reporting a typed, non-leaking
+code (`"origin"`, `"network"`, `"signature"`, `"rollback"`, `"bad-bundle"`,
+`"incompatible"`, `"corrupt"`, `"storage"`, `"boot"`, or `"refused"`) and the
+refused candidate's stream sequence when the last update check or boot selection
+was refused; both clear once a subsequent check succeeds or activates.
 
 `exactGeometry(id[, space[, node[, regions]]])` reads a node's geometry from the layout
 just committed (LLP 1123 D6). `space` is `"owner"` (the default, the document's outside
@@ -8082,8 +8088,11 @@ Contract attributes. See [CSS Grid's track sizing](https://www.w3.org/TR/css-gri
 Dimension rows (width/height, their min/max, padding/margins, offsets and
 border radii) accept `vw`, `vh`, `vmin`, `vmax`, and `svw/svh/lvw/lvh/dvw/dvh`.
 On native, all viewport variants follow the window: small, large and dynamic
-viewport sizes coincide and update on resize. On iOS, every viewport unit is the
-window's in every sheet, never the sheet's. On the web, browsers resolve
+viewport sizes coincide and update on resize. On iOS and the Mac every viewport unit
+is the window's wherever it is written, never a sheet's or a pane's: on the Mac a
+list's column beside its detail, the detail's pane and a page beside a sidebar all
+read the window's width, as `exactViewport().width` and `@media` do. A view embedded
+in another app's window reads its own size. On the web, browsers resolve
 `vw`/`vh` against the large viewport and the other variants against CSS's
 small/large/dynamic viewports. Font size, line height, letter spacing, text indent,
 gaps, border widths, border spacing and shape margin accept these units too.
@@ -8191,7 +8200,10 @@ or its route says `navigationBar="none"`. Routes that all withhold their bars be
 history retains a toolbar bring none; an authored toolbar or sidebar can still
 supply one. With no toolbar of the session's own, `"display_override": ["window-controls-overlay"]`
 in `app.json` gives the page the platform's tall title row and its title-bar area,
-routes or not. Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
+routes or not. In that row the page's presses are its own and its empty ground drags the
+window. Under `viewport-fit="cover"` alone the title bar stays the window's: a press there
+moves the window, and a box the page paints there takes no click.
+Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
 (write `0px`, not `0`), a `var()` naming neither a design token nor one of those four, more than 32 values or 32 levels (LLP 1001 §2,
 "Comparisons").
 
