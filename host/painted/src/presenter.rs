@@ -32,6 +32,7 @@ use tiny_skia::Pixmap;
 
 pub mod access;
 pub mod accesskit;
+mod act;
 mod activities;
 mod addressed_tap;
 mod ahead;
@@ -531,6 +532,7 @@ impl<D: DataSource> Presenter<D> {
             Some(set) => Assets::selected(root, set),
             None => Assets::embedded(root),
         };
+        crate::executor::configure_user_agent_from_compat(compat);
         let (mut presenter, error) = Self::boot_with_assets(
             plan,
             data,
@@ -616,6 +618,10 @@ impl<D: DataSource> Presenter<D> {
             (painted_boot && !assets.is_selected()).then_some((&mut images, scale)),
             false,
         )?;
+        // Mark before the first delivery, which the presenter makes: the budget runs from the boot
+        if services.marked {
+            host.mark_inputs();
+        }
         // @ref LLP 1115.000 D10.3 — a hairline is one device pixel of this.
         let error = error.or(host.set_display_scale(f64::from(scale)));
         #[cfg(windows)]
@@ -971,6 +977,7 @@ impl<D: DataSource> Presenter<D> {
     }
     fn service_commit(&mut self) -> Option<String> {
         self.sync_split();
+        let top = self.stage_top();
         self.sync_stage();
         // A resource refused, a request or a send failed (LLP 1142 D4): on
         // stderr as well as in the journal. The runner queues none unless it
@@ -1087,6 +1094,7 @@ impl<D: DataSource> Presenter<D> {
             .runner_mut()
             .publish_sockets(|batch| executor.socket(batch));
         let commands = self.host.take_commands();
+        self.view_transition(&commands, top);
         if let Some(op) = self.host.router_op() {
             if op.activation == 0 {
                 self.fragment_anchor = None;
@@ -1441,6 +1449,7 @@ impl<D: DataSource> Presenter<D> {
     /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
     /// a `delivery` resource is answered again, and the picture follows.
     pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
+        crate::executor::configure_user_agent_from_compat(json);
         self.compat = json.to_string();
         self.measure();
         let e = self.host.set_delivery_from_compat(json);

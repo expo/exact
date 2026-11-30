@@ -1,4 +1,4 @@
-import { onVisualViewport, listItem, syncListItemRoles, sheetLeaves, liveById, sourceField, popoverCommand, contextAt, placePopovers, grantOrigins, createGrantSet, grantError, rawGrantText, scopedGrantSet, deferredFulfill, refusal, commitGuestOrigin, guestMessageAuthorized, pageGivenFiles, focusController, runFocusCommands, controlEvent, environment, onKeyboard, preferences, updateCode, orientationCode, onPreferences, inertAncestor, modalLayers, stampOpenings, editMenu, navigation, afterPaintPieces, afterPaint, presenceLoader, animationClock, scrollFollowers, renderMarkup, navigableURL, navigates, refuseURL, frameURL, dataURL, releaseAssets, devFirst, reportPlace, reportTime, launchLocation, pageReporter, appRootFontSize, valuedControl, typedControl, settleValue, foldBits, foldEnv, onFold, preferFold, fold, animationClocks, onSelection, noteFit, refitTexts, pageTitle, pageStore, routeFlags, scrollDrag } from "./navigation.js";
+import { onVisualViewport, listItem, syncListItemRoles, sheetLeaves, liveById, sourceField, popoverCommand, contextAt, placePopovers, grantOrigins, createGrantSet, grantError, rawGrantText, scopedGrantSet, deferredFulfill, refusal, commitGuestOrigin, guestMessageAuthorized, pageGivenFiles, focusController, runFocusCommands, controlEvent, environment, onKeyboard, preferences, updateCode, orientationCode, onPreferences, inertAncestor, modalLayers, stampOpenings, editMenu, navigation, afterPaintPieces, afterPaint, presenceLoader, animationClock, scrollFollowers, renderMarkup, navigableURL, navigates, refuseURL, frameURL, dataURL, releaseAssets, devFirst, reportPlace, reportTime, launchLocation, pageReporter, appRootFontSize, valuedControl, typedControl, settleValue, foldBits, foldEnv, onFold, preferFold, fold, animationClocks, onSelection, noteFit, refitTexts, pageTitle, pageStore, routeFlags, scrollDrag, pageScroller, isDocumentScroll, syncDocumentScrollLock } from "./navigation.js";
 import { send, applyBatch } from "./wasm/commit.js";
 import { positionContexts, contextPanel } from "./wasm/context.js";
 import { refreshSymbols, syncViewportFit } from "./wasm/views.js";
@@ -531,7 +531,7 @@ matchMedia("(forced-colors: active)").addEventListener("change", (event) => {
 // @ref LLP 1081 stage 2 — a symbol draws in its `color`: a zero-specificity default, so a native face's or a bar's own ink wins.
 // In forced colours preserve-parent-color takes the parent's used foreground when color inherits.
 // https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop
-symbolStyle.textContent = "@property --exact-tint{syntax:\"<color>\";inherits:false;initial-value:#000}:where(img[data-symbol-path]){--exact-tint:currentcolor}img[data-symbol-path]{background-color:var(--exact-tint)!important;mask-image:var(--exact-symbol-mask);mask-repeat:no-repeat;mask-position:var(--exact-symbol-position,center);mask-size:var(--exact-symbol-fit,contain);mask-origin:content-box;mask-clip:content-box}" +
+symbolStyle.textContent = "@property --exact-tint{syntax:\"<color>\";inherits:false;initial-value:#000}:where(img[data-symbol-path]){--exact-tint:currentcolor}:where(img[data-symbol-path]:not([data-symbol-source^=\"symbol:icon||\"],[data-symbol-sized],[data-exact-width],[data-exact-height])){width:calc(1em * var(--exact-symbol-scale,1));height:calc(1em * var(--exact-symbol-scale,1))}:where(img[data-symbol-path]:not([data-symbol-source^=\"symbol:icon||\"])){aspect-ratio:1}img[data-symbol-path]{background-color:var(--exact-tint)!important;mask-image:var(--exact-symbol-mask);mask-repeat:no-repeat;mask-position:var(--exact-symbol-position,center);mask-size:var(--exact-symbol-fit,contain);mask-origin:content-box;mask-clip:content-box}" +
   "@media (forced-colors:active){img[data-symbol-path]{color:inherit!important;forced-color-adjust:preserve-parent-color;background-color:currentColor!important}}";
 // An image's `load` and `error` (LLP 1011 §2) as HTML `<img>` fires them, once per source, the error with its message (rt.js `imageEvent`); a symbol fires neither. A tinted raster paints
 // through its CSS mask (element.rs `host_css`), a CORS fetch: from an origin that sends no CORS headers it paints nothing, so a CORS probe of the source decides. An adopted page's image may have settled before this attached.
@@ -560,9 +560,59 @@ export const loadDecorations = (el) => (loadOnce(host, "decorationsModule", () =
 }).catch((error) => console.error("exact: decorations:", error));
 // a plain textarea's paint-only decorations (LLP 1114.007), after first paint; they follow their attributes and typing themselves
 // LLP 1048.003 D4: `<html data-scrolldocument>` while an element is the page's scroller, and `data-exact-frame` on its ancestors while it is the one, which the shell's rule reads (never a `:has()` over the tree), as host/web-js/document.js `markDocument`.
+const hiddenScrollDoc = (el) => {
+  for (let a = el; a; a = a.parentElement) {
+    if (a.style?.getPropertyValue?.("visibility") === "hidden" || a.style?.getPropertyValue?.("display") === "none") return true;
+  }
+  return false;
+};
+const docScrolling = new Set();
+const dispatchDocScroll = (prop, ending) => (ev) => {
+  if (!isDocumentScroll(ev)) return;
+  const targets = [];
+  for (const el of [...scrollDocs]) {
+    if (!el.isConnected || retiredViews.has(el)) {
+      scrollDocs.delete(el);
+      docScrolling.delete(el);
+    } else if (pageScroller(el)) {
+      if (ending) {
+        if (docScrolling.has(el) && el[prop]?.size) targets.push([el, [...el[prop]]]);
+      } else {
+        docScrolling.add(el);
+        if (el[prop]?.size) targets.push([el, [...el[prop]]]);
+      }
+    }
+  }
+  if (ending) docScrolling.clear();
+  for (const [el, fns] of targets) {
+    for (const fn of fns) {
+      if (el[prop]?.has(fn) && !retiredViews.has(el) && pageScroller(el)) fn(ev);
+    }
+  }
+};
 host.pagePath = [];
-export const scrollDocs = new Set(), markScrollDocument = () => {
-  const live = [...scrollDocs].filter((el) => el.isConnected ? el.getAttribute("data-scrolldocument") === "true" : !scrollDocs.delete(el)), path = [];
+host.docScrollListening = false;
+export const scrollDocs = new Set();
+export function markScrollDocument() {
+  const live = [], path = [];
+  for (const el of scrollDocs) {
+    if (!el.isConnected || retiredViews.has(el)) {
+      scrollDocs.delete(el);
+      docScrolling.delete(el);
+      if (el.isConnected && el.getAttribute?.("data-scrolldocument") === "true") el.setAttribute("data-exact-offpage", "");
+    } else if (el.getAttribute("data-scrolldocument") === "true") {
+      if (hiddenScrollDoc(el)) el.setAttribute("data-exact-offpage", "");
+      else live.push(el);
+    } else {
+      el.removeAttribute("data-exact-offpage");
+    }
+  }
+  for (const el of live) el.removeAttribute("data-exact-offpage");
+  if (live.length > 0 && !host.docScrollListening && typeof addEventListener === "function") {
+    host.docScrollListening = true;
+    addEventListener("scroll", dispatchDocScroll("exactDocScroll", false), { passive: true });
+    addEventListener("scrollend", dispatchDocScroll("exactDocScrollEnd", true), { passive: true });
+  }
   document.documentElement.toggleAttribute("data-scrolldocument", live.length > 0);
   for (let a = live.length === 1 ? live[0].parentElement : null; a && a.id !== "exact-root"; a = a.parentElement) {
     path.push(a);
@@ -578,7 +628,8 @@ export const scrollDocs = new Set(), markScrollDocument = () => {
     }
   }
   host.pagePath = path;
-};
+  if (typeof syncDocumentScrollLock === "function") syncDocumentScrollLock(live);
+}
 onVisualViewport(syncViewportFit);
 host.sending = 0;
 // batches being applied: a dispatch run while another's applies (a focus it moved) is one deeper

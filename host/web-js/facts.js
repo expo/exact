@@ -14,7 +14,7 @@
 //   surface's published record, decoded against each reader's shape.
 import { data, Resources, commit, R, Refusal, Kept, say, Sounds } from "./rt.js";
 import * as rt from "./rt.js";
-import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, preferences, UPDATES, updateCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, drawnBox } from "./navigation.js";
+import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, preferences, UPDATES, updateCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, drawnBox, launchPlatform } from "./navigation.js";
 
 const again = (source, why, snaps) => {
   const changed = () => {
@@ -85,7 +85,7 @@ function shareReporter() {
   if (!facts) return;
   (globalThis.exact ??= {}).page = { prefer: p => { facts.prefer(p); pageChanged(); if (p?.["gpu-tier"] || p?.["screen-reader"]) viewportChanged(); return facts.read(); }, read: () => facts.read() };
 }
-const pageFields = f => ({ platform: "web", visibilityState: f["visibility-state"], frozen: f.frozen, onLine: f.online, canShare: f["can-share"], canShareFiles: f["can-share-files"], canSharePictures: f["can-share-pictures"], canOpenFiles: f["can-open-files"], pictureInPictureEnabled: globalThis.document?.pictureInPictureEnabled === true, hasFocus: f["has-focus"], navigationType: f["navigation-type"], persisted: f.persisted, restores: f.restores, iframePartition: f["iframe-partition"] === true, name: windowName(), presented: f.presented === true });
+const pageFields = f => ({ platform: launchPlatform() ?? "web", visibilityState: f["visibility-state"], frozen: f.frozen, onLine: f.online, canShare: f["can-share"], canShareFiles: f["can-share-files"], canSharePictures: f["can-share-pictures"], canOpenFiles: f["can-open-files"], pictureInPictureEnabled: globalThis.document?.pictureInPictureEnabled === true, hasFocus: f["has-focus"], navigationType: f["navigation-type"], persisted: f.persisted, restores: f.restores, iframePartition: f["iframe-partition"] === true, name: windowName(), presented: f.presented === true });
 // `window.name`, an empty one set to `main` the first time it is read, so the tab the person opened is `main` and one a
 // link's `target` opened keeps its name (LLP 1030.004 D2). A render has no window: `main`.
 const windowName = () => typeof window === "object" && typeof window.name === "string" ? (window.name ||= "main") : "main";
@@ -329,12 +329,8 @@ function surfaceKeeps(readers) {
     if (size > limit) throw Error('too large');
     return {value, size:size + 5};
   };
-  let cleared = false;
   const available = () => {
-    try { if (globalThis.__exactRender || typeof localStorage === 'undefined') return false; } catch { return false; }
-    if (data.keepSurfaceAnswers !== false) return true;
-    if (!cleared) { cleared = true; try { for (const key of entries()) localStorage.removeItem(key); } catch {} }
-    return false;
+    try { return !globalThis.__exactRender && typeof localStorage !== 'undefined'; } catch { return false; }
   };
   const entries = () => Array.from({length: localStorage.length}, (_, i) => localStorage.key(i)).filter(k => k?.startsWith(prefix));
   const remove = name => { try { if (available()) localStorage.removeItem(prefix + name); } catch {} };

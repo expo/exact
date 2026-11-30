@@ -609,7 +609,7 @@ pub struct Runner<D: DataSource> {
     // @ref LLP 1123 D6 — the geometry facts' answers and their bound.
     geometry: geometry_facts::Facts,
     // @ref LLP 1069.000 D2 — visibility, connectivity, the share sheet.
-    platform: crate::page::Platform,
+    platform: crate::page::BootPlatform,
     // @ref LLP 1094.000 D2, D19 — each node's standing drag refusals by part, each journaled once while it
     // stands, and its formatted text as bound with what it is admitted against.
     drag_refused: std::collections::HashMap<(ViewId, drag_files::DragPart), Vec<String>>,
@@ -806,11 +806,11 @@ impl<D: DataSource> Runner<D> {
         }
         let same_logic = carried.is_none_or(|c| c.data_revision.as_deref() == data.revision());
         data.bind(plan);
-        // A cold boot forgets the kept answers no resource seeds (`kept::obsolete`); an
-        // app granting Health forgets them all, at every boot (LLP 1069.008.000 D7).
+        // A cold boot forgets the kept answers no resource seeds (`kept::obsolete`); an app
+        // granting Health, at every boot, each not kept under `keep` (LLP 1069.008.000 D7).
         let private = crate::device::keeps_no_answers(data.grants());
         let obsolete_kept = match carried {
-            _ if private => kept::all(snapshot.iter().map(|(name, _)| name)),
+            _ if private => kept::unmarked(plan, &snapshot),
             None => kept::obsolete(plan, snapshot.iter().map(|(name, _)| name)),
             Some(_) => Vec::new(),
         };
@@ -828,7 +828,7 @@ impl<D: DataSource> Runner<D> {
                 let compatible = same_logic && kept::compatible_on_reload(plan, carried, resource);
                 let transient =
                     (plan.resources.iter()).any(|r| r.transient && plan.str(r.name) == resource);
-                if private || !compatible || transient {
+                if !compatible || transient {
                     store.forget_kept(name);
                 }
             }
@@ -863,9 +863,9 @@ impl<D: DataSource> Runner<D> {
             Some(routing) => routing(plan)?,
             None => None,
         };
-        let launched_place = crate::time::launch_place();
-        let sites = program.sites(links.keyframes);
-        let strings = program.strings();
+        let platform = crate::page::BootPlatform::resolve()?;
+        let (launched_place, sites) = (crate::time::launch_place(), program.sites(links.keyframes));
+        let strings = program.strings_for(platform.page.keyboard());
         // Its own buffers before its role overrides, which forget the token
         // edits keyed on them: a dropped runner's edits may key the same addresses.
         let plan = program.into_plan();
@@ -1009,7 +1009,7 @@ impl<D: DataSource> Runner<D> {
             live_times: Default::default(),
             text_axes: seams::TextAxesState(seams.text_axes.state()),
             place: launched_place.clone().unwrap_or_default(),
-            platform: crate::page::Platform::at_boot(),
+            platform,
             drag_refused: Default::default(),
             drag_html: Default::default(),
             window_name: crate::time::launch_window_name(),
@@ -1080,9 +1080,10 @@ impl<D: DataSource> Runner<D> {
         // placeholder is the fallback (settlement); either way the resource is asked again at
         // `data_ready`.
         let ready = runner.data.ready();
-        runner.keeping.on = !private && (!ready || carried.is_some_and(|c| c.keeps_answers));
-        runner.seed_at_boot(&seeded, ready, private);
-        runner.carry_waiting_in(carried.filter(|_| same_logic), private);
+        runner.keeping.on = !ready || carried.is_some_and(|c| c.keeps_answers);
+        runner.keeping.private = private;
+        runner.seed_at_boot(&seeded, ready);
+        runner.carry_waiting_in(carried.filter(|_| same_logic));
         // A seeded answer asked again, an open stream's or, on a device with
         // its own store, a store reader's, shows until it answers: asked now
         // when its source can answer, else at `data_ready`.

@@ -68,6 +68,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     { platform: prefix === 'EXACT' ? 'macos' : 'ios', icons: [{ svg: 'two.svg', viewBox: '0 0 24 24' }] });
 
   contract([resolve(root, 'host/apple/tests/fixtures/fragment.contract'), '-o', env[`${prefix}_FRAGMENT_PLAN`] = resolve(dir, 'fragment.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/geometry-acts.contract'), '-o', env[`${prefix}_GEOMETRY_ACTS_PLAN`] = resolve(dir, 'geometry-acts.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/share-ack.contract'), '-o', env[`${prefix}_SHARE_ACK_PLAN`] = resolve(dir, 'share-ack.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/table-access.contract'), '-o', env[`${prefix}_TABLE_ACCESS_PLAN`] = resolve(dir, 'table-access.plan')]);
   contract([resolve(root, 'scripts/fixtures/prose-list.contract'), '-o', env[`${prefix}_PROSE_LIST_PLAN`] = resolve(dir, 'prose-list.plan')]);
@@ -259,6 +260,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/header-search-keys.contract'), '-o', env[`${prefix}_HEADER_SEARCH_KEYS_PLAN`] = resolve(dir, 'header-search-keys.plan')]);
   // CollectionRideIOSTests' first edit after a list settles on UIKit's reports (LLP 1010 §6.12).
   contract([resolve(root, 'host/apple/tests/fixtures/list-first-edit.contract'), '-o', env[`${prefix}_LIST_FIRST_EDIT_PLAN`] = resolve(dir, 'list-first-edit.plan')]);
+  // ListOpensAtEndIOSTests': 31 tall mixed rows opening at end with reachstart (#2286).
+  contract([resolve(root, 'host/apple/tests/fixtures/list-opens-at-end.contract'), '-o', env[`${prefix}_LIST_OPENS_AT_END_PLAN`] = resolve(dir, 'list-opens-at-end.plan')]);
   // HeldStateTests' own (a card that presses over a flat leaf), beside them.
   contract([resolve(root, 'host/apple/tests/fixtures/held-state.contract'), '-o', env[`${prefix}_HELD_STATE_PLAN`] = resolve(dir, 'held-state.plan')]);
   // ScrollTimelineTests': a scroll timeline's and a view timeline's consumers (LLP 1057.003 D5).

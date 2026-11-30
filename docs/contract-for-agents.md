@@ -869,8 +869,15 @@ state or resource it reads, never an identifying value.
 An answer that must never reach the device's storage (a one-time code, a message
 shown once) ends its line with `transient`: `resource code = otp(request) as shape
 Code transient`. It is never kept, a launch starts from its placeholder, and an
-answer an earlier build kept is forgotten at the next launch. To keep no answers at
-all, an app's grants decide (a Health grant keeps none).
+answer an earlier build kept is forgotten at the next launch. An app with a Health,
+contacts, calendar or photo-library grant keeps only the answers of resources marked
+`keep`, the same last clause: `resource summary = readSummary() as shape Summary
+keep`. The mark says the answer, and its identifying arguments, hold no data from
+those stores; a resource read from a native module cannot take it. In such an app
+the boot forgets every other kept answer, and one kept before the mark was added,
+and `logs` names each resource whose kept answer the first frame shows. Where a
+marked resource's ask calls native code, nothing is kept for it and `logs` says
+`not kept` once, naming it. Without such a grant, `keep` changes nothing.
 Keep a first screen's resources small and move their bulk into a resource the first
 frame does not need. A write the resource does not hear about (a file or database save from
 a mutation without `refreshes saved`, not a `store` write it reads) leaves that
@@ -1076,9 +1083,16 @@ writes and mutations keep their order; `exactIndependentHttp` remains the opt-ou
 requests that leave the ordered sequence altogether (including bypassing send barriers and
 using the independent lane's budget). [Native HTTP scheduling](reference.md#what-a-data-module-can-use)
 
-To capture a slow return in your own development app on a connected iPhone, tap
-with four fingers and choose **Save Trace**. On the Mac run
-`bun scripts/agent.mjs trace --phone <phone-UDID> --app <app-directory>` from the Exact repo.
+To capture a slow return in your own development app on a connected iPhone, tap with
+four fingers and choose **Save Trace**: it has the session's journal and work. On the
+Mac run `bun scripts/agent.mjs trace --phone <phone-UDID> --app <app-directory>` from
+the Exact repo to copy that trace. For its frames, choose **Record Frames** first,
+reproduce it, then choose **Record Frames** again to stop: the recording's trace is
+saved and put on the clipboard as compact JSON, and the alert's **Share…** sends the
+saved file to the Mac, where `bun scripts/agent.mjs trace <file> --json` reads it whole
+(the default rendering skips a recording's segments and late frames); `trace --phone`
+copies only Save Trace's. A build samples frames only while it records, as a production
+bake does, unless the agent launched it under its clock.
 The simulator can reach the Mac’s fixture at `127.0.0.1`. On a phone that address
 reaches the phone itself.
 
@@ -2777,10 +2791,12 @@ and alert actions stay selectable but read as enabled; UIKit's public disabled
 states would stop their input.
 
 `class=Style` applies literal style values; node attributes win. Conditional
-classes select two named styles with `class=(condition ? A : B)`. Computed values
-go on nodes. Styles can also carry `backgroundMaterial`, `glassGroup` and
-`buttonStyle`. In a conditional class, each prop must be set in both styles or
-neither, unless the node supplies its own value. `backgroundMaterial="none"`
+classes choose among named styles (or `none`) with nested ternaries such as
+`class=(c1 ? A : c2 ? B : none)` (up to 16 style arms; constant conditions fold
+statically). Computed values go on nodes. Styles can also carry
+`backgroundMaterial`, `glassGroup` and `buttonStyle`. In a conditional class,
+each prop must be set in all arms or none, unless the node supplies its own
+value. `backgroundMaterial="none"`
 explicitly removes a material. There is no selector cascade, dynamic style
 object, or arbitrary class-string composition. A style branch can mix a number
 and a CSS keyword in a property's admitted value space; this does not add
@@ -3154,6 +3170,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | the same, `listStyle="plain"`, each `section`'s `header` one letter (Contacts) | the list with UIKit's A–Z section index at its trailing edge, when every section has a row; sections above the letters (Favorites) stay out of it; a name that starts with no letter A–Z goes under `#`, not nowhere. Its headers pin as the list scrolls, over UIKit's blur; a `grouped` list's scroll away |
 | the same, `listStyle="sidebar"`, a list of places to go (folders, sections) | UIKit's sidebar list (`.sidebar`) at every width: its ground, no separators; the web, the Mac and the painted hosts draw the plain list |
 | a `section`'s `header` holding boxes of your own, not one `text`: `header` › `row gap=8 align-items="center"` › a sized `image` (or a box around one) and a `text` | UIKit's header holding your views (an avatar beside a name), laid out as you wrote them and starting at the cell's margin, so write no padding at its ends; a `padding-left` or `padding-right` you write is from the card's edge, as UIKit's header view spans the card (16 for a hand-built view pinned 16 inside it). Above and below them is UIKit's header inset, 10 points; `padding-top` and `padding-bottom` on the `header` replace it (12 for a hand-built header view's). Pinned in a plain list as a one-text header is, and one VoiceOver heading named by its texts (a header that holds a button keeps each part its own element). Several bare `text`s are refused: put them in a `row` or a `column`. A `footer` holds one `text` |
+| `position="sticky" top=0` on a grouped list's section `header` | UIKit's header pinned to the list's top while its section's rows scroll under it (`pinToVisibleBounds`), as a plain list's are by default; unsaid, an inset grouped list's header scrolls away with its rows, as UIKit's does |
 | `list` with no `appearance`, its rows down the page (each child is a row) | a plain list's cells: UIKit's separators, the cell's grey ground while a row is pressed, the row selected under the screen it pushed. Draw none of it, and no inset either: a row's content stands at the cell's margin (16 at each end; UIKit's, 20 in an iPhone's landscape) where you write no padding, the row `border-box` (LLP 1138); write a padding to choose your own. The row is your box; a border you write on a row is yours and replaces the separator there (`border-bottom="none"`: none), and `appearance="none"` keeps rows of your own (a transcript, a feed of cards). The Mac shows a table, the web and the Linux desktop one line between rows, Android none (LLP 1115.000 D16) |
 | `delete=remove(id)` on either list's row (`disabled` beside it: no delete) | the cell's swipe action Delete, which a full swipe performs (`contract vocab swipe`) |
 | `input type="checkbox" switch` | `UISwitch`; in a grouped list's row, the row and its switch are one VoiceOver element, as a Settings row is, named by the row's `aria-label`, else the switch's, else the row's text |
@@ -5335,7 +5352,7 @@ a Mac window's close button; nothing elsewhere). Before a window closes or the a
 quits, every element with a `beforeunload` handler hears it, DOM's event: an action
 that calls `preventDefault()` keeps the window open — the browser asks "Leave
 site?", a Mac or Windows app asks its own question — and `close()` closes the window once
-it is answered (studio diary R17). Any other element's `title` is HTML's tooltip. `scroll document` declares page scrolling. Route `render`/`activate`
+it is answered (studio diary R17). Any other element's `title` is HTML's tooltip. `scroll document` declares page scrolling; on the web it locks document scroll automatically behind an open modal `dialog`, `alertdialog` popover, `navigationPresentation="modal"` sheet, or `inert` subtree while keeping the reader's scroll position (do not toggle `scroll document=(not open)` to lock scrolling). Route `render`/`activate`
 policy belongs to the site's renderer/build pipeline; follow
 [the document fixture](../contract/corpus/document.contract) and
 LLP 1048.003. Do not claim SEO,
@@ -6768,8 +6785,7 @@ replace it. The saved value stands until the first live publication. A changed
 surface name or incompatible declared shape discards it. Removing `keep` starts
 from the shape's defaults again. Each kept answer has the data-resource limit
 of 256 KiB, including its identity and shape, and shares the bounded launch
-cache. An app whose device grants forbid kept answers stores none. Other host
-facts, including canvas performance, cannot opt in.
+cache. Other host facts, including canvas performance, cannot opt in.
 
 `exactSurface(name)` is the host's channel for read-only facts about where
 the app is running, not only for a GPU surface's published record. The
@@ -7573,6 +7589,21 @@ open lifts it too. These need the terminal's Accessibility grant (System
 Settings › Privacy & Security) and a window that is on screen; without either
 the operation fails and says why. A pull that starts at a scroller's end goes to
 the scroller around it, so one from the end of the outermost moves nothing.
+
+`tap <scroller> wheel 0 600 paced` plays a fling inside the app instead, one
+continuous wheel event per frame at the screen's rate: the finger's travel over
+100 ms, then its momentum, slowing by 0.95 a frame. It needs no grant and no
+window on screen, and the reply comes at once with the gesture's `events` and
+`ms`, so wait it out in real time (`perf frames live <ms>`) under `--timing
+platform`. `wheel 0 0 paced plan 0,300,1300;0,-250,700;…` plays several flings
+from one request, each `<dx>,<dy>,<ms>` with the time until the next touches
+down, which stops whatever still coasts, as a finger on the pad does. One
+request keeps the drive off the main thread while the flings play, where a
+`tap` per step resolves its target each time. The events carry no gesture
+phases: AppKit applies only the first event of a phased gesture that did not
+come through the window server, so its own momentum, rubber band and scrolling
+thread do not run. What a paced fling measures is the app's work per frame of
+a scroll, not AppKit's scroll physics.
 During a reorder `state.reorder` reads `{ item, from, to, before, phase,
 ending }`; a grouped grip also takes `type <grip> key Space` and the arrows. `clock +N` moves the virtual clock without
 waiting for a store's or the network's reply on real time (unless a timer fires
@@ -8129,7 +8160,9 @@ picture under the bar:
   that clips keeps it in its own box. To draw its content's background or picture under
   the bar, opt the sides out (`-exact-safe-area="left right"` on the route) and inset the
   rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`, and the same on
-  the right.
+  the right. The sides are zero on an upright phone, so a screen that turns them off and
+  pads nothing shows no fault there: the build names a route that turns a side off where
+  nothing in it reads that side's inset (`lower-safe-area-unpadded`).
 - Where the route's scroller starts at its top (a list under a large title), opt the
   top out and pad the scroller's first box: `-exact-safe-area="top"` on the route,
   `padding-top="var(--exact-safe-area-inset-top)"` on the hero. The scroller then

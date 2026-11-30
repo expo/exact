@@ -72,6 +72,8 @@ public final class ExactView: UIView {
     private(set) var simulatorHingeAngle: CGFloat?
     #endif
     private var regionRereads = 0
+    /// The hinge change whose regions the fit has yet to settle, which the owners' telling then ends.
+    private var hingeAct: PersonAct?
     private static let regionRereadLimit = 5
     private var lastDisplayScale: CGFloat = 0
     private var keyboardProbe: UIView?
@@ -181,7 +183,12 @@ public final class ExactView: UIView {
             #endif
             session.presenter.hingeReported = true
             if status != nil { session.presenter.hasFold = true }
-            if status != hingeStatus { hingeStatus = status; regionRereads = 0 }
+            if status != hingeStatus {
+                // The person's hinge moving (LLP 1123 D6), not its first reading, whose sample is the fit that
+                // settles the regions
+                if hingeStatus != nil { session.nativeChange { act in session.releaseAct(self.hingeAct); self.hingeAct = act } }
+                hingeStatus = status; regionRereads = 0
+            }
             setNeedsLayout()
         }
     }
@@ -654,10 +661,12 @@ public final class ExactView: UIView {
             regions = LayoutRegionsIOS.insets(of: self, viewport: cover ? frame : frame.intersection(bounds.inset(by: safe)))
         }
         presenter.placeDocumentMount()
-        // Establish UIKit's containing bounds before sampling route blocks.
+        // Establish UIKit's containing bounds before sampling route blocks, except while UIKit moves a split's columns
+        // (a fold collapsing it, in UIKit's rotation): it lays them out itself, and laying their bars out here can
+        // assert. The routes report their blocks as that layout runs (`viewDidLayoutSubviews`).
         if let owner = presenter.navigation.primaryOwner ?? presenter.navigation.bootHolder {
             presenter.navigation.fitOwner()
-            owner.view.layoutIfNeeded()
+            if !presenter.navigation.columnsLayoutHeld { owner.view.layoutIfNeeded() }
         }
         guard size.width > 0, size.height > 0 else { return }
         // The fold (LLP 1078 D5): the container's active division regions,
@@ -681,6 +690,10 @@ public final class ExactView: UIView {
         if ReservedRegions.available, hingeStatus != nil, bent != (fold.activeDivisions > 0), regionRereads < Self.regionRereadLimit {
             regionRereads += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.setNeedsLayout() }
+        } else if let act = hingeAct {
+            // The regions agree with the hinge, or the rereads have run out and the hinge's posture stands
+            hingeAct = nil
+            presenter.owners.awaitSample(act)
         }
         if !session.booted {
             fitDisplay()
@@ -696,6 +709,12 @@ public final class ExactView: UIView {
             session.primeView(insets: (insets.top, insets.right, insets.bottom, insets.left), displayScale: PageFacts.displayScale(self))
             primedInsets = insets
             guard boot else { return }
+            // The session keeps the budget of geometry corrections where its window marks the person's acts
+            // (LLP 1123 D6, `WindowActs`): not under the agent, whose input is none of the person's, nor in an
+            // embedder's own window, nor on tvOS, whose window marks none yet
+            #if os(iOS)
+            session.runtime.setMarksInputs(window is ExactWindow && !ExactEnv.agentMode)
+            #endif
             session.boot(size: size, fallbackSize: {
                 // Refusal can change the root policy before the bake settles.
                 self.fitSession(boot: false)

@@ -292,6 +292,8 @@ package struct WeakSession {
 /// One runner, one plan, one clock (LLP 1031 D1).
 public final class ExactSession {
     var budgetWarning: String?
+    /// The person's act whose dispatches are being made (`PersonActs.swift`).
+    var currentAct: PersonAct?
     public enum State: Equatable {
         case created
         case ready
@@ -347,6 +349,8 @@ public final class ExactSession {
     let buttonMeasurements = ButtonMeasureCache()
     package let presenter: Presenter
     var launchLocation: String? // a pre-boot `openURL`'s location, until the first frame (LaunchURL.swift)
+    /// Whether this launch opened at the manifest's start location, no link having started it (`openStartLocation`).
+    package internal(set) var openedAtStartLocation = false
     var seenNavigationEntries: Set<UInt64>?
     /// When work last ended (`workEnded`), on the `CACurrentMediaTime` clock: a metric's ledger read is no earlier (`ExactLaunch.readLedger`).
     var workEndedAt = 0.0
@@ -369,8 +373,14 @@ public final class ExactSession {
     lazy var midi: any AudioOutputting = MediaLink.makeMIDI?(self) ?? NoAudioOutput()
     var activityOutput: (any ActivityOutputting)?
     package let frames: Frames
-    /// A session's presented frames (LLP 1079 D3); a production bake has one only while an app records.
+    /// A session's presented frames (LLP 1079 D3); a session the agent did not launch under its clock has one only
+    /// while it records.
     package var sampler: FrameSampler?
+    /// The agent holds the sampler's ring, from a launch under its clock: a recording's sampler is let go when the
+    /// recording ends unless this holds it (`releaseSampler`).
+    package var samplerHeld = false
+    /// Where the last recording's trace was saved (`stopTrace`), for the developer menu's Record Frames.
+    package var lastRecordedTrace: URL?
     package let frameHealth = FrameHealth()
     var clockTimer: Timer?
     /// The runner deadline `clockTimer` fires for.
@@ -537,6 +547,7 @@ public final class ExactSession {
         webviews = MediaLink.makeWeb?() ?? NoWebViews()
         frames = Frames()
         presenter.session = self; RowReuse.adopt(self)
+        runtime.marksAct = { [unowned self] in marksAct }
         #if os(iOS)
         let flatNodes = ProcessInfo.processInfo.environment["EXACT_FLAT_NODES"] != "0"
         #else
@@ -548,6 +559,7 @@ public final class ExactSession {
         natives.session = self
         frames.session = self
         sampler = FrameSampler.fromBoot(self)
+        samplerHeld = sampler != nil
         frameHealth.attach(self)
         core.measure(with: text)
         installControlText()

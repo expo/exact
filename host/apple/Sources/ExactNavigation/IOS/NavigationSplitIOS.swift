@@ -49,6 +49,8 @@ extension NavigationHost {
     }
     #endif
 
+    var columnsLayoutHeld: Bool { split?.movesColumns == true || tabSplits.values.contains { $0.movesColumns } }
+
     /// Whether `nav` is a column of a split UIKit is moving, which lays its bars out itself.
     func columnLayoutHeld(_ nav: UINavigationController) -> Bool {
         if let split, split.holds(nav), split.laysOutItself { return true }
@@ -73,8 +75,12 @@ extension NavigationHost {
         split.keepsOnPop = { [weak self, weak split] in split.map { self?.popOnlyShowsList($0) ?? true } ?? true }
         split.changed = { [weak self, weak split] in
             guard let self, let split else { return }
+            // What UIKit's move shows is projected by the pass after it
+            if split.adapting { return requestSplitReconcile() }
             if self.split === split { splitChanged() } else { paintSidebar(split); runHeldSync() }
         }
+        split.readPops = { [weak self] in self?.recordPops() }
+        split.mayRest = { [weak self] in self?.splitMayRest() }
         split.inspectorClosed = { [weak self, weak split] in
             guard let self, let split, self.split === split,
                   split.inspecting?.key == selectedKey else { return }
@@ -117,7 +123,9 @@ extension NavigationHost {
         prepareRoutes(Array(first.prefix(1)), in: list, splitDetail: .incoming(firstDetail))
         prepareRoutes(Array(first.dropFirst()), in: detail)
         // The detail's column keeps its bar, the empty detail's too (LLP 1127 D7)
-        detail.setNavigationBarHidden(!barShows(detail), animated: false)
+        let hidden = !barShows(detail)
+        detail.setNavigationBarHidden(hidden, animated: false)
+        stacks[ObjectIdentifier(detail)]?.hidBar = hidden
         split.show(first, animated: false)
         syncSplitBack(split)
         for nav in [list, detail] { watchPops(nav) }
@@ -125,6 +133,8 @@ extension NavigationHost {
 
     func installSplit(_ p: Projection, first: [RouteController], rule: StackSplit, in parent: UIViewController) {
         let split = makeSplit(first: first, rule: rule)
+        // A launch no link started shows the list first where the split starts folded (LLP 1127 D4)
+        split.startDetailUnchosen = first.count > 1 && presenter.session.map { $0.openedAtStartLocation && $0.firstDrawMs == nil } == true
         self.split = split
         primaryNavigation = split.list
         startSplit(split, first: first)
@@ -166,6 +176,7 @@ extension NavigationHost {
         // detail kept behind the folded list shows it again (LLP 1127 D14)
         let revision = presenter.session?.routerRevision ?? 0
         let owed = reveal ?? (split.revealOwed && stack.count > 1 ? true : nil)
+        if owed == true { split.startDetailUnchosen = false }
         guard split.show(stack, animated: animated, relocated: relocated, revealsDetail: owed) else {
             #if os(iOS)
             if split.pairedSearch?.placesResultsInDetail == true {
@@ -173,8 +184,8 @@ extension NavigationHost {
                 return true
             }
             #endif
-            // A move that still holds the columns shows this stack as it settles (`SplitIOS.settle`)
-            return split.moving
+            // A move that still holds the columns shows the router's stack in the pass after it (`reconcileSplits`)
+            return split.adapting
         }
         split.paintSidebar()
         syncSplitBack(split)
@@ -223,7 +234,7 @@ extension NavigationHost {
             columns.rule = nil
             columns.listNode = nil
         }
-        creditPresses(columns, batch: sequence, stack: routes)
+        creditPresses(columns, batch: sequence, stack: routes.map(\.node))
         if changed && (columns.inTransition || routesInFlight(routes)) {
             tabsHeld = true
             for owner in [columns.controller, columns.list, columns.detail] {
@@ -503,15 +514,16 @@ extension NavigationHost {
         endPress(split)
     }
 
-    /// Each batch's sync, after its projection and before any hold: a base
+    /// Each batch's sync, after its projection and before any hold, or a
+    /// batch a split's move holds, at the hold (`holdForSplitMove`): a base
     /// the batch brought or moved, against the base the batch before it
     /// left, which no row links to, is the row's whose press made the batch
     /// (the latest press's, when several did). So a press that changed
     /// nothing credits nothing, and a sync UIKit's transition holds is
     /// judged all the same. A press whose batch the router took owes the
     /// detail a reveal from here, whenever its sync runs (`revealOwed`).
-    func creditPresses(_ split: SplitIOS, batch sequence: UInt64, stack: [RouteController]) {
-        let base = stack.dropFirst().first.map { (id: $0.node.id, at: split.rule?.locations[$0.node.id]) }
+    func creditPresses(_ split: SplitIOS, batch sequence: UInt64, stack: [NodeView]) {
+        let base = stack.dropFirst().first.map { (id: $0.id, at: split.rule?.locations[$0.id]) }
         let before = split.lastBase
         split.lastBase = base
         let made = split.presses.indices.filter { split.presses[$0].after < sequence && sequence <= split.presses[$0].through }

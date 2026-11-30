@@ -687,7 +687,7 @@ component App
 More: docs/recipes/after-a-write.md
 
 ## resource: a read from the data module
-names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, volatile, ephemeral
+names: sources, fetch, load, useEffect, useQuery, query
 
 `resource name = source(args) as shape T else empty()` asks the source in `app.ts`
 (or a declared `source`) and shows its answer as `name`; the arguments are state, so a change asks again. Until the first answer it is
@@ -709,9 +709,20 @@ component App
 
 - `app.ts` answers exactly the shape; a failed fetch is data, not an exception.
   `refresh name` in an action asks again.
-- `transient` after the shape: the answer is never kept for the next launch.
+- `transient` after the shape: never kept for the next launch (`vocab transient`, `keep`).
 
 More: docs/recipes/fetch-loading-error.md
+
+## transient: whether a resource's answer is kept for the next launch
+names: keep, no-store, volatile, ephemeral
+
+A resource's answer is kept for the next launch unless the resource says otherwise, with one
+word after its shape:
+
+- `transient`: the answer is never kept.
+- `keep`: in an app whose Health, contacts, calendar or photo-library grant keeps no answers,
+  this one is kept. It is the author's word that the answer holds no data from those stores.
+  Elsewhere it changes nothing.
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
 names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer
@@ -1499,8 +1510,8 @@ changes). `symbolEffectValue` picks the form, as SwiftUI's `value:` and `isActiv
 it, the effect plays once each time the value changes; without it, the effect runs while it
 is set. `scale` has no once form, so it holds while set either way; `bounce`, `wiggle`,
 `breathe` and `rotate` need iOS 18 or macOS 15 to run while set, and `wiggle`, `breathe` and
-`rotate` to play at all. The web stands in for `bounce`, `pulse` and `scale`; Android, Linux
-and Windows draw none.
+`rotate` to play at all. The web, Android, Linux and Windows stand in for `bounce`, `pulse`
+and `scale`, timed as UIKit's, and leave the others still.
 
 ```contract
 component App
@@ -1884,6 +1895,36 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 On Android a bar of your own needs neither `cover` nor that margin: a box at the top or bottom
 of the page, with square corners there and nothing above it that clips or scrolls, paints its
 background on under the status or navigation bar (LLP 1115.001 D3.7).
+
+Backgrounds and pictures reach the display's edges; text and controls stay inside the safe
+area. The paragraphs above cover the top and the bottom. The sides are zero on an upright
+phone, so a screen written there shows nothing wrong until an iPhone Duo's side bar or a
+phone on its side insets them: a hero picture then stops short and leaves a strip of the
+page's colour. Turn
+the sides' clearance off on the route and pad the boxes that hold text and controls; the
+picture, a gradient, and a strip that scrolls sideways keep the full width:
+
+```contract
+routes nav
+  home "/"
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationScroll="page" navigationBar="transparent" -exact-safe-area="left right" position="absolute" inset=0 display="flex" flex-direction="column"
+          header
+            h2 "Two Sisters"
+          scroll id="page" flex=1 min-height=0
+            view height=320 background-image="linear-gradient(to bottom, #31506b, #9db7c9)"
+            column padding="20px calc(20px + var(--exact-safe-area-inset-right)) 0px calc(20px + var(--exact-safe-area-inset-left))"
+              text "Pierre-Auguste Renoir, 1881" font="-exact-headline"
+              text "Oil on canvas, in Gallery 201" color="-exact-secondary-label"
+```
+
+The build warns for a route that turns a side off where nothing in it reads that side's
+inset (`lower-safe-area-unpadded`).
 
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.

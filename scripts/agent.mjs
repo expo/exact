@@ -8,7 +8,7 @@
 //     from camera [over <ms> every <ms>] (a world's look frame, LLP 1127.000) | state <canvas> draws | look · state
 //     <canvas>:<entity> visible
 //   tap <target> [at <x> <y> (a press at a point; plain, it presses what it names) | wheel <dx> <dy> [gesture | fling |
-//     hold] [at <x> <y>] [modifiers <Control…>] | wheel 0 0 release | drop [<path…>] [--text "…"] [--url "…"] |
+//     paced [plan <dx>,<dy>,<ms>;…] | hold] [at <x> <y>] [modifiers <Control…>] | wheel 0 0 release | drop [<path…>] [--text "…"] [--url "…"] |
 //     dragenter [<path…>] [--text "…"] [--url "…"] | dragleave |
 //     into <key> [block <v>] [inline <v>] | hover | hold-state active|hover|focus-visible|none | history <n> |
 //     {"history":n} | mouse | dblclick [touch] | contextmenu | auxclick | clicks <1-3> (each [at <x> <y>] [modifiers
@@ -41,7 +41,8 @@
 // `tap … wheel <dx> <dy> gesture` sends the wheel as a trackpad's gesture — began, changed, and the zero-delta lift
 // that ends it (LLP 1033 D4a, macOS only); `fling` and `hold` are a trackpad's through the window server, which AppKit
 // runs with its momentum and rubber band, and `wheel 0 0 release` lifts a hold (LLP 1142 D3, macOS only, the terminal's
-// Accessibility grant). Linux scrollers with a `scrollend` handler instead receive a reader sample with a 100 ms quiet
+// Accessibility grant). `paced` plays a fling's deltas inside the app, one phaseless event a frame, answering at once;
+// `plan` plays several from one request (macOS only, no grant). Linux scrollers with a `scrollend` handler instead receive a reader sample with a 100 ms quiet
 // deadline. `tap … hover` moves the pointer onto the target (LLP 1005 §3). --device: build/install first with build.mjs
 // --device; no Mac-local plan/assets paths.
 import {
@@ -87,7 +88,7 @@ import { fileURLToPath } from 'node:url';
 import { checkOp } from './agent-check.mjs';
 import { compareScreenshot, referenceNote, samplePoints } from './agent-compare.mjs';
 import { dragInWords, parseDrag, heldRead } from './agent-drag.mjs';
-import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, faultRequest } from './agent-test.mjs';
+import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, faultRequest, testScope } from './agent-test.mjs';
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { open } from './agent-session.mjs';
@@ -217,7 +218,8 @@ export async function main(argv, injected = {}) {
     const said = new Set(),
       report = (t) => {
         said.add(t);
-        console.log(`test "${t.name}": ${t.skipped ? `skipped on ${host} (${t.skipped})` : t.failures.length ? 'FAIL' : 'ok'}`);
+        const as = t.platform && t.platform !== testScope(host) ? ` (as ${t.platform} on ${host})` : '';
+        console.log(`test "${t.name}": ${t.skipped ? `skipped on ${host} (${t.skipped})` : t.failures.length ? 'FAIL' : 'ok'}${as}`);
         for (const f of t.failures) console.error('  ' + f);
         for (const n of t.notes ?? []) console.error(`  note: ${n}`);
       };
@@ -326,6 +328,7 @@ export async function main(argv, injected = {}) {
             'tap <target> [at <x> <y> (a press at a point; plain, it presses what it names)',
             'wheel <dx> <dy> [gesture',
             'fling',
+            'paced [plan <dx>,<dy>,<ms>;…]',
             'hold] [at <x> <y>] [modifiers <Control…>]',
             'wheel 0 0 release',
             'drop [<path…>] [--text "…"] [--url "…"] (files, folders, text and a link, at least one)',

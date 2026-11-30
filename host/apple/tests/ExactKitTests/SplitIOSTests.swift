@@ -54,9 +54,10 @@ final class SplitIOSTests: XCTestCase {
     }
 
     /// `fixture` booted in a window of `size` at the size class `width`
-    /// (compact collapses the split, regular expands it).
+    /// (compact collapses the split, regular expands it); `link` starts the
+    /// launch.
     func boot(_ fixture: String = "SPLIT_BACK", size: CGSize = CGSize(width: 402, height: 874),
-                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true) throws -> ExactSession {
+                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil) throws -> ExactSession {
         if ExactEnv.authoredChrome { throw XCTSkip("under the agent's chrome the stack is not split") }
         let plan = try fixturePlan(fixture)
         ExactGroupedLists.install() // split-back's list is a grouped list
@@ -71,6 +72,7 @@ final class SplitIOSTests: XCTestCase {
         window.makeKeyAndVisible()
         if mounted { host.view.addSubview(view) } else { unmounted = view }
         self.window = window
+        if let link { XCTAssertTrue(session.openLocation(link), "a link starts the launch") }
         XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
         view.frame = host.view.bounds
         view.layoutIfNeeded()
@@ -479,8 +481,9 @@ final class SplitIOSTests: XCTestCase {
         }
     }
 
-    /// A detail requested while UIKit moves the columns is revealed when
-    /// the move settles, even though the split already recorded the request.
+    /// A detail requested while UIKit asks about a move is held, and the pass
+    /// after the move installs and reveals it, here a collapse UIKit leaves
+    /// expanded, as a cancelled one does (LLP 1127 D23).
     func testAStackShownDuringASplitMoveRevealsItsDetailOnSettlement() throws {
         let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular)
         let split = try split(session), navigation = session.presenter.navigationHost
@@ -489,16 +492,18 @@ final class SplitIOSTests: XCTestCase {
         let list = try XCTUnwrap(split.shown.first)
         session.presenter.onCovers = nil
 
+        // The batch lands inside UIKit's question, where nothing is written
+        let asked = split.columnsWillChange
+        split.columnsWillChange = { [self] in
+            asked()
+            applyDetail(in: session.presenter, root: root, list: list)
+            XCTAssertTrue(split.adapting, "inside the question")
+            XCTAssertTrue(navigation.pendingSync, "the batch waits for the move")
+            XCTAssertTrue(split.detailRoutes.isEmpty)
+        }
         _ = split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .primary)
-        applyDetail(in: session.presenter, root: root, list: list)
-        XCTAssertTrue(split.moving)
-        XCTAssertEqual(navigation.selectedStack.count, 2)
-        XCTAssertFalse(split.show(navigation.selectedStack, animated: false))
-        XCTAssertTrue(split.detailRoutes.isEmpty)
+        split.columnsWillChange = asked
         XCTAssertEqual(split.controller.displayMode, .oneOverSecondary)
-
-        // UIKit finishes with the split still expanded, as on a cancelled collapse
-        split.splitViewControllerDidExpand(split.controller)
         until("the held detail is installed and revealed") {
             split.detailRoutes.last?.key == "requested-detail" && split.controller.displayMode == .secondaryOnly
         }
@@ -632,8 +637,11 @@ final class SplitIOSTests: XCTestCase {
         until("the list again") { split.shown.count == 1 && !agent.nativeInFlight() }
         try tap(session, "row-titled")
         let group = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "titled-group" })
+        // UIKit's bar takes no touch while it moves, so the title is pressed once the push has ended, as a long press
+        // outlasts it
         until("the titled page's title in the list's bar") {
             navigation.projectedTitle(for: group).map { NavigationHost.barShowing($0) === split.list.navigationBar } == true
+                && split.atRest && !agent.nativeInFlight()
         }
         let title = try XCTUnwrap(navigation.projectedTitle(for: group)), menus = session.presenter.menus.context
         let interaction = try XCTUnwrap(title.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
@@ -924,10 +932,11 @@ final class SplitIOSTests: XCTestCase {
     /// An iPhone Duo unfolding: UIKit asks which display mode to expand to
     /// while the split still reads compact, then takes N1 out of N0, its
     /// `didShow` arriving before the split says it expanded. That is no Back:
-    /// the router keeps the book and its notes. The order is UIKit's on the
-    /// Duo simulator, replayed here.
+    /// the router keeps the book and its notes, and N1 shows them beside the
+    /// list. Driven by UIKit's own expansion at a regular width.
     func testTheDetailLeavingTheListAsUIKitExpandsIsNoBack() throws {
-        let session = try boot()
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit expands a split only in a window a scene holds") }
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .compact)
         let agent = Agent(session: session)
         let split = try split(session)
         try tap(session, "row-a")
@@ -935,12 +944,14 @@ final class SplitIOSTests: XCTestCase {
         try tap(session, "notes-a")
         until("its notes are pushed") { split.shown.count == 3 && has(session, "notes-page") && !agent.nativeInFlight() }
         XCTAssertTrue(split.nested)
-        XCTAssertEqual(split.controller.traitCollection.horizontalSizeClass, .compact)
-        _ = split.splitViewController(split.controller, displayModeForExpandingToProposedDisplayMode: .oneBesideSecondary)
-        split.list.setViewControllers(Array(split.list.viewControllers.prefix(1)), animated: false)
-        waitForMainQueue("the calls the move made")
+        let window = try XCTUnwrap(self.window)
+        window.traitOverrides.horizontalSizeClass = .regular
+        window.updateTraitsIfNeeded()
+        window.layoutIfNeeded()
+        until("expanded and at rest") { !split.controller.isCollapsed && split.atRest && !session.presenter.navigationHost.splitRest.owed && !agent.nativeInFlight() }
+        waitForMainQueue("a Back the pass would press")
         XCTAssertTrue(has(session, "notes-page") && has(session, "notes-a"), "the router keeps the book and its notes")
-        XCTAssertTrue(split.moving && agent.nativeInFlight(), "the move is in flight until UIKit says it expanded")
+        XCTAssertEqual(split.detailRoutes.count, 2, "N1 holds the book and its notes beside the list")
     }
 
     /// As UIKit collapses the split it puts N1 in N0 while the split still
@@ -955,17 +966,63 @@ final class SplitIOSTests: XCTestCase {
         until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
         try tap(session, "row-a")
         until("the book is in the detail") { split.shown.count == 2 && !agent.nativeInFlight() }
-        let stack = split.shown
+        let stack = split.shown, moving = UIViewController()
+        // Inside UIKit's question, N0's stack is the one UIKit is changing
+        let asked = split.columnsWillChange
+        split.columnsWillChange = {
+            asked()
+            split.list.setViewControllers(split.list.viewControllers + [moving], animated: false)
+            split.show(stack, animated: false)
+            XCTAssertTrue(split.list.viewControllers.last === moving, "N0's stack is UIKit's while it collapses")
+        }
         _ = split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .primary)
-        let moving = UIViewController()
-        split.list.setViewControllers(split.list.viewControllers + [moving], animated: false)
-        split.show(stack, animated: false)
-        XCTAssertTrue(split.list.viewControllers.last === moving, "N0's stack is UIKit's while it collapses")
+        split.columnsWillChange = asked
     }
 
     /// The book, collapsed: UIKit's Back from it pops N1 off N0, which the
     /// person may also swipe (`InteractivePop`).
-    private func collapsedBook(_ session: ExactSession) throws -> SplitIOS {
+    /// @ref LLP 1127 D4 — a launch no link started opens at the manifest's
+    /// start location, here a book. On a folded phone the list shows first,
+    /// the book kept behind it; the unfold shows the book beside the list,
+    /// and a fold after that keeps it on top. The answer to UIKit's proposal
+    /// of the detail, as a folded iPhone Duo's launch makes it, is the list
+    /// once for a start detail no act chose, and UIKit's proposal after that.
+    func testALaunchAtTheStartLocationShowsTheListWhenFolded() throws {
+        let was = ExactSession.startLocation
+        ExactSession.startLocation = "/book/a"
+        defer { ExactSession.startLocation = was }
+        let session = try boot()
+        XCTAssertTrue(session.openedAtStartLocation)
+        let split = try split(session), agent = Agent(session: session), window = try XCTUnwrap(self.window)
+        until("collapsed") { split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertFalse(split.nested, "the list on top")
+        XCTAssertEqual(split.kept.compactMap { $0.node.props["testId"] }, ["book-a"], "the book kept behind the list")
+        window.traitOverrides.horizontalSizeClass = .regular
+        until("the book beside the list") {
+            !split.controller.isCollapsed && split.detailRoutes.compactMap { $0.node.props["testId"] } == ["book-a"]
+                && split.detail.viewIfLoaded?.window != nil && !agent.nativeInFlight()
+        }
+        window.traitOverrides.horizontalSizeClass = .compact
+        until("folded with the book on top") { split.controller.isCollapsed && split.nested && !agent.nativeInFlight() }
+        split.startDetailUnchosen = true
+        XCTAssertEqual(split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary), .primary)
+        XCTAssertEqual(split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary), .secondary)
+    }
+
+    /// A launch a link started opens where the link goes, which is no start
+    /// location, whatever the manifest's start location is.
+    func testALaunchALinkStartedIsNotTheStartLocations() throws {
+        let was = ExactSession.startLocation
+        ExactSession.startLocation = "/book/b"
+        defer { ExactSession.startLocation = was }
+        let session = try boot(link: "/book/a")
+        XCTAssertFalse(session.openedAtStartLocation)
+        let split = try split(session)
+        XCTAssertFalse(split.startDetailUnchosen)
+        XCTAssertTrue(has(session, "book-a") && !has(session, "book-b"))
+    }
+
+    func collapsedBook(_ session: ExactSession) throws -> SplitIOS {
         let split = try split(session), agent = Agent(session: session)
         try tap(session, "row-a")
         until("the book is pushed") { split.shown.count == 2 && split.nested && !agent.nativeInFlight() }

@@ -65,7 +65,7 @@ extension Runtime {
     func change(_ view: UInt32, _ value: String, selection: FieldSelection? = nil, now: Double) -> Batch {
         return on {
             let n = write(selection?.payload(value) ?? value)
-            return read(exact_dispatch(rt, view, selection == nil ? 1 : 41, n, now))
+            return read(exact_dispatch(rt, view, (selection == nil ? 1 : 41) | actMark, n, now))
         }
     }
     /// A text field's value as it moves: HTML's `input` (LLP 1069.001 D4),
@@ -73,17 +73,17 @@ extension Runtime {
     func input(_ view: UInt32, _ value: String, selection: FieldSelection? = nil, now: Double) -> Batch {
         return on {
             let n = write(selection?.payload(value) ?? value)
-            return read(exact_dispatch(rt, view, selection == nil ? 23 : 40, n, now))
+            return read(exact_dispatch(rt, view, (selection == nil ? 23 : 40) | actMark, n, now))
         }
     }
     /// The scripted replacement's one input, with its DOM inputType (kind 48).
     func replacementInput(_ view: UInt32, _ value: String, _ selection: FieldSelection, now: Double) -> Batch {
-        on { read(exact_dispatch(rt, view, 48, write(selection.payload(value)), now)) }
+        on { read(exact_dispatch(rt, view, 48 | actMark, write(selection.payload(value)), now)) }
     }
     /// A text field's `select` (kind 42, x2apps codeedit #2): its value and
     /// the selection it now has.
     func fieldSelect(_ view: UInt32, _ value: String, _ selection: FieldSelection, now: Double) -> Batch {
-        on { read(exact_dispatch(rt, view, 42, write(selection.payload(value)), now)) }
+        on { read(exact_dispatch(rt, view, 42 | actMark, write(selection.payload(value)), now)) }
     }
     /// The wall clock owns time, or the agent's clock does (the timers RFC, D1).
     func liveClock(_ yes: Bool) { setLiveClock(yes ? { ExactEnv.wall() } : nil) }
@@ -110,8 +110,13 @@ extension Runtime {
             let json = Data(bytes: exact_out(rt), count: Int(len))
             let refs = (try? JSONSerialization.jsonObject(with: json)) as? [[Any]] ?? []
             var bytes = Data(capacity: refs.count * 16)
+            var roles: [String: String] = [:]
             for r in refs {
-                guard r.count == 3, let kind = r[0] as? Int, let id = r[1] as? Int, let name = r[2] as? String,
+                if r.count == 4, r[0] as? Int == 0, let name = r[2] as? String, let role = r[3] as? String, !role.isEmpty { roles[role] = name }
+            }
+            SystemColor.noteRoles(roles)
+            for r in refs {
+                guard r.count == 4, let kind = r[0] as? Int, let id = r[1] as? Int, let name = r[2] as? String,
                       tint != nil || !name.hasPrefix("@tint") else { continue }
                 for dark in [false, true] {
                     guard let c = SystemColor.channels(name, dark: dark, tint: tint?[dark ? 1 : 0], fallback: nil), c.count == 4 else { continue }

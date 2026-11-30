@@ -20,7 +20,7 @@ export const HOST_WEB_GLUE = [
   'auth-glue.js', 'storage-environment.js', 'http-body.js', 'faults.js', 'address-space.js',
   // The scroll to a location's fragment, at its first (router.js; LLP 1153 D5).
   'fragment.js',
-  'drag-out.js', 'drag-input.js', 'drag-in.js',
+  'drag-out.js', 'drag-input.js', 'drag-in.js', 'page-drag.js',
 ];
 
 /** `code`, the source of `file`, with each constant in `names` that it declares true written false, so the bundler
@@ -63,7 +63,7 @@ export const localImports = text => text.replace(/(\b(?:from|import)\s*\(?\s*)([
 // reads storage-environment.js, so it ships in base, not only with storage.
 const WEB_HOST_GROUPS = {
   base: ['load-once.js', 'glue.js', 'navigation.js', 'audio-session.js', 'frame-messages.js', 'frame-navigation.js', 'textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js', 'input-glue.js', 'agent-input.js',
-    'http-body.js', 'grant-admission.js', 'faults.js', 'address-space.js', 'media-glue.js', 'drag-out.js', 'drag-in.js', 'list-selection.js', 'markup-editor.js', 'atoms.js', 'decorations.js', 'live-time-glue.js', 'document-glue.js',
+    'http-body.js', 'grant-admission.js', 'faults.js', 'address-space.js', 'media-glue.js', 'drag-out.js', 'drag-in.js', 'page-drag.js', 'list-selection.js', 'markup-editor.js', 'atoms.js', 'decorations.js', 'live-time-glue.js', 'document-glue.js',
     'motion-glue.js', 'touch-action.js', 'group-glue.js', 'collection-glue.js', 'canvas2d-glue.js', 'presence-glue.js', 'picker-glue.js',
     'documents-glue.js', 'storage-environment.js', 'auth-glue.js', 'image-glue.js', 'geometry-glue.js', 'resize-glue.js', 'intersect-glue.js', 'sound-glue.js', 'midi-glue.js', 'prompt-glue.js', 'alert-message.js', 'wakelock-glue.js', 'orientationlock-glue.js', 'menu-rows.js', 'fragment.js'],
   module: ['module-glue.js', 'module-worker.js', 'module-binary.js', 'module-prelude.js'],
@@ -121,7 +121,7 @@ export function hostModuleSources(root, entries = HOST_ENTRIES.map(name => 'host
  * build admits agent mode, so a drive keeps its seed and its scratch store (LLP 1069.007 D2). */
 export async function bundleModuleGlue(root, file, { production, minify = true }) {
   const { rolldown } = await import('rolldown'), { gateAgent } = production ? await import('./agent-gate.mjs') : {};
-  const bundle = await rolldown({ input: resolve(root, 'host/web/module-glue.js'), platform: 'browser',
+  const bundle = await rolldown({ input: resolve(root, 'host/web/module-glue.js'), platform: 'browser', tsconfig: false,
     external: ['./storage-fs.js', './storage-sqlite.js', './documents-glue.js'],
     plugins: production ? [{ name: 'agent-gate', transform: (code, id) => ({ code: gateAgent(code, id) }) }] : [] });
   try { await bundle.write({ file, format: 'es', minify }); }
@@ -136,6 +136,7 @@ export async function bundleHostModule(root, name, { grants = false, production 
   const { rolldown } = await import('rolldown'), { gateAgent } = production ? await import('./agent-gate.mjs') : {};
   const bundle = await rolldown({
     input: resolve(web, name),
+    tsconfig: false,
     transform: { define: { HAS_PACKAGE_VIEWS: String(Boolean(packageViews)), PACKAGE_VIEW_OWNERS: JSON.stringify(packageViews || {}) } },
     treeshake: name === 'gpu-glue.js' || name === 'gpu-modules.js',
     optimization: { inlineConst: false },

@@ -27,10 +27,22 @@ export function shortcutKeyboard(nav = globalThis.navigator) {
   if (/^Win/i.test(platform)) return 2;
   return /^Android/i.test(platform) ? 4 : 3;
 }
-/** Resolve only modifier tokens. A server render has no reader's platform. */
-export function resolveShortcuts(chords, nav = globalThis.navigator) {
+// The runner's ten `Platform::name()` values and their `formatShortcut` keyboard codes (`null` keeps the reader's).
+const AGENT_PLATFORMS = { android: 4, ios: 1, linux: 3, macos: 1, terminal: null, tvos: 1, web: null, windows: 2, watchos: 1, headless: 0 };
+const readLaunched = () => { try { return launched(); } catch { return null; } };
+/** Launch-only `prefer platform`: the platform reported by `exactPage().platform` and `formatShortcut`. */
+export function launchPlatform(params = null) {
+  const p = AGENT_ADMITTED ? (params ?? readLaunched()) : null;
+  if (!(AGENT_ADMITTED && p && ["", "1"].includes(p.get("agent")))) return null;
+  const value = p.get("platform");
+  if (!value) return null;
+  if (!Object.hasOwn(AGENT_PLATFORMS, value)) {
+    throw new Error(`platform: unknown platform ${JSON.stringify(value)}; choose from ${Object.keys(AGENT_PLATFORMS).join(", ")}`);
+  }
+  return value;
+}
+function resolveChord(chords, keyboard) {
   if (!chords || !/(?:^|[+\s\u0085])Mod(?=$|[+\s\u0085])/.test(chords)) return chords;
-  const keyboard = shortcutKeyboard(nav);
   if (!keyboard) return null;
   const primary = keyboard === 1 ? "Meta" : "Control";
   return chords.split(/[\s\u0085]+/).filter(Boolean).flatMap(chord => {
@@ -41,6 +53,10 @@ export function resolveShortcuts(chords, nav = globalThis.navigator) {
     const resolved = parts.map(part => part === "Mod" ? primary : part).join("+");
     return shortcutParts(resolved) ? [resolved] : [];
   }).join(" ") || null;
+}
+/** Resolve only modifier tokens. A server render has no reader's platform. */
+export function resolveShortcuts(chords, nav = globalThis.navigator) {
+  return resolveChord(chords, shortcutKeyboard(nav));
 }
 /** `env(keyboard-inset-height)` (LLP 1039 D9), as the browser reports it: the VirtualKeyboard API's rect where the page overlays the keyboard, else how far the visual viewport falls short of the layout viewport's bottom while something takes the screen below it. The layout viewport is the root's client box (`innerHeight` grows with a page wider than the device), and a pinch zoom shrinks the visual viewport by its scale with nothing below it, so only what the scaled visual viewport leaves of the layout viewport's height counts as keys, at most that. Under `interactive-widget=resizes-content` without the VirtualKeyboard API the keys shrink the page itself, which then has nothing over it: 0. */
 export function keyboardInset(platform = globalThis) {
@@ -529,11 +545,13 @@ export function placeReporter(params, platform = globalThis) {
       if (!Number.isSafeInteger(value) || value < 0 || value >= 2 ** 32) {
         throw new Error("seed: a whole number from 0 through 2^32 - 1 (4294967295)");
       }
+      const preferred = launchPlatform(params);
       return [
         params.get("locale") ?? "en-US",
         params.get("timeZone") ?? "UTC",
         value,
-        params.get("formatLocale") ?? ""
+        params.get("formatLocale") ?? "",
+        ...(preferred ? [preferred] : [])
       ].join("\0");
     }
     // Take a render's seed, 0, as its time facts do (host/web-js/build.mjs `exactTime`), since a draw there would count
@@ -592,24 +610,36 @@ export function launchLocation(platform = globalThis, launch = launchURL(platfor
 }
 /** The locations of this document's history entries before the current one, oldest first, by the Navigation API: after
  * a reload, the visits Back returns to without loading a page (`NavigationHistoryEntry.sameDocument`), each as the launch
- * reads it. */
+ * reads it. Stops at the first entry with no readable URL (the HTML spec permits `NavigationHistoryEntry.url === null`,
+ * as WebKit reports after a reload) so returned visits stay aligned with their history indices. */
 export function launchVisits(platform = globalThis) {
   const entries = platform.navigation?.entries?.() ?? [], at = platform.navigation?.currentEntry?.index ?? -1;
-  let from = at;
-  while (from > 0 && entries[from - 1].sameDocument) {
-    from--;
-  }
-  const visits = entries.slice(from, Math.max(at, 0));
-  // Read the launch only for a visit: without one the platform may have no location (a test's)
-  if (!visits.length) {
+  if (at <= 0 || at >= entries.length) {
     return [];
   }
+  const urls = [];
+  for (let i = at - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (!entry?.sameDocument || typeof entry.url !== "string" || !entry.url) {
+      break;
+    }
+    try {
+      urls.push(new URL(entry.url));
+    } catch {
+      break;
+    }
+  }
+  // Read the launch only for a visit: without one the platform may have no location (a test's)
+  if (!urls.length) {
+    return [];
+  }
+  urls.reverse();
   const launch = launchURL(platform);
-  return visits.map((entry) => launchLocation({ location: new URL(entry.url) }, launch));
+  return urls.map((location) => launchLocation({ location }, launch));
 }
 // The URL this document launched at, its navigation's, which history entries the app pushes leave as it was (Navigation
 // Timing): agent mode and a drive's facts are the launch's (storage-environment.js `launchHref`)
-const launchURL = (platform = globalThis) => new URL(platform.performance?.getEntriesByType?.("navigation")[0]?.name ?? platform.location.href);
+const launchURL = (platform = globalThis) => new URL(platform.performance?.getEntriesByType?.("navigation")[0]?.name || platform.location.href);
 const launched = () => launchURL().searchParams;
 let pageTime;
 export const reportTime = (elapsed) => (pageTime ??= timeReporter(launched()))(elapsed);
@@ -625,14 +655,22 @@ function shortcutParts(chord) {
   else if (chord.endsWith("++")) { parts.splice(-2); key = "Plus"; }
   else key = parts.pop();
   if (!parts.every(m => ["Control", "Alt", "Shift", "Meta"].includes(m))) return null;
-  if ((key.length === 1 && !/[\s\p{Cc}]/u.test(key)) || /^(Arrow(?:Up|Down|Left|Right)|Enter|Escape|Space|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Insert|Plus|F(?:[1-9]|[12]\d|3[0-5]))$/.test(key)) return { key, parts };
+  if ((key.length === 1 && !/[\s\p{Cc}]/u.test(key)) || /^(Arrow(?:Up|Down|Left|Right)|Enter|Escape|Space|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Insert|PrintScreen|Plus|F(?:[1-9]|[12]\d|3[0-5]))$/.test(key)) return { key, parts };
   return null;
 }
+function shortcutDisplayKeyboard(nav, platform) {
+  const preferred = platform !== undefined ? platform : nav === globalThis.navigator ? launchPlatform() : null;
+  if (preferred && Object.hasOwn(AGENT_PLATFORMS, preferred)) {
+    const code = AGENT_PLATFORMS[preferred];
+    if (code !== null) return code;
+  }
+  return shortcutKeyboard(nav);
+}
 /** The cap for one aria-keyshortcuts chord, in the reader's keyboard notation (LLP 1021 §5.3). */
-export function formatShortcut(chord, nav = globalThis.navigator) {
-  const keyboard = shortcutKeyboard(nav);
+export function formatShortcut(chord, nav = globalThis.navigator, platform = undefined) {
+  const keyboard = shortcutDisplayKeyboard(nav, platform);
   if (!keyboard || /[\s\p{Cc}]/u.test(chord)) return "";
-  const resolved = resolveShortcuts(chord, nav);
+  const resolved = resolveChord(chord, keyboard);
   if (!resolved) return "";
   const parsed = shortcutParts(resolved);
   if (!parsed) return "";
@@ -645,7 +683,7 @@ export function formatShortcut(chord, nav = globalThis.navigator) {
     Enter: ["↩", "Enter", "Enter"], Escape: ["⎋", "Esc", "Esc"], Space: ["Space", "Spacebar", "Space"],
     Tab: ["⇥", "Tab", "Tab"], Backspace: ["⌫", "Backspace", "Backspace"], Delete: ["⌦", "Delete", "Delete"],
     Home: ["↖", "Home", "Home"], End: ["↘", "End", "End"], PageUp: ["⇞", "Page up", "Page Up"],
-    PageDown: ["⇟", "Page down", "Page Down"], Insert: ["Insert", "Insert", "Insert"], Plus: ["+", "Plus sign", "+"],
+    PageDown: ["⇟", "Page down", "Page Down"], Insert: ["Insert", "Insert", "Insert"], PrintScreen: ["Print Screen", "Print Screen", "Print"], Plus: ["+", "Plus sign", "+"],
     ",": [",", "Comma", ","], ".": [".", "Period", "."], "-": ["-", "Minus sign", "-"]
   };
   if (Object.hasOwn(named, key)) key = named[key][apple ? 0 : windows ? 1 : 2];

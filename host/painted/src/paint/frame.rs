@@ -29,8 +29,11 @@ impl Painter {
         self.shared = SharedState::default();
         self.svg_warned.clear();
         self.ripples.clear();
+        self.symbol_effects.clear();
         self.zoom.clear();
         self.reader_highlights.clear();
+        // A new plan is read again, and the old tree's drawing goes.
+        self.window = Default::default();
     }
 
     /// Locate a target for scrolling before publishing its first frame.
