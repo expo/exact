@@ -134,6 +134,28 @@ impl<D: DataSource> Bridge<D> {
         let size = given(8).then(|| (float(7), float(8)));
         let values: Vec<f32> = (10..10 + count).map(float).collect();
         let regions = given(4).then(|| crate::Host::<D>::regions_from(&values));
+        if self.host.is_none() && mask != 0 && mask & !7 == 0 {
+            let mut layout = self.launch_layout.clone();
+            if let Some(screen) = screen {
+                layout.screen = screen;
+            }
+            if let Some(insets) = insets {
+                layout.insets = Some(insets);
+            }
+            if let Some(regions) = regions {
+                layout.regions = regions;
+            }
+            let [top, right, bottom, left] = layout.insets.unwrap_or_default();
+            let env = exact_kernel::Env::default()
+                .with_insets(top, right, bottom, left)
+                .with_screen(layout.screen)
+                .with_regions(layout.regions);
+            if !env.is_finite() {
+                return self.refuse("view: invalid environment");
+            }
+            self.launch_layout = layout;
+            return self.emit(r#"{"ops":[],"unchanged":true}"#.into());
+        }
         // With 128, the window's aspect-fit guide, x y width height, after the keyboard; no size clears it
         let fit_at = end - usize::from(given(128)) * 16;
         let fit = given(128).then(|| {

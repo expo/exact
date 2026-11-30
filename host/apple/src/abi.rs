@@ -789,7 +789,7 @@ impl<D: DataSource> Bridge<D> {
                 PlanBytes::input(&plan, entry),
                 data,
                 measurer,
-                self.launch_layout,
+                self.launch_layout.clone(),
                 self.boot_viewport(width, height),
                 carried.as_ref(),
                 snapshot,
@@ -918,7 +918,7 @@ impl<D: DataSource> Bridge<D> {
             candidate.batch,
             candidate.carried_from.as_ref(),
         );
-        self.launch_layout.insets = None;
+        self.launch_layout.clear_geometry();
         self.adopt_app_module();
         self.parked.clear();
         self.emit(batch)

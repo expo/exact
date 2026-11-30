@@ -84,6 +84,57 @@ fn a_committed_candidate_takes_the_primed_insets() {
     assert_eq!(top(&bridge), 0.0);
 }
 
+#[test]
+fn the_first_layout_reads_the_scenes_window_and_fold() {
+    let page = r#"shape Viewport
+  horizontalViewportSegments: number
+component App
+  resource viewport = exactViewport() as shape Viewport
+  view
+    column width="100vw" padding-top="env(safe-area-inset-top)"
+      if viewport.horizontalViewportSegments == 2
+        box width="env(viewport-segment-width 1 0)" height=10 testId="second-panel"
+"#;
+    let plan = contract::compile(page).unwrap().encode();
+    let mut bridge = Bridge::<NoData>::new();
+    let mut geometry = vec![
+        7_u32,
+        600f32.to_bits(),
+        844f32.to_bits(),
+        47f32.to_bits(),
+        0,
+        0,
+        0,
+        0,
+        0,
+        20,
+    ];
+    geometry.extend([[12f32.to_bits(), 0, 0, 0]; 5].into_iter().flatten());
+    let geometry: Vec<_> = geometry.into_iter().flat_map(u32::to_le_bytes).collect();
+    bridge.input_write(&geometry);
+    bridge.view(geometry.len());
+    let rects = [0f32, 0., 185., 844., 195., 0., 195., 844.];
+    bridge.input_write(&rects.map(f32::to_le_bytes).concat());
+    bridge.segments(1, 2, 1, 2);
+    boots(&mut bridge, &plan);
+    let host = bridge.host.as_ref().unwrap();
+    assert_eq!(host.runner().viewport().fold.cols, 2);
+    let kernel = host.runner().kernel();
+    assert_eq!(kernel.env().screen, Some((600., 844.)));
+    assert_eq!(kernel.env().regions, Some([[12., 0., 0., 0.]; 5]));
+    let node = kernel.find_by_test_id("second-panel")[0];
+    let frame = kernel.node_by_key(node).unwrap().frame;
+    assert_eq!((frame.y, frame.width), (47., 195.));
+    boots(&mut bridge, &plan);
+    let host = bridge.host.as_ref().unwrap();
+    assert_eq!(host.runner().viewport().fold, exact_runner::Fold::FLAT);
+    assert!(host
+        .runner()
+        .kernel()
+        .find_by_test_id("second-panel")
+        .is_empty());
+}
+
 const REM: &str = r#"component App
   view
     column testId="first" height="2rem"

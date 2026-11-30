@@ -1383,6 +1383,15 @@ public final class ExactSession {
     var displayModeOverride: UInt32?
     public func resize(_ size: CGSize) { guard booted, state != .destroyed else { return }; apply(runtime.resize(width: size.width, height: size.height)) }
     public func insets(top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat) { guard booted, state != .destroyed else { return }; apply(runtime.insets(top: top, right: right, bottom: bottom, left: left)) }
+    func primeView(_ geometry: Runtime.ViewChange, fold: ViewportFold, displayScale: Double) -> Bool {
+        guard !booted, state != .destroyed else { return false }
+        let view = runtime.view(geometry)
+        let segments = runtime.segments(fold)
+        _ = runtime.setRootFontSize(PageFacts.rootFontSize)
+        _ = runtime.setDisplayScale(displayScale)
+        if view.error == nil, let screen = geometry.screen { screenSize = screen }
+        return view.error == nil && segments.error == nil
+    }
     /// What changed of the view (`Runtime.ViewChange`); the window's size is what every viewport unit resolves against everywhere (LLP 1075.003 §9.11).
     /// `fold`: a fold on the kernel's grid whose rects go with the change (a keyboard's), kept as `segments` keeps one.
     func view(_ change: Runtime.ViewChange, fold: ViewportFold? = nil) {

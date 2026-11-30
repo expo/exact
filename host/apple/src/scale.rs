@@ -59,13 +59,10 @@ impl<D: DataSource> Host<D> {
     }
 }
 
-/// What a boot's first layout reads of its view: the root font size and
-/// display scale last told (valid ones, before or after a boot), and the
-/// insets told while no host runs, which the boot that installs one takes. A
-/// headless boot (LLP 1126 D8) tells them before it, as an iOS view does
-/// before its first (`ExactSession.primeView`); a session that tells them
-/// only after its first boot lays that one out at the defaults.
-#[derive(Clone, Copy, Default)]
+/// The first layout uses the latest valid root font size and display scale.
+/// The first successful boot consumes the scene geometry reported before boot.
+/// Both headless boots (LLP 1126 D8) and iOS views can supply it.
+#[derive(Clone, Default)]
 pub(crate) struct LaunchLayout {
     pub flat_nodes: bool,
     /// Stage 5's owner layout (LLP 1123, "stage 5, the switch"), on from the first layout.
@@ -78,10 +75,11 @@ pub(crate) struct LaunchLayout {
     /// The scale Canvas 2D backs its bitmaps at (`exact_canvas_display`):
     /// the session's latest, told before or after a boot, for every boot.
     pub canvas_scale: Option<f64>,
-    /// The safe-area insets (top, right, bottom, left) told before the next
-    /// boot, so its first layout is at the view's real port rather than
-    /// laid out again when they are told after it. Taken by that boot.
+    /// Safe-area insets in top, right, bottom, left order.
     pub insets: Option<[f32; 4]>,
+    pub screen: Option<(f32, f32)>,
+    pub regions: Option<[[f32; 4]; 5]>,
+    pub fold: Option<(exact_runner::Fold, Vec<exact_kernel::Rect>)>,
 }
 impl LaunchLayout {
     pub const NONE: Self = Self {
@@ -92,8 +90,18 @@ impl LaunchLayout {
         display_scale: None,
         canvas_scale: None,
         insets: None,
+        screen: None,
+        regions: None,
+        fold: None,
     };
-    pub fn prepare(self, kernel: &mut Kernel) -> Result<(), HostError> {
+    pub fn clear_geometry(&mut self) {
+        self.insets = None;
+        self.screen = None;
+        self.regions = None;
+        self.fold = None;
+    }
+
+    pub fn prepare(&self, kernel: &mut Kernel) -> Result<(), HostError> {
         if self.owner_layout {
             kernel.set_owner_layout(true);
         }
@@ -107,10 +115,20 @@ impl LaunchLayout {
                 .set_display_scale(scale)
                 .map_err(|e| HostError::Runner(RunnerError::Kernel(e)))?;
         }
-        if let Some([top, right, bottom, left]) = self.insets {
-            let env = kernel.env().with_insets(top, right, bottom, left);
+        if self.insets.is_some() || self.screen.is_some() || self.regions.is_some() {
+            let [top, right, bottom, left] = self.insets.unwrap_or_default();
+            let env = kernel
+                .env()
+                .with_insets(top, right, bottom, left)
+                .with_screen(self.screen)
+                .with_regions(self.regions);
             kernel
                 .set_env(env)
+                .map_err(|e| HostError::Runner(RunnerError::Kernel(e)))?;
+        }
+        if let Some((fold, rects)) = &self.fold {
+            kernel
+                .set_segments(fold.cols as u8, fold.rows as u8, rects.clone())
                 .map_err(|e| HostError::Runner(RunnerError::Kernel(e)))?;
         }
         Ok(())
