@@ -106,7 +106,7 @@ extension ExactConfigurationEntity {
     static func exactChild(_ id: String?, parent: String?) -> String? { parent == "elsewhere" ? nil : id }
 }
 func exactEntityID<E: ExactConfigurationEntity>(_ entity: E?) -> String? { entity?.id }
-enum ExactPlacementsFile { struct Read { func record(kind: String, parameters: [String], digest: String, asked: [String: String], saved: [[String: String]?]) {}; func failed(kind: String) {} } }
+enum ExactPlacementsFile { static func record(kind: String, parameters: [String], digest: String, asked: [String: String], query: (@escaping ([[String: String]?]?) -> Void) -> Void) {} }
 `);
       const runApple = (cmd, args) => {
         // `swiftc` leaves a `TemporaryDirectory.*` in TMPDIR each run: the children's TMPDIR is this test's directory, removed after.
