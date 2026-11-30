@@ -43,6 +43,8 @@ public enum ExactContentIndex {
         /// Keys whose change Spotlight has not acknowledged.
         var pending: [String] = []
         var hidden: [String]?
+        var identifierFormat: Int? = 2
+        var resetIndex: Bool?
     }
     private static var mirror: Mirror?
     private static var recovering = false
@@ -104,7 +106,7 @@ public enum ExactContentIndex {
 
     private static func load() -> Mirror? {
         if let mirror { return mirror }
-        let read: Mirror
+        var read: Mirror
         do {
             read = try JSONDecoder().decode(Mirror.self, from: Data(contentsOf: file))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -114,8 +116,15 @@ public enum ExactContentIndex {
             log("contentIndex: the mirror could not be read: \(error.localizedDescription)")
             return nil
         }
-        mirror = read
-        publishToWidgets(read)
+        if read.identifierFormat != 2 {
+            read.identifierFormat = 2
+            read.resetIndex = true
+            read.pending = Array(Set(read.entries.map(key)))
+            guard save(read) else { return nil }
+        } else {
+            mirror = read
+            publishToWidgets(read)
+        }
         if recovering {
             recovering = false
             #if canImport(CoreSpotlight) && !os(tvOS)
@@ -164,7 +173,10 @@ public enum ExactContentIndex {
     }
 
     /// An entry's identity: its kind and its id (D2).
-    static func key(_ e: [String: JSONValue]) -> String { "\(e["kind"]?.string ?? ""):\(e["id"]?.string ?? "")" }
+    static func key(_ e: [String: JSONValue]) -> String {
+        let kind = e["kind"]?.string.map { $0.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: ":", with: "%3A") } ?? "%"
+        return "\(kind):\(e["id"]?.string ?? "")"
+    }
 
     private static func refusal(_ entries: [[String: JSONValue]]) -> String? {
         if entries.count > most { return "QuotaExceededError" }
@@ -285,6 +297,7 @@ public enum ExactContentIndex {
 
     /// Spotlight told, and each key unmarked once it answers.
     private static func tell(changed all: [[String: JSONValue]], gone: [String]) {
+        guard mirror?.resetIndex != true else { resetIndex(); return }
         told += 1
         let stamp = told
         for k in all.map(key) + gone { stamps[k] = stamp }
@@ -336,9 +349,37 @@ public enum ExactContentIndex {
     /// What a crash left between the mirror and Spotlight, finished.
     static func finishPending() {
         guard let m = load() else { return }
+        guard m.resetIndex != true else { resetIndex(); return }
         guard !m.pending.isEmpty else { return }
         let told = Dictionary(m.entries.filter(searchable).map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         tell(changed: m.pending.compactMap { told[$0] }, gone: m.pending.filter { told[$0] == nil })
+    }
+
+    private static var resettingIndex = false
+    static var deleteAllItems: (@escaping (Error?) -> Void) -> Void = { index.deleteAllSearchableItems(completionHandler: $0) }
+
+    private static func resetIndex() {
+        guard !resettingIndex else { return }
+        resettingIndex = true
+        stamps.removeAll()
+        deleteAllItems { error in
+            DispatchQueue.main.async {
+                guard error == nil else {
+                    resettingIndex = false
+                    log("contentIndex: the old Spotlight index could not be cleared: \(error!.localizedDescription)")
+                    return
+                }
+                guard var m = load() else { resettingIndex = false; return }
+                m.resetIndex = false
+                guard save(m) else { resettingIndex = false; return }
+                resettingIndex = false
+                finishPending()
+                applyHiddenKinds()
+                let waiting = reindexes
+                reindexes = []
+                for retry in waiting { retry() }
+            }
+        }
     }
 
     private static var reindexes: [() -> Void] = []
@@ -346,6 +387,11 @@ public enum ExactContentIndex {
     static func reindex(identifiers: [String]?, acknowledge: @escaping () -> Void) {
         guard let m = load() else {
             reindexes.append { reindex(identifiers: identifiers, acknowledge: acknowledge) }
+            return
+        }
+        if m.resetIndex == true {
+            reindexes.append { reindex(identifiers: nil, acknowledge: acknowledge) }
+            resetIndex()
             return
         }
         let wanted = identifiers.map(Set.init)

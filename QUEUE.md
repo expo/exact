@@ -2416,3 +2416,5 @@ and the Linux headless CPU renderer without claiming display frame timing.
 - On tvOS, open a route with `header font-family="Georgia"`, a heading and a text button. The native bar keeps its own title and item fonts (#1324).
 - On iOS 26.5 at AX-XXXL, compare a plain “Save” bar item with one that writes only `font-weight=500` in a header with no family. The stock lettering is 46 pixels high at 3× and the weighted lettering is 38. The weight-only item starts from 17 points (#1324 review).
 - On iOS 26.5, push a route with a named Back button and write `font-size=28` on that native button. The visible Back title is pixel-identical to the one with no size (#1324 review).
+
+- **Android content-index identity** (expo/exact#2089). `SearchIndex.kt` joins kind and id with `:`, so `(env:prod, 7)` and `(env, prod:7)` overwrite each other. Use an unambiguous identity and account for persisted entries. Apple now escapes kind delimiters and resets its named Spotlight index when the encoding changes.

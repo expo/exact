@@ -225,6 +225,62 @@ final class ContentIndexTests: XCTestCase {
         wait(for: [reindexed], timeout: 5)
     }
 
+    func testKindsAndIdsHaveDistinctSpotlightIdentities() {
+        let pairs: [(String?, String)] = [("env:prod", "7"), ("env", "prod:7"), ("env%3Aprod", "7"), ("", "7"), (nil, "7")]
+        let entries = pairs.map { kind, id -> [String: JSONValue] in
+            var entry = book(id, "Entry", "")
+            if let kind { entry["kind"] = .string(kind) }
+            return entry
+        }
+        XCTAssertEqual(Set(entries.map(ExactContentIndex.key)).count, entries.count)
+        for entry in entries { XCTAssertNil(ExactContentIndex.add(entry)) }
+        for entry in entries { XCTAssertNotNil(ExactContentIndex.location(ofItem: ExactContentIndex.key(entry))) }
+        XCTAssertEqual(ExactContentIndex.key(["kind": .string("book"), "id": .string("1:2")]), "book:1:2")
+    }
+
+    func testAKeyFormatResetRebuildsTheLatestMirrorAndSurvivesAFailedReset() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let old: [String: Any] = ["entries": [
+            ["kind": "env:prod", "id": "7", "title": "Hidden", "url": "/hidden"],
+            ["kind": "env", "id": "prod:7", "title": "Visible", "url": "/visible"]
+        ], "pending": ["env:prod:7"], "hidden": ["env:prod"]]
+        try JSONSerialization.data(withJSONObject: old).write(to: ExactContentIndex.file)
+        let realDeleteAll = ExactContentIndex.deleteAllItems, realDelete = ExactContentIndex.deleteItems
+        var resets: [(Error?) -> Void] = [], indexed: [String] = [], deleted: [String] = []
+        ExactContentIndex.hiddenKinds = ["env:prod"]
+        ExactContentIndex.deleteAllItems = { resets.append($0) }
+        ExactContentIndex.deleteItems = { keys, done in deleted += keys; done(nil) }
+        ExactContentIndex.indexItems = { items, done in indexed += items.map(\.uniqueIdentifier); done(nil) }
+        defer {
+            ExactContentIndex.deleteAllItems = realDeleteAll
+            ExactContentIndex.deleteItems = realDelete
+            ExactContentIndex.hiddenKinds = []
+        }
+        ExactContentIndex.finishPending()
+        XCTAssertEqual(resets.count, 1)
+        XCTAssertTrue(indexed.isEmpty)
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book("late", "During reset", "")]))
+        XCTAssertTrue(indexed.isEmpty, "writes wait for the old index to be cleared")
+        resets[0](NSError(domain: "spotlight", code: 1))
+        waitForMainQueue()
+        ExactContentIndex.file = ExactContentIndex.file
+        ExactContentIndex.finishPending()
+        XCTAssertEqual(resets.count, 2, "the reset remains owed on disk")
+        ExactContentIndex.file = ExactContentIndex.file
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: ExactContentIndex.file.path)
+        _ = query("book")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ExactContentIndex.file.path)
+        resets[1](nil)
+        waitForMainQueue()
+        XCTAssertEqual(resets.count, 2, "recovery inside reset completion must not start another reset")
+        waitForMainQueue()
+        XCTAssertEqual(Set(indexed), ["env:prod:7", "book:late"])
+        XCTAssertTrue(deleted.contains("env%3Aprod:7"))
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [])
+        XCTAssertEqual(ExactContentIndex.location(ofItem: "env:prod:7"), "/visible")
+        XCTAssertEqual(ExactContentIndex.location(ofItem: "env%3Aprod:7"), "/hidden")
+    }
+
     func testAnUndecodableMirrorIsNotReplacedByAnAppWrite() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let broken = Data("not a mirror".utf8)
