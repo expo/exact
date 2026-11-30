@@ -229,44 +229,6 @@ pub fn icon_source(plan: &exact_plan::Plan, prop: PropId, value: PropValue) -> P
     }
 }
 
-fn text_attributes(value: &Value) -> Option<String> {
-    use exact_kernel::text::text_attributes::{Attributes, Span, TextAttributes};
-    let Value::Record(fields) = value else {
-        return None;
-    };
-    let [value, Value::List(spans)] = fields.as_ref() else {
-        return None;
-    };
-    let offset = |at: &Value| {
-        at.as_number()
-            .filter(|n| *n >= 0. && *n <= f64::from(u32::MAX) && n.fract() == 0.)
-            .map(|n| n as u32)
-    };
-    let spans = spans
-        .iter()
-        .map(|span| {
-            let Value::Record(fields) = span else {
-                return None;
-            };
-            let [start, end, bold, italic, monospace, underline, strike] = fields.as_ref() else {
-                return None;
-            };
-            Some(Span {
-                start: offset(start)?,
-                end: offset(end)?,
-                attributes: Attributes {
-                    bold: bold.as_bool()?,
-                    italic: italic.as_bool()?,
-                    monospace: monospace.as_bool()?,
-                    underline: underline.as_bool()?,
-                    strike: strike.as_bool()?,
-                },
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(TextAttributes::encode(value.as_str()?, spans))
-}
-
 /// A prop value by the prop's declared kind.
 pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeError> {
     let prop = PropId::from_wire(id).ok_or(BridgeError::UnknownProp(id))?;
@@ -288,7 +250,11 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
                 .into(),
         )
     } else if prop == PropId::TextAttributes {
-        PropValue::Str(text_attributes(value).ok_or_else(mismatch)?.into())
+        PropValue::Str(
+            crate::decorations::attributes_from_value(value)
+                .ok_or_else(mismatch)?
+                .into(),
+        )
     } else if prop == PropId::KeepMounted {
         // The runner reads the list's value; the row holds its keys.
         crate::list_api::idents(value).ok_or_else(mismatch)?;

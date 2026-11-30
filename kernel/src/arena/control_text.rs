@@ -148,22 +148,7 @@ impl NodeArena {
             None => "00000000000000000000".into(),
         };
         let caret_line = content_sizing && textarea && text.ends_with('\n');
-        let attributes = props
-            .str(PropId::TextAttributes)
-            .filter(|_| textarea && has_value)
-            .and_then(crate::text::text_attributes::TextAttributes::decode);
-        if let Some(attributes) = attributes {
-            out.extend(
-                attributes
-                    .runs(&text)
-                    .into_iter()
-                    .map(|(segment, attributes)| {
-                        TextRun::new(segment.to_owned(), attributes.font(style))
-                    }),
-            );
-        } else {
-            out.push(TextRun::new(text, style));
-        }
+        out.push(TextRun::new(text, style));
         // Shapers can omit a terminal break. Keep the final caret line.
         if caret_line {
             out.push(TextRun::new("\u{200b}", style));

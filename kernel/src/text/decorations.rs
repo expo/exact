@@ -109,15 +109,42 @@ impl Edit {
     }
 }
 
+/// Projects source ranges through the edit between two field values.
+pub struct RangeProjection {
+    edit: Option<Edit>,
+    source_length: u32,
+    value_length: u32,
+}
+
+impl RangeProjection {
+    /// Build the projection from the recorded value to the current value.
+    pub fn new(source: &str, value: &str) -> Self {
+        let source_length = utf16_len(source);
+        let edit = (source != value).then(|| Edit::between(source, value));
+        Self {
+            edit,
+            source_length,
+            value_length: edit.map_or(source_length, |_| utf16_len(value)),
+        }
+    }
+
+    /// Clip to the recorded text before moving the range through the edit.
+    pub fn range(&self, range: Range) -> Option<Range> {
+        let range = range.clamped(self.source_length)?;
+        match self.edit {
+            Some(edit) => edit.range(range, self.value_length),
+            None => Some(range),
+        }
+    }
+}
+
 impl Decorations {
     /// Resolve the current field text without changing it. A record for
     /// that text paints as given; one for other text paints provisionally,
     /// each range adjusted as the DOM adjusts a live `Range` across the one
     /// replacement between the two strings, until the app's next record.
     pub fn resolve(&self, value: &str) -> Resolved {
-        let edit = Edit::between(&self.value, value);
-        let old_length = utf16_len(&self.value);
-        let length = utf16_len(value);
+        let projection = RangeProjection::new(&self.value, value);
         Resolved {
             provisional: self.value != value,
             spans: self
@@ -126,7 +153,7 @@ impl Decorations {
                 .filter_map(|s| {
                     Some(Span {
                         name: s.name.clone(),
-                        range: edit.range(s.range.clamped(old_length)?, length)?,
+                        range: projection.range(s.range)?,
                     })
                 })
                 .collect(),

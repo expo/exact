@@ -456,14 +456,9 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         self.boxes();
-        let field = self.brush.field_text.get(&id)?.clone();
-        if field.value == value {
-            Some(field)
-        } else {
-            // Keep the acknowledged placement, but never index newer text
-            // with the paragraph from a picture still waiting for its flip.
-            Some(Rc::new(field.for_value(&mut self.text.borrow_mut(), value)))
-        }
+        let node = self.host.kernel().node(id)?;
+        let field = self.brush.field_text.get(&id)?;
+        Some(field.current(&self.text, &node, value))
     }
 
     pub(super) fn mark_pointer_selection(

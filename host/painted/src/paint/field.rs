@@ -9,10 +9,11 @@
 //! the clips around it, and keeps where that box is in the field's own
 //! (`Painter::field_content`), which the shell's field is placed by.
 use super::*;
+use crate::text::attributes::TextAttributes;
 use crate::text::decorations::{FieldDecorations, Projection};
 use crate::text::field::{line_left, Cursor, Geometry};
 use crate::text::{Paragraph, Run, Spec, TextEngine};
-use exact_kernel::{text::text_attributes::TextAttributes, PropValue};
+use exact_kernel::PropValue;
 use std::borrow::Cow;
 
 #[derive(Clone)]
@@ -70,7 +71,7 @@ impl FieldFormatting {
             Some(Self::Attributes(attributes)) => Some(attributes),
             _ => None,
         };
-        if let Some(attributes) = FieldAttributes::of(node, value, prior_attributes) {
+        if let Some(attributes) = FieldAttributes::of(node, prior_attributes) {
             return Self::Attributes(attributes);
         }
         let prior_decorations = match previous {
@@ -84,6 +85,15 @@ impl FieldFormatting {
                 FieldDecorations::cached(record, styles, prior_decorations)
             })
             .map_or(Self::Plain, Self::Decorations)
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Plain, Self::Plain) => true,
+            (Self::Decorations(a), Self::Decorations(b)) => Rc::ptr_eq(a, b),
+            (Self::Attributes(a), Self::Attributes(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 
     fn project(&self, spec: Spec, value: &str) -> Projection {
@@ -108,10 +118,7 @@ struct FieldAttributes {
 }
 
 impl FieldAttributes {
-    fn of(node: &NodeRef<'_>, value: &str, previous: Option<&Rc<Self>>) -> Option<Rc<Self>> {
-        if value.is_empty() || node.props.str(PropId::SemanticTag) != Some("textarea") {
-            return None;
-        }
+    fn of(node: &NodeRef<'_>, previous: Option<&Rc<Self>>) -> Option<Rc<Self>> {
         let input = node.props.get(PropId::TextAttributes)?;
         let base = node.text_style();
         if let Some(previous) =
@@ -121,7 +128,7 @@ impl FieldAttributes {
         }
         Some(Rc::new(Self {
             input: input.clone(),
-            record: TextAttributes::decode(input.as_str()?)?,
+            record: crate::text::attributes::read(input.as_str()?)?,
             base,
         }))
     }
@@ -130,12 +137,10 @@ impl FieldAttributes {
         use crate::text::markup::{STRIKE, UNDERLINE};
         if !value.is_empty() {
             spec.strut = Run::from_style("", self.base);
-            spec.runs = self
-                .record
-                .runs(value)
+            spec.runs = crate::text::attributes::runs(&self.record, value, self.base)
                 .into_iter()
                 .map(|(text, attributes)| {
-                    let mut run = Run::from_style(text, attributes.font(self.base));
+                    let mut run = Run::from_kernel(&text);
                     run.mark = u8::from(attributes.underline) * UNDERLINE
                         | u8::from(attributes.strike) * STRIKE;
                     run
@@ -328,16 +333,34 @@ impl PaintedField {
         }
     }
 
-    pub(crate) fn for_value(&self, text: &mut TextEngine, value: &str) -> Self {
-        let mut spec = self.spec.clone();
-        let mut run = spec.strut.clone();
-        run.text = if self.masked {
-            "•".repeat(value.chars().count())
+    /// Keep the displayed placement but shape the current value and formatting.
+    pub(crate) fn current(
+        self: &Rc<Self>,
+        text: &crate::text::Shared,
+        node: &NodeRef<'_>,
+        value: &str,
+    ) -> Rc<Self> {
+        let formatting = FieldFormatting::of(node, value, Some(&self.formatting));
+        let same_formatting = self.formatting.same(&formatting);
+        if self.value == value && same_formatting {
+            return self.clone();
+        }
+        let shown = if self.masked {
+            Cow::Owned("•".repeat(value.chars().count()))
         } else {
-            value.to_owned()
+            Cow::Borrowed(value)
         };
-        spec.runs = vec![run];
-        let spec = self.formatting.project(spec, value).spec;
+        let spec = if same_formatting {
+            let mut spec = self.spec.clone();
+            let mut run = spec.strut.clone();
+            run.text = shown.to_string();
+            spec.runs = vec![run];
+            spec
+        } else {
+            text_spec(&field_style(node), &shown)
+        };
+        let spec = formatting.project(spec, &shown).spec;
+        let mut text = text.borrow_mut();
         let paragraph = text.edited_field(
             &spec,
             self.multiline.then_some(self.content.2),
@@ -352,11 +375,11 @@ impl PaintedField {
             self.multiline,
             self.masked,
             self.transform,
-            self.formatting.clone(),
+            formatting,
             Some(self),
         );
         field.set_scroll(self.scroll);
-        field
+        Rc::new(field)
     }
 
     fn set_scroll(&mut self, scroll: (f32, f32)) {
@@ -681,6 +704,8 @@ impl Painter {
                     .collect(),
             )
         };
+        let attribute_lines = matches!(formatting, FieldFormatting::Attributes(_))
+            && spec.runs.iter().any(|run| run.mark != 0);
         let padding = inset_sides(outer, computed.border_widths());
         let text_clip = if multiline { padding.rect } else { content };
         let mut field = PaintedField::new(
@@ -815,7 +840,7 @@ impl Painter {
             let painted = material::FieldText::painted(&paragraph, (ox, oy), ts);
             self.row_field_text(node.id, material::Part::Value, painted);
         }
-        if !shadows.is_empty() {
+        if attribute_lines || !shadows.is_empty() {
             let ink = self.capture_field_ink(
                 walk.scene.kernel,
                 &paragraph,
@@ -833,7 +858,7 @@ impl Painter {
             );
         }
         self.backend.push_clip(&Shape::rect(text_clip), ts);
-        if shadows.is_empty() {
+        if !attribute_lines && shadows.is_empty() {
             let mut engine = self.text.borrow_mut();
             self.backend
                 .text(&mut engine, &paragraph, &palette, (ox, oy), ts);
@@ -852,13 +877,24 @@ impl Painter {
                     };
                     palette.len()
                 ];
-                self.backend.text(
-                    &mut self.text.borrow_mut(),
-                    &paragraph,
-                    &selected,
-                    (ox, oy),
-                    ts,
-                );
+                if attribute_lines {
+                    let ink = self.capture_field_ink(
+                        walk.scene.kernel,
+                        &paragraph,
+                        &selected,
+                        &[],
+                        walk.reveal,
+                    );
+                    self.paint_text_ink(&paragraph, &ink, (ox, oy), ts, None, None);
+                } else {
+                    self.backend.text(
+                        &mut self.text.borrow_mut(),
+                        &paragraph,
+                        &selected,
+                        (ox, oy),
+                        ts,
+                    );
+                }
                 for _ in 0..depth {
                     self.backend.pop_clip();
                 }

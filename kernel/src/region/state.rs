@@ -663,6 +663,10 @@ impl TextMeasurer for Candidate<'_> {
         self.measurer.field_text(kind, request)
     }
 
+    fn style_field_runs(&mut self, attributes: &str, runs: &mut Vec<crate::text::TextRun<'_>>) {
+        self.measurer.style_field_runs(attributes, runs);
+    }
+
     fn measure_revision(&self) -> u64 {
         self.measurer.measure_revision()
     }

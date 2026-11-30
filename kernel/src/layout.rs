@@ -1234,7 +1234,7 @@ impl LayoutTree {
                             // for one leaf can share its already flattened runs.
                             if runs_slot != Some(slot) {
                                 runs.clear();
-                                arena.text_runs(slot, &mut runs);
+                                fields::runs(arena, slot, measurer, &mut runs);
                                 runs_slot = Some(slot);
                             }
                             if runs.is_empty() {

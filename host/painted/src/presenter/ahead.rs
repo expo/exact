@@ -77,6 +77,13 @@ impl TextMeasurer for Budgeted {
     ) -> Option<TextMetrics> {
         self.inner.field_text(kind, request)
     }
+    fn style_field_runs(
+        &mut self,
+        attributes: &str,
+        runs: &mut Vec<exact_kernel::text::TextRun<'_>>,
+    ) {
+        self.inner.style_field_runs(attributes, runs);
+    }
     fn button_measure(&mut self, request: &ButtonMeasureRequest) -> Option<ButtonMeasure> {
         if self.spent() {
             return None;

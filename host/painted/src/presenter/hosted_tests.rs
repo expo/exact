@@ -39,6 +39,37 @@ fn shell() -> (&'static Shell, impl Drop) {
     (shell, crate::fields::host_here(shell, 1.0))
 }
 
+#[test]
+fn hosted_textarea_measures_the_base_face_and_whole_value() {
+    #[derive(Default)]
+    struct Plain(std::sync::Mutex<Vec<(u16, String)>>);
+    impl FieldMetrics for Plain {
+        fn measure(&self, face: &FieldFace, text: &str, _: Option<f32>) -> [f32; 3] {
+            self.0.lock().unwrap().push((face.weight, text.into()));
+            [60., 20., 16.]
+        }
+    }
+    let shell: &'static Plain = Box::leak(Box::default());
+    let _hosting = crate::fields::host_here(shell, 1.);
+    let p = boot(
+        r#"component App
+  derive span = TextAttributeSpan(start=0,end=2,bold=true,italic=false,monospace=false,underline=false,strike=false)
+  derive attributes = TextAttributes(value="abcd",spans=[span])
+  view
+    textarea value="abcd" textAttributes=attributes font-weight=400 field-sizing="content" testId="editor"
+"#,
+    );
+    let measured = shell.0.lock().unwrap();
+    assert!(!measured.is_empty());
+    assert!(
+        measured
+            .iter()
+            .all(|(weight, text)| *weight == 400 && text == "abcd"),
+        "{measured:?}"
+    );
+    assert!(!p.brush.field_text.contains_key(&id(&p, "editor")));
+}
+
 /// A form: a field the app hears every edit, selection, change and submit
 /// of, an email, a field the app rewrites in lower case, a numeric
 /// password of four, a textarea, and a button that sets a selection.

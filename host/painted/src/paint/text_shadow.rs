@@ -167,7 +167,7 @@ impl Painter {
         shadows: &[exact_kernel::style::TextShadow],
         reveal: Option<ViewId>,
     ) -> TextInk {
-        let shadows: Vec<_> = shadows
+        let mut shadows: Vec<_> = shadows
             .iter()
             .zip(palette)
             .map(|(shadow, ink)| {
@@ -181,6 +181,7 @@ impl Painter {
                 })
             })
             .collect();
+        shadows.resize(palette.len(), None);
         let decorations = self.text_decorations(
             kernel,
             paragraph,

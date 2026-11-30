@@ -23,7 +23,6 @@ pub(crate) mod case;
 pub mod decorations;
 pub mod inline_box;
 pub mod natural;
-pub mod text_attributes;
 
 /// A payload-free lifetime namespace. Allocation identity is valid only while
 /// retained: it is never a wire id, address handle, or serialized cache key.
@@ -628,6 +627,10 @@ pub trait TextMeasurer {
     ) -> Option<TextMetrics> {
         None
     }
+
+    /// Style the live runs of an attributed textarea before measuring. Only
+    /// a host that also paints those styles implements this hook.
+    fn style_field_runs(&mut self, _attributes: &str, _runs: &mut Vec<TextRun<'_>>) {}
 
     /// Native button border-box size, including its platform chrome and
     /// authored content insets (LLP 1069.011.001 D11). None preserves the

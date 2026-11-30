@@ -38,7 +38,12 @@ impl<D: DataSource> Presenter<D> {
 
     fn insertion_frame(&self, cursor: crate::text::field::Cursor) -> Option<Rect4> {
         let id = self.focus?;
-        let field = self.brush.field_text.get(&id)?;
+        let node = self.host.kernel().node(id)?;
+        let field =
+            self.brush
+                .field_text
+                .get(&id)?
+                .current(&self.text, &node, &self.field_text_ref(id));
         let box_ = self.boxes.iter().find(|b| b.id == id)?;
         if !box_.flat() {
             return None;

@@ -2006,6 +2006,10 @@ The textarea still edits its plain `value`, with the usual selection, events,
 and undo. The host adjusts spans for provisional edits until their producer
 supplies the new value. A field can use `textAttributes` or `decorations`.
 
+Native fields and browser textareas keep their plain text and sizing when the
+host cannot paint attributed runs. The experimental Windows RichEdit path
+also keeps its native editor and ignores these styles.
+
 ### Plain textarea decorations
 
 `decorations` colours ranges of a plain `textarea`'s text that the app computes, as a

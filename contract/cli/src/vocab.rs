@@ -886,16 +886,13 @@ fn kind(a: &AttrTarget) -> &'static str {
 }
 
 fn prop_type(p: PropId) -> String {
-    if p == PropId::Atoms {
-        return "a literal list of `atom` names: `atoms=\"citation mention\"`".into();
+    match p {
+        PropId::Atoms => "a literal list of `atom` names: `atoms=\"citation mention\"`".into(),
+        PropId::AtomFaces => "AtomFace[]: AtomFace(source, label, icon, title, color, backgroundColor, direction, ariaLabel), keyed by each atom's whole source text; `color` and `backgroundColor` paint that one atom over its kind's paint: each a colour as a bound `color` takes one, but not in a profile the app declares and with no cascade keyword or substitution function (`var()`, `env()`, `attr()`, `if()`, `inherit()`) outside a role's web form, or empty to keep the kind's; `direction` (`ltr`, `rtl`) pins the pill's own direction, its icon first, or `\"\"` follows its line; `ariaLabel` is the pill's accessible name in place of its label, or `\"\"` for the label".into(),
+        PropId::TextAttributes => "TextAttributes(value, spans) or none: TextAttributeSpan(start, end, bold, italic, monospace, underline, strike), with UTF-16 offsets".into(),
+        PropId::Decorations => "TextDecorations(value, spans): the text the spans were computed for, and TextDecorationSpan(name, start, end) in UTF-16 offsets".into(),
+        _ => format!("{:?}", tags::prop_ty(p)).to_lowercase(),
     }
-    if p == PropId::AtomFaces {
-        return "AtomFace[]: AtomFace(source, label, icon, title, color, backgroundColor, direction, ariaLabel), keyed by each atom's whole source text; `color` and `backgroundColor` paint that one atom over its kind's paint: each a colour as a bound `color` takes one, but not in a profile the app declares and with no cascade keyword or substitution function (`var()`, `env()`, `attr()`, `if()`, `inherit()`) outside a role's web form, or empty to keep the kind's; `direction` (`ltr`, `rtl`) pins the pill's own direction, its icon first, or `\"\"` follows its line; `ariaLabel` is the pill's accessible name in place of its label, or `\"\"` for the label".into();
-    }
-    if p == PropId::Decorations {
-        return "TextDecorations(value, spans): the text the spans were computed for, and TextDecorationSpan(name, start, end) in UTF-16 offsets".into();
-    }
-    format!("{:?}", tags::prop_ty(p)).to_lowercase()
 }
 
 /// What a long press (a right click) opens: the menu `contextPopover` names.

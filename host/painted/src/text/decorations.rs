@@ -10,6 +10,34 @@ use exact_runner::decorations::StyleTable;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+/// Convert nondecreasing UTF-16 boundaries in one pass, rounding a
+/// boundary inside a surrogate pair up to the next scalar.
+pub(super) struct Utf16Cursor<'a> {
+    size: usize,
+    rest: std::str::Chars<'a>,
+    units: u64,
+}
+
+impl<'a> Utf16Cursor<'a> {
+    pub(super) fn new(value: &'a str) -> Self {
+        Self {
+            size: value.len(),
+            rest: value.chars(),
+            units: 0,
+        }
+    }
+
+    pub(super) fn byte_at(&mut self, offset: u32) -> usize {
+        while self.units < u64::from(offset) {
+            let Some(scalar) = self.rest.next() else {
+                break;
+            };
+            self.units += scalar.len_utf16() as u64;
+        }
+        self.size - self.rest.as_str().len()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct FieldDecorations {
     inputs: (PropValue, PropValue),
@@ -93,8 +121,7 @@ impl FieldDecorations {
             return plain(spec);
         }
         let mut events = events.into_iter().peekable();
-        let mut chars = value.chars();
-        let mut units = 0_u64;
+        let mut cursor = Utf16Cursor::new(value);
         let mut start = 0;
         let mut runs = Vec::new();
         let mut inks = Vec::new();
@@ -109,16 +136,9 @@ impl FieldDecorations {
                     active.remove(&index);
                 }
             }
-            // Boundaries arrive in UTF-16 order. Consuming the whole scalar also rounds a split surrogate up.
-            let end = if let Some((offset, _)) = events.peek() {
-                while units < u64::from(*offset) {
-                    let Some(ch) = chars.next() else { break };
-                    units += ch.len_utf16() as u64;
-                }
-                value.len() - chars.as_str().len()
-            } else {
-                value.len()
-            };
+            let end = events
+                .peek()
+                .map_or(value.len(), |(offset, _)| cursor.byte_at(*offset));
             let segment = &value[start..end];
             start = end;
             if segment.is_empty() {

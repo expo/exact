@@ -157,6 +157,27 @@ impl LayoutTree {
     }
 }
 
+pub(super) fn runs<'a>(
+    arena: &'a NodeArena,
+    slot: u32,
+    measurer: &mut dyn TextMeasurer,
+    runs: &mut Vec<TextRun<'a>>,
+) {
+    arena.text_runs(slot, runs);
+    if arena.node_type(slot) == NodeType::TextInput
+        && arena.style(slot).field_sizing == FieldSizing::Content
+    {
+        let props = arena.props(slot);
+        if props.str(crate::PropId::SemanticTag) == Some("textarea") {
+            if let Some(attributes) = props.str(crate::PropId::TextAttributes) {
+                if !crate::control::bound_field_value(props).is_empty() {
+                    measurer.style_field_runs(attributes, runs);
+                }
+            }
+        }
+    }
+}
+
 /// A leaf's text, measured. A text control's is its host's control's own
 /// where the host says so ([`TextMeasurer::field_text`], LLP 1115.001 D8);
 /// every other paragraph, and a control's on a host that paints it, is the

@@ -281,6 +281,41 @@ pub fn from_value(value: &Value) -> Result<String, String> {
     Ok(encode(&decorations))
 }
 
+pub(crate) fn attributes_from_value(value: &Value) -> Option<String> {
+    let Value::Record(fields) = value else {
+        return None;
+    };
+    let [value, Value::List(spans)] = fields.as_ref() else {
+        return None;
+    };
+    let offset = |at: &Value| {
+        at.as_number()
+            .filter(|n| *n >= 0. && *n <= f64::from(u32::MAX) && n.fract() == 0.)
+            .map(|n| n as u32)
+    };
+    let spans = spans
+        .iter()
+        .map(|span| {
+            let Value::Record(fields) = span else {
+                return None;
+            };
+            let [start, end, bold, italic, monospace, underline, strike] = fields.as_ref() else {
+                return None;
+            };
+            Some(serde_json::json!({
+                "start": offset(start)?,
+                "end": offset(end)?,
+                "bold": bold.as_bool()?,
+                "italic": italic.as_bool()?,
+                "monospace": monospace.as_bool()?,
+                "underline": underline.as_bool()?,
+                "strike": strike.as_bool()?,
+            }))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(serde_json::json!({"value": value.as_str()?, "spans": spans}).to_string())
+}
+
 /// `AtomFace`'s fields in the compiler's order (LLP 1045.000 D2): the
 /// record [`atom_faces`] reads, each a text, by its JSON name. A plan that
 /// binds `atomFaces` puts this list in its compatibility id (`exact_bake`),

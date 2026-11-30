@@ -328,7 +328,7 @@ component App
     draft = value
   view
     column
-      button "Format" press=format testId="format"
+      button "Format" press=format testId="format" retainFocus=true
       textarea value=draft textAttributes=attributes input=edited testId="editor" field-sizing="content" appearance="none" width=110 font-size=20 font-family="Fixture Sans"
 "#;
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fixtures/fonts");
@@ -344,18 +344,28 @@ component App
     };
     let field = id(&p, "editor");
     let value = "🦀\nwww www";
-    let before = p.rect_of(field).unwrap();
+    p.tap(field).unwrap();
     let end = exact_runner::FieldSelection::at_end(value);
+    p.mark_field(field, value, end, false);
+    p.frame();
+    let before = p.rect_of(field).unwrap();
+    let plain_caret = p.caret_frame().unwrap();
+    let cursor = p.field_cursor(field);
+    let before_y = p.brush.field_text[&field].geometry.caret(cursor).1;
     p.tap(id(&p, "format")).unwrap();
+    {
+        let node = p.host.kernel().node(field).unwrap();
+        let current = p.brush.field_text[&field].current(&p.text, &node, value);
+        assert!(current.geometry.caret(cursor).1 > before_y);
+    }
+    p.frame();
     let after = p.rect_of(field).unwrap();
     assert!(
         after.3 > before.3,
         "formatted textarea failed to grow: {before:?} {after:?}"
     );
-    p.tap(field).unwrap();
-    p.mark_field(field, value, end, false);
-    p.frame();
     let caret = p.caret_frame().unwrap();
+    assert!(caret.1 > plain_caret.1);
     let point = (caret.0 - 0.25, caret.1 + caret.3 / 2.);
     click(&mut p, point, 4., 1);
     assert_eq!(p.field_selection(field), end);
@@ -365,6 +375,16 @@ component App
     p.hold_modifier("ControlLeft", true);
     p.field_key(field, "z", 6.);
     p.hold_modifier("ControlLeft", false);
+    assert_eq!(p.field_text(field), value);
+    p.mark_field(field, value, end, false);
+    assert!(p.ime_begin(p.ime_target().unwrap()));
+    p.ime_preedit("日", Some((3, 3)));
+    assert_eq!(p.field_text(field), format!("{value}日"));
+    assert!(p.ime_cursor_area().unwrap().1 >= caret.1);
+    p.ime_commit("日本");
+    p.ime_end();
+    assert_eq!(p.field_text(field), format!("{value}日本"));
+    p.history_action(field, false, 7.);
     assert_eq!(p.field_text(field), value);
     p.tap(id(&p, "format")).unwrap();
     assert!(p
@@ -377,4 +397,29 @@ component App
         .is_none());
     p.frame();
     assert_eq!(p.rect_of(field).unwrap(), before);
+}
+
+#[test]
+fn line_attributes_paint_underline_and_strike() {
+    let shot = |attributes: &str| {
+        let (mut p, field) = fixture("styled text", attributes);
+        let (x, y, width, height) = p.rect_of(field).unwrap();
+        let pixels = p.frame();
+        let mut crop = Vec::new();
+        for row in y as u32..(y + height) as u32 {
+            for col in x as u32..(x + width) as u32 {
+                crop.push(pixels.pixel(col, row).unwrap());
+            }
+        }
+        crop
+    };
+    let plain = shot("");
+    let attributed = |underline, strike| {
+        format!(
+            r#"textAttributes=TextAttributes(value="styled text",spans=[TextAttributeSpan(start=0,end=11,bold=false,italic=false,monospace=false,underline={underline},strike={strike})])"#
+        )
+    };
+    let underlined = shot(&attributed(true, false));
+    let struck = shot(&attributed(false, true));
+    assert!(plain != underlined && plain != struck && underlined != struck);
 }
