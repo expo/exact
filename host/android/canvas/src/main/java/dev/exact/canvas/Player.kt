@@ -14,12 +14,13 @@ import java.nio.IntBuffer
  * CPU (PowerVR's Vulkan: no multisampled path rendering). Elsewhere it stays a path, which the GPU strokes for less
  * CPU than the lines take (Mali, crypto's fling: lines 22 MB less and 10% more CPU). poly=1|0 to compare.
  */
-/** Small paths kept as pictures ([Player.icon]): a symbol's fill or stroke, the same in every row. On PowerVR HWUI has
- * no GPU path for them: each was stroked and filled into a mask on RenderThread and its workers, for every row that
- * came (easy on a Pixel 10 Pro XL at 12k dp/s: 30 ms/s of hwuiTask the Views app, which draws its vector drawables
- * from a bitmap, does not have). icons=0|1 to compare. */
+/** Small paths kept as pictures ([Player.icon]): a symbol's fill or stroke, the same in every row, drawn from a bitmap
+ * as Android draws a vector drawable. On PowerVR HWUI has no GPU path for them: each was stroked and filled into a mask
+ * on RenderThread and its workers, for every row that came (easy on a Pixel 10 Pro XL at 12k dp/s: 30 ms/s of hwuiTask
+ * the Views app does not have). On Mali the first frame's path atlas compiles the driver's shaders (~8 ms on a
+ * Pixel 9a). icons=0|1 to compare. */
 internal object Icons {
-    @JvmField var on = Polylines.on
+    @JvmField var on = true
     const val MAX = 160
     const val CAP = 256
     data class Key(val a: Long, val b: Long, val n: Int)
