@@ -274,10 +274,10 @@ impl<D: DataSource> Host<D> {
         // Holds and commits both reconcile reader tracks before publishing.
         let epoch = self.lowered_epoch;
         self.play_transitions();
-        let mut changed = self.lowered_epoch != epoch;
+        let mut presented_changed = false;
         for p in self.engine.frame() {
             if self.present_flight(&p) {
-                changed = true;
+                presented_changed = true;
                 continue;
             }
             let key = node_key(p.node);
@@ -290,15 +290,15 @@ impl<D: DataSource> Host<D> {
             // A path's `d` and a `filter` are read from the engine where
             // they are painted.
             if Property::TRANSITION_ONLY.contains(&p.property) {
-                changed = true;
+                presented_changed = true;
                 self.row_dirty.moving(key);
                 continue;
             }
             if Property::PAINT.contains(&p.property) {
-                changed |= self.present_paint(p);
+                presented_changed |= self.present_paint(p);
                 continue;
             }
-            changed = true;
+            presented_changed = true;
             self.row_dirty.node(key);
             let base = self.unpresented(view);
             let entry = self.presented.entry(view).or_insert(base);
@@ -337,7 +337,11 @@ impl<D: DataSource> Host<D> {
                 _ => unreachable!("height is projected through layout; paint is above"),
             }
         }
-        self.land_flights() || changed
+        let landed = self.land_flights();
+        if presented_changed || landed {
+            self.presented_generation = self.presented_generation.wrapping_add(1);
+        }
+        presented_changed || landed || self.lowered_epoch != epoch
     }
 
     /// A step sampler can restate its value on unrelated timer turns. Such a

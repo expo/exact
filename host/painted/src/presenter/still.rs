@@ -24,6 +24,8 @@ pub(crate) struct Still {
     held_press: Option<ViewId>,
     /// The executors' safe-area state, which no epoch moves (LLP 1123 D13).
     safe_area: u64,
+    /// Presented-value generation (`paint_motion.rs`: scroll/view timelines, flights).
+    presented: u64,
 }
 
 impl Still {
@@ -79,6 +81,7 @@ impl<D: DataSource> Presenter<D> {
             feedback: self.brush.feedback,
             held_press: self.brush.held_press,
             safe_area: self.host.safe_area.generation(),
+            presented: self.host.presented_generation,
         })
     }
 

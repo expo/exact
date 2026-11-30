@@ -12,7 +12,7 @@ use super::*;
 impl<D: DataSource> Presenter<D> {
     /// Give the engine each timeline scroller's offset as this presenter
     /// shows it; whether a consumer's presentation changed.
-    pub(super) fn scroll_timelines(&mut self) -> bool {
+    pub(crate) fn scroll_timelines(&mut self) -> bool {
         let offsets: Vec<(u64, f64, f64)> = (self.host.kernel().timeline_scrollers().iter())
             .map(|s| {
                 let (x, y) = if s.page {

@@ -123,6 +123,7 @@ impl Painted {
         if p.reader_selection_active() || (reader_only && !p.reader_moves_stand()) {
             return None;
         }
+        p.scroll_timelines();
         let still = p.still()?;
         let same =
             still == self.still || quiet.is_some_and(|epoch| self.still.same_at(&still, epoch));
@@ -400,19 +401,84 @@ component App
   view
     box timeline-scope="--read" width=200 height=200 position="relative"
       box testId="bar" width=200 height=10 background-color="#2563eb" animation="progress 1s linear both" animation-timeline="--read"
-      scroll testId="list" scroll-timeline="--read y" width=200 height=190
+      scroll testId="list" scroll-timeline="--read y" width=200 height=95
+        box height=600 flex-shrink=0
+      scroll testId="other" width=200 height=95
         box height=600 flex-shrink=0
 "##,
         ));
         paint(&mut p);
         let list = named(&p, "list");
+        let other = named(&p, "other");
+        let bar = named(&p, "bar");
+        let opacity_before = p.host().presented(bar).opacity;
         let painted = Painted::capture(&p).unwrap();
         assert!(painted.groups.iter().any(|(id, _)| *id == list));
+        assert!(painted.groups.iter().any(|(id, _)| *id == other));
         p.reader_under(30., 50., 1.);
         assert_eq!(p.reader_scrolled(list, (0., 100.), 0), Some((0., 100.)));
         assert!(
+            (p.host().presented(bar).opacity - opacity_before).abs() > 0.05,
+            "scrolling the named scroll-timeline must advance the consumer's presented opacity"
+        );
+        assert!(
             painted.shift(&mut p, None, 1., false).is_none(),
             "a scroll that updates a scroll-timeline consumer must repaint instead of shifting"
+        );
+        assert!(
+            painted.shift(&mut p, None, 1., true).is_none(),
+            "reader-only shift must also repaint when a scroll-timeline consumer changes"
+        );
+        // After repainting at the new scroll position, scrolling an unrelated grouped scroller
+        // by a non-zero offset still takes the zero-repaint shift fast path.
+        paint(&mut p);
+        let repainted = Painted::capture(&p).unwrap();
+        p.reader_under(30., 150., 1.);
+        assert_eq!(p.reader_scrolled(other, (0., 80.), 0), Some((0., 80.)));
+        assert!(
+            repainted.shift(&mut p, None, 1., false).is_some(),
+            "scrolling an unrelated grouped scroller must preserve the shift fast path"
+        );
+        // Programmatic/driver scroll_by on the timeline scroller must also invalidate shift.
+        paint(&mut p);
+        let after_other = Painted::capture(&p).unwrap();
+        assert!(p.scroll_by(list, 120.));
+        assert!(
+            after_other.shift(&mut p, None, 1., false).is_none(),
+            "scroll_by updating a scroll-timeline consumer must repaint instead of shifting"
+        );
+    }
+
+    #[test]
+    fn view_timeline_consumer_prevents_shift_without_paint() {
+        let mut p = boot(&crate::test_plan(
+            r##"keyframes reveal
+  from opacity=0.2
+  to opacity=1
+
+component App
+  view
+    scroll testId="list" width=200 height=200
+      box height=160 flex-shrink=0
+      box testId="card" width=200 height=80 background-color="#2563eb" animation="reveal 1s linear both" animation-timeline="view()" animation-range="entry 0% entry 100%" flex-shrink=0
+      box height=400 flex-shrink=0
+"##,
+        ));
+        paint(&mut p);
+        let list = named(&p, "list");
+        let card = named(&p, "card");
+        let opacity_before = p.host().presented(card).opacity;
+        let painted = Painted::capture(&p).unwrap();
+        assert!(painted.groups.iter().any(|(id, _)| *id == list));
+        p.reader_under(30., 50., 1.);
+        assert_eq!(p.reader_scrolled(list, (0., 40.), 0), Some((0., 40.)));
+        assert!(
+            (p.host().presented(card).opacity - opacity_before).abs() > 0.05,
+            "scrolling must advance the view() timeline consumer's presented opacity"
+        );
+        assert!(
+            painted.shift(&mut p, None, 1., false).is_none(),
+            "a scroll that updates a view() timeline consumer must repaint instead of shifting"
         );
     }
 
