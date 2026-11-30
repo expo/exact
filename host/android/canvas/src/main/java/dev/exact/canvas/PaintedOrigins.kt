@@ -8,7 +8,7 @@ import java.util.WeakHashMap
 
 /** A path through the recordings that paint a hosted view, from the view to the reader. */
 internal class PaintedOrigins {
-    data class Placement(val node: RenderNode, val x: Float, val y: Float, val clip: Rect? = null, val kept: Matrix? = null)
+    data class Placement(val node: RenderNode, val x: Float, val y: Float, val clip: Rect? = null, val kept: Matrix? = null, val matrix: Matrix? = null)
 
     companion object {
         /** The host asks for WebView features when the plan first contains an iframe, before its first drawing. */
@@ -80,6 +80,7 @@ internal class PaintedOrigins {
         for (edge in route) {
             edge.node.getMatrix(matrix)
             matrix.postTranslate(edge.node.left + edge.x, edge.node.top + edge.y)
+            edge.matrix?.let { matrix.postConcat(it) }
             edge.kept?.let { matrix.postConcat(it) }
             localToReader.postConcat(matrix)
             if (visible != null) {

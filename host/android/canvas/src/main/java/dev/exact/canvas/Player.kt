@@ -960,7 +960,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         // Each edge carries the enclosing canvas clip in its recording's coordinates.
         // Inside a scroll group, derive rectangular clips from the stream stack rather than
         // RecordingCanvas.clipBounds, which clamps to the group's nominal viewport size.
-        fun placed(child: android.graphics.RenderNode, x: Float, y: Float, saves: Int = 0, kept: Matrix? = null, port: android.graphics.Rect? = null, hasPort: Boolean = false) {
+        fun placed(child: android.graphics.RenderNode, x: Float, y: Float, saves: Int = 0, kept: Matrix? = null, port: android.graphics.Rect? = null, hasPort: Boolean = false, matrix: Matrix? = null) {
             val list = children ?: return
             val clip = if (origins?.frameClips != true) null
             else if (hasPort) port?.let { android.graphics.Rect(it) }
@@ -970,7 +970,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 c.setMatrix(null)
                 c.clipBounds.also { c.restoreToCount(save) }
             } else null
-            list.add(PaintedOrigins.Placement(child, x, y, clip, kept))
+            list.add(PaintedOrigins.Placement(child, x, y, clip, kept, matrix))
         }
         fun closeFilter() {
             val filter = filters.last()
@@ -1019,9 +1019,22 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val square = readRRect(b, i + 3)
                         c.save()
                         if (square) c.clipRect(rect) else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path) }
-                        current.mapRect(backdropBounds, rect)
-                        val m = Matrix(); m.setTranslate(Math.round(backdropBounds.left).toFloat(), Math.round(backdropBounds.top).toFloat())
-                        placed(node, Math.round(backdropBounds.left).toFloat(), Math.round(backdropBounds.top).toFloat())
+                        current.getValues(throughValues)
+                        val pureTranslate = throughValues[Matrix.MSCALE_X] == 1f && throughValues[Matrix.MSCALE_Y] == 1f &&
+                            throughValues[Matrix.MSKEW_X] == 0f && throughValues[Matrix.MSKEW_Y] == 0f &&
+                            throughValues[Matrix.MPERSP_0] == 0f && throughValues[Matrix.MPERSP_1] == 0f && throughValues[Matrix.MPERSP_2] == 1f
+                        val m = if (pureTranslate) {
+                            current.mapRect(backdropBounds, rect)
+                            val x = Math.round(backdropBounds.left).toFloat()
+                            val y = Math.round(backdropBounds.top).toFloat()
+                            placed(node, x, y)
+                            Matrix().apply { setTranslate(x, y) }
+                        } else {
+                            Matrix(current).apply {
+                                preTranslate(rect.left, rect.top)
+                                placed(node, 0f, 0f, matrix = Matrix(this))
+                            }
+                        }
                         c.setMatrix(m)
                         c.drawRenderNode(node)
                         c.restore()
