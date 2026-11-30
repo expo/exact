@@ -873,8 +873,7 @@ public final class ExactSession {
                     return batch
                 }
                 guard modulePending, !requestsPending else { break }
-                // A newer window or fold report invalidates the layout. Refit the same generation.
-                size = fallbackSize?() ?? size
+                size = fallbackSize?() ?? size // a newer window or fold report: refit the same generation
             }
             let reason = app.resolver.refusal ?? "initial plan refused"
             if !app.fallBackFromInitial(reason: reason) {
