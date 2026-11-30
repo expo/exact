@@ -320,9 +320,9 @@ public enum ExactContentIndex {
     /// Spotlight answered the telling `stamp`: its keys are unmarked, except
     /// those changed again since, whose newer change is still to be answered.
     static func acknowledge(_ keys: [String], stamp: Int) {
+        guard var m = load() else { return }
         let answered = Set(keys.filter { stamps[$0] == stamp })
         guard !answered.isEmpty else { return }
-        guard var m = load() else { return }
         m.pending.removeAll { answered.contains($0) }
         if save(m) { for k in answered { stamps[k] = nil } }
     }

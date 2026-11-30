@@ -296,6 +296,26 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertEqual(ExactContentIndex.location(ofItem: "env%3Aprod:7"), "/hidden")
     }
 
+    func testAnOldAcknowledgementCannotSettleCleanupStartedDuringReadRecovery() throws {
+        XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
+        let old = try XCTUnwrap(ExactContentIndex.stamps["shelf:reading"])
+        let realDelete = ExactContentIndex.deleteItems
+        ExactContentIndex.deleteItems = { _, _ in }
+        ExactContentIndex.hiddenKinds = ["shelf"]
+        defer {
+            ExactContentIndex.deleteItems = realDelete
+            ExactContentIndex.hiddenKinds = []
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ExactContentIndex.file.path)
+        }
+        ExactContentIndex.file = ExactContentIndex.file
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: ExactContentIndex.file.path)
+        _ = query("shelf")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ExactContentIndex.file.path)
+        ExactContentIndex.acknowledge(["shelf:reading"], stamp: old)
+        XCTAssertNotEqual(ExactContentIndex.stamps["shelf:reading"], old)
+        XCTAssertEqual(ExactContentIndex.pendingKeys, ["shelf:reading"])
+    }
+
     func testAnUndecodableMirrorIsNotReplacedByAnAppWrite() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let broken = Data("not a mirror".utf8)
