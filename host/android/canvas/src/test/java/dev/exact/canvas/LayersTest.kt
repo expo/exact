@@ -206,7 +206,11 @@ class LayersTest {
 
     @Test fun transformEndsWhileOpacityContinuesResetsNodeTransformToBase() {
         val layers = Layers({ _, _, _, _, _, _ -> })
-        layers.set(7, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        val identity = intArrayOf(
+            1f.toRawBits(), 0, 0, 0, 1f.toRawBits(), 0, 0, 0,
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 0, 1f.toRawBits(), -1,
+        ) + background
+        layers.set(7, IntBuffer.wrap(identity), 0, identity.size)
         layers.clock(0, 0)
         fun track(code: Int, from: Float, to: Float, iterations: Float = 1f) = intArrayOf(
             code, 0, 0, 0, 0, 1f.toRawBits(), iterations.toRawBits(), 0, 3, 0, 2,
@@ -226,7 +230,11 @@ class LayersTest {
 
     @Test fun emptyTrackUpdateResetsAlphaTransformAndCompositingLayer() {
         val layers = Layers({ _, _, _, _, _, _ -> })
-        layers.set(7, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        val identity = intArrayOf(
+            1f.toRawBits(), 0, 0, 0, 1f.toRawBits(), 0, 0, 0,
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 0, 1f.toRawBits(), -1,
+        ) + background
+        layers.set(7, IntBuffer.wrap(identity), 0, identity.size)
         layers.place(7, android.graphics.Rect(0, 0, 100, 100))
         layers.clock(0, 0)
         fun track(code: Int, from: Float, to: Float) = intArrayOf(

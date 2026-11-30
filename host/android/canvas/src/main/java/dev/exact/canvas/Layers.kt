@@ -126,10 +126,12 @@ internal class Layers(
         var memo = PathMemo()
         /** Whether it plays a transform (else only its opacity). */
         var turns = false
+        /** A transform track ended while the layer stayed alive: write [base] back onto [node] once. */
+        var resetTurns = false
         /** [ts]'s values (scaleX, skewX, transX, skewY, scaleY, transY): mapped here, not through JNI arrays. */
         val m = FloatArray(6)
         /** Every track ended (or held) and its values are applied: nothing to sample until new tracks. */
-        var settled = false
+        var settled = true
         /** What was last set on [node], so an unchanged value is not set again. */
         var alpha = Float.NaN; var pivX = Float.NaN; var pivY = Float.NaN; var tx = Float.NaN; var ty = Float.NaN
         var rot = Float.NaN; var sc = Float.NaN; var scY = Float.NaN
@@ -249,7 +251,7 @@ internal class Layers(
         fun f(k: Int) = java.lang.Float.intBitsToFloat(b.get(at + k))
         l.ts.setValues(floatArrayOf(f(0), f(2), f(4), f(1), f(3), f(5), 0f, 0f, 1f))
         l.m[0] = f(0); l.m[1] = f(2); l.m[2] = f(4); l.m[3] = f(1); l.m[4] = f(3); l.m[5] = f(5)
-        l.settled = false
+        l.settled = l.tracks.isEmpty() && !l.resetTurns
         l.px = f(6); l.py = f(7)
         for (k in 0 until 8) l.base[k] = f(8 + k)
         val dash = b.get(at + 16)
@@ -362,10 +364,13 @@ internal class Layers(
             for (k in 0 until n) { offsets[k] = f(i); values[k] = f(i + 1).toFloat(); i += 2; easings[k] = easing() }
             out.add(Track(prop, start, if (held) hold else null, delay, duration, iterations, direction, fill, e, offsets, values, easings))
         }
+        val hadTracks = l.tracks.isNotEmpty()
+        val hadTurns = l.turns || l.resetTurns
         l.tracks = out.toTypedArray()
         l.turns = l.tracks.any { it.prop in 1..5 || it.prop == 7 || it.prop == 8 || it.prop == 17 }
+        l.resetTurns = hadTurns && !l.turns
         l.phase = Float.NaN
-        l.settled = false
+        l.settled = l.tracks.isEmpty() && !hadTracks && !l.resetTurns
     }
 
     /** Op 32: freed with the next stream (a row recorded before may still draw it this frame). */
@@ -392,7 +397,7 @@ internal class Layers(
         val now = (nanos - origin) / 1e9
         var moving = false
         for (l in layers.values) {
-            if (l.tracks.isEmpty() || l.settled) continue
+            if (l.settled) continue
             var live = false
             var scaling = false
             for (k in 0 until 6) v[k] = l.base[k]
@@ -430,7 +435,8 @@ internal class Layers(
                     if (runs != null) recolor(l, runs, text) else again(l, ops)
                 }
             }
-            if (l.turns) {
+            if (l.turns || l.resetTurns) {
+                l.resetTurns = false
                 // In points about the pivot: translate, rotate, scale (a radius as a scale). Into the stream's pixels
                 // through the layer's matrix: the pivot mapped, the translation as a vector; rotation and scale
                 // carry over unchanged when that matrix is a similarity (no skew, one scale), which rows are.
@@ -465,8 +471,8 @@ internal class Layers(
         return moving
     }
 
-    /** Whether any layer has tracks. */
-    fun playing() = layers.values.any { it.tracks.isNotEmpty() }
+    /** Whether any layer still has unsampled or playing tracks. */
+    fun playing() = layers.values.any { !it.settled }
 
     companion object {
         const val HEADER_WORDS = 17
