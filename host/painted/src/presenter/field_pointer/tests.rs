@@ -313,11 +313,15 @@ fn holding_a_selection_beyond_the_textarea_scrolls_until_the_pointer_returns_or_
 
 #[test]
 fn textarea_attributes_wrap_and_edit_the_same_value() {
-    let source = r#"component App
-  state draft = "🦀iiiiiiiiiiiiiiiiiiii"
+    let source = r#"font "Fixture Sans"
+  400 = "assets/DejaVuSans.ttf"
+  700 = "assets/DejaVuSans-Bold.ttf"
+
+component App
+  state draft = "🦀\nwww www"
   state formatted = false
-  derive span = TextAttributeSpan(start=2,end=22,bold=true,italic=true,monospace=true,underline=true,strike=false)
-  derive attributes = formatted ? some(TextAttributes(value="🦀iiiiiiiiiiiiiiiiiiii",spans=[span])) : none
+  derive span = TextAttributeSpan(start=3,end=10,bold=true,italic=false,monospace=false,underline=true,strike=false)
+  derive attributes = formatted ? some(TextAttributes(value="🦀\nwww www",spans=[span])) : none
   action format
     formatted = not formatted
   action edited(value: string)
@@ -325,24 +329,21 @@ fn textarea_attributes_wrap_and_edit_the_same_value() {
   view
     column
       button "Format" press=format testId="format"
-      textarea value=draft textAttributes=attributes input=edited testId="editor" field-sizing="content" appearance="none" width=100 font-size=20
+      textarea value=draft textAttributes=attributes input=edited testId="editor" field-sizing="content" appearance="none" width=110 font-size=20 font-family="Fixture Sans"
 "#;
-    let (mut p, warning) = Presenter::boot_with_fixture_fonts(
-        &crate::test_plan(source),
-        (),
-        (400., 600.),
-        1.,
-        PathBuf::new(),
-        PainterChoice::Cpu,
-    )
-    .unwrap();
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fixtures/fonts");
+    let plan = contract::compile_path_source(&assets.join("app.contract"), source)
+        .unwrap()
+        .encode();
+    let (mut p, warning) =
+        Presenter::boot_with(&plan, (), (400., 600.), 1., assets, PainterChoice::Cpu).unwrap();
     assert!(warning.is_none(), "{warning:?}");
     let id = |p: &Presenter<()>, name: &str| {
         let k = p.host.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
     };
     let field = id(&p, "editor");
-    let value = "🦀iiiiiiiiiiiiiiiiiiii";
+    let value = "🦀\nwww www";
     let before = p.rect_of(field).unwrap();
     let end = exact_runner::FieldSelection::at_end(value);
     p.tap(id(&p, "format")).unwrap();
