@@ -865,14 +865,14 @@ public final class ExactSession {
             // A selected launch can crash in runner/font/asset preparation.
             // Record the attempt first; an integrity refusal clears it below.
             if app.selectedToken != 0 { app.lifecycle?.generationStarted(app, token: app.selectedToken) }
-            for _ in 0..<2 {
-                guard let candidate = prepare(bytes, resolver: app.resolver, token: app.selectedToken, module: app.lastModule, size: size) else { break }
+            while let candidate = prepare(bytes, resolver: app.resolver, token: app.selectedToken, module: app.lastModule, size: size) {
                 if let batch = commit(candidate) {
                     presentCommitted(batch, label: "selected")
                     _ = ApplyProfile.end() // only the baked boot's first batch is profiled
                     return batch
                 }
                 guard modulePending, !requestsPending else { break }
+                // A newer window or fold report invalidates the layout. Refit the same generation.
                 size = fallbackSize?() ?? size
             }
             let reason = app.resolver.refusal ?? "initial plan refused"

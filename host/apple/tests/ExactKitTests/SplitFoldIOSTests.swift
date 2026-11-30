@@ -6,6 +6,42 @@ import ExactCore
 @testable import ExactNavigation
 
 final class FoldLaunchIOSTests: XCTestCase {
+    func testSelectedPlanBootsAfterSeparateScreenAndFoldReports() throws {
+        let app = ExactApp.shared
+        let plan = try fixturePlan("LAUNCH_FOLD")
+        let previous = app.lastPlan.map { ExactGeneration(plan: $0, assets: app.resolver, token: app.selectedToken, module: app.lastModule) }
+        app.installInitial(ExactGeneration(plan: plan, assets: app.resolver))
+        let session = app.makeSession(label: "fold-launch-retry"), runtime = session.runtime
+        defer {
+            runtime.observeBatch = nil
+            session.destroy()
+            if let previous { app.installInitial(previous) }
+            else {
+                app.installInitial(ExactGeneration(plan: plan, assets: app.resolver, token: 1))
+                _ = app.fallBackFromInitial(reason: "fixture finished")
+            }
+        }
+        let size = CGSize(width: 390, height: 844)
+        let rects = try Segments.even(viewport: size, cols: 2, rows: 1, gap: 10)
+        let fold = ViewportFold(posture: "folded", cols: 2, rows: 1, rects: rects)
+        // Queue each report after the owner prepares a tree and before it checks that tree for commit.
+        // This session has no UIKit view or top-layer boxes.
+        runtime.topLayer = nil
+        var reports = [
+            { _ = runtime.view(Runtime.ViewChange(screen: size)) },
+            { _ = runtime.segments(fold) },
+        ]
+        runtime.observeBatch = { _, batch in
+            if !reports.isEmpty, batch.ops.contains(where: { $0.op == .roots }) {
+                Owner.shared.post(reports.removeFirst())
+            }
+        }
+        let batch = session.boot(size: size)
+        XCTAssertNil(batch.error)
+        XCTAssertTrue(reports.isEmpty)
+        XCTAssertEqual(Set(batch.ops.filter { $0.op == .create }.compactMap { $0.props["testId"] }), ["left-pane", "right-pane"])
+    }
+
     func testABookFoldIsInTheFirstBatchFromAUIKitView() throws {
         let plan = try fixturePlan("LAUNCH_FOLD")
         let session = ExactApp.shared.makeSession(label: "fold-launch")
