@@ -34,5 +34,7 @@ appear.
 - focused Swift tests: passed on macOS and iOS
 - production read tests: failed when the own configuration was omitted or the
   order was assigned in the callback, then passed after restoring the fixes
-- broad checks: the gate's LLP cap and five Contract failures also fail on the
-  merged baseline; recorded separately from this change
+- broad checks: five Contract failures also fail on the merged baseline. The
+  gate initially exceeded the LLP working-set cap and the compiler source-file
+  cap; the follow-up archives a built design from the active list and removes
+  an unnecessary path copy to fit the source limit.
