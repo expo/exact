@@ -217,3 +217,26 @@ fn a_partial_maximized_caption_measurement_keeps_the_whole_strip() {
         [854, 0, 1000, 56]
     );
 }
+
+#[test]
+fn a_close_only_measurement_reserves_room_for_three_buttons() {
+    let client = RECT {
+        right: 1_000,
+        bottom: 600,
+        ..Default::default()
+    };
+    for (close, expected) in [([952, 1000], [856, 1000]), ([0, 48], [0, 144])] {
+        let [left, right] = close;
+        let close = RECT {
+            left,
+            right,
+            top: 0,
+            bottom: 56,
+        };
+        let buttons = [None, None, Some((close, HTCLOSE as LRESULT))];
+        let group = caption_fallback(client, &buttons, 0, 40, 45, false);
+        let bounds = caption_bounds(group, &buttons).unwrap();
+        assert_eq!([bounds.left, bounds.right], expected);
+        assert_eq!([bounds.top, bounds.bottom], [0, 56]);
+    }
+}

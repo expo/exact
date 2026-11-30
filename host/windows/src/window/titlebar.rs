@@ -333,26 +333,15 @@ unsafe fn geometry(hwnd: HWND) -> Option<Geometry> {
     } && grouped.left >= 0)
         .then(|| client_rect(grouped, x, y, client))
         .flatten();
-    let width = unsafe { GetSystemMetricsForDpi(SM_CXSIZE, dpi) } * 3;
-    let height = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) };
-    let complete = maximized_buttons.iter().all(Option::is_some);
-    let group = grouped.or_else(|| {
-        (!complete).then(|| {
-            // With no complete native measurement, reserve all three controls on
-            // the side indicated by the individual rectangle or ordinary HWND layout.
-            let left_side = maximized_buttons.iter().flatten().next().map_or_else(
-                || unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYOUTRTL != 0 },
-                |(r, _)| r.left < client.right - r.right,
-            );
-            let width = width.min(client.right);
-            let left = if left_side { 0 } else { client.right - width };
-            RECT {
-                left,
-                top: resize_top,
-                right: left + width,
-                bottom: (resize_top + height).min(client.bottom),
-            }
-        })
+    let group = grouped.or_else(|| unsafe {
+        caption_fallback(
+            client,
+            &maximized_buttons,
+            resize_top,
+            GetSystemMetricsForDpi(SM_CXSIZE, dpi),
+            GetSystemMetricsForDpi(SM_CYCAPTION, dpi),
+            GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYOUTRTL != 0,
+        )
     });
     let bounds = caption_bounds(group, &maximized_buttons)?;
     let buttons = [bounds.left, bounds.top, bounds.right, bounds.bottom];
@@ -421,6 +410,37 @@ fn client_rect(rect: RECT, x: i32, y: i32, client: RECT) -> Option<RECT> {
         bottom: (rect.bottom + y).clamp(0, client.bottom),
     };
     (rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
+}
+
+fn caption_fallback(
+    client: RECT,
+    buttons: &[Option<(RECT, LRESULT)>; 3],
+    top: i32,
+    button_width: i32,
+    height: i32,
+    mirrored: bool,
+) -> Option<RECT> {
+    if buttons.iter().all(Option::is_some) {
+        return None;
+    }
+    // Reserve room for all the controls even when Windows reports only one.
+    // The measured rectangles still determine which button takes a hit.
+    let measured = buttons.iter().flatten().map(|(rect, _)| rect);
+    let left_side = measured
+        .clone()
+        .next()
+        .map_or(mirrored, |rect| rect.left < client.right - rect.right);
+    let width = (measured.fold(button_width, |width, rect| {
+        width.max(rect.right - rect.left)
+    }) * 3)
+        .min(client.right);
+    let left = if left_side { 0 } else { client.right - width };
+    Some(RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: (top + height).min(client.bottom),
+    })
 }
 
 fn caption_bounds(group: Option<RECT>, buttons: &[Option<(RECT, LRESULT)>; 3]) -> Option<RECT> {
