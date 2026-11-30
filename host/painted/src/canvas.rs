@@ -225,6 +225,9 @@ mod timers;
 #[cfg(target_os = "android")]
 pub use device::{configure, window, Told};
 #[cfg(target_os = "android")]
+#[path = "canvas/http_engine.rs"]
+pub(crate) mod http_engine;
+#[cfg(target_os = "android")]
 #[path = "canvas/jni.rs"]
 pub mod jni;
 #[cfg(target_os = "android")]
@@ -1012,6 +1015,9 @@ impl Backend for Recorder {
     }
     fn shared_begin(&mut self, e: &crate::paint::SharedElement<'_>) -> bool {
         self.shared_open(e)
+    }
+    fn shared_text(&mut self, content: Rect4, transform: Transform) {
+        self.shared_content(content, transform);
     }
     fn shared_end(&mut self) {
         self.shared_close();

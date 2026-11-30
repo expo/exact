@@ -62,7 +62,7 @@ export function advance(to, wall, stop, timers = true) {
       then = null,
       head = null;
     const execution = t => (t.change || t.presentation ? Math.max(t.due, clock.now) : (Link.timerWait?.execution(t, wall) ?? t.due)),
-      priority = t => (t.presentation ? 3 : t.hatch || t.data ? 2 : t.wait === 4 ? 1 : 0);
+      priority = t => (t.presentation ? 3 : t.hatch || t.data || t.streamFixture ? 2 : t.wait === 4 ? 1 : 0);
     // Run authored tasks before hatch and data callbacks due at the same time
     for (const t of clock.timers)
       if (
@@ -114,7 +114,7 @@ export function advance(to, wall, stop, timers = true) {
             ? beatAfter(at, next.ms, Math.max(clock.now, wall ? to : clock.now))
             : next.due + next.ms;
     }
-    if (!head && !then && !next.hatch && !next.data && !next.presentation) {
+    if (!head && !then && !next.hatch && !next.data && !next.streamFixture && !next.presentation) {
       const counts = (clock.timerFirings ??= Array(7).fill(0));
       counts[next.frame ? 6 : wall && next.wait ? 5 : (next.wait ?? 0)]++;
     }
@@ -133,8 +133,8 @@ export function advance(to, wall, stop, timers = true) {
           ? beatAfter(at, next.ms, Math.max(clock.now, wall ? to : clock.now))
           : clock.now + next.ms;
     if (ok !== true) return journal.at(-1);
-    // Hatch and data callbacks have their own limits
-    if (head || then || (!next.hatch && !next.data)) {
+    // Hatch, data, and stream fixture callbacks have their own limits
+    if (head || then || (!next.hatch && !next.data && !next.streamFixture)) {
       fired++;
     }
     if (!head && !then && next.change) return true;
@@ -231,6 +231,20 @@ export function pauseTimers() {
   clearTimeout(driving);
   globalThis.cancelAnimationFrame?.(painting);
   driving = painting = 0;
+}
+/** Drain work due by `to` before an input arrives (Runner::run_held): continues past change receipt boundaries and
+ * recoverable refusals, stopping on completion, poison, non-finite clock, or the 4096-step timer fire limit.
+ * Returns whether the drain stopped at the fire limit. */
+export function advanceBeforeInput(to, wall) {
+  if (deferForReplacement(() => advanceBeforeInput(to, wall))) return false;
+  if (!Number.isFinite(to) || Poisoned) return false;
+  for (let steps = 0; steps < 4096; steps++) {
+    const result = advance(to, wall);
+    if (result === false || Poisoned) return false;
+    if (result === true) continue;
+    if (typeof result === 'string' && result.includes('(TIMER_FIRE_LIMIT)')) return true;
+  }
+  return true;
 }
 // Read untracked (an action's body, a handler's curried argument evaluated as the event arrives) it is the clock now:
 // the commit's time, or outside one the time the runner would evaluate the arguments at. A derive, resource or the

@@ -592,24 +592,36 @@ export function launchLocation(platform = globalThis, launch = launchURL(platfor
 }
 /** The locations of this document's history entries before the current one, oldest first, by the Navigation API: after
  * a reload, the visits Back returns to without loading a page (`NavigationHistoryEntry.sameDocument`), each as the launch
- * reads it. */
+ * reads it. Stops at the first entry with no readable URL (the HTML spec permits `NavigationHistoryEntry.url === null`,
+ * as WebKit reports after a reload) so returned visits stay aligned with their history indices. */
 export function launchVisits(platform = globalThis) {
   const entries = platform.navigation?.entries?.() ?? [], at = platform.navigation?.currentEntry?.index ?? -1;
-  let from = at;
-  while (from > 0 && entries[from - 1].sameDocument) {
-    from--;
-  }
-  const visits = entries.slice(from, Math.max(at, 0));
-  // Read the launch only for a visit: without one the platform may have no location (a test's)
-  if (!visits.length) {
+  if (at <= 0 || at >= entries.length) {
     return [];
   }
+  const urls = [];
+  for (let i = at - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (!entry?.sameDocument || typeof entry.url !== "string" || !entry.url) {
+      break;
+    }
+    try {
+      urls.push(new URL(entry.url));
+    } catch {
+      break;
+    }
+  }
+  // Read the launch only for a visit: without one the platform may have no location (a test's)
+  if (!urls.length) {
+    return [];
+  }
+  urls.reverse();
   const launch = launchURL(platform);
-  return visits.map((entry) => launchLocation({ location: new URL(entry.url) }, launch));
+  return urls.map((location) => launchLocation({ location }, launch));
 }
 // The URL this document launched at, its navigation's, which history entries the app pushes leave as it was (Navigation
 // Timing): agent mode and a drive's facts are the launch's (storage-environment.js `launchHref`)
-const launchURL = (platform = globalThis) => new URL(platform.performance?.getEntriesByType?.("navigation")[0]?.name ?? platform.location.href);
+const launchURL = (platform = globalThis) => new URL(platform.performance?.getEntriesByType?.("navigation")[0]?.name || platform.location.href);
 const launched = () => launchURL().searchParams;
 let pageTime;
 export const reportTime = (elapsed) => (pageTime ??= timeReporter(launched()))(elapsed);
@@ -625,7 +637,7 @@ function shortcutParts(chord) {
   else if (chord.endsWith("++")) { parts.splice(-2); key = "Plus"; }
   else key = parts.pop();
   if (!parts.every(m => ["Control", "Alt", "Shift", "Meta"].includes(m))) return null;
-  if ((key.length === 1 && !/[\s\p{Cc}]/u.test(key)) || /^(Arrow(?:Up|Down|Left|Right)|Enter|Escape|Space|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Insert|Plus|F(?:[1-9]|[12]\d|3[0-5]))$/.test(key)) return { key, parts };
+  if ((key.length === 1 && !/[\s\p{Cc}]/u.test(key)) || /^(Arrow(?:Up|Down|Left|Right)|Enter|Escape|Space|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Insert|PrintScreen|Plus|F(?:[1-9]|[12]\d|3[0-5]))$/.test(key)) return { key, parts };
   return null;
 }
 /** The cap for one aria-keyshortcuts chord, in the reader's keyboard notation (LLP 1021 §5.3). */
@@ -645,7 +657,7 @@ export function formatShortcut(chord, nav = globalThis.navigator) {
     Enter: ["↩", "Enter", "Enter"], Escape: ["⎋", "Esc", "Esc"], Space: ["Space", "Spacebar", "Space"],
     Tab: ["⇥", "Tab", "Tab"], Backspace: ["⌫", "Backspace", "Backspace"], Delete: ["⌦", "Delete", "Delete"],
     Home: ["↖", "Home", "Home"], End: ["↘", "End", "End"], PageUp: ["⇞", "Page up", "Page Up"],
-    PageDown: ["⇟", "Page down", "Page Down"], Insert: ["Insert", "Insert", "Insert"], Plus: ["+", "Plus sign", "+"],
+    PageDown: ["⇟", "Page down", "Page Down"], Insert: ["Insert", "Insert", "Insert"], PrintScreen: ["Print Screen", "Print Screen", "Print"], Plus: ["+", "Plus sign", "+"],
     ",": [",", "Comma", ","], ".": [".", "Period", "."], "-": ["-", "Minus sign", "-"]
   };
   if (Object.hasOwn(named, key)) key = named[key][apple ? 0 : windows ? 1 : 2];

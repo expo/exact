@@ -412,6 +412,7 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
             coalesced: r.u32().map_err(error)?,
             protocol: r.string().map_err(error)?.into(),
             binary,
+            head: None,
         }));
     }
     if tag == 11 {
@@ -448,6 +449,14 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
         Ok(Answer::Later(r)) if r.preload_refusal().is_some() => encode_result(
             w,
             Err(DataError::Unavailable(r.preload_refusal().unwrap().into())),
+        ),
+        // Protocols on work other than a WebSocket stream (LLP 1016.000) are
+        // refused, never dropped so the host admits the request without them.
+        Ok(Answer::Later(r)) if r.protocols_refusal().is_some() => encode_result(
+            w,
+            Err(DataError::Unavailable(
+                r.protocols_refusal().unwrap().into(),
+            )),
         ),
         // A long poll that is no stream's independent GET, or with bad terms (LLP
         // 1016.000 D8), is refused before it crosses, ahead of every other kind.
@@ -533,6 +542,13 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 )),
             )
         }
+        // Nor a stream's opt-in open head event (LLP 1016.000 D12).
+        Ok(Answer::Later(r)) if r.stream_open => encode_result(
+            w,
+            Err(DataError::Unavailable(
+                "exactStreamOpen cannot cross the Rust module seam".into(),
+            )),
+        ),
         // Nor a byte stream: refused, never read as events instead.
         Ok(Answer::Later(r)) if r.bytes => encode_result(
             w,
@@ -596,6 +612,14 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
             w.u8(u8::from(r.grants.is_some()));
             w.string(r.grants.as_deref().unwrap_or(""));
         }
+        // A stream at the seam is independent (tags 9 to 11): one still on the
+        // ordered lane is refused, never sent as an ordered request.
+        Ok(Answer::Later(r)) if r.stream && r.http == HttpScheduling::Ordered => encode_result(
+            w,
+            Err(DataError::Unavailable(
+                "an ordered stream cannot cross the Rust module seam; answer Answer::stream".into(),
+            )),
+        ),
         // The seam's HTTP kinds carry no redirect mode yet: a module asking
         // for one is refused, never silently followed.
         Ok(Answer::Later(r)) if r.redirect != Redirect::Follow => encode_result(
@@ -811,6 +835,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
     let mut request = Request {
         module: None,
         stream: tag >= 9,
+        stream_open: false,
         socket: tag == 11,
         bytes: false,
         upload_progress: false,

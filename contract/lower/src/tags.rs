@@ -429,6 +429,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
     if exact_kernel::style::safe_area_properties::is_author_name(name) {
         return Some(AttrTarget::Styles(&[StyleId::SafeAreaProperties]));
     }
+    if let Some(target) = crate::transfer::attr(name) {
+        return Some(target);
+    }
     Some(match name {
         "datetime" => AttrTarget::Prop(PropId::Datetime),
         "format" => AttrTarget::Prop(PropId::TimeFormat),
@@ -526,15 +529,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // declares it hears each message from an input its `midiinputs` lists.
         "midimessage" => AttrTarget::Handler("midimessage"),
         "midiinputs" => AttrTarget::Prop(p("midiInputs")),
-        // DOM's `wheel` (studio diary R3), `drop` of files (R19), and the
-        // `dragenter` and `dragleave` of a file drag over the node.
+        // DOM's `wheel` (studio diary R3); a drag's are `transfer::attr`'s.
         "wheel" => AttrTarget::Handler("wheel"),
-        "drop" => AttrTarget::Handler("drop"),
-        "dragenter" => AttrTarget::Handler("dragenter"),
-        "dragleave" => AttrTarget::Handler("dragleave"),
-        // @ref LLP 1094.000 D1 — a drag out of the app, and what it carries.
-        "draggable" => AttrTarget::Prop(p("draggable")),
-        "dataTransfer" => AttrTarget::DataTransfer,
         // A press on an inline atom (LLP 1045.000 D7).
         "atompress" => AttrTarget::Handler("atompress"),
         "copy" => AttrTarget::Handler("copy"),
@@ -645,7 +641,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationAccessoryScrollEdgeEffect" => AttrTarget::Prop(p(name)),
         "navigationPresentation" | "navigationVerticalBar" => AttrTarget::Prop(p(name)),
         "navigationHistory" | "navigationDetent" | "navigationSizing" => AttrTarget::Prop(p(name)),
-        "navigationBack" | "navigationBar" => AttrTarget::Prop(p(name)),
+        "navigationBack" | "navigationBar" | "navigationInspector" => AttrTarget::Prop(p(name)),
         // @ref LLP 1125 D11 — the Screen Wake Lock API's one type, on any element.
         "wakelock" => AttrTarget::Prop(p("wakelock")),
         // @ref LLP 1133.029 D1 — the Screen Orientation API's lock types, on any element.
@@ -657,8 +653,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationScroll" => AttrTarget::Prop(p("navigationScroll")),
         // @ref LLP 1075.003 §9.17 — the root tablist's tab bar accessory, by HTML id.
         "navigationTabAccessory" => AttrTarget::Prop(p("navigationTabAccessory")),
-        // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
-        "navigationSplit" => AttrTarget::Prop(p("navigationSplit")),
+        // @ref LLP 1116.004 D1.2, LLP 1127 D12 — a wide window's split ("none", or the list column's width), and its restore.
+        "navigationSplit" | "navigationSplitRestore" => AttrTarget::Prop(p(name)),
         // @ref LLP 1075.003.000 — the node the app's native code receives.
         "hatch" => AttrTarget::Prop(p("hatch")),
         "closedby" => AttrTarget::Prop(p("closedby")),
@@ -758,10 +754,10 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "destructive" => AttrTarget::Prop(p("destructive")),
         "scrollFollowEnd" => AttrTarget::Prop(p("scrollFollowEnd")),
         "refreshing" => AttrTarget::Prop(p("refreshing")),
-        "keyboardDismissMode" => AttrTarget::Prop(p("keyboardDismissMode")),
+        "keyboardDismissMode" | "keyboardAvoidance" => AttrTarget::Prop(p(name)),
         // @ref LLP 1077 D12 — what a discrete symbol effect plays on.
         "symbolEffectValue" => AttrTarget::Prop(p("symbolEffectValue")),
-        "href" | "target" => AttrTarget::Prop(p(name)),
+        "href" | "target" | "searchStyle" | "searchResultsPlacement" => AttrTarget::Prop(p(name)),
         "disabled" => AttrTarget::Prop(p("disabled")),
         "inert" => AttrTarget::Prop(p("inert")),
         "readonly" => AttrTarget::InvertedBoolProp(p("editable")),

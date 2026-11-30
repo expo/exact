@@ -15,6 +15,8 @@ import { dragExpectation } from './agent-drag-out.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { compareBox, samplePoints } from './agent-compare.mjs';
 import { perfDelta } from './agent-inspect.mjs';
+import { compareWithFreshBuild } from './agent-rebuild.mjs';
+import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
 import { driveStore, faultSpecOf, launchFacts } from './agent-launch.mjs';
 import { macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
@@ -189,8 +191,15 @@ export function nodeNamed(nodes, target) {
     for (const o of open) ends.set(o.n, [o.i, nodes.length]);
   };
   const passes = [true, false].flatMap((live) => [(n) => n.props.accessibilityLabel, (n) => textOf(nodes, n, live)].map((read) => [live, read]));
+  // A node under a closed popover or a hidden box is drawn nowhere, so the live passes leave it out
+  let byId = null;
+  const unshown = (n) => {
+    byId ??= new Map(nodes.map((m) => [m.id, m]));
+    for (let m = n; m; m = byId.get(m.parent)) if (m.hidden || m.open === false) return true;
+    return false;
+  };
   for (const [live, read] of passes) {
-    let found = nodes.filter((n) => { if (live && n.inactive) return false; const v = read(n); return v != null && String(v).trim() === target; });
+    let found = nodes.filter((n) => { if (live && (n.inactive || unshown(n))) return false; const v = read(n); return v != null && String(v).trim() === target; });
     if (!found.length) continue;
     const top = found.reduce((t, n) => Math.max(t, tier(n)), 0);
     found = found.filter((n) => tier(n) === top);
@@ -289,31 +298,6 @@ export async function backendPreflight(app, dist, say = console.error) {
   if (!snapbackDevice?.mountsSnapback(app)) return say(`note: ${what}; a test that loads from it fails`);
   throw new Error(`${what}. The app's Snapback client cannot open data that has never synced, so every test would fail. Start the server first, from the backend's directory (\`npx snapback4 dev --port ${new URL(down[0]).port || 80}\`, seeded if the tests read seeded rows), then run the tests again.`);
 }
-/** A `snapback4 dev` server's commit head (`seq` of `GET /changes`), asked as its first declared persona; null for
- * any other backend (no `/dev/status`: `serve`, a server of another kind), one not reached, or a refused ask. The
- * tests of a run share that server and every write before the run (sb4 farm wave 7, E1: six builds read a rerun's
- * or an earlier test's rows as an app bug), so a failed test says how many commits it began with. Advice only. */
-export async function backendHead(origin, ms = 1000) {
-  const get = async (path, headers) => { const r = await fetch(origin + path, { headers, signal: AbortSignal.timeout(ms) }); return r.ok ? r.json() : null; };
-  try {
-    const status = await get('/dev/status');
-    if (typeof status?.storeId !== 'string') return null;
-    const changes = await get('/changes?since=0', { 'x-snapback-persona': status.personas?.[0] ?? 'exact' });
-    return Number.isInteger(changes?.seq) ? changes.seq : null;
-  } catch { return null; }
-}
-export async function backendClock(origin, ms = 1000) {
-  try {
-    const response = await fetch(`${origin}/dev/status`, {signal: AbortSignal.timeout(ms)});
-    const status = response.ok ? await response.json() : null;
-    return typeof status?.storeId === 'string' && Number.isFinite(status.now) ? status.now : null;
-  } catch { return null; }
-}
-export function backendClockNote(epoch, now, origin) {
-  if (!Number.isFinite(epoch) || !Number.isFinite(now) || Math.abs(epoch - now) <= 86_400_000) return null;
-  return `drive epoch ${new Date(epoch).toISOString()} differs from the backend clock at ${origin} (${new Date(now).toISOString()}) by more than a day; deadlines, ages and windows use different clocks. Write \`epoch now\` to follow real time, or set both clocks deliberately.`;
-}
-
 export function rosterRefusalNote(reset, schema, refusals) {
   if (!reset || reset.seed != null || !refusals?.size || !/^[ \t]+insert[ \t]*<-[ \t]*deny[ \t]*(?:--[^\n]*)?\r?$/m.test(schema)) return null;
   const authorization = /\b(?:E_RULE|E_AUTH|E_PERMISSION|E_FORBIDDEN|FORBIDDEN|DENIED|NOT_(?:OWNER|ADMIN|MANAGER|MEMBER|STAFF|AUTHORIZED|ALLOWED))\b/;
@@ -378,7 +362,7 @@ export function sweepTestStores(base, storage) {
 export function backendFetchPrefixes(tests, origins) {
   const unique = [...new Set(origins.map(o => o.replace(/\/+$/, '')))];
   for (const t of tests) for (const step of t.steps) {
-    if (!['fail-fetch', 'answer-fetch', 'pass-fetch'].includes(step.op)) continue;
+    if (!['fail-fetch', 'answer-fetch', 'pass-fetch', 'answer-stream', 'pass-stream'].includes(step.op)) continue;
     step.prefix = resolveFaultPrefix(step.prefix, unique);
   }
   return tests;
@@ -429,7 +413,7 @@ export async function failureMark(s) {
   return {
     failures: Object.fromEntries(Object.entries(state.failures ?? {}).map(([name, f]) => [name, f.count])),
     failed: state.failed ?? {}, mutations: state.mutationFailures ?? {},
-    faults: Object.fromEntries((state.faults ?? []).map((f) => [f.method === undefined ? f.prefix : JSON.stringify([f.prefix, f.method]), f.failureHits ?? (!f.response || f.response.status >= 400 ? f.hits : 0)])), journal,
+    faults: Object.fromEntries((state.faults ?? []).map((f) => [f.family === 'stream' || f.method !== undefined ? JSON.stringify([f.family ?? 'fetch', f.prefix, f.method ?? null]) : f.prefix, f.failureHits ?? (f.stream ? (f.stream.body !== undefined && f.stream.status >= 400 ? f.hits : 0) : !f.response || f.response.status >= 400 ? f.hits : 0)])), journal,
   };
 }
 
@@ -821,7 +805,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // Advice beside the verdict, never a failure: a `fail fetch` armed before the app's data first loaded (app farm
     // round 2: six builds read the failed first load as a broken app; a client that must sync once cannot open offline).
     const notes = [], shots = []; // `shots`: the paths of the test's own `screenshot` steps (verify --shots copies them)
-    for (const st of granted.length ? t.steps : []) if ((st.op === 'fail-fetch' || st.op === 'pass-fetch') && !granted.some((o) => o.startsWith(st.prefix) || st.prefix.startsWith(o))) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
+    for (const st of granted.length ? t.steps : []) if (['fail-fetch', 'pass-fetch', 'answer-stream', 'pass-stream'].includes(st.op) && !granted.some((o) => o.startsWith(st.prefix) || st.prefix.startsWith(o))) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
     const early = (st) => notes.push(`line ${st.line}: \`fail fetch ${JSON.stringify(st.prefix)}\` is armed before the app has loaded its data, so every first load to it fails; a client that must sync once before it works offline (Snapback4's) cannot open its data at all. To test going offline after a load, put \`clock data\` before it; a launch with no network is what it tests as written`);
     for (const st of t.steps) {
       if (st.op === 'before-data') beforeData = true;
@@ -830,7 +814,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       else if (st.op === 'secret') secrets.push(st);
       else if (st.op === 'stored') stored.push([st.window ? '#window.' + st.name : st.name, st.json]);
       else if (st.op === 'fail-fetch') { early(st); facts.failFetch = [facts.failFetch, st.times == null ? st.prefix : `${st.prefix}\t${st.times}`].filter(Boolean).join('\n'); if (st.times != null) armed.set(st.prefix, st.line); }
-      else if (st.op === 'answer-fetch') facts.failFetch = [facts.failFetch, faultSpecOf([{prefix: st.prefix, method: st.method, hits: 0, armed: true, response: st.response}])].filter(Boolean).join('\n');
+      else if (st.op === 'answer-fetch' || st.op === 'answer-stream') facts.failFetch = [facts.failFetch, faultSpecOf([st.op === 'answer-stream' ? { family: 'stream', prefix: st.prefix, method: st.method, hits: 0, armed: true, stream: st.stream } : { prefix: st.prefix, method: st.method, hits: 0, armed: true, response: st.response }])].filter(Boolean).join('\n');
       else if (st.op === 'size') facts.size = [st.width, st.height];
       else if (st.op === 'at') opensAt = st.value;
       else if (st.op === 'prefer-extension') retainSubstitute(st);
@@ -1023,7 +1007,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         armed.delete(prefix);
         let state;
         try { state = await s.state(); } catch (e) { failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)}: could not read whether it fired: ${e.message}`); return; }
-        const f = (state.faults ?? []).find((e) => e.prefix === prefix && e.method === undefined);
+        const f = (state.faults ?? []).find((e) => (e.family ?? 'fetch') === 'fetch' && e.prefix === prefix && e.method === undefined);
         if (!f || f.hits === 0) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} times ${f?.times ?? '?'} matched no fetch`);
       };
       // Before an input while counted faults are outstanding: those that fired leave the check, so a press the app
@@ -1032,7 +1016,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       const settleFired = async () => {
         if (!armed.size) return;
         const faults = (await s.state()).faults ?? [];
-        for (const f of faults) if (f.method === undefined && f.hits > 0) armed.delete(f.prefix);
+        for (const f of faults) if ((f.family ?? 'fetch') === 'fetch' && f.method === undefined && f.hits > 0) armed.delete(f.prefix);
       };
       // The last `perf` block's counts, and what had failed at launch or at the last `expect no failures` (LLP 1146 D3, D4).
       // The launch's mark is empty: a failure while the app booted is one the test did not arrange.
@@ -1082,6 +1066,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             break;
           }
           case 'pass-fetch': { const r = await s.op({ op: 'prefer', faults: { pass: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
+          case 'answer-stream': { if (n < leading) break; const r = await s.op({ op: 'prefer', faults: { answerStream: st.prefix, method: st.method, stream: st.stream } }); if (r?.error) throw new Error(r.error); break; }
+          case 'pass-stream': { const r = await s.op({ op: 'prefer', faults: { passStream: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
           case 'drop-stream': {
             const r = await s.op({ op: 'prefer', faults: { dropStream: st.prefix } }).catch(e => {
               if (e.reply?.error) throw new Error(e.reply.error);
@@ -1379,6 +1365,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.stream).map((p) => p.name);
         if (pending.length) notes.push(`ended with ${pending.length} request${pending.length === 1 ? '' : 's'} in flight (${pending.join(', ')}): a reply lands at a clock step, so what the test read last may not include it`);
       } catch { /* advice only */ }
+      // The screen the test ended on against a fresh build (UIKit hosts); not under `verify`, whose end checks read it
+      if (closedAt == null && !failures.length && !atEnd && ['ios', 'host-ios'].includes(host)) await compareWithFreshBuild(s, t.name, notes, failures);
       if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(s.host === 'web' ? { restart: async () => { await reload(); await data(); } } : {}) }).catch((e) => ({ error: e.message }));
       // A failed test shows what the data module logged, the last lines of it (sb4 farm wave 7, E1: 093 rendered
       // values into the view to see them; `logs` had them all along). Advice only.

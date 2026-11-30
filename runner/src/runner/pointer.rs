@@ -194,8 +194,36 @@ pub struct DropEvent {
     pub text: String,
     /// The drag's first link that is not a file, `""` when it carries none.
     pub url: String,
+    /// HTML's `dataTransfer.dropEffect` (LLP 1094.000 D16): a drop's
+    /// operation, and at a source's `dragend` the drag's outcome.
+    pub drop_effect: DropEffect,
     /// The modifier keys held.
     pub held: super::KeyModifiers,
+    /// The point from the left of the viewport, CSS px: `frame()`'s space
+    /// (LLP 1094.000 D18).
+    pub client_x: f64,
+    /// The point from the top of the viewport, CSS px.
+    pub client_y: f64,
+}
+
+/// What a drag did, as HTML's `dropEffect` names it (LLP 1094.000 D16).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DropEffect {
+    /// Nothing took it, or it has not dropped.
+    #[default]
+    None,
+    /// A destination took a copy, the one operation Exact offers.
+    Copy,
+}
+
+impl DropEffect {
+    /// HTML's name for it.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            DropEffect::None => "none",
+            DropEffect::Copy => "copy",
+        }
+    }
 }
 
 /// `n` finite numbers, then the optional modifiers, from comma-separated
@@ -244,13 +272,14 @@ impl WheelEvent {
 }
 
 impl DropEvent {
-    /// Decode the point line and the JSON line under it, `[files, text,
-    /// url]`, which no text or file name can split; `None` for a drop that
-    /// carries nothing, or a file that is not a `doc:` handle — a host mints
-    /// every dropped file before it is delivered.
+    /// Decode the point line, `offsetX,offsetY,clientX,clientY` and the
+    /// modifiers, and the JSON line under it, `[files, text, url]`, which no
+    /// text or file name can split; `None` for a drop that carries nothing,
+    /// or a file that is not a `doc:` handle — a host mints every dropped
+    /// file before it is delivered.
     pub fn parse(payload: &str) -> Option<DropEvent> {
         let (point, data) = payload.split_once('\n')?;
-        let ([offset_x, offset_y], held) = numbers(point)?;
+        let ([offset_x, offset_y, client_x, client_y], held) = numbers(point)?;
         let (files, text, url): (Vec<String>, String, String) = serde_json::from_str(data).ok()?;
         let carries = !files.is_empty() || !text.is_empty() || !url.is_empty();
         (carries && files.iter().all(|f| f.starts_with("doc:/"))).then_some(DropEvent {
@@ -259,21 +288,44 @@ impl DropEvent {
             files,
             text,
             url,
+            drop_effect: DropEffect::Copy,
             held,
+            client_x,
+            client_y,
         })
     }
 
-    /// A drag's `dragenter` or `dragleave`: the point line alone, no data
-    /// (the DOM keeps a drag's data from a page until the drop).
+    /// A drag's `dragenter` or `dragleave`, or a source's `dragstart`: the
+    /// point line alone, no data (the DOM keeps a drag's data from a page
+    /// until the drop, and a source's is its node's own).
     pub fn parse_point(payload: &str) -> Option<DropEvent> {
-        let ([offset_x, offset_y], held) = numbers(payload)?;
+        let ([offset_x, offset_y, client_x, client_y], held) = numbers(payload)?;
         Some(DropEvent {
             offset_x,
             offset_y,
             files: Vec::new(),
             text: String::new(),
             url: String::new(),
+            drop_effect: DropEffect::None,
             held,
+            client_x,
+            client_y,
+        })
+    }
+
+    /// A source's `dragend`, or a drag's `dragover` (LLP 1094.000 D18): the
+    /// point line, then on a line of its own the drag's outcome, or the
+    /// host's answer for the node there, `copy` or `none`.
+    pub(crate) fn parse_end(payload: &str) -> Option<DropEvent> {
+        let (point, effect) = payload.split_once('\n')?;
+        let drop_effect = match effect {
+            "copy" => DropEffect::Copy,
+            "none" => DropEffect::None,
+            _ => return None,
+        };
+        Some(DropEvent {
+            drop_effect,
+            ..DropEvent::parse_point(point)?
         })
     }
 
@@ -285,10 +337,13 @@ impl DropEvent {
             Value::list(self.files.iter().map(|f| Value::str(f)).collect()),
             Value::str(&self.text),
             Value::str(&self.url),
+            Value::str(self.drop_effect.as_str()),
             Value::Bool(self.held.shift),
             Value::Bool(self.held.ctrl),
             Value::Bool(self.held.alt),
             Value::Bool(self.held.meta),
+            Value::Number(self.client_x),
+            Value::Number(self.client_y),
         ])
     }
 }
@@ -377,35 +432,69 @@ mod tests {
             assert!(WheelEvent::parse(bad).is_none(), "{bad}");
         }
         let d = DropEvent::parse(
-            "5,6,Shift\n[[\"doc:/1/a.board\",\"doc:/2/b, c\\n.board\"],\"\",\"\"]",
+            "5,6,105,206,Shift\n[[\"doc:/1/a.board\",\"doc:/2/b, c\\n.board\"],\"\",\"\"]",
         )
         .unwrap();
         assert_eq!(d.files, ["doc:/1/a.board", "doc:/2/b, c\n.board"]);
         assert!(d.held.shift && d.text.is_empty() && d.url.is_empty());
+        assert_eq!(
+            (d.offset_x, d.offset_y, d.client_x, d.client_y),
+            (5.0, 6.0, 105.0, 206.0)
+        );
         // Text and a link, with no file; a line break stays inside the text.
-        let t = DropEvent::parse("1,2\n[[],\"Mount Fuji\\nJapan\",\"https://example.com/fuji\"]")
-            .unwrap();
+        let t =
+            DropEvent::parse("1,2,3,4\n[[],\"Mount Fuji\\nJapan\",\"https://example.com/fuji\"]")
+                .unwrap();
         assert!(t.files.is_empty());
         assert_eq!(
             (t.text.as_str(), t.url.as_str()),
             ("Mount Fuji\nJapan", "https://example.com/fuji")
         );
         for bad in [
-            "5,6",
-            "5,6\n[[],\"\",\"\"]",
-            "5,6\n[[\"/tmp/a.board\"],\"\",\"\"]",
+            "5,6,7,8",
+            "5,6,7,8\n[[],\"\",\"\"]",
+            "5,6,7,8\n[[\"/tmp/a.board\"],\"\",\"\"]",
             "x\n[[],\"a\",\"\"]",
-            "5,6\ndoc:/1/a",
-            "5,6\n[[],\"a\"]",
+            "5,6,7,8\ndoc:/1/a",
+            "5,6,7,8\n[[],\"a\"]",
+            // A point line without the viewport's point
+            "5,6\n[[],\"a\",\"\"]",
         ] {
             assert!(DropEvent::parse(bad).is_none(), "{bad}");
         }
         // A drag's enter or leave is the point alone.
-        let enter = DropEvent::parse_point("1.5,2,Meta").unwrap();
-        assert!(enter.files.is_empty() && enter.held.meta && enter.offset_x == 1.5);
-        for bad in ["", "1", "1,2\ndoc:/1/a", "NaN,0"] {
+        let enter = DropEvent::parse_point("1.5,2,11.5,12,Meta").unwrap();
+        assert!(
+            enter.files.is_empty()
+                && enter.held.meta
+                && enter.offset_x == 1.5
+                && enter.client_x == 11.5
+        );
+        for bad in [
+            "",
+            "1",
+            "1,2",
+            "1,2,3,4\ndoc:/1/a",
+            "NaN,0,0,0",
+            "1,2,3,Infinity",
+        ] {
             assert!(DropEvent::parse_point(bad).is_none(), "{bad}");
         }
+        // A drag's `dragover` (LLP 1094.000 D18): the point line, then the host's answer for the node there
+        let over = DropEvent::parse_end("3,4,30,40\ncopy").unwrap();
+        assert!(
+            over.files.is_empty() && over.drop_effect == DropEffect::Copy && over.client_y == 40.0
+        );
+        assert!(DropEvent::parse_end("3,4,30,40\nmove").is_none());
+        // The record appends the viewport's point after the modifiers, so the fields before it keep their places
+        let Value::Record(fields) = over.value() else {
+            panic!("a record")
+        };
+        assert_eq!(fields.len(), 12);
+        assert_eq!(
+            (&fields[10], &fields[11]),
+            (&Value::Number(30.0), &Value::Number(40.0))
+        );
     }
 }
 

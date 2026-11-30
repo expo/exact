@@ -16,7 +16,7 @@ extension NavigationHost {
     /// route, or a collapsed split's detail column with the route on top.
     func prepareZoomPush(_ top: RouteController, beneath: RouteController?, on pushed: UIViewController? = nil) {
         let pushed = pushed ?? top
-        guard #available(iOS 18.0, *), let beneath, top.node.props["navigationSource"] != nil,
+        guard #available(iOS 18.0, *), let beneath, top.node.props["navigationSource"]?.isEmpty == false,
               pushed.preferredTransition == nil else { return }
         let route = top.node, preceding = beneath.node
         let options = UIViewController.Transition.ZoomOptions()
@@ -56,7 +56,7 @@ extension NavigationHost {
     /// Whether the zoom's drag-down dismissal of `pushed` may begin: where
     /// an edge swipe may, the platform's Back going and nothing moving. A
     /// collapsed split's detail column, which N0 pops whole, only while it
-    /// holds just its base, as N0's back swipe (LLP 1127 D5.3): with more,
+    /// holds just its base, as N0's back swipe (LLP 1127 D10): with more,
     /// the pop would take them all, past the top route's own Back. The
     /// column's base itself never, as N1 cannot pop it: N0's pop of the
     /// column is its dismissal.

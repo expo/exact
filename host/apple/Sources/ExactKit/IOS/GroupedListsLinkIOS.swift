@@ -27,6 +27,9 @@ package protocol GroupedLists: AnyObject {
     func sync(changed: Set<UInt32>?)
     /// The list `id`'s owner changed its frame outside a batch (`setReach`): the list's geometry follows.
     func geometryChanged(_ id: UInt32)
+    /// `route` moved into or out of a split's column, where its lists' grounds are the column's: each list under it
+    /// paints its box again and takes its place's ground.
+    func placeChanged(under route: UIView)
     /// Whether some list holds a custom row's views in its cells.
     var carriesRows: Bool { get }
     func reset()
@@ -64,6 +67,10 @@ package protocol GroupedLists: AnyObject {
     /// The cell a list shows custom row `node` in, whatever its press: where
     /// a menu that lifted it returns to.
     func carrier(of node: NodeView) -> UIView?
+    /// The shape a context menu lifts carried row `node`'s cell in: beside
+    /// its detail, a sidebar's row is inset and rounded, as UIKit draws its
+    /// press and selection; nil elsewhere, where the whole cell lifts.
+    func liftShape(of node: NodeView) -> UIBezierPath?
     /// Runs the press of a tapped custom row `node` whose press is its
     /// cell's as UIKit's selection runs a tapped standard row's
     /// (`GroupedListView.pressSelected`); false for any other node, whose
@@ -131,6 +138,12 @@ package enum GroupedListsLink {
 /// node's context popover: a grouped list's cell, or a navigation bar's title.
 package protocol GroupedMenuSurface: AnyObject {
     var menuSource: NodeView? { get }
+    /// The outline its lift takes in place of its bounds' rounded rectangle: a plain list's cell whose ground runs on
+    /// past its frame (`GroupedCell.groundPath`); nil for none
+    var liftOutline: UIBezierPath? { get }
+}
+extension GroupedMenuSurface {
+    package var liftOutline: UIBezierPath? { nil }
 }
 
 /// A navigation bar's title that stands for its header's pressable group,

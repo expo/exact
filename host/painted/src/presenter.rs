@@ -32,6 +32,7 @@ use tiny_skia::Pixmap;
 
 pub mod access;
 pub mod accesskit;
+mod act;
 mod activities;
 mod addressed_tap;
 mod ahead;
@@ -58,6 +59,9 @@ pub mod drag_out;
 mod drag_out_mouse_tests;
 #[cfg(test)]
 mod drag_out_tests;
+mod drag_source;
+#[cfg(test)]
+mod drag_source_tests;
 pub mod edit_menu;
 mod events;
 mod feedback;
@@ -528,6 +532,7 @@ impl<D: DataSource> Presenter<D> {
             Some(set) => Assets::selected(root, set),
             None => Assets::embedded(root),
         };
+        crate::executor::configure_user_agent_from_compat(compat);
         let (mut presenter, error) = Self::boot_with_assets(
             plan,
             data,
@@ -613,6 +618,10 @@ impl<D: DataSource> Presenter<D> {
             (painted_boot && !assets.is_selected()).then_some((&mut images, scale)),
             false,
         )?;
+        // Mark before the first delivery, which the presenter makes: the budget runs from the boot
+        if services.marked {
+            host.mark_inputs();
+        }
         // @ref LLP 1115.000 D10.3 — a hairline is one device pixel of this.
         let error = error.or(host.set_display_scale(f64::from(scale)));
         #[cfg(windows)]
@@ -1028,6 +1037,11 @@ impl<D: DataSource> Presenter<D> {
             }
             // Android's reader opens the browser. The headless hosts keep D5's 501;
             // the agent holds the request before either path (LLP 1146 D4).
+            if r.request.is_share_ack() {
+                let _ = exact_runner::share_ack::arm(self.host.runner_mut(), &r, false);
+                self.executor.notify();
+                continue;
+            }
             if r.request.is_auth() {
                 let browser = if cfg!(target_os = "android") && self.has_shell() {
                     exact_runner::auth::Browser::Android
@@ -1433,6 +1447,7 @@ impl<D: DataSource> Presenter<D> {
     /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
     /// a `delivery` resource is answered again, and the picture follows.
     pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
+        crate::executor::configure_user_agent_from_compat(json);
         self.compat = json.to_string();
         self.measure();
         let e = self.host.set_delivery_from_compat(json);

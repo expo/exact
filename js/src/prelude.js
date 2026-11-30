@@ -152,7 +152,7 @@
       leftOpen();
     });
   // Natively: `(op, name, arrayBuffer) -> string`, the byte work in Rust.
-  var bytesDoor = global.__exact_bytes;
+  var bytesDoor = global.__exact_bytes, moduleWide = bytesDoor !== undefined;
   delete global.__exact_bytes;
   // LLP 1133.003 §9's stub decode, natively and under the agent only (op
   // 11 answers there): the gate's fixture calls it until `VideoDecoder`.
@@ -246,6 +246,7 @@
   // in a module turn; `route` keeps a live answer's async step in its own turn.
   var work = global.__exact_module_work({
     host: host,
+    route: moduleWide,
     live: function (c) {
       return !!c && c !== background && !c.stream && !c.module && c.status === "pending" && !c.replied && !c.letGo;
     },
@@ -391,7 +392,8 @@
   );
   var responses = binary.responses(blobHelpers),
     Response = responses.Response,
-    hostReply = responses.reply;
+    hostReply = responses.reply,
+    hostHeaders = responses.headers;
 
   var FetchError = binary.FetchError;
 
@@ -595,7 +597,6 @@
   var ok = replies.ok,
     fail = replies.fail;
   // A fetch with no live owner is claimed by one waiter (LLP 1162 D2).
-  var moduleWide = bytesDoor !== undefined;
   function claim(call, ticket) {
     var p = pending.get(ticket);
     p.claimed = true;
@@ -1122,6 +1123,15 @@
     if (listened) event = listened.event;
     else if (call.upload && (o.response || (o.message && o.message.event === "exact:progress")))
       event = binary.uploadEvent(o);
+    else if (o.message && o.message.head)
+      event = {
+        type: "open",
+        status: o.message.head.status,
+        headers: hostHeaders(o.message.head.headers),
+        data: "",
+        lastEventId: "",
+        coalesced: 0,
+      };
     else if (o.message)
       event = {
         type: o.message.event || "message",
@@ -1159,6 +1169,7 @@
         kind: "Response",
         message: "HTTP " + o.response.status,
         status: o.response.status,
+        headers: hostHeaders(o.response.headers || []),
       };
     // The socket's state as of this event (D7): `open` opens it, an end closes it. A listener's stream ends as its
     // `error`. `AddressInUse` travels as `Refused`, its message so prefixed (host/executor/src/listen.rs).

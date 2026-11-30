@@ -98,6 +98,7 @@ struct Running {
     /// explicit abort fires ([`Core::cancel`]). None for work and streams.
     exchange: Option<AbortController>,
     forgotten: bool,
+    fixture_stream: bool,
     stream: Option<StreamKind>,
     /// An upload waiting for its start (`stream::Uploads`), or a process
     /// one-shot, which has room of its own (`process::admit_one_shot`):
@@ -877,6 +878,7 @@ fn read(request: &Request, work: bool) -> bool {
         && request.surface.is_none()
         && !request.is_native()
         && !request.is_auth()
+        && !request.is_share_ack()
 }
 
 fn has_ready(state: &State) -> bool {
@@ -1463,6 +1465,7 @@ mod body_to;
 
 mod admission;
 mod cache;
+pub use cache::{freshness_of, Freshness};
 mod shared_cache;
 pub use shared_cache::SharedHttpCache;
 pub mod preload;

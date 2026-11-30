@@ -885,11 +885,11 @@ final class NavigationBasicsIOSTests: XCTestCase {
         let scroller = box(route, y: 100, height: 500, scrolls: true)
         let menu = box(route, y: 0, height: 0, props: ["popover": "auto"])
         let dialog = box(route, y: 0, height: 0, props: ["semanticTag": "dialog"])
-        XCTAssertTrue(NavigationHost.bottomScroller(in: route) === scroller)
+        XCTAssertTrue(NavigationHost.bottomScroller(in: route, scale: 3) === scroller)
         XCTAssertFalse(RouteGeometry.inFlow(menu))
         XCTAssertFalse(RouteGeometry.inFlow(dialog))
         _ = box(route, y: 0, height: 0)
-        XCTAssertNil(NavigationHost.bottomScroller(in: route), "a box in the flow after it still keeps the cover")
+        XCTAssertNil(NavigationHost.bottomScroller(in: route, scale: 3), "a box in the flow after it still keeps the cover")
     }
 
     /// A route that paints no background shows what the web shows through
@@ -1377,10 +1377,14 @@ final class NavigationBasicsIOSTests: XCTestCase {
         pop.interaction.update(0.4)
         spin(0.1)
         XCTAssertFalse(nav.isNavigationBarHidden, "the bar comes in with Chat, mid-pop")
+        try setCoveredBackHistoryTitle(session, route: chat)
         pop.interaction.cancel()
         until("the cancelled pop returns") { nav.transitionCoordinator == nil && nav.viewControllers.count == 3 }
         spin(0.2)
         XCTAssertTrue(nav.isNavigationBarHidden, "and leaves with the cancel")
+        XCTAssertEqual(chat.navigationItem.title, "")
+        XCTAssertEqual(chat.navigationItem.backButtonTitle, "Conversation")
+        XCTAssertEqual(chat.navigationItem.backButtonDisplayMode, .generic)
         pop.interactive = false
         nav.popViewController(animated: true)
         until("the pop lands") { nav.transitionCoordinator == nil && nav.viewControllers.count == 2 }
@@ -1399,7 +1403,7 @@ final class NavigationBasicsIOSTests: XCTestCase {
 
 /// A pop the test drives: a cross-fade animator under a percent-driven
 /// interaction, as NavigationBarIOSTests' forwarded delegate does.
-final class InteractivePop: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
+class InteractivePop: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
     var interactive = false
     let interaction = UIPercentDrivenInteractiveTransition()
     func navigationController(_ nav: UINavigationController, animationControllerFor operation: UINavigationController.Operation,

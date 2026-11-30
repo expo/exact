@@ -91,6 +91,63 @@ fn off_a_route_the_attribute_is_refused_naming_where_it_belongs() {
     assert_eq!(error.id, "lower-route-bar", "{error}");
 }
 
+#[test]
+fn detail_search_placement_reaches_the_host_only_on_paired_header_search() {
+    let field = r#"input type="search" aria-controls="results" testId="search""#;
+    let attr = r#"searchResultsPlacement="detail""#;
+    let source = |field: &str, parent: &str| {
+        stack("", "", "").replace(
+            "column \n",
+            &format!("{parent}\n            {field}\n          column id=\"results\"\n"),
+        )
+    };
+    let src = source(&format!("{field} {attr}"), "header");
+    let plan = contract::bake(contract::compile(&src).unwrap(), boxed(NoData)).unwrap();
+    let runner = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let kernel = runner.kernel();
+    let search = kernel
+        .node_by_key(kernel.find_by_test_id("search")[0])
+        .unwrap();
+    assert_eq!(
+        search.props.str(PropId::SearchResultsPlacement),
+        Some("detail")
+    );
+    assert_eq!(
+        search.props.str(PropId::AccessibilityControls),
+        Some("results")
+    );
+    for (parent, field, diagnostic) in [
+        ("column", format!("{field} {attr}"), "lower-attr-tag"),
+        (
+            "header",
+            format!("input type=\"text\" aria-controls=\"results\" {attr}"),
+            "lower-attr-tag",
+        ),
+        (
+            "header",
+            format!("input type=\"search\" {attr}"),
+            "lower-attr-tag",
+        ),
+        (
+            "header",
+            format!("{field} searchResultsPlacement=\"sidebar\""),
+            "lower-attr-value",
+        ),
+    ] {
+        assert_eq!(
+            contract::compile(&source(&field, parent)).unwrap_err().id,
+            diagnostic
+        );
+    }
+}
+
 /// A button that presses nothing and opens no popover is no item of the iOS
 /// bar and is hidden with the header (euxy port 14's "● Clock" readout):
 /// the warning says so and names a readout's `role="status"`.
@@ -187,6 +244,16 @@ fn a_header_of_buttons_alone_is_the_bar_and_one_with_a_text_is_named() {
         m.contains("holds no heading, and this text in it is not a bar item")
             && m.contains("one `text role=\"heading\"`")
             && m.contains("a header of buttons alone is the bar"),
+        "{m}"
+    );
+    // A text with no words is no spacer to the bar: the warning names the one that is.
+    let (_, warnings) = contract::compile_warned(&route(
+        "  text \"\" flex=1\n  button press=go aria-label=\"Add\"\n    image \"symbol:add\"",
+    ));
+    let m = &warnings[0].message;
+    assert!(
+        m.contains("this `text` with no words in it is not a bar item")
+            && m.contains("Write a spacer as `view flex=1`"),
         "{m}"
     );
     // A heading that presses is still the heading, as the kernel's bar

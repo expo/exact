@@ -10,9 +10,10 @@ import { glueDeclarations } from './tests/glue-fixture.mjs';
 import { EXTENSION_TYPES } from '../../scripts/share-target.mjs';
 import { carried, listen, start, typeOf, writeDraggable } from './drag-out.js';
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from './drag-input.js';
-import { loadOnce } from './load-once.js';
 
 const BASE = 'https://example.com/app/';
+// A node's style as the drag's start reads it, a content box at its border box's corner
+globalThis.getComputedStyle ??= () => ({ borderLeftWidth: '0', paddingLeft: '0', borderTopWidth: '0', paddingTop: '0' });
 const node = (attrs) => ({
   parentElement: null,
   getAttribute: (name) => attrs[name] ?? null,
@@ -43,10 +44,33 @@ test('the drag carries the text, the url then the files as URIs, an image as HTM
     uris: ['https://example.com/1016', 'https://example.com/app/assets/apple/1016&1017.jpg', 'https://example.com/app/assets/notes%20%22a%22.pdf'],
     html: '<img src="https://example.com/app/assets/apple/1016&amp;1017.jpg">',
     download: 'image/jpeg:1016&1017.jpg:https://example.com/app/assets/apple/1016&1017.jpg',
+    files: [
+      { href: 'https://example.com/app/assets/apple/1016&1017.jpg', name: '1016&1017.jpg', type: 'image/jpeg' },
+      { href: 'https://example.com/app/assets/notes%20%22a%22.pdf', name: 'notes "a".pdf', type: 'application/pdf' },
+    ],
   });
   expect(carried(node({ draggable: 'true' }), BASE)).toBeNull();
   // A name's trailing space is the file's, which the URL parser would strip.
   expect(carried(node({ draggable: 'true', 'data-datatransferfiles': 'assets/report ' }), BASE).uris).toEqual(['https://example.com/app/assets/report%20']);
+});
+
+// LLP 1094.000 D19: the formatted text the page admitted is the drag's `text/html`, each picture at its shipped URL.
+test('a drag with formatted text gives it as HTML, its pictures at their shipped URLs', () => {
+  const card = node({ draggable: 'true', 'data-datatransfertext': 'Fuji',
+    'data-datatransferhtml': '<p><b>Fuji</b> &amp; more</p><p><img src="assets/apple/1016&amp;1017.jpg" alt="Fuji"></p>' });
+  expect(carried(card, BASE).html).toBe('<p><b>Fuji</b> &amp; more</p><p><img src="https://example.com/app/assets/apple/1016&amp;1017.jpg" alt="Fuji"></p>');
+});
+
+// D19, "The web": a role is the colour the app shows as the drag begins, and a `rem` that page's root size, so each is
+// resolved; a role the page cannot resolve leaves its declaration out.
+test("a drag's formatted text gives each role as the app shows it and each rem as px", () => {
+  const card = node({ draggable: 'true', 'data-datatransfertext': 'Fuji',
+    'data-datatransferhtml': '<p style="font-family: &quot;Mark Pro&quot;; font-size: 1.5rem; color: -exact-label; background-color: Canvas;">a</p>'
+      + '<p style="margin-left: 2em; color: -exact-tint; text-shadow: 1px 2px 0px CanvasText;">b</p>' });
+  const shown = { 'var(--exact-label, #000000)': 'rgb(255, 255, 255)', Canvas: 'rgb(30, 30, 30)', CanvasText: 'rgb(250, 250, 250)' };
+  const html = carried(card, BASE, { label: 'var(--exact-label, #000000)' }, (css) => shown[css] ?? null).html;
+  expect(html).toBe('<p style="font-family: &quot;Mark Pro&quot;; font-size: 24px; color: rgb(255, 255, 255); background-color: rgb(30, 30, 30);">a</p>'
+    + '<p style="margin-left: 2em; text-shadow: 1px 2px 0px rgb(250, 250, 250);">b</p>');
 });
 
 // A small element tree: what the listener reads of the page, by the selectors it asks.
@@ -57,6 +81,7 @@ class El {
   removeAttribute(name) { delete this.attrs[name]; }
   get parentElement() { return this.parent; }
   getBoundingClientRect() { return { left: 10, top: 20 }; }
+  dispatchEvent(event) { (this.told ??= []).push([event.type, event.detail]); }
   addEventListener(type, fn, options) {
     (this.listeners ??= []).push([type, fn, options === true || !!options?.capture]);
   }
@@ -300,9 +325,9 @@ test('a primary down in a field turns the drag of every node the app made dragga
   expect(root.heard.map(([type, , capture, signal]) => [type, capture, signal === controller.signal]))
     .toEqual([['pointerdown', true, true], ['mousedown', true, true], ['pointerup', true, true], ['pointercancel', true, true],
       ['mouseup', true, true], ['pointermove', true, true], ['dragstart', true, true], ['dragend', true, true],
-      ['dragstart', true, true], ['dragstart', false, true]]);
+      ['dragstart', true, true], ['dragstart', false, true], ['dragend', true, true]]);
   expect(root.defaultView.heard.map(([type, , capture, signal]) => [type, capture, signal === controller.signal]))
-    .toEqual([['dragstart', true, false], ['blur', false, true]]);
+    .toEqual([['dragstart', true, false], ['blur', false, true], ['dragenter', true, true], ['drop', true, true]]);
   const draggable = () => [outer, card, foreign, unowned].map((el) => el.getAttribute('draggable'));
   root.fire('pointerdown', { isPrimary: true, pointerType: 'mouse', target: field });
   root.fire('pointerdown', { isPrimary: true, pointerType: 'mouse', target: range });
@@ -1137,7 +1162,8 @@ test('capture cancels a drag whose composed source already moved into a frame', 
 test.each(['element', 'text'])('a connected shadow-root %s keeps the card’s drag through bubble', (kind) => {
   const root = page(), card = declared('div', { 'data-datatransfertext': 'card' }), shadow = {};
   const inner = kind === 'element' ? Object.assign(new El('img'), { shadow })
-    : { nodeType: 3, parentElement: null, isConnected: true, shadow, getRootNode: El.prototype.getRootNode };
+    : { nodeType: 3, parentElement: null, isConnected: true, shadow, getRootNode: El.prototype.getRootNode,
+      addEventListener: El.prototype.addEventListener, removeEventListener: El.prototype.removeEventListener };
   const drag = Object.assign(dragstart(card), { composedPath: () => [inner, shadow, card] });
   listenOn(root);
   root.fire('dragstart', drag, true);
@@ -1228,7 +1254,7 @@ function wasmGlue(loadAfterPaint) {
     constructor() { super(); cleanups.push(() => this.abort()); }
   }
   const context = vm.createContext({ host: {}, document, views, retiredViews, log: (line) => logs.push(line), loadAfterPaint, exact,
-    downForDrag, dragPathFrom, elementOf, loadOnce, observeDragInput, pressedAt, AbortController: Controller,
+    downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt, AbortController: Controller,
     setTimeout: (fn, ms) => timers.push([fn, ms]) });
   vm.runInContext(DECLARATIONS, context);
   const element = (id, view, parent = null, localName = 'div', attrs = {}) => {
@@ -1382,4 +1408,74 @@ test('a listener that fails as it starts leaves nothing of itself, and the next 
   expect([logs, context.host.dragOutModule, context.host.dragOutListening, timers.length, signal.aborted, card.attrs.draggable,
     'listenDragOut' in exact, guards.some(([type]) => type === 'pointerdown')])
     .toEqual([['drag-out module: Error: no document'], null, undefined, 1, true, 'false', false, true]);
+});
+
+// LLP 1094.000 D16: the node hears its drag's start once the browser's dispatch ended uncancelled, before the page's
+// first event of the drag, and its end with the browser's `dropEffect`, the point the drag began at in both.
+test('the node hears its drag begin before the page hears the drag, and end with what it did', () => {
+  const root = page(), timers = [], schedule = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => timers.push(fn);
+  const told = (el) => (el.told ?? []).map(([type, d]) => [type, d.x, d.y, d.effect, d.shift, d.alt]);
+  // A node whose target binds `dragstart` or `dragend`, as both mark it
+  const heard = (el) => Object.assign(el, { exactDragEvents: true });
+  try {
+    listenOn(root);
+    const card = heard(declared('div', { 'data-datatransfertext': 'card' }));
+    const drag = Object.assign(dragstart(card), { shiftKey: true });
+    root.fire('dragstart', drag, true);
+    root.fire('dragstart', drag, false);
+    expect(told(card)).toEqual([]);
+    root.defaultView.fire('dragenter', {}, true);
+    expect(told(card)).toEqual([['exactdragstart', 40, 50, 'none', true, undefined]]);
+    for (const run of timers.splice(0)) run();
+    root.fire('dragend', { dataTransfer: { dropEffect: 'copy' }, altKey: true }, true);
+    root.fire('dragend', { dataTransfer: { dropEffect: 'copy' } }, true);
+    expect(told(card)).toEqual([['exactdragstart', 40, 50, 'none', true, undefined]], 'the end waits for the dispatch');
+    for (const run of timers.splice(0)) run();
+    expect(told(card)).toEqual([['exactdragstart', 40, 50, 'none', true, undefined], ['exactdragend', 40, 50, 'copy', undefined, true]]);
+    // A start a later listener cancels tells nothing, then or at an end.
+    const cancelled = heard(declared('div', { 'data-datatransfertext': 'cancelled' })), stopped = dragstart(cancelled);
+    root.fire('dragstart', stopped, true);
+    root.fire('dragstart', stopped, false);
+    stopped.preventDefault();
+    for (const run of timers.splice(0)) run();
+    root.fire('dragend', { dataTransfer: { dropEffect: 'none' } }, true);
+    expect(told(cancelled)).toEqual([]);
+    // A drag begun at a picture inside the node is the node's: WebKit sends the picture a listener removed its end
+    // alone, which the node hears after its start, the timer not yet run.
+    const framed = heard(declared('div', { 'data-datatransfertext': 'framed' })), picture = new El('img', {}, framed);
+    const lifted = dragstart(picture);
+    root.fire('dragstart', lifted, true);
+    root.fire('dragstart', lifted, false);
+    picture.isConnected = false;
+    picture.fire('dragend', { dataTransfer: { dropEffect: 'none' } });
+    for (const run of timers.splice(0)) run();
+    expect(told(framed).map(([type, , , effect]) => [type, effect])).toEqual([['exactdragstart', 'none'], ['exactdragend', 'none']]);
+    // A listener at the node that stops the start's propagation leaves the drag followed from capture
+    const stopping = heard(declared('div', { 'data-datatransfertext': 'stopping' })), halted = dragstart(stopping);
+    root.fire('dragstart', halted, true);
+    for (const run of timers.splice(0)) run();
+    root.fire('dragend', { dataTransfer: { dropEffect: 'copy' } }, true);
+    for (const run of timers.splice(0)) run();
+    expect(told(stopping).map(([type, , , effect]) => [type, effect])).toEqual([['exactdragstart', 'none'], ['exactdragend', 'copy']]);
+    // A node gone from the page by the end hears none.
+    const gone = heard(declared('div', { 'data-datatransfertext': 'gone' })), going = dragstart(gone);
+    root.fire('dragstart', going, true);
+    root.fire('dragstart', going, false);
+    for (const run of timers.splice(0)) run();
+    gone.isConnected = false;
+    root.fire('dragend', { dataTransfer: { dropEffect: 'copy' } }, true);
+    for (const run of timers.splice(0)) run();
+    expect(told(gone).map(([type]) => type)).toEqual(['exactdragstart']);
+    // A node that hears neither is not followed: its drag reads nothing of its box
+    const quiet = declared('div', { 'data-datatransfertext': 'quiet' }), plain = dragstart(quiet);
+    quiet.getBoundingClientRect = () => { throw new Error('read'); };
+    root.fire('dragstart', plain, true);
+    root.fire('dragstart', plain, false);
+    for (const run of timers.splice(0)) run();
+    root.fire('dragend', { dataTransfer: { dropEffect: 'copy' } }, true);
+    expect(told(quiet)).toEqual([]);
+  } finally {
+    globalThis.setTimeout = schedule;
+  }
 });

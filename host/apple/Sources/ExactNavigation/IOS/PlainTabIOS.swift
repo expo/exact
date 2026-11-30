@@ -125,10 +125,10 @@ extension NavigationHost {
     /// the one stack of a root without tabs: a split's two columns.
     var primaryStacks: [UIViewController] {
         if let bootOwner { return [bootOwner] }
-        guard !tabPanels.isEmpty else { return [primaryNavigation, split?.detail].compactMap { $0 } }
+        guard !tabPanels.isEmpty else { return [primaryNavigation, split?.detail, split?.inspector].compactMap { $0 } }
         let held = moreTab
         return tabPanels.indices.flatMap { index -> [UIViewController] in
-            if let columns = tabSplits[tabPanels[index]] { return [columns.list, columns.detail] }
+            if let columns = tabSplits[tabPanels[index]] { return [columns.list, columns.detail] + [columns.inspector].compactMap { $0 } }
             return [index == held ? more : routesStack(index)].compactMap { $0 }
         }
     }
@@ -189,7 +189,9 @@ extension NavigationHost {
     func setRoutes(_ routes: [RouteController], in stack: UIViewController) {
         let nav = stack as? UINavigationController
         if let nav, nav.stackRoutes.isEmpty, let first = routes.first {
-            nav.setNavigationBarHidden(!(barShows(nav) && bar(of: first.node, pushed: false) != .hidden), animated: false)
+            let hidden = !(barShows(nav) && bar(of: first.node, pushed: false) != .hidden)
+            nav.setNavigationBarHidden(hidden, animated: false)
+            stacks[ObjectIdentifier(nav)]?.hidBar = hidden
         }
         prepareRoutes(routes, in: stack)
         if let plain = stack as? PlainTab { return plain.show(routes.first) }

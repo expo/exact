@@ -934,6 +934,21 @@ final class NavigationCollapseIOSTests: XCTestCase {
         XCTAssertGreaterThan(sv.adjustedContentInset.top, 0, "inset under the bar")
     }
 
+    /// A route's `head`, its last child, takes no space: the scroller above it is still the route's last in flow, which
+    /// runs under the bottom band with UIKit's inset (the kernel's chain and the host's `bottomScroller` alike), as
+    /// Landscapes' sidebar list does under its floating search
+    func testARoutesHeadIsNoBoxForItsBottomScroller() throws {
+        let session = try booted("EXACT_COVER_SCROLL_PLAN", label: "cover-head")
+        let route = try node(session, "route-home"), scroll = try node(session, "home-scroll")
+        XCTAssertTrue(route.childNodes.contains { $0.kind == "head" }, "the route ends with its head")
+        let window = try XCTUnwrap(self.window), host = try XCTUnwrap(window.rootViewController)
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 0)
+        host.view.layoutIfNeeded()
+        let sv = try XCTUnwrap(scroll.scroll)
+        until("the scroller runs under the foot") { sv.convert(sv.bounds, to: window).maxY >= window.bounds.maxY - 0.5 }
+        XCTAssertGreaterThan(sv.adjustedContentInset.bottom, 0, "UIKit insets its content above the foot")
+    }
+
     func testAPoppingRouteKeepsItsSideClearanceUntilItLeavesTheWindow() throws {
         for left in [false, true] {
             let (session, nav, route) = try pushed("tall")
@@ -964,6 +979,28 @@ final class NavigationCollapseIOSTests: XCTestCase {
             sessions.removeLast()
             window?.isHidden = true
         }
+    }
+
+    /// A cancelled swipe's source is out of the stack for a moment, with no
+    /// transition, before UIKit puts it back: shown, it keeps its cover.
+    func testARouteOutOfTheStackKeepsItsCoverWhileItShows() throws {
+        let (session, nav, route) = try pushed("tall")
+        let navigation = session.presenter.navigationHost
+        let host = try XCTUnwrap(window?.rootViewController)
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84)
+        host.view.layoutIfNeeded()
+        until("the route is covered") { navigation.covers[route.node.id] != nil }
+        let cover = navigation.covers[route.node.id]
+        route.willMove(toParent: nil)
+        route.removeFromParent()
+        XCTAssertNil(route.navigationController)
+        XCTAssertNil(nav.transitionCoordinator)
+        XCTAssertNotNil(route.view.window)
+        navigation.reportCovers()
+        XCTAssertEqual(navigation.covers[route.node.id], cover, "the cover stands while the route shows")
+        route.view.removeFromSuperview()
+        navigation.reportCovers()
+        XCTAssertNil(navigation.covers[route.node.id], "gone from the window, it releases its cover")
     }
 
     /// D11.1, several scrollers: the bar's is the one the status bar's tap

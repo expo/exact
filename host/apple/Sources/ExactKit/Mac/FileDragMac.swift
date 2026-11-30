@@ -26,7 +26,7 @@
 import AppKit
 
 enum FileDrag {
-    static let events: Set<String> = ["drop", "dragenter", "dragleave"]
+    static let events: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
 
     /// What a node hearing one of `events` registers for: file URLs,
     /// promised files (Photos', Exact's own), plain text and links.
@@ -45,8 +45,48 @@ enum FileDrag {
     /// until those drops land, or until the newer drag drops, so a waiting
     /// drop's action cannot clear what the newer drag drew; a leave of the
     /// newer drag cancels its held enter.
-    nonisolated(unsafe) private static var waiting: [ObjectIdentifier: Int] = [:]
+    nonisolated(unsafe) private static var waiting: [Shown: Int] = [:]
     nonisolated(unsafe) private static var held: Set<ObjectIdentifier> = []
+    /// The tracked drag when a node of the app began it (LLP 1094.000 D16):
+    /// its source's `dragstart` goes before the tracker's first event of it,
+    /// and its `dragend` after the leaves the tracker owes it, a deferred
+    /// exit's among them, which its end sends at once.
+    nonisolated(unsafe) private static var own: OwnDrag?
+    private static let side = NSObject()
+    /// LLP 1094.000 D18: what each node in the chain last heard of the drag on
+    /// this visit, its `dragover` line, and the frame that looks again; the
+    /// offer the look answers from, saved from the platform's last report
+    /// (`NSDraggingInfo` is the callback's own): whether the drag carries what
+    /// a node takes, whether files, and whether its source allows a copy.
+    nonisolated(unsafe) private static var heard: [ObjectIdentifier: String] = [:]
+    nonisolated(unsafe) private static var lookLink: CADisplayLink?
+    nonisolated(unsafe) private static weak var lookWindow: NSWindow?
+    private static let lookTarget = PumpTarget()
+    nonisolated(unsafe) private static var offer: (carries: Bool, files: Bool, copy: Bool)?
+    /// The modifiers held at the platform's last report, which the look's
+    /// records carry (LLP 1094.000 D18).
+    nonisolated(unsafe) private static var flags: NSEvent.ModifierFlags = []
+    /// The drag followed, by its `draggingSequenceNumber`, and the view that
+    /// last reported it: an exit or an end of another drag, or an exit from
+    /// a view the drag moved on from, lets nothing go.
+    nonisolated(unsafe) private static var sequence: Int?
+    nonisolated(unsafe) private static weak var reporter: NSView?
+    /// The presenter the drag was last reported over, whose view leaving its
+    /// window ends it (`left`), over a gap in it too.
+    nonisolated(unsafe) private static weak var owner: Presenter?
+    /// The presenters with a node that hears `dragover`
+    /// (`syncDragDestinations`): a drag over one's window is looked at.
+    nonisolated(unsafe) static let hovering = NSHashTable<Presenter>.weakObjects()
+    /// The paths, text and link of the agent's drag held over the window,
+    /// which a `dragenter` of the same moves (LLP 1094.000 D18).
+    nonisolated(unsafe) static var agentPayload: [String]?
+
+    /// A node as it shows one item: its view, and how often a list renewed
+    /// it for another (LLP 1078), as a drop that waits keeps it.
+    struct Shown: Hashable {
+        let view: ObjectIdentifier, renewals: Int
+        init(_ node: NodeView) { view = ObjectIdentifier(node); renewals = node.renewals }
+    }
 
     /// Whether the drag carries what a node with `drop` takes.
     static func carries(_ info: NSDraggingInfo) -> Bool { info.draggingPasteboard.availableType(from: types) != nil }
@@ -93,18 +133,27 @@ enum FileDrag {
         return target.textArea === field || target.field === field ? target : nil
     }
 
-    /// The nodes hearing `dragenter` or `dragleave` whose box holds `point`
-    /// in `window`, innermost first: what is under it and its ancestors.
-    static func chain(at point: NSPoint, in window: NSWindow?) -> [NodeView] {
+    /// The nodes hearing `dragenter`, `dragover` or `dragleave` whose box
+    /// holds `point` in `window`, innermost first: what is under it and its
+    /// ancestors.
+    static func chain(at point: NSPoint, in window: NSWindow?) -> [NodeView] { under(point, in: window).chain }
+
+    /// `chain`, and the presenter under `point`: its innermost node's, or,
+    /// over a gap in a scroller, the scroller's clip view's (the page's own
+    /// outside every node).
+    static func under(_ point: NSPoint, in window: NSWindow?) -> (chain: [NodeView], presenter: Presenter?) {
         var view = hit(at: point, in: window)
-        var out: [NodeView] = []
+        var out: [NodeView] = [], presenter: Presenter?
         while let at = view {
             let node = at as? NodeView
+            presenter = presenter ?? node?.presenter ?? (at as? DropClipView)?.presenter
             if let node, !node.inert, !node.formDisabled,
-               node.handlers.contains("dragenter") || node.handlers.contains("dragleave") { out.append(node) }
+               node.handlers.contains("dragenter") || node.handlers.contains("dragover") || node.handlers.contains("dragleave") {
+                out.append(node)
+            }
             view = parent(of: at, node: node)
         }
-        return out
+        return (out, presenter)
     }
 
     /// Where a drag's chain and its target go up from `view`, which is `node`
@@ -123,27 +172,47 @@ enum FileDrag {
     /// The drag is over `next`: the nodes it came over hear `dragenter`,
     /// then those it left `dragleave`, each innermost first, as the DOM
     /// fires the new target's enter (bubbling) before the old one's leave.
-    static func update(_ next: [NodeView], at point: NSPoint, in window: NSWindow?, records: [ObjectIdentifier: String] = [:]) {
+    static func update(_ next: [NodeView], at point: NSPoint, in window: NSWindow?, records: [ObjectIdentifier: String] = [:],
+                       renewals: [ObjectIdentifier: Int] = [:]) {
+        // A node a handler renewed for another item (LLP 1078) since its record was taken is not under the drag
+        let next = next.filter { node in renewals[ObjectIdentifier(node)].map { $0 == node.renewals } ?? true }
         let before = entered, previous = (last, lastWindow)
         entered = next
         (last, lastWindow) = (point, window)
+        // A node's visit begins as it joins the chain and ends as it leaves it (LLP 1094.000 D18)
+        for node in before where !next.contains(where: { $0 === node }) { heard[ObjectIdentifier(node)] = nil }
+        for node in next where !before.contains(where: { $0 === node }) { heard[ObjectIdentifier(node)] = nil }
         // Every record is taken before any handler runs, as one may move what is under the drag; a node in the
         // window the drag left takes its last point there, as `point` is measured in the new one
         let record = { (node: NodeView) in records[ObjectIdentifier(node)] ?? node.dragLine(at(node, point, in: window, previous)) }
         let enters = next.filter { node in node.handlers.contains("dragenter") && !before.contains(where: { $0 === node }) }
-            .map { ($0, record($0)) }
-        let leaves = before.filter { node in !next.contains(where: { $0 === node }) }.map { ($0, record($0)) }
-        for (node, line) in enters {
-            if waiting[ObjectIdentifier(node)] != nil { held.insert(ObjectIdentifier(node)); continue }
-            // An earlier handler may have made this node inert or disabled: then the drag is over it no longer
-            guard !node.inert, !node.formDisabled, node.handlers.contains("dragenter") else { entered.removeAll { $0 === node }; continue }
+            .map { ($0, record($0), Shown($0)) }
+        let leaves = before.filter { node in !next.contains(where: { $0 === node }) }.map { ($0, record($0), Shown($0)) }
+        // An earlier handler, the app's own drag's `dragstart` among them, may have made a node inert or disabled
+        // or renewed it for another item: then the drag is over it no longer
+        let enterable = { (node: NodeView, shown: Shown) in
+            Shown(node) == shown && !node.inert && !node.formDisabled && node.handlers.contains("dragenter")
+        }
+        for (node, line, shown) in enters where Shown(node) == shown {
+            if waiting[shown] != nil { held.insert(ObjectIdentifier(node)); continue }
+            guard enterable(node, shown) else { entered.removeAll { $0 === node }; continue }
+            own?.starting()
+            guard enterable(node, shown) else { entered.removeAll { $0 === node }; continue }
             node.presenter?.mouseEvent(node.id, 55, line)
         }
-        for (node, line) in leaves {
+        // A node that hears `dragover` alone, where a waiting drop is, holds its point as an enter would be held (D18)
+        for node in next where !before.contains(where: { $0 === node }) && waiting[Shown(node)] != nil
+            && !node.handlers.contains("dragenter") && node.handlers.contains("dragover") {
+            held.insert(ObjectIdentifier(node))
+        }
+        for (node, line, shown) in leaves where Shown(node) == shown {
             if held.remove(ObjectIdentifier(node)) != nil || !node.handlers.contains("dragleave") { continue }
+            own?.starting()
+            guard Shown(node) == shown, node.handlers.contains("dragleave") else { continue }
             node.presenter?.mouseEvent(node.id, 56, line)
         }
     }
+
 
     /// Where `node`'s record is measured for a drag now at `point` in
     /// `window`: there, or, for a node of the window the drag came from, at
@@ -160,25 +229,46 @@ enum FileDrag {
     /// A held enter is heard, unless the node has since stopped hearing it (the waiting drop's action disabled it or
     /// made it inert): then the drag is over it no longer, with no leave for an enter it never heard. Its record is
     /// `record` when the release took it with the others.
+    /// The app's own drag's source hears its `dragstart` first (LLP 1094.000 D16), whose handler is one of those.
     private static func release(_ node: NodeView, at point: NSPoint, record: String? = nil) {
-        guard !node.inert, !node.formDisabled, node.handlers.contains("dragenter") else { return entered.removeAll { $0 === node } }
+        let shown = Shown(node)
+        // A node that hears `dragover` alone has no enter, and its hold ends here too; the next frame looks again (D18)
+        let hovers = { Shown(node) == shown && !node.inert && !node.formDisabled && node.handlers.contains("dragover") }
+        let enterable = { Shown(node) == shown && !node.inert && !node.formDisabled && node.handlers.contains("dragenter") }
+        guard enterable() || hovers() else { return entered.removeAll { $0 === node } }
+        defer { owe() }
+        guard enterable() else { return }
+        own?.starting()
+        guard enterable() else { return entered.removeAll { $0 === node } }
         node.presenter?.mouseEvent(node.id, 55, record ?? node.dragLine(point))
     }
 
-    /// A drop over `nodes` waits for promised files.
-    static func waits(_ nodes: [NodeView]) {
-        for node in nodes { waiting[ObjectIdentifier(node), default: 0] += 1 }
+    /// A drop over `nodes`, as each showed then, waits for promised files.
+    static func waits(_ nodes: [Shown]) {
+        for node in nodes { waiting[node, default: 0] += 1 }
     }
 
-    /// A waiting drop landed: a newer drag's enter held at a node it was over
-    /// is heard once no other waiting drop holds it.
-    static func lands(_ nodes: [NodeView]) {
-        for node in nodes {
-            let key = ObjectIdentifier(node)
+    /// A waiting drop landed: a newer drag's enter held at a node it was over,
+    /// still showing that item, is heard once no other waiting drop holds it.
+    static func lands(_ nodes: [Shown]) {
+        for key in nodes {
             guard let count = waiting[key] else { continue }
-            if count > 1 { waiting[key] = count - 1; continue }
-            waiting[key] = nil
-            if held.remove(key) != nil, entered.contains(where: { $0 === node }) { release(node, at: last) }
+            waiting[key] = count > 1 ? count - 1 : nil
+        }
+        // The newer drag's chain is found again at its latest point first, as it may have moved off a node meanwhile;
+        // after its exit the next report finds it (`moved`)
+        guard offer != nil, let window = lastWindow else { return }
+        let next = chain(at: last, in: window)
+        let records = Dictionary((next + entered).map { (ObjectIdentifier($0), $0.dragLine(last, held: flags)) }, uniquingKeysWith: { first, _ in first })
+        update(next, at: last, in: window, records: records)
+        heldLanded(at: last, records: records)
+    }
+
+    /// Each enter no drop holds any more is heard, in the chain's order, with
+    /// its record as taken with the rest.
+    private static func heldLanded(at point: NSPoint, records: [ObjectIdentifier: String]) {
+        for node in entered where waiting[Shown(node)] == nil && held.remove(ObjectIdentifier(node)) != nil {
+            release(node, at: point, record: records[ObjectIdentifier(node)])
         }
     }
 
@@ -189,8 +279,103 @@ enum FileDrag {
     static func moved(_ view: NSView, _ info: NSDraggingInfo) -> NSDragOperation? {
         guard carries(info) else { return nil }
         turn &+= 1
-        update(chain(at: info.draggingLocation, in: view.window), at: info.draggingLocation, in: view.window)
-        return destination(view, info) != nil ? .copy : nil
+        // The answer, the chain and its records are taken before any handler runs, the source's `dragstart` among them
+        let point = info.draggingLocation, (chain, under) = under(point, in: view.window), takes = destination(view, info) != nil
+        let previous = (last, lastWindow)
+        // Another drag than the one followed (the agent's held drag, or a native one whose end never came) ends first,
+        // its visits with it, each node leaving at that drag's own last point, after this report's answer and every
+        // record were taken
+        let takeover = agentPayload != nil || sequence.map({ $0 != info.draggingSequenceNumber }) == true
+        let records = Dictionary((chain + (takeover ? [] : entered)).map { (ObjectIdentifier($0), $0.dragLine(at($0, point, in: view.window, previous))) },
+                                 uniquingKeysWith: { first, _ in first })
+        let leaving = takeover ? Dictionary(entered.map { (ObjectIdentifier($0), $0.dragLine(previous.0, held: flags)) }, uniquingKeysWith: { first, _ in first }) : [:]
+        let renewals = Dictionary(chain.map { (ObjectIdentifier($0), $0.renewals) }, uniquingKeysWith: { first, _ in first })
+        if takeover { ended(records: leaving) }
+        followOwn(info)
+        offer = (true, carriesFiles(info), info.draggingSourceOperationMask.contains(.copy))
+        flags = NSEvent.modifierFlags
+        (sequence, reporter, owner) = (info.draggingSequenceNumber, view, under)
+        update(chain, at: point, in: view.window, records: records, renewals: renewals)
+        // An enter a drop held, which landed while the drag's exit paused it, is heard now the report found its chain
+        heldLanded(at: point, records: records)
+        owe()
+        return takes ? .copy : nil
+    }
+
+    /// The next display frame's look is owed (LLP 1094.000 D18): the drag was
+    /// reported, or a relayout or a scroll may have moved what is under it.
+    /// Nothing asks while no drag is reported (before it, after its exit or
+    /// its end) or while no node in its window hears `dragover`. A link
+    /// whose window the drag left, or that stopped with its window, gives
+    /// way to one on the drag's window.
+    static func owe() {
+        guard offer != nil, let window = lastWindow, let content = window.contentView,
+              hovering.allObjects.contains(where: { $0.viewport.window === window }) else { return }
+        if lookLink != nil, lookWindow === window, window.isVisible { return }
+        lookLink?.invalidate()
+        let link = content.displayLink(target: lookTarget, selector: #selector(PumpTarget.tick(_:)))
+        lookTarget.fire = { _ in look() }
+        link.add(to: .main, forMode: .common)
+        (lookLink, lookWindow) = (link, window)
+    }
+
+    /// Runs the look a display link was scheduled for, as its frame does; false when none is owed.
+    static func frameForTesting() -> Bool {
+        guard let link = lookLink else { return false }
+        lookTarget.tick(link)
+        return true
+    }
+
+    /// The frame's look (LLP 1094.000 D18): the drag found again at its last
+    /// point, then each node in the chain that hears `dragover`, holds no
+    /// enter and still takes the drag hears its line there and the host's
+    /// answer for it, when they differ from the last it heard on this visit.
+    /// Every record is taken before any handler runs, and each node is
+    /// checked again before it hears its own.
+    static func look() {
+        lookLink?.invalidate()
+        lookLink = nil
+        guard let offer, let window = lastWindow else { return }
+        // Every record of the frame, its enters', its leaves' and its `dragover`s', is taken from one hit before any
+        // handler runs, the source's `dragstart` among them; a handler's change is a later frame's
+        let point = last, next = chain(at: point, in: window), hit = hit(at: point, in: window)
+        let target = offer.carries && offer.copy ? hit.flatMap { destination($0, files: offer.files) } : nil
+        let crossings = Dictionary((next + entered).map { (ObjectIdentifier($0), $0.dragLine(point, held: flags)) }, uniquingKeysWith: { first, _ in first })
+        let renewals = Dictionary(next.map { (ObjectIdentifier($0), $0.renewals) }, uniquingKeysWith: { first, _ in first })
+        let records = next.filter { $0.handlers.contains("dragover") }
+            .map { node in (node, Shown(node), node.dragLine(point, held: flags) + "\n" + (target === node ? "copy" : "none")) }
+        update(next, at: point, in: window, records: crossings, renewals: renewals)
+        let hears = { (node: NodeView, shown: Shown) in
+            Shown(node) == shown && entered.contains(where: { $0 === node }) && !held.contains(ObjectIdentifier(node)) && !node.inert
+                && !node.formDisabled && node.handlers.contains("dragover")
+        }
+        for (node, shown, line) in records where hears(node, shown) && heard[ObjectIdentifier(node)] != line {
+            own?.starting()
+            guard hears(node, shown) else { continue }
+            heard[ObjectIdentifier(node)] = line
+            node.presenter?.mouseEvent(node.id, 71, line)
+        }
+    }
+
+    /// `presenter`'s view left its window: a drag over it there is over.
+    static func left(_ presenter: Presenter) {
+        guard owner === presenter || lastWindow == nil || entered.contains(where: { $0.presenter === presenter || $0.window == nil }) else { return }
+        if offer != nil || !entered.isEmpty { ended() }
+    }
+
+    /// The drag is over for the window: no look is owed, and the offer goes.
+    private static func lookEnded() {
+        lookPaused()
+        heard = [:]
+    }
+
+    /// No look runs until the drag is reported again: its exit was reported.
+    /// The visits go on until the chain lets go, so a node still under the
+    /// drag hears no record twice.
+    private static func lookPaused() {
+        lookLink?.invalidate()
+        lookLink = nil
+        offer = nil
     }
 
     /// The drag left `view`. AppKit's last point as it leaves the window
@@ -198,8 +383,10 @@ enum FileDrag {
     /// moment later unless another callback comes first (the drag moved into
     /// a registered child, or came back).
     static func exited(_ view: NSView, _ info: NSDraggingInfo?) {
-        guard let info, carries(info) else { return }
+        guard let info, carries(info), sequence == info.draggingSequenceNumber, reporter.map({ $0 === view }) != false else { return }
         turn &+= 1
+        // Finding the drag again is no report of it: after an exit no look runs, unless the drag is reported again
+        lookPaused()
         let mine = turn, point = info.draggingLocation
         update(chain(at: point, in: view.window), at: point, in: view.window)
         guard !entered.isEmpty else { return }
@@ -217,25 +404,31 @@ enum FileDrag {
         // box and the keys held as it dropped.
         // A deferred exit's clear is a turn behind now, so a handler that turns the main queue cannot run it
         turn &+= 1
+        // The release sends no waiting `dragover` (LLP 1094.000 D18)
+        lookEnded()
         let point = info.draggingLocation, carried = carries(info), previous = (last, lastWindow)
-        let target = destination(view, info), line = target?.dragLine(point)
+        let target = destination(view, info), line = target?.dragLine(point), targetRenewals = target?.renewals
         let now = carried ? chain(at: point, in: view.window) : entered
         let records = Dictionary((now + entered).map { (ObjectIdentifier($0), $0.dragLine(at($0, point, in: view.window, previous))) },
                                  uniquingKeysWith: { first, _ in first })
-        if carried { update(now, at: point, in: view.window, records: records) }
+        let renewals = Dictionary(now.map { (ObjectIdentifier($0), $0.renewals) }, uniquingKeysWith: { first, _ in first })
+        followOwn(info)
+        if carried { update(now, at: point, in: view.window, records: records, renewals: renewals) }
         guard let target, let line else { heldEnters(at: point, records: records); ended(records: records); return nil }
         let id = target.id
         heldEnters(at: point, records: records)
-        // Who the drop was over, after the enters ran: one an earlier handler made ineligible heard no enter, and
-        // owes no leave
-        let dropped = entered
-        let leaves = dropped.filter { $0.handlers.contains("dragleave") }.compactMap { node in records[ObjectIdentifier(node)].map { (node, $0) } }
+        // Who the drop was over, after the enters ran, as each shows its item now: one an earlier handler made
+        // ineligible heard no enter, and owes no leave
+        let dropped = entered.map(Shown.init), own = self.own
+        let leaves = entered.filter { $0.handlers.contains("dragleave") }.compactMap { node in records[ObjectIdentifier(node)].map { (node, $0, node.renewals) } }
         ended(dropped: true)
         var landed: Bool?, delayed = false
         receive(info, for: target.presenter?.session) { files, text, url in
-            // A node gone, no longer hearing `drop`, or made inert or disabled (by an enter at the release, or while its
-            // promised files arrived) takes nothing
-            let live = target.presenter?.views[id] === target && target.handlers.contains("drop") && !target.inert && !target.formDisabled
+            // A node gone, renewed for another item, no longer hearing `drop`, or made inert or disabled (by an enter at
+            // the release, or while its promised files arrived) takes nothing
+            let live = target.presenter?.views[id] === target && target.renewals == targetRenewals && target.handlers.contains("drop")
+                && !target.inert && !target.formDisabled
+            own?.starting()
             let ok = live && target.drop(files, text: text, url: url, line: line)
             if !ok { leave(leaves) }
             if delayed { lands(dropped) }
@@ -256,16 +449,17 @@ enum FileDrag {
         return destination(view, info) != nil
     }
 
-    /// Each node hears its `dragleave` record.
-    private static func leave(_ leaves: [(NodeView, String)]) {
-        for (node, line) in leaves { node.presenter?.mouseEvent(node.id, 56, line) }
+    /// Each node, while it shows the item it did, hears its `dragleave` record.
+    private static func leave(_ leaves: [(NodeView, String, Int)]) {
+        for (node, line, renewals) in leaves where node.renewals == renewals { node.presenter?.mouseEvent(node.id, 56, line) }
     }
 
     /// What the drag drops, in its order (LLP 1094.001 D1): its files, a
     /// promise before a file URL as Apple's file-promise sample takes them,
     /// each promised file once received into a folder of its own that the
-    /// session holds; the plain text of each other item, joined by line
-    /// breaks; and the first link that is not a file. `done` runs on the main
+    /// session holds; the plain text of each other item and of an Exact
+    /// node's file item, joined by line breaks; and the first link that is
+    /// not a file. `done` runs on the main
     /// queue, before this returns when nothing is promised. AppKit lets a
     /// destination receive promised files only inside its drag callbacks, as
     /// `perform` calls this.
@@ -277,7 +471,7 @@ enum FileDrag {
             else if let url = item.item as? URL { found[index] = [url] }
         }
         var texts: [String] = [], link = ""
-        for (index, item) in (info.draggingPasteboard.pasteboardItems ?? []).enumerated() where found[index] == nil {
+        for (index, item) in (info.draggingPasteboard.pasteboardItems ?? []).enumerated() where found[index] == nil || item.types.contains(.init(NodeItem.type)) {
             if let text = item.string(forType: .string), !text.isEmpty { texts.append(text) }
             if link.isEmpty, let url = item.string(forType: .URL), URL(string: url).map({ !$0.isFileURL }) == true { link = url }
         }
@@ -322,17 +516,71 @@ enum FileDrag {
     /// The drag ended: cancelled, or dropped where nothing took it, every
     /// node still entered leaves; `dropped`, none does (the DOM's `drop` is
     /// the last event of a drag that lands).
+    /// `view` now shows another list item (LLP 1078): the drag is over the
+    /// old item no longer, which hears no leave, as a new mount heard no enter.
+    static func renewed(_ view: NodeView) {
+        let key = ObjectIdentifier(view)
+        entered.removeAll { $0 === view }
+        held.remove(key)
+        waiting = waiting.filter { $0.key.view != key }
+    }
+
+    /// AppKit's end of drag `info`, unless another drag is followed now.
+    static func ended(_ info: NSDraggingInfo) {
+        guard sequence == info.draggingSequenceNumber else { return }
+        ended()
+    }
+
     static func ended(dropped: Bool = false, records: [ObjectIdentifier: String] = [:]) {
         turn &+= 1
+        own = nil
+        (sequence, reporter, agentPayload, owner) = (nil, nil, nil, nil)
+        lookEnded()
         if dropped { entered = [] } else if !entered.isEmpty { update([], at: last, in: lastWindow, records: records) }
+    }
+
+    /// The drag `info` describes is the app's own: its source's `dragstart`
+    /// goes before the tracker's first event of it (`hear`), and the tracker
+    /// owes it the leaves of what it is over when it ends.
+    private static func followOwn(_ info: NSDraggingInfo) {
+        guard let drag = (info.draggingSource as? OwnDragSource)?.own else { return }
+        guard own !== drag else { return }
+        own = drag
+        drag.owes({ if own === drag { ended() } }, by: side)
     }
 
     // The agent's drag (`tap <target> dragenter <path…>`, `tap … drop`,
     // `tap … dragleave`): the session a Finder drag would run, without one.
     /// A drag of files comes over `point`, and stays.
-    static func agentEnter(at point: NSPoint, in window: NSWindow) {
+    static func agentEnter(at point: NSPoint, in window: NSWindow, owner presenter: Presenter? = nil) {
         turn &+= 1
-        update(chain(at: point, in: window), at: point, in: window)
+        let (chain, under) = under(point, in: window)
+        owner = presenter ?? under
+        update(chain, at: point, in: window)
+    }
+
+    /// The agent's release at `point`: no look from here on, and the chain
+    /// there, its enters and the enters drops held, each record taken before
+    /// any handler runs. The records, for the drop and its failure's leaves.
+    static func agentRelease(at point: NSPoint, in window: NSWindow, owner presenter: Presenter? = nil) -> [ObjectIdentifier: String] {
+        turn &+= 1
+        lookPaused()
+        if let presenter { owner = presenter }
+        let next = chain(at: point, in: window)
+        let records = Dictionary((next + entered).map { (ObjectIdentifier($0), $0.dragLine(point)) }, uniquingKeysWith: { first, _ in first })
+        update(next, at: point, in: window, records: records)
+        heldEnters(at: point, records: records)
+        return records
+    }
+
+    /// The agent's `dragenter` step: the drag comes over `point` and stays,
+    /// then runs one hover frame of its own (LLP 1094.000 D18), so the next
+    /// step reads what its `dragover`s did. `files` is whether it carries any.
+    static func agentHover(at point: NSPoint, in window: NSWindow, files: Bool, owner: Presenter? = nil) {
+        offer = (true, files, true)
+        flags = NSEvent.modifierFlags
+        agentEnter(at: point, in: window, owner: owner)
+        look()
     }
 }
 
@@ -343,6 +591,8 @@ enum FileDrag {
 /// `NSTableView` finds the row under a drag by its point, the tracker finds
 /// the node under it (`FileDrag.over`).
 package class DropClipView: NSClipView {
+    /// The presenter whose scroller this is, which a drag over a gap in it belongs to.
+    weak var presenter: Presenter?
     /// Whether this clip view is a destination.
     package var isDestination = false {
         didSet {
@@ -354,7 +604,7 @@ package class DropClipView: NSClipView {
     package override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
     package override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender) }
     package override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.perform(self, sender) ?? false }
-    package override func draggingEnded(_ sender: NSDraggingInfo) { FileDrag.ended() }
+    package override func draggingEnded(_ sender: NSDraggingInfo) { FileDrag.ended(sender) }
 }
 
 extension Presenter {
@@ -364,11 +614,14 @@ extension Presenter {
     /// iOS installs its window's interaction.
     func syncDragDestinations() {
         let heard = views.values.contains { !$0.handlers.isDisjoint(with: FileDrag.events) }
+        if heard, views.values.contains(where: { $0.handlers.contains("dragover") }) { FileDrag.hovering.add(self) } else { FileDrag.hovering.remove(self) }
         guard heard || dragDestinations else { return }
         dragDestinations = heard
-        (viewport.contentView as? DropClipView)?.isDestination = heard
-        for view in views.values { (view.scroll?.contentView as? DropClipView)?.isDestination = heard }
-        for clip in dataTables.clips { clip.isDestination = heard }
+        let clips = [viewport.contentView as? DropClipView] + views.values.map { $0.scroll?.contentView as? DropClipView }
+        for clip in clips.compactMap({ $0 }) + dataTables.clips {
+            clip.presenter = self
+            clip.isDestination = heard
+        }
         for view in views.values where !view.handlers.isDisjoint(with: FileDrag.events) { view.syncDropTypes() }
     }
 }
@@ -415,9 +668,14 @@ extension Agent {
             return ["tapped": Int(v.id), "dragleave": true, "delivery": "presenter"]
         }
         let text = req["text"] as? String ?? "", url = req["url"] as? String ?? ""
+        guard let dragged = req["dragenter"] as? [String] ?? req["drop"] as? [String] else { return nil }
+        // The same paths, text and link move the held drag; another payload ends it first (LLP 1094.000 D18)
+        let payload = dragged + [text, url]
+        if let held = FileDrag.agentPayload, held != payload { FileDrag.ended() }
         if let paths = req["dragenter"] as? [String] {
             guard !paths.isEmpty || !text.isEmpty || !url.isEmpty else { return ["malformed": true, "error": "dragenter: expected the dragged paths, --text or --url"] }
-            FileDrag.agentEnter(at: p, in: win)
+            FileDrag.agentHover(at: p, in: win, files: !paths.isEmpty, owner: session.presenter)
+            FileDrag.agentPayload = payload
             session.presenter.settlePump()
             return ["tapped": Int(v.id), "at": at, "dragenter": paths.count, "delivery": "presenter"]
         }
@@ -425,17 +683,19 @@ extension Agent {
         guard !paths.isEmpty || !text.isEmpty || !url.isEmpty else { return ["malformed": true, "error": "drop: expected the dropped paths, --text or --url"] }
         let hit = FileDrag.hit(at: p, in: win) ?? v
         guard let node = FileDrag.destination(hit, files: !paths.isEmpty) else {
-            FileDrag.ended()
+            // As a person's release where nothing takes it: the chain there and its held enters, then every node's leave
+            FileDrag.ended(records: FileDrag.agentRelease(at: p, in: win, owner: session.presenter))
             if NodeView.dropTarget(hit) != nil { return ["error": "drop: the field under the point inserts text and links itself (LLP 1094.001 D2), which the agent's drop does not: drop on the node's own box, or declare `drop` on the field"] }
             return ["error": "view \(v.id) takes no drop: nothing under it declares `drop`"]
         }
         // The record is the release's, taken before the enters run; the node takes the drop only if it still may then
-        let line = node.dragLine(p), id = node.id
-        FileDrag.agentEnter(at: p, in: win)
-        FileDrag.heldEnters(at: p)
-        let live = node.presenter?.views[id] === node && node.handlers.contains("drop") && !node.inert && !node.formDisabled
+        let line = node.dragLine(p), id = node.id, renewals = node.renewals
+        let records = FileDrag.agentRelease(at: p, in: win, owner: session.presenter)
+        let live = node.presenter?.views[id] === node && node.renewals == renewals && node.handlers.contains("drop") && !node.inert
+            && !node.formDisabled
         let ok = live && node.drop(paths.map { URL(fileURLWithPath: $0) }, text: text, url: url, line: line)
-        FileDrag.ended(dropped: ok)
+        // A refused drop's leaves carry the release's records
+        FileDrag.ended(dropped: ok, records: records)
         session.presenter.settlePump()
         guard ok else { return ["error": "drop: refused: no file could be opened, and it carried no text or link"] }
         return ["tapped": Int(node.id), "at": at, "drop": paths.count, "delivery": "presenter"]
