@@ -639,4 +639,67 @@ component App
         assert_eq!(draw(false, true), (0, 0));
         assert_eq!(draw(true, true), (0, 1));
     }
+
+    #[test]
+    fn opacity_only_box_layer_emits_identity_transform_base() {
+        use crate::presenter::{PainterChoice, Presenter};
+        use exact_motion::Property;
+        use exact_runner::Event;
+        let source = r##"component App
+  state faded = false
+  action fade
+    faded = true
+  view
+    column
+      box testId="fade" press=fade width=8 height=8
+      box testId="card" width=80 height=40 translate="40px 12px" scale="2" background-color="#2563eb" opacity=(faded ? 0.3 : 1) transition="opacity 1s linear"
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (200., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().lowering = true;
+        p.host_mut().engine.set_lowered_properties(&[
+            Property::Opacity,
+            Property::Translate,
+            Property::Scale,
+        ]);
+        let fade_key = p.host().kernel().find_by_test_id("fade")[0];
+        let fade_id = p.host().kernel().node_by_key(fade_key).unwrap().id;
+        assert!(p
+            .host_mut()
+            .dispatch_at(fade_id, Event::Press, 0.)
+            .is_none());
+        p.after_commit();
+        let card = p.host().kernel().find_by_test_id("card")[0];
+        assert_eq!(
+            p.host().lowered_mask(card),
+            crate::host::lower::LOWER_OPACITY
+        );
+        p.frame();
+        let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        let mut found = false;
+        let mut at = 0;
+        while at < ops.len() {
+            let next = end(&ops, at).unwrap();
+            if ops[at] == LAYER_SET {
+                found = true;
+                let base: [f32; 8] = std::array::from_fn(|k| f32::from_bits(ops[at + 3 + 8 + k]));
+                assert_eq!(base[0], 0.0, "tx must be 0 when transform is baked");
+                assert_eq!(base[1], 0.0, "ty must be 0 when transform is baked");
+                assert_eq!(base[2], 1.0, "sx must be 1 when transform is baked");
+                assert_eq!(base[3], 0.0, "rot must be 0 when transform is baked");
+                assert!((base[4] - 0.3).abs() < 1e-5, "opacity base must be 0.3");
+                assert_eq!(base[7], 1.0, "sy must be 1 when transform is baked");
+            }
+            at = next;
+        }
+        assert!(found, "expected LAYER_SET for lowered opacity card");
+    }
 }

@@ -105,6 +105,7 @@ internal class Layers(
         var nativeIds = IntArray(0)
         var children = IntArray(0)
         var dashAt = -1
+        var dashTarget = Float.NaN
         var phase = Float.NaN
         /** The row whose recording draws it (0: none, or not known). */
         var row = 0
@@ -251,7 +252,6 @@ internal class Layers(
         fun f(k: Int) = java.lang.Float.intBitsToFloat(b.get(at + k))
         l.ts.setValues(floatArrayOf(f(0), f(2), f(4), f(1), f(3), f(5), 0f, 0f, 1f))
         l.m[0] = f(0); l.m[1] = f(2); l.m[2] = f(4); l.m[3] = f(1); l.m[4] = f(3); l.m[5] = f(5)
-        l.settled = l.tracks.isEmpty() && !l.resetTurns
         l.px = f(6); l.py = f(7)
         for (k in 0 until 8) l.base[k] = f(8 + k)
         val dash = b.get(at + 16)
@@ -263,7 +263,13 @@ internal class Layers(
         l.glyphColors = null; l.backgroundAt = -1; l.runs = null
         if (recolored) colors(l)
         l.memo = PathMemo()
-        l.phase = Float.NaN
+        l.dashTarget = if (l.dashAt >= 0) java.lang.Float.intBitsToFloat(l.ops!![l.dashAt]) else Float.NaN
+        l.phase = l.dashTarget
+        val hadTransform = !l.tx.isNaN()
+        if (hadTransform && !l.turns) l.resetTurns = true
+        val needsAlphaSync = if (l.alpha.isNaN()) l.base[4] != 1f else l.alpha != l.base[4]
+        val needsSync = !l.settled || l.tracks.isNotEmpty() || l.resetTurns || hadTransform || needsAlphaSync || l.composited
+        l.settled = !needsSync
     }
 
     private fun contents(l: Layer, b: IntBuffer, from: Int, to: Int) {
@@ -364,13 +370,13 @@ internal class Layers(
             for (k in 0 until n) { offsets[k] = f(i); values[k] = f(i + 1).toFloat(); i += 2; easings[k] = easing() }
             out.add(Track(prop, start, if (held) hold else null, delay, duration, iterations, direction, fill, e, offsets, values, easings))
         }
+        val wasPending = !l.settled
         val hadTracks = l.tracks.isNotEmpty()
         val hadTurns = l.turns || l.resetTurns
         l.tracks = out.toTypedArray()
         l.turns = l.tracks.any { it.prop in 1..5 || it.prop == 7 || it.prop == 8 || it.prop == 17 }
         l.resetTurns = hadTurns && !l.turns
-        l.phase = Float.NaN
-        l.settled = l.tracks.isEmpty() && !hadTracks && !l.resetTurns
+        l.settled = l.tracks.isEmpty() && !hadTracks && !wasPending && !l.resetTurns
     }
 
     /** Op 32: freed with the next stream (a row recorded before may still draw it this frame). */
@@ -416,9 +422,9 @@ internal class Layers(
             if (alpha != l.alpha) { l.alpha = alpha; l.node.alpha = alpha }
             // A dash offset: the path again with the phase (author units × path units per unit), when it moved.
             val ops = l.ops
-            if (ops != null && l.dashAt >= 0 && !v[6].isNaN()) {
-                val phase = v[6] * l.base[6]
-                if (phase != l.phase && (!live || l.row == 0 || rowShows?.shows(l.row) != false)) {
+            if (ops != null && l.dashAt >= 0) {
+                val phase = if (v[6].isNaN()) l.dashTarget else v[6] * l.base[6]
+                if (!phase.isNaN() && phase != l.phase && (!live || l.row == 0 || rowShows?.shows(l.row) != false)) {
                     l.phase = phase
                     ops[l.dashAt] = java.lang.Float.floatToRawIntBits(phase)
                     again(l, ops)
@@ -471,7 +477,7 @@ internal class Layers(
         return moving
     }
 
-    /** Whether any layer still has unsampled or playing tracks. */
+    /** Whether any layer still has a pending sample or live track. */
     fun playing() = layers.values.any { !it.settled }
 
     companion object {
