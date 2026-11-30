@@ -54,8 +54,8 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
     }
     let plan = contract::compile(r#"component App
   view
-row width="env(titlebar-area-width, 100%)" height=100 margin-left="env(titlebar-area-x, 0px)" app-region="drag"
-  box width=48 height=90 app-region="no-drag" -exact-hit-slop-right=8
+    row width="env(titlebar-area-width, 100%)" height=100 margin-left="env(titlebar-area-x, 0px)" app-region="drag"
+      box width=48 height=90 app-region="no-drag" -exact-hit-slop-right=8
 "#).unwrap().encode();
     let (presenter, error) = Presenter::boot_with(
         &plan,
@@ -81,23 +81,42 @@ row width="env(titlebar-area-width, 100%)" height=100 margin-left="env(titlebar-
     .unwrap()
     .expect("overlay installed");
     assert!(bar.frame.enabled.get());
-    let size_before = window.inner_size();
-    let height = size_before.height as i32;
+    let inner_height = window.inner_size().height as i32;
+    let outer = window.outer_size();
+    // A synthetic message doesn't change this HWND's monitor DPI. Windows
+    // still measures the bottom frame at its real DPI after we remove the
+    // stock top calculated for the simulated DPI.
+    let bottom_frame = outer.height as i32 - inner_height;
+    let (style, ex_style) = unsafe {
+        (
+            GetWindowLongW(hwnd, GWL_STYLE) as u32,
+            GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
+        )
+    };
     for (scale, dpi) in [(0.5, 96), (1., 192)] {
-        let expected = (height as f32 * scale).round() as i32;
-        let caption = caption_at_dpi(hwnd, dpi);
-        assert!(caption > 0);
+        let expected = (inner_height as f32 * scale).round() as i32;
+        let mut stock = RECT::default();
+        unsafe {
+            assert_ne!(
+                AdjustWindowRectExForDpi(&mut stock, style, 0, ex_style, dpi),
+                0
+            );
+        }
+        assert!(stock.top < 0);
         let mut suggested = RECT {
-            right: window.outer_size().width as i32,
-            bottom: expected + caption,
+            right: outer.width as i32,
+            bottom: expected - stock.top + bottom_frame,
             ..Default::default()
         };
         unsafe {
-            SendMessageW(
-                hwnd,
-                WM_DPICHANGED,
-                (dpi as usize) | ((dpi as usize) << 16),
-                (&mut suggested as *mut RECT) as LPARAM,
+            assert_ne!(
+                SendMessageW(
+                    hwnd,
+                    WM_DPICHANGED,
+                    (dpi as usize) | ((dpi as usize) << 16),
+                    (&mut suggested as *mut RECT) as LPARAM,
+                ),
+                0
             );
         }
         assert_eq!(window.inner_size().height as i32, expected);
