@@ -203,4 +203,63 @@ class LayersTest {
         assertNull(layers.drawn(4))
         assertEquals(0, recorded)
     }
+
+    @Test fun transformEndsWhileOpacityContinuesResetsNodeTransformToBase() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        layers.set(7, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        layers.clock(0, 0)
+        fun track(code: Int, from: Float, to: Float, iterations: Float = 1f) = intArrayOf(
+            code, 0, 0, 0, 0, 1f.toRawBits(), iterations.toRawBits(), 0, 3, 0, 2,
+            0, from.toRawBits(), 0, 1f.toRawBits(), to.toRawBits(), 0,
+        )
+        val both = track(0, 1f, 0.5f, Float.POSITIVE_INFINITY) + track(1, 0f, 100f)
+        layers.tracks(7, IntBuffer.wrap(both), 0, both.size)
+        layers.sample(500_000_000L)
+        assertEquals(50f, layers.node(7).translationX, 1e-3f)
+
+        // Transform track ends/cancels while the opacity animation keeps running.
+        val opacityOnly = track(0, 1f, 0.5f, Float.POSITIVE_INFINITY)
+        layers.tracks(7, IntBuffer.wrap(opacityOnly), 0, opacityOnly.size)
+        layers.sample(600_000_000L)
+        assertEquals(0f, layers.node(7).translationX, 1e-3f)
+    }
+
+    @Test fun emptyTrackUpdateResetsAlphaTransformAndCompositingLayer() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        layers.set(7, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        layers.place(7, android.graphics.Rect(0, 0, 100, 100))
+        layers.clock(0, 0)
+        fun track(code: Int, from: Float, to: Float) = intArrayOf(
+            code, 0, 0, 0, 0, 1f.toRawBits(), 1f.toRawBits(), 0, 3, 0, 2,
+            0, from.toRawBits(), 0, 1f.toRawBits(), to.toRawBits(), 0,
+        )
+        val playing = track(0, 1f, 0.2f) + track(3, 1f, 2f)
+        layers.tracks(7, IntBuffer.wrap(playing), 0, playing.size)
+        layers.sample(500_000_000L)
+        assertEquals(0.6f, layers.node(7).alpha, 1e-3f)
+        assertEquals(1.5f, layers.node(7).scaleX, 1e-3f)
+
+        // Move-tracks clears every track without repainting the layer.
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        assertTrue(layers.playing())
+        assertFalse(layers.sample(600_000_000L))
+        assertEquals(1f, layers.node(7).alpha, 1e-3f)
+        assertEquals(1f, layers.node(7).scaleX, 1e-3f)
+        assertFalse(layers.playing())
+    }
+
+    @Test fun settledForwardsTrackReportsNotPlaying() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        layers.set(7, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        layers.clock(0, 0)
+        val forwards = intArrayOf(
+            0, 0, 0, 0, 0, 1f.toRawBits(), 1f.toRawBits(), 0, 1, 0, 2,
+            0, 0f.toRawBits(), 0, 1f.toRawBits(), 0.5f.toRawBits(), 0,
+        )
+        layers.tracks(7, IntBuffer.wrap(forwards), 0, forwards.size)
+        assertTrue(layers.playing())
+        assertFalse(layers.sample(2_000_000_000L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-3f)
+        assertFalse(layers.playing())
+    }
 }
