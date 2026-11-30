@@ -10,11 +10,7 @@ The only required reading; the rest is lookup. A website reads [Start here: a we
    A data table is HTML's `table` (`thead`, `tr`, `th scope="col"`, `td colspan=2`), terms and their descriptions a `dl` (`dt`, `dd`).
 2. **Leave the rest unsaid:** controls, bars, type and dark mode are the platform's, and so
    are a `list`'s rows: its children are rows, so draw no separator and no press. So are the
-   edges: measure no inset, keyboard, bar or device (`contract vocab edges`). One edge is
-   yours: a picture, gradient or band of colour that fills the screen paints to the display's
-   sides only when its route says `-exact-safe-area="left right"`, and the boxes that hold
-   text and controls then pad `var(--exact-safe-area-inset-left)` and `-right`, so backgrounds
-   reach the edge and content stays inside the safe area (`contract vocab safe-area`). A
+   edges: measure no inset, keyboard, bar or device (`contract vocab edges`). A
    colour or size names a role (`-exact-secondary-label`, `font="-exact-footnote"`; `bun
    <exact2>/scripts/no-tells.mjs .` lists literals). Leave the accent unsaid: it is the
    platform's blue, and a filled button keeps its white label (a pale accent under

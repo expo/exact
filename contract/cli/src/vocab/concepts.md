@@ -1915,9 +1915,8 @@ component App
               text "Oil on canvas, in Gallery 201" color="-exact-secondary-label"
 ```
 
-The build warns for a `navigationBar="transparent"` route that keeps its sides
-(`lower-safe-area-sides`) and for a route that turns a side off where nothing reads that
-side's inset (`lower-safe-area-unpadded`).
+The build warns for a route that turns a side off where nothing in it reads that side's
+inset (`lower-safe-area-unpadded`).
 
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.

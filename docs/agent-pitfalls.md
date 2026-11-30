@@ -758,8 +758,8 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   that hold text and controls, so the picture and the backgrounds reach the edge and
   the words stay inside. The opposite mistake has the same repair: a route that says
   `-exact-safe-area="none"` for a colour that fills the screen, and pads only the top
-  and bottom, draws its words under the side bar. The build names each
-  (`lower-safe-area-sides`, `lower-safe-area-unpadded`). (On View, 2026-11-29.)
+  and bottom, draws its words under the side bar; the build names that one
+  (`lower-safe-area-unpadded`). (On View, 2026-11-29.)
 - **A banner at the root of a tabbed app stays under the status bar on iOS.** A
   root-level `position="absolute" top=0` box padded with `env(safe-area-inset-top)`
   is drawn at y 0, and one at `top="calc(env(safe-area-inset-top) + 8px)"` at y 8.

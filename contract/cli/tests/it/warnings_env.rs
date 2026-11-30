@@ -104,26 +104,3 @@ fn a_side_turned_off_and_read_nowhere_is_named() {
     let top = sided("-exact-safe-area=\"top\"", "          text \"x\"\n");
     assert_eq!(ids(&top, "lower-safe-area-unpadded"), [0u32; 0], "{top}");
 }
-
-#[test]
-fn a_transparent_bar_that_keeps_its_sides_is_named() {
-    let kept = sided("navigationBar=\"transparent\"", "          text \"x\"\n");
-    assert_eq!(ids(&kept, "lower-safe-area-sides"), [7], "{kept}");
-    let one = sided(
-        "navigationBar=\"transparent\" -exact-safe-area=\"top left\"",
-        "          text \"x\" padding-left=\"var(--exact-safe-area-inset-left)\"\n",
-    );
-    assert_eq!(ids(&one, "lower-safe-area-sides"), [7], "{one}");
-    // Its repair raises neither warning.
-    let repaired = sided(
-        "navigationBar=\"transparent\" -exact-safe-area=\"left right\"",
-        "          text \"x\" padding=\"0px var(--exact-safe-area-inset-right) 0px var(--exact-safe-area-inset-left)\"\n",
-    );
-    let found = warned(&repaired);
-    assert!(
-        found
-            .iter()
-            .all(|(id, _)| !id.starts_with("lower-safe-area-")),
-        "{found:?}"
-    );
-}

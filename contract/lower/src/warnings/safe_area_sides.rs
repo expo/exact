@@ -4,10 +4,6 @@
 //! inset on the left or the right, where a route written on an upright
 //! phone has only ever had zero.
 //!
-//! `lower-safe-area-sides`: a route with `navigationBar="transparent"`, whose
-//! scroller opens with a picture under the bar, keeps its clearance of the
-//! sides, so the picture stops at the safe area.
-//!
 //! `lower-safe-area-unpadded`: a content owner turns its clearance of a
 //! side off with `-exact-safe-area` and nothing in it reads that side's
 //! inset, so its text and controls are drawn under the bar there. A spacing
@@ -16,7 +12,7 @@
 use super::{computed, literal};
 use crate::LowerError;
 use contract_checking::Visit;
-use contract_syntax::{Attr, Expr, Span, StyleDecl, TemplatePart};
+use contract_syntax::{Attr, Expr, StyleDecl, TemplatePart};
 
 const SIDES: [&str; 2] = ["left", "right"];
 
@@ -29,22 +25,6 @@ fn opted_out(attrs: &[Attr]) -> Option<[bool; 2]> {
     let value = literal(attrs, "-exact-safe-area").unwrap_or("auto");
     let off = |side: &str| value.split_whitespace().any(|w| w == "none" || w == side);
     Some(SIDES.map(off))
-}
-
-/// Warns for a route whose transparent bar shows a picture that its side
-/// clearance cuts short.
-pub(super) fn transparent_bar(attrs: &[Attr], span: Span, out: &mut Vec<LowerError>) {
-    if literal(attrs, "navigationBar") != Some("transparent") {
-        return;
-    }
-    if !matches!(opted_out(attrs), Some([false, _] | [_, false])) {
-        return;
-    }
-    out.push(LowerError {
-        id: "lower-safe-area-sides",
-        message: "`navigationBar=\"transparent\"` puts this route's picture under the bar, but the route still clears the display's sides: beside an iPhone Duo's side bar, or with a phone on its side, the picture stops at the safe area and a strip of the page's colour shows. Add `-exact-safe-area=\"left right\"` to the route, then keep text and controls inside the safe area by padding the boxes that hold them: `padding-left=\"var(--exact-safe-area-inset-left)\"`, and the same on the right".into(),
-        span,
-    });
 }
 
 /// Warns for a content owner that turns a side's clearance off where
