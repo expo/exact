@@ -30,7 +30,8 @@ use windows_sys::Win32::{
             NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZE, SM_CXSIZEFRAME, SM_CYCAPTION,
             SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
             TITLEBARINFOEX, WM_ACTIVATE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED,
-            WM_GETTITLEBARINFOEX, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE,
+            WM_GETTITLEBARINFOEX, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SETTINGCHANGE,
+            WM_SHOWWINDOW, WM_SIZE, WM_THEMECHANGED,
         },
     },
 };
@@ -39,17 +40,35 @@ use winit::{
     window::Window,
 };
 
-#[derive(Default)]
 pub(super) struct TitleBar {
-    hits: Rc<RefCell<HitRegions>>,
-    unpainted: Rc<Cell<Option<[i32; 4]>>>,
+    frame: Rc<Frame>,
+    cutout: Rc<dyn Fn() -> Option<[i32; 4]>>,
+}
+
+#[derive(Default)]
+struct Frame {
+    geometry: Cell<Option<Geometry>>,
+    hits: RefCell<HitRegions>,
+    repaint: Cell<bool>,
+}
+
+impl Frame {
+    fn unpainted(&self) -> Option<[i32; 4]> {
+        self.geometry.get()?.buttons
+    }
+
+    unsafe fn refresh(&self, hwnd: HWND) {
+        let next = unsafe { geometry(hwnd) };
+        if self.geometry.replace(next).and_then(|g| g.buttons) != next.and_then(|g| g.buttons) {
+            self.repaint.set(true);
+        }
+    }
 }
 
 #[derive(Default)]
 struct HitRegions {
     area: Option<Rect>,
     boxes: Vec<(PaintedBox, bool)>,
-    maximized_buttons: [Option<(RECT, LRESULT)>; 3],
 }
 
 impl HitRegions {
@@ -82,12 +101,17 @@ impl TitleBar {
         let Some(hwnd) = hwnd(window) else {
             return Ok(None);
         };
-        let bar = Self::default();
+        let frame = Rc::new(Frame::default());
+        let source = frame.clone();
+        let bar = Self {
+            frame,
+            cutout: Rc::new(move || source.unpainted()),
+        };
         unsafe {
             if !extend_frame(hwnd) {
                 return Ok(None);
             }
-            let data = Rc::into_raw(bar.hits.clone());
+            let data = Rc::into_raw(bar.frame.clone());
             if SetWindowSubclass(hwnd, Some(message), 0, data as usize) == 0 {
                 drop(Rc::from_raw(data));
                 DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
@@ -109,7 +133,8 @@ impl TitleBar {
                 return Ok(None);
             }
         }
-        bar.fit(window, presenter)?;
+        unsafe { bar.frame.refresh(hwnd) };
+        bar.fit(presenter)?;
         let mut preferences = presenter.host().runner().viewport().preferences;
         preferences.display_mode = DisplayMode::WindowControlsOverlay;
         if let Some(error) = presenter.set_preferences(preferences) {
@@ -119,12 +144,11 @@ impl TitleBar {
     }
 
     /// The client area and the caption can change independently across a resize or DPI change.
-    pub(super) fn fit(
-        &self,
-        window: &Window,
-        presenter: &mut Presenter<impl DataSource>,
-    ) -> Result<bool, String> {
-        let geometry = hwnd(window).and_then(|hwnd| unsafe { geometry(hwnd) });
+    pub(super) fn fit(&self, presenter: &mut Presenter<impl DataSource>) -> Result<bool, String> {
+        if self.frame.repaint.replace(false) {
+            presenter.repaint();
+        }
+        let geometry = self.frame.geometry.get();
         let area = geometry.as_ref().map(|g| {
             let scale = 96.0 / g.dpi as f32;
             Rect::new(
@@ -134,12 +158,6 @@ impl TitleBar {
                 (g.area.bottom - g.area.top) as f32 * scale,
             )
         });
-        self.hits.borrow_mut().maximized_buttons =
-            geometry.as_ref().map_or([None; 3], |g| g.maximized_buttons);
-        let unpainted = geometry.and_then(|g| g.buttons);
-        if self.unpainted.replace(unpainted) != unpainted {
-            presenter.repaint();
-        }
         let kernel = presenter.host_mut().runner_mut().kernel_mut();
         if kernel.env().titlebar_area == area {
             return Ok(false);
@@ -152,7 +170,7 @@ impl TitleBar {
     }
 
     pub(super) fn clear_gdi(&self, pixels: &mut [u32], width: usize) {
-        let Some([left, top, right, bottom]) = self.unpainted.get() else {
+        let Some([left, top, right, bottom]) = self.frame.unpainted() else {
             return;
         };
         let left = (left as usize).min(width);
@@ -169,7 +187,7 @@ impl TitleBar {
 
     pub(super) fn presented(&self, presenter: &Presenter<impl DataSource>) {
         let boxes = presenter.title_bar_regions();
-        let mut hits = self.hits.borrow_mut();
+        let mut hits = self.frame.hits.borrow_mut();
         hits.area = presenter.host().kernel().env().titlebar_area;
         hits.boxes = boxes;
     }
@@ -202,6 +220,7 @@ unsafe fn top_frame(dpi: u32) -> i32 {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Geometry {
     area: RECT,
     buttons: Option<[i32; 4]>,
@@ -342,7 +361,7 @@ pub(super) fn surface(
 ) -> exact_ink::device::Result<exact_ink::device::d3d11::Window> {
     let owned = exact_ink::device::d3d11::Window::from_owner(window)?;
     Ok(match bar {
-        Some(bar) => owned.with_unpainted(bar.unpainted.clone()),
+        Some(bar) => owned.with_unpainted(bar.cutout.clone()),
         None => owned,
     })
 }
@@ -358,7 +377,7 @@ unsafe extern "system" fn message(
     unsafe {
         if msg == WM_NCDESTROY {
             RemoveWindowSubclass(hwnd, Some(message), id);
-            drop(Rc::from_raw(data as *const RefCell<HitRegions>));
+            drop(Rc::from_raw(data as *const Frame));
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
         if msg == WM_NCCALCSIZE && wparam != 0 {
@@ -381,14 +400,21 @@ unsafe extern "system" fn message(
             }
             return 0;
         }
-        if matches!(
-            msg,
-            WM_ACTIVATE | WM_DPICHANGED | WM_DWMCOMPOSITIONCHANGED | WM_SIZE
-        ) {
-            // Winit must see activation and DPI changes before updating the glass.
-            let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-            extend_frame(hwnd);
-            return result;
+        let frame = &*(data as *const Frame);
+        match msg {
+            WM_ACTIVATE
+            | WM_DPICHANGED
+            | WM_DWMCOMPOSITIONCHANGED
+            | WM_SHOWWINDOW
+            | WM_SETTINGCHANGE
+            | WM_THEMECHANGED => {
+                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                extend_frame(hwnd);
+                frame.refresh(hwnd);
+                return result;
+            }
+            WM_SIZE => frame.refresh(hwnd),
+            _ => {}
         }
         let mut result = 0;
         let handled = DwmDefWindowProc(hwnd, msg, wparam, lparam, &mut result) != 0;
@@ -401,8 +427,7 @@ unsafe extern "system" fn message(
             } else {
                 DefSubclassProc(hwnd, msg, wparam, lparam)
             };
-            let regions = &*(data as *const RefCell<HitRegions>);
-            return hit(hwnd, lparam, native, &regions.borrow());
+            return hit(hwnd, lparam, native, frame);
         }
         if handled {
             result
@@ -412,13 +437,16 @@ unsafe extern "system" fn message(
     }
 }
 
-unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, regions: &HitRegions) -> LRESULT {
+unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, frame: &Frame) -> LRESULT {
     unsafe {
         let mut point = POINT {
             x: point as i16 as i32,
             y: (point >> 16) as i16 as i32,
         };
-        let dpi = GetDpiForWindow(hwnd);
+        let Some(geometry) = frame.geometry.get() else {
+            return native;
+        };
+        let dpi = geometry.dpi;
         let mut window = RECT::default();
         let maximized = IsZoomed(hwnd) != 0;
         if !maximized
@@ -442,7 +470,7 @@ unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, regions: &HitRegions) 
             return native;
         }
         if maximized {
-            for (rect, hit) in regions.maximized_buttons.iter().flatten() {
+            for (rect, hit) in geometry.maximized_buttons.iter().flatten() {
                 if *hit != 0
                     && point.x >= rect.left
                     && point.x < rect.right
@@ -454,7 +482,11 @@ unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, regions: &HitRegions) 
             }
         }
         let scale = 96.0 / dpi as f32;
-        if regions.draggable(point.x as f32 * scale, point.y as f32 * scale) {
+        if frame
+            .hits
+            .borrow()
+            .draggable(point.x as f32 * scale, point.y as f32 * scale)
+        {
             HTCAPTION as LRESULT
         } else {
             native

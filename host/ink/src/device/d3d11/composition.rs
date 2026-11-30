@@ -19,7 +19,7 @@ pub struct Window {
     pub(super) hwnd: HWND,
     visual: Rc<RefCell<std::rc::Weak<Visual>>>,
     background: Rc<Cell<[u8; 4]>>,
-    unpainted: Option<Rc<Cell<Option<[i32; 4]>>>>,
+    unpainted: Option<Rc<dyn Fn() -> Option<[i32; 4]>>>,
     _owner: Rc<dyn Any>,
 }
 impl Window {
@@ -111,7 +111,7 @@ impl Window {
     }
 
     /// A client-pixel rectangle where the compositor must show system chrome.
-    pub fn with_unpainted(mut self, rect: Rc<Cell<Option<[i32; 4]>>>) -> Self {
+    pub fn with_unpainted(mut self, rect: Rc<dyn Fn() -> Option<[i32; 4]>>) -> Self {
         self.unpainted = Some(rect);
         self
     }
@@ -594,7 +594,11 @@ impl D3d11 {
         let activating = !composition.active
             || composition.scene.content.get() != composition.swap.as_raw() as usize;
         let swap = composition.swap.clone();
-        let unpainted = composition._window.unpainted.as_ref().and_then(|r| r.get());
+        let unpainted = composition
+            ._window
+            .unpainted
+            .as_ref()
+            .and_then(|rect| rect());
         let opaque = !composition.scene.backdrop.get().available;
         let background = composition
             ._window

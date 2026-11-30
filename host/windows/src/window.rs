@@ -520,7 +520,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             size.height as f32 / scale as f32,
         );
         let titlebar_changed = match &self.titlebar {
-            Some(bar) => bar.fit(window, p)?,
+            Some(bar) => bar.fit(p)?,
             None => false,
         };
         if titlebar_changed || self.scale != scale || p.viewport() != viewport {
