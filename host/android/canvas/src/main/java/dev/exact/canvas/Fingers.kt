@@ -33,8 +33,9 @@ internal class Fingers(private val view: ExactView) {
                     if (down.containsKey(e.getPointerId(i))) send(2, e, i, h)
                 }
                 if (primary >= 0) {
+                    // Historical samples during multi-touch never wait synchronously on the UI thread.
                     view.forward(2, e.getHistoricalX(primary, h), e.getHistoricalY(primary, h),
-                        e.getToolType(primary), -1L, e.historyNanos(h), null)
+                        e.getToolType(primary), 0L, e.historyNanos(h), null)
                 }
             }
         }
@@ -88,6 +89,28 @@ internal class Fingers(private val view: ExactView) {
     /** [e] to exact2 as [touch] splits it: how [Fields] replays a touch it held for a field that was not the one
      * under it. */
     fun relay(e: MotionEvent) { val action = touch(e); if (action >= 0) forward(e, action) }
+
+    /** Clear tracked secondary fingers; when [notify] is true (primary already lifted so exact2 was not cancelled via
+     * touch cancel), cancel each remaining finger in exact2 so an active multi-touch hold is not stranded. */
+    fun cancel(notify: Boolean) {
+        if (down.isEmpty()) { first = -1; return }
+        if (notify && view.started) {
+            val o = view.owner
+            for ((id, at) in down) {
+                val x = Float.fromBits((at ushr 32).toInt())
+                val y = Float.fromBits(at.toInt())
+                if (o == null) {
+                    Native.finger(3, id, x, y, 0, -1L, Float.NaN, Float.NaN)
+                    if (view.started) view.pump()
+                } else {
+                    o.input()
+                    if (o.finger(3, id, x, y, 0, -1L, Float.NaN, Float.NaN, 0L)) view.publish()
+                }
+            }
+        }
+        down.clear()
+        first = -1
+    }
 
     private fun send(action: Int, e: MotionEvent, index: Int, history: Int = -1) {
         val id = e.getPointerId(index)

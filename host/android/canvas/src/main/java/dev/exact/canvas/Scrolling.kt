@@ -265,7 +265,7 @@ internal class Scrolling(private val view: ExactView) {
                 val i = e.findPointerIndex(pointer)
                 if (i < 0) return mode == DRAGGING
                 val x = e.getX(i); val y = e.getY(i)
-                if (mode == WATCHING && !disallowIntercept) decide(x, y)
+                if (mode == WATCHING && !disallowIntercept && (e.pointerCount == 1 || claims == 0)) decide(x, y)
                 if (mode != DRAGGING) return false
                 val d = if (sideways) lastX - x else lastY - y
                 lastX = x; lastY = y
