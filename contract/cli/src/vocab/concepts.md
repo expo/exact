@@ -1640,13 +1640,16 @@ needs a drag area.
 component App
   view
     main viewport-fit="cover" display="flex" flex-direction="column" width="100%" height="100%"
-      row margin-left="env(titlebar-area-x, 0px)" width="env(titlebar-area-width, 100%)" height="env(titlebar-area-height, 0px)" align-items="center"
+      row app-region="drag" margin-left="env(titlebar-area-x, 0px)" width="env(titlebar-area-width, 100%)" height="env(titlebar-area-height, 0px)" align-items="center"
         text "Drafts" role="heading" aria-level=1
       scroll flex=1 min-height=0 padding=16
         text "Body"
 ```
 
 - The operating system sets the caption controls' position and the title bar's height.
+- On the Mac, under `viewport-fit="cover"` alone the title bar stays the window's.
+  A click there can move the window and miss a painted control. In the tall row,
+  the page receives presses and empty ground drags the window.
 - More: docs/contract-grammar.md (lengths).
 
 ## share: the share sheet, with a link, words, a file or a picture of an element
@@ -1687,6 +1690,32 @@ component App
   `exactPage().canSharePictures` holds. An `app:/` file needs the `fs.read` grant
   (`contract vocab files-and-grants`).
 - More: docs/contract-grammar.md (host commands), LLP 1125 D12.
+
+## showFile: open a file in the platform viewer
+names: showFile, show-file, quicklook, Quick Look, QLPreviewController, QLPreviewView, preview-file, open-pdf
+
+`showFile(path, title=)` opens an `app:/` file behind the app's `fs.read` grant in the
+platform's file viewer. `title=` is optional and defaults to `path`'s basename.
+
+```contract
+component App
+  action open
+    showFile("app:/cache/plan.pdf", title="Plan.pdf")
+  view
+    button press=open testId="open"
+      text "Open Plan"
+```
+
+- On iOS it presents `QLPreviewController` over a read-only scratch copy; on macOS it opens
+  `QLPreviewView` in an owned window; on Android it launches `Intent.ACTION_VIEW` through the
+  app's `Files` content provider; on Windows it launches passive document/media extensions via
+  `Launcher.LaunchFileAsync`; on the web it opens passive inline types (`application/pdf`,
+  `text/plain;charset=utf-8`, raster images excluding SVG, audio, video) in a new tab and
+  downloads active or unknown types (`.html`, `.svg`, `.xml`, etc.); on tvOS, Linux and
+  Terminal it is refused `unavailable`.
+- Outcome is a journal line only (`showFile: closed`, `showFile: opened`, `showFile: dismissed`,
+  or `showFile: refused: <reason>`). Under the agent it is held for `tap @t closed` or `cancel`.
+- More: LLP 1069.012.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split
@@ -1969,28 +1998,31 @@ More: docs/recipes/forma.md, docs/recipes/theme.md
 ## media: a layout by width, where CSS has `@media`
 names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
 
-There is no `@media` rule. Most layouts by width need none, as in CSS: a grid of
-`repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` columns, or flex items that wrap at a basis
-(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To choose by
-width, read the viewport and branch: `viewport.width >= 640` is `@media (width >= 640px)`. A
-rendered page that compares it carries the comparison as a media query, so a page waiting for the
-reader wakes where the width differs.
+Use `@media` blocks inside a `style` declaration or directly under an element to switch CSS style
+properties by viewport width (`min-width`, `max-width`, `width`, or Level 4 ranges such as
+`width >= 640px` and `600px <= width < 1200px`, in `px` — LLP 1048.003 D3). Rows inside `@media`
+must be literal CSS style values, so static `render=build` pages emit pure CSS `@media` rules
+with zero JavaScript and no mobile-to-desktop flash, while native hosts evaluate them on viewport
+resize. For fluid columns without breakpoints, use a grid of
+`repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` or wrapping flex items; for structural
+branching (mounting different subtrees or reading preferences), read `exactViewport()`.
 
 ```contract
-shape Viewport
-  width: number
+style Layout
+  display="grid"
+  grid-template-columns="1fr"
+  gap=16
+  @media (min-width: 900px)
+    grid-template-columns="280px 1fr"
+    gap=32
 
 component App
-  resource viewport = exactViewport() as shape Viewport
   view
-    column gap=16 padding=16
-      column display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))" gap=12
-        for n in ["Bulbasaur", "Ivysaur", "Venusaur"] key=n
-          text n testId=`card-${n}`
-      if viewport.width >= 640
-        text "Side by side" testId="wide"
-      else
-        text "Stacked" testId="narrow"
+    column class=Layout padding=16
+      @media (width >= 640px)
+        padding=24
+      text "Sidebar"
+      text "Content"
 ```
 
 More: docs/recipes/responsive-columns.md

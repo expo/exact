@@ -224,6 +224,20 @@ A part on another native control, or (for `:active`, `:hover` and
 row beside the same paint's `-exact-press-` row is `lower-state-press-paint`.
 The node's block wins over its class's, row by row.
 
+A width media block (`@media`, LLP 1048.003 D3) overrides static style rows at
+layout-viewport width breakpoints, inside a `style` declaration or under a view
+element before its children (never nested, and never inside a `:state` part):
+`@media (min-width: 900px)`, `@media (max-width: 899px)`, `@media (min-width: 600px) and (max-width: 1199px)`,
+or Media Queries Level 4 ranges (`@media (width >= 900px)`, `@media (600px <= width < 1200px)`).
+Widths are non-negative `px` (or unitless `0`). Only literal style rows (theme
+tokens and `unset` included) are admitted; a non-style attribute, a computed
+value, or a `@media` row that collides with a computed base binding for the same
+style property is refused (`lower-media-dynamic`). Matching blocks compose in
+source order (`class=` before the node's own), over static base rows and under
+`:hover`, `:focus-visible`, and `:active`. On the web JS target they emit
+static `@media` CSS rules with zero hydration flash; native hosts re-evaluate
+them when the viewport crosses a breakpoint.
+
 A length attribute's string is CSS's own text, read by the kernel: a px or
 other absolute length, a percentage, a viewport length, `auto`,
 `env(safe-area-inset-*)`, `env(viewport-segment-* x y)`,
@@ -267,15 +281,26 @@ If the manifest's
 `display_override` puts `window-controls-overlay` first, a window with no toolbar of
 the session's own gets the platform's tall title row: an empty unified toolbar over
 the page, whatever its `viewport-fit`. The area is that row beside the traffic lights,
-and `exactViewport().displayMode` is `window-controls-overlay`. On Windows an app
-with an authored app region can extend into the title bar beside the native caption
-buttons. Windows reports the overlay display mode after the native window negotiates
-it, before the first frame. Mark the ground that moves the window with
-`app-region="drag"`. A nested control can take input with `app-region="no-drag"`.
-The closest declaration wins. Keep a usable drag area on every screen that shows
-the overlay.
+and `exactViewport().displayMode` is `window-controls-overlay`.
+
+On the Mac, under `viewport-fit="cover"` alone the title bar stays the window's.
+A press there can move the window and miss a painted control. In the tall row a
+`button`, a `press` or a `dblclick` receives clicks as anywhere else. Empty
+ground moves the window and takes the title bar's double click. The agent's
+`tap` sends the click inside the app, so the Mac driver notes when a person's
+click at that point may move the window.
+
+On Windows, the manifest can enable the overlay for a plan with authored app
+regions. The app extends into the title bar beside the native caption buttons.
+Windows reports the overlay display mode after the native window negotiates it,
+before the first frame. Mark ground that moves the window with
+`app-region="drag"`. A nested control can take input with
+`app-region="no-drag"`. The closest declaration wins. Keep a usable drag area
+on every screen that shows the overlay.
+
 Chrome gives the same environment names to an installed app. When the area is
-undefined, as in a browser tab, `env(titlebar-area-height, 0px)` takes its fallback.
+undefined, as in a browser tab, `env(titlebar-area-height, 0px)` takes its
+fallback, and without one the row takes its initial value.
 
 `-exact-fit="shrink"` on a `text` (CSS has no such property; LLP 1116.001 D1.4) draws
 a line too wide for its content box at the scale that fits: its whole line under
