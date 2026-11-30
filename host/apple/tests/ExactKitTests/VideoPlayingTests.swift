@@ -41,6 +41,39 @@ final class VideoPlayingTests: XCTestCase {
     private var offsetPicture = false
 
     #if os(iOS)
+    func testUpdatingTheSameVideosPosterKeepsItsImageUntilTheReplacementArrives() throws {
+        let library = try XCTUnwrap(VideoArmLibrary.handle)
+        let create = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_create")), to: Create.self)
+        let view = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_view")), to: View.self)
+        let update = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_update")), to: Update.self)
+        let destroy = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_destroy")), to: Destroy.self)
+        let handle = try XCTUnwrap(create(nil, { _, _, _ in }, nil, nil, nil))
+        defer { destroy(handle) }
+        let container = Unmanaged<UIView>.fromOpaque(try XCTUnwrap(view(handle))).takeUnretainedValue()
+        let poster = try XCTUnwrap(container.subviews.compactMap { $0 as? UIImageView }.first)
+        let fixtures = try XCTUnwrap(Bundle.module.url(forResource: "ColorFixtures", withExtension: nil))
+        var props = ["src": fixtures.appendingPathComponent("sdr.mp4").absoluteString, "paused": "true",
+                     "poster": fixtures.appendingPathComponent("srgb-ramp.png").absoluteString]
+        func send() throws {
+            let bytes = try JSONSerialization.data(withJSONObject: props)
+            bytes.withUnsafeBytes { update(handle, $0.bindMemory(to: UInt8.self).baseAddress, bytes.count) }
+        }
+        try send()
+        waitFor("the first poster") { poster.image != nil }
+        let first = try XCTUnwrap(poster.image)
+        props["poster"] = fixtures.appendingPathComponent("srgb-16bit.png").absoluteString
+        try send()
+        XCTAssertTrue(poster.image === first)
+        XCTAssertFalse(poster.isHidden)
+        waitFor("the replacement poster") { poster.image != nil && poster.image !== first }
+
+        props["src"] = fixtures.appendingPathComponent("another.mp4").absoluteString
+        props["poster"] = fixtures.appendingPathComponent("srgb-ramp.png").absoluteString
+        try send()
+        XCTAssertNil(poster.image)
+        XCTAssertTrue(poster.isHidden)
+    }
+
     func testVideoReportsTheInlineControllersPictureInPictureCallbacks() throws {
         let library = try XCTUnwrap(VideoArmLibrary.handle)
         let create = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_create")), to: Create.self)

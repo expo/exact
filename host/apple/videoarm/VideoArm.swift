@@ -546,7 +546,7 @@ private final class VideoArm: NSObject, NowPlayingPlayer {
         // or ended). The queue advances into the item's copy; a seek to the
         // start instead leaves an audible gap.
         set(\.actionAtItemEnd, bool("loop") ? .advance : .pause)
-        if changed("poster") { loadPoster() }
+        if changed("poster") { loadPoster(keepCurrent: !changed("src")) }
         if changed("dynamicRangeLimit") { applyDynamicRange() }
         if changed("src") {
             wantsPlay = props["paused"].map { $0 == "false" } ?? bool("autoplay")
@@ -896,15 +896,18 @@ private final class VideoArm: NSObject, NowPlayingPlayer {
         guard !invalidated else { return }
         showPoster()
     }
-    /// An HDR poster is decoded with its gain map: UIKit's reader must be
-    /// asked; `NSImage` keeps it (LLP 1100 D11). A remote one is fetched
-    /// through the shared HTTP cache; either is decoded here, off the main
-    /// thread.
-    func loadPoster() {
+    /// UIKit needs an HDR decode request to keep the gain map. `NSImage` keeps
+    /// it by default (LLP 1100 D11). Remote posters use the shared HTTP cache.
+    /// Decoding runs off the main thread.
+    func loadPoster(keepCurrent: Bool) {
         posterGeneration += 1
         let token = posterGeneration
-        poster.image = nil; poster.isHidden = true
-        guard let source = props["poster"], let url = URL(string: source) else { return }
+        let url = props["poster"].flatMap { URL(string: $0) }
+        if !keepCurrent || url == nil {
+            poster.image = nil
+            showPoster()
+        }
+        guard let url else { return }
         let show: (Data?) -> Void = { [weak self] data in
             #if !os(macOS)
             let image = data.flatMap { data -> UIImage? in
