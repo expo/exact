@@ -507,18 +507,18 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)? = null): Boolean {
         if (action == 2) {
             synchronized(lock) {
+                val already = movePending
+                if (already) {
+                    moveSamples.add(TouchSample(moveX, moveY, moveTool, moveAt))
+                }
                 if (history != null) {
                     for (h in 0 until history.historySize) {
                         moveSamples.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool, history.historyNanos(h)))
                     }
                 }
-                if (movePending) {
-                    moveSamples.add(TouchSample(moveX, moveY, moveTool, moveAt))
-                    moveX = x; moveY = y; moveTool = tool; moveAt = at
-                    return false
-                }
                 movePending = true
                 moveX = x; moveY = y; moveTool = tool; moveAt = at
+                if (already) return false
             }
             return answer(waitMs) { flushMove(true) }
         }

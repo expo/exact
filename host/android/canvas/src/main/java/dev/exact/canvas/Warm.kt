@@ -25,7 +25,7 @@ internal class Warm {
     private var reader: ImageReader? = null
     private val node = RenderNode("exact warm").apply { setPosition(0, 0, 1, 1) }
     private var shade = 0
-    @Volatile private var lastDrawNs = 0L
+    @Volatile private var lastDrawNs = Long.MIN_VALUE
     @Volatile private var destroyed = false
     private val queued = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -36,12 +36,17 @@ internal class Warm {
     /** Record that the window just drew a frame: the GPU is already awake during active drags and animations. */
     fun drew() { lastDrawNs = System.nanoTime() }
 
+    private fun activeRecently(): Boolean {
+        val last = lastDrawNs
+        return last != Long.MIN_VALUE && System.nanoTime() - last < IDLE_NS
+    }
+
     /** Made before the first press (after first content): the renderer and its first frame cost ~15 ms. */
     fun prepare() { if (worker == null && !destroyed) poke(force = true) }
 
     fun poke(force: Boolean = false) {
         if (destroyed) return
-        if (!force && System.nanoTime() - lastDrawNs < IDLE_NS) return
+        if (!force && activeRecently()) return
         if (!queued.compareAndSet(false, true)) return
         val h = synchronized(this) {
             if (destroyed) { queued.set(false); return }
@@ -52,7 +57,7 @@ internal class Warm {
         }
         h.post {
             queued.set(false)
-            if (!destroyed && (force || System.nanoTime() - lastDrawNs >= IDLE_NS)) pokeNow(h)
+            if (!destroyed && (force || !activeRecently())) pokeNow(h)
         }
     }
 

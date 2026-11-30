@@ -1399,7 +1399,8 @@ impl<D: DataSource> Presenter<D> {
     }
     /// Record an intermediate historical or coalesced touch sample for pan release
     /// velocity without dispatching a redundant `Event::Pan` commit. Returns `false`
-    /// when a canvas, pinch, hold, group, or drag surface wants every raw point.
+    /// before a pan is recognized or when a canvas, pinch, hold, group, or drag
+    /// surface wants every raw point.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn record_pan_sample(&mut self, x: f32, y: f32, at_ms: f64) -> bool {
         if self.field_drag.is_some()
@@ -1412,7 +1413,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(c) = self.contact.as_mut() else {
             return true;
         };
-        if c.canvas.is_some() || c.pinch.is_some() || c.hold.is_some() || c.group {
+        if !c.panning || c.canvas.is_some() || c.pinch.is_some() || c.hold.is_some() || c.group {
             return false;
         }
         c.pan_velocity

@@ -158,7 +158,11 @@ fn batched_pan_samples_preserve_release_velocity_without_extra_pan_dispatches() 
 "#,
     );
     assert!(p.pointer_down(100., 100., 0.).unwrap());
-    for i in 1..=4 {
+    // Before pan slop is crossed, samples fall back to full move handling so recognition still runs.
+    assert!(!p.record_pan_sample(120., 100., 16.));
+    p.pointer_move(120., 100., 16.).unwrap();
+    // Once panning is active, intermediate samples feed release velocity without extra Event::Pan commits.
+    for i in 2..=4 {
         assert!(p.record_pan_sample(100. + 20. * i as f32, 100., 16. * i as f64));
     }
     p.pointer_move(200., 100., 80.).unwrap();
@@ -166,6 +170,6 @@ fn batched_pan_samples_preserve_release_velocity_without_extra_pan_dispatches() 
     let [x, moves, vx, releases] = out(&p)[..] else {
         panic!()
     };
-    assert_eq!((x, moves, releases), (100., 1., 1.));
+    assert_eq!((x, moves, releases), (100., 2., 1.));
     assert!((vx - 1250.).abs() <= 1., "{vx}");
 }
