@@ -21,7 +21,7 @@ impl<D: DataSource> Bridge<D> {
                 cols,
                 rows,
             };
-            self.launch_layout.fold = Some((fold, env.segments));
+            self.launch_layout.geometry.fold = Some((fold, env.segments));
             return self.emit(r#"{"ops":[],"unchanged":true}"#.into());
         }
         let out = self

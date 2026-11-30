@@ -865,10 +865,15 @@ public final class ExactSession {
             // A selected launch can crash in runner/font/asset preparation.
             // Record the attempt first; an integrity refusal clears it below.
             if app.selectedToken != 0 { app.lifecycle?.generationStarted(app, token: app.selectedToken) }
-            if let candidate = prepare(bytes, resolver: app.resolver, token: app.selectedToken, module: app.lastModule, size: size), let batch = commit(candidate) {
-                presentCommitted(batch, label: "selected")
-                _ = ApplyProfile.end() // only the baked boot's first batch is profiled
-                return batch
+            for _ in 0..<2 {
+                guard let candidate = prepare(bytes, resolver: app.resolver, token: app.selectedToken, module: app.lastModule, size: size) else { break }
+                if let batch = commit(candidate) {
+                    presentCommitted(batch, label: "selected")
+                    _ = ApplyProfile.end() // only the baked boot's first batch is profiled
+                    return batch
+                }
+                guard modulePending, !requestsPending else { break }
+                size = fallbackSize?() ?? size
             }
             let reason = app.resolver.refusal ?? "initial plan refused"
             if !app.fallBackFromInitial(reason: reason) {

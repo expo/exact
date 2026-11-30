@@ -285,6 +285,7 @@ impl<D: DataSource> Bridge<D> {
             preferences: self.preferences,
             fold: self
                 .launch_layout
+                .geometry
                 .fold
                 .as_ref()
                 .map(|(fold, _)| *fold)

@@ -18,6 +18,7 @@ pub(super) struct PreparedHost<D: DataSource> {
     pub(super) module: bool,
     pub(super) let_go: bool,
     pub(super) carried_from: Option<exact_runner::Carried>,
+    pub(super) geometry: crate::host::LaunchGeometry,
 }
 
 impl<D: DataSource> Bridge<D> {

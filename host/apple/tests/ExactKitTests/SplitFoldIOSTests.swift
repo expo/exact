@@ -1,8 +1,33 @@
 #if os(iOS)
 import UIKit
 import XCTest
+import ExactCore
 @testable import ExactKit
 @testable import ExactNavigation
+
+final class FoldLaunchIOSTests: XCTestCase {
+    func testABookFoldIsInTheFirstBatchFromAUIKitView() throws {
+        let plan = try fixturePlan("LAUNCH_FOLD")
+        let session = ExactApp.shared.makeSession(label: "fold-launch")
+        defer { session.destroy() }
+        let view = ExactView(session: session)
+        let size = CGSize(width: 390, height: 844)
+        view.frame = CGRect(origin: .zero, size: size)
+        let rects = try Segments.even(viewport: size, cols: 2, rows: 1, gap: 10)
+        XCTAssertNil(view.prefer(ViewportFold(posture: "folded", cols: 2, rows: 1, rects: rects)))
+
+        // Fit the view without starting its baked plan so the fixture can be the first boot.
+        view.fit(boot: false)
+        XCTAssertFalse(session.booted)
+        var firstTree: Set<String>?
+        session.onApplyForTests = { batch in
+            guard firstTree == nil, batch.ops.contains(where: { $0.op == .roots }) else { return }
+            firstTree = Set(batch.ops.filter { $0.op == .create }.compactMap { $0.props["testId"] })
+        }
+        XCTAssertNil(session.boot(plan: plan, size: size).error)
+        XCTAssertEqual(firstTree, ["left-pane", "right-pane"])
+    }
+}
 
 /// A fold under UIKit's size transition: the app is laid out once, in UIKit's layout after the size class changed.
 extension SplitIOSTests {

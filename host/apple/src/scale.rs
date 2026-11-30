@@ -75,6 +75,11 @@ pub(crate) struct LaunchLayout {
     /// The scale Canvas 2D backs its bitmaps at (`exact_canvas_display`):
     /// the session's latest, told before or after a boot, for every boot.
     pub canvas_scale: Option<f64>,
+    pub geometry: LaunchGeometry,
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct LaunchGeometry {
     /// Safe-area insets in top, right, bottom, left order.
     pub insets: Option<[f32; 4]>,
     pub screen: Option<(f32, f32)>,
@@ -89,16 +94,15 @@ impl LaunchLayout {
         root_font_size: None,
         display_scale: None,
         canvas_scale: None,
-        insets: None,
-        screen: None,
-        regions: None,
-        fold: None,
+        geometry: LaunchGeometry {
+            insets: None,
+            screen: None,
+            regions: None,
+            fold: None,
+        },
     };
     pub fn clear_geometry(&mut self) {
-        self.insets = None;
-        self.screen = None;
-        self.regions = None;
-        self.fold = None;
+        self.geometry = LaunchGeometry::default();
     }
 
     pub fn prepare(&self, kernel: &mut Kernel) -> Result<(), HostError> {
@@ -115,18 +119,19 @@ impl LaunchLayout {
                 .set_display_scale(scale)
                 .map_err(|e| HostError::Runner(RunnerError::Kernel(e)))?;
         }
-        if self.insets.is_some() || self.screen.is_some() || self.regions.is_some() {
-            let [top, right, bottom, left] = self.insets.unwrap_or_default();
+        let geometry = &self.geometry;
+        if geometry.insets.is_some() || geometry.screen.is_some() || geometry.regions.is_some() {
+            let [top, right, bottom, left] = geometry.insets.unwrap_or_default();
             let env = kernel
                 .env()
                 .with_insets(top, right, bottom, left)
-                .with_screen(self.screen)
-                .with_regions(self.regions);
+                .with_screen(geometry.screen)
+                .with_regions(geometry.regions);
             kernel
                 .set_env(env)
                 .map_err(|e| HostError::Runner(RunnerError::Kernel(e)))?;
         }
-        if let Some((fold, rects)) = &self.fold {
+        if let Some((fold, rects)) = &geometry.fold {
             kernel
                 .set_segments(fold.cols as u8, fold.rows as u8, rects.clone())
                 .map_err(|e| HostError::Runner(RunnerError::Kernel(e)))?;

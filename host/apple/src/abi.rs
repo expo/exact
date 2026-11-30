@@ -837,6 +837,7 @@ impl<D: DataSource> Bridge<D> {
                     module: false,
                     let_go: false,
                     carried_from: self.host.as_ref().map(Host::carry),
+                    geometry: self.launch_layout.geometry.clone(),
                 });
                 self.output.len() as u32
             }
