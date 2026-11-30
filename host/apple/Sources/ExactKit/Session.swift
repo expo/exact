@@ -855,6 +855,7 @@ public final class ExactSession {
 
     @discardableResult
     func boot(size: CGSize, fallbackSize: (() -> CGSize)?) -> Batch {
+        if booted, let plan = app.lastPlan { return reloadSelectedPlan(plan, size: size) }
         var size = size
         let t = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
