@@ -1,5 +1,6 @@
 // Mounting the view: its regions (`when`, `match`, `each`), the adoption of a rendered page, in slices once its budget
 // runs out, the boot, and the page's checkpoint.
+import { rt as Link } from './rt-link.js';
 import { inOrder, rowKey } from './rows.js';
 import { reloadOnGone } from './generation-reload.js';
 import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves } from './navigation.js';
@@ -9,6 +10,7 @@ import {
   Owner,
   onEnd,
   scope,
+  mounted,
   end,
   endAll,
   untracked,
@@ -163,10 +165,14 @@ function finishTaskScopes() {
 function preparedView(view, own, parent) {
   const frag = document.createDocumentFragment();
   frag.$listOwner = listOwner(parent);
-  const s = view ? scope(() => view(frag), own) : null;
+  const s = view ? scope(() => view(frag), own, true) : null;
   return { frag, s, used: false };
 }
-function armRegion(p, subject, a0, a1, matched) {
+// Set by compiled plans that declare `sharedElement` (motion.rs): an omitted `sh`
+// argument then means the arm or row holds no `sharedElement` node. Without it
+// (direct runtime tests), omitted `sh` stays conservative (`1`, any name).
+export function sharedRegions() { Link.sharedRegions = true; }
+function armRegion(p, subject, a0, a1, matched, sh) {
   let [a, b] = range(p), own = Owner, arm = -1, s = null;
   const bound = matched ? sig(null) : null;
   const choose = () => {
@@ -212,6 +218,7 @@ function armRegion(p, subject, a0, a1, matched) {
         s = next.made.s;
         pending.delete(want);
         b.before(next.made.frag);
+        mounted(s);
         Paint?.list(b.parentNode);
       } else {
         const view = viewFor(want);
@@ -219,12 +226,12 @@ function armRegion(p, subject, a0, a1, matched) {
       }
       currentScope();
     });
-  }).$r = () => [a, b];
+  }).$r = () => ({ a, b, arm, s, matched, bound, a0, a1, subject, ready, sh });
 }
 /** `when`: arm 0 while the subject holds, else arm 1 (or nothing). */
-export function when(p, subject, a0, a1) { armRegion(p, subject, a0, a1, false); }
+export function when(p, subject, a0, a1, sh) { armRegion(p, subject, a0, a1, false, sh); }
 /** `match`: arm 0 with the bound value while the subject is `some`, else arm 1. */
-export function match(p, subject, a0, a1) { armRegion(p, subject, a0, a1, true); }
+export function match(p, subject, a0, a1, sh) { armRegion(p, subject, a0, a1, true, sh); }
 function markRow(r) {
   r.start.$rowKey = r.k;
   if (r.start !== r.end) r.start.$rowEnd = r.end;
@@ -245,7 +252,7 @@ export function replaceRowNode(from, to) {
 }
 /** `each`: rows by key in item order; a kept row keeps its elements, its
  * item and position are signals its bindings read. */
-export function each(p, list, key, row, pure) {
+export function each(p, list, key, row, pure, _region, sh) {
   row = presentRows(row, list, key);
   let [a, b] = range(p),
     own = Owner;
@@ -339,7 +346,7 @@ export function each(p, list, key, row, pure) {
           r = { k, item: sig(item), index: sig(i) };
           const frag = document.createDocumentFragment();
           frag.$listOwner = listOwner(parent);
-          r.s = scope(() => row(frag, r.item, r.index, r.k), own);
+          r.s = scope(() => row(frag, r.item, r.index, r.k), own, !!PrepareTasks);
           if (PrepareTasks) {
             pending.set(k, r);
             const made = r;
@@ -370,7 +377,11 @@ export function each(p, list, key, row, pure) {
     const result = prepared();
     if (!result) return;
     untracked(() => {
-      const { next, gone, parent } = result;
+      const { next, gone } = result;
+      // Resolve the live parent from the anchor at apply time: a nested `each`
+      // prepared inside a `when` arm moves from the arm's fragment into the DOM
+      // before its own row update runs.
+      const parent = b?.parentNode ?? result.parent;
       const list = (order = [...next.values()]);
       for (let i = 0; i < list.length; i++) list[i].at = i;
       // Every row goes and the region is all its parent holds: emptied at once, but not where the parent holds a modal
@@ -407,12 +418,15 @@ export function each(p, list, key, row, pure) {
         const stay = inOrder(list);
         let anchor = b,
           batch = null,
-          first = null;
+          first = null,
+          batchScopes = null;
         const flush = () => {
           if (batch) {
             parent.insertBefore(batch, anchor);
+            if (batchScopes) for (let j = batchScopes.length - 1; j >= 0; j--) mounted(batchScopes[j]);
             anchor = first;
             batch = null;
+            batchScopes = null;
           }
         };
         for (let i = list.length - 1; i >= 0; i--) {
@@ -420,6 +434,7 @@ export function each(p, list, key, row, pure) {
           if (r.frag) {
             if (batch) batch.prepend(r.frag);
             else batch = r.frag;
+            if (r.s?.deferMount) (batchScopes ??= []).push(r.s);
             first = r.start;
             r.frag = null;
             pending.delete(r.k);
@@ -446,7 +461,7 @@ export function each(p, list, key, row, pure) {
       Paint?.list(parent);
       b ??= mark(p);
     });
-  }).$r = () => [a, b]; // the region's range, for shared.js
+  }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: LazyAt < Lazy.length }); // for shared.js
 }
 // Adoption in slices (LLP 1048.001): a keyed list's rows adopt in the
 // adoption's own task until its budget runs out, then in tasks of a few

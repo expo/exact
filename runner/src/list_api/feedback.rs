@@ -115,6 +115,10 @@ pub struct CollectionFill {
     /// the window at a smooth scroll's destination (LLP 1055 D13).
     /// `None` uses the report's offset and subsequent anchor corrections.
     pub view_offset: Option<f64>,
+    /// The report is part of a person's act (LLP 1123 D6): the edges it reaches are the act's
+    /// dispatches and carry its lineage. Not carried on the wire, so a report decoded from
+    /// bytes carries none.
+    pub act: bool,
 }
 /// A mounted row; unmounted keys and records never cross the host seam.
 #[derive(Debug, Clone, PartialEq)]
@@ -223,6 +227,11 @@ pub struct CollectionSnapshot {
     pub parent: Option<ViewId>,
     /// It started where a kept position said (LLP 1070 §4.2).
     pub restored: bool,
+    /// It has shown its settled first rows: a change to it may move them (LLP 1010 §6.12).
+    pub live: bool,
+    /// Still opening at its end (`scroll-start="end"`, LLP 1010 §6.5): the host
+    /// keeps the port at its laid-out end until the opening settles.
+    pub at_end: bool,
     /// A `scrollIntoView` is under way (LLP 1070.000): its corrections are
     /// authored moves, which a host applies whatever it has sampled since,
     /// until the reader's own input takes the port over.
@@ -382,6 +391,7 @@ impl CollectionFeedback {
                 gesture: flags & 64 != 0,
                 animating: flags & 128 != 0,
                 view_offset: None,
+                act: false,
             };
             let count = r.u32()? as usize;
             if count
@@ -469,6 +479,12 @@ pub fn snapshots_json(snapshots: &[CollectionSnapshot]) -> String {
         }
         if c.restored {
             out.push_str("\"restored\":true,");
+        }
+        if c.live {
+            out.push_str("\"live\":true,");
+        }
+        if c.at_end {
+            out.push_str("\"atEnd\":true,");
         }
         if c.seeking {
             out.push_str("\"seeking\":true,");

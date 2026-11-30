@@ -95,7 +95,7 @@ const typed = (v, t) => v == null || typeof t === 'string' ? v : Array.isArray(t
 const masked = (req, reply) => { const secrets = req.reveal ? [] : [...document.querySelectorAll('#exact-root input[type=password]')].map(e => e.value).filter(Boolean), hide = v => typeof v === 'string' ? secrets.includes(v) ? '•••' : v : Array.isArray(v) ? v.map(hide) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hide(x)])) : v; return secrets.length ? hide(reply) : reply; };
 const PROPS = [['aria-live', 'accessibilityLive'], ['role', 'accessibilityRole'], ['data-alertpart', 'alertPart'], ['aria-controls', 'accessibilityControls'], ['aria-activedescendant', 'accessibilityActiveDescendant'], ['id', 'id'], ['aria-description', 'accessibilityHint'], ['aria-keyshortcuts', 'accessibilityKeyShortcuts'], ['aria-orientation', 'accessibilityOrientation'], ['aria-pressed', 'accessibilityPressed'], ['aria-current', 'accessibilityCurrent'], ['aria-sort', 'accessibilitySort'], ['colspan', 'colSpan', 1], ['rowspan', 'rowSpan', 1], ['scope', 'scope'], ['aria-level', 'accessibilityHeadingLevel', 1], ['aria-posinset', 'accessibilityPosInSet', 1], ['aria-setsize', 'accessibilitySetSize', 1], ['aria-valuenow', 'accessibilityValueNow'], ['aria-valuemin', 'accessibilityValueMin'], ['aria-valuemax', 'accessibilityValueMax'], ['aria-valuetext', 'accessibilityValueText'], ['placeholder', 'placeholder'], ['autocomplete', 'autocomplete'], ['viewportFit', 'viewportFit'], ['interactiveWidget', 'interactiveWidget'], ['data-hatch', 'hatch'], ['data-nativeviewmodulename', 'nativeViewModuleName'], ['data-nativeviewprops', 'nativeViewProps'],
   ['aria-invalid', 'accessibilityInvalid'],
-  ['data-datatransfertext', 'dataTransferText'], ['data-datatransferurl', 'dataTransferUrl'], ['data-datatransferfiles', 'dataTransferFiles'], ['data-datatransfernames', 'dataTransferNames'],
+  ['data-datatransfertext', 'dataTransferText'], ['data-datatransferurl', 'dataTransferUrl'], ['data-datatransferfiles', 'dataTransferFiles'], ['data-datatransferhtml', 'dataTransferHtml'], ['data-datatransfernames', 'dataTransferNames'],
   ['navigationKey', 'navigationKey'], ['navigationBack', 'navigationBack'], ['data-navigationbar', 'navigationBar'],
   ['navigationPresentation', 'navigationPresentation'], ['type', 'type'], ['popover', 'popover'],
   ['popovertarget', 'popovertarget'], ['popovertargetaction', 'popovertargetaction'], ['commandfor', 'commandfor'], ['command', 'command'],
@@ -325,8 +325,9 @@ export function install(exact, { passive = false } = {}) {
       ...((h) => { if (h?.held && h.held.node == null && h.held.el) { if (passive) return { ...h, held: { ...h.held, node: id(h.held.el) } }; h.held.node = id(h.held.el); } return h ?? {}; })(exact.heldOf?.(el)),
     };
   };
-  // presence-glue.js `observation`, by this runtime's view ids (its elements carry no `data-view`).
-  const presence = () => [...document.querySelectorAll('#exact-root [style*="--exact-layout-transition"], #exact-root [style*="--exact-exit-animation"], #exact-root [data-exiting]')].map(el => {
+  // presence-glue.js `observation`, by this runtime's view ids (its elements carry no `data-view`), once it has loaded;
+  // until then no move or stand-in has started, and each view with a presence row is where it is laid out.
+  const presence = () => exact.presenceLive?.observation(id) ?? [...document.querySelectorAll('#exact-root [style*="--exact-layout-transition"], #exact-root [style*="--exact-exit-animation"], #exact-root [data-exiting]')].map(el => {
     const r = el.getBoundingClientRect();
     return { id: id(el), x: r.x, y: r.y, w: r.width, h: r.height, opacity: Number(getComputedStyle(el).opacity), exiting: el.hasAttribute('data-exiting') };
   });
@@ -370,7 +371,10 @@ export function install(exact, { passive = false } = {}) {
   const unwaited = () => holds().length + (exact.extensions?.spans?.() ?? 0);
   // Asks the server holds (`exactHeld`, LLP 1016.000 D9): no clock waited on them; the reply says which.
   const heldNamed = r => { const h = exact.heldAsks?.() ?? []; return h.length && r && !r.error ? { ...r, held: h.length, heldTargets: h.map(x => x.name) } : r; };
-  const settleGpu = async (wakes = false) => await exact.gpu?.settled?.(wakes) ?? [];
+  const settleGpu = async (wakes = false) => exact.gpu
+    ? await exact.gpu.settled?.(wakes) ?? []
+    : exact.gpuFailedPermanent ? []
+      : (exact.pendingSurfaces ?? []).filter(s => s.generation === (exact.generation ?? 0)).map(s => ({ name: `GPU module ${s.name}`, canvas: s.id }));
   const gpuPendingReply = (req, pending) => {
     const names = pending.map(item => item.name ?? 'GPU work');
     return req.op === 'clock' ? heldNamed({ ...tags(), settled: false, reason: 'gpu', pending: names })
@@ -634,10 +638,10 @@ export function install(exact, { passive = false } = {}) {
       }
       // @ref LLP 1080.002 D4 — the ids `tree` gives, where CDP's DOM snapshot reads them, and the document's nonce.
       case 'axStamp': {
-        all(); for (const [i, el] of views) if (el.isConnected && el.getAttribute('data-agent-view') !== String(i)) el.setAttribute('data-agent-view', i);
+        all(); for (const [i, el] of views) if (el.nodeType === 1 && el.isConnected && el.getAttribute('data-agent-view') !== String(i)) el.setAttribute('data-agent-view', i);
         // A hatch's parts, stamped on their bound elements: `tree --ax` joins a part by ownership (LLP 1075.003.000.001 §3.5).
         const parts = [], bound = new Set();
-        if (exact.hatchRegions) for (const [i, el] of views) for (const p of exact.hatchRegions.of(el)?.parts ?? []) {
+        if (exact.hatchRegions) for (const [i, el] of views) if (el.nodeType === 1) for (const p of exact.hatchRegions.of(el)?.parts ?? []) {
           const at = exact.hatchRegions.part(el, p.id), name = `${i}/${p.id}`;
           if (!at) continue;
           if (at.getAttribute('data-agent-part') !== name) at.setAttribute('data-agent-part', name);

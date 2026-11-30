@@ -29,6 +29,8 @@ struct Identity {
 }
 struct Witness {
     epoch: u64,
+    /// The presenter's `boxes_serial` this picture was rendered at.
+    serial: u64,
     origin: Rc<()>,
     /// Each painted node's key, parent and (a box's) scroll bounds: one
     /// table, sized once per paint.
@@ -254,6 +256,40 @@ impl<D: DataSource> Presenter<D> {
             })
     }
 
+    /// The kernel epoch of the picture a hit test reads: the frame the
+    /// display acknowledged when one is attached (a frame only submitted, or
+    /// one that failed, leaves its boxes as they were), else the last paint.
+    pub(super) fn hit_epoch(&self) -> Option<u64> {
+        if self.display.attached() {
+            self.display.witness().map(|w| w.epoch)
+        } else {
+            self.brush.paint_epoch
+        }
+    }
+
+    /// Whether the picture a hit test reads was rendered after `serial` (a
+    /// `boxes_serial`): with no display attached, the hit test paints a fresh
+    /// picture when one is stale, so any is.
+    pub(super) fn hit_after(&self, serial: u64) -> bool {
+        !self.display.attached() || self.display.witness().is_some_and(|w| w.serial > serial)
+    }
+
+    /// The `boxes_serial` of the picture a hit test reads: the acknowledged
+    /// one with a display attached, else the latest painted.
+    pub(super) fn hit_serial(&self) -> u64 {
+        if self.display.attached() {
+            self.display.witness().map_or(0, |w| w.serial)
+        } else {
+            self.boxes_serial
+        }
+    }
+
+    /// Whether a newer picture is on its way to the hit test: the presenter
+    /// is dirty, or a frame is out to the display.
+    pub(super) fn picture_coming(&self) -> bool {
+        self.dirty || (self.display.attached() && self.display.blocked())
+    }
+
     /// The frame to submit to the display, painted if it is dirty; `None`
     /// while an earlier one is still pending.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android", test))]
@@ -418,6 +454,7 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let mut witness = Witness {
             epoch: kernel.epoch(),
+            serial: self.boxes_serial,
             origin: self.display.origin.clone(),
             nodes: IdMap::default(),
             document: self.live_document(),

@@ -380,7 +380,7 @@ fn check_tasks(c: &Component) -> Vec<AnalyzeError> {
 
 /// The handler attributes (the web's events, LLP 1005 §3): `press`,
 /// `change`, `input`, `hover`, `focus`, `blur`, `key`, `submit`, `load`, `message`.
-pub const HANDLERS: [&str; 91] = [
+pub const HANDLERS: [&str; 94] = [
     "press",
     "change",
     "input",
@@ -436,10 +436,15 @@ pub const HANDLERS: [&str; 91] = [
     "wheel",
     // DOM's `drop` of files from outside (studio diary R19): each a `doc:`
     // handle in the `DragEvent` its action may take. `dragenter` and
-    // `dragleave` bracket a file drag over the node, with the same record.
+    // `dragleave` bracket a file drag over the node, with the same record,
+    // `dragover` tells it where the drag is (LLP 1094.000 D18), and
+    // `dragstart` and `dragend` bracket a drag of the node itself (D16).
     "drop",
     "dragenter",
+    "dragover",
     "dragleave",
+    "dragstart",
+    "dragend",
     // A press on an inline atom of a Markdown text or field (LLP 1045.000
     // D7); it may hand its action an `AtomEvent`.
     "atompress",

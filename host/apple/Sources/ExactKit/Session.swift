@@ -12,61 +12,6 @@ import AppKit
 import CExact
 import Foundation
 import QuartzCore
-/// The process facts every session reads: the agent drives the app
-/// (LLP 1012 — the driver owns the clock), a smoke run prints and exits.
-public enum ExactEnv {
-    /// The process's environment. A production bake never enters agent mode
-    /// (LLP 1069.007 D2, ruled) and takes no module or plan override (LLP 1024
-    /// D5, LLP 1047.001 §9.13): its `EXACT_AGENT`, `EXACT_AGENT_*`,
-    /// `EXACT_HATCHES`, `EXACT_MODULES`, `EXACT_PLAN` and `EXACT_DEV_PLAN`
-    /// variables are dropped here, from the process too, before this host or
-    /// its library reads one.
-    public static let environment: [String: String] = sanitize(ProcessInfo.processInfo.environment, production: productionBake)
-    static package func sanitize(_ raw: [String: String], production: Bool, unset: (String) -> Void = { unsetenv($0) }) -> [String: String] {
-        var environment = raw
-        let dropped = environment.keys.filter {
-            ["EXACT_AGENT", "EXACT_HATCHES", "EXACT_MODULES", "EXACT_PLAN", "EXACT_DEV_PLAN"].contains($0)
-                || $0.hasPrefix("EXACT_AGENT_")
-        }.sorted()
-        guard !dropped.isEmpty, production else { return environment }
-        FileHandle.standardError.write(Data("exact: a production build ignores \(dropped.joined(separator: ", ")) (LLP 1069.007 D2, LLP 1024 D5)\n".utf8))
-        for key in dropped { environment[key] = nil; unset(key) }
-        return environment
-    }
-    /// Whether this binary was baked with `EXACT_UPDATE_TRUST=production` (`BakedCompatibility.production`).
-    static package let productionBake = BakedCompatibility.production(BakedCompatibility.json)
-    public static let agentMode = environment["EXACT_AGENT"] == "1"
-    /// `EXACT_AGENT=live` (the driver's `--live`): an ordinary launch on the
-    /// wall clock that the driver can still reach, which sends input and
-    /// reads but never holds the clock (`Agent.clock` refuses it).
-    public static let agentLive = environment["EXACT_AGENT"] == "live"
-    /// Whether the launch serves the driver: agent mode or `--live`.
-    public static let agentCarried = agentMode || agentLive
-    /// `EXACT_AGENT_BIND` (`--bind`, LLP 1133.001 D7): extensions answered by their implementations under the agent.
-    static package let agentBind = Set((environment["EXACT_AGENT_BIND"] ?? "").split(separator: ",").map(String.init))
-    /// `EXACT_AGENT_TIMING=platform` (LLP 1035.003 D5, opt-in): under the
-    /// agent carrier, UIKit's own transitions, presentations and keyboard
-    /// animations keep their natural timing — the ordinary app with a
-    /// socket, for observing a gesture's native motion. The default freezes
-    /// them, which the smoke depends on.
-    public static let agentTiming = environment["EXACT_AGENT_TIMING"] ?? "agent"
-    /// Whether the agent's world is settled between calls: native animation applies at once. False under `platform` timing.
-    public static let agentFreezes = agentMode && agentTiming != "platform"
-    static let postsLiveWork = !agentFreezes && environment["EXACT_FILL_SYNC"] != "1"
-    public static let smoke = environment["EXACT_SMOKE"] == "1"
-    /// Milliseconds since the process's `main`: the session's clock and the
-    /// startup stamps'. It starts at its first read, which an adapter makes
-    /// the first statement of its `main`.
-    public static let t0 = CACurrentMediaTime()
-    public static func wall() -> Double { (CACurrentMediaTime() - t0) * 1000 }
-    /// Startup stamps, milliseconds from `main`, in order (the smoke prints
-    /// them). Without `EXACT_SMOKE` a stamp reads no clock and builds no label.
-    nonisolated(unsafe) public static var stamps: [(String, Double)] = []
-    public static func stamp(_ label: @autoclosure () -> String) {
-        guard smoke else { return }
-        stamps.append((label(), wall()))
-    }
-}
 /// What a session tells its host: a capability an action called (LLP 1005
 /// §3), after the batch that carried it was applied; and its state.
 public protocol ExactSessionDelegate: AnyObject {
@@ -106,6 +51,7 @@ public struct ExactGeneration {
 /// The one Exact app this process links (LLP 1031 D1, D11).
 public final class ExactApp {
     public static let shared = ExactApp()
+    package internal(set) var defaultMediaArtwork = Bundle.main.object(forInfoDictionaryKey: "ExactDefaultMediaArtwork") as? String
     /// Where an image source, a declared font, or a deck page resolves:
     /// `EXACT_ASSETS`, else the bundle (iOS) or the working directory
     /// (macOS) — the way a page resolves against its URL.
@@ -195,11 +141,15 @@ public final class ExactApp {
     /// Creates platform views: on iOS call from the application/scene/controller
     /// lifecycle, not top-level code before UIApplicationMain (LLP 1012's timing reduction).
     public func makeSession(delegate: ExactSessionDelegate? = nil, label: String = "") -> ExactSession {
+        makeSession(delegate: delegate, label: label, ownerLayout: false)
+    }
+    /// A session whose boots lay out under stage 5's owner layout (`ExactSession.ownerLayout`) when `ownerLayout`.
+    package func makeSession(delegate: ExactSessionDelegate? = nil, label: String = "", ownerLayout: Bool) -> ExactSession {
         // An unnamed session takes the first `session-N` no live session has: the same at each launch that makes
         // its sessions in the same order, which a package keys what it keeps by (`ExactPackageContext.label`).
         let live = Set(sessionRefs.compactMap { $0.session?.label })
         let named = label.isEmpty ? (1...).lazy.map { "session-\($0)" }.first { !live.contains($0) }! : label
-        let s = ExactSession(app: self, label: named)
+        let s = ExactSession(app: self, label: named, ownerLayout: ownerLayout)
         s.delegate = delegate; ModuleSeamLink.listenPush?(); ModuleSeamLink.listenHostEvents?() // before its packages can register or drain
         observeSharedStoreOnce()
         replacements.attach(s)
@@ -342,6 +292,8 @@ package struct WeakSession {
 /// One runner, one plan, one clock (LLP 1031 D1).
 public final class ExactSession {
     var budgetWarning: String?
+    /// The person's act whose dispatches are being made (`PersonActs.swift`).
+    var currentAct: PersonAct?
     public enum State: Equatable {
         case created
         case ready
@@ -361,6 +313,9 @@ public final class ExactSession {
     /// took, which no later registration of any name falls below (`ExactNativeTarget`).
     let nativeTargets = NSMapTable<NSString, AnyObject>.strongToWeakObjects()
     var nativeTargetGeneration: UInt64 = 0
+    /// Whether the session's boots lay out under stage 5's owner layout (LLP 1123, "stage 5, the switch"), fixed when it
+    /// is made, before anything boots or prepares: off, and only tests turn it on until stage 5 turns it on everywhere.
+    package let ownerLayout: Bool
     public private(set) var state: State = .created {
         didSet { if state != oldValue { let changed = state; app.deliver { [weak self] in guard let self else { return }; delegate?.exactSession(self, didChange: changed) } } }
     }
@@ -394,6 +349,8 @@ public final class ExactSession {
     let buttonMeasurements = ButtonMeasureCache()
     package let presenter: Presenter
     var launchLocation: String? // a pre-boot `openURL`'s location, until the first frame (LaunchURL.swift)
+    /// Whether this launch opened at the manifest's start location, no link having started it (`openStartLocation`).
+    package internal(set) var openedAtStartLocation = false
     var seenNavigationEntries: Set<UInt64>?
     /// When work last ended (`workEnded`), on the `CACurrentMediaTime` clock: a metric's ledger read is no earlier (`ExactLaunch.readLedger`).
     var workEndedAt = 0.0
@@ -416,8 +373,14 @@ public final class ExactSession {
     lazy var midi: any AudioOutputting = MediaLink.makeMIDI?(self) ?? NoAudioOutput()
     var activityOutput: (any ActivityOutputting)?
     package let frames: Frames
-    /// A session's presented frames (LLP 1079 D3); a production bake has one only while an app records.
+    /// A session's presented frames (LLP 1079 D3); a session the agent did not launch under its clock has one only
+    /// while it records.
     package var sampler: FrameSampler?
+    /// The agent holds the sampler's ring, from a launch under its clock: a recording's sampler is let go when the
+    /// recording ends unless this holds it (`releaseSampler`).
+    package var samplerHeld = false
+    /// Where the last recording's trace was saved (`stopTrace`), for the developer menu's Record Frames.
+    package var lastRecordedTrace: URL?
     package let frameHealth = FrameHealth()
     var clockTimer: Timer?
     /// The runner deadline `clockTimer` fires for.
@@ -462,6 +425,8 @@ public final class ExactSession {
     /// The first batch and its numbers, once booted (the smoke prints them).
     public private(set) var booted = false
     var atomIconRemeasurePending = false
+    /// The plan `boot(plan:)` booted (a plan file's, not the library's), which `rebuild` applies again.
+    private(set) var bootedPlan: Data?
     public private(set) var bootError: String?
     public private(set) var bootMs = 0.0
     public private(set) var rustMs = 0.0
@@ -539,6 +504,8 @@ public final class ExactSession {
     nonisolated(unsafe) static var asyncFills = false
     #endif
     package var isApplyingPresentation: Bool { applying }
+    /// Owner work has published a batch the native hierarchy has yet to apply.
+    package var hasStagedBatches: Bool { landing || stage != nil || !pending.isEmpty || hasPublished() }
     // Weak live gesture ownership only; no historical tokens or row registry.
     private let inputHolds = NSHashTable<SwipeHold>.weakObjects()
     weak package var heightInputHold: DragInput?
@@ -547,6 +514,8 @@ public final class ExactSession {
     func retireInputHold(_ hold: SwipeHold) { inputHolds.remove(hold) }
     var pendingSurfaceRecords: [(Runtime) -> Batch] = []
     var pendingSurfaceWork: [([String: Any], Int)] = []
+    private var pendingApplyCallbacks: [(epoch: Int, landed: (() -> Void)?, dropped: (() -> Void)?)] = []
+    private var pendingShareAcks: [([String: Any], SessionLease)] = []
     /// Authentication sessions this session opened (`Auth.swift`, LLP 1069.006).
     let authSessions = AuthSessions()
 
@@ -558,7 +527,8 @@ public final class ExactSession {
     private var colorObserver: NSObjectProtocol?
     #endif
 
-    init(app: ExactApp, label: String, launchPlace: LaunchPlace = LaunchPlace()) {
+    init(app: ExactApp, label: String, launchPlace: LaunchPlace = LaunchPlace(), ownerLayout: Bool = false) {
+        self.ownerLayout = ownerLayout
         let owner = UUID().uuidString
         notificationOwnerID = owner; agentPasteboard = AgentPasteboard.name(owner)
         self.launchPlace = launchPlace
@@ -577,14 +547,19 @@ public final class ExactSession {
         webviews = MediaLink.makeWeb?() ?? NoWebViews()
         frames = Frames()
         presenter.session = self; RowReuse.adopt(self)
+        runtime.marksAct = { [unowned self] in marksAct }
         #if os(iOS)
-        runtime.useFlatNodes(ProcessInfo.processInfo.environment["EXACT_FLAT_NODES"] != "0")
+        let flatNodes = ProcessInfo.processInfo.environment["EXACT_FLAT_NODES"] != "0"
+        #else
+        let flatNodes = false
         #endif
+        runtime.setLaunchModes(flatNodes: flatNodes, ownerLayout: ownerLayout)
         canvases.session = self
         webviews.session = self
         natives.session = self
         frames.session = self
         sampler = FrameSampler.fromBoot(self)
+        samplerHeld = sampler != nil
         frameHealth.attach(self)
         core.measure(with: text)
         installControlText()
@@ -674,6 +649,8 @@ public final class ExactSession {
     /// up to `limit`; true when what is left waits for a staged batch, whose
     /// reveal applies it. A batch made while it applies one waits its turn.
     @discardableResult func landFill(before limit: UInt64 = .max) -> Bool {
+        // Re-entry: the running loop lands every slice published meanwhile before its limit, and what comes after
+        // lands in a turn of its own (`claimDrain`, below)
         guard !landing else { return false }
         landing = true
         // A slice, tick or reply the owner published is no part of the covers correction that lands it
@@ -780,7 +757,7 @@ public final class ExactSession {
             apply(batch)
         }
         presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.dialogClose(id, now: now())) } }
-        presenter.onCancel = { [unowned self] id in applyInput(runtime.pickerCancel(id, now: now()), at: id) }
+        presenter.onCancel = { [unowned self] id in applyInput(runtime.cancel(id, now: now()), at: id) }
         presenter.onPress = { [unowned self] id in applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, splitRow: pressSplitRow, now: now()), at: id) }
         // A text field's `input` and `change` carry the selection the edit
         // left, its `select` the one the person or a script made (x2apps
@@ -909,6 +886,7 @@ public final class ExactSession {
     /// Boot from plan bytes as the first boot (a fixture, `EXACT_PLAN`).
     @discardableResult
     public func boot(plan bytes: Data, size: CGSize) -> Batch {
+        bootedPlan = bytes
         let t = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
         openStartLocation()
@@ -928,9 +906,9 @@ public final class ExactSession {
         if batch.error == nil {
             sampler?.reset(); frameHealth.reset() // a new runner numbers its transactions afresh (LLP 1079 D3)
             // A fresh boot over a running app (the dev menu's reload from the baked plan) starts the views over; the library already replaced its host.
-            routerOp = nil; routerBeneath = nil
+            routerOp = nil; routerBeneath = nil; routerRevision = 0
             notificationHost.replaceBackgroundActions(self)
-            if booted { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false } // a fresh boot's autofocus waits again
+            if booted { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false; shareHost.reconcileAfterBoot(self) } // a fresh boot's autofocus waits again
             booted = true; app.buildSessionBooted(self)
             text.commitFonts()
             appFileRoots = AppFiles.learn(runtime) // before the first frame's `app:/` images load (LLP 1069.002 D7)
@@ -1020,11 +998,12 @@ public final class ExactSession {
 
     func presentCommitted(_ batch: Batch, label: String, assetChanges: [UInt32: Set<String>] = [:]) {
         showBudgetWarning(nil)
-        routerOp = nil; routerBeneath = nil
+        routerOp = nil; routerBeneath = nil; routerRevision = 0
         let restart = booted, kept = keptFocus
         keptFocus = nil
         awaitingTree = true // the tint a reset gives back is reported with the new tree
         if batch.replacesTree { cancelStage(); runtime.held = false } else { resetHeld() }
+        if restart { shareHost.reconcileAfterBoot(self) }
         viewsEpoch += 1
         forgetAppearances()
         booted = true; app.buildSessionBooted(self)
@@ -1063,6 +1042,7 @@ public final class ExactSession {
     /// commands go to the delegate after it.
     /// @ref LLP 1038 D7/D11 — observation only; Swift never interprets slots.
     private(set) var routerOp: [String: Any]?
+    package private(set) var routerRevision: UInt64 = 0
     var routerBeneath: (visit: UInt64, location: String)? // the router's top and where Back goes from it (`locationBeneath`)
 
     /// Run `work` in the chain of covers corrections `cause` (`coversCause`)
@@ -1070,17 +1050,17 @@ public final class ExactSession {
 
     /// Land earlier owner batches first (T4), then skip presentation if nothing changed.
     /// Native controls and the agent's animation clock can require a full `apply`.
-    func applyUnlessEmptyNow(_ batch: Batch, presentation: PendingBatch.Presentation, scrolled: Bool, resized: Bool, beside plan: StagePlan?) {
-        guard !batch.busy, !batch.held else { return }
-        guard !applying else { applyNow(batch, beside: plan); return }
+    func applyUnlessEmptyNow(_ batch: Batch, presentation: PendingBatch.Presentation, scrolled: Bool, resized: Bool, beside plan: StagePlan?, barrier: Bool = false, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
+        guard !batch.busy, !batch.held else { dropped?(); return }
+        guard !applying else { applyNow(batch, beside: plan, barrier: barrier, landed: landed, dropped: dropped); return }
         if !landing, ownerInFlight, hasPublished() {
             // What the slices leave owed is asked after this batch, as in `apply`.
             holdingReports = true; landFill(before: batch.sequence == 0 ? .max : batch.sequence); holdingReports = false
-            guard state != .destroyed else { return }
-            guard stage === plan else { return order(PendingBatch(batch: batch, presentation: presentation, scrolled: scrolled, resized: resized)) }
+            guard state != .destroyed else { dropped?(); return }
+            guard stage === plan else { return order(PendingBatch(batch: batch, presentation: presentation, scrolled: scrolled, resized: resized, barrier: barrier, landed: landed, dropped: dropped)) }
         }
-        guard !fillInFlight, !tickInFlight, !advanceInFlight, !canvasInFlight, noticesInFlight == 0, coversInFlight == 0, changesNothing(batch) else { applyNow(batch, beside: plan); return }
-        if presentation == .appKitEvent, !canSkipAppKitPresentation(batch) { return applyNow(batch, beside: plan) }
+        guard !fillInFlight, !tickInFlight, !advanceInFlight, !canvasInFlight, noticesInFlight == 0, coversInFlight == 0, changesNothing(batch) else { applyNow(batch, beside: plan, barrier: barrier, landed: landed, dropped: dropped); return }
+        if presentation == .appKitEvent, !canSkipAppKitPresentation(batch) { return applyNow(batch, beside: plan, barrier: barrier, landed: landed, dropped: dropped) }
         // Its transactions are reported once (LLP 1079 D3): account for them, at no presentation cost.
         sampler?.batch(batch.seq, ms: 0); logSkipped(batch)
         if presentation == .unlessEmpty { relayStore(batch) }
@@ -1094,7 +1074,7 @@ public final class ExactSession {
             #endif
         }
         // What the pass did that a scroll moves (`scrolledWithoutPass`).
-        if scrolled { presenter.scrolledWithoutPass() }
+        if scrolled { presenter.scrolledWithoutPass() }; landed?()
         runWaitingWork()
         drainReports()
         workEnded()
@@ -1144,11 +1124,11 @@ public final class ExactSession {
     var missingCapabilities: Set<String> = []
 
     /// `apply`'s work; `plan` is the stage the batch passes, if one is open.
-    func applyNow(_ batch: Batch, beside plan: StagePlan? = nil) {
-        guard state != .destroyed, !batch.busy, !batch.held else { return }
+    func applyNow(_ batch: Batch, beside plan: StagePlan? = nil, barrier: Bool = false, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
+        guard state != .destroyed, !batch.busy, !batch.held else { dropped?(); return }
         // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then
         // applies inside its transaction, before its tail: a row and the cell it goes in commit together.
-        let entering = !insideApply; insideApply = true
+        let entering = !insideApply, startEpoch = viewsEpoch; insideApply = true
         var drained = !entering, transaction = false
         func drain() {
             guard !drained else { return }
@@ -1168,12 +1148,16 @@ public final class ExactSession {
         // At a reveal they came after it.
         if !applying, !landing, !presenter.revealsStage, ownerInFlight, hasPublished() {
             holdingReports = true; landFill(before: batch.sequence == 0 ? .max : batch.sequence); holdingReports = false
-            guard state != .destroyed else { return }
+            guard state != .destroyed else { dropped?(); return }
             // A slice it landed staged: this batch, made after that slice, passes or waits (LLP 1072 T13).
-            guard stage === plan else { return apply(batch) }
+            guard stage === plan else { return apply(batch, barrier: barrier, onLanded: landed, onDropped: dropped) }
         }
         if entering { CATransaction.begin(); transaction = true }
-        if stages(batch) { return }
+        let outputs = SessionBatchOps(batch.ops)
+        if let revision = outputs.routers.last?.payload["revision"] as? String, let count = UInt64(revision) {
+            routerRevision = count
+        }
+        if stages(batch, landed: landed, dropped: dropped) { return }
         #if DEBUG
         onApplyForTests?(batch)
         #endif
@@ -1188,9 +1172,8 @@ public final class ExactSession {
         if batch.facts { app.buildFactsMoved() } // the app's own `setMode` or `setRootFontSize` (LLP 1122 D4)
         if let must = batch.mustFinish { finishHold.moved(must) }
         HostLog.capabilities(self, batch)
-        let outputs = SessionBatchOps(batch.ops)
         if let beneath = batch.beneath { routerBeneath = beneath }
-        for op in outputs.routers { routerOp = op.payload; presenter.armFragment(op.payload["activation"]); NavigationMarks.shared.routerChanged(self, payload: op.payload, input: batch.input) } // a scroll to its fragment, which the runner's `scrollToFragment` makes (LLP 1153 D5)
+        for op in outputs.routers where op.payload["top"] != nil { routerOp = op.payload; presenter.armFragment(op.payload["activation"]); NavigationMarks.shared.routerChanged(self, payload: op.payload, input: batch.input) } // a scroll to its fragment, which the runner's `scrollToFragment` makes (LLP 1153 D5)
         // @ref LLP 1048.003 D1 — the head's title, for the app that owns the chrome.
         for op in outputs.titles {
             presenter.headTitle(op.title)
@@ -1211,6 +1194,17 @@ public final class ExactSession {
         for op in outputs.authentication {
             let (payload, auth, issued) = (op.payload, op.op == .auth, SessionLease(self))
             DispatchQueue.main.async { if let session = issued.session { if auth { session.authOp(payload) } else { session.presenceOp(payload, issued: issued) } } }
+        }
+        // Share acknowledgements dispatch after this batch's `onLanded` so a
+        // reactive ack triggered in the landing batch observes `landed == true`.
+        // Cancellations record immediately so any queued async ack skips retirement.
+        for op in outputs.shareAcks {
+            if op.payload["cancel"] as? Bool == true,
+               let ticket = (op.payload["ticket"] as? NSNumber)?.uint64Value {
+                shareHost.cancelShareAck(self, ticket: ticket)
+            } else {
+                pendingShareAcks.append((op.payload, SessionLease(self)))
+            }
         }
         // Each presenter takes its boot's table, a second one with the same too.
         ThemeRoles.apply(outputs.roles, root: presenter.root); if outputs.roles != nil { presenter.applyThemeTint() }
@@ -1236,11 +1230,9 @@ public final class ExactSession {
             } }
         }
         drain()
+        if !outermost { if state == .destroyed || viewsEpoch != startEpoch { dropped?() } else if landed != nil || dropped != nil { pendingApplyCallbacks.append((startEpoch, landed, dropped)) } }
         if outermost {
-            while !pendingSurfaceRecords.isEmpty {
-                let record = pendingSurfaceRecords.removeFirst()
-                apply(record(runtime))
-            }
+            while !pendingSurfaceRecords.isEmpty { let record = pendingSurfaceRecords.removeFirst(); apply(record(runtime)) }
             drainReports()
             presenter.collections.flushIfNeeded()
             for hold in inputHolds.allObjects { hold.cancelIfInputIneligible() }
@@ -1248,6 +1240,17 @@ public final class ExactSession {
             transformInputHold?.cancelIfInputIneligible()
             presenter.transformGeometry.changed()
             applying = false
+            let nested = pendingApplyCallbacks; pendingApplyCallbacks = []
+            if state != .destroyed && viewsEpoch == startEpoch { landed?() } else { dropped?() }
+            for cb in nested { if state != .destroyed && viewsEpoch == cb.epoch { cb.landed?() } else { cb.dropped?() } }
+            let ackOps = pendingShareAcks; pendingShareAcks = []
+            for (payload, issued) in ackOps {
+                DispatchQueue.main.async {
+                    guard let session = issued.session, let ticket = (payload["ticket"] as? NSNumber)?.uint64Value,
+                          let id = payload["shareId"] as? String else { return }
+                    session.shareHost.acknowledgeShare(session, ticket: ticket, id: id, issued: issued)
+                }
+            }
             ExactLaunch.shared.applied(self, batch, orientationChanged: orientationChanged)
             workEnded()
             #if os(macOS)
@@ -1392,24 +1395,8 @@ public final class ExactSession {
         applyUnlessEmpty(batch, scrolled: true, resized: change.size != nil)
     }
     private(set) var screenSize: CGSize? // the screen last told, for the agent's synthetic segments
-    /// The view's appearance, for paint motion's `light-dark()` (LLP 1062).
-    /// The platform's colours are reported first: before the first scheme
-    /// that fills the kernel's table without motion, so nothing eases from a
-    /// fallback to the platform's colour at startup (LLP 1095 D9).
-    public func scheme(dark: Bool) {
-        guard booted, state != .destroyed else { return }
-        let first = schemeDark == nil
-        schemeDark = dark
-        reportColors()
-        reportDeferredAppearances(first: first)
-        // A subtree with a `color-scheme` of its own keeps its appearance when the session's changes, so no trait
-        // callback says it: said here, after the scheme. Its views' appearance is the row's, already settled,
-        // whatever the platform's walk has reached.
-        for v in presenter.views.values where v.style["color_scheme"] != nil { noteAppearance(v) }
-        apply(runtime.scheme(dark: dark))
-    }
     /// The appearance last reported for the session, and each node view found painting motion in another (a sheet's override, say), by id.
-    private(set) var schemeDark: Bool?
+    var schemeDark: Bool?
     var viewDark: [UInt32: Bool] = [:]
     var pendingViewDark: [(UInt32, Bool)] = []
     var colorsOwed = false
@@ -1482,19 +1469,17 @@ public final class ExactSession {
         DisplayPreferences.forget(preferenceObservers)
         PageFacts.forget(pageObservers); for (center, token) in placeObservers { center.removeObserver(token) }
         leaveObserver.map(NotificationCenter.default.removeObserver)
-        shareInboxObserver.map(NotificationCenter.default.removeObserver)
+        shareHost.sessionDestroyed(self)
+        pendingShareAcks = []
+        let pendingCallbacks = pendingApplyCallbacks; pendingApplyCallbacks = []
+        for cb in pendingCallbacks { cb.dropped?() }
         #if os(macOS)
         colorObserver.map(NotificationCenter.default.removeObserver)
         #endif
         endModuleEvents()
-        cancelStage(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills() // its pill to another session in its window; the dying runtime told nothing its teardown sets off (ResetGate, none replayed)
-        ExactSession.live.removeValue(forKey: runtime.rt)
-        forgetDocuments()
-        rasters?.shutdown(); sound.shutdown(); midi.shutdown() // the sound arm stopped and let go, its session claim given back (LLP 1096 D8)
-        webviews.endSession() // its frames and in-memory partitions (LLP 1020.002 D1)
-        textPressure?.cancel(); textPressure = nil
-        runtime.destroy()
-        natives.destroyModule()
-        app.forget(self)
+        cancelStage(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
+        ExactSession.live.removeValue(forKey: runtime.rt); forgetDocuments()
+        rasters?.shutdown(); sound.shutdown(); midi.shutdown(); webviews.endSession()
+        textPressure?.cancel(); textPressure = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
     }
 }

@@ -126,7 +126,7 @@ impl Collection {
         });
         self.restore_unless_unknown(anchor)?;
         self.realize_window(u, frames, false, CollectionFill::default())?;
-        advance(&mut self.revision)?;
+        self.bump_revision()?;
         Ok(())
     }
 }
@@ -310,6 +310,7 @@ impl Collection {
             spacers: Vec::new(),
             children: Vec::new(),
             revision: 0,
+            offset_revision: 0,
             data_generation: 0,
             section_rows: RefCell::default(),
             next_epoch: 0,
@@ -357,7 +358,7 @@ impl Collection {
             end_travel: 0,
             end_sent: f64::NAN,
             reuse,
-            live: std::cell::Cell::new(false),
+            live: false,
         });
         this.update_data(u, frames, true, false)?;
         Ok(Some(this))

@@ -302,6 +302,12 @@ macro_rules! host {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| b.baked_compat($compat), |n| n)
         }
 
+        /// The plan baked into this archive, into exact_out.
+        #[no_mangle]
+        pub extern "C" fn exact_baked_plan(rt: u32) -> u32 {
+            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| b.baked_plan($plan), |n| n)
+        }
+
         /// Derive the location of the input URL; UTF-8 output, no boot required.
         #[no_mangle]
         pub extern "C" fn exact_location_of(rt: u32, len: usize) -> u32 {
@@ -797,10 +803,11 @@ macro_rules! host {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| { b.set_row_reuse(on != 0); 0 }, |n| n)
         }
 
-        /// Nonzero: subsequent boots omit layout-only boxes inside quiet collection rows (LLP 1171 D4).
+        /// The modes of subsequent boots: bit 0 omits layout-only boxes inside quiet collection rows (LLP 1171 D4),
+        /// bit 1 turns on stage 5's owner layout (LLP 1123, "stage 5, the switch").
         #[no_mangle]
-        pub extern "C" fn exact_flat_nodes(rt: u32, on: u32) -> u32 {
-            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| { b.set_flat_nodes(on != 0); 0 }, |n| n)
+        pub extern "C" fn exact_launch_modes(rt: u32, bits: u32) -> u32 {
+            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| { b.set_launch_modes(bits); 0 }, |n| n)
         }
 
         /// Deliver one native timer instance without draining other native timers.
@@ -1323,8 +1330,8 @@ macro_rules! host {
         /// Whether a stack splits, by the runner's rule (LLP 1115.002 D4),
         /// JSON; returns its length.
         #[no_mangle]
-        pub extern "C" fn exact_stack_split(rt: u32, view: u32, retained: u32) -> u32 {
-            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| b.stack_split(view, retained), |n| n)
+        pub extern "C" fn exact_stack_split(rt: u32, view: u32, retained: u32, results: u32) -> u32 {
+            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| b.stack_split(view, retained, results), |n| n)
         }
 
         /// Whether a view's press writes the router (LLP 1127 D16): 1, 0, or

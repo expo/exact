@@ -79,7 +79,16 @@ do not qualify the window's composition path.
 A direct `EXACT_SMOKE=1` development launch uses the app's painter choice.
 `bun exact.mjs windows --release` packages a production binary and omits the
 headless driver. To measure an optimized build under the driver, set
-`EXACT_UPDATE_TRUST=development` when running the same command.
+`EXACT_UPDATE_TRUST=development` when running the same command. When the
+target's dependency graph does not link Hermes (`exact-js`, `ibex2/bindings`,
+or `hermes-lean-sys` with `link`/`link-lean`), a Windows release builds with
+`-Ctarget-feature=+crt-static` so its binaries link the MSVC runtime statically
+and run without Visual C++ Redistributable DLLs beside them (an app with no
+runtime `assets/`, `deck/`, `shaders/`, or GPU surface `.dll` runs as one
+standalone executable; any of those files the app declares still ship beside
+it). Apps that link Hermes keep the dynamic runtime, refuse conflicting
+`+crt-static` flags, and copy the target architecture's Visual C++
+Redistributable DLLs beside the executable.
 A generated Windows shell links the data module's network transports when its grant
 ceiling includes `net.fetch` or `net.websocket`. Development builds keep both so
 a plan can add source origins on reload. Image downloads are independent of data grants. A production
@@ -1422,7 +1431,9 @@ a square `any` of at least 192 px the legacy fallback, and a 16:9 `any` of at le
 640×360 px the TV banner. tvOS takes the brand assets in the app's catalogs, else a 5:3 `any` of
 at least 1280×768 px (an 8:3 and a 29:9 one give the Top Shelf images); the
 watch app a square one of 1024 px, or `host.ios.icon` when its `icon.json` lists
-watchOS; Windows a square `any` of at least 256 px, linked into the executable.
+watchOS; Windows takes for each frame size (16, 20, 24, 32, 40, 48, 64 and 256 px)
+the smallest square `any`, else `maskable`, PNG of at least that size (requiring a
+qualifying PNG of 256 px or larger), linked into the executable.
 To select an
 [Icon Composer project](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer),
 set `host.ios.icon` or `host.macos.icon` to its app-relative `.icon` directory,
@@ -1870,6 +1881,24 @@ development profile, `production` otherwise; CloudKit uses `Development` and
 `Production`), embeds the profile as
 `Contents/embedded.provisionprofile`, and always assembles the `.app`, where
 the profile holds.
+
+To prepare a native Mac app for a separate Developer ID signer, run
+`bun exact.mjs mac --distribution --unsigned --json`. The ad-hoc `.app` keeps
+production update trust and the baked HTTPS callback requirements in
+`Contents/Resources/receipt.json` (`build.compat`), isolates its bake output,
+capture, standalone products and `.app` under `unsigned/` so signed or local
+builds and publish receipts are untouched, and reports `requiresResigning: true`
+in the `--json` output only (not inside `receipt.json`). The build embeds no
+profile or restricted entitlements and refuses other profile requirements,
+extensions, `--run`, `EXACT_MAC_PROFILE`, `EXACT_PROFILE`, and any
+`EXACT_DEVELOPER_ID` other than `-`. Before distribution, the signer must verify
+the receipt, embed a matching Developer ID profile, sign inside out with
+hardened runtime, a secure timestamp and the derived entitlements (including
+re-signing `Contents/MacOS/libexact_gpu*.dylib` in place, whose `code_digest`
+excludes the signature blob), and notarize. Any whole-file-verified
+`Contents/Resources/rust/*.dylib` companions must arrive already signed for the
+final app's team (for example via `EXACT_RUST_SIGN_IDENTITY`) and remain
+untouched, because re-signing them changes the verified bytes.
 
 With no profile that fits, a development build signs none of them and says,
 for each grant, what the app then reports (`available: false`,
@@ -3002,10 +3031,15 @@ its presented frame. An iframe or a snapshot-capable native view supplies
 its guest picture. Other Metal and OpenGL layers need a snapshot from
 their owner. Video contributes the displayed frame when the player makes
 it readable. Playing or protected video can withhold its frame, and a
-live camera preview exposes no displayed buffer. If a point needs missing
-pixels, the reply names the node and the reason. An opaque cover can still
-be sampled. On iOS 27 the layer renderer clips native extended-range
-gradients and omits layer shadows.
+live camera preview exposes no displayed buffer. On macOS, native glass
+(`NSGlassEffectView`) has no CPU pixels, so its content composites over an
+unavailable backdrop: opaque content samples normally while bare or
+translucent glass pixels refuse. Inside a glass group (`NSGlassEffectContainerView`),
+direct glass members composite above ordinary group siblings and potential merge bridges
+within `spacing` refuse conservatively. If a point needs missing pixels, the reply
+names the node and the reason. An opaque cover can still be sampled. On iOS 27
+the layer renderer clips native extended-range gradients and omits layer
+shadows.
 
 On iOS and the JS web target, `check` and `verify` count the part of
 `-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
@@ -3842,9 +3876,29 @@ message's ceiling, wait for the runtime; one more ends the stream with
 receive-only socket's says `4096 messages`) after the mapper has seen those
 waiting, so nothing is dropped unseen. `coalesced` is 0 for every event: only
 an upload's progress folds (below). The end is
-`{type: 'error', kind, message, status}`: `kind` is `Network` (the far side
+`{type: 'error', kind, message, status, headers?}`: `kind` is `Network` (the far side
 closed: `the socket closed (1000)`), `Refused` (outside the grants), `Aborted`,
-or `Response` with the status and body of a reply that was not an event stream.
+or `Response` with the status, immutable `headers` (`Headers`), and body of a
+reply that was not an event stream.
+
+Pass `exactStreamOpen: true` beside `exactStream` on an `http:`/`https:` event
+or byte stream to receive one standalone `open` event before any event or byte
+chunk when the 2xx response opens:
+`{type: 'open', status, headers, data: '', lastEventId: '', coalesced: 0}`,
+where `headers` is an immutable WHATWG `Headers` (on the web wasm target's
+unhardened browser realms, `Headers` carries no guard, as for `Response.headers`;
+LLP 1016.000 D12). Check `event.type === 'open' && event.headers` to
+distinguish the host's open event from a server-sent `event: open`. Receiving
+the head counts as the stream's first message for `pending` and `clock settle`
+once mapped, and does not reset `exactIdleTimeout` (only body bytes count, D11).
+On Apple hosts, `NSURLSession` delays delivering the head until the first body
+bytes arrive (content sniffing); servers that need `open` before the first
+application event should flush an initial SSE comment (`:\n\n`). On the web,
+cross-origin servers must list custom headers in `Access-Control-Expose-Headers`.
+`exactStreamOpen` must be a boolean; `true` without `exactStream` or on a
+WebSocket, non-HTTP scheme, long poll, upload, listener, or child process throws
+a `TypeError` before I/O. A bundle that names `exactStreamOpen` needs
+`typescriptRuntime` 20.
 
 For authentication, use the runnable [single-use ticket recipe](recipes/socket-ticket.md):
 an authorized HTTPS request obtains a ticket, and a second source opens its WSS
@@ -5051,9 +5105,16 @@ or both, each with its own strings key (LLP 1069.008.000):
   HealthKit turned on. A team wildcard never allows it, and the build
   refuses (`grant-device-profile`) rather than sign one that fails at its
   first request.
-- An app with a Health grant keeps no answers across launches: its first
-  frame never shows last launch's data from the store, and any kept answer
-  on disk is forgotten at boot.
+- An app with a Health grant keeps across launches only the answers of
+  resources its author marks `keep` (`resource summary = readSummary() as
+  shape Summary keep`), the author's word that they hold no Health data.
+  The compiler refuses the mark on a resource read from a native module.
+  At every boot, before the first frame, the app forgets every other kept
+  answer and one kept before the mark was added, and the log names each
+  resource whose kept answer the first frame shows. A marked resource whose
+  ask calls native code (`native.call`, `native.later`) keeps nothing, and
+  the log says `not kept` once, naming it. Contacts, calendar and
+  photo-library grants do the same.
 
 ### Recording other apps' sound (macOS)
 
@@ -5189,9 +5250,10 @@ keep playing when the user goes Home or locks the device. Android's foreground
 media service shows the playback notification and supplies a system pause
 control. An audio element with empty bounds can play, including inside
 a closed dialog or a canvas that composites its children. `exactPage().frozen`
-stays false while the playback service is in the foreground. Pausing in the app
-or through the system ends background playback for that element, as does
-removing it or reaching the end of its source. Opted-in audio lets the display
+stays false while the playback service is in the foreground. After audio has started, pausing releases audio focus and keeps the
+system card available for Play for ten minutes of uptime. Deep sleep suspends
+that timer. Replacing a paused source, removing the element, or reaching the
+end of the source releases its claim. Opted-in audio lets the display
 sleep by default. Android pauses a `video` when the activity stops and keeps
 its position.
 
@@ -5318,8 +5380,15 @@ recently started playing, across every session of a process on Apple.
 | --- | --- |
 | web (both targets) | `navigator.mediaSession`: the metadata (the artwork resolved as the page resolves an asset), the handlers, the declared `playbackState` and `setPositionState`; the browser decides where it shows (Chrome's media hub, the system's Now Playing) and routes the media keys; under the driver too, in the driver's own browser |
 | macOS, iOS, tvOS | `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`, from the video arm (AVKit's own publication is off while a claimant owns the session); under the driver nothing is assigned and `state.mediaSession.published` is `"agent"` |
-| Android | the system playback session follows audible `audio` with `audio_session: "playback"`; Contract metadata and custom actions stay in `state.mediaSession` |
+| Android | the system playback session follows audible `audio` with `audio_session: "playback"` and publishes its title, artist, album and artwork; custom actions stay in `state.mediaSession` |
 | Linux, Windows | none: the record only (`published: "none"`, no `play` or `pause`) |
+
+In `app.json`, `"media_session": { "default_artwork": "assets/cover.png" }` supplies a bundled
+cover for iOS and Android when an item has no artwork or its image cannot be loaded.
+The path after `assets/` must fit in 128 printable ASCII bytes and match the file’s case.
+Choose a location Android packages. For example, a directory named `_covers` is excluded.
+Android playback notifications use the app's `icons` entry with `purpose: "monochrome"` for their small icon.
+Signed updates may replace this file at the same path. Updates for an installed binary must include the path it declares.
 
 On iOS the lock screen and Control Center show only a non-mixable playback
 session, and audio stops at the lock without the `audio` background mode, so
@@ -5702,9 +5771,12 @@ const thumb = await storage.fs.compressImage(files[0].path, `app:/tmp/upload/${s
   { maxDimension: 400, quality: 0.7 });
 ```
 
-Both paths are `app:/` files (`fs.read` on `from`, `fs.write` on `to`); create
-`to`'s parent directory first with `storage.fs.mkdir`. `to` is replaced atomically,
-and left as it was on any failure. It always re-encodes, so
+`from` is an `app:/` file, or a `doc:` one such as a dropped file, which is read where
+the person chose it (`fs.read` on `from`). `to` is an `app:/` file (`fs.write` on `to`),
+so a document is never written: a document or a disk path as `to` is refused
+(`failed`, LLP 1069.002 A1.13). Create `to`'s parent directory first with
+`storage.fs.mkdir`. `to` is replaced atomically, and left as it was on any failure;
+it may be `from`. It always re-encodes, so
 compare the pick's `size`, `width` and `height` first to skip it. It is one
 storage operation in the module's queue; natively it runs off the JS thread. A bad option
 (a `type` other than `'image/jpeg'`, the default, or `'image/png'`; a
@@ -6484,7 +6556,8 @@ component Reopen
 
 A `drop` hands its action a `DragEvent` whose `files` are `doc:` handles of
 any type, a folder's included, whose `text` is the drag's plain text and
-whose `url` is its link, each `""` when it has none; a `paste`'s
+whose `url` is its link, each `""` when it has none, and whose `dropEffect`
+is `"copy"`; a `paste`'s
 `ClipboardEvent` has `files` too, image data with no file (a screenshot) as
 one `image.png`. Read files as any `doc:` path, under `fs.read doc:/`;
 `storage.fs.stat(path).isDirectory` tells a folder. A file drag over a
@@ -6493,7 +6566,9 @@ not as path text in the field; a drag of plain text over a field is the
 field's unless the field declares `drop`, and on Windows, where a field takes
 no drag, it lands on the `drop` above. An app can show an overlay at
 `dragenter`; the `drop` action clears it when the drop lands, and
-`dragleave` otherwise ([grammar](contract-grammar.md#pointer)). A dropped
+`dragleave` otherwise ([grammar](contract-grammar.md#pointer)). `dragover`
+tells a node where the drag is, at most once a frame, for a line where a drop
+would land; it decides nothing. A dropped
 file is lent, not given: an app copies an attachment it keeps into
 `app:/data` ([taking a drop](recipes/drag-in.md)):
 
@@ -6510,7 +6585,7 @@ column dragenter=entered dragleave=left drop=took
   textarea paste=pasted
 ```
 
-| Host | `drop`, `dragenter`, `dragleave` | `ClipboardEvent.files` |
+| Host | `drop`, `dragenter`, `dragover`, `dragleave` | `ClipboardEvent.files` |
 | --- | --- | --- |
 | Web (JS and wasm targets) | yes: Chromium's handles, else read-only copies; a folder's entry as a read-only folder; `text/plain` and `text/uri-list` | `clipboardData.files`, read-only copies |
 | macOS | yes: file URLs, promised files (Photos', an Exact app's), strings and links, a field forwarding a file drag to its `drop` node | file URLs, else PNG or TIFF data written as `image.png` |
@@ -6522,8 +6597,8 @@ column dragenter=entered dragleave=left drop=took
 | terminal | none | empty (text only) |
 
 The driver: `tap <target> drop [<path…>] [--text "…"] [--url "…"]` (files,
-folders except on iOS and Android, text and a link), `tap <target> dragenter …` and `tap <target>
-dragleave`, `type <target> paste --file <path…>` and `type <target> paste
+folders except on iOS and Android, text and a link), `tap <target> dragenter …` (each with `at <x> <y>`, a
+point from the target's top left) and `tap <target> dragleave`, `type <target> paste --file <path…>` and `type <target> paste
 --image <png>`. A test drops with `tap "zone" drop file "a.pdf" text "…" url
 "…"`, with at least one of those parts.
 
@@ -6553,12 +6628,25 @@ attached, without any userinfo: `https://name:password@x.test/trip` arrives as
 from the member and an Android build its intent filters; the web's member takes the
 text members only. `apps/fieldnotes` receives text and files this way.
 
-On iOS and macOS the extension saves the share in an inbox. The app claims each share
-once and removes its inbox record when it delivers the action route. If the action needs
-sign-in or a network connection, save the pending text or URL in persistent app state
-when the route receives it. Restore it after a relaunch and clear it when the action
-succeeds or the person discards it. The extension’s checkmark means the share reached
-the inbox. The app’s submission may still be pending.
+On iOS and macOS the extension saves the share in an inbox. By default (`"claim": "delivered"`),
+the app claims each share once and removes its inbox record when it delivers the action route and
+any attachments. Set `"claim": "acknowledged"` to keep the share on disk across kills and relaunches
+until app data code explicitly acknowledges it (LLP 1133.024 D1, D3, D4):
+- Read the share identifier with `shareId(entry)`, which returns the canonical lowercase UUID once
+  attachments have finished landing (`pending == 0`) and `""` otherwise (including while files copy,
+  on forged or restored URLs, on the web, or after acknowledgement).
+- Call `acknowledgeShare(id)` from TypeScript data code (or `exact_data::share::acknowledge(id)` in
+  Rust) once the share has been durably saved, submitted, or dismissed. The host moves the inbox
+  directory into same-volume staging, syncs both directories, revokes its launch and file tokens,
+  and delivers the next queued share in strict FIFO order. Retries of an identifier retired earlier
+  in the same session answer `200`; transient I/O errors leave the inbox entry intact and reject
+  with `OperationError` (`status: 502`) for retry.
+- The build refuses `"claim": "acknowledged"` beside `share_target.handle`, refuses the reserved
+  parameter name `_exact_share` in `share_target.params`, strips `claim` on the web (where
+  `acknowledgeShare` rejects with `NotSupportedError`, `status: 501`), and refuses
+  `"claim": "acknowledged"` on Android.
+The extension’s checkmark means the share reached the inbox; the app’s submission may still be
+pending.
 
 `share_target.apple` holds Apple's words:
 
@@ -7241,8 +7329,11 @@ An app outside this checkout names its data crate in app.json (LLP 1153.003 D2):
 "rust": { "data": { "crate": "field-log-data", "type": "field_log_data::FieldLog" } }
 ```
 
-`source`, optional, is what every host and the web's module run: the type itself, its `::default()` (the
-default) or its `::new(…)` with literal arguments (`"field_log_data::FieldLog::new(true)"`). A source
+`type` may name a `pub use` re-export or a type alias (an authored build script passing one to
+`exact_bake::host::app`, `exact_js_bake::build_mixed_with` or `build_beside` wraps it in `exact_bake::named!` or
+`exact_js_bake::named!`). `source`, optional, is what every host and the web's module run: the type itself (for a
+unit struct, including one re-exported with `pub use`), its `::default()` (the default) or its `::new(…)` with
+literal arguments (`"field_log_data::FieldLog::new(true)"`); a plain type alias uses `::default()` or `::new(…)`. A source
 built from anything else (a local, a path read at build time) is exported by a crate of the app's own,
 named in app.json's `rust.module.package` (Update Lab's `logic/`), which supplies the module instead. Beside
 `app.ts`, that crate also carries the data crate's `RUST_SOURCES`, which the web reads from the module:

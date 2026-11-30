@@ -29,6 +29,8 @@ package final class Presenter {
     package let root = FlippedView(frame: .zero)
     /// The viewport over it: the window's content view, scrolling like a browser's.
     package let viewport = PageScrollView(frame: .zero)
+    /// Whether the scrollers' clip views are a drag's destinations (`syncDragDestinations`).
+    var dragDestinations = false
     package var views: [UInt32: NodeView] = [:]
     /// The page viewport's programmatic element reveal, while AppKit owns its interpolation.
     var pageElementAnimation: UUID?
@@ -358,7 +360,7 @@ package final class Presenter {
     private var pumping = false
     private var pumpSchedule = PumpSchedule()
     private var pumpScreen: UInt32?
-    private var refreshInterval: TimeInterval { pumpSchedule.refreshInterval }
+    var refreshInterval: TimeInterval { pumpSchedule.refreshInterval }
     /// Scroll notifications can arrive repeatedly before the next refresh.
     /// One queued turn leaves AppKit's synchronizer first; the display link
     /// remains the fallback when notifications stop. Tokens retire old turns
@@ -407,7 +409,7 @@ package final class Presenter {
     }
     var listTravel: [UInt32: ListTravel] = [:]
     package func listVelocity(_ id: UInt32) -> Double {
-        guard !ExactEnv.agentMode, let travel = listTravel[id],
+        guard !ExactEnv.agentFreezes, let travel = listTravel[id],
               CACurrentMediaTime() - travel.time < 0.15 else { return 0 }
         return travel.velocity
     }
@@ -457,7 +459,7 @@ package final class Presenter {
         for id in collections.fillPending.sorted() where !collections.ancestorMoving(id) {
             let started = CACurrentMediaTime()
             let fits = (listFillCosts[id] ?? ListFillCost()).rows(within: deadline - started)
-            let needed = collections.rowsToCover(id, ahead: CGFloat(listVelocity(id) * refreshInterval * 2))
+            let needed = collections.rowsToCover(id, ahead: CGFloat(listVelocity(id) * leadTime(id)))
             let created = collections.fillSlice(id, limit: max(1, fits, needed))
             listFillCosts[id, default: ListFillCost()].record(seconds: CACurrentMediaTime() - started, rows: created)
         }
@@ -469,6 +471,7 @@ package final class Presenter {
         ImageLink.pixelated?.refresh(in: self)
         ImageLink.animated?.poke()
         followPointerAfterScroll()
+        FileDrag.owe() // a scroll moves what is under a drag: each of its frames looks again (LLP 1094.000 D18)
         guard !applying, !inScrollCallback else { return }
         menus.layout()
         inScrollCallback = true
@@ -489,7 +492,7 @@ package final class Presenter {
     }
 
     private func queuePostSyncSlice() {
-        guard !ExactEnv.agentMode,
+        guard !ExactEnv.agentFreezes,
               let token = pumpSchedule.queuePostSync(at: CACurrentMediaTime()) else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self,
@@ -1045,7 +1048,7 @@ package final class Presenter {
     func contextmenu(_ id: UInt32) { send(id) { [self] in onContextmenu?(id) } }
     /// A `contextmenu` with its point (10), a `wheel` (37) or a `drop` (38)
     /// with its line (studio diary R22, R3, R19; MouseEventsMac.swift).
-    func mouseEvent(_ id: UInt32, _ kind: UInt32, _ line: String) { send(id) { [self] in onClipboard?(id, kind, line) } }
+    package func mouseEvent(_ id: UInt32, _ kind: UInt32, _ line: String) { send(id) { [self] in onClipboard?(id, kind, line) } }
     func dblclick(_ id: UInt32) { send(id) { [self] in onDblclick?(id) } }
     func pointer(_ id: UInt32, _ kind: PointerKind, _ sample: PointerSample) { send(id) { [self] in onPointer?(id, kind, sample) } }
     func pan(_ id: UInt32, _ dx: Double, _ dy: Double) { send(id) { [self] in onPan?(id, dx, dy) } }
@@ -1160,8 +1163,9 @@ package final class Presenter {
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
             }
-            // Only scheduled: the hit-test is the next display frame's.
+            // Only scheduled: the hit-test is the next display frame's, and so is a drag's look after a commit (LLP 1094.000 D18).
             if relaid { followPointer() }
+            FileDrag.owe()
         }
         // No view changed: no pass over the views. A correction may have scrolled a context preview's source.
         if bulkRetired?.isEmpty != false, Self.onlySnapshots(batch) { tables.sync(batch); positionContexts(); return }
@@ -1277,6 +1281,7 @@ package final class Presenter {
         if !flightHost.isEmpty { flightHost.batchApplied() }
         tables.sync(batch)
         dataTables.sync(batch)
+        syncDragDestinations()
         // A prepared subtree's gates were read where it stands (`prepareAccessibility`).
         navigation.sync(batch, reparented: stage.map { reparented.subtracting($0.tops.keys) } ?? reparented)
         sidebar.sync(batch)

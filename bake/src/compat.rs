@@ -98,7 +98,10 @@ pub(crate) const RUST_ABI: u32 = exact_logic_abi::ABI;
 /// 19: LLP 1195.000 Stage 1 — minimal frozen `process` shim, virtualized
 /// `Date`/`performance.now()`/`Math.random()`, WHATWG `Blob`/`File`/`FormData`/`Request`,
 /// and `crypto.subtle` HMAC, AES-GCM, PBKDF2, HKDF, RSASSA-PKCS1-v1_5 verify, and Ed25519.
-pub(crate) const TYPESCRIPT_RUNTIME: u32 = 19;
+/// 20: `fetch`'s `exactStreamOpen` (LLP 1016.000 D12), which an older prelude would ignore,
+/// delivering no `open` head event when an HTTP stream opens.
+/// 21: `acknowledgeShare(id)` (LLP 1133.024 D3), which an older prelude does not expose.
+pub(crate) const TYPESCRIPT_RUNTIME: u32 = 21;
 
 /// What each runtime past the first added that a bundle names to use (see
 /// [`TYPESCRIPT_RUNTIME`]): a `fetch` option an older prelude would ignore,
@@ -109,7 +112,9 @@ pub(crate) const TYPESCRIPT_RUNTIME: u32 = 19;
 /// `Response` now needs 8, as do constructors whose readable side can become
 /// a request body. `structuredClone` names none of them. 10 is read from the
 /// grants, not the bundle.
-const RUNTIME_OPTIONS: [(u32, &str); 36] = [
+const RUNTIME_OPTIONS: [(u32, &str); 38] = [
+    (21, "acknowledgeShare"),
+    (20, "exactStreamOpen"),
     (19, "FormData"),
     (19, "RSASSA-PKCS1-v1_5"),
     (19, "AES-GCM"),
@@ -811,6 +816,11 @@ pub(crate) fn compatibility_with_trust(
         "store": { "L": store, "acceptedKinds": if binary_only { vec![] } else { kinds } },
         "app": manifest.id,
     });
+    if matches!(module_platform, "ios" | "android") {
+        if let Some(cover) = manifest.json.pointer("/media_session/default_artwork") {
+            inputs["capabilities"]["defaultMediaArtwork"] = cover.clone();
+        }
+    }
     if platform == "android" {
         if let Some(schemes) = manifest.json.pointer("/open_url/schemes") {
             inputs["capabilities"]["openUrlSchemes"] = schemes.clone();
@@ -824,12 +834,11 @@ pub(crate) fn compatibility_with_trust(
     if matches!(platform, "macos" | "ios") {
         // A share target's claim is `ExactSharing`'s (LLP 1133.024), which
         // the composition links for it; an app without one has no key.
-        if manifest
-            .json
-            .get("share_target")
-            .is_some_and(|t| !t.is_null())
-        {
+        if let Some(target) = manifest.json.get("share_target").filter(|t| !t.is_null()) {
             inputs["shareTarget"] = Value::Bool(true);
+            if target.get("claim").and_then(Value::as_str) == Some("acknowledged") {
+                inputs["shareTargetClaim"] = Value::String("acknowledged".into());
+            }
         }
         if let Some(handlers) = manifest.json.get("protocol_handlers") {
             if !handlers.as_array().is_some_and(Vec::is_empty) {

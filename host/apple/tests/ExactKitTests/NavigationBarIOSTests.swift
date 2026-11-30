@@ -583,9 +583,12 @@ final class NavigationBarIOSTests: XCTestCase {
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
         let header = try node(session, "header-home")
         let search = try XCTUnwrap(route.navigationItem.searchController)
+        let authored = try XCTUnwrap(route.search?.field)
         search.isActive = true
         XCTAssertTrue(search.searchBar.searchTextField.becomeFirstResponder())
         until("native search is presented") { search.isActive && !search.isBeingPresented }
+        let retired: UITextField = search.searchBar.searchTextField
+        XCTAssertTrue((retired.pasteDelegate as AnyObject?) === authored, "the field that edits pastes through the authored one")
         p.apply(wireBatch([["op": "style", "id": Int(header.id), "style": ["appearance": "none", "written": ["appearance"]]]]))
         until("native search is retired") { !search.isActive && search.presentingViewController == nil }
         XCTAssertFalse(search.searchBar.searchTextField.isFirstResponder)
@@ -594,6 +597,7 @@ final class NavigationBarIOSTests: XCTestCase {
         XCTAssertNil(route.navigationItem.titleView)
         XCTAssertTrue(nav.isNavigationBarHidden)
         XCTAssertFalse(header.isHidden)
+        XCTAssertFalse((retired.pasteDelegate as AnyObject?) === authored, "the retired field pastes through the authored one no longer")
         p.apply(wireBatch([["op": "style", "id": Int(header.id), "style": ["appearance": "auto", "written": ["appearance"]]]]))
         XCTAssertNotNil(route.navigationItem.searchController)
         XCTAssertFalse(nav.isNavigationBarHidden)
@@ -877,7 +881,8 @@ final class NavigationBarIOSTests: XCTestCase {
         waitFor("Enter submits the header search") { (state(session, "querySubmissions") as? Int ?? 0) > 0 }
         XCTAssertEqual(state(session, "querySubmissions") as? Int, 1)
         XCTAssertEqual(state(session, "submittedQuery") as? String, "abc")
-        XCTAssertFalse(field.isFirstResponder, "Search puts the keyboard away")
+        // Once UIKit's move into search ends, which the agent's clock may still hold (`HeaderSearch.resign`)
+        until("Search puts the keyboard away") { !field.isFirstResponder }
         XCTAssertEqual(search.searchBar.text, "abc")
         XCTAssertEqual(state(session, "query") as? String, "abc")
         search.searchBar.text = "projected"
@@ -1405,7 +1410,8 @@ final class NavigationBarIOSTests: XCTestCase {
         session.presenter.focusElement(["action-search"])
         XCTAssertTrue(search.searchBar.searchTextField.isFirstResponder)
         session.presenter.blurElement(["action-search"])
-        XCTAssertFalse(search.searchBar.searchTextField.isFirstResponder)
+        // In a scene's window UIKit moves the bar into search in a transition, and the blur waits for it (`HeaderSearch.resign`)
+        until("the blur ends the field's editing") { !search.searchBar.searchTextField.isFirstResponder }
     }
 
     /// iOS 26 lifts a bottom search field above the keyboard only with no

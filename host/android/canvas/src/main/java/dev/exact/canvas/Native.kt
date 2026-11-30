@@ -187,15 +187,24 @@ object Native {
      * the scroller's travel, and drops one sent under a revision the app's own scroll has moved on from. */
     @JvmStatic external fun scrolled(id: Int, dx: Float, dy: Float, rev: Int)
     /** A drag is at ([x], [y]) px (LLP 1094.001 D5): exact2 sends the nodes under it their `dragenter` and
-     * `dragleave`. */
-    @JvmStatic external fun dragOver(x: Float, y: Float)
+     * `dragleave`, and their `dragover` at the next frame (LLP 1094.000 D18); [files] says whether its description
+     * names a file type. */
+    @JvmStatic external fun dragOver(x: Float, y: Float, files: Boolean)
+    /** The drag's exit from the page view was reported, which [dragLeft] ends on a later turn unless the drag comes
+     * over a hosted field: exact2 sends no `dragover` until the drag is reported again (LLP 1094.000 D18). */
+    @JvmStatic external fun dragPaused()
     /** The drag left the window or was cancelled: the nodes under it hear their leave. */
     @JvmStatic external fun dragLeft()
     /** A field took the drop at ([x], [y]) px: the nodes under the drag there hear the enters it waited for, then
      * their leave. */
     @JvmStatic external fun dragDropped(x: Float, y: Float)
-    /** The drag was released at ([x], [y]) px before its items arrive: the drop's number, 0 when nothing takes it. */
-    @JvmStatic external fun dropReleased(x: Float, y: Float): Int
+    /** The platform began lift [lift] (LLP 1094.000 D16): its node hears `dragstart`. */
+    @JvmStatic external fun liftBegan(lift: Int)
+    /** Lift [lift] ended, a destination taking it or not ([taken]): its node hears `dragend`. */
+    @JvmStatic external fun liftEnded(lift: Int, taken: Boolean)
+    /** The drag, the app's own lift [lift] or another app's (0), was released at ([x], [y]) px before its items
+     * arrive: the drop's number, 0 when nothing takes it. */
+    @JvmStatic external fun dropReleased(x: Float, y: Float, lift: Int): Int
     /** Who takes a drop Android gives field [id]'s view at ([x], [y]) px: -1 not the field (another node is painted
      * there, or the field takes no touch), else 0 the field, 1 its own node, 2 one above it. */
     @JvmStatic external fun fieldDrop(id: Int, x: Float, y: Float): Int
@@ -369,6 +378,8 @@ object Native {
     @JvmStatic external fun pictureChanged(source: String, revoked: Boolean)
     /** Activity visibility and the process's execution eligibility. On the host's thread. */
     @JvmStatic external fun hidden(hidden: Boolean, eligible: Boolean)
+    /** Retire idle HTTP keep-alive pools after Android replaces the default network. Any thread. */
+    @JvmStatic external fun resetHttpPool()
     /** The reader drew a frame of the running generation, which makes its boot good (LLP 1030.006 D5); whether to say
      * so again after the next. On the exact thread. */
     @JvmStatic external fun drew(): Boolean

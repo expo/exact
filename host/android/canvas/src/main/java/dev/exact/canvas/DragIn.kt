@@ -36,6 +36,8 @@ internal class DragIn(private val root: View) {
 
     /** Whether the drag carries a file, text or a link, as its description says ([carries]). */
     private var carries = false
+    /** Whether the drag's description names a file type, which decides whether a field keeps it (LLP 1094.000 D18). */
+    private var files = false
 
     /** Whether the drag owes exact2 no leave at its end: it was released, or a field took it. */
     private var settled = false
@@ -49,7 +51,9 @@ internal class DragIn(private val root: View) {
     /** The root's drag event: whether it takes it. */
     fun heard(event: DragEvent): Boolean {
         when (event.action) {
-            DragEvent.ACTION_DRAG_STARTED -> { dragging = true; settled = false; carries = carries(event.clipDescription) }
+            DragEvent.ACTION_DRAG_STARTED -> {
+                dragging = true; settled = false; carries = carries(event.clipDescription); files = describesFile(event.clipDescription)
+            }
             DragEvent.ACTION_DRAG_LOCATION -> inPage(root, event).let { (x, y) -> over(x, y) }
             DragEvent.ACTION_DRAG_EXITED -> exited()
             DragEvent.ACTION_DROP -> inPage(root, event).let { (x, y) -> return drop(event, x, y) }
@@ -57,6 +61,12 @@ internal class DragIn(private val root: View) {
                 dragging = false
                 main.removeCallbacks(exit)
                 if (carries && !settled) Exact.dragLeft()
+                // This window's own lift ended, after the leaves it owes: its node hears `dragend` once Android's
+                // call returns, a destination having taken it or not (LLP 1094.000 D16). The event is pooled, so its
+                // result is read now.
+                val lift = own(event)
+                val taken = event.result
+                if (lift != 0) main.post { Exact.liftEnded(lift, taken) }
             }
         }
         return true
@@ -102,6 +112,9 @@ internal class DragIn(private val root: View) {
         if (carries) Exact.dragDropped(landed.first, landed.second)
     }
 
+    /** The number of this window's own lift [event] is, 0 for another window's or app's drag. */
+    private fun own(event: DragEvent): Int = (event.localState as? DragOut.Lift)?.takeIf { it.owner === root.context }?.id ?: 0
+
     /** [event]'s point, which Android gives in [from]'s own pixels, in the page view's. */
     private fun inPage(from: View, event: DragEvent): Pair<Float, Float> {
         val target = page ?: root
@@ -114,11 +127,12 @@ internal class DragIn(private val root: View) {
     /** The drag is at ([x], [y]) in the page view's pixels. */
     private fun over(x: Float, y: Float) {
         main.removeCallbacks(exit)
-        if (carries) Exact.dragOver(x, y)
+        if (carries) Exact.dragOver(x, y, files)
     }
 
     private fun exited() {
         main.removeCallbacks(exit)
+        if (carries && !settled) Exact.dragPaused()
         main.post(exit)
     }
 
@@ -133,7 +147,7 @@ internal class DragIn(private val root: View) {
         val clip = event.clipData
         if (!carries || clip == null) return false
         settled = true
-        val id = Exact.dropReleased(x, y)
+        val id = Exact.dropReleased(x, y, own(event))
         if (id == 0) return false
         val items = DropItems.read(clip)
         if (items.files.isEmpty()) {
@@ -155,7 +169,7 @@ internal class DragIn(private val root: View) {
             grant = (root.context as? Activity)?.requestDragAndDropPermissions(event)
             // Another app's files are read under the drop's grant alone: one the app could read with its own rights is
             // still not given to it by a drag. The app's own drags need none.
-            if (grant == null && event.localState !== DragOut.OWN) {
+            if (grant == null && event.localState !is DragOut.Lift) {
                 said += "drop: Android granted no read permission for its files, so it delivers its text and link alone"
                 land(emptyList())
                 return true
@@ -194,6 +208,9 @@ internal class DragIn(private val root: View) {
 
         /** Whether a drag with [description] carries a file, text or a link: one that carries none finds no target. */
         fun carries(description: ClipDescription?): Boolean = types(description).any { text(it) || file(it) }
+
+        /** Whether a drag with [description] names a file type: a field keeps one that names none (D2). */
+        fun describesFile(description: ClipDescription?): Boolean = types(description).any(::file)
 
         /** Whether [clip] holds a `content:` item that is no text by its provider's type: a file, which a field gives
          * to the node above it, where a text file is the field's (D2). */

@@ -1,5 +1,4 @@
 //! The runner: boot, actions, events, resources, timers, the clock.
-//!
 //! @ref LLP 1004 D3 (the refusal tuple) / D4 (the data seam) / D5 (restart)
 //! Each event settles derives and changed resource arguments, evaluates all
 //! sites, and applies one atomic kernel batch; hosts then lay out and paint.
@@ -17,6 +16,7 @@ mod background;
 mod commit;
 mod console;
 mod drag_files;
+mod drag_html;
 pub use console::Console;
 mod completion;
 mod control;
@@ -42,7 +42,7 @@ pub use field::{FieldSelection, InputDetails, SelectionDirection};
 mod host_kinds;
 pub use host_kinds::{HistorySwipe, ScrollDrag};
 mod pointer;
-pub use pointer::{AtomEvent, DropEvent, MouseEvent, PointerEvent, WheelEvent};
+pub use pointer::{AtomEvent, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent};
 mod intersect;
 mod mounted_reorder;
 mod reorder;
@@ -173,6 +173,7 @@ pub use wakes::WakeHow;
 mod abort_tests;
 mod canvas_performance;
 mod split;
+mod stream_fixture_spec;
 mod surface_record;
 mod text_axes;
 mod time;
@@ -190,7 +191,7 @@ pub use carry::Carried;
 pub use checkpoint::Checkpoint;
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
 use exact_plan::{ActionsId, Code, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
-pub use router::{launch_matches, routing, RouterChange, Routing};
+pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
 pub use split::{press_writes_router, RouteInspector, StackSplit};
 pub use uploads::{UploadEnd, UploadMark};
 
@@ -315,6 +316,10 @@ struct PendingReq {
     held: bool,
     long_poll: bool,
     replied: bool,
+    /// A scripted stream fixture delivered its open batch (or opened empty/parked):
+    /// `clock data` no longer waits on it while `pending(r)` still waits for the first mapped value.
+    fixture_opened: bool,
+    stream_meta: Option<Box<advance::stream_fixtures::StreamReqMeta>>,
     /// Never sent: when a resource an overrun refused is asked again (`overrun.rs`).
     reask_at: Option<f64>,
     /// The launch's own ask (its target was in `Runner::launch` when asked),
@@ -348,7 +353,11 @@ impl PendingReq {
     /// Waited on by a clock (a jump, `clock settle`, `clock data`): in flight, not held (D8, D9),
     /// not a re-ask's wait (no I/O: the agent's settle goes to its time, `overrun.rs`).
     fn waited(&self) -> bool {
-        self.in_flight() && !self.quiet() && !self.replied && self.reask_at.is_none()
+        self.in_flight()
+            && !self.quiet()
+            && !self.replied
+            && !self.fixture_opened
+            && self.reask_at.is_none()
     }
 
     /// A request with effects the host has not refused at admission, and no
@@ -601,10 +610,10 @@ pub struct Runner<D: DataSource> {
     geometry: geometry_facts::Facts,
     // @ref LLP 1069.000 D2 — visibility, connectivity, the share sheet.
     platform: crate::page::Platform,
-    // @ref LLP 1094.000 D2 — each node's standing drag refusals, by its url
-    // or its files, each by what was refused, so a refusal is journaled once
-    // while it stands.
-    drag_refused: std::collections::HashMap<(exact_kernel::ViewId, bool), Vec<String>>,
+    // @ref LLP 1094.000 D2, D19 — each node's standing drag refusals by part, each journaled once while it
+    // stands, and its formatted text as bound with what it is admitted against.
+    drag_refused: std::collections::HashMap<(ViewId, drag_files::DragPart), Vec<String>>,
+    drag_html: std::collections::HashMap<ViewId, drag_html::DragHtml>,
     page: crate::page::Page,
     presented: crate::page::Presented, // `exactPage().presented` (LLP 1069.000 D2)
     window_name: String,               // the page's `name` (LLP 1030.004 D2)
@@ -640,7 +649,8 @@ pub struct Runner<D: DataSource> {
     held: held::Held,
     fonts: std::rc::Rc<std::cell::RefCell<crate::bridge::RuntimeFonts>>,
     /// Auth sessions (LLP 1069.006): live ones, and answers to deliver.
-    auth: crate::auth::Sessions,
+    pub(crate) auth: crate::auth::Sessions,
+    pub(crate) share_ack: crate::share_ack::PendingAcks,
     /// The device capabilities linked (LLP 1047 D3): [`DeviceLinks`].
     device_links: DeviceLinks<D>,
     /// The view whose event is being dispatched, stamped on the commands
@@ -796,11 +806,11 @@ impl<D: DataSource> Runner<D> {
         }
         let same_logic = carried.is_none_or(|c| c.data_revision.as_deref() == data.revision());
         data.bind(plan);
-        // A cold boot forgets the kept answers no resource seeds (`kept::obsolete`); an
-        // app granting Health forgets them all, at every boot (LLP 1069.008.000 D7).
+        // A cold boot forgets the kept answers no resource seeds (`kept::obsolete`); an app
+        // granting Health, at every boot, each not kept under `keep` (LLP 1069.008.000 D7).
         let private = crate::device::keeps_no_answers(data.grants());
         let obsolete_kept = match carried {
-            _ if private => kept::all(snapshot.iter().map(|(name, _)| name)),
+            _ if private => kept::unmarked(plan, &snapshot),
             None => kept::obsolete(plan, snapshot.iter().map(|(name, _)| name)),
             Some(_) => Vec::new(),
         };
@@ -818,7 +828,7 @@ impl<D: DataSource> Runner<D> {
                 let compatible = same_logic && kept::compatible_on_reload(plan, carried, resource);
                 let transient =
                     (plan.resources.iter()).any(|r| r.transient && plan.str(r.name) == resource);
-                if private || !compatible || transient {
+                if !compatible || transient {
                     store.forget_kept(name);
                 }
             }
@@ -1001,6 +1011,7 @@ impl<D: DataSource> Runner<D> {
             place: launched_place.clone().unwrap_or_default(),
             platform: crate::page::Platform::at_boot(),
             drag_refused: Default::default(),
+            drag_html: Default::default(),
             window_name: crate::time::launch_window_name(),
             host_direction: crate::time::launch_direction(),
             surface_records: Default::default(),
@@ -1030,6 +1041,7 @@ impl<D: DataSource> Runner<D> {
             device_holds: Vec::new(),
             held_replies: Vec::new(),
             auth: Default::default(),
+            share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,
             journal_start: 0,
@@ -1040,6 +1052,7 @@ impl<D: DataSource> Runner<D> {
         };
         runner.seams.modules.launch_substitutes(&mut runner)?;
         runner.record_replacement(carried);
+        runner.restore_carried_share(carried);
         runner.init_slots(carried, launch)?;
         runner.carry_modes(carried.map_or(&[], |c| &c.modes));
         runner.ask_kept_scheme();
@@ -1067,9 +1080,10 @@ impl<D: DataSource> Runner<D> {
         // placeholder is the fallback (settlement); either way the resource is asked again at
         // `data_ready`.
         let ready = runner.data.ready();
-        runner.keeping.on = !private && (!ready || carried.is_some_and(|c| c.keeps_answers));
-        runner.seed_at_boot(&seeded, ready, private);
-        runner.carry_waiting_in(carried.filter(|_| same_logic), private);
+        runner.keeping.on = !ready || carried.is_some_and(|c| c.keeps_answers);
+        runner.keeping.private = private;
+        runner.seed_at_boot(&seeded, ready);
+        runner.carry_waiting_in(carried.filter(|_| same_logic));
         // A seeded answer asked again, an open stream's or, on a device with
         // its own store, a store reader's, shows until it answers: asked now
         // when its source can answer, else at `data_ready`.
@@ -1144,11 +1158,6 @@ impl<D: DataSource> Runner<D> {
         runner.roles.install();
         runner.origins.booted();
         Ok(runner)
-    }
-
-    /// The auth sessions this runner keeps (LLP 1069.006; [`crate::auth`]).
-    pub fn auth_mut(&mut self) -> &mut crate::auth::Sessions {
-        &mut self.auth
     }
 
     /// Append a line to the journal the agent API's `logs` reads, stamped
@@ -1335,6 +1344,20 @@ impl<D: DataSource> Runner<D> {
             .collect()
     }
 
+    /// Whether a live view handles any of `kinds`, from the views the runner
+    /// created, without collecting them (LLP 1094.000 D15: a window whose
+    /// nodes hear a drag's events scrolls under a drag).
+    pub fn hears_any(&self, kinds: &[EventKind]) -> bool {
+        self.ids.sites().any(|(view, node)| {
+            let handlers = self.plan.node(node).handlers;
+            handlers.len > 0
+                && handlers
+                    .iter()
+                    .any(|h| kinds.contains(&self.plan.handler(h).event))
+                && self.kernel.node(view).is_some()
+        })
+    }
+
     /// All live listener declarations (bulk host creation), from the views
     /// the runner created — no tree walk.
     pub fn handlers(&self) -> exact_kernel::SortedMap<ViewId, Vec<EventKind>> {
@@ -1411,11 +1434,9 @@ impl<D: DataSource> Runner<D> {
         self.full = full;
     }
 
-    /// Rebind a list row that leaves the window to the item the window
-    /// needs next, instead of destroying it and building one (LLP 1078; off
-    /// by default). The receipts name every view of a rebound row
-    /// `renewed`: a host that turns this on resets what it keeps by view
-    /// for each of them, as for a new one.
+    /// Rebind a list row that leaves the window to the item the window needs next, instead of destroying it and
+    /// building one (LLP 1078; off by default). The receipts name every view of a rebound row `renewed`: a host that
+    /// turns this on resets what it keeps by view for each of them, as for a new one.
     pub fn set_row_reuse(&mut self, on: bool) {
         self.reuse = on;
     }
@@ -1467,6 +1488,10 @@ impl<D: DataSource> Runner<D> {
     fn eval(&self, code: Code, params: &[Value], frames: &[Frame]) -> Result<Value, RunnerError> {
         let env = self.env(params, frames);
         Ok(vm::eval(self.plan.code(code), &env, &[])?.value)
+    }
+    /// The auth sessions this runner keeps (LLP 1069.006; [`crate::auth`]).
+    pub fn auth_mut(&mut self) -> &mut crate::auth::Sessions {
+        &mut self.auth
     }
 }
 #[cfg(test)]

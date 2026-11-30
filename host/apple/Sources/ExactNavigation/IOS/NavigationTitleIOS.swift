@@ -597,7 +597,9 @@ extension NavigationHost {
         // Nested in a split's list column, the detail's column has its bar
         // hidden by UIKit, which shows its top in the list's: the route on top
         // decides that bar, under its own column's opt-outs (LLP 1127 D7)
-        if let split, nav === split.detail, split.nested { return showNavigationBar(split.list, for: c, animated: animated) }
+        if let ownerSplit = (split?.detail === nav ? split : tabSplits.values.first { $0.detail === nav }), ownerSplit.nested {
+            return showNavigationBar(ownerSplit.list, for: c, animated: animated)
+        }
         showNavigationBar(nav, for: c, animated: animated)
     }
 
@@ -612,15 +614,21 @@ extension NavigationHost {
             nav.navigationBar.tintColor = c?.node.ownAccent
             stack.barTint = c?.node.ownAccent
         }
-        guard !searching(c) else { return }
         let shows = c.map { routeShowsBar($0, in: $0.navigationController ?? nav) } ?? barShows(nav)
+        let inSearch = searching(c)
+        // UIKit owns bar visibility while a route's search is active (`hidesNavigationBarDuringPresentation`),
+        // except when Exact itself hid the bar for a bar-less route pushed over that search and is restoring it.
+        if inSearch { guard shows, stack.hidBar else { return } }
+        stack.hidBar = !shows
         guard nav.isNavigationBarHidden == shows else { return }
         nav.setNavigationBarHidden(!shows, animated: animated)
+        // A zoom's cancelled pop leaves the bar it hid at alpha 0, shown again but invisible.
+        if shows, nav.transitionCoordinator?.isCancelled == true { nav.navigationBar.alpha = 1 }
         // A bar that comes back for a large title (a route with no bar turned
         // into a sign-in form) opens it over a scroller at its start, as a
         // first screen's opens; left to UIKit, it came back inline.
         #if !os(tvOS)
-        guard shows, let c, c.navigationItem.largeTitleDisplayMode == .always else { return }
+        guard shows, !inSearch, let c, c.navigationItem.largeTitleDisplayMode == .always else { return }
         let open = { [weak self, weak c] in
             guard let self, let c, let sv = self.contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
             self.restAtTop(sv, in: c)

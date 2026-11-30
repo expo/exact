@@ -104,15 +104,25 @@ pub(in crate::window) enum Heard {
     Over {
         number: u64,
         point: (f32, f32),
+        copy: bool,
     },
     Left,
     Dropped {
         number: u64,
         point: (f32, f32),
+        lift: Option<u32>,
     },
     Landed {
         number: u64,
         landing: Landing,
+    },
+    /// The compositor began lift `lift` (LLP 1094.000 D16): its node hears
+    /// `dragstart` before the window hears the drag over it.
+    LiftBegan(u32),
+    /// Lift `lift` ended, a destination taking it or not.
+    LiftEnded {
+        lift: u32,
+        taken: bool,
     },
     Journal(String),
 }
@@ -136,6 +146,7 @@ enum Command {
     },
     Lift {
         press: Press,
+        lift: u32,
         offers: Vec<(&'static str, Arc<[u8]>)>,
         files: Option<lift::Files>,
         icon: Option<lift::Icon>,
@@ -231,7 +242,14 @@ impl Drops {
     /// Tell the presenter what the listener heard, and send back its answer.
     pub(super) fn heard<D: DataSource>(&mut self, p: &mut Presenter<D>, heard: Heard) {
         match heard {
-            Heard::Over { number, point } => {
+            Heard::Over {
+                number,
+                point,
+                copy,
+            } => {
+                // What the drag offers, which `dragover`'s answer reads (LLP 1094.000 D18): only an Android field asks
+                // whether it carries files
+                p.drag_offer(false, copy);
                 let takes = self
                     .hover
                     .take()
@@ -242,16 +260,20 @@ impl Drops {
                     point,
                     takes,
                 });
-                self.answer(p);
+                self.answer(p, true);
             }
             Heard::Left => {
                 self.hover = None;
                 p.drag_left();
             }
-            Heard::Dropped { number, point } => {
+            Heard::Dropped {
+                number,
+                point,
+                lift,
+            } => {
                 self.hover = None;
                 // Drops still waiting are about to land, as this one ended their wait
-                let id = p.drop_released_behind(point, p.modifiers());
+                let id = p.drop_released_behind(point, p.modifiers(), lift);
                 self.send(Command::Released { number, id });
             }
             Heard::Landed { number, landing } => {
@@ -269,28 +291,46 @@ impl Drops {
                     delivered: delivered.is_some(),
                 });
             }
+            Heard::LiftBegan(lift) => p.lift_began(lift, p.modifiers()),
+            Heard::LiftEnded { lift, taken } => p.lift_ended(lift, taken, p.modifiers()),
             Heard::Journal(line) => p.host_mut().log(line),
             // The window's input hears these
             Heard::Pointer { .. } | Heard::Ended(_) | Heard::Gone => {}
         }
     }
 
+    /// The listener ended: a drag it followed is over for the window, so
+    /// nothing asks the presenter about it again, and a scroller it was held
+    /// near stops (LLP 1094.000 D15).
+    pub(super) fn gone<D: DataSource>(&mut self, p: &mut Presenter<D>) {
+        if self.hover.take().is_some() {
+            p.drag_left();
+        }
+        // Nothing more arrives or ends through it: its drops fail and its lifts end (LLP 1094.000 D16)
+        p.drags_gone();
+    }
+
     /// Ask the presenter again whether a node under a drag that has not
     /// moved takes the drop, as a commit may have changed it.
     pub(super) fn turn<D: DataSource>(&mut self, p: &mut Presenter<D>) {
         if self.hover.is_some() {
-            self.answer(p);
+            self.answer(p, false);
         }
     }
 
-    /// The drag is where it is: the presenter hears it, and the listener
-    /// hears whether a node there takes the drop when that changed.
-    fn answer<D: DataSource>(&mut self, p: &mut Presenter<D>) {
+    /// The drag is where it is: on a report the presenter hears it, and on
+    /// every turn the listener hears whether a node there takes the drop
+    /// when that changed, which a commit may change though nothing moved.
+    fn answer<D: DataSource>(&mut self, p: &mut Presenter<D>, report: bool) {
         let Some(hover) = self.hover.as_ref() else {
             return;
         };
         let (number, point) = (hover.number, hover.point);
-        let takes = p.drag_over(point, p.modifiers()).is_some();
+        let takes = if report {
+            p.drag_over(point, p.modifiers()).is_some()
+        } else {
+            p.drag_takes()
+        };
         if let Some(hover) = self.hover.as_mut().filter(|h| h.takes != Some(takes)) {
             hover.takes = Some(takes);
             self.send(Command::Takes { number, takes });
@@ -358,7 +398,7 @@ struct Seat {
 
 /// A drag the window follows, on the device it entered by. `accepted` is
 /// the type the window last accepted it as, which decides whether its drop
-/// may be finished.
+/// may be finished; `lift` the window's own lift it is (LLP 1094.000 D16).
 struct Drag {
     number: u64,
     device: ObjectId,
@@ -367,6 +407,10 @@ struct Drag {
     wanted: Wanted,
     point: (f32, f32),
     accepted: Option<String>,
+    lift: Option<u32>,
+    /// Whether its source may allow a copy, the one action the window
+    /// takes: one that allows none is followed, and never accepted.
+    copy: bool,
 }
 
 /// A drop the presenter was told of, kept until it is delivered or
@@ -677,7 +721,7 @@ impl Listener {
             match command {
                 Command::Takes { number, takes } => {
                     if let Some(drag) = self.drag.as_mut().filter(|d| d.number == number) {
-                        let mime = takes
+                        let mime = (takes && drag.copy)
                             .then(|| drag.wanted.first())
                             .flatten()
                             .map(str::to_owned);
@@ -714,10 +758,11 @@ impl Listener {
                 }
                 Command::Lift {
                     press,
+                    lift,
                     offers,
                     files,
                     icon,
-                } => self.lift(press, offers, files, icon),
+                } => self.lift(press, lift, offers, files, icon),
                 Command::Landed { number, delivered } => {
                     let Some(at) = self.released.iter().position(|r| r.drag.number == number)
                     else {
@@ -1071,13 +1116,14 @@ impl Dispatch<WlDataDevice, ()> for Listener {
                     .data::<Offered>()
                     .and_then(|o| o.types.lock().ok().map(|t| t.clone()))
                     .unwrap_or_default();
-                // A decoration's surface takes no drag, and neither does a drag that allows no copy or offers
-                // nothing exact2 reads
-                let wanted = (state.drag.is_none()
-                    && surface.id() == state.surface
-                    && Offered::copies(&offer))
-                .then(|| Wanted::of(&types, sandbox::sandboxed()))
-                .flatten();
+                // The window's own lift's offer shows the compositor began it, which its node hears first
+                let lift = state.entered_by(&types);
+                // A decoration's surface takes no drag, and neither does a drag that offers nothing exact2 reads. One
+                // whose source allows no copy is followed, its nodes hearing it, and never accepted (LLP 1094.000 D18).
+                let wanted = (state.drag.is_none() && surface.id() == state.surface)
+                    .then(|| Wanted::of(&types, sandbox::sandboxed()))
+                    .flatten();
+                let copy = Offered::copies(&offer);
                 let Some(wanted) = wanted else {
                     offer.accept(serial, None);
                     match state.seat_of(device) {
@@ -1096,14 +1142,24 @@ impl Dispatch<WlDataDevice, ()> for Listener {
                     wanted,
                     point,
                     accepted: None,
+                    lift,
+                    copy,
                 });
-                state.tell(Heard::Over { number, point });
+                state.tell(Heard::Over {
+                    number,
+                    point,
+                    copy,
+                });
             }
             wl_data_device::Event::Motion { x, y, .. } if ours => {
                 if let Some(drag) = state.drag.as_mut() {
                     drag.point = (x as f32, y as f32);
-                    let (number, point) = (drag.number, drag.point);
-                    state.tell(Heard::Over { number, point });
+                    let (number, point, copy) = (drag.number, drag.point, drag.copy);
+                    state.tell(Heard::Over {
+                        number,
+                        point,
+                        copy,
+                    });
                 }
             }
             wl_data_device::Event::Leave => {
@@ -1125,8 +1181,12 @@ impl Dispatch<WlDataDevice, ()> for Listener {
                 if drag.accepted.is_some() && copy {
                     // The event loop takes this drop's target first; a drop still waiting then lands with what
                     // came, and this drop's enters wait for it there
-                    let (number, point) = (drag.number, drag.point);
-                    state.tell(Heard::Dropped { number, point });
+                    let (number, point, lift) = (drag.number, drag.point, drag.lift);
+                    state.tell(Heard::Dropped {
+                        number,
+                        point,
+                        lift,
+                    });
                     let journal = state.journal();
                     for released in &mut state.released {
                         released.progress.cut(&journal);

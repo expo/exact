@@ -519,13 +519,21 @@ impl<D: DataSource> Presenter<D> {
     ) {
         if id == PAGE {
             self.page = next;
+            self.host
+                .runner_mut()
+                .scrolled(None, f64::from(next.0), f64::from(next.1));
         } else {
             self.scroll.insert(id, next);
+            self.host
+                .runner_mut()
+                .scrolled(Some(id), f64::from(next.0), f64::from(next.1));
             self.scroll_end_input(id, from, completion);
             self.collection_scroll_input(id, from);
         }
         self.scroll_timelines();
         self.dirty = true;
+        // The scroll moved what a drag may be over (LLP 1094.000 D18)
+        self.drag_moved();
         if let Some(error) = self.refresh_transform_geometry() {
             self.host.log(error);
         }

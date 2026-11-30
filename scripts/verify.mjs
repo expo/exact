@@ -394,7 +394,7 @@ async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) 
       const run = r.check[i] ?? {}, vp = run.viewport ?? { w: size?.[0], h: size?.[1] }, kept = shot?.(vp, run.asked ?? run.scheme);
       // Every finding's line, which the check's text caps (`hidden`).
       const all = run.findings?.length && run.findings.every((f) => f.line) ? run.findings.map((f) => f.line) : null;
-      return { screen, size: [vp.w, vp.h], scheme: run.scheme, asked: run.asked, ...(kept ? { shot: kept } : {}), findings: run.findings ?? [], accepted: run.accepted ?? [], lines: [...failed, ...(all ?? g.lines)], hidden: all ? 0 : g.hidden, advice: g.advice };
+      return { screen, size: [vp.w, vp.h], scheme: run.scheme, asked: run.asked, ...(run.incomplete ? { incomplete: run.incomplete } : {}), ...(kept ? { shot: kept } : {}), findings: run.findings ?? [], accepted: run.accepted ?? [], lines: [...failed, ...(all ?? g.lines)], hidden: all ? 0 : g.hidden, advice: g.advice };
     }));
   }
   return Object.defineProperty(runs, 'ax', { value: read });
@@ -725,10 +725,10 @@ async function onDuo(app, { pick, remember = false, chosen = null, phoneUdid = n
  * transitions ended, then `check both`, its captures kept in `shots`. A run per scheme, `{ screen, size, scheme,
  * asked, shot, findings, lines, hidden }` (`lines`: check's own text for it, with a line for a resource that
  * failed), and at the phone's width what it shows (`seen`), for the relaunch, and its accessibility tree (`ax`). */
-async function checkAt(host, app, size, store, shots, { baseline = null } = {}) {
+async function checkAt(host, app, size, store, shots, { baseline = null, appServerUrl } = {}) {
   const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
   const fresh = { EXACT_AGENT_STORAGE_FRESH: '1', EXACT_AGENT_EPHEMERAL_PORT: '1' };
-  const s = await open({ host, app: app.selector, storage: store, env: fresh, ax: readsAx(host), ...(size ? { size } : hostOpen(host, app)) });
+  const s = await open({ host, app: app.selector, storage: store, appServerUrl, env: fresh, ax: readsAx(host), ...(size ? { size } : hostOpen(host, app)) });
   try {
     await s.clock('data');
     await s.clock('settle');
@@ -908,9 +908,9 @@ export function pinnedLaunch(test, defaults) {
 }
 
 /** What a fresh launch shows under `launch`'s facts on an empty scratch store, for `seen`'s comparison. */
-async function freshUnder(host, app, launch, store) {
+async function freshUnder(host, app, launch, store, appServerUrl) {
   const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
-  const s = await open({ host, app: app.selector, storage: store, env: { EXACT_AGENT_STORAGE_FRESH: '1', EXACT_AGENT_EPHEMERAL_PORT: '1', EXACT_STORE: 'memory' }, ax: readsAx(host), ...launchOf(launch), substitutes: launch?.substitutes, restoreSubstitutes: true, ...(host === 'web' ? { size: WEB_SIZES[0] } : hostOpen(host, app)) });
+  const s = await open({ host, app: app.selector, storage: store, appServerUrl, env: { EXACT_AGENT_STORAGE_FRESH: '1', EXACT_AGENT_EPHEMERAL_PORT: '1', EXACT_STORE: 'memory' }, ax: readsAx(host), ...launchOf(launch), substitutes: launch?.substitutes, restoreSubstitutes: true, ...(host === 'web' ? { size: WEB_SIZES[0] } : hostOpen(host, app)) });
   try {
     for (const [name, value] of Object.entries(preferencesOf(launch))) await s.prefer({ [name]: value });
     await s.clock('data');
@@ -926,9 +926,9 @@ async function freshUnder(host, app, launch, store) {
  * reached, as a `reload` relaunches), at the phone's width (iOS: the simulator's, with UIKit's bars), not emptied:
  * its first loads on real time, in REAL_STEP steps until nothing is in flight or REAL_MS pass, then its transitions
  * end; then `check both` (the web: at both widths, one capture kept). */
-async function relaunch(host, app, test, fresh, shots, { baseline = null } = {}) {
+async function relaunch(host, app, test, fresh, shots, { baseline = null, appServerUrl } = {}) {
   const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
-  const s = await open({ host, app: app.selector, storage: test.store, env: { EXACT_STORE: 'memory' }, ax: readsAx(host), ...launchOf(relaunchFacts(test)), substitutes: test.end.launch?.substitutes, restoreSubstitutes: true, ...(host === 'web' ? { size: WEB_SIZES[0], ...(test.end.port ? { port: test.end.port } : {}) } : hostOpen(host, app)) });
+  const s = await open({ host, app: app.selector, storage: test.store, appServerUrl, env: { EXACT_STORE: 'memory' }, ax: readsAx(host), ...launchOf(relaunchFacts(test)), substitutes: test.end.launch?.substitutes, restoreSubstitutes: true, ...(host === 'web' ? { size: WEB_SIZES[0], ...(test.end.port ? { port: test.end.port } : {}) } : hostOpen(host, app)) });
   try {
     for (const [name, value] of Object.entries(preferencesOf(test.end?.launch))) await s.prefer({ [name]: value });
     const started = performance.now(), b = (st) => (st.background?.queued ?? 0) + (st.background?.inFlight ?? 0);
@@ -1035,8 +1035,11 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
     }
   }
   // Every screen, launch and scheme in one group: each finding once, said where unless it was everywhere.
-  for (const e of checks.filter((c) => c.error)) { broken++; out.push(`check ${e.label}: could not drive: ${firstLine(e.error)}`); }
-  const runs = checks.filter((c) => !c.error && !c.unchecked);
+  for (const e of checks.filter((c) => c.error || c.incomplete)) {
+    broken++;
+    out.push(`check ${e.label ?? `${screenOf(e)} · ${schemeOf(e)}`}: ${e.error ? `could not drive: ${firstLine(e.error)}` : `incomplete: ${firstLine(e.incomplete)}`}`);
+  }
+  const runs = checks.filter((c) => !c.error && !c.incomplete && !c.unchecked);
   for (const l of new Set(checks.filter((c) => c.unchecked).flatMap((c) => c.lines))) { out.push(l); findings++; counted('failed resource'); }
   if (runs.length) {
     const shown = distinctFindings(runs), count = shown.length + Math.max(0, ...runs.map((r) => r.hidden));
@@ -1291,7 +1294,11 @@ async function deviceMain(argv, emitJSON, declined, ended) {
       const s = heldSize; heldSize = null;
       try { s.finish(); } finally { if (forgetSize) { forgetSize(); forgetSize = null; } }
     } else if (forgetSize) { forgetSize(); forgetSize = null; }
-    if (phoneKeyboard) { const kb = phoneKeyboard; phoneKeyboard = null; await kb.close().catch(() => {}); }
+    if (phoneKeyboard) {
+      const kb = phoneKeyboard;
+      phoneKeyboard = null;
+      try { await kb.close(); } catch {}
+    }
   };
   try {
     const wantsDuo = host === 'ios' && !scopedDuo && (app.manifest.host?.ios?.deviceFamily ?? ['iphone']).includes('iphone');
@@ -1329,7 +1336,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
       }
     }
     const baseline = heldSize?.baseline ?? null;
-    const launch = (size, n) => checkAt(host, app, size, host === 'web' ? `verify.${tag}.t${n}` : 'verify', shots, { baseline })
+    const launch = (size, n) => checkAt(host, app, size, host === 'web' ? `verify.${tag}.t${n}` : 'verify', shots, { baseline, appServerUrl: running?.url })
       .catch((e) => [{ size: null, label: size ? size.join('x') : host, error: e.message }]);
     // An app with a server opens its first screen before the tests write to it: an empty database's.
     if (running) {
@@ -1358,7 +1365,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
         if (different) {
           // Read the empty server at the relaunch's date before replay writes to it.
           if (running) await freshServer();
-          against = await freshUnder(host, app, relaunchFacts(chosen), host === 'web' ? `verify.${tag}.fresh` : 'verify');
+          against = await freshUnder(host, app, relaunchFacts(chosen), host === 'web' ? `verify.${tag}.fresh` : 'verify', running?.url);
           serverHealth();
           if (running) await freshServer();
         }
@@ -1375,7 +1382,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
             throw new Error(again.failures.join('\n') || again.end?.error || 'the chosen test did not leave a store');
           chosen = { ...chosen, ...again };
         }
-        const result = await relaunch(host, app, chosen, against, shots, { baseline });
+        const result = await relaunch(host, app, chosen, against, shots, { baseline, appServerUrl: running?.url });
         serverHealth();
         return result;
       })().catch((e) => ({ test: chosen.name, error: e.message }));
