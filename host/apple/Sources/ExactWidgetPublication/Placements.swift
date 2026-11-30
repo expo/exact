@@ -46,7 +46,7 @@ package enum WidgetPlacements {
             reloadedIn[kind] = activation
             reload(kind)
         }
-        let answer = WidgetPlacementRecords.answer(WidgetPlacementRecords.read(root: root)[kind], mark: marks[kind], root: root)
+        let answer = WidgetPlacementRecords.answer(WidgetPlacementRecords.read(kind: kind, root: root), mark: marks[kind], root: root)
         reply([
             "readAt": answer.readAt.map { $0 as Any } ?? NSNull(),
             "placements": answer.placements.map { $0.mapValues { $0.map { $0 as Any } ?? NSNull() } },

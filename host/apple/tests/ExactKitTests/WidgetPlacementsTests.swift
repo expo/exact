@@ -78,6 +78,49 @@ final class WidgetPlacementsTests: XCTestCase {
         XCTAssertEqual(extensionReads([piranesi]), .failed, "a write that fails is not taken for a kept read")
     }
 
+    func testEachKindOwnsItsFileIncludingLongKinds() throws {
+        let longKind = String(repeating: "A", count: 240)
+        XCTAssertEqual(extensionReads([piranesi]), .placements)
+        XCTAssertEqual(extensionReads([finished], kind: longKind), .placements)
+        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 2)
+        let records = try files.map { try JSONDecoder().decode(WidgetPlacementRecords.Record.self, from: Data(contentsOf: $0)) }
+        XCTAssertEqual(records.count, 2)
+        XCTAssertEqual(ask().books, ["b1"])
+        XCTAssertEqual(extensionReads([finished], kind: longKind), .readAt)
+        XCTAssertEqual(ask().books, ["b1"])
+    }
+
+    #if os(macOS)
+    func testTwoExtensionProcessesKeepBothKinds() throws {
+        let environment = ProcessInfo.processInfo.environment
+        if let directory = environment["EXACT_PLACEMENT_TEST_ROOT"], let kind = environment["EXACT_PLACEMENT_TEST_KIND"] {
+            for sequence in 1...30 {
+                let record = WidgetPlacementRecords.Record(parameters: ["book"], digest: "rows", listed: [["book": kind]], readAt: Double(sequence), order: .init(process: kind, sequence: UInt64(sequence)))
+                XCTAssertEqual(WidgetPlacementRecords.record(kind: kind, record, root: URL(fileURLWithPath: directory), appID: nil), sequence == 1 ? .placements : .readAt)
+            }
+            return
+        }
+        var processes: [Process] = []
+        let completed = expectation(description: "both extension processes exit")
+        completed.expectedFulfillmentCount = 2
+        for kind in ["progress", "cover"] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            process.arguments = ["xctest", "-XCTest", "ExactKitTests.WidgetPlacementsTests/testTwoExtensionProcessesKeepBothKinds", Bundle(for: Self.self).bundlePath]
+            process.environment = environment.merging(["EXACT_PLACEMENT_TEST_ROOT": root.path, "EXACT_PLACEMENT_TEST_KIND": kind]) { _, new in new }
+            process.terminationHandler = { _ in completed.fulfill() }
+            processes.append(process)
+            try process.run()
+        }
+        wait(for: [completed], timeout: 30)
+        for process in processes { XCTAssertEqual(process.terminationStatus, 0) }
+        XCTAssertEqual(ask().books, ["progress"])
+        XCTAssertEqual(ask(kind: "cover").books, ["cover"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+    #endif
+
     func testTheClockDoesNotOrderReads() {
         XCTAssertEqual(extensionReads([finished], order: 2), .placements)
         XCTAssertEqual(extensionReads([piranesi], order: 1), .kept, "a read that started first in the same millisecond")

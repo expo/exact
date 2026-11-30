@@ -1,6 +1,7 @@
 // @ref LLP 1126.005 D4 — the record of a kind's placed widgets, which the
 // widget extension writes to the App Group and the app answers from.
 import Foundation
+import CryptoKit
 
 public enum WidgetPlacementRecords {
     /// One read of WidgetKit's placed configurations of a kind.
@@ -115,11 +116,14 @@ public enum WidgetPlacementRecords {
     }
 
     private static let queue = DispatchQueue(label: "exact.widget-placements")
-    private static func file(_ root: URL) -> URL { root.appendingPathComponent("widget-placements.json") }
+    private static func file(_ root: URL, kind: String) -> URL {
+        let digest = SHA256.hash(data: Data(kind.utf8)).map { String(format: "%02x", $0) }.joined()
+        return root.appendingPathComponent("widget-placements-" + digest + ".json")
+    }
 
-    public static func read(root: URL?) -> [String: Record] {
-        guard let root, let data = try? Data(contentsOf: file(root)) else { return [:] }
-        return (try? JSONDecoder().decode([String: Record].self, from: data)) ?? [:]
+    public static func read(kind: String, root: URL?) -> Record? {
+        guard let root, let data = try? Data(contentsOf: file(root, kind: kind)) else { return nil }
+        return try? JSONDecoder().decode(Record.self, from: data)
     }
 
     public enum Write: Equatable {
@@ -140,13 +144,11 @@ public enum WidgetPlacementRecords {
     public static func record(kind: String, _ record: Record, root: URL?, appID: String?) -> Write {
         guard let root else { return .failed }
         return queue.sync {
-            var all = read(root: root)
-            let stored = all[kind]
+            let stored = read(kind: kind, root: root)
             if let stored, !record.order.follows(stored.order) { return .kept }
-            all[kind] = record
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            guard let data = try? encoder.encode(all), (try? data.write(to: file(root), options: .atomic)) != nil else { return .failed }
+            guard let data = try? encoder.encode(record), (try? data.write(to: file(root, kind: kind), options: .atomic)) != nil else { return .failed }
             if stored?.holdsTheSame(as: record) == true { return .readAt }
             if let appID {
                 CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName((appID + ".widget-placements") as CFString), nil, nil, true)
