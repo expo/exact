@@ -156,6 +156,21 @@ final class ContentIndexTests: XCTestCase {
                        "a saved id finds its own entry, not one equal to it in another form")
     }
 
+    func testCanonicallyEquivalentChildIdsKeepTheirOwnParents() {
+        let composed = "\u{e9}", decomposed = "e\u{301}"
+        let parents = JSONValue.from([
+            ["id": composed, "within": ["first"]],
+            ["id": decomposed, "within": ["second"]]
+        ])
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book(composed, "First", ""), book(decomposed, "Second", "")], within: parents))
+        for (id, parent) in [(composed, "first"), (decomposed, "second")] {
+            let entries = ExactContentIndex.query(kind: "book", ids: [id], matching: nil)
+            XCTAssertEqual(entries.count, 1)
+            XCTAssertEqual(entries.first?["within"] as? [String], [parent])
+        }
+        XCTAssertEqual(ExactContentIndex.set(kind: "book", [book(composed, "First", "")], within: JSONValue.from([["id": decomposed, "within": ["other"]]])), "TypeError")
+    }
+
     func testSetReplacesOneKindAndKeepsTheOthers() {
         XCTAssertNil(ExactContentIndex.set(kind: "book", [book("1", "Piranesi", "Susanna Clarke")]))
         XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("s", "Reading", "")]))

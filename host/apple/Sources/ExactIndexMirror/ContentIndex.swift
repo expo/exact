@@ -196,15 +196,15 @@ public enum ExactContentIndex {
     private static func placed(_ entries: [[String: JSONValue]], within: JSONValue) -> [[String: JSONValue]]? {
         if within == .null { return entries }
         guard case .array(let rows) = within else { return nil }
-        var parents: [String: JSONValue] = [:]
+        var parents: [Data: JSONValue] = [:]
         for row in rows {
             guard case .object(let fields) = row, let id = fields["id"]?.string, case .array(let list)? = fields["within"],
-                  list.allSatisfy({ $0.string?.isEmpty == false }), entries.contains(where: { $0["id"]?.string == id }) else { return nil }
-            parents[id] = fields["within"]
+                  list.allSatisfy({ $0.string?.isEmpty == false }), entries.contains(where: { $0["id"]?.string?.utf8.elementsEqual(id.utf8) == true }) else { return nil }
+            parents[Data(id.utf8)] = fields["within"]
         }
         return entries.map { entry in
             var entry = entry
-            if let list = entry["id"]?.string.flatMap({ parents[$0] }) { entry["within"] = list }
+            if let list = entry["id"]?.string.flatMap({ parents[Data($0.utf8)] }) { entry["within"] = list }
             return entry
         }
     }
