@@ -2597,32 +2597,41 @@ the largest min-content or max-content contribution of its items (CSS
 Flexbox §9.9.2). Asked for that width alone, Taffy laid the column out: each
 item's flex base size first, a height at the column's width, then each
 item's width at that height. `intrinsic_column_width` (`compute/flexbox.rs`)
-measures each in-flow item's width once instead (`InherentSize`, its sizing
-keyword's constraint, no height constraint), its percentage heights resolved
-against the column's inner height where that is definite; the item's padding
-and border floor its width, and its margins add to it. It applies to a
-single-line column asked for its width alone under a min-content or
-max-content constraint, without a ratio, replaced content, an overflow other
-than visible, or containment. An item with a ratio or replaced content
-leaves the column to the flex algorithm. In `bench/layout`'s feed, rows of an
-avatar beside a `flex: 1` column of wrapping texts, a changed text was
-measured seven times a layout, now four, and the layout takes 0.63 of the
-time it did. Most of the grid's ops, whose cells are columns, take 0.62 to
-0.72 of theirs.
+measures each in-flow item's width once instead (`InherentSize`, no height
+constraint); the item's padding and border floor its width, and its margins
+add to it. It applies to a single-line column asked for its width alone
+under a min-content or max-content constraint, without a ratio, replaced
+content, an overflow other than visible, or containment. In `bench/layout`'s
+feed, rows of an avatar beside a `flex: 1` column of wrapping texts, a
+changed text was measured seven times a layout, now four, and the layout
+takes 0.64 of the time it did. Most of the grid's ops, whose cells are
+columns, take 0.65 to 0.74 of theirs.
 
-Two trees lay out differently, and now as Chrome 159 does: in a 50px row
-beside a 200px `flex: none` sibling, a `flex: 1 1 0` column holding a column
-or a row with `flex-basis: 100px` around an item with a ratio (growing in
-the column, stretched in the row) is 0 wide, not 100. With `flex: 0 0 100px`
-on a nested wrapping column, the outer column is as wide as Chrome's, but the
-wrapping column is laid out 100 tall where Chrome's is 160, a difference
-outside this probe. Alternating rows and columns no longer ask any box more
+The flex algorithm measures each item's width at the height the item flexes
+to, and that height can change the width. So the probe reads its items'
+styles first and leaves the column to the flex algorithm wherever it could:
+an item with a ratio, replaced content, or a keyword width, minimum width or
+maximum width; and an item with children in a column whose height is known
+or bounded, where items grow and shrink, or whose own height comes from a
+flex basis or a bound, is neither `auto` nor a length, or that wraps its
+lines. A childless item's width reads no height. A box further inside can
+still read it: the flex algorithm resolves a percentage height in an item's
+child against the item's content height, and a ratio carries it to a width.
+There the width asked alone and the width of a two-axis answer differ, so
+`TaffyTree::cache_get` answers a flex column's width under an intrinsic
+constraint only from an entry for that width alone, as patch 73 does for a
+box with a ratio. Alternating rows and columns no longer ask any box more
 than nine sizes, so the tests of patch 72 that need such a box nest wrapping
 containers instead.
 
-**Held by** `compute/flexbox/intrinsic_tests.rs`
+**Held by** `compute/flexbox/intrinsic_tests.rs`:
 `a_column_s_intrinsic_width_is_its_largest_item_contribution` (the probe
-against the column laid out at both constraints) and the "flex column in a
-squeezed row" cases of `kernel/tests/it/fixtures/browser_intrinsic.tsv`
-against Chrome 159: a percentage height under the column's height that
-reaches a ratio, a nested wrapping column, and the two trees above.
+against the column laid out at both constraints),
+`a_column_whose_items_could_read_their_heights_keeps_the_flex_algorithm`
+(seven trees in which the probe answered otherwise, against the flex
+algorithm and Chrome 159) and
+`a_column_s_intrinsic_width_does_not_depend_on_the_axes_asked_first`; and the
+"flex column in a squeezed row" cases of
+`kernel/tests/it/fixtures/browser_intrinsic.tsv` against Chrome 159: a
+percentage height under the column's height that reaches a ratio, and a
+nested wrapping column.
