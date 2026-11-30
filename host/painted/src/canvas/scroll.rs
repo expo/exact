@@ -390,6 +390,33 @@ mod tests {
     }
 
     #[test]
+    fn scroll_timeline_consumer_prevents_shift_without_paint() {
+        let mut p = boot(&crate::test_plan(
+            r##"keyframes progress
+  from opacity=0.2
+  to opacity=1
+
+component App
+  view
+    box timeline-scope="--read" width=200 height=200 position="relative"
+      box testId="bar" width=200 height=10 background-color="#2563eb" animation="progress 1s linear both" animation-timeline="--read"
+      scroll testId="list" scroll-timeline="--read y" width=200 height=190
+        box height=600 flex-shrink=0
+"##,
+        ));
+        paint(&mut p);
+        let list = named(&p, "list");
+        let painted = Painted::capture(&p).unwrap();
+        assert!(painted.groups.iter().any(|(id, _)| *id == list));
+        p.reader_under(30., 50., 1.);
+        assert_eq!(p.reader_scrolled(list, (0., 100.), 0), Some((0., 100.)));
+        assert!(
+            painted.shift(&mut p, None, 1., false).is_none(),
+            "a scroll that updates a scroll-timeline consumer must repaint instead of shifting"
+        );
+    }
+
+    #[test]
     fn selection_marks_and_handles_follow_a_grouped_scroll() {
         let mut p = boot(&crate::test_plan(LIST));
         paint(&mut p);
