@@ -5350,7 +5350,7 @@ a Mac window's close button; nothing elsewhere). Before a window closes or the a
 quits, every element with a `beforeunload` handler hears it, DOM's event: an action
 that calls `preventDefault()` keeps the window open — the browser asks "Leave
 site?", a Mac or Windows app asks its own question — and `close()` closes the window once
-it is answered (studio diary R17). Any other element's `title` is HTML's tooltip. `scroll document` declares page scrolling. Route `render`/`activate`
+it is answered (studio diary R17). Any other element's `title` is HTML's tooltip. `scroll document` declares page scrolling; on the web it locks document scroll automatically behind an open modal `dialog`, `alertdialog` popover, `navigationPresentation="modal"` sheet, or `inert` subtree while keeping the reader's scroll position (do not toggle `scroll document=(not open)` to lock scrolling). Route `render`/`activate`
 policy belongs to the site's renderer/build pipeline; follow
 [the document fixture](../contract/corpus/document.contract) and
 LLP 1048.003. Do not claim SEO,
@@ -8158,7 +8158,9 @@ picture under the bar:
   that clips keeps it in its own box. To draw its content's background or picture under
   the bar, opt the sides out (`-exact-safe-area="left right"` on the route) and inset the
   rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`, and the same on
-  the right.
+  the right. The sides are zero on an upright phone, so a screen that turns them off and
+  pads nothing shows no fault there: the build names a route that turns a side off where
+  nothing in it reads that side's inset (`lower-safe-area-unpadded`).
 - Where the route's scroller starts at its top (a list under a large title), opt the
   top out and pad the scroller's first box: `-exact-safe-area="top"` on the route,
   `padding-top="var(--exact-safe-area-inset-top)"` on the hero. The scroller then

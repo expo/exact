@@ -96,6 +96,7 @@ mod text_decoration;
 mod text_shadow;
 mod text_stroke;
 mod tint;
+mod window_fade;
 pub(crate) mod zoom;
 use inline::{presented_color, presented_text_colors, text_backgrounds, text_palette};
 pub use presented::{PaintValues, Presented};
@@ -443,6 +444,8 @@ pub struct Painter {
     pub(crate) ripples: ripple::Ripples,
     /// Each symbol's `-exact-symbol-effect` (`symbol_effect.rs`).
     pub(crate) symbol_effects: symbol_effect::SymbolEffects,
+    /// `startViewTransition()`'s kept drawing and fade (`window_fade.rs`).
+    pub(crate) window: window_fade::WindowFade,
     /// The background the last box painted shows, its states' over its own,
     /// which its `background-clip: text` fills with (`text_clip`).
     clipped: Option<(ViewId, [u8; 4])>,
@@ -564,6 +567,7 @@ impl Painter {
             focus_presses: false,
             ripples: Default::default(),
             symbol_effects: Default::default(),
+            window: Default::default(),
             clipped: None,
             field_content: HashMap::new(),
             field_text: HashMap::new(),
@@ -814,6 +818,7 @@ impl Painter {
         self.paint_sheets(&mut walk);
         self.paint_ghost(&mut walk);
         self.paint_alert(&mut walk);
+        self.window_fade(&mut walk, page, last, target != FrameTarget::Geometry);
         self.rows_end();
         if let Some(menu) = &scene.menu {
             self.menu(menu);
