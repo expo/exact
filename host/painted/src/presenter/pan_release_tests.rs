@@ -136,3 +136,36 @@ fn a_cancelled_pan_releases_at_rest() {
     p.pointer_up(160., 100., 500.).unwrap();
     assert_eq!(out(&p), vec![60., 60., 0., 2., 1.]);
 }
+
+#[test]
+fn batched_pan_samples_preserve_release_velocity_without_extra_pan_dispatches() {
+    let mut p = boot(
+        r#"component App
+  state x = 0
+  state moves = 0
+  state vx = 0
+  state releases = 0
+  action moved(dx: number, dy: number)
+    x = x + dx
+    moves = moves + 1
+  action released(sx: number, sy: number)
+    vx = sx
+    releases = releases + 1
+  view
+    column width=400 height=500
+      box testId="card" width=400 height=300 pan=moved panrelease=released touch-action="none"
+      text `${x} ${moves} ${vx} ${releases}` testId="out"
+"#,
+    );
+    assert!(p.pointer_down(100., 100., 0.).unwrap());
+    for i in 1..=4 {
+        assert!(p.record_pan_sample(100. + 20. * i as f32, 100., 16. * i as f64));
+    }
+    p.pointer_move(200., 100., 80.).unwrap();
+    p.pointer_up(200., 100., 80.).unwrap();
+    let [x, moves, vx, releases] = out(&p)[..] else {
+        panic!()
+    };
+    assert_eq!((x, moves, releases), (100., 1., 1.));
+    assert!((vx - 1250.).abs() <= 1., "{vx}");
+}

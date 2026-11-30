@@ -425,7 +425,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         }
     }
     /** A frame that draws what moved, with nothing recorded again. */
-    internal fun tick() { ticker?.invalidate() }
+    internal fun tick() { ticker?.invalidate(); warmer.drew() }
     /** The view's own drawing is recorded again from the last stream (what it names changed). */
     internal fun again() { invalidate() }
 
@@ -452,7 +452,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         shared.draw(canvas)
         textSelection.draw(canvas)
         android.os.Trace.endSection()
-        presents.drew()
+        presents.drew(); warmer.drew()
         // The first frame after startup counts even with no page ops (an empty page, or only bars).
         // Its mark goes before any turn this frame schedules.
         // Asynchronous: a traversal this frame schedules (rows made on the worker draw at the next) holds posted

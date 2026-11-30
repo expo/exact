@@ -478,12 +478,54 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         if (led) { led = false; if (Native.refine(-1, 0f) and 1 != 0) produce() }
     }
 
+    private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long)
+    private var movePending = false
+    private var moveX = 0f
+    private var moveY = 0f
+    private var moveTool = 0
+    private var moveAt = 0L
+    private var moveSamples = ArrayList<TouchSample>()
+
+    private fun flushMove(dispatchLast: Boolean) {
+        val samples: ArrayList<TouchSample>
+        val hasMove: Boolean
+        val x: Float; val y: Float; val tool: Int; val at: Long
+        synchronized(lock) {
+            hasMove = movePending
+            movePending = false
+            x = moveX; y = moveY; tool = moveTool; at = moveAt
+            samples = moveSamples
+            if (samples.isNotEmpty()) moveSamples = ArrayList()
+        }
+        for (s in samples) Native.touch(5, s.x, s.y, s.tool, s.at)
+        if (hasMove) Native.touch(if (dispatchLast) 2 else 5, x, y, tool, at)
+    }
+
     /** A touch: answered within [waitMs] if exact2 is free (as LLP 1072's events are synchronous, so the response is
-     * in this frame), else published when it is. Whether it was answered. */
+     * in this frame), else published when it is. Whether it was answered. Moves coalesce while one is already queued,
+     * keeping intermediate samples for release velocity without piling up commits behind a release. */
     fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)? = null): Boolean {
+        if (action == 2) {
+            synchronized(lock) {
+                if (history != null) {
+                    for (h in 0 until history.historySize) {
+                        moveSamples.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool, history.historyNanos(h)))
+                    }
+                }
+                if (movePending) {
+                    moveSamples.add(TouchSample(moveX, moveY, moveTool, moveAt))
+                    moveX = x; moveY = y; moveTool = tool; moveAt = at
+                    return false
+                }
+                movePending = true
+                moveX = x; moveY = y; moveTool = tool; moveAt = at
+            }
+            return answer(waitMs) { flushMove(true) }
+        }
         // Android recycles the delivered event as soon as the reader returns.
         val batch = history?.let { MotionEvent.obtain(it) }
         return answer(waitMs) {
+            flushMove(false)
             try { batch?.forwardHistory(tool) } finally { batch?.recycle() }
             val list = Native.touch(action, x, y, tool, at)
             if (list != null && released != null) main.post { released(list) }
