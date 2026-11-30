@@ -115,7 +115,7 @@ export const sections: NavSection[] = [
     pages: pagesFromFolder('recipes', 'recipe', {
       'alternate-app-icons': 'Icons the person chooses for the Home Screen: alternate_icons in app.json, and @exact/app-icon reads and asks for the choice on iOS.',
       announce: 'A screen reader reads a result from a live region: a text with role="status" or role="alert" that stays mounted while its words change.',
-      'app-json':'app.json names the app and what it ships; its $schema gives an editor every key.',
+      'app-json': 'app.json names the app and what it ships; its $schema gives an editor every key.',
       'background-transfers': '@exact/background-transfer hands an upload or download to the system, which finishes it after the app is suspended or terminated.',
       'chat-thread': 'A transcript open at its newest message, over Messages\' composer.',
       combobox: 'Filter options while a field keeps focus and names its active option.',
@@ -157,7 +157,7 @@ export const sections: NavSection[] = [
       'responsive-columns': 'Columns side by side when wide and stacked on a phone: flex items that wrap at a minimum width, as in CSS.',
       'rest-backend': 'The REST starter creates a shared-list app and a Bun server.',
       'screen-capture': '@exact/screen-capture saves a still of the window under the pointer, a display or a region on macOS, after the person grants screen recording.',
-      'shipped-data':'Data the app ships and only reads is a JSON file app.ts imports: it is bundled with the data module on every host, with no grant and no path to get wrong.',
+      'shipped-data': 'Data the app ships and only reads is a JSON file app.ts imports: it is bundled with the data module on every host, with no grant and no path to get wrong.',
       'snapback-auth': 'Use the complete mixed identity app for the schema, Contract, TypeScript and browser tests.',
       'snapback-tests': 'A Snapback app needs its backend running before test web.',
       snapback: 'For shared server data, exact new app --snapback writes a guestbook and wires its driver, generated operations and device.',
