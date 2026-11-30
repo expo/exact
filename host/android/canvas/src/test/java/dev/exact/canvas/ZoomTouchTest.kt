@@ -34,6 +34,7 @@ class ZoomTouchTest {
         val moved = HashMap<Int, FloatArray>()
         val waits = ArrayList<Long>()
         val answers = ArrayDeque<(IntArray) -> Unit>()
+        val callBatches = ArrayList<List<String>>()
         @Implementation fun __constructor__(hwbuf: Boolean, fast: Boolean, priority: Int, intent: (String) -> String?) {}
         @Implementation fun under(x: Float, y: Float, done: (IntArray) -> Unit) { answers.addLast(done) }
         @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)?): Boolean { touches.add(action); return false }
@@ -44,7 +45,11 @@ class ZoomTouchTest {
             m[0] += dx; m[1] += dy
         }
         @Implementation fun answer(waitMs: Long, f: () -> Unit): Boolean { waits.add(waitMs); return false }
-        @Implementation fun call(f: () -> Unit) = f()
+        @Implementation fun call(f: () -> Unit) {
+            val before = Host.told.size
+            f()
+            if (Host.told.size > before) callBatches.add(Host.told.subList(before, Host.told.size).toList())
+        }
         @Implementation fun input() {}
         @Implementation fun held(on: Boolean) {}
         @Implementation fun running(on: Boolean) {}
@@ -187,5 +192,24 @@ class ZoomTouchTest {
         touch(MotionEvent.ACTION_UP, 200f to 300f, step = 500)
         assertNull(thread.moved[1])
         assertEquals(100f - slop, thread.moved[2]!![1], 0.01f)
+    }
+
+    @Test fun panToPinchTransitionBatchesScrollDragEndAndZoomBeginInOneTurn() {
+        val zoomed = scroller(1, Scrolling.ZOOM_FLAG, 500f)
+        touch(MotionEvent.ACTION_DOWN, 200f to 400f)
+        answer(reply(zoomed))
+        // Pan past touch slop so panning == true and scrollDrag(ended=false) has been sent.
+        touch(MotionEvent.ACTION_MOVE, 200f - slop - 20f to 400f)
+        assertEquals(listOf("start 1"), Host.told)
+        // Drop second finger and spread past ScaleGestureDetector's span slop.
+        touch(MotionEvent.ACTION_POINTER_DOWN, 200f - slop - 20f to 400f, 340f to 400f, index = 1)
+        for (k in 1..6) {
+            touch(MotionEvent.ACTION_MOVE, 200f - slop - 20f - 12f * k to 400f, 340f + 12f * k to 400f)
+        }
+        assertTrue("expected pinch begin after pan, told=${Host.told}", Host.told.contains("pinch 1"))
+        assertTrue(
+            "scrollDrag(ended=true) and zoom(phase=0) must run in a single Owner.call turn to prevent spurious scrollend; batches=${thread.callBatches}",
+            thread.callBatches.contains(listOf("end 1", "pinch 1")),
+        )
     }
 }
