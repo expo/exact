@@ -214,12 +214,13 @@ impl Open {
             Ok(Some(text))
         }
     }
-    fn image(&self) -> Result<Option<Picture>, String> {
+    /// The clipboard's PNG, else its bitmap; with `bitmap_only`, its bitmap.
+    fn image(&self, bitmap_only: bool) -> Result<Option<Picture>, String> {
         let png = png_format();
         // SAFETY: `self` keeps the clipboard open. Neither HGLOBAL nor the
         // clipboard's bitmap belongs to the caller.
         unsafe {
-            if png != 0 && IsClipboardFormatAvailable(png) != 0 {
+            if !bitmap_only && png != 0 && IsClipboardFormatAvailable(png) != 0 {
                 let memory = GetClipboardData(png);
                 if !memory.is_null() {
                     let len = GlobalSize(memory);
@@ -234,7 +235,7 @@ impl Open {
                 }
             }
             if IsClipboardFormatAvailable(BITMAP_FORMAT) == 0 {
-                return if png != 0 && IsClipboardFormatAvailable(png) != 0 {
+                return if !bitmap_only && png != 0 && IsClipboardFormatAvailable(png) != 0 {
                     Err("The pasted PNG could not be read or exceeds 64 MiB.".into())
                 } else {
                     Ok(None)
@@ -305,9 +306,26 @@ impl exact_painted::presenter::clipboard::Clipboard for Clipboard {
         let text = open
             .text()
             .map(|text| text.filter(|text| !text.is_empty() || !has_image()));
-        let picture = if with_files { open.image() } else { Ok(None) };
+        // A full window keeps no more images, so it converts none.
+        let full = with_files && self.pasted.full();
+        let picture = match (with_files, full) {
+            (false, _) => Ok(None),
+            (true, true) if has_image() => Err(super::PASTED_LIMIT.to_owned()),
+            (true, true) => Ok(None),
+            (true, false) => open.image(false),
+        };
         drop(open);
-        let png = picture.and_then(|picture| picture.map(Picture::png).transpose());
+        let mut png = picture.and_then(|picture| picture.map(Picture::png).transpose());
+        if png.is_err() && with_files && !full {
+            // A PNG this host refuses (over its size or pixel limit, or with
+            // colour it cannot keep) can come with a bitmap it can read.
+            // Decoding happens after the clipboard closes, so open it again.
+            if let Ok(Some(bitmap)) = self.open().and_then(|open| open.image(true)) {
+                if let Ok(bitmap) = bitmap.png() {
+                    png = Ok(Some(bitmap));
+                }
+            }
+        }
         let text = match text {
             Ok(text) => text,
             Err(_) if !matches!(png, Ok(None)) => None,
@@ -323,10 +341,6 @@ impl exact_painted::presenter::clipboard::Clipboard for Clipboard {
             let _ = warnings.send_event(crate::accessibility::Event::PasteWarning(warning.clone()));
         }
         paste
-    }
-
-    fn reset(&mut self) {
-        self.pasted = PastedImages::default();
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), String> {

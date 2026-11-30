@@ -23,8 +23,6 @@ pub trait Clipboard {
             files: Vec::new(),
         })
     }
-    /// Release temporary documents minted by the previous session.
-    fn reset(&mut self) {}
     /// Replace the clipboard's contents with Unicode text.
     fn write_text(&mut self, text: &str) -> Result<(), String>;
 }

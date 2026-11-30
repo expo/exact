@@ -25,6 +25,9 @@ struct PastedImages {
 const MAX_PASTED_IMAGES: usize = 128;
 #[cfg(any(windows, test))]
 const MAX_PASTED_BYTES: usize = 256 * 1024 * 1024;
+#[cfg(any(windows, test))]
+const PASTED_LIMIT: &str =
+    "This window has reached its pasted image limit. Attach the image as a file or reopen the window.";
 
 #[cfg(any(windows, test))]
 struct PasteFolder(std::path::PathBuf);
@@ -55,6 +58,11 @@ impl Drop for PasteFolder {
 
 #[cfg(any(windows, test))]
 impl PastedImages {
+    /// Whether no image can be kept, so a paste need not convert one.
+    fn full(&self) -> bool {
+        self.files.len() >= MAX_PASTED_IMAGES || self.bytes >= MAX_PASTED_BYTES
+    }
+
     fn read_private(&mut self, with_files: bool) -> Result<Contents, String> {
         PRIVATE.with(|board| {
             let board = board.borrow();
@@ -95,7 +103,7 @@ impl PastedImages {
             return Err("The pasted image exceeds 64 MiB. Try a smaller image.".into());
         }
         if self.files.len() >= MAX_PASTED_IMAGES || png.len() > MAX_PASTED_BYTES - self.bytes {
-            return Err("This window has reached its pasted image limit. Attach the image as a file or reopen the window.".into());
+            return Err(PASTED_LIMIT.into());
         }
         let folder = PasteFolder::create().map_err(|error| error.to_string())?;
         let path = folder.0.join("image.png");
@@ -249,9 +257,6 @@ impl exact_painted::presenter::clipboard::Clipboard for Memory {
     fn read_paste(&mut self, with_files: bool) -> Result<Contents, String> {
         self.0.read_private(with_files)
     }
-    fn reset(&mut self) {
-        self.0 = PastedImages::default();
-    }
     fn write_text(&mut self, text: &str) -> Result<(), String> {
         write(
             Item {
@@ -344,6 +349,10 @@ mod tests {
             assert_eq!(value(&mut p, editor), "seed");
             let handle = value(&mut p, received);
             assert!(
+                paths.iter().all(|(_, earlier)| *earlier != handle),
+                "each paste delivers its own document"
+            );
+            assert!(
                 handle.starts_with("doc:/") && handle.ends_with("/image.png"),
                 "{handle}"
             );
@@ -376,8 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn refusing_another_image_keeps_earlier_grants_until_reset() {
-        use exact_painted::presenter::clipboard::Clipboard as _;
+    fn refusing_another_image_keeps_earlier_grants_until_the_window_closes() {
         let png = image::bitmap_png(1, 1, vec![0; 4]).unwrap();
         let mut clipboard = Memory::default();
         let first = clipboard.0.keep(&png).unwrap();
@@ -395,9 +403,9 @@ mod tests {
         assert!(plain.files.is_empty());
         assert_eq!(plain.text.as_deref(), Some("plain"));
         assert!(exact_data::documents::resolve(&first, 0).is_ok());
-        clipboard.reset();
+        assert!(clipboard.0.full());
+        drop(clipboard);
         assert!(exact_data::documents::resolve(&first, 0).is_err());
-        assert!(clipboard.0.keep(&png).is_ok());
     }
 
     #[cfg(windows)]

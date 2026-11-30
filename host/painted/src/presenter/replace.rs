@@ -11,9 +11,6 @@ impl<D: DataSource> Presenter<D> {
     /// The host was replaced; the caller then restores the focus by its
     /// place ([`Presenter::restore_focus`]), which reads the old one.
     pub(crate) fn replaced(&mut self) {
-        if let Some(clipboard) = &mut self.clipboard {
-            clipboard.reset();
-        }
         let Presenter {
             // The tree's, made anew here.
             deferred_collections,
