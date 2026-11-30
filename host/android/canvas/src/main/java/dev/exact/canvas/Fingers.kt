@@ -103,7 +103,6 @@ internal class Fingers(private val view: ExactView) {
                     Native.finger(3, id, x, y, 0, -1L, Float.NaN, Float.NaN)
                     if (view.started) view.pump()
                 } else {
-                    o.input()
                     if (o.finger(3, id, x, y, 0, -1L, Float.NaN, Float.NaN, 0L)) view.publish()
                 }
             }

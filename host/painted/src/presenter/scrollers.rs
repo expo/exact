@@ -759,6 +759,9 @@ impl<D: DataSource> Presenter<D> {
             out[0] |= 64;
         }
         let hit = self.hit(x / scale, y / scale);
+        if hit.is_some_and(|hit| self.pinch_binding_at(hit).is_some()) {
+            out[0] |= 512;
+        }
         let tapped = hit.and_then(|hit| self.double_tap_container(hit));
         for s in &under.chain {
             let allows_pinch = hit.is_some_and(|hit| self.allows_touch_zoom(hit, Some(s.id)));

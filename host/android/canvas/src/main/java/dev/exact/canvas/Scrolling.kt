@@ -14,6 +14,7 @@ import android.view.ViewGroupOverlay
 import android.widget.EdgeEffect
 import android.widget.OverScroller
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -147,6 +148,11 @@ internal class Scrolling(private val view: ExactView) {
     /** What exact2 said is under the touch, once it has. */
     private var chain: List<Link> = emptyList()
     private var claims = 0
+    /** Touch landed on a `transformDragFor` pinch target (bit 9 in `Native.under`). */
+    private var pinches = false
+    private var pinchId0 = -1; private var pinchId1 = -1
+    private var pinchX0 = 0f; private var pinchY0 = 0f; private var pinchX1 = 0f; private var pinchY1 = 0f
+    private var pinchSpan = 0f
     private class Sheet(val id: Int, val generation: Int, var top: Float, val highest: Float, val lowest: Float) {
         var moved = false
     }
@@ -244,6 +250,7 @@ internal class Scrolling(private val view: ExactView) {
                 }
             }
             mode = WATCHING; answered = false; chain = emptyList(); claims = 0
+            pinches = false; pinchId0 = -1; pinchId1 = -1
             return false
         }
         if (mode == WATCHING && !answered) { early.add(MotionEvent.obtain(e)); return false }
@@ -265,7 +272,10 @@ internal class Scrolling(private val view: ExactView) {
                 val i = e.findPointerIndex(pointer)
                 if (i < 0) return mode == DRAGGING
                 val x = e.getX(i); val y = e.getY(i)
-                if (mode == WATCHING && !disallowIntercept && (e.pointerCount == 1 || claims == 0)) decide(x, y)
+                if (mode == WATCHING && !disallowIntercept) {
+                    if (pinches && e.pointerCount >= 2 && pinchId0 >= 0 && pinchId1 >= 0) decidePinch(e, x, y)
+                    else if (!pinches || e.pointerCount == 1) decide(x, y)
+                }
                 if (mode != DRAGGING) return false
                 val d = if (sideways) lastX - x else lastY - y
                 lastX = x; lastY = y
@@ -274,6 +284,12 @@ internal class Scrolling(private val view: ExactView) {
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                if (mode == WATCHING && pinches && e.pointerCount == 2) {
+                    pinchId0 = e.getPointerId(0); pinchX0 = e.getX(0); pinchY0 = e.getY(0)
+                    pinchId1 = e.getPointerId(1); pinchX1 = e.getX(1); pinchY1 = e.getY(1)
+                    pinchSpan = hypot(pinchX1 - pinchX0, pinchY1 - pinchY0)
+                    return false
+                }
                 if (mode != DRAGGING) return false
                 // Another finger takes the drag, as ScrollView's does.
                 val i = e.actionIndex
@@ -282,6 +298,16 @@ internal class Scrolling(private val view: ExactView) {
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 val i = e.actionIndex
+                if (mode == WATCHING && pinches) {
+                    pinchId0 = -1; pinchId1 = -1
+                    val other = if (i == 0) 1 else 0
+                    if (other < e.pointerCount) {
+                        pointer = e.getPointerId(other); lastX = e.getX(other); lastY = e.getY(other)
+                        downX = lastX; downY = lastY
+                    }
+                    tracker?.clear()
+                    return false
+                }
                 if (e.getPointerId(i) == pointer) {
                     // The finger followed lifts and one still down is followed, as ScrollView's onSecondaryPointerUp
                     // has it. Not yet a scroll, the slop is measured from where that finger is now.
@@ -320,6 +346,7 @@ internal class Scrolling(private val view: ExactView) {
         caughtSharedFling = false
         zooming.stopped()
         if (mode == WATCHING || mode == DRAGGING) mode = IDLE
+        pinches = false; pinchId0 = -1; pinchId1 = -1
         forget()
         for (o in owing) for (e in o.events) e.recycle()
         owing.clear()
@@ -408,6 +435,7 @@ internal class Scrolling(private val view: ExactView) {
         released()
         serial++
         mode = IDLE; answered = false; chain = emptyList(); active = emptyList(); pointer = -1
+        pinches = false; pinchId0 = -1; pinchId1 = -1
         halt()
         frames.removeFrameCallback(edger); edging = false
         for (s in scrollers.values) for (edge in s.edges) edge?.finish()
@@ -445,6 +473,7 @@ internal class Scrolling(private val view: ExactView) {
         // After the module's thirteen words, each scroller's snap.
         sheet = if (claims and 32 != 0 && end + 5 <= w.size)
             Sheet(w[end], w[end + 1], f(w[end + 2]), f(w[end + 3]), f(w[end + 4])) else null
+        pinches = claims and 512 != 0
         claims = claims and 31
         var at = end + (if (sheet != null) 5 else 0) + 13
         for (link in links) {
@@ -473,6 +502,32 @@ internal class Scrolling(private val view: ExactView) {
             val z = links.firstOrNull { it.zoom }
             val pans = z != null && links.first() === z && claims == 0 && (z.s.minX < 0f || z.s.maxX > 0f || z.s.maxY > 0f)
             zooming.down(d, z?.s, z?.taps == true, pans)
+        }
+    }
+
+    /** Two-finger arbitration over a transformDragFor pinch target: parallel travel along an open scroll axis yields
+     * to parent scrolling (matching host/painted/src/presenter/contact/pinch.rs), while pinch/spread transitions
+     * scrolling to THEIRS so lifting one finger mid-pinch cannot re-enter decide(). */
+    private fun decidePinch(e: MotionEvent, x: Float, y: Float) {
+        val i0 = e.findPointerIndex(pinchId0)
+        val i1 = e.findPointerIndex(pinchId1)
+        if (i0 < 0 || i1 < 0) return
+        val x0 = e.getX(i0); val y0 = e.getY(i0)
+        val x1 = e.getX(i1); val y1 = e.getY(i1)
+        val dx = ((x0 + x1) - (pinchX0 + pinchX1)) * 0.5f
+        val dy = ((y0 + y1) - (pinchY0 + pinchY1)) * 0.5f
+        val travel = hypot(dx, dy)
+        val spread = abs(hypot(x1 - x0, y1 - y0) - pinchSpan)
+        if (travel <= slop && spread <= slop) return
+        val across = abs(dx) > abs(dy)
+        val parallel = if (across) (x0 - pinchX0) * (x1 - pinchX1) > 0f else (y0 - pinchY0) * (y1 - pinchY1) > 0f
+        val axisOpen = claims and (if (across) 1 else 2) == 0 && chain.any { if (across) it.x else it.y }
+        if (axisOpen && travel > slop && (spread <= slop || (parallel && 2f * travel >= spread))) {
+            pinchId0 = -1; pinchId1 = -1
+            decide(x, y)
+            if (mode != DRAGGING) mode = THEIRS
+        } else {
+            mode = THEIRS
         }
     }
 

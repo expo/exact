@@ -156,9 +156,9 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
 
     fun scrollClaimed(x: Float, y: Float, tool: Int) {
         dropCandidate(); module.cancel(); hostedAxes = 0; scrollsAlong = null; hold(null); releaseInterception()
-        val sent = field || engine
-        if (sent) view.forward(3, x, y, tool, 0L, at = -1L)
-        view.fingers.cancel(notify = !sent)
+        if (field) view.fields?.cancel()
+        if (engine) view.forward(3, x, y, tool, 0L, at = -1L)
+        view.fingers.cancel(notify = !engine)
         field = false; engine = false
     }
 

@@ -83,6 +83,13 @@ impl<D: DataSource> Presenter<D> {
 
     fn pinch_binding(&mut self, at: Point) -> Option<TransformDragBinding> {
         let hit = self.hit(at.0, at.1)?;
+        self.pinch_binding_at(hit)
+    }
+
+    pub(in crate::presenter) fn pinch_binding_at(
+        &self,
+        hit: ViewId,
+    ) -> Option<TransformDragBinding> {
         if self.allows_touch_zoom(hit, self.zoomable_from(hit)) {
             return None;
         }

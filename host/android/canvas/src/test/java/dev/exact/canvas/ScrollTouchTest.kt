@@ -780,20 +780,47 @@ class ScrollTouchTest {
     }
 
     @Test fun twoFingerMoveDoesNotHijackParentVerticalScroll() {
+        // Test both touch-action: pan-y (claims = 1) and pan-x pan-y (claims = 0) with pinch bit 512,
+        // and both lifting finger 1 and lifting finger 0 mid-pinch then panning vertically.
+        for (claimBits in listOf(512 or 1, 512)) for (liftFirst in listOf(false, true)) {
+            setUp()
+            touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+            answer(reply(scroller(1, 0f)).also { it[0] = claimBits })
+            touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+            // Spread vertically past touch slop with two fingers down: parent scroll must not steal the pinch.
+            touch(MotionEvent.ACTION_MOVE, 100f to 330f, 220f to 470f)
+            assertFalse("two-finger pinch must not start parent scroll", view.scrolling().dragging())
+            assertNull(thread.moved[1])
+            assertTrue("exact2 must hear both fingers during pinch", thread.touches.contains(2) && thread.fingers.contains(2 to 1))
+            // Lift one finger and pan the remaining finger vertically past slop: active hold must stay with exact2.
+            if (liftFirst) {
+                touch(MotionEvent.ACTION_POINTER_UP, 100f to 330f, 220f to 470f, index = 0)
+                touch(MotionEvent.ACTION_MOVE, 220f to 380f)
+                touch(MotionEvent.ACTION_UP, 220f to 380f)
+            } else {
+                touch(MotionEvent.ACTION_POINTER_UP, 100f to 330f, 220f to 470f, index = 1)
+                touch(MotionEvent.ACTION_MOVE, 100f to 250f)
+                touch(MotionEvent.ACTION_UP, 100f to 250f)
+            }
+            assertFalse("post-pinch single-finger pan must not hijack parent scroll", view.scrolling().dragging())
+            assertNull(thread.moved[1])
+            assertFalse("parent scroll must not cancel exact2 during or after pinch", thread.touches.contains(3))
+        }
+
+        // A non-pinchable horizontal swipe row (claims = 1, bit 512 clear) still allows two-finger vertical scroll.
+        setUp()
         touch(MotionEvent.ACTION_DOWN, 100f to 400f)
-        // Horizontal claimed (touch-action: pan-y), vertical open to parent scroller.
         answer(reply(scroller(1, 0f)).also { it[0] = 1 })
         touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
-        // Spread vertically past touch slop with two fingers down: parent scroll must not steal the pinch.
-        touch(MotionEvent.ACTION_MOVE, 100f to 330f, 220f to 470f)
-        assertFalse("two-finger move must not start a single-finger parent scroll", view.scrolling().dragging())
-        assertNull(thread.moved[1])
-        assertFalse("parent scroll must not cancel exact2 during two-finger pinch", thread.touches.contains(3))
+        touch(MotionEvent.ACTION_MOVE, 100f to 320f, 220f to 320f)
+        assertTrue("non-pinchable claimed target must still allow two-finger scroll on open axis", view.scrolling().dragging())
+        assertTrue(thread.moved[1]!! > 0f)
+        touch(MotionEvent.ACTION_UP, 100f to 320f)
     }
 
     @Test fun multitouchHistoricalMovesDoNotBlockAndStopCancelsSecondaryFingers() {
         touch(MotionEvent.ACTION_DOWN, 100f to 400f)
-        answer(reply().also { it[0] = 3 })
+        answer(reply().also { it[0] = 512 or 3 })
         touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
         thread.touchWaits.clear()
 
@@ -811,18 +838,36 @@ class ScrollTouchTest {
         view.dispatchTouchEvent(batched)
         batched.recycle()
 
-        // Historical primary-finger samples (first two) must not block the UI thread with waitMs > 0.
-        assertEquals(3, thread.touchWaits.size)
-        assertEquals(0L, thread.touchWaits[0].second)
-        assertEquals(0L, thread.touchWaits[1].second)
+        // Historical primary-finger samples use waitMs = 0L; only the current sample uses the default 2L wait.
+        assertEquals(listOf(2 to 0L, 2 to 0L, 2 to 2L), thread.touchWaits)
 
-        // Primary finger lifts while secondary finger 1 remains down; stopping contacts must cancel finger 1.
+        // Primary finger lifts while secondary finger 1 remains down; stopping view must cancel finger 1 once.
         touch(MotionEvent.ACTION_POINTER_UP, 115f to 400f, 235f to 400f, index = 0)
         thread.fingers.clear()
-        val contacts = ExactView::class.java.getDeclaredField("contacts").apply { isAccessible = true }.get(view) as Contacts
-        contacts.stop()
-        assertTrue("expected ACTION_CANCEL for remaining secondary finger 1, got ${thread.fingers}",
-            thread.fingers.contains(3 to 1))
+        view.running(false, false)
+        assertEquals(listOf(3 to 1), thread.fingers)
+        view.running(false, false)
+        assertEquals("second stop must not re-send cancel", listOf(3 to 1), thread.fingers)
+
+        // When primary is still down (engine == true), stopping sends touch(3) without redundant finger(3, 1).
+        setUp()
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(reply().also { it[0] = 512 or 3 })
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+        thread.touches.clear(); thread.fingers.clear()
+        view.running(false, false)
+        assertEquals(listOf(3), thread.touches)
+        assertTrue("engine cancel already cancels secondary fingers in exact2, got ${thread.fingers}", thread.fingers.isEmpty())
+
+        // After primary lifts, scrollClaimed must cancel remaining secondary fingers directly.
+        setUp()
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(reply().also { it[0] = 512 or 3 })
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+        touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 220f to 400f, index = 0)
+        thread.fingers.clear()
+        view.cancelContact(220f, 400f, MotionEvent.TOOL_TYPE_FINGER)
+        assertEquals(listOf(3 to 1), thread.fingers)
     }
 
     private fun ExactView.scrolling(): Scrolling =
