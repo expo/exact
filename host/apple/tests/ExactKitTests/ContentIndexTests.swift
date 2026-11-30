@@ -240,6 +240,55 @@ final class ContentIndexTests: XCTestCase {
         wait(for: [reindexed], timeout: 5)
     }
 
+    func testAReindexFailureStaysPendingAcrossReloadAndAcknowledgesOnce() throws {
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book("1", "First", ""), book("2", "Second", "")]))
+        waitForMainQueue()
+        for identifiers: [String]? in [nil, ["book:1"]] {
+            var sent: [[String]] = [], replies: [(Error?) -> Void] = [], acknowledgements = 0
+            ExactContentIndex.indexItems = { items, done in sent.append(items.map(\.uniqueIdentifier)); replies.append(done) }
+            let wanted: Set<String> = Set(identifiers ?? ["book:1", "book:2"])
+            ExactContentIndex.reindex(identifiers: identifiers) { acknowledgements += 1 }
+            XCTAssertEqual(acknowledgements, 1, "the persisted retry owns the work before Spotlight answers")
+            XCTAssertEqual(Set(ExactContentIndex.pendingKeys), wanted)
+            try XCTUnwrap(replies.first)(NSError(domain: "spotlight", code: 1))
+            ExactContentIndex.file = ExactContentIndex.file
+            XCTAssertEqual(Set(ExactContentIndex.pendingKeys), wanted, "the retry survives forgetting the cached mirror")
+            ExactContentIndex.finishPending()
+            XCTAssertEqual(sent.count, 2)
+            XCTAssertEqual(Set(sent.last ?? []), wanted)
+            try XCTUnwrap(replies.last)(nil)
+            waitForMainQueue()
+            XCTAssertEqual(ExactContentIndex.pendingKeys, [])
+            ExactContentIndex.finishPending()
+            XCTAssertEqual(sent.count, 2)
+            XCTAssertEqual(acknowledgements, 1)
+        }
+    }
+
+    func testAReindexWaitsForItsPendingKeysToBeWritten() throws {
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book("1", "First", "")]))
+        waitForMainQueue()
+        var indexed = 0, acknowledgements = 0
+        ExactContentIndex.indexItems = { _, done in indexed += 1; done(nil) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        ExactContentIndex.reindex(identifiers: nil) { acknowledgements += 1 }
+        ExactContentIndex.finishPending()
+        XCTAssertEqual(indexed, 0)
+        XCTAssertEqual(acknowledgements, 0)
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        NotificationCenter.default.post(name: Notification.Name("UIApplicationDidBecomeActiveNotification"), object: nil)
+        waitForMainQueue()
+        waitForMainQueue()
+        XCTAssertEqual(indexed, 1)
+        XCTAssertEqual(acknowledgements, 1)
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [])
+        ExactContentIndex.finishPending()
+        XCTAssertEqual(indexed, 1)
+        XCTAssertEqual(acknowledgements, 1)
+    }
+
     func testKindsAndIdsHaveDistinctSpotlightIdentities() {
         let pairs: [(String?, String)] = [("env:prod", "7"), ("env", "prod:7"), ("env%3Aprod", "7"), ("", "7"), (nil, "7")]
         let entries = pairs.map { kind, id -> [String: JSONValue] in

@@ -130,9 +130,6 @@ public enum ExactContentIndex {
             #if canImport(CoreSpotlight) && !os(tvOS)
             finishPending()
             applyHiddenKinds()
-            let waiting = reindexes
-            reindexes = []
-            for retry in waiting { DispatchQueue.main.async(execute: retry) }
             #endif
         }
         return mirror
@@ -350,9 +347,13 @@ public enum ExactContentIndex {
     static func finishPending() {
         guard let m = load() else { return }
         guard m.resetIndex != true else { resetIndex(); return }
-        guard !m.pending.isEmpty else { return }
-        let told = Dictionary(m.entries.filter(searchable).map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
-        tell(changed: m.pending.compactMap { told[$0] }, gone: m.pending.filter { told[$0] == nil })
+        if !m.pending.isEmpty {
+            let told = Dictionary(m.entries.filter(searchable).map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
+            tell(changed: m.pending.compactMap { told[$0] }, gone: m.pending.filter { told[$0] == nil })
+        }
+        let waiting = reindexes
+        reindexes = []
+        for retry in waiting { DispatchQueue.main.async(execute: retry) }
     }
 
     private static var resettingIndex = false
@@ -375,9 +376,6 @@ public enum ExactContentIndex {
                 resettingIndex = false
                 finishPending()
                 applyHiddenKinds()
-                let waiting = reindexes
-                reindexes = []
-                for retry in waiting { retry() }
             }
         }
     }
@@ -385,7 +383,7 @@ public enum ExactContentIndex {
     private static var reindexes: [() -> Void] = []
 
     static func reindex(identifiers: [String]?, acknowledge: @escaping () -> Void) {
-        guard let m = load() else {
+        guard var m = load() else {
             reindexes.append { reindex(identifiers: identifiers, acknowledge: acknowledge) }
             return
         }
@@ -396,9 +394,13 @@ public enum ExactContentIndex {
         }
         let wanted = identifiers.map(Set.init)
         let entries = m.entries.filter { searchable($0) && (wanted?.contains(key($0)) ?? true) }
-        indexItems(entries.map(item)) { error in
-            if error == nil { acknowledge() }
+        m.pending = Array(Set(m.pending).union(entries.map(key)))
+        guard save(m) else {
+            reindexes.append { reindex(identifiers: identifiers, acknowledge: acknowledge) }
+            return
         }
+        tell(changed: entries, gone: [])
+        acknowledge()
     }
 
     final class Reindexer: NSObject, CSSearchableIndexDelegate {
