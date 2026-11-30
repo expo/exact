@@ -302,8 +302,8 @@ impl<D: DataSource> Presenter<D> {
             "hideWindow" => self.host.log(
                 "hideWindow refused: a window that hides while the app keeps running is on the Mac and Windows hosts only",
             ),
-            // The window fades from its last drawing into the commit.
-            "startViewTransition" => self.start_view_transition(),
+            // Begun as its commit reached the host (`view_transition`).
+            "startViewTransition" => {}
             // A page zoom is the Mac's so far (LLP 1021 §5.3.1).
             "setPageZoom" => self
                 .host
@@ -319,12 +319,22 @@ impl<D: DataSource> Presenter<D> {
 
 impl<D: DataSource> Presenter<D> {
     /// `startViewTransition()` (LLP 1013.003): the window fades from the
-    /// last frame it showed into the commit, which has not been painted,
-    /// over 0.25 s (`paint/window_fade.rs`). The commit's own push or pop
+    /// last frame it showed into the commit over 0.25 s
+    /// (`paint/window_fade.rs`). It begins as the commit reaches the host,
+    /// before anything paints it, from `service_commit`, which says which
+    /// route was on top before the commit. The commit's own push or pop
     /// lands without its own motion, as on iOS; a sheet it opens or closes
-    /// keeps its own under the fade. While the person asks for less motion
-    /// it cuts, as the web's does, and as the stage moves nothing then.
-    pub(super) fn start_view_transition(&mut self) {
+    /// keeps its own under the fade, and a route's motion it did not start
+    /// goes on. While the person asks for less motion it cuts, as the web's
+    /// does, and as the stage moves nothing then.
+    pub(super) fn view_transition(
+        &mut self,
+        commands: &[exact_runner::Command],
+        top: Option<NodeKey>,
+    ) {
+        if !commands.iter().any(|c| c.name == "startViewTransition") {
+            return;
+        }
         if self.host.runner().viewport().preferences.reduced_motion {
             self.host
                 .log("startViewTransition: cut: the person asked for less motion");
@@ -335,7 +345,9 @@ impl<D: DataSource> Presenter<D> {
                 .log("startViewTransition: cut: no frame was shown before the commit");
             return;
         }
-        self.land_shift();
+        if self.stage_top() != top {
+            self.land_shift();
+        }
         self.dirty = true;
     }
 
@@ -371,3 +383,7 @@ impl<D: DataSource> Presenter<D> {
 #[cfg(test)]
 #[path = "commands_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "view_transition_tests.rs"]
+mod view_transition_tests;

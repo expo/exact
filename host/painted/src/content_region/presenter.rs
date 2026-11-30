@@ -228,7 +228,8 @@ impl<D: DataSource> Presenter<D> {
         // can start one, read once, and the fade's opacity at this paint.
         let plan = self.host.runner().plan();
         (self.brush.window).know(|| exact_runner::uses::transitions_window(plan));
-        self.brush.window.at(self.host.now());
+        let still = self.host.runner().viewport().preferences.reduced_motion;
+        self.brush.window.at(self.host.now(), still);
         let shows = self.stage_shows();
         let roots = self.host.roots();
         let collection_limits = if self.host.content_region().is_some() {

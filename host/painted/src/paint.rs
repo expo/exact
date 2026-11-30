@@ -613,10 +613,13 @@ impl Painter {
     }
 
     /// Something the painter animates owes a frame: a number rolling, a
-    /// field's label floating, a ripple spreading or fading.
+    /// field's label floating, a ripple spreading or fading, the window fading.
     pub(crate) fn moving(&self) -> bool {
         let (now, still) = (self.numerals.now, self.numerals.still);
-        self.numerals.rolling() || self.labels.moving() || self.ripples.moving(now, still)
+        self.numerals.rolling()
+            || self.labels.moving()
+            || self.ripples.moving(now, still)
+            || self.window.fading()
     }
 
     /// When the last of them comes to rest, ms.
@@ -830,8 +833,7 @@ impl Painter {
         self.paint_sheets(&mut walk);
         self.paint_ghost(&mut walk);
         self.paint_alert(&mut walk);
-        let presented = target != FrameTarget::Geometry;
-        self.window_fade(&mut walk, page, last, presented);
+        self.window_fade(&mut walk, page, last, target != FrameTarget::Geometry);
         self.rows_end();
         if let Some(menu) = &scene.menu {
             self.menu(menu);
