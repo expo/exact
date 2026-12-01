@@ -56,7 +56,8 @@ package protocol RouteSurface: UIViewController {
     /// where the caller found it already, `nil` to find it.
     func fitContentViewport(in block: CGRect?, editor: UIView??)
     #if os(iOS)
-    /// Point the bar's and the bottom bar's edge effects at the scrollers banded under them.
+    /// Point the bar's and the bottom bar's edge effects at the scrollers banded under them, or under the owner layout
+    /// at the scrollers the route registers on its top and bottom (LLP 1123, the insets model's rule 4).
     func bandEdges(top: UIScrollView?, bottom: UIScrollView?)
     #endif
 }
@@ -447,6 +448,10 @@ package protocol NavigationHosting: AnyObject {
     var routesShown: [UInt32: BlockShown] { get }
     /// The blocks of the nodes UIKit holds in views of their own (the sidebar's footer, the tab bar's accessory).
     var paneBlocks: [(id: UInt32, block: HostBlock, placement: BlockPlacement?)] { get }
+    /// The root routes, by their nodes, of the stacks that show the route above the root in place: a split's, while it
+    /// is expanded and not moving its columns, where a detail replaced arrives with no transition (LLP 1123, "A route
+    /// in place of another").
+    var stacksInPlace: Set<UInt32> { get }
     /// The boxes UIKit draws above the routes without presenting them (the tab bar's accessory), which the runner
     /// tests before the page, as it does a presentation's.
     var topLayerBoxes: [TopLayerBox] { get }
@@ -803,6 +808,7 @@ package final class NoNavigation: NavigationHosting {
     package func resolve(route key: String, id: String) -> NodeView? { nil }
     package var routesShown: [UInt32: BlockShown] { [:] }
     package var paneBlocks: [(id: UInt32, block: HostBlock, placement: BlockPlacement?)] { [] }
+    package var stacksInPlace: Set<UInt32> { [] }
     package var topLayerBoxes: [TopLayerBox] { [] }
     #if os(iOS)
     package var relayMounts: [(mount: any RelayMount, node: NodeView)] { [] }

@@ -234,6 +234,8 @@ package final class OwnerBlocks {
     /// The given blocks told as a navigation bar's items (LLP 1141.004 D3).
     private var toldBarItems: Set<UInt32> = []
     private var toldSideBars: [UInt32: UIEdgeInsets] = [:]
+    /// The stacks last told they show their detail in place (`NavigationHosting.stacksInPlace`).
+    private var toldInPlace: Set<UInt32> = []
     private var resetting = false, revealOwed = false
     /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
     private var awaiting: [PersonAct] = []
@@ -251,6 +253,9 @@ package final class OwnerBlocks {
     /// How far in from each edge of its block each owner's root lies by its own placement with nothing cleared, top right
     /// bottom left (LLP 1123 D3, "A root its own placement sets in"), as the last batch under the owner layout sent it.
     package private(set) var rootOffsets: [UInt32: UIEdgeInsets] = [:]
+    /// The scroller each owner registers on its top and bottom, by the owner's root, as the kernel's solve gives them
+    /// (`edgeScrollers` ops; LLP 1123, the insets model's rule 4).
+    package private(set) var edgeScrollers: [UInt32: (top: UInt32?, bottom: UInt32?)] = [:]
     /// Where the owner whose root `id` is laid out at `laid` lies by its own placement, in the same coordinates: its block
     /// set in by its own insets, margins and size with nothing cleared, which a change of its clearance cannot move;
     /// `laid` without the owner layout
@@ -304,14 +309,18 @@ package final class OwnerBlocks {
     #endif
     init(_ presenter: Presenter) { self.presenter = presenter }
 
-    /// The batch's `block` op, one with no size taking the block away, and under the owner layout its `reach` and
-    /// `scrollTerms` ops (`applyReach`).
+    /// The batch's `block` op, one with no size taking the block away, and under the owner layout its `rootOffset`,
+    /// `edgeScrollers`, `reach` and `scrollTerms` ops (`applyReach`).
     func applied(_ op: BatchOp) {
         let name = op.payload["op"] as? String
         if name == "block" { blockRects[op.id] = op.blockRect }
         if name == "rootOffset" {
             let o = (op.payload["offset"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
             rootOffsets[op.id] = o?.count == 4 ? ScrollInsetsIOS.edgeInsets(o ?? []) : nil
+        }
+        if name == "edgeScrollers" {
+            let edges = (op.payload["edges"] as? [Any])?.map { ($0 as? NSNumber)?.uint32Value }
+            edgeScrollers[op.id] = edges.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
         }
         #if os(iOS)
         if name == "reach" || name == "scrollTerms" { applyReach(op, terms: name == "scrollTerms") }
@@ -633,13 +642,29 @@ package final class OwnerBlocks {
         #else
         let updates = Data()
         #endif
+        let (inPlace, nowInPlace) = stacksInPlace()
         guard withShown else {
-            if !shownChanges().isEmpty { publish() }
+            if !shownChanges().isEmpty || !inPlace.isEmpty { publish() }
             return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges) + updates
         }
         let shown = shownChanges()
         toldShown = visibilityClaims()
-        return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges) + updates
+        toldInPlace = nowInPlace
+        return Runtime.blockRecords(blocks, placements: placements, shown: shown, inPlace: inPlace, barItems: barItems, sideBars: sideChanges) + updates
+    }
+
+    /// The stacks that show their detail in place, and how that changed since it was last told, a stack no split holds
+    /// any more told off. Told under the owner layout alone, which alone holds such a route for its block (LLP 1123, "A
+    /// route in place of another").
+    private func stacksInPlace() -> (changes: [(UInt32, Bool)], now: Set<UInt32>) {
+        #if os(iOS)
+        guard samplesOwners, presenter.session?.ownerLayout == true else { return ([], []) }
+        let now = presenter.navigation.stacksInPlace.filter { presenter.views[$0] != nil }
+        let changes = toldInPlace.symmetricDifference(now).filter { presenter.views[$0] != nil }.map { ($0, now.contains($0)) }
+        return (changes, now)
+        #else
+        return ([], [])
+        #endif
     }
 
     /// How the routes with a block show against their stacks' tops, where
@@ -700,8 +725,10 @@ package final class OwnerBlocks {
         toldShown = [:]
         toldBarItems = []
         toldSideBars = [:]
+        toldInPlace = []
         blockRects = [:]
         rootOffsets = [:]
+        edgeScrollers = [:]
         #if os(iOS)
         toldUpdates = [:]
         pending = [:]
