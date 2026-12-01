@@ -1192,11 +1192,9 @@ fn rtl_overflow_x_scrolls_into_negative_offsets_while_ltr_stays_clamped_at_zero(
 }
 
 #[test]
-fn reader_under_marks_a_transform_pinch_and_where_its_pair_may_scroll() {
-    // The claims are the drag's; the pair scrolls along an axis the touch-action gives to the scroller.
-    for (touch_action, claims, scrolls) in
-        [("pan-y", 1, 2048), ("pan-x pan-y", 0, 2048), ("none", 3, 0)]
-    {
+fn reader_under_marks_a_touch_a_second_finger_may_pair_on_a_transform() {
+    // The claims are the drag's own; what a pair does is exact2's to decide (`note_pair`).
+    for (touch_action, claims) in [("pan-y", 1), ("pan-x pan-y", 0), ("none", 3)] {
         let src = format!(
             r#"component App
   state n = 0
@@ -1214,14 +1212,9 @@ fn reader_under_marks_a_transform_pinch_and_where_its_pair_may_scroll() {
         );
         let mut p = boot(&src);
         let w = p.reader_under(400., 240., 2.);
-        assert_eq!(w[0] & !0xe00, claims, "touch-action={touch_action}");
-        assert_eq!(w[0] & 0xe00, 512 | scrolls, "touch-action={touch_action}");
-        // The handle's box, in pixels, after the one scroller's words.
-        let region: Vec<f32> = w[3 + 11..]
-            .iter()
-            .map(|&v| f32::from_bits(v as u32))
-            .collect();
-        assert_eq!(region, [0., 0., 800., 480.]);
+        assert_eq!(w[0], 512 | claims, "touch-action={touch_action}");
+        // Nothing follows the one scroller's words.
+        assert_eq!(w.len(), 3 + 11, "touch-action={touch_action}");
     }
 
     let mut swipe = boot(
@@ -1236,8 +1229,7 @@ fn reader_under_marks_a_transform_pinch_and_where_its_pair_may_scroll() {
 "#,
     );
     let w = swipe.reader_under(200., 60., 1.);
-    assert_eq!(w[0] & 0xe00, 0);
-    assert_eq!(w.len(), 3 + 11);
+    assert_eq!(w[0] & 512, 0);
 }
 
 #[test]

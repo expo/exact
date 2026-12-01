@@ -1,5 +1,6 @@
 //! The transform hold follows the midpoint and span of its fingers (LLP 1057.001 §4).
 use super::*;
+use crate::presenter::scrollers::PairScroll;
 
 type Point = (f32, f32);
 type Finger = (u64, Point);
@@ -264,6 +265,62 @@ impl<D: DataSource> Presenter<D> {
         self.contact.as_ref().is_some_and(|c| c.pinch.is_some())
     }
 
+    /// Whether a pair is down that is neither the transform's nor a scroll's yet.
+    pub fn pair_undecided(&self) -> bool {
+        self.contact
+            .as_ref()
+            .is_some_and(|c| c.pinch.is_some() && c.hold.is_none())
+    }
+
+    /// After a finger's down, or a touch or finger while a pair was
+    /// undecided, at `at_ns`: what became of the pair, for the reader that
+    /// waits on it ([`Presenter::take_pair`]); nothing while it is still
+    /// undecided. The words: 1 the pair is the transform's, 2 a scroll's, 0
+    /// exact2 let go of the touch with neither (a finger it did not pair, a
+    /// lift or a cancel before the pair moved, or a transform that changed);
+    /// then `at_ns` as two words, low and high. A scroll's go on with its
+    /// axis (0 sideways, 1 up and down), the pair's midpoint's travel along it
+    /// in pixels as float bits, measured as `transform_finger` measures it,
+    /// the pair's two fingers as they were at that sample (-1 the touch's
+    /// own, -2 none), and the scroller's eleven words as
+    /// [`Presenter::reader_under`] gives them, when it is still under the
+    /// touch.
+    pub fn note_pair(&mut self, at_ns: i64, scale: f32) {
+        let scroll = self.reader.pair_scroll.take();
+        let held = match self
+            .contact
+            .as_ref()
+            .and_then(|c| c.pinch.map(|_| c.hold.is_some()))
+        {
+            Some(false) => {
+                self.reader.pair = None;
+                return;
+            }
+            held => held.is_some(),
+        };
+        let kind = if held {
+            1
+        } else {
+            2 * i32::from(scroll.is_some())
+        };
+        let mut words = vec![kind, at_ns as i32, (at_ns >> 32) as i32];
+        if let Some(s) = scroll.filter(|_| !held) {
+            words.extend([s.axis as i32, (s.travel * scale).to_bits() as i32]);
+            words.extend(s.fingers.map(|f| f.map_or(-2, |id| id as i32)));
+            words.extend(
+                self.reader_scroller(s.origin, s.target, scale)
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        self.reader.pair = Some(words);
+    }
+
+    /// What [`Presenter::note_pair`] kept, once.
+    pub fn take_pair(&mut self) -> Option<Vec<i32>> {
+        self.reader.pair.take()
+    }
+
     /// A finger in a paired hold moved, lifted or was cancelled. One finger left down pans
     /// from its own position. Only the last lift dispatches the release.
     pub fn transform_finger(
@@ -358,6 +415,14 @@ impl<D: DataSource> Presenter<D> {
             }
             if let Some((target, axis)) = p.scrolling {
                 if self.zooms.shell_taps {
+                    // The reader scrolls by itself: it is told where, and takes the touch from there.
+                    self.reader.pair_scroll = Some(PairScroll {
+                        target,
+                        axis,
+                        travel: if axis == 0 { dx } else { dy },
+                        fingers: [Some(p.first.0), p.second.map(|s| s.0)],
+                        origin: self.contact.as_ref().unwrap().origin,
+                    });
                     self.pointer_released();
                     self.pointer_cancel(now)?;
                 } else {

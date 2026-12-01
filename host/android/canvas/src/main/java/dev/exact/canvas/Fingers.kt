@@ -10,7 +10,7 @@ import android.view.MotionEvent
  * lifts. A second finger can join a transform binding. A scroll that takes the touch
  * ([Scrolling]) cancels it in exact2, and exact2 then cancels every finger the canvas took.
  */
-internal class Fingers(private val view: ExactView) {
+internal class Fingers(private val view: ExactView, private val scrolling: Scrolling) {
     /** The first finger's pointer id while it is down, else -1. */
     private var first = -1
     /** The other fingers that are down, each at its last pixels (x's and y's bits): a move that moved none of them is
@@ -83,8 +83,7 @@ internal class Fingers(private val view: ExactView) {
     fun forward(e: MotionEvent, action: Int) {
         val tool = e.getToolType(index)
         val history = e.takeIf { (action == 1 || action == 2) && it.pointerCount == 1 && it.historySize > 0 }
-        val at = if (Build.VERSION.SDK_INT >= 34) e.eventTimeNanos else e.eventTime * 1_000_000L
-        view.forward(action, e.getX(index), e.getY(index), tool, -1L, at, history)
+        view.forward(action, e.getX(index), e.getY(index), tool, -1L, e.sampleNanos(e.historySize), history)
     }
 
     /** [e] to exact2 as [touch] splits it: how [Fields] replays a touch it held for a field that was not the one
@@ -118,7 +117,7 @@ internal class Fingers(private val view: ExactView) {
         fun y(i: Int) = if (history < 0) e.getY(i) else e.getHistoricalY(i, history)
         val x = x(index); val y = y(index)
         val tool = e.getToolType(index)
-        val time = if (history >= 0) e.historyNanos(history) else if (Build.VERSION.SDK_INT >= 34) e.eventTimeNanos else e.eventTime * 1_000_000L
+        val time = e.sampleNanos(if (history >= 0) history else e.historySize)
         val at = (x.toRawBits().toLong() shl 32) or (y.toRawBits().toLong() and 0xffffffffL)
         when (action) {
             0 -> down[id] = at
@@ -130,15 +129,29 @@ internal class Fingers(private val view: ExactView) {
         val px = if (primary >= 0) x(primary) else Float.NaN
         val py = if (primary >= 0) y(primary) else Float.NaN
         val o = view.owner
-        if (o == null) { Native.finger(action, id, x, y, tool, time, px, py); if (view.started) view.pump(); return }
+        val paired = scrolling.onPaired()
+        if (o == null) {
+            Native.finger(action, id, x, y, tool, time, px, py)
+            scrolling.heard(null, paired)
+            if (view.started) view.pump()
+            return
+        }
         if (action != 2) o.input()
         // A move waits for nothing: several fingers cost the main thread no frame time.
-        if (o.finger(action, id, x, y, tool, time, px, py, if (action == 2) 0L else view.releaseWait)) view.publish()
+        if (o.finger(action, id, x, y, tool, time, px, py, if (action == 2) 0L else view.releaseWait, paired)) view.publish()
     }
 }
 
 internal fun MotionEvent.historyNanos(h: Int) =
     if (Build.VERSION.SDK_INT >= 34) getHistoricalEventTimeNanos(h) else getHistoricalEventTime(h) * 1_000_000L
+
+/** When sample [h] was, as exact2 is told it: [h] below [MotionEvent.getHistorySize] is a batched one, else the
+ * event's own. */
+internal fun MotionEvent.sampleNanos(h: Int) = when {
+    h < historySize -> historyNanos(h)
+    Build.VERSION.SDK_INT >= 34 -> eventTimeNanos
+    else -> eventTime * 1_000_000L
+}
 
 /** Replay a single finger's batch as velocity samples on the thread that owns the presenter, before its current position. */
 internal fun MotionEvent.forwardHistory(tool: Int) {

@@ -939,10 +939,11 @@ class HostedTouchTest {
 
     /** A long press exact2 takes on the page (its menu's, or a drag's that lifts as the finger moves on, LLP 1094.000
      * D7) keeps the rest of the contact from the scroller under it: the move along its axis reaches exact2 and nothing
-     * scrolls. One exact2 does not take leaves the move to the scroller. */
+     * scrolls. One exact2 does not take leaves the move to the scroller. On a transform a second finger may pair with
+     * (bit 9), the answer's words are where they are elsewhere. */
     @Test fun aLongPressExactTakesKeepsTheRestOfTheContactFromAScroller() {
-        for (takes in listOf(false, true)) {
-            val f = Fixture(scroller = true)
+        for (takes in listOf(false, true)) for (pairs in listOf(false, true)) {
+            val f = Fixture(scroller = true, claims = if (pairs) 512 else 0)
             f.controller.setup()
             f.activity.setContentView(f.parent)
             f.parent.layout(0, 0, 600, 800)
@@ -955,7 +956,7 @@ class HostedTouchTest {
             assertTrue(Engine.touches.contains(4))
             for ((y, at) in listOf(250f to 600L, 200f to 620L, 150f to 640L)) f.touch(2, x = 250f, y = y, time = down + at)
             f.touch(1, x = 250f, y = 150f, time = down + 660)
-            assertEquals("taken: $takes", takes, Engine.scrolls.isEmpty())
+            assertEquals("taken: $takes, pairs: $pairs", takes, Engine.scrolls.isEmpty())
             if (takes) assertTrue(Engine.touches.containsAll(listOf(2, 1)))
             f.controller.pause().stop().destroy()
         }

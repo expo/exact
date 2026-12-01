@@ -392,9 +392,9 @@ fn stationary_fingers_release_nothing_in_either_order() {
     }
 }
 
-#[test]
-fn a_two_finger_pan_y_leaves_the_vertical_scroller_its_axis() {
-    let src = PHOTO
+/// [`PHOTO`] at `pan-y` in a list 150 high.
+fn listed_photo() -> String {
+    PHOTO
         .replace("touch-action=\"none\"", "touch-action=\"pan-y\"")
         .replace(
             "  view\n",
@@ -409,7 +409,12 @@ fn a_two_finger_pan_y_leaves_the_vertical_scroller_its_axis() {
             }
         })
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n")
+}
+
+#[test]
+fn a_two_finger_pan_y_leaves_the_vertical_scroller_its_axis() {
+    let src = listed_photo();
     // Windows reports one pointer at a time. A planted finger and a moving
     // finger change the span even when the moving finger travels along the scroll axis.
     let mut p = boot_source(&src);
@@ -448,6 +453,114 @@ fn a_two_finger_pan_y_leaves_the_vertical_scroller_its_axis() {
         assert_eq!(number(&p, "releases"), 0.);
         assert!(p.scroll_of(named(&p, "port")).1 > 0.);
     }
+}
+
+/// The reader's own finger, as `CanvasHost` names it.
+const OWN: u64 = u64::MAX;
+
+/// What `note_pair` kept for the reader after a sample at `at`, at `scale`.
+fn noted(p: &mut Presenter<NoData>, at: i64, scale: f32) -> Option<Vec<i32>> {
+    p.note_pair(at, scale);
+    p.take_pair()
+}
+
+#[test]
+fn the_reader_hears_the_sample_where_a_pair_became_a_scroll_and_its_travel() {
+    // Three pixels a point, as the reader's 3x screen sends them: 110 px to 86 px is 8.000002 points in f32, past
+    // a slop of 8 points that 24 px exactly would not pass.
+    let at = |px: f32| px / 3.;
+    let mut p = boot_source(&listed_photo());
+    p.set_shell_taps();
+    p.set_pointer_kind(PointerKind::Touch);
+    p.slop = 8.;
+    p.pointer_down(at(150.), at(110.), 0.).unwrap();
+    assert!(p
+        .begin_transform_pinch((OWN, (at(150.), at(110.))), 4, (at(450.), at(110.)), 0.)
+        .unwrap());
+    assert_eq!(noted(&mut p, 10, 3.), None);
+    for (y, ms) in [(98., 20), (86., 30)] {
+        p.transform_finger(
+            (4, (at(450.), at(y))),
+            Some((OWN, (at(150.), at(y)))),
+            2,
+            0.,
+            ms as f64,
+        )
+        .unwrap();
+        if y == 98. {
+            assert_eq!(noted(&mut p, ms, 3.), None);
+        }
+    }
+    let w = noted(&mut p, 30 + (7 << 32), 3.).unwrap();
+    assert_eq!(&w[..4], &[2, 30, 7, 1]);
+    assert!((f32::from_bits(w[4] as u32) + 24.).abs() < 0.001);
+    assert_eq!(&w[5..7], &[-1, 4]);
+    // The list's own words follow, so a reader that never heard it can drag it.
+    assert_eq!(w.len(), 7 + 11);
+    assert_eq!(w[7], named(&p, "port") as i32);
+    assert!(p.contact_position().is_none());
+    // Told once.
+    assert_eq!(p.take_pair(), None);
+}
+
+#[test]
+fn the_reader_hears_a_pair_become_the_transform_or_exact2_let_go() {
+    // A spread is the transform's.
+    let mut p = boot_source(&listed_photo());
+    p.set_shell_taps();
+    p.set_pointer_kind(PointerKind::Touch);
+    p.pointer_down(100., 60., 0.).unwrap();
+    assert!(p
+        .begin_transform_pinch((OWN, (100., 60.)), 4, (200., 60.), 0.)
+        .unwrap());
+    p.transform_finger((4, (240., 60.)), None, 2, 0., 20.)
+        .unwrap();
+    assert_eq!(noted(&mut p, 20, 1.).unwrap()[..3], [1, 20, 0]);
+
+    // A finger joining a drag the transform already holds makes it the transform's at once.
+    let mut p = boot_source(PHOTO);
+    p.set_shell_taps();
+    p.set_pointer_kind(PointerKind::Touch);
+    p.pointer_down(100., 100., 0.).unwrap();
+    p.pointer_move(130., 100., 10.).unwrap();
+    p.pointer_move(100., 100., 20.).unwrap();
+    assert!(p
+        .begin_transform_pinch((OWN, (100., 100.)), 4, (200., 100.), 30.)
+        .unwrap());
+    assert_eq!(noted(&mut p, 30, 1.).unwrap()[0], 1);
+
+    // Both fingers lift before the pair moved: exact2 lets go, and the reader decides alone.
+    let mut p = boot_source(&listed_photo());
+    p.set_shell_taps();
+    p.set_pointer_kind(PointerKind::Touch);
+    p.pointer_down(100., 60., 0.).unwrap();
+    assert!(p
+        .begin_transform_pinch((OWN, (100., 60.)), 4, (200., 60.), 0.)
+        .unwrap());
+    p.transform_finger((4, (200., 60.)), None, 1, 0., 20.)
+        .unwrap();
+    assert_eq!(noted(&mut p, 20, 1.), None);
+    p.transform_finger((OWN, (100., 60.)), None, 1, 0., 30.)
+        .unwrap();
+    assert_eq!(noted(&mut p, 30, 1.).unwrap(), [0, 30, 0]);
+}
+
+#[test]
+fn a_second_finger_on_a_pressable_child_of_the_photo_is_no_pair() {
+    let src = PHOTO.replace(
+        "testId=\"photo\"",
+        "testId=\"photo\"\n          box press=release(0, 0, 1, 0, 0, 0) width=60 height=60",
+    );
+    let mut p = boot_source(&src);
+    p.set_shell_taps();
+    p.set_pointer_kind(PointerKind::Touch);
+    p.pointer_down(200., 200., 0.).unwrap();
+    // The finger lands on the button: exact2 pairs nothing, and the reader's host cancels the touch.
+    assert!(!p
+        .begin_transform_pinch((OWN, (200., 200.)), 4, (20., 20.), 10.)
+        .unwrap());
+    p.pointer_cancel(10.).unwrap();
+    assert_eq!(noted(&mut p, 10, 1.).unwrap(), [0, 10, 0]);
 }
 
 #[test]
