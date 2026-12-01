@@ -8,6 +8,7 @@ import java.util.WeakHashMap
 
 /** A path through the recordings that paint a hosted view, from the view to the reader. */
 internal class PaintedOrigins {
+    /** [matrix]: what a hosted view's node is drawn under after [x] and [y], where a CSS transform scales or turns it. */
     data class Placement(val node: RenderNode, val x: Float, val y: Float, val clip: Rect? = null, val kept: Matrix? = null, val matrix: Matrix? = null)
 
     companion object {

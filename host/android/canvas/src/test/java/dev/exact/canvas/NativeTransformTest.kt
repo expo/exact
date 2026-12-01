@@ -14,13 +14,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Op 28 draws a hosted native `RenderNode` whose layout is already in device pixels (`CSS * density`),
- * while the stream's `current` matrix maps CSS pixels to device pixels (so an untransformed node at
- * density 2.75 has `current = scale(2.75) + translate`).
- *
- * Untransformed nodes must keep the pixel-snapped translation path (scale 1 on the RenderNode),
- * while CSS `scale`/`rotate`/`skew` must be preserved with `density` divided back out so both drawing
- * and `PaintedOrigins` touch/accessibility transforms match the clipped rect.
+ * Op 28 draws a hosted view's node, laid out in device pixels, under the stream's matrix, which maps CSS pixels to
+ * device pixels and so includes the density. [PaintedOrigins], which touch and accessibility read, must compose the
+ * matrix the node is drawn under.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE)
@@ -39,7 +35,7 @@ class NativeTransformTest {
     private fun replayNative(ops: IntArray, node: RenderNode, density: Float, origins: PaintedOrigins? = null): Matrix {
         val player = Player(emptyMap()).apply {
             width = 600; height = 600
-            this.density = density
+            this.density = { density }
             native = { id -> if (id == 7) node else null }
             this.origins = origins
         }
@@ -155,5 +151,22 @@ class NativeTransformTest {
         assertEquals(220f, opt[3], 1e-2f)
         assertEquals(110f, opt[4], 1e-2f)
         assertEquals(165f, opt[5], 1e-2f)
+    }
+
+    // A node at another size than its box (a view not yet laid out again, or pooled at its last borrower's size) is
+    // drawn at its own size and clipped, not stretched to the box.
+    @Test fun aNodeSizedUnlikeItsBoxKeepsItsOwnSize() {
+        val density = 2.75f
+        val node = RenderNode("native").apply { setPosition(0, 0, 220, 55) }
+        val plain = replayNative(op1(density, 0f, 0f, density, 0f, 0f) + op28(7, 20f, 40f, 40f, 40f), node, density)
+        val p = floatArrayOf(0f, 0f, 220f, 55f)
+        plain.mapPoints(p)
+        assertArrayEquals(floatArrayOf(55f, 110f, 275f, 165f), p, 1e-3f)
+
+        // Under a CSS scale(0.5) it is half its own size.
+        val scaled = replayNative(op1(density * 0.5f, 0f, 0f, density * 0.5f, 0f, 0f) + op28(7, 20f, 40f, 40f, 40f), node, density)
+        val q = floatArrayOf(0f, 0f, 220f, 55f)
+        scaled.mapPoints(q)
+        assertArrayEquals(floatArrayOf(27.5f, 55f, 137.5f, 82.5f), q, 1e-3f)
     }
 }

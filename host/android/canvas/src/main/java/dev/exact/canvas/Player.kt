@@ -92,8 +92,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
     var holder: ((Int) -> android.graphics.RenderNode?)? = null
     var width = 0
     var height = 0
-    /** Display density (`Device.scale`): op 28 divides it out of CSS-transformed matrices because native nodes are already laid out in device pixels. */
-    var density = 1f
+    /** How many device pixels a CSS pixel is ([Device.scale]): the scale the stream's matrices include. */
+    var density: () -> Float = { 1f }
     /** The window in the stream's pixels: an edge box's background reaches past the view into its bars' bands. */
     val window = RectF()
     /** The scale an animated layer's node is drawn at beyond the stream's matrices ([Layers]): part of a pixelated
@@ -1021,23 +1021,23 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val square = readRRect(b, i + 3)
                         c.save()
                         if (square) c.clipRect(rect) else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path) }
-                        current.mapRect(backdropBounds, rect)
+                        // A hosted view is laid out in device pixels and the stream's matrices include the device
+                        // scale. Under that scale and a translation it is put on whole pixels; under a CSS transform it
+                        // is drawn with the device scale taken back out. Either way it keeps its own size, clipped.
                         current.getValues(values)
-                        val plain = values[1] == 0f && values[3] == 0f && values[0] > 0f && values[4] > 0f &&
-                            Math.abs(backdropBounds.width() - node.width) < 1f &&
-                            Math.abs(backdropBounds.height() - node.height) < 1f
-                        val x = Math.round(backdropBounds.left).toFloat()
-                        val y = Math.round(backdropBounds.top).toFloat()
-                        val d = if (density > 0f) density else 1f
-                        val m = if (plain) {
+                        val d = density()
+                        val plain = values[1] == 0f && values[3] == 0f && values[6] == 0f && values[7] == 0f && values[8] == 1f &&
+                            Math.abs(values[0] - d) < 1e-4f && Math.abs(values[4] - d) < 1e-4f
+                        val m = Matrix()
+                        if (plain) {
+                            current.mapRect(backdropBounds, rect)
+                            val x = Math.round(backdropBounds.left).toFloat()
+                            val y = Math.round(backdropBounds.top).toFloat()
+                            m.setTranslate(x, y)
                             placed(node, x, y)
-                            Matrix().apply { setTranslate(x, y) }
-                        } else Matrix(current).apply {
-                            preTranslate(rect.left, rect.top)
-                            if (node.width > 0 && node.height > 0 && rect.width() > 0f && rect.height() > 0f) {
-                                preScale(rect.width() / node.width, rect.height() / node.height)
-                            } else preScale(1f / d, 1f / d)
-                            placed(node, 0f, 0f, matrix = Matrix(this))
+                        } else {
+                            m.set(current); m.preTranslate(rect.left, rect.top); m.preScale(1f / d, 1f / d)
+                            placed(node, 0f, 0f, matrix = m)
                         }
                         c.setMatrix(m)
                         c.drawRenderNode(node)
