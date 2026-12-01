@@ -4,7 +4,8 @@
 
 use super::{border, gradient, Backend, FrameTarget, Painter, Presented, Rect4, RunPaint, Shape};
 use crate::host::lower::{
-    LOWER_COLOR, LOWER_DASH, LOWER_MOVE, LOWER_OPACITY, LOWER_R, LOWER_TRANSFORM,
+    LOWER_COLOR, LOWER_DASH, LOWER_DRAG_TRANSFORM, LOWER_MOVE, LOWER_OPACITY, LOWER_R,
+    LOWER_TRANSFORM,
 };
 use crate::image::Bitmap;
 use crate::text::{Paragraph, TextEngine};
@@ -76,7 +77,11 @@ pub(super) struct Opened {
 impl Opened {
     /// Whether the node's own transform is the layer's.
     pub(super) fn transform(self) -> bool {
-        self.lowered & LOWER_TRANSFORM != 0
+        self.lowered & (LOWER_TRANSFORM | LOWER_DRAG_TRANSFORM) != 0
+    }
+    /// Whether the transform layer is a live drag hold (not a reader animation).
+    pub(super) fn drag_transform(self) -> bool {
+        self.lowered & LOWER_DRAG_TRANSFORM != 0 && self.lowered & LOWER_TRANSFORM == 0
     }
     /// Whether the node's own opacity is the layer's.
     pub(super) fn opacity(self) -> bool {
@@ -102,7 +107,7 @@ impl Painter {
         let [dx, dy, ..] = p.layout;
         // Transform base slots only where the reader plays the transform: else
         // the painter already baked `p.transform(...)` into the layer's ops.
-        let (tx, ty, sx, rot, sy) = if p.lowered & LOWER_TRANSFORM != 0 {
+        let (tx, ty, sx, rot, sy) = if p.lowered & (LOWER_TRANSFORM | LOWER_DRAG_TRANSFORM) != 0 {
             let (tx, ty) = p.translate_at(w, h);
             (tx, ty, p.scale.0 * p.press, p.rotate, p.scale.1 * p.press)
         } else {

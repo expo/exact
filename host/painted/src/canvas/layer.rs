@@ -27,6 +27,9 @@ pub(super) const LAYER_FREE: u32 = 32;
 /// `[33, lo, hi]`: the monotonic clock's nanoseconds at the host's zero, so
 /// the reader samples tracks on the engine's clock.
 pub(crate) const CLOCK: u32 = 33;
+/// `[34, id, tx, ty, scaleX, rotate, opacity, r, dash, scaleY]`: a live layer's
+/// updated base values when its recorded drawing is unchanged.
+pub(super) const LAYER_BASE: u32 = 34;
 
 /// Inputs to the scalar tracks sent to the Android layer player. CSS permits implicit
 /// keyframes at the underlying value and percentages of the current transform box.
@@ -47,8 +50,8 @@ pub(super) struct Layers {
     ids: HashMap<u64, u32>,
     info: HashMap<u32, (u64, Basis)>,
     next: u32,
-    /// Each layer's header and drawing as last sent.
-    sent: HashMap<u32, Vec<u32>>,
+    /// Each layer's static drawing `(m, pivot, dash, body)` and `base[0..8]` as last sent.
+    sent: HashMap<u32, (Vec<u32>, [u32; 8])>,
     /// Layers recording, innermost last.
     open: Vec<Open>,
     /// `LAYER_SET`s to write after the row (or the outermost layer).
@@ -86,7 +89,7 @@ impl Layers {
     pub(super) fn needs_world(&self) -> bool {
         self.sent
             .values()
-            .any(|ops| super::stream::needs_world(&ops[HEADER_WORDS..]))
+            .any(|(ops, _)| super::stream::needs_world(&ops[9..]))
     }
 
     pub(super) fn unlayered(&self) -> bool {
@@ -229,14 +232,29 @@ impl Recorder {
         }
         let body = std::mem::replace(&mut self.ops, ops);
         self.matrix = matrix;
-        let mut full = header;
-        full.push(dash.unwrap_or(u32::MAX));
-        full.extend(body);
+        let dash_word = dash.unwrap_or(u32::MAX);
+        let base_words: [u32; 8] = header[8..16].try_into().expect("8 base words");
+        let mut static_part = Vec::with_capacity(9 + body.len());
+        static_part.extend_from_slice(&header[..8]);
+        static_part.push(dash_word);
+        static_part.extend_from_slice(&body);
         let l = &mut self.layers;
-        if l.sent.get(&id) != Some(&full) {
-            l.sets.extend([LAYER_SET, id, full.len() as u32]);
-            l.sets.extend(&full);
-            l.sent.insert(id, full);
+        match l.sent.get_mut(&id) {
+            Some((prev_static, prev_base)) if *prev_static == static_part => {
+                if *prev_base != base_words {
+                    l.sets.extend([LAYER_BASE, id]);
+                    l.sets.extend_from_slice(&base_words);
+                    *prev_base = base_words;
+                }
+            }
+            _ => {
+                let len = header.len() + 1 + body.len();
+                l.sets.extend([LAYER_SET, id, len as u32]);
+                l.sets.extend_from_slice(&header);
+                l.sets.push(dash_word);
+                l.sets.extend_from_slice(&body);
+                l.sent.insert(id, (static_part, base_words));
+            }
         }
         // Outside rows and other layers, the drawing follows at once.
         if self.row.is_none() && l.open.is_empty() {
@@ -818,5 +836,146 @@ component App
         let (base, dash, len) = sets[0];
         assert!((dash as usize) < len);
         assert_eq!(base[4], 1.0);
+    }
+
+    /// Dragging a box with `pan` promotes its changing `translate` and `opacity`
+    /// into retained reader layers: frame 1 sends `LAYER_SET`, frame 2 updates
+    /// only `LAYER_BASE` without re-recording the drawing, hit-testing stays at
+    /// the live dragged position, and `PanRelease` / touch end retires the layers.
+    #[test]
+    fn pan_drag_updates_retained_layer_via_layer_base_without_rerecording() {
+        use crate::presenter::{PainterChoice, Presenter};
+        use exact_runner::Event;
+        let source = r##"component App
+  state x = 0
+  state alpha = 0
+  action drag(dx: number, dy: number)
+    let next = x + dx
+    x = next
+    alpha = min(1, next / 100)
+  action settle(vx: number, vy: number)
+    x = x
+  view
+    column testId="stage" width=300 height=200 pan=drag panrelease=settle
+      column testId="under" width=100 height=100 opacity=alpha background-color="#223344"
+        text "Drawer"
+      column testId="panel" width=100 height=100 translate=`${x}px 0px` background-color="#ffffff"
+        button testId="inside" press=settle(0, 0) width=40 height=40
+          text "Hit"
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (300., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().lowering = true;
+        p.frame();
+        let _ = FINISHED.with(|f| f.borrow_mut().take());
+
+        let stage = p.host().kernel().node_by_key(p.host().kernel().find_by_test_id("stage")[0]).unwrap().id;
+        let panel = p.host().kernel().find_by_test_id("panel")[0];
+        let under = p.host().kernel().find_by_test_id("under")[0];
+
+        assert!(p.host_mut().dispatch_at(stage, Event::Pan(20., 0.), 16.).is_none());
+        p.after_commit();
+        assert_eq!(p.host().lowered_mask(panel), 0);
+        assert_eq!(p.host().layer_mask(panel), crate::host::lower::LOWER_DRAG_TRANSFORM);
+        assert_eq!(p.host().layer_mask(under), crate::host::lower::LOWER_OPACITY);
+        p.frame();
+        let first = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert_eq!(sets(&first).len(), 2, "first pan frame records both layers once");
+
+        assert!(p.host_mut().dispatch_at(stage, Event::Pan(30., 0.), 32.).is_none());
+        p.after_commit();
+        p.frame();
+        let second = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert!(sets(&second).is_empty(), "second pan frame must not re-emit LAYER_SET");
+        let mut bases = 0;
+        let mut at = 0;
+        while at < second.len() {
+            if second[at] == LAYER_BASE {
+                bases += 1;
+            }
+            at = end(&second, at).unwrap();
+        }
+        assert_eq!(bases, 2, "second pan frame updates both layers via LAYER_BASE");
+        assert!(
+            matches!(super::super::stream::drawing(&second), Some((_, true))),
+            "LAYER_BASE counts as a definition so StreamDedup delivers it"
+        );
+
+        // Hit-testing still resolves the dragged panel at x=50 (original 0..40 shifted to 50..90).
+        let inside = p.host().kernel().find_by_test_id("inside")[0];
+        let hit = p.hit(65., 120.);
+        assert_eq!(hit.and_then(|id| p.host().kernel().node(id)).map(|n| n.key), Some(inside));
+
+        assert!(p.host_mut().dispatch_at(stage, Event::PanRelease(0., 0.), 48.).is_none());
+        p.after_commit();
+        assert_eq!(p.host().layer_mask(panel), 0);
+        assert_eq!(p.host().layer_mask(under), 0);
+    }
+
+    /// `transformDragFor` keeps its target in a retained layer updated by `LAYER_BASE`
+    /// while `lowered_mask` remains 0, and retires it on `transform_drag_end`.
+    #[test]
+    fn transform_drag_promotes_and_retires_retained_layer() {
+        use crate::presenter::{PainterChoice, Presenter};
+        use exact_motion::Value;
+        let source = r##"component App
+  state x = 0
+  action geom(w: number, h: number, pw: number, ph: number)
+    x = x
+  action rel(nx: number, ny: number, s: number, vx: number, vy: number, vs: number)
+    x = nx
+  view
+    box width=300 height=200
+      box width=200 height=150 overflow="hidden"
+        box id="target" testId="target" width="100%" height="100%" box-sizing="border-box" translate=`${x}px 0px` scale=1 transition="translate 300ms linear, scale 300ms linear" background-color="#336699"
+          box testId="handle" height=40 transformDragFor="target" transformgeometry=geom transformrelease=rel
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (300., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().lowering = true;
+        p.frame();
+        let _ = FINISHED.with(|f| f.borrow_mut().take());
+
+        let handle = p.host().kernel().find_by_test_id("handle")[0];
+        let binding = p.host().transform_drag_binding(handle).unwrap();
+        let held = p.host_mut().transform_drag_begin(binding, 16.).unwrap().unwrap();
+        assert_eq!(p.host().lowered_mask(binding.target), 0);
+        assert_eq!(p.host().layer_mask(binding.target), crate::host::lower::LOWER_DRAG_TRANSFORM);
+        p.frame();
+        let first = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert_eq!(sets(&first).len(), 1);
+
+        assert!(p.host_mut().transform_drag_update(held, binding, [Value::new(40., 0.), Value::new(1., 1.)], 32.).unwrap());
+        p.frame();
+        let second = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert!(sets(&second).is_empty(), "transform drag update must emit LAYER_BASE, not LAYER_SET");
+        let mut bases = 0;
+        let mut at = 0;
+        while at < second.len() {
+            if second[at] == LAYER_BASE {
+                bases += 1;
+            }
+            at = end(&second, at).unwrap();
+        }
+        assert_eq!(bases, 1);
+
+        p.host_mut().transform_drag_end(held, None, 48.).unwrap();
+        assert_eq!(p.host().layer_mask(binding.target), 0);
     }
 }

@@ -126,6 +126,10 @@ pub const LOWER_MOVE: u8 = 16;
 /// layer recorded again by its reader with the colour of each frame (the
 /// row is not, and the engine paints nothing while it runs).
 pub const LOWER_COLOR: u8 = 32;
+/// …or a box's transform while dragged: kept in a retained layer updated by
+/// `LAYER_BASE` without re-recording its drawing, while hit-testing keeps the
+/// live dragged transform.
+pub const LOWER_DRAG_TRANSFORM: u8 = 64;
 
 /// Track property codes on the wire.
 const OPACITY: u32 = 0;
@@ -180,6 +184,7 @@ impl<D: DataSource> Host<D> {
         }
         for node in &sync.removed {
             self.lowered_changed.remove(node);
+            self.drag_layers.remove(node);
             if self.lowered.remove(node).is_some() | self.played.remove(node).is_some() {
                 self.lowered_epoch += 1;
             }
@@ -279,6 +284,98 @@ impl<D: DataSource> Host<D> {
             .get(&node)
             .map_or(0, |t| mask(&t.iter().map(|(p, _)| *p).collect::<Vec<_>>()));
         self.lowered.get(&node).copied().unwrap_or(0) | played
+    }
+
+    /// The [`Presented::lowered`] bits painted into a layer: lowered plays plus
+    /// retained drag layers.
+    pub(crate) fn layer_mask(&self, key: NodeKey) -> u8 {
+        let lowered = self.lowered_mask(key);
+        if !self.lowering || self.drag_layers.is_empty() {
+            return lowered;
+        }
+        lowered | self.drag_layers.get(&node_u64(key)).copied().unwrap_or(0)
+    }
+
+    /// Promote boxes whose transform or opacity actually changed during an
+    /// active `pan` commit into retained reader layers so subsequent drag frames
+    /// update `LAYER_BASE` without re-recording their drawings.
+    pub(super) fn promote_drag_layers(&mut self, sync: &MotionSync) {
+        if !self.lowering {
+            return;
+        }
+        for node in &sync.removed {
+            self.drag_layers.remove(node);
+        }
+        for (node, prop) in &sync.retired {
+            let bit = drag_bit(*prop);
+            if bit != 0 {
+                if let Some(m) = self.drag_layers.get_mut(node) {
+                    *m &= !bit;
+                    if *m == 0 {
+                        self.drag_layers.remove(node);
+                    }
+                }
+            }
+        }
+        if !self.pan_active {
+            return;
+        }
+        for c in &sync.changes {
+            let bit = drag_bit(c.property);
+            if bit == 0 || self.engine.value(c.node, c.property) == Some(c.value) {
+                continue;
+            }
+            if self.drag_layer_eligible(c.node, c.property) {
+                *self.drag_layers.entry(c.node).or_insert(0) |= bit;
+            }
+        }
+    }
+
+    /// Promote a `transformDragFor` target into a retained transform layer for
+    /// the duration of its hold.
+    pub(super) fn promote_transform_drag_layer(&mut self, target: NodeKey) {
+        if !self.lowering {
+            return;
+        }
+        let node = node_u64(target);
+        if self.drag_layer_eligible(node, Property::Translate) {
+            *self.drag_layers.entry(node).or_insert(0) |= LOWER_DRAG_TRANSFORM;
+        }
+    }
+
+    /// Retire a `transformDragFor` target's retained transform layer.
+    pub(super) fn retire_transform_drag_layer(&mut self, target: NodeKey) {
+        let node = node_u64(target);
+        if let Some(m) = self.drag_layers.get_mut(&node) {
+            *m &= !LOWER_DRAG_TRANSFORM;
+            if *m == 0 {
+                self.drag_layers.remove(&node);
+            }
+        }
+    }
+
+    /// End pan-driven retained layers when a drag finishes or a touch ends.
+    pub(crate) fn end_drag_layers(&mut self) -> bool {
+        self.pan_active = false;
+        let active_transform = self.transform_bindings.active_target();
+        let before = self.drag_layers.len();
+        self.drag_layers
+            .retain(|node, _| active_transform.is_some_and(|t| node_u64(t) == *node));
+        self.drag_layers.len() != before
+    }
+
+    fn drag_layer_eligible(&self, node: u64, property: Property) -> bool {
+        if self.spatial_rotation(node) {
+            return false;
+        }
+        let key = exact_kernel::motion::node_key(node);
+        self.runner.kernel().node_by_key(key).is_some_and(|n| {
+            !n.node_type.is_svg_element()
+                && n.props.str(exact_kernel::PropId::SharedElement).is_none()
+                && n.style.mix_blend_mode == exact_kernel::MixBlendMode::Normal
+                && n.style.backdrop_filter.is_none()
+                && playable(self.runner.kernel(), &n, &[property])
+        })
     }
 
     /// Hand the reader every transition it can play (opacity, translate,
@@ -713,6 +810,14 @@ fn mask(props: &[Property]) -> u8 {
             _ => 0,
         }
     })
+}
+
+fn drag_bit(property: Property) -> u8 {
+    match property {
+        Property::Opacity => LOWER_OPACITY,
+        Property::Translate | Property::Scale | Property::Rotate => LOWER_DRAG_TRANSFORM,
+        _ => 0,
+    }
 }
 
 /// Whether a reader can show `property`'s transition on `n` by recording its

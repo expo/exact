@@ -139,6 +139,10 @@ pub struct Host<D: DataSource> {
     /// Reader-owned [`lower::LOWERED`] animations and their change count.
     pub(crate) lowering: bool,
     lowered: std::collections::HashMap<u64, u8>,
+    /// Whether a `pan` dispatch is actively mutating drag presentation.
+    pub(super) pan_active: bool,
+    /// Retained layers held for active `pan` / `transformDragFor` drags.
+    pub(super) drag_layers: std::collections::HashMap<u64, u8>,
     /// Whether colour transitions are lowered too (`lower.rs`).
     lower_colors: bool,
     lowered_epoch: u64,
@@ -381,6 +385,8 @@ impl<D: DataSource> Host<D> {
             sound: crate::sound::Pending::default(),
             lowering: false,
             lowered: Default::default(),
+            pan_active: false,
+            drag_layers: Default::default(),
             lower_colors: false,
             lowered_epoch: 0,
             carried: None,
@@ -755,7 +761,7 @@ impl<D: DataSource> Host<D> {
             false => None,
         }
         .or_else(|| self.paint.view_dark(node.key));
-        shown.lowered = self.lowered_mask(node.key);
+        shown.lowered = self.layer_mask(node.key);
         (shown.reach, shown.scroll, shown.extension) = self.safe_area.of(node.key);
         // @ref LLP 1061 D7, LLP 1121 D8 — the press and the looks that hold;
         // the painter samples the background and ink independently.
@@ -1341,6 +1347,7 @@ impl<D: DataSource> Host<D> {
             self.looks_shown
                 .motion
                 .apply(self.runner.kernel(), &mut sync);
+            self.promote_drag_layers(&sync);
             let applied = sync.apply(&mut self.engine);
             debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
             self.retire_svg_geometry(&sync.retired);

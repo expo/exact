@@ -11,6 +11,11 @@ pub(super) struct Bindings {
     owner: Option<NodeKey>,
     active: Option<Active>,
 }
+impl Bindings {
+    pub(super) fn active_target(&self) -> Option<NodeKey> {
+        self.active.map(|a| a.binding.target)
+    }
+}
 #[derive(Clone, Copy)]
 struct Active {
     binding: TransformDragBinding,
@@ -133,6 +138,7 @@ impl<D: DataSource> Host<D> {
         if let Some(active) = self.transform_bindings.active {
             if !self.transform_hold_live(active.held, active.binding) {
                 self.transform_bindings.active = None;
+                self.retire_transform_drag_layer(active.binding.target);
                 for start in [active.held.translate(), active.held.scale()] {
                     let _ = self
                         .engine
@@ -182,9 +188,11 @@ impl<D: DataSource> Host<D> {
                 held,
                 released: false,
             });
+            self.promote_transform_drag_layer(binding.target);
             self.now_ms = now_ms;
             if let Err(error) = self.present_hold() {
                 self.transform_bindings.active = None;
+                self.retire_transform_drag_layer(binding.target);
                 for start in [held.translate(), held.scale()] {
                     let _ = self
                         .engine
@@ -306,12 +314,13 @@ impl<D: DataSource> Host<D> {
                 )
                 .map_err(|e| format!("transform end: {e:?}"))?;
         }
-        if self
+        if let Some(active) = self
             .transform_bindings
             .active
-            .is_some_and(|a| a.held == held)
+            .filter(|a| a.held == held)
         {
             self.transform_bindings.active = None;
+            self.retire_transform_drag_layer(active.binding.target);
         }
         self.now_ms = now_ms;
         self.present_hold()

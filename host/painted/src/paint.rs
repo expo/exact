@@ -971,7 +971,7 @@ impl Painter {
         };
         let hit_ts = if flat {
             hit_parent
-        } else if layer.transform() {
+        } else if layer.transform() && !layer.drag_transform() {
             hit_parent.pre_translate(p.layout[0], p.layout[1])
         } else if !hit_p.moves() {
             hit_parent

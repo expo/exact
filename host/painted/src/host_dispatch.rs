@@ -138,6 +138,8 @@ impl<D: DataSource> Host<D> {
         committed: Option<Box<dyn FnOnce(exact_runner::InputCommit) + Send>>,
     ) -> Option<String> {
         let event = self.document_value(view, event);
+        let pan = matches!(event, Event::Pan(..));
+        let pan_release = matches!(event, Event::PanRelease(..));
         let press = matches!(event, Event::Press | Event::PressWith(_));
         let refused = |host: &Self, dialog| {
             let refusal = if host.neutral_dialog_invoker(view) {
@@ -166,7 +168,14 @@ impl<D: DataSource> Host<D> {
             }
             None => self.runner.dispatch_at(view, event, self.now_ms),
         });
-        self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")))
+        if pan {
+            self.pan_active = true;
+        }
+        let error = self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")));
+        if pan_release {
+            self.end_drag_layers();
+        }
+        error
     }
 
     /// [`Self::dispatch_at`] with nothing the clock owes run first, for a target just

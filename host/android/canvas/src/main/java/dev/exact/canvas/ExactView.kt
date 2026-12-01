@@ -356,14 +356,14 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             // comes with the next frame): no frame is held by the wait, and the release's response finds the GPU
             // awake (warm=0: the press waits, as a release does).
             val press = action == 0 && warm
-            if (action != 2) o.input()
+            if (action == 2) { o.dragInput(); holdFrom = System.nanoTime() } else o.input()
             if (press) {
                 warmer.poke(); holdFrom = System.nanoTime(); holdFrames = 0
                 android.view.Choreographer.getInstance().removeFrameCallback(holder); hold()
                 o.held(true)
             }
             if (action == 1 || action == 3) holdFrom = 0L
-            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample))
+            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 6L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample))
             if (action == 1 || action == 3) o.held(false)
             if (answered) publish()
             return
@@ -1190,7 +1190,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                                     ingest(b, j + 3, j + 3 + l); j += 3 + l }
                                 30 -> { val l = b.get(j + 2); laterLayers[b.get(j + 1)] = wait; layerDefs(b, j, l); j += 3 + l }
                                 31 -> { laterLayers[b.get(j + 1)] = wait; j += 3 + b.get(j + 2) }
-                                33 -> { laterLayers[b.get(j + 1)] = wait; j += 3 }
+                                33, 34 -> { laterLayers[b.get(j + 1)] = wait; j += if (b.get(j) == 33) 3 else 10 }
                                 else -> break@sets
                             }
                         }
@@ -1249,12 +1249,12 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                     node.endRecording()
                     i += 3 + len
                 }
-                31 -> {
-                    // A waiting row's layer: these tracks follow its own, when it is made (a move sends each layer's).
-                    val n31 = 3 + b.get(i + 2)
+                31, 34 -> {
+                    val len = if (b.get(i) == 34) 10 else 3 + b.get(i + 2)
                     val wait = if (skipDefs) null else laterLayers[b.get(i + 1)]?.takeIf { !it.made }
-                    if (wait != null) wait.after.add(IntArray(n31) { b.get(i + it) }) else layers.tracks(b.get(i + 1), b, i + 3, b.get(i + 2))
-                    i += n31
+                    if (wait != null) wait.after.add(IntArray(len) { b.get(i + it) })
+                    else if (b.get(i) == 34) layers.base(b.get(i + 1), b, i + 2) else layers.tracks(b.get(i + 1), b, i + 3, b.get(i + 2))
+                    i += len
                 }
                 32 -> { laterLayers[b.get(i + 1)]?.let { makeOne(it) }; layers.free(b.get(i + 1)); i += 2 }
                 33 -> { layers.clock(b.get(i + 1), b.get(i + 2)); i += 3 }

@@ -532,4 +532,39 @@ class LayersTest {
         opacityLayers.sample(250_000_000L)
         assertEquals(0.25f, opacityLayers.node(9).alpha, 1e-3f)
     }
+
+    @Test fun layerBaseUpdatesTransformAndAlphaWithoutRerecording() {
+        var recorded = 0
+        val layers = Layers({ _, _, _, _, _, _ -> recorded++ })
+        val header = intArrayOf(
+            2f.toRawBits(), 0, 0, 2f.toRawBits(), 0, 0, // scale 2x
+            0, 0, // pivot
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 0, 1f.toRawBits(), // identity base
+            -1, // no dash
+        )
+        layers.set(5, IntBuffer.wrap(header), 0, header.size)
+        layers.sample(0L)
+        assertEquals(0f, layers.node(5).translationX, 1e-3f)
+        assertEquals(1f, layers.node(5).alpha, 1e-3f)
+
+        val baseUpdate = intArrayOf(
+            30f.toRawBits(), 0, 1f.toRawBits(), 0, 0.4f.toRawBits(), 0, 0, 1f.toRawBits()
+        )
+        layers.base(5, IntBuffer.wrap(baseUpdate), 0)
+        assertTrue(layers.playing())
+        assertFalse(layers.sample(16_000_000L))
+        assertEquals(60f, layers.node(5).translationX, 1e-3f)
+        assertEquals(0.4f, layers.node(5).alpha, 1e-3f)
+        assertEquals(0, recorded)
+
+        // Resetting back to 0 translation also updates the node in place.
+        val zeroBase = intArrayOf(
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 0, 1f.toRawBits()
+        )
+        layers.base(5, IntBuffer.wrap(zeroBase), 0)
+        assertFalse(layers.sample(32_000_000L))
+        assertEquals(0f, layers.node(5).translationX, 1e-3f)
+        assertEquals(1f, layers.node(5).alpha, 1e-3f)
+        assertEquals(0, recorded)
+    }
 }
