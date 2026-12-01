@@ -74,12 +74,12 @@ internal class Scrolling(private val view: ExactView) {
         /** Its edges' effects: top, bottom, left, right. */
         val edges = arrayOfNulls<EdgeEffect>(4)
         var bar: Indicator? = null
+        var barH: Indicator? = null
         var overlay: ViewGroupOverlay? = null
 
         fun clearBar() {
-            val old = bar ?: return
-            bar = null
-            overlay?.remove(old)
+            bar?.let { overlay?.remove(it); bar = null }
+            barH?.let { overlay?.remove(it); barH = null }
         }
 
         fun clearPull() {
@@ -188,7 +188,13 @@ internal class Scrolling(private val view: ExactView) {
         override fun pan(s: Scroller, dx: Float, dy: Float) = panBoth(s, dx, dy)
         override fun tell(f: () -> Unit) = this@Scrolling.tell(f)
         override fun took(x: Float, y: Float, tool: Int) {
-            if (mode == DRAGGING) { edged()?.edges?.forEach { it?.onRelease() }; lifted(0f, false) }
+            if (mode == DRAGGING) {
+                settleSheet(0f)
+                dismissal.lifted(0f)
+                pulling?.let { pulled(it, false) }
+                edged()?.edges?.forEach { it?.onRelease() }
+                lifted(0f, false)
+            }
             if (mode != FLINGING) mode = IDLE
             if (!replaying) view.cancelContact(x, y, tool)
         }
@@ -210,6 +216,9 @@ internal class Scrolling(private val view: ExactView) {
     fun touch(e: MotionEvent, disallowIntercept: Boolean = false): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             settleSheet(0f)
+            dismissal.lifted(0f)
+            // A down that replaces one never lifted ends its drag.
+            if (mode == DRAGGING) lifted(0f, false)
             caughtSharedFling = false
             val ended = early.any { it.actionMasked == MotionEvent.ACTION_UP || it.actionMasked == MotionEvent.ACTION_CANCEL }
             val first = down
@@ -317,6 +326,8 @@ internal class Scrolling(private val view: ExactView) {
     /** This sequence no longer belongs to scrolling; unrelated refreshes and edge effects stay visible. */
     fun yieldToHosted() {
         settleSheet(0f)
+        dismissal.lifted(0f)
+        if (mode == DRAGGING) lifted(0f, false)
         caughtSharedFling = false
         zooming.stopped()
         if (mode == WATCHING || mode == DRAGGING) mode = IDLE
@@ -437,7 +448,8 @@ internal class Scrolling(private val view: ExactView) {
             if (!s.told) { s.rev = w[i + 2]; s.nowX = f(w[i + 3]); s.nowY = f(w[i + 4]); s.maxX = f(w[i + 5]); s.maxY = f(w[i + 6]) }
             // A queued hit reply can predate the latest statement.
             val policy = (if (s.told) s.flags else w[i + 1]) and SAID
-            s.flags = (s.flags and 3) or policy
+            val axes = (if (s.told) s.flags else w[i + 1]) and 3
+            s.flags = axes or policy
             s.port.set(f(w[i + 7]), f(w[i + 8]), f(w[i + 7]) + f(w[i + 9]), f(w[i + 8]) + f(w[i + 10]))
             links.add(Link(s, w[i + 1] and 1 != 0, w[i + 1] and 2 != 0, w[i + 1] and ZOOM_FLAG != 0, w[i + 1] and DOUBLE_TAP_FLAG != 0))
             i += 11
@@ -522,11 +534,15 @@ internal class Scrolling(private val view: ExactView) {
         val s = sheet ?: return false
         sheet = null
         if (!s.moved) return false
-        val listTakesRelease = s.top <= s.highest && (velocity > 0f || active.any { it.at(false) > 0f })
+        // Below its highest detent the sheet takes a fling up. A fling down is the list's while it can still scroll
+        // toward its start, as Material 3's sheet gives its content first use of one
+        // (ConsumeSwipeWithinBottomSheetBoundsNestedScrollConnection), and a pull to refresh keeps its release.
+        val listTakesRelease = pulling != null ||
+            (if (velocity > 0f) s.top <= s.highest else active.any { it.at(false) > 0f })
         val fingerVelocity = if (listTakesRelease) 0f else -velocity
         tell { Native.sheetDrag(s.id, s.generation, s.top, true, fingerVelocity) }
         view.tick()
-        return s.top > s.highest && (velocity > 0f || active.all { it.at(false) <= 0f })
+        return !listTakesRelease
     }
 
     /** The finger moved [delta] px along the drag's axis (toward the end positive), at ([x], [y]). */
@@ -621,7 +637,11 @@ internal class Scrolling(private val view: ExactView) {
             if (seq != 0) { s.pendX += dx; s.pendY += dy; sent.addLast(Sent(seq, s, dx, dy)) }
             waits = waits || !s.node
             // The scrollers inside it went with it.
-            for (j in 0 until k) { val inner = active[j]; inner.port.offset(-dx, -dy); inner.bar?.let { b -> place(b, inner) } }
+            for (j in 0 until k) {
+                val inner = active[j]; inner.port.offset(-dx, -dy)
+                inner.bar?.let { b -> place(b, inner) }
+                inner.barH?.let { b -> place(b, inner) }
+            }
             indicate(s)
             rest -= took
             if (abs(rest) < 0.01f) { rest = 0f; break }
@@ -782,8 +802,9 @@ internal class Scrolling(private val view: ExactView) {
             t.computeCurrentVelocity(1000, maxFling.toFloat())
             v = -(if (sideways) t.getXVelocity(pointer) else t.getYVelocity(pointer))
         }
-        if (settleSheet(v)) v = 0f
+        // The keyboard follows the finger, whichever of the sheet and the list takes its velocity.
         dismissal.lifted(if (sideways) 0f else -v)
+        if (settleSheet(v)) v = 0f
         pulling?.let { s -> lifted(v, false); mode = IDLE; pulled(s, lifted); return }
         val edged = edged()
         val stretched = edged != null && STRETCH && edged.edges.any { it != null && it.distance != 0f }
@@ -1057,20 +1078,22 @@ internal class Scrolling(private val view: ExactView) {
     // The indicators: the platform's scrollbar.
 
     /**
-     * The scroll indicator of one scroller: a view over its port that draws nothing of its own. What shows is the
-     * scrollbar [View] itself draws for a view that scrolls, from the theme's thumb, at the theme's size, and it fades
-     * when and as [View] fades it ([awakenScrollBars]). The style gives it its scrollbars, as `android:scrollbars`
-     * gives a ScrollView its.
+     * One axis's scroll indicator: a scrollbar-thick strip along its scroller's edge that draws only the theme's
+     * scrollbar, so [awakenScrollBars] and fade frames damage only that edge strip rather than the whole viewport.
      */
     class Indicator(context: Context) : View(context, null, 0, R.style.ExactScrollbars) {
         var rangeX = 0; var rangeY = 0; var atX = 0; var atY = 0
+        var extentX = 0; var extentY = 0
+        var vertical = true
         init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
         override fun computeVerticalScrollRange() = rangeY
         override fun computeVerticalScrollOffset() = atY
-        override fun computeVerticalScrollExtent() = height
+        override fun computeVerticalScrollExtent() = extentY
         override fun computeHorizontalScrollRange() = rangeX
         override fun computeHorizontalScrollOffset() = atX
-        override fun computeHorizontalScrollExtent() = width
+        override fun computeHorizontalScrollExtent() = extentX
+        internal fun stripThickness(vertical: Boolean): Int =
+            maxOf(if (vertical) verticalScrollbarWidth else horizontalScrollbarHeight, scrollBarSize).coerceAtLeast(1)
         fun wake() { awakenScrollBars() }
     }
 
@@ -1095,18 +1118,44 @@ internal class Scrolling(private val view: ExactView) {
         val parent = view.parent as? ViewGroup ?: return
         val w = s.port.width().roundToInt(); val h = s.port.height().roundToInt()
         if (w <= 0 || h <= 0) return
+        val hasX = s.flags and 1 != 0
+        val hasY = s.flags and 2 != 0
+        if (!hasX && !hasY) { s.clearBar(); return }
+        val primaryVertical = hasY
         val b = s.bar ?: Indicator(view.context).also { s.bar = it; attach(s, parent, it) }
-        size(b, w, h)
+        configure(b, s, w, h, primaryVertical)
+        if (hasX && hasY) {
+            val bh = s.barH ?: Indicator(view.context).also { s.barH = it; attach(s, parent, it) }
+            configure(bh, s, w, h, vertical = false)
+        } else {
+            s.barH?.let { s.overlay?.remove(it); s.barH = null }
+        }
+    }
+
+    private fun configure(b: Indicator, s: Scroller, w: Int, h: Int, vertical: Boolean) {
+        b.vertical = vertical
+        b.isVerticalScrollBarEnabled = vertical
+        b.isHorizontalScrollBarEnabled = !vertical
+        val strip = minOf(if (vertical) w else h, b.stripThickness(vertical))
+        size(b, if (vertical) strip else w, if (vertical) h else strip)
         place(b, s)
-        b.rangeX = if (s.flags and 1 != 0) (s.maxX - s.minX + w).roundToInt() else 0
-        b.rangeY = if (s.flags and 2 != 0) (s.maxY + h).roundToInt() else 0
+        b.rangeX = if (!vertical) (s.maxX - s.minX + w).roundToInt() else 0
+        b.rangeY = if (vertical) (s.maxY + h).roundToInt() else 0
+        b.extentX = if (!vertical) w else 0
+        b.extentY = if (vertical) h else 0
         b.atX = (s.at(true) - s.minX).roundToInt(); b.atY = s.at(false).roundToInt()
         b.wake()
     }
 
     private fun place(b: Indicator, s: Scroller) {
-        b.translationX = view.left + s.port.left
-        b.translationY = view.top + s.port.top
+        val tx = if (b.vertical && view.layoutDirection != View.LAYOUT_DIRECTION_RTL) {
+            view.left + s.port.right - b.width
+        } else {
+            view.left + s.port.left
+        }
+        val ty = if (b.vertical) view.top + s.port.top else view.top + s.port.bottom - b.height
+        if (b.translationX != tx) b.translationX = tx
+        if (b.translationY != ty) b.translationY = ty
     }
 
     private fun f(bits: Int) = java.lang.Float.intBitsToFloat(bits)

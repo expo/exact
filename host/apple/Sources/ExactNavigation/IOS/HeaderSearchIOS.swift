@@ -344,6 +344,26 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 
     /// The navigation item the controller is on.
     weak var item: UINavigationItem?
+    /// The whole field does not hide while its scene is in the background with the content at rest at its top. Added
+    /// when testing on iOS 27.3 on a folded iPhone Duo: the layouts the system makes there for its snapshots left a
+    /// field that hides as the content scrolls at 50 of its 58 points on return, as UIKit read the bar's changing
+    /// height as a scroll (a hand-built UIKit screen too). A field a scroll left partly or wholly hidden is left to
+    /// UIKit, which brings it back mostly open: held, it would open whole and move the content down. Held from the
+    /// scene entering the background until it is active again (`RouteController.sceneMoved`).
+    var backgroundedAtTop = false {
+        didSet { if backgroundedAtTop != oldValue { applyHiding() } }
+    }
+    #if os(iOS)
+    /// Whether UIKit shows the whole field: the bar laid out as tall as it lays it out (`intrinsicContentSize`, which
+    /// counts a scope bar shown). A scroll can leave the field partly hidden with the content still at rest at its top,
+    /// UIKit shrinking the content's inset with it. A bar not laid out yet is left to UIKit, and one that reports no
+    /// height of its own is taken as whole.
+    var showsWholeField: Bool {
+        guard let bar = item?.searchController?.searchBar, bar.bounds.width > 0 else { return false }
+        let whole = bar.intrinsicContentSize.height
+        return whole == UIView.noIntrinsicMetric || bar.frame.height >= whole - 0.5
+    }
+    #endif
     /// The field scrolls away with the content only while it is empty
     /// (`NavigationHost.searchField`), and never when its author made it
     /// stick vertically, CSS's way to keep a box in view as its scroller
@@ -356,7 +376,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         let sticks = field.map { f in
             f.layoutPosition == "sticky" && ["top", "bottom"].contains { f.style[$0]?.length(basis: 0) != nil }
         } ?? false
-        let hides = (field?.props["value"] ?? "").isEmpty && !sticks
+        let hides = (field?.props["value"] ?? "").isEmpty && !sticks && !backgroundedAtTop
         if item.hidesSearchBarWhenScrolling != hides { item.hidesSearchBarWhenScrolling = hides }
         #endif
     }
@@ -597,7 +617,6 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         #if os(iOS)
         bindEditor()
         #endif
-        host?.presenter.searchEditingChanged()
         // UIKit begins the field's editing again while a close it began goes on, after the close took the keys away
         // (`willDismissSearchController`): no focus of the person's, so the app hears none and the keys go again
         if dismissing {
@@ -623,7 +642,6 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     func searchBarTextDidEndEditing(_ bar: UISearchBar) {
         if controller.transitionCoordinator == nil { DispatchQueue.main.async { [weak self] in self?.settle() } }
-        host?.presenter.searchEditingChanged()
         let completion = editingCompletion
         editingCompletion = nil
         if let field, let presenter = host?.presenter, presenter.views[field.id] === field {

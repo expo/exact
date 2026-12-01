@@ -56,6 +56,8 @@ pub struct File {
     pub sounds: Vec<SoundDecl>,
     /// `shape` declarations, in order.
     pub shapes: Vec<ShapeDecl>,
+    /// `enum` declarations, in order (#2290).
+    pub enums: Vec<EnumDecl>,
     /// `style` declarations, in order (LLP 1017 P6).
     pub styles: Vec<StyleDecl>,
     /// Named textarea decoration rows (LLP 1114.007).
@@ -160,6 +162,8 @@ impl File {
 pub struct RoutesDecl {
     /// The root slot filled at launch.
     pub slot: String,
+    /// Table-level policy fields (`external=`, `fallback=`; LLP 1038 D2).
+    pub fields: Vec<Attr>,
     /// The table, flattened from indentation.
     pub rows: Vec<RouteDecl>,
     /// Where.
@@ -434,6 +438,16 @@ pub struct ShapeDecl {
     pub name: String,
     /// Fields in declaration order.
     pub fields: Vec<Field>,
+    /// Where it was declared.
+    pub span: Span,
+}
+/// `enum Name` with its quoted string members in declaration order (#2290).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumDecl {
+    /// The name.
+    pub name: String,
+    /// Members in declaration order, each with its span.
+    pub values: Vec<(String, Span)>,
     /// Where it was declared.
     pub span: Span,
 }

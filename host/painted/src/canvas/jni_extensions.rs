@@ -23,9 +23,11 @@ pub fn agent() -> bool {
     exact_runner::agent::carried()
 }
 
-/// Retire idle HTTP keep-alive pools after Android replaces the default network.
+/// Retire idle HTTP keep-alive pools and close live WebSockets after Android
+/// replaces or loses the default network.
 pub fn reset_http_pool() {
     ibex2::transport::retire_idle_http_pools();
+    ibex2::transport::close_live_websockets();
 }
 
 /// The frame and input clock, ms, without waiting for the owner's thread
@@ -326,6 +328,19 @@ macro_rules! canvas_jni_extensions {
             let applied = $crate::canvas::field::text(env, applied);
             let line = (!line.is_null()).then(|| $crate::canvas::field::text(env, line));
             with(|h| h.orientation_applied(&applied, conflict == JNI_TRUE, line.as_deref()));
+        }
+
+        /// Whether a native extension currently holds warm OTA replacement
+        /// (`ExtensionContext.holdReplacement`, LLP 1030.003 D5).
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_holdReplacement(
+            env: *mut JNIEnv,
+            _class: jclass,
+            key: jstring,
+            held: jboolean,
+        ) {
+            let key = $crate::canvas::field::text(env, key);
+            with(|h| h.hold_replacement(&key, held == JNI_TRUE));
         }
 
         /// Activity visibility and process execution eligibility (LLP 1133.033 D2).

@@ -82,6 +82,8 @@ public struct Batch {
     public var orientation: OrientationRequest? = nil
     /// Whether the app must finish work an answer started, when that changed (`ExactKit/Holds.swift`).
     public var mustFinish: Bool? = nil
+    /// Whether any mounted element holds warm OTA replacement (`deliveryHold=true`, LLP 1030.003 D5).
+    public var deliveryHold: Bool? = nil
     /// Every navigation root's tabs, when they changed (LLP 1115.001 D11).
     public var rootTabs: [RootTabs]? = nil
     public var routeInspectors: [RouteInspector]? = nil
@@ -847,8 +849,8 @@ package final class Runtime {
             return read(exact_dispatch(rt, view, 26 | actMark, n, now))
         }
     }
-    /// A dialog closed after restoring its focus (LLP 1021).
-    package func dialogClose(_ view: UInt32, now: Double) -> Batch {
+    /// A dialog closed (LLP 1021), or an iframe’s message channel closed (LLP 1020 §11).
+    package func closeEvent(_ view: UInt32, now: Double) -> Batch {
         on { read(exact_dispatch(rt, view, 49 | actMark, write(""), now)) }
     }
     /// HTML's `cancel`: the person dismissed what `view` opened, a file input's picker (LLP 1069.002 D2), a
@@ -957,8 +959,10 @@ package final class Runtime {
     package func naturalText(_ natural: Bool) { on { () -> Void in _ = exact_set_natural_text(rt, natural ? 1 : 0) } }
     package func navigate(_ view: UInt32, _ location: String, now: Double) -> Batch {
         return on {
-            let n = write(location)
-            return read(exact_dispatch(rt, view, 14 | actMark, n, now))
+            let external = location.hasPrefix("\0")
+            let payload = external ? String(location.dropFirst()) : location
+            let n = write(payload)
+            return read(exact_dispatch(rt, view, (external ? 72 : 14) | actMark, n, now))
         }
     }
     /// The platform's own Back from the visit keyed `key` (LLP 1115 D5).

@@ -146,6 +146,8 @@ struct Em<'a> {
     classes: Vec<String>,
     /// Each distinct set of state looks (LLP 1121 D8), `data-exact-looks` index plus one.
     looks: Vec<Vec<(u8, String)>>,
+    /// Deduplicated width media rule sets (LLP 1048.003 D3), `data-exact-media` index plus one.
+    media_rules: crate::media::Table,
     /// Whether a node's own style holds a pressed paint (`input::unused`).
     press_paint: bool,
     /// Where each class and each set of looks is in `classes` and `looks`.
@@ -195,6 +197,8 @@ struct Em<'a> {
     /// The tab panels whose contents wait for their first selection
     /// (`exact_runner::instance::panel_sites`; tabs.js).
     panels: Vec<exact_plan::NodesId>,
+    /// Route containers deferred while covered on `render=build` (LLP 1038).
+    routes: Vec<exact_plan::NodesId>,
     /// Arms on the instance path of a child resource or task (LLP 1035.005.004 D8).
     path_arms: Vec<bool>,
     /// Per-node and per-arm `sharedElement` arrival summaries (`motion.rs`).
@@ -273,6 +277,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         repeated_nodes: sites::repeated_nodes(plan, &sites),
         classes: Vec::new(),
         looks: Vec::new(),
+        media_rules: Default::default(),
         press_paint: false,
         class_at: HashMap::new(),
         looks_at: HashMap::new(),
@@ -301,6 +306,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         site_attrs,
         dev_reload,
         panels: exact_runner::instance::tabs::panel_sites(plan),
+        routes: navigation::deferred_route_sites(plan),
         path_arms: sites::instance_paths(plan),
         shared,
     };
@@ -311,20 +317,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     // The route table, and the router slot filled from the location before
     // any initializer (LLP 1038 D5).
     if let Some(slot) = plan.router {
-        let rows: Vec<String> = plan
-            .routes
-            .iter()
-            .map(|r| {
-                format!(
-                    "[{},{},{},{},{}]",
-                    serde_json::to_string(plan.str(r.name)).unwrap(),
-                    serde_json::to_string(plan.str(r.pattern)).unwrap(),
-                    r.parent.map_or(-1, |p| p.0 as i64),
-                    r.tab as u8,
-                    r.notfound as u8
-                )
-            })
-            .collect();
         let (routes, launch, here) = (
             em.uses.rt("routes"),
             em.uses.rt("launch"),
@@ -343,8 +335,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         };
         let _ = write!(
             body,
-            "{routes}([{}]);const s_{}={signal};",
-            rows.join(","),
+            "{routes}({});const s_{}={signal};",
+            navigation::routes_args(plan),
             slot.0
         );
     }
@@ -473,7 +465,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     em.template_scope(true, |em| em.mount_node(sites.root, "$R", &top))?;
     let view = crate::hoist::lift(&std::mem::take(&mut em.out), crate::hoist::MIN)?;
     if let Some(m) = &modes {
-        body.push_str(&m.js(plan, &em.classes));
+        if crate::modes::runtime(plan) {
+            body.push_str(&m.js(plan, &em.classes));
+        }
     }
     // Symbols (symbols.js): a bound source picks its role, or an icon token
     // (LLP 1121 D10), from the plan's own table.
@@ -588,6 +582,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     }
     timers::timers(&mut em, &mut body)?;
     timers::sequences(&mut em, &mut body)?;
+    let root_canvas = em
+        .root_class
+        .map(|at| crate::canvas::rule(&em.classes[at]))
+        .unwrap_or_default();
+    if !root_canvas.is_empty() {
+        let _ = write!(body, "{}();", em.uses.rt("syncThemeColor"));
+    }
     let root = em.parts[sites.root as usize].as_ref();
     let viewport = root.and_then(viewport::meta);
     // The sources' parameter types, then `|` and the answer's type, for a
@@ -746,7 +747,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (transport, "import{sequence as $sequence,transport as $transport}from\"./transport.js\";"),
             (!facts.is_empty(), facts.as_str()),
             (em.symbols.0, "import{symbols as $symbols}from\"./symbols.js\";"),
-            (modes.is_some(), "import{modes as $modes,Sx}from\"./modes.js\";"),
+            (modes.is_some() && crate::modes::runtime(plan), "import{modes as $modes,Sx}from\"./modes.js\";"),
             (plan.slots.iter().any(|s| s.is_persisted()), "import{stored as $stored,keep as $keep}from\"./persist.js\";"),
             (exact_runner::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),
             (plan.format.is_some(), "import{formats as $formats,formatSlot as $formatSlot}from\"./format-locale.js\";"),
@@ -777,9 +778,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         let _ = write!(css, ".c{}{{{c}}}", i + 1);
     }
     css.push('}');
-    if let Some(at) = em.root_class {
-        css.push_str(&crate::canvas::rule(&em.classes[at]));
-    }
+    css.push_str(&root_canvas);
+    css.push_str(&em.media_rules.css());
     for (i, looks) in em.looks.iter().enumerate() {
         let at = format!("[data-exact-looks=\"{}\"]", i + 1);
         css.push_str(&exact_web::host::template::look_rules(&at, looks));
@@ -800,7 +800,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     for row in &plan.keyframes {
         if let Ok(frames) = exact_motion::Keyframes::parse(plan.str(row.css)) {
             let text = exact_web::css::rotation_keyframes_css(&frames);
-            let _ = write!(css, "@keyframes {}{{{text}}}", plan.str(row.name));
+            let name = exact_web::css::keyframes_rule_name(plan.str(row.name));
+            let _ = write!(css, "@keyframes {name}{{{text}}}");
             // A pressable node plays the copy that also animates
             // `--exact-scale` (exact_web::css::keyframes_name).
             if text.contains("scale:") || text.contains("translate:") {
@@ -966,6 +967,9 @@ impl Em<'_> {
             };
             attrs.push(("data-exact-looks".into(), (at + 1).to_string()));
         }
+        if let Some(id) = self.media_rules.intern(&parts.media, i == self.sites.root) {
+            attrs.push(("data-exact-media".into(), id.to_string()));
+        }
         if let Some(id) = self.exact_id(i) {
             attrs.push(("data-exact-id".into(), id));
         }
@@ -1024,10 +1028,11 @@ impl Em<'_> {
         // @ref LLP 1075.003 §3.7 — a tab's contents are made when it is first
         // selected: a virtualized list's rows as well.
         let panel = self.panels.binary_search(&exact_plan::NodesId(i)).is_ok();
-        // Keep a unique element name for dev-reload tab panels so inner `v0`
-        // declarations do not shadow the `tp(e, e => ...)` carry parameter.
+        let route = !panel && self.routes.binary_search(&exact_plan::NodesId(i)).is_ok();
+        // Keep a unique element name for dev-reload lazy containers so inner `v0`
+        // declarations do not shadow the `tp`/`rc` carry parameter.
         let e = match &mut self.next_local_element {
-            Some(next) if !status_owner && !(panel && self.dev_reload) => {
+            Some(next) if !status_owner && !((panel || route) && self.dev_reload) => {
                 let name = format!("v{next}");
                 *next += 1;
                 name
@@ -1174,7 +1179,8 @@ impl Em<'_> {
                     || b.id == PropId::Tip as u16
                     || b.id == PropId::TipMessage as u16
                     || b.id == PropId::TipImage as u16
-                    || b.id == PropId::TipDone as u16)
+                    || b.id == PropId::TipDone as u16
+                    || b.id == PropId::DeliveryHold as u16)
             {
                 continue;
             }
@@ -1451,16 +1457,16 @@ impl Em<'_> {
             let (bind, name) = (bind.unwrap_or_default(), h.event.name());
             let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind});");
         }
-        if panel {
-            let tp = self.uses.rt("tp");
-            let _ = write!(self.out, "{tp}({e},{e}=>{{");
+        if panel || route {
+            let wrap = self.uses.rt(if panel { "tp" } else { "rc" });
+            let _ = write!(self.out, "{wrap}({e},{e}=>{{");
         }
         let mut slot = None;
         self.status_scope(
             i,
             &e,
             status_owner,
-            panel && self.dev_reload,
+            (panel || route) && self.dev_reload,
             scope,
             |em, sc| {
                 if virtualized {
@@ -1472,7 +1478,7 @@ impl Em<'_> {
             },
         )?;
         self.live_time(i, element, &e, scope)?;
-        if panel {
+        if panel || route {
             if let Some(sh) = self.shared_node_js(i, scope) {
                 let _ = write!(self.out, "}},{sh});");
             } else {
@@ -1483,13 +1489,4 @@ impl Em<'_> {
     }
 }
 
-/// A drag's `url`, `files` or files and names, and its formatted text and
-/// pictures: bound even when constant, for `drag.js`'s hooks to admit as the
-/// runner does on other hosts (LLP 1094.000 D1, D2, D14, D19).
-pub fn admitted_on_the_page(id: u16) -> bool {
-    id == PropId::DataTransferUrl as u16
-        || id == PropId::DataTransferFiles as u16
-        || id == PropId::DataTransferEntries as u16
-        || id == PropId::DataTransferMarkup as u16
-        || id == PropId::DataTransferPictures as u16
-}
+pub use navigation::admitted_on_the_page;

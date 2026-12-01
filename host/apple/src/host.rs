@@ -131,6 +131,8 @@ mod layout;
 #[path = "turn_motion_tests.rs"]
 mod turn_motion_tests;
 use layout::{content_size, published_content_box};
+#[path = "reach.rs"]
+mod reach;
 #[path = "resize.rs"]
 mod resize;
 #[path = "scale.rs"]
@@ -139,7 +141,7 @@ mod scale;
 pub(crate) mod share_in;
 #[path = "snapshot.rs"]
 pub(crate) mod snapshot;
-pub(crate) use scale::LaunchLayout;
+pub(crate) use scale::{LaunchGeometry, LaunchLayout};
 #[path = "clip_handover.rs"]
 mod clip_handover;
 #[cfg(test)]
@@ -278,6 +280,7 @@ pub struct Host<D: DataSource> {
     fit_routes: Vec<(ViewId, Option<[f32; 10]>)>,
     /// Each sticky node's constraint as the presenter last heard it (LLP 1083).
     stickies: IdMap<ViewId, exact_kernel::StickyConstraint>,
+    reach_sent: reach::ReachSent,
     /// The scrollers scroll and view timelines read (LLP 1057.003 D5).
     timeline_scrolls: timeline_scroll::TimelineScrolls,
     /// Each multi-column record as the presenter last heard it (LLP 1093 D7).
@@ -655,6 +658,7 @@ impl<D: DataSource> Host<D> {
             .map(|p| p.settle(&mut runner))
             .transpose()?
             .unwrap_or_default();
+        let store_refresh_pending = runner.store().has_unavailable();
         let mut host = Host {
             launch_store: None,
             widget_changed: links.io.map(|io| io.widget_changed),
@@ -690,6 +694,7 @@ impl<D: DataSource> Host<D> {
             inert_entry: false,
             fit_routes: Vec::new(),
             stickies: IdMap::default(),
+            reach_sent: Default::default(),
             timeline_scrolls: Default::default(),
             fragments: IdMap::default(),
             tables: IdMap::default(),
@@ -738,7 +743,7 @@ impl<D: DataSource> Host<D> {
             now_ms: 0.0,
             data_activated: false,
             source_prepared: None,
-            store_refresh_pending: false,
+            store_refresh_pending,
             store_activation_pending: false,
             store_retry_names: Vec::new(),
             preload_wake: Default::default(),

@@ -9,6 +9,7 @@ export const presentArm = (view, ...a) => (Probes ? Probes.arm(view, ...a) : vie
 export const presentRows = (row, ...a) => (Probes ? Probes.rows(row, ...a) : row);
 import { resourceInspection, retainedAnswer } from './resource-inspection.js';
 export { canvasColor } from './said.js';
+export { syncThemeColor } from './theme-color.js';
 import { rt as Link } from './rt-link.js';
 export { resolveShortcuts, formatShortcut as x_formatShortcut } from "./navigation.js";
 export { liveTime } from './live-time.js';
@@ -25,8 +26,8 @@ function pageLocation() {
 export const launchLocation = pageLocation;
 export { fontFamily } from './font-family.js';
 export { cssNames } from './regions.js';
-import { Head, markDocument, projectRoots, Tabs, unopened, tp } from './document.js';
-export { Head, unopened, tp };
+import { Head, markDocument, projectRoots, Tabs, unopened, tp, rc } from './document.js';
+export { Head, unopened, tp, rc };
 export { canSetStatus, statusSubject, fitViewport } from './document.js';
 import { conforms, eq, equal, Refusal, Failed } from './shape.js';
 import { autofocus } from './focus.js';
@@ -604,7 +605,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     undo = [],
     saved = Resources.map(r => r.save()),
     // by mutation: an instance's come and go with it (each.js `ownMut`)
-    held = Mutations.map(m => [m, m.ticket, m.tickets, m.concluded]),
+    held = Mutations.map(m => [m, m.ticket, m.tickets, m.unsent, m.concluded, m.sends]),
     store = Store.save(),
     queued = Sched?.save(),
     writes = Ov.save();
@@ -652,7 +653,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     }
     // new list members end through their refusal callbacks (each.js)
     Resources.forEach((r, k) => k < saved.length && r.restore(saved[k]));
-    for (const [m, ...h] of held) [m.ticket, m.tickets, m.concluded] = h;
+    for (const [m, ...h] of held) [m.ticket, m.tickets, m.unsent, m.concluded, m.sends] = h;
     Sched?.restore(queued);
     Ov.restore(writes);
     Store.restore(store);

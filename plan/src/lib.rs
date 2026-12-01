@@ -38,7 +38,9 @@ pub mod asm;
 pub mod builder;
 pub mod bytes;
 mod entry;
+pub mod media;
 pub mod pool;
+pub use media::{MEDIA_HAS_MAX, MEDIA_HAS_MIN, MEDIA_MAX_INCLUSIVE, MEDIA_MIN_INCLUSIVE};
 mod unsettled;
 pub use entry::entry_identifier;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
@@ -814,6 +816,38 @@ impl Plan {
                 field: "state",
             });
         }
+        // @ref LLP 1048.003 D3 — media rules by node (preserving source cascade order within one node).
+        if let Some(i) = self
+            .media
+            .windows(2)
+            .position(|pair| pair[0].node.0 > pair[1].node.0)
+        {
+            return Err(PlanError::BadReference {
+                table: "media",
+                row: i as u32 + 1,
+                field: "node",
+            });
+        }
+        for (i, row) in self.media.iter().enumerate() {
+            if !row.is_valid() {
+                return Err(PlanError::BadReference {
+                    table: "media",
+                    row: i as u32,
+                    field: "flags",
+                });
+            }
+            if row
+                .bindings
+                .iter()
+                .any(|b| self.binding(b).kind != BindingKind::Style)
+            {
+                return Err(PlanError::BadReference {
+                    table: "media",
+                    row: i as u32,
+                    field: "bindings",
+                });
+            }
+        }
         self.validate_texts()?;
         self.validate_site_depth()?;
         self.validate_acyclic_types()
@@ -1355,6 +1389,16 @@ impl Plan {
     pub fn resource_each(&self, r: &ResourcesRow) -> Option<(Code, Code)> {
         let mut each = r.each.iter().map(|a| self.arg(a).expr);
         Some((each.next()?, each.next()?))
+    }
+
+    /// Data sources owned by application executors, excluding runner, native-module and HTTP fetch rows.
+    pub fn application_source_rows(&self) -> impl Iterator<Item = &SourcesRow> {
+        self.sources.iter().filter(|row| {
+            let name = self.str(row.name);
+            !runner_owned_source(name)
+                && self.module_named(name).is_none()
+                && self.fetch_named(name).is_none()
+        })
     }
 
     /// The declared row of source `name`, when the runner answers it with

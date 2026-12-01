@@ -1,4 +1,4 @@
-import { onVisualViewport, listItem, syncListItemRoles, sheetLeaves, liveById, sourceField, popoverCommand, contextAt, placePopovers, grantOrigins, createGrantSet, grantError, rawGrantText, scopedGrantSet, deferredFulfill, refusal, commitGuestOrigin, guestMessageAuthorized, pageGivenFiles, focusController, runFocusCommands, controlEvent, environment, onKeyboard, preferences, updateCode, orientationCode, onPreferences, inertAncestor, modalLayers, stampOpenings, editMenu, navigation, afterPaintPieces, afterPaint, presenceLoader, animationClock, scrollFollowers, renderMarkup, navigableURL, navigates, refuseURL, frameURL, dataURL, releaseAssets, devFirst, reportPlace, reportTime, launchLocation, pageReporter, appRootFontSize, valuedControl, typedControl, settleValue, foldBits, foldEnv, onFold, preferFold, fold, animationClocks, onSelection, noteFit, refitTexts, pageTitle, pageStore, routeFlags, scrollDrag, pageScroller, isDocumentScroll } from "./navigation.js";
+import { onVisualViewport, listItem, syncListItemRoles, sheetLeaves, liveById, sourceField, popoverCommand, contextAt, placePopovers, grantOrigins, createGrantSet, grantError, rawGrantText, scopedGrantSet, deferredFulfill, refusal, commitGuestOrigin, guestMessageAuthorized, pageGivenFiles, focusController, runFocusCommands, controlEvent, environment, onKeyboard, preferences, updateCode, orientationCode, onPreferences, inertAncestor, modalLayers, stampOpenings, editMenu, navigation, afterPaintPieces, afterPaint, presenceLoader, animationClock, scrollFollowers, renderMarkup, navigableURL, navigates, refuseURL, frameURL, dataURL, releaseAssets, devFirst, reportPlace, reportTime, launchLocation, pageReporter, appRootFontSize, valuedControl, typedControl, settleValue, foldBits, foldEnv, onFold, preferFold, fold, animationClocks, onSelection, noteFit, refitTexts, pageTitle, pageStore, routeFlags, scrollDrag, pageScroller, isDocumentScroll, syncDocumentScrollLock } from "./navigation.js";
 import { send, applyBatch } from "./wasm/commit.js";
 import { positionContexts, contextPanel } from "./wasm/context.js";
 import { refreshSymbols, syncViewportFit } from "./wasm/views.js";
@@ -628,6 +628,7 @@ export function markScrollDocument() {
     }
   }
   host.pagePath = path;
+  if (typeof syncDocumentScrollLock === "function") syncDocumentScrollLock(live);
 }
 onVisualViewport(syncViewportFit);
 host.sending = 0;
@@ -825,7 +826,7 @@ globalThis.exact = {
   },
   // the GPU tier's reader and teller (gpu-tier.js); a fetch a realm aborted between batches (module-glue.js door 23); a commit ended, which may settle a request a replacement waits for (wasm/commit.js `applyBatch`); the kept documents' list changed (documents-glue.js, LLP 1069.010.000 D5)
   // @ref LLP 1038 D8/D11 — synchronous for the serialized popstate caller.
-  navigate: (location) => {
+  navigate: (location, external = false) => {
     const nav = root.firstElementChild;
     if (!host.inputReady || !nav?.hasAttribute("navigationBack")) {
       return {
@@ -833,7 +834,7 @@ globalThis.exact = {
         error: "no navigation root"
       };
     }
-    const batch = JSON.parse(readOut(host.wasm.exact_dispatch(Number(nav.dataset.view), 14, writeIn(location), now())));
+    const batch = JSON.parse(readOut(host.wasm.exact_dispatch(Number(nav.dataset.view), external ? 72 : 14, writeIn(location), now())));
     applyBatch(batch);
     return batch;
   },

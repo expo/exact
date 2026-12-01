@@ -192,6 +192,8 @@ final class NavigationStack {
     let faceTint = BarFaceTintView()
     var showingRouteToolbar = false
     var showsBar: Bool
+    /// Exact hid this stack's bar for a bar-less route or opt-out (distinct from UIKit's search presentation hiding).
+    var hidBar = false
     let order: Int
     let label: String
     var observesHeaderFonts = false
@@ -375,6 +377,7 @@ extension NavigationHost {
         // `showBar` follows every route from `willShow` on.
         let shows = barShows(nav) && first.map { bar(of: $0, pushed: false) != .hidden } ?? false
         nav.setNavigationBarHidden(!shows, animated: false)
+        stack.hidBar = !shows
         return nav
     }
 
@@ -639,10 +642,11 @@ extension NavigationHost {
     /// moving it up on the next turn does not open it). The cover reached
     /// layout with `reportCovers`, after the push had begun, so a pushed
     /// route's scroller was still below its header's height then, and every
-    /// pushed level-1 title arrived inline and expanded only on a pull.
-    /// Lifted while a batch is applied, the cover reaches the runtime after
-    /// it, and every sync until then holds a stack change (`liftHeld`): the
-    /// sync of the runtime's answer gives it to UIKit (`deliverCovers`).
+    /// pushed level-1 title arrived inline and expanded only on a pull. So
+    /// every sync holds a stack change until the runtime's answer to the
+    /// lift is applied (`liftHeld`), then gives it to UIKit
+    /// (`deliverCovers`): an answer that comes after a slice in flight lands
+    /// in a later batch than the one that lifted.
     private func coverLifted(_ routes: [RouteController]) {
         var lifted = false
         for c in routes {
@@ -654,7 +658,7 @@ extension NavigationHost {
         guard lifted else { return }
         // A lift changes the covers as a report does, and is answered as one (`writeCarriedScrollsWhenAnswered`)
         countReport()
-        if presenter.applying { liftReport = coversReported }
+        liftReport = coversReported
         presenter.afterBatch { [weak self] in self?.deliverCovers() }
     }
 
@@ -978,15 +982,17 @@ extension NavigationHost {
         let target = !fullyLifted ? nil : (!riders.isEmpty ? (covered ? nil : scroller) : (ordinary ?? arranged))
         if let target, !riders.isEmpty {
             let frame = target.convert(target.bounds, to: c.node)
-            let band = UIEdgeInsets(top: max(0, frame.minY), left: 0, bottom: target.pageBand.bottom, right: 0)
+            var band = UIEdgeInsets(top: max(0, frame.minY), left: 0, bottom: target.pageBand.bottom, right: 0)
             var own = band
             own.top += min(band.top, c.view.safeAreaInsets.top)
+            // The kernel's reach takes the band's place (LLP 1123 D13)
+            if target.reachGiven { (band, own) = (.zero, .zero) }
             if target.pageBand != band || target.bandInset != own { target.setPageBand(band, inset: own) }
         }
         let physical = target?.scrollView
         // A route that turns transparent, or back, keeps its scroller: only
         // whether UIKit insets it follows.
-        if let sv = physical, c.collapseScroll === target, c.collapseScrollView === sv {
+        if let sv = physical, c.collapseScroll === target, c.collapseScrollView === sv, !sv.writerHolds {
             let adjustment: UIScrollView.ContentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) ? .never : .automatic
             if sv.contentInsetAdjustmentBehavior != adjustment { sv.contentInsetAdjustmentBehavior = adjustment }
         }
@@ -1008,7 +1014,7 @@ extension NavigationHost {
         // A scroller at its start (CSS scrollTop 0) stays there as UIKit
         // begins to inset it: UIKit keeps the offset it had, a new
         // scroller's 0, which left its content's top under the bar.
-        let shown = shownScroll(target)
+        let shown = shownScroll(target).flatMap { $0.writerHolds ? nil : $0 }
         let atStart = shown.map { $0.contentOffset.y <= 0.5 - $0.adjustedContentInset.top } ?? false
         // Under a transparent bar the content starts at the top edge, under
         // the bar, as on the web under a fixed transparent header: a hero
@@ -1021,7 +1027,7 @@ extension NavigationHost {
         // The scroller left behind gets the page's offsets back only once the
         // bar follows the new one: UIKit reads its inset taken away while the
         // bar still follows it as a scroll, and closes an open large title.
-        if let old, let sv = oldView, sv !== shown, !arrangementInsets(sv, in: c) {
+        if let old, let sv = oldView, sv !== shownScroll(target), !sv.writerHolds, !arrangementInsets(sv, in: c) {
             let top = sv.contentOffset.y + old.scrollTopInset(sv)
             // The bottom edge's scroller stays UIKit's to inset (`reachBottom`).
             if old !== c.edgeScroll || sv !== old.scrollView { sv.contentInsetAdjustmentBehavior = .never }

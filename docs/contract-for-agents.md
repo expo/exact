@@ -1477,7 +1477,9 @@ reason)`. The mapper may also send and close on its own socket while it
 answers `open` or a `message` (a subscribe, an Ack per frame), with no
 `fetch`. A mapper may be `async` (inflating a frame with `DecompressionStream`,
 splitting a large parse with `await scheduler.yield()`): later frames wait for
-it, in order; after its first `await` it sends as an answer's turn does
+it, in order; work a synchronous mapper leaves running has no turns of its own,
+so return a promise (an `async` mapper) to give its yields host turns; after
+its first `await` it sends as an answer's turn does
 natively and cannot send on the web. Sends run after the commit that settles
 the mutation or the frame stands, in order, and have bounded admission. A mutation's source that
 sends answers now or with a promise, and cannot also `fetch` (whichever
@@ -1768,7 +1770,14 @@ app's server, which the page never reads.** Follow [web sign-in tokens and
 sessions](recipes/web-sessions.md) for SameSite, credentialed fetch, CSRF, rotation
 and logout, sharing the flow with native `secret.keep`. Inside an answer,
 `exactHost()` returns `'web'` or `'native'` at run time; no per-build transport
-setting is needed. This string store does not protect a web token from
+setting is needed. Inside an answer, `exactProcess()` returns a frozen
+`{ id: string }` for the current OS process natively (constant across
+`deploy.activate: "immediate"` runtime replacements, dev reloads, OOM
+retirements, and multiple windows in one process; fresh after a relaunch) or
+the current browser document load on the web, letting crash marks distinguish
+an in-process replacement from a process restart without clock arithmetic;
+extensions and widgets run in separate OS processes and get their own `id`
+(answers reading `exactProcess()` are never baked). This string store does not protect a web token from
 injected scripts. See the browser's [cookie attributes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie).
 
 A secret that only the person in front of the device may read (an account's token
@@ -2791,10 +2800,12 @@ and alert actions stay selectable but read as enabled; UIKit's public disabled
 states would stop their input.
 
 `class=Style` applies literal style values; node attributes win. Conditional
-classes select two named styles with `class=(condition ? A : B)`. Computed values
-go on nodes. Styles can also carry `backgroundMaterial`, `glassGroup` and
-`buttonStyle`. In a conditional class, each prop must be set in both styles or
-neither, unless the node supplies its own value. `backgroundMaterial="none"`
+classes choose among named styles (or `none`) with nested ternaries such as
+`class=(c1 ? A : c2 ? B : none)` (up to 16 style arms; constant conditions fold
+statically). Computed values go on nodes. Styles can also carry
+`backgroundMaterial`, `glassGroup` and `buttonStyle`. In a conditional class,
+each prop must be set in all arms or none, unless the node supplies its own
+value. `backgroundMaterial="none"`
 explicitly removes a material. There is no selector cascade, dynamic style
 object, or arbitrary class-string composition. A style branch can mix a number
 and a CSS keyword in a property's admitted value space; this does not add
@@ -3077,8 +3088,8 @@ still declares a popover; it does not restore inline layout. After setting
 `expanded = true`, call `showPopover(id)` in the same action. Setting it back
 to false closes the presentation and restores the box to its inline parent.
 An iframe kept in that box, with the same `src`, retains its mounted guest.
-Use explicit viewport bounds and admitted absolute positioning for an expanded
-box; this does not add `position="fixed"`. The
+Use explicit viewport bounds and admitted positioning for an expanded
+box (`position="fixed"` is also supported across hosts, LLP 1083.001). The
 [resident iframe fixture](../scripts/fixtures/iframe-resident-popover.contract)
 shows the complete enter/exit action and layout.
 
@@ -4987,6 +4998,10 @@ On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
 
+On the web, a fold moves the columns to it and back on UIKit's spring, as UIKit moves its own, and the detail
+scrolls the page beside its list. Write `-exact-layout-transition="0s"` on the route that asks for the split to
+place the columns at once, or a curve to move them on it.
+
 On iOS, `overflow="auto"` or `"scroll"` on the navigation root keeps the native
 container inside that scroller, sized to the root's box. Otherwise the native
 container fills the session view.
@@ -5065,7 +5080,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
 - **The iOS bar holds a closed set, and the compiler refuses the rest.** In an app that
   ships iOS, a route's `header` that is the bar holds its heading; the first text after
   it as the subtitle (or the first text in a plain box after it, or a line of symbols and
-  words); an avatar before the heading in its box; buttons, links and badges as above;
+  words); an avatar before an inline heading (`aria-level=2`) in a wrapper box around the
+  heading (UIKit's public `UINavigationItem` API has no picture beside an expanded
+  `aria-level=1` large title — put a brand mark below the `header` in the scrollable page
+  head, or an account avatar in a trailing badge button); buttons, links and badges as above;
   readouts; one search field; and one tablist of titled tabs. Plain boxes around them,
   or empty between them, lay them out. Anything else (a spinner or a picture beside the
   heading, a second text, a switch, a pressed row of more than words, a button with a
@@ -5312,7 +5330,7 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   route is measured the same way; its rows can keep the default `flex-shrink: 1`.
   The route does not pad `env(safe-area-inset-bottom)`: UIKit adds that band
   below the detent.
-  iOS sizes a sheet, and so does the web on a window narrower than 900 px: it opens
+  iOS sizes a sheet, and so does the web on a window narrower than 840 px: it opens
   at the same height, its foot on the window's, and stays there (no grabber, no
   drag between heights), with the bottom safe area below, and a route pushed inside
   it stays in it at that height. There it is the tallest sheet in a window under 480 px tall
@@ -5350,7 +5368,7 @@ a Mac window's close button; nothing elsewhere). Before a window closes or the a
 quits, every element with a `beforeunload` handler hears it, DOM's event: an action
 that calls `preventDefault()` keeps the window open — the browser asks "Leave
 site?", a Mac or Windows app asks its own question — and `close()` closes the window once
-it is answered (studio diary R17). Any other element's `title` is HTML's tooltip. `scroll document` declares page scrolling. Route `render`/`activate`
+it is answered (studio diary R17). Any other element's `title` is HTML's tooltip. `scroll document` declares page scrolling; on the web it locks document scroll automatically behind an open modal `dialog`, `alertdialog` popover, `navigationPresentation="modal"` sheet, or `inert` subtree while keeping the reader's scroll position (do not toggle `scroll document=(not open)` to lock scrolling). Route `render`/`activate`
 policy belongs to the site's renderer/build pipeline; follow
 [the document fixture](../contract/corpus/document.contract) and
 LLP 1048.003. Do not claim SEO,
@@ -6451,6 +6469,12 @@ overrides out of a shipped binary, and an over-the-air update cannot change it.
 Gate a developer-only control on it, and gate what that control reads as well, so
 a production build never asks for it:
 `resource overrides = loadOverrides() when not build.production as shape Overrides`.
+`exactDelivery()` also carries `refusedReason` (string, `""` when none) and
+`refusedSeq` (number, `0` when unknown or none), reporting a typed, non-leaking
+code (`"origin"`, `"network"`, `"signature"`, `"rollback"`, `"bad-bundle"`,
+`"incompatible"`, `"corrupt"`, `"storage"`, `"boot"`, or `"refused"`) and the
+refused candidate's stream sequence when the last update check or boot selection
+was refused; both clear once a subsequent check succeeds or activates.
 
 `exactGeometry(id[, space[, node[, regions]]])` reads a node's geometry from the layout
 just committed (LLP 1123 D6). `space` is `"owner"` (the default, the document's outside
@@ -6537,7 +6561,10 @@ logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the
 display's ratio; a game's render scale does not change it.
 `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft` are numeric
-logical points with the same document-inset meaning as `env(safe-area-inset-*)`.
+logical points with the same document-inset meaning as `env(safe-area-inset-*)`:
+on native hosts they are the device insets under `viewport-fit="cover"` and `0`
+under `auto` (use `var(--exact-safe-area-inset-*)` for container-local chrome
+insets; see [Length calculations and safe areas](#length-calculations-and-safe-areas)).
 `segments` is a list of rectangles with numeric `x`, `y`, `width` and `height`
 fields in the layout viewport's coordinates, ordered by row then column. With
 no hinge it contains the whole viewport. Declare the fields your app uses in a
@@ -6562,7 +6589,10 @@ tests a height (`when viewport.keyboardHeight >= 120`). A `row role="toolbar"
 toolbarPlacement="keyboard"` at the bottom of the page or of a sheet route sits on
 the keys under every `interactive-widget`: a sheet's layout ends at the keys while
 its field has the focus, whatever the root says; on the page, `overlays-content`
-lifts the toolbar onto them and `resizes-content` ends the page there.
+lifts the toolbar onto them and `resizes-content` ends the page there. Because it lifts
+the authored row without painting a full-width strip of its own, author a floating glass
+capsule directly inside it (for example a transparent toolbar holding a pill with
+`backgroundMaterial="glass"` and `border-radius`).
 On iOS a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard
@@ -7527,9 +7557,10 @@ for `press`, `hold` or `during`; use native device input to verify those gesture
 `into keyboard` (library: `drag.into: 'keyboard'`) lets the end pass the
 viewport's bottom, down to the screen minus its bottom safe area. It requires
 an iOS simulator with `--touch platform` and the software keyboard up at the
-press. The start stays in the viewport. For a held dismissal, write
-`tap transcript drag 0 200 hold 1000 into keyboard during "state"` and compare
-`keyboard.top` with the finger's endpoint.
+press. The start stays in the viewport. For a held dismissal on a transcript
+whose `keyboardDismissMode` is `"interactive"`, write `tap transcript drag 0 200
+hold 1000 into keyboard during "state"` and compare `keyboard.top` with the
+finger's endpoint.
 
 Append `then dx dy [over ms] [hold ms] [during "op" …]` to script another leg
 with the same finger, in a drive or a test file. For example:
@@ -8077,8 +8108,11 @@ Contract attributes. See [CSS Grid's track sizing](https://www.w3.org/TR/css-gri
 Dimension rows (width/height, their min/max, padding/margins, offsets and
 border radii) accept `vw`, `vh`, `vmin`, `vmax`, and `svw/svh/lvw/lvh/dvw/dvh`.
 On native, all viewport variants follow the window: small, large and dynamic
-viewport sizes coincide and update on resize. On iOS, every viewport unit is the
-window's in every sheet, never the sheet's. On the web, browsers resolve
+viewport sizes coincide and update on resize. On iOS and the Mac every viewport unit
+is the window's wherever it is written, never a sheet's or a pane's: on the Mac a
+list's column beside its detail, the detail's pane and a page beside a sidebar all
+read the window's width, as `exactViewport().width` and `@media` do. A view embedded
+in another app's window reads its own size. On the web, browsers resolve
 `vw`/`vh` against the large viewport and the other variants against CSS's
 small/large/dynamic viewports. Font size, line height, letter spacing, text indent,
 gaps, border widths, border spacing and shape margin accept these units too.
@@ -8145,6 +8179,16 @@ the home indicator". Padding on a box inside the route always adds. A header the
 bar replaces neither clears nor counts. `-exact-safe-area` on the route (or a
 `tabpanel`) turns the clearance off: `none`, or the edges to turn off
 (`-exact-safe-area="top"`), the rest staying cleared; anywhere else it is refused.
+
+In an Android sheet, the route clears the visible grabber and the header that the
+sheet's bar replaces. This clearance moves the origin of an absolutely positioned
+child. On iOS, when the replaced header is followed by a list that takes the top
+inset, a sibling at `top=0` starts at the route's top edge. To position an overlay
+from another view's `frame()` on both hosts, place a 1-by-1 view with `position="absolute"`,
+`left=0` and `top=0` beside the overlay, with `pointer-events="none"` and `aria-hidden=true`.
+Subtract that view's frame origin from the anchor's frame origin. The route's
+own `frame()` measures its border box, including the area behind the chrome.
+
 The route's `background-color` already fills under the bars. For a background or
 picture under the bar:
 
@@ -8158,7 +8202,9 @@ picture under the bar:
   that clips keeps it in its own box. To draw its content's background or picture under
   the bar, opt the sides out (`-exact-safe-area="left right"` on the route) and inset the
   rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`, and the same on
-  the right.
+  the right. The sides are zero on an upright phone, so a screen that turns them off and
+  pads nothing shows no fault there: the build names a route that turns a side off where
+  nothing in it reads that side's inset (`lower-safe-area-unpadded`).
 - Where the route's scroller starts at its top (a list under a large title), opt the
   top out and pad the scroller's first box: `-exact-safe-area="top"` on the route,
   `padding-top="var(--exact-safe-area-inset-top)"` on the hero. The scroller then
@@ -8184,7 +8230,11 @@ or its route says `navigationBar="none"`. Routes that all withhold their bars be
 history retains a toolbar bring none; an authored toolbar or sidebar can still
 supply one. With no toolbar of the session's own, `"display_override": ["window-controls-overlay"]`
 in `app.json` gives the page the platform's tall title row and its title-bar area,
-routes or not. Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
+routes or not. In that row the page's presses are its own and its empty ground drags the
+window. With `viewport-fit="cover"` and no toolbar, AppKit leaves a standard native button
+outside the title bar's drag region. A painted pressable can still lie inside it, even
+with `app-region="no-drag"`. The Mac agent reports `windowDrag=true` when it taps there.
+Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
 (write `0px`, not `0`), a `var()` naming neither a design token nor one of those four, more than 32 values or 32 levels (LLP 1001 §2,
 "Comparisons").
 
@@ -8623,7 +8673,12 @@ or summary between its `header` and the list sits on the list's grey (LLP 1116.0
 `background-color` on the route, or on that content, wins. One on the list itself is its
 ground around the cards, which keep theirs: `transparent` shows what lies behind it, such
 as an `aria-hidden` `svg` at `z-index=-1` (LLP 1084 §6.5). A brand colour
-the platform has no role for is the one place for a literal.
+the platform has no role for is the one place for a literal. For custom Increased
+Contrast variants on app tokens in `app.forma`, write `when contrast=more: <value>`
+on the token (combinable with declared app axes such as `when dark-style=dim contrast=more:`;
+`contrast` is a read-only host trait, so never declare it in `axes`, `setMode`, or `-exact-mode`).
+On the web it lowers to `@media (prefers-contrast: more)` CSS custom properties; on native
+hosts it follows the OS Increased Contrast preference automatically (LLP 1121 D5).
 
 **Type: say a heading, not a size.** Body text is the platform's body size
 already (the root font size: Dynamic Type's body on iOS, 13 on the Mac, the
@@ -9064,6 +9119,16 @@ marked `one-time-code`.
 list HTML's grammar refuses (the web's default) leaves `type`'s, and so does
 a name the platform has no type for (`country`, `impp`, `sex`), which only the
 web can act on.
+
+On iOS, setting both `autocorrect="off"` and `spellcheck=false` hides the
+QuickType suggestion bar above the software keyboard; `autocorrect="off"` alone
+clears suggestions while leaving the empty strip. UIKit has no public API to
+hide the QuickType bar while keeping autocorrection (`inlinePredictionType`
+toggles only inline ghost completions inside the field). Setting
+`writingsuggestions=false` (or `writingsuggestions="false"`, inherited from an
+ancestor as in HTML) disables Writing Tools (`writingToolsBehavior = .none`)
+and inline predictions (`inlinePredictionType = .no`) on iOS and macOS, while
+leaving unsaid fields at the platform default.
 
 An `input type="password"`'s value is never agent output, on any host: `tree`,
 `layout <field>` and the `type` reply show `value="•••"` for any value that is

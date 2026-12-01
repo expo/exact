@@ -8,11 +8,22 @@
 use super::*;
 
 pub(super) type UrlOpener = Box<dyn Fn(&str) -> Result<(), String>>;
+pub(super) type FileViewer =
+    Box<dyn Fn(&str, &str, Option<&[std::path::PathBuf; 3]>, &str) -> Result<(), String>>;
 
 impl<D: DataSource> Presenter<D> {
     /// Use the window's default browser, mail app or dialer for external links.
     pub fn set_url_opener(&mut self, open: impl Fn(&str) -> Result<(), String> + 'static) {
         self.url_opener = Some(Box::new(open));
+    }
+
+    /// Use the desktop carrier's native file previewer for `showFile(path, title=)` (LLP 1069.012).
+    pub fn set_file_viewer(
+        &mut self,
+        open: impl Fn(&str, &str, Option<&[std::path::PathBuf; 3]>, &str) -> Result<(), String>
+            + 'static,
+    ) {
+        self.file_viewer = Some(Box::new(open));
     }
 
     /// The target a press at `(x, y)` on `hit` follows: the link run under
@@ -125,6 +136,16 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(super) fn inline_hit(&self, id: ViewId, x: f32, y: f32) -> Option<ViewId> {
+        self.inline_hit_with_region(id, x, y, false)
+    }
+
+    pub(super) fn inline_hit_with_region(
+        &self,
+        id: ViewId,
+        x: f32,
+        y: f32,
+        window_drag: bool,
+    ) -> Option<ViewId> {
         let kernel = self.host.kernel();
         let node = kernel.node(id)?;
         if node.node_type != NodeType::Text || node.props.str(PropId::Text).is_some() {
@@ -138,6 +159,7 @@ impl<D: DataSource> Presenter<D> {
                 != exact_kernel::PointerEvents::None
                 && crate::paint::paints(kernel, leaf.id, None)
                 && (leaf.props.link().is_some()
+                    || window_drag && leaf.style.mask.has(exact_kernel::StyleId::AppRegion)
                     || self
                         .host
                         .runner()
@@ -254,6 +276,10 @@ impl<D: DataSource> Presenter<D> {
         let Some(location) = crate::app::incoming_location_at(href, &self.host.incoming_links)
         else {
             return Some(format!("open {href}: URL is outside this app"));
+        };
+        let location = match self.host.runner_mut().resolve_external(&location) {
+            Ok(target) => target,
+            Err(reason) => return Some(format!("open {location}: {reason}")),
         };
         if !self.host.runner().route_accepts(&location) {
             return Some(format!("open {location}: no route matches it"));
@@ -805,5 +831,84 @@ component App
         let plain = node_id(&p, "plain");
         p.tap(plain).unwrap();
         assert_eq!(status(&p), "depth 2 taps 2");
+    }
+
+    #[test]
+    fn external_route_policy_restricts_open_launch_and_agent_type_but_allows_in_app_links() {
+        let source = r#"routes nav external=none fallback=notifUnknown
+  home "/"
+  notifItem "/notifications/item/:id" external=link
+  notifUnknown "/notifications/unknown" external=link
+  transfer "/transfer"
+  notfound
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" testId="root"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          link href="/transfer" testId=`to-transfer-${e.id}` height=40
+            text "Transfer"
+          text top(nav).url testId=`url-${e.id}`
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (400., 300.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        // Warm external open (push/link/scheme) to disallowed route redirects to fallback.
+        assert_eq!(p.open_location("wallet://transfer?amount=500", 10.), None);
+        assert_eq!(p.host.router_op().unwrap().url, "/notifications/unknown");
+        // Warm external open to allowlisted route succeeds.
+        assert_eq!(p.open_location("wallet://notifications/item/7", 20.), None);
+        assert_eq!(p.host.router_op().unwrap().url, "/notifications/item/7");
+        // Headless-wake launch to unknown path redirects to fallback.
+        assert_eq!(p.launch_location("wallet://bogus/path", 30.), None);
+        assert_eq!(p.host.router_op().unwrap().url, "/notifications/unknown");
+        // Agent `type <root> <url>` uses the same external choke point.
+        let k = p.host.kernel();
+        let root = k.node_by_key(k.find_by_test_id("root")[0]).unwrap().id;
+        p.type_text(root, "/transfer").unwrap();
+        assert_eq!(p.host.router_op().unwrap().url, "/notifications/unknown");
+        // In-app `link href="/transfer"` click (`follow`) is internal and still reaches `/transfer`.
+        let top_id = p.host.router_op().unwrap().top;
+        let link_tid = format!("to-transfer-{top_id}");
+        let k = p.host.kernel();
+        let link_id = k.node_by_key(k.find_by_test_id(&link_tid)[0]).unwrap().id;
+        p.tap(link_id).unwrap();
+        assert_eq!(p.host.router_op().unwrap().url, "/transfer");
+
+        // Without fallback: warm `open_location` refuses without changing the route.
+        let no_fb = r#"routes nav
+  home "/"
+  secret "/secret" external=none
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          text top(nav).url
+"#;
+        let (mut p2, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(no_fb),
+            (),
+            (400., 300.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let refused = p2.open_location("/secret", 10.).expect("refused");
+        assert!(refused.contains("route `secret`"), "{refused}");
+        assert_eq!(p2.host.router_op().unwrap().url, "/");
     }
 }

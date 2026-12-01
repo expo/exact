@@ -100,7 +100,7 @@ mod device;
 mod device_links;
 mod document;
 pub use device::{Hold, HoldAnswer};
-pub use device_links::{AuthLinks, DeviceLinks, PickerLinks};
+pub use device_links::{AuthLinks, DeviceLinks, PickerLinks, ShareLinks};
 pub mod picker;
 pub use picker::{Picked, PickerRequest, PICKED};
 mod dated;
@@ -609,7 +609,7 @@ pub struct Runner<D: DataSource> {
     // @ref LLP 1123 D6 — the geometry facts' answers and their bound.
     geometry: geometry_facts::Facts,
     // @ref LLP 1069.000 D2 — visibility, connectivity, the share sheet.
-    platform: crate::page::Platform,
+    platform: crate::page::BootPlatform,
     // @ref LLP 1094.000 D2, D19 — each node's standing drag refusals by part, each journaled once while it
     // stands, and its formatted text as bound with what it is admitted against.
     drag_refused: std::collections::HashMap<(ViewId, drag_files::DragPart), Vec<String>>,
@@ -863,9 +863,9 @@ impl<D: DataSource> Runner<D> {
             Some(routing) => routing(plan)?,
             None => None,
         };
-        let launched_place = crate::time::launch_place();
-        let sites = program.sites(links.keyframes);
-        let strings = program.strings();
+        let platform = crate::page::BootPlatform::resolve()?;
+        let (launched_place, sites) = (crate::time::launch_place(), program.sites(links.keyframes));
+        let strings = program.strings_for(platform.page.keyboard());
         // Its own buffers before its role overrides, which forget the token
         // edits keyed on them: a dropped runner's edits may key the same addresses.
         let plan = program.into_plan();
@@ -998,7 +998,7 @@ impl<D: DataSource> Runner<D> {
             wakes: Default::default(),
             calls: Default::default(),
             presence: seams::PresenceState(seams.presence.state()),
-            module_target: None,
+            module_target: crate::time::launch_module_target(),
             seams,
             delivery,
             viewport,
@@ -1009,7 +1009,7 @@ impl<D: DataSource> Runner<D> {
             live_times: Default::default(),
             text_axes: seams::TextAxesState(seams.text_axes.state()),
             place: launched_place.clone().unwrap_or_default(),
-            platform: crate::page::Platform::at_boot(),
+            platform,
             drag_refused: Default::default(),
             drag_html: Default::default(),
             window_name: crate::time::launch_window_name(),
@@ -1037,7 +1037,8 @@ impl<D: DataSource> Runner<D> {
             replacement_pending: None,
             journal: std::collections::VecDeque::new(),
             console: Default::default(),
-            faults: faults::Faults::from_env().map_err(RunnerError::InvalidFaults)?,
+            faults: faults::Faults::for_boot(carried.and_then(|c| c.faults.as_deref()))
+                .map_err(RunnerError::InvalidFaults)?,
             device_holds: Vec::new(),
             held_replies: Vec::new(),
             auth: Default::default(),
@@ -1135,9 +1136,6 @@ impl<D: DataSource> Runner<D> {
         let line = lines::boot(carried.is_some(), runner.kernel.live_count(), receipt.epoch);
         runner.log(line);
         runner.persist_boot();
-        if let Some(spec) = carried.and_then(|c| c.faults.as_deref()) {
-            runner.faults = faults::Faults::parse(spec).unwrap_or_default();
-        }
         for (name, n) in carried
             .map(|c| c.forgot_waiting.as_slice())
             .unwrap_or_default()

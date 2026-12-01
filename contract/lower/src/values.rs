@@ -191,12 +191,12 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadTransformOrigin { .. } => "`transform-origin` is one or two of left, center, right, top, bottom, a length or a percentage".into(),
         StyleValueError::BadAnimation { .. } => "not a CSS `animation` shorthand: `<name> <duration> [<easing>] [<delay>] [<count>|infinite] [<direction>] [<fill-mode>] [<play-state>]`".into(),
         StyleValueError::Unsupported { .. } => "this row has no dynamic form".into(),
-        StyleValueError::BadGridTracks { .. } => "expected at most 10,000 CSS grid tracks the kernel can lay out: px, rem, %, fr, auto, min-content, max-content, calc()/min()/max()/clamp() over px, rem and %, fit-content(px or %), minmax(), repeat() (including auto-fill/auto-fit), and named lines; a length token (`var(--name)`, or its name) with one value in every app mode is its value; env() is not a track".into(),
+        StyleValueError::BadGridTracks { .. } => "expected at most 10,000 CSS grid tracks the kernel can lay out: px, rem, viewport units, %, fr, auto, min-content, max-content, calc()/min()/max()/clamp() over px, rem, viewport units and %, fit-content(px or %), minmax(), repeat() (including auto-fill/auto-fit), and named lines; a length token (`var(--name)`, or its name) with one value in every app mode is its value; env() and container units are not tracks".into(),
         StyleValueError::BadGridPlacement { .. } => "expected `auto`, a nonzero or named line through 10,000, or `span N` through 10,000, optionally followed by `/` and a second line".into(),
         StyleValueError::BadTextStroke { reason, .. } => (*reason).into(),
         StyleValueError::BadSymbolPalette { .. } => "expected none, or one to three colours".into(),
         StyleValueError::BadRotateAxis { .. } => "expected an angle, and optionally an axis: `x`, `y`, `z` or three numbers".into(),
-        StyleValueError::BadBoxShadow { .. } => "expected none, or shadows separated by commas: `inset? <x> <y> [<blur> [<spread>]] <colour>`".into(),
+        StyleValueError::BadBoxShadow { .. } => "expected none, or shadows separated by commas: `inset? <x> <y> [<blur> [<spread>]] [<colour>|currentcolor]`".into(),
         StyleValueError::BadBackdropFilter { reason, .. } => (*reason).into(),
     }
 }
@@ -705,18 +705,7 @@ fn style_value(
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);
                         }
-                        // A viewport-pinned box (authoring bench, t6-todo-more). A pixel row
-                        // takes `14px` as CSS does (LLP 1102 §3.10), and a maximum takes
-                        // `none` (§3.11), so neither needs a hint here.
-                        let hint = (a.name == "position"
-                            && matches!(value, Expr::Str(t, _) if t.trim() == "fixed"))
-                        .then(|| {
-                            "; `fixed` is not a row (LLP 1001): pin a box to the viewport \
-                             with `absolute`, directly inside a viewport-sized root that \
-                             does not scroll (its content scrolls in a `scroll` beside it)"
-                                .to_string()
-                        })
-                        .or_else(|| match value {
+                        let hint = match value {
                             // A notification haptic reports a task's outcome, which a
                             // press has not had at touch-down.
                             Expr::Str(t, _) if rows == [StyleId::PressHaptic] && matches!(t.as_str(), "success" | "warning" | "error") => {
@@ -726,7 +715,7 @@ fn style_value(
                                 edits::role_hint(t, false).map(|e| format!("; {}", e.clause()))
                             }
                             _ => None,
-                        });
+                        };
                         return err(
                             "lower-attr-value",
                             format!(
@@ -988,7 +977,7 @@ pub(crate) fn aria_bool_literal(name: &str, prop: PropId, value: &Expr) -> Optio
 }
 pub(crate) fn bool_words(prop: PropId) -> Option<(&'static str, &'static str)> {
     match prop {
-        PropId::Spellcheck => Some(("true", "false")),
+        PropId::Spellcheck | PropId::WritingSuggestions => Some(("true", "false")),
         PropId::Autocorrect => Some(("on", "off")),
         _ => None,
     }

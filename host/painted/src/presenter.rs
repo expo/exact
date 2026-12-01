@@ -166,6 +166,8 @@ mod status_bar;
 pub(crate) mod still;
 mod swipe;
 mod timeline_scroll;
+#[cfg(any(windows, test))]
+mod titlebar;
 pub mod top;
 mod transform;
 mod transform_geometry;
@@ -272,6 +274,8 @@ pub struct Presenter<D: DataSource> {
     /// A touch is down on the shell's view, by its own word
     /// ([`Presenter::set_touching`]).
     touching: bool,
+    /// Active native packages holding warm OTA replacements (`"pkg:key"`, LLP 1030.003 D5).
+    package_holds: std::collections::BTreeSet<String>,
     /// The top-layer surface whose window has a press down, by its serial.
     surface_press: Option<u32>,
     /// When the store checks its stream, with one attached (LLP 1030.006 D5).
@@ -330,6 +334,7 @@ pub struct Presenter<D: DataSource> {
     window_focus: Option<exact_kernel::NodeKey>,
     clipboard: Option<Box<dyn clipboard::Clipboard>>,
     url_opener: Option<links::UrlOpener>,
+    file_viewer: Option<links::FileViewer>,
     window_closer: Option<Box<dyn Fn()>>,
     window_focuser: Option<Box<dyn Fn()>>,
     window_hider: Option<Box<dyn Fn()>>,
@@ -410,7 +415,7 @@ pub struct Presenter<D: DataSource> {
     hosted: hosted::State,
     /// The top layer's open surface, where a shell makes windows (D10).
     top: top::State,
-    alert: Option<alert::Open>,
+    alerts: Vec<alert::Open>,
     /// The routes it places itself: sheets, and pushes and pops crossing.
     stage: stage::State,
     /// The shell's top app bar and navigation bar, where it has them (D11).
@@ -532,6 +537,7 @@ impl<D: DataSource> Presenter<D> {
             Some(set) => Assets::selected(root, set),
             None => Assets::embedded(root),
         };
+        crate::executor::configure_user_agent_from_compat(compat);
         let (mut presenter, error) = Self::boot_with_assets(
             plan,
             data,
@@ -707,6 +713,7 @@ impl<D: DataSource> Presenter<D> {
             window_focus: None,
             clipboard: None,
             url_opener: None,
+            file_viewer: None,
             window_closer: None,
             window_focuser: None,
             window_hider: None,
@@ -759,7 +766,7 @@ impl<D: DataSource> Presenter<D> {
             requests: Default::default(),
             hosted: Default::default(),
             top: Default::default(),
-            alert: None,
+            alerts: Vec::new(),
             stage: Default::default(),
             bars: Default::default(),
             access: Default::default(),
@@ -773,6 +780,7 @@ impl<D: DataSource> Presenter<D> {
             waiting: None,
             pressed: 0,
             touching: false,
+            package_holds: std::collections::BTreeSet::new(),
             surface_press: None,
             update_checks: None,
             reader_blesses: false,
@@ -976,6 +984,7 @@ impl<D: DataSource> Presenter<D> {
     }
     fn service_commit(&mut self) -> Option<String> {
         self.sync_split();
+        let top = self.stage_top();
         self.sync_stage();
         // A resource refused, a request or a send failed (LLP 1142 D4): on
         // stderr as well as in the journal. The runner queues none unless it
@@ -1092,6 +1101,7 @@ impl<D: DataSource> Presenter<D> {
             .runner_mut()
             .publish_sockets(|batch| executor.socket(batch));
         let commands = self.host.take_commands();
+        self.view_transition(&commands, top);
         if let Some(op) = self.host.router_op() {
             if op.activation == 0 {
                 self.fragment_anchor = None;
@@ -1335,7 +1345,7 @@ impl<D: DataSource> Presenter<D> {
 
     fn hit_with_visibility(&mut self, x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
         // Under an open surface of the top layer the page is inert.
-        if !self.display.contains(x, y) || (self.top_open() && self.alert.is_none()) {
+        if !self.display.contains(x, y) || self.shape_surface_open() {
             return None;
         }
         self.boxes();
@@ -1347,28 +1357,30 @@ impl<D: DataSource> Presenter<D> {
     fn painted_hit(&self, boxes: &[PaintedBox], x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
         boxes
             .iter()
-            .map(PaintedBox::for_hit)
             .rev()
             .filter(|b| {
                 self.alert_allows(b.id)
                     && !self.host.flying(b.id)
                     && (b.contains(x, y)
                         && crate::paint::hits(self.host.kernel(), b, x, y)
-                        && (mode != PaintHit::ScrollbarCover || b.inside_rounded_border(x, y))
+                        && (mode != PaintHit::ScrollbarCover
+                            || b.for_hit().inside_rounded_border(x, y))
                         || crate::paint::slop_hits(self.host.kernel(), b, x, y))
                     && !self.host.route_visibility(b.id).1
                     && self.display.allows(self.host.kernel(), b.id)
             })
             .find_map(|b| {
-                let mut hit = b.clone();
                 if mode == PaintHit::Current && !self.brush.region_blocks_action(b.id) {
+                    let mut hit = b.for_hit();
                     let node = self.host.kernel().node(b.id)?;
                     hit.pointer_hit = node
                         .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                         != exact_kernel::PointerEvents::None
                         && crate::paint::paints(self.host.kernel(), b.id, None);
+                    self.svg_hit(&hit, x, y)
+                } else {
+                    self.svg_hit(b, x, y)
                 }
-                self.svg_hit(&hit, x, y)
             })
     }
 
@@ -1446,6 +1458,7 @@ impl<D: DataSource> Presenter<D> {
     /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
     /// a `delivery` resource is answered again, and the picture follows.
     pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
+        crate::executor::configure_user_agent_from_compat(json);
         self.compat = json.to_string();
         self.measure();
         let e = self.host.set_delivery_from_compat(json);

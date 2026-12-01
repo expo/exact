@@ -860,3 +860,71 @@ fn due_commands_stay_with_the_due_step_and_fold_ahead_of_the_handlers() {
     assert!(steps[2].contains(&"ran handler broken refused".into()));
     assert!(!steps[2].iter().any(|l| l == observe::OMITTED_COMMIT));
 }
+
+#[test]
+fn prefer_platform_in_script_sets_launch_platform_and_page_fact() {
+    let source = "\
+shape Page
+  platform: string
+
+component App
+  resource page = exactPage() as shape Page
+  view
+    column
+      text page.platform testId=\"os\"
+      if page.platform == \"macos\"
+        text \"Mac\" testId=\"branch\"
+      else
+        text \"Other\" testId=\"branch\"
+
+test \"mac branch\"
+  prefer platform macos
+  expect text \"os\" == \"macos\"
+  expect text \"branch\" == \"Mac\"
+";
+    let s = script::scripted("prefer platform", source, None)
+        .unwrap()
+        .remove(0);
+    assert!(s.delivery.stopped.is_none(), "{:?}", s.delivery.stopped);
+    assert_eq!(
+        s.case.launch.platform,
+        Some(exact_runner::page::Platform::Macos)
+    );
+    let plan = compile(&s.case).unwrap();
+    let (lines, oracle) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &s.case),
+        &s.case.events,
+    );
+    crate::expectations_on(&s, &plan, &lines).unwrap();
+    let text = oracle.unwrap().text();
+    assert!(
+        text.contains("fact \"page\" R\"Page\"{\"macos\"}"),
+        "{text}"
+    );
+}
+
+#[test]
+fn source_faults_stop_delivery_outside_lean_oracle() {
+    let source = "\
+shape Line
+  text: string
+
+component App
+  resource items = loadItems() as shape Line else empty(text=\"empty\")
+  view
+    text items.text testId=\"items\"
+
+test \"launch source fault\"
+  fail source loadItems \"boom\"
+  expect text \"items\" == \"empty\"
+
+test \"mid-test pass source\"
+  pass source loadItems
+";
+    let scripts = script::scripted("source faults", source, None).unwrap();
+    for s in &scripts {
+        let (_, _, reason) = s.delivery.stopped.as_ref().expect("must stop for Lean");
+        assert!(reason.contains("LLP 1109 D3"), "{reason}");
+    }
+}

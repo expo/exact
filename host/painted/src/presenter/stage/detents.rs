@@ -12,6 +12,72 @@ pub(crate) fn sheet_handle(route: &exact_kernel::NodeRef<'_>) -> f32 {
         SHEET_HANDLE
     }
 }
+/// The laid-out height of a sheet's `HostBlock`: its current visible height
+/// (`viewport_h - top`), clamped to `[shortest, tallest]` so pinned footers
+/// and scroll bounds fit at lower detents (matching iOS `UISheetPresentationController`;
+/// LLP 1115.001 D10, expo/exact#2359) without relayout while sliding below
+/// the shortest detent during entrance or dismissal.
+pub(super) fn sheet_layout_height(viewport_h: f32, top: f32, heights: &[f32]) -> f32 {
+    let shortest = heights[0];
+    let tallest = heights[heights.len() - 1];
+    (viewport_h - top).clamp(shortest, tallest)
+}
+
+/// Material 3's default top corner radius for modal bottom sheets.
+pub(super) const SHEET_CORNER: f32 = 28.0;
+
+/// Corner radii `[tl, tr, br, bl]` for a Material 3 modal bottom sheet:
+/// `[28, 28, 0, 0]` by default, or the modal route's authored top corner
+/// `border-radius` when written (matching iOS `ModalIOS.cornerRadius`).
+pub(super) fn sheet_corners(
+    kernel: &exact_kernel::Kernel,
+    modal: Option<exact_kernel::NodeRef<'_>>,
+    width: f32,
+    height: f32,
+) -> [f32; 4] {
+    let Some(node) = modal else {
+        return [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0];
+    };
+    let wrote_tl = node
+        .style
+        .written
+        .has(exact_kernel::StyleId::BorderRadiusTopLeft);
+    let wrote_tr = node
+        .style
+        .written
+        .has(exact_kernel::StyleId::BorderRadiusTopRight);
+    if !wrote_tl && !wrote_tr {
+        return [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0];
+    }
+    let env = kernel.env_of(node.id);
+    let resolved = crate::paint::border::resolve_radii(
+        [
+            node.style.border_radius_top_left.clone(),
+            node.style.border_radius_top_right.clone(),
+            exact_kernel::Dimension::Points(0.0),
+            exact_kernel::Dimension::Points(0.0),
+        ]
+        .map(|d| d.resolve(&env)),
+        &env,
+        width,
+        height,
+    );
+    [
+        if wrote_tl {
+            resolved[0].0
+        } else {
+            SHEET_CORNER
+        },
+        if wrote_tr {
+            resolved[1].0
+        } else {
+            SHEET_CORNER
+        },
+        0.0,
+        0.0,
+    ]
+}
+
 /// Material 3's widest sheet.
 const SHEET_MAX_WIDTH: f32 = 640.0;
 /// A centered Material sheet's left margin and width in the page.

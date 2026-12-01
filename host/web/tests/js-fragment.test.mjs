@@ -167,3 +167,67 @@ test('a launch spends the ids the route corpus says', async () => {
     expect({ arg, tab, visits, next }).toEqual({ arg, tab: expected.tab, visits: want, next: expected.next });
   }
 });
+
+test('router.js launches flat untabbed siblings alone, keeps indented chains and explicit tab roots', async () => {
+  const rt = await import(resolve(dir, 'rt.js'));
+  const names = r => r[1].find(t => t[0] === r[0])[1].map(e => [e[0], e[1], e[2]]);
+  rt.routes([
+    ['home', '/', -1, 0, 0],
+    ['product', '/p/:slug', -1, 0, 0],
+    ['reviews', '/p/:slug/reviews', 1, 0, 0],
+    ['about', '/about', 0, 0, 0],
+    ['notfound', '', -1, 0, 1],
+  ]);
+  const prod = rt.launch('/p/shoes', []);
+  expect([names(prod), prod[2]]).toEqual([[[0, 'product', '/p/shoes']], 1]);
+  const rev = rt.launch('/p/shoes/reviews', []);
+  expect([names(rev), rev[2]]).toEqual([[[0, 'product', '/p/shoes'], [1, 'reviews', '/p/shoes/reviews']], 2]);
+  const about = rt.launch('/about', []);
+  expect([names(about), about[2]]).toEqual([[[0, 'home', '/'], [1, 'about', '/about']], 2]);
+  const missing = rt.launch('/missing', []);
+  expect([names(missing), missing[2]]).toEqual([[[0, 'notfound', '/missing']], 1]);
+
+  rt.routes([
+    ['home', '/', -1, 1, 0],
+    ['person', '/people/:person', -1, 0, 0],
+    ['notfound', '', -1, 0, 1],
+  ]);
+  expect(names(rt.launch('/people/7', []))).toEqual([[0, 'home', '/'], [1, 'person', '/people/7']]);
+  expect(names(rt.launch('/missing', []))).toEqual([[0, 'home', '/'], [1, 'notfound', '/missing']]);
+});
+
+test('router.js enforces route external=none and fallback= on cold launch and navigateRoot while keeping internal verbs', async () => {
+  const rt = await import(resolve(dir, 'rt.js'));
+  const topUrl = r => rt.x_top(r)[2];
+  rt.routes(
+    [
+      ['home', '/', -1, 0, 0, 1, 2],
+      ['item', '/notifications/item/:id', -1, 0, 0, 0],
+      ['unknown', '/notifications/unknown', -1, 0, 0, 0],
+      ['transfer', '/transfer', -1, 0, 0, 1, 2],
+      ['secret', '/secret', -1, 0, 0, 1],
+      ['notfound', '', -1, 0, 1, 1, 2],
+    ],
+    [1, 2],
+  );
+  // Bare `/` opens home on normal web launch.
+  const home = rt.launch('/', []);
+  expect(topUrl(home)).toBe('/');
+  // External cold launch to allowlisted route succeeds.
+  expect(topUrl(rt.launch('/notifications/item/42', []))).toBe('/notifications/item/42');
+  // External cold launch to disallowed or unknown route redirects to fallback.
+  expect(topUrl(rt.launch('/transfer?amount=99', []))).toBe('/notifications/unknown');
+  expect(topUrl(rt.launch('/bogus', []))).toBe('/notifications/unknown');
+  // External cold launch to disallowed route without fallback boots cleanly at `/`.
+  expect(topUrl(rt.launch('/secret', []))).toBe('/');
+  // Internal verbs still reach `external=none` routes.
+  expect(topUrl(rt.x_push(home, '/transfer'))).toBe('/transfer');
+  expect(topUrl(rt.x_go(home, '/secret'))).toBe('/secret');
+  // Warm `navigateRoot` enforces the same policy.
+  const heard = [];
+  rt.navigateTo(loc => heard.push(loc));
+  expect(rt.navigateRoot('/notifications/item/7')).toBe(true);
+  expect(rt.navigateRoot('/transfer')).toBe(true);
+  expect(rt.navigateRoot('/secret')).toBe(false);
+  expect(heard).toEqual(['/notifications/item/7', '/notifications/unknown']);
+});

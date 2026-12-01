@@ -197,12 +197,31 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation'))
     : cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
   const name = unesc(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
+  const lightDarkHalves = raw => {
+    const m = /^\s*light-dark\((.*)\)\s*$/i.exec(raw); if (!m) return null;
+    let depth = 0; for (let i = 0; i < m[1].length; i++) { const c = m[1][i]; if (c === '(') depth++; else if (c === ')') depth--; else if (c === ',' && !depth) return [m[1].slice(0, i).trim(), m[1].slice(i + 1).trim()]; }
+    return null;
+  };
+  const themeColorTags = (raw, kind) => {
+    const t = String(raw ?? '').trim();
+    if (!t || /var\(|-exact-/i.test(t)) return [];
+    const tag = (v, media) => `<meta name="theme-color" content="${esc(v, true)}"${media ? ` media="${media}"` : ''} data-exact-theme="${kind}">`;
+    const pair = lightDarkHalves(t);
+    return pair && pair[0] && pair[1] ? [tag(pair[1], '(prefers-color-scheme: dark)'), tag(pair[0])] : [tag(t)];
+  };
+  const disableManifestThemeColors = html => html.replace(/<meta\s+name="theme-color"[^>]*>/gi, tag => {
+    if (/data-exact-theme=/i.test(tag)) return tag;
+    const media = /\smedia="([^"]*)"/i.exec(tag);
+    const stripped = media ? tag.replace(/\smedia="[^"]*"/i, '') : tag;
+    return stripped.replace(/>$/, ` data-exact-media="${media ? media[1] : ''}" media="not all">`);
+  });
   // The head's fields a crawler reads after the title and viewport, as page.rs `page_head` writes them.
-  const crawled = (out, location) => {
+  const crawled = (out, location, themeTags = '') => {
     const meta = (key, n, v) => `<meta ${key}="${n}" content="${esc(v, true)}">`, title = out.title ?? name;
     const canonical = out.canonical ? crawlable(out.canonical, out.origin, base) : null, image = out.image ? crawlable(out.image, out.origin, base) : null;
     const url = canonical ?? (out.origin ? crawlable(location, out.origin) : null);
     return (out.description ? meta('name', 'description', out.description) : '') + (out.robots ? meta('name', 'robots', out.robots) : '')
+      + themeTags
       + (canonical ? `<link rel="canonical" href="${esc(canonical, true)}">` : '')
       + meta('property', 'og:type', 'website') + meta('property', 'og:site_name', name) + meta('property', 'og:title', title)
       + (out.description ? meta('property', 'og:description', out.description) : '') + (url ? meta('property', 'og:url', url) : '')
@@ -217,6 +236,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // The root carries what the build wrote on it: `data-audio-session` (LLP 1096 D7). The root, the entry and the
   // sheet are found in `seen`, outside every script element.
   const seen = blanked(shell), { ROOT, entry, entryEnd, entryURL } = shellPlaces(seen);
+  const shellHasManifestTheme = /<meta\s+name="theme-color"/i.test(seen);
+  const staticCanvas = /:root\{[^}]*--exact-root-background:([^;{}]+)/.exec(shell)?.[1]?.trim() ?? '';
   const title = shell.indexOf('<title>'), stop = shell.indexOf('>\n', shell.indexOf('<meta name="viewport"', title)) + 2;
   const root = ROOT?.index ?? -1, rootAttrs = ROOT?.[1] ?? '';
   // The build's preloads are before its sheet; after it, `host.web.head`'s entries are the app's, left as written.
@@ -254,7 +275,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     // (http-cache.mjs `FRESH`), whether a source drew randomness (`random`/`moduleRandom`), and whether a source read
     // the ambient clock (`clock`/`moduleClock`, LLP 1195.000 D2.4) — so how long its page may be given again (`keep`),
     // and whether it may be shared or written by render=build at all.
-    const read = { fresh: Infinity, random: false, clock: false, moduleClock: false, moduleRandom: false }, prefers = new Set();
+    const read = { fresh: Infinity, random: false, clock: false, moduleClock: false, moduleRandom: false, viewport: false }, prefers = new Set();
     let loaded = false;
     const noted = response => { read.fresh = Math.min(read.fresh, response?.[FRESH] ?? 0); return response; };
     // A call the platform refuses drew nothing
@@ -395,6 +416,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       // reads during bundle evaluation latch module-wide taint across the reset below.
       __exactClock: () => { if (loaded) read.clock = true; else read.moduleClock = true; },
       __exactAmbientEntropy: () => { if (loaded) read.random = true; else read.moduleRandom = true; },
+      __exactViewport: () => { if (loaded) read.viewport = true; },
       ...(closed ? { __exactMarkdown: new Map() } : {}),
       __exactMarkdownBuilt: JSON.parse(builtMarkdown(shell, seen)),
     }, { codeGeneration: { strings: false } });
@@ -407,7 +429,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     try { script.runInContext(ctx); } catch (error) { dispose(); throw error; }
     loaded = true;
     // Reset per-render observations while preserving module-level ambient taint (LLP 1195.000 D2.4).
-    Object.assign(read, { fresh: Infinity, random: false, clock: false });
+    Object.assign(read, { fresh: Infinity, random: false, clock: false, viewport: false });
     const at = (path) => {
       const explicit = URL.canParse(path) ? new URL(path) : null;
       if (explicit && !['https:', 'http:'].includes(explicit.protocol)) throw new TypeError('render needs a page path or an absolute HTTP(S) URL');
@@ -459,7 +481,11 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const activate = info.activate === 'inferred' ? infer(out) : info.activate;
         const late = info.activate === 'inferred' && activate !== 'interaction' ? preloads : '';
         const wake = activate === 'interaction' && out.wake.length ? ` data-wake="${esc(JSON.stringify(out.wake), true)}"` : '';
-        const fields = `<title>${esc(out.title ?? name)}</title><meta name="viewport" content="${viewportMeta}">${crawled(out, url.pathname + url.search)}`;
+        const canvas = ctx.document.documentElement.style.getPropertyValue('--exact-root-background');
+        const headTheme = out.themeColor ? themeColorTags(out.themeColor, 'head') : [];
+        const canvasTheme = !out.themeColor && !shellHasManifestTheme ? themeColorTags(canvas || staticCanvas, 'canvas') : [];
+        const themeTags = (headTheme.length ? headTheme : canvasTheme).join('');
+        const fields = `<title>${esc(out.title ?? name)}</title><meta name="viewport" content="${viewportMeta}">${crawled(out, url.pathname + url.search, themeTags)}`;
         const revalidate = info.activate !== 'never' && (out.outstanding || out.continuing);
         const checkpoint = `{"location":${JSON.stringify(url.pathname + url.search)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
@@ -472,9 +498,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
           + `<script type="application/vnd.exact.checkpoint" data-digest="${digest}" data-activate="${activate}" data-entry="${entryURL}"${wake}${src}>${deferred ? '' : checkpoint.replace(/</g, '\\u003c')}</script>${shell.slice(entryEnd)}`;
         // A complete page marks html and names the preloads in its head; a streamed head has gone already, so the rest
         // marks it before the body and names them after the head's fields, as page.rs does.
-        const whole = late ? headOf(true, info.language) : head;
+        const whole = headTheme.length && shellHasManifestTheme ? disableManifestThemeColors(late ? headOf(true, info.language) : head) : (late ? headOf(true, info.language) : head);
         // The canvas a bound root background gave the html element (canvas.rs).
-        const canvas = ctx.document.documentElement.style.getPropertyValue('--exact-root-background');
         const htmlAttrs = (out.scrollDocument ? 'data-scrolldocument ' : '') + (canvas ? `style="--exact-root-background:${esc(canvas, true)}" ` : '');
         const markedHead = htmlAttrs ? whole.replace('<html ', `<html ${htmlAttrs}`) : whole;
         const mark = [out.scrollDocument && 'document.documentElement.setAttribute("data-scrolldocument","")',
@@ -492,7 +517,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // at most 60 s (LLP 1048.007 D8).
         const drew = read.random || read.moduleRandom, clocked = read.clock || read.moduleClock;
         const keep = status === 200 && settled && !out.failed?.length && out.activation?.kept === false && !out.rust && !drew && !clocked && read.fresh > 0 && read.fresh < Infinity ? Math.min(read.fresh, 60000) : 0;
-        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, robots: out.robots, origin: out.origin };
+        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin };
       } finally { made.dispose(); }
     } };
   }
@@ -734,6 +759,7 @@ if (import.meta.main) {
         } catch (error) { console.error(error.message); failed = true; }
       }
       const files = buildPageFiles(dist, pages, routes);
+      const warnedViewport = new Set();
       let origin = null;
       for (const [i, p] of pages.entries()) {
         const page = await render(withBase(p.location, buildBase(dist)));
@@ -744,6 +770,11 @@ if (import.meta.main) {
             : page.drew ? 'drew randomness' : 'read the ambient clock';
           console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
           continue;
+        }
+        const routeName = pageRoute(p, routes)?.name ?? p.location;
+        if (page.viewport && !warnedViewport.has(routeName)) {
+          warnedViewport.add(routeName);
+          console.warn(`warning: route \`${routeName}\` is render=build and read exactViewport(); static HTML bakes the build-time viewport (${PAGE.width}x${PAGE.height}) until hydration. Prefer \`@media (min-width: ...)\` or fluid CSS (responsive-columns recipe), or declare the route render=cached, render=request, or render=client`);
         }
         docs.push({ location: canonical(p.location), notfound: p.notfound, status: page.status, robots: page.robots });
         origin ??= page.origin;

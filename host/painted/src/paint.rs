@@ -47,6 +47,7 @@ pub(crate) mod scrollbar;
 pub use gradient::GradientPaint;
 pub(crate) use overlay::TopSurface;
 pub(crate) mod field;
+mod fixed;
 mod fragments;
 pub(crate) use fragments::{center as tap_point, hits, slop_hits};
 pub(crate) use lift::{scheme_of, Ghost, Lift};
@@ -89,11 +90,14 @@ pub(crate) mod tape;
 #[cfg(test)]
 pub(crate) use svg::fitted;
 pub(crate) use svg::paint_symbol;
+mod motion;
+pub(crate) mod symbol_effect;
 mod text_clip;
 mod text_decoration;
 mod text_shadow;
 mod text_stroke;
 mod tint;
+mod window_fade;
 pub(crate) mod zoom;
 use inline::{presented_color, presented_text_colors, text_backgrounds, text_palette};
 pub use presented::{PaintValues, Presented};
@@ -197,7 +201,7 @@ impl BoxPaint {
                 _ => rgba(s.background_color.unwrap_or(current).resolve(dark)),
             },
             gradients: gradient::Captured::capture(s, dark),
-            shadows: shadow::ShadowPaint::capture(s, dark),
+            shadows: shadow::ShadowPaint::capture(s, rgba(current.resolve(dark)), dark),
             backdrop: material.map_or_else(
                 || s.backdrop_filter.clone(),
                 |m| BackdropFilter(vec![BackdropOp::Blur(m.blur)]),
@@ -354,7 +358,7 @@ pub struct Painter {
     pub(crate) gpu_canvases: std::collections::BTreeMap<ViewId, bool>,
     pub(crate) media: native::Media,
     boxless_audio: Option<Vec<ViewId>>,
-    pub(crate) alert: Option<alert::Picture>,
+    pub(crate) alerts: Vec<alert::Picture>,
     markers: HashMap<ViewId, HashMap<ViewId, String>>,
     /// Shared with the kernel measurer.
     pub text: Shared,
@@ -439,6 +443,10 @@ pub struct Painter {
     pub(crate) focus_presses: bool,
     /// Material's ripples, each from its press's touch (`ripple.rs`).
     pub(crate) ripples: ripple::Ripples,
+    /// Each symbol's `-exact-symbol-effect` (`symbol_effect.rs`).
+    pub(crate) symbol_effects: symbol_effect::SymbolEffects,
+    /// `startViewTransition()`'s kept drawing and fade (`window_fade.rs`).
+    pub(crate) window: window_fade::WindowFade,
     /// The background the last box painted shows, its states' over its own,
     /// which its `background-clip: text` fills with (`text_clip`).
     clipped: Option<(ViewId, [u8; 4])>,
@@ -480,8 +488,9 @@ struct Walk<'a, 'b> {
     /// row inherits from its wrapper shows, one its own nodes set does not
     /// (`lift.rs`; b6 review B4).
     reveal: Option<ViewId>,
-    alert: Option<exact_kernel::NodeKey>,
+    alerts: Rc<[exact_kernel::NodeKey]>,
     dialog: Option<ViewId>,
+    fixed: fixed::FixedWalk,
 }
 
 impl Painter {
@@ -524,7 +533,7 @@ impl Painter {
             output: Default::default(),
             #[cfg(test)]
             rank_passes: 0,
-            alert: None,
+            alerts: Vec::new(),
             paint_epoch: None,
             fresh_order: HashMap::new(),
             rank_increments: 0,
@@ -559,6 +568,8 @@ impl Painter {
             held_press: None,
             focus_presses: false,
             ripples: Default::default(),
+            symbol_effects: Default::default(),
+            window: Default::default(),
             clipped: None,
             field_content: HashMap::new(),
             field_text: HashMap::new(),
@@ -606,22 +617,6 @@ impl Painter {
     #[cfg(windows)]
     pub(crate) fn take_window_underlay(&mut self) -> Option<WindowLayer> {
         self.backend.take_window_underlay()
-    }
-
-    /// Something the painter animates owes a frame: a number rolling, a
-    /// field's label floating, a ripple spreading or fading.
-    pub(crate) fn moving(&self) -> bool {
-        let (now, still) = (self.numerals.now, self.numerals.still);
-        self.numerals.rolling() || self.labels.moving() || self.ripples.moving(now, still)
-    }
-
-    /// When the last of them comes to rest, ms.
-    pub(crate) fn settles_at(&self) -> Option<f64> {
-        let now = self.numerals.now;
-        (self.numerals.settles_at().into_iter())
-            .chain(self.labels.settles_at())
-            .chain(self.ripples.settles_at(now))
-            .reduce(f64::max)
     }
 
     #[cfg(windows)]
@@ -806,9 +801,11 @@ impl Painter {
             replay,
             ranks: self.ranks.clone(),
             reveal: None,
-            alert: self.alert.as_ref().map(|a| a.key),
+            alerts: self.alerts.iter().map(|a| a.key).collect(),
             dialog: None,
+            fixed: Default::default(),
         };
+        walk.fixed.push_viewport();
         let old_bars = std::mem::take(&mut self.scrollbars.bars);
         self.held_media(scene.kernel);
         self.rows_begin(&walk);
@@ -822,9 +819,11 @@ impl Painter {
             self.paint_stage(&mut walk, *root, Some(*root) == last);
         }
         self.replay_kept(&walk, &kept, scene.roots.len(), space);
+        self.flush_fixed(&mut walk);
         self.paint_sheets(&mut walk);
         self.paint_ghost(&mut walk);
         self.paint_alert(&mut walk);
+        self.window_fade(&mut walk, page, last, target != FrameTarget::Geometry);
         self.rows_end();
         if let Some(menu) = &scene.menu {
             self.menu(menu);
@@ -851,9 +850,7 @@ impl Painter {
         }
         // Publication is the ownership boundary. On Err the previous accepted
         // set remains intact; candidate leases simply unwind with `walk`.
-        self.numerals.painted();
-        self.labels.painted();
-        self.ripples.painted(self.numerals.now, self.numerals.still);
+        self.motion_painted(scene.kernel);
         if finished.is_ok() {
             self.accepted_text = Rc::new(walk.text);
             self.field_text = walk.fields;
@@ -920,9 +917,13 @@ impl Painter {
             self.unpainted(walk, &node);
             return;
         }
+        if self.paint_fixed_enter(walk, &node) {
+            return;
+        }
         // The roles drawn in the accent read the nearest authored accent color.
         let _accent = accent_scope(&node);
-        let p = (walk.scene.presented)(id);
+        let mut p = (walk.scene.presented)(id);
+        self.symbol_effect(&node, &mut p);
         self.row_node(walk, &node, &p);
         // @ref LLP 1077 D8 — turned or moved in space: painted apart, warped.
         if self.spatial(walk, &node, &p, ts, offset, clip_rect) {
@@ -1052,10 +1053,21 @@ impl Painter {
         // A clip that draws no area clips the whole box (CSS Masking 1 §5)
         let hidden = css.draws_nothing();
         let path_clip = !hidden && css.has_path() && self.backend.push_css_clip(&css, clip_ts);
+        let pushed_block = walk.fixed.push_block(
+            walk.scene.kernel,
+            &node,
+            ts,
+            offset,
+            clip_rect,
+            walk.hit_space,
+        );
         if !hidden {
             self.without_grid(transformed, |painter| {
                 painter.box_content(walk, &node, rect, ts, offset, clip_rect);
             });
+        }
+        if pushed_block {
+            self.flush_fixed(walk);
         }
         shape::clip_hits(
             &mut walk.boxes[hit_start..],
@@ -1351,8 +1363,17 @@ impl Painter {
         if paints_self {
             self.alert_title(walk, node, ts, child_offset);
         }
+        let pushed_cb =
+            walk.fixed
+                .enter_children(node, clips, ts, child_offset, child_rect, walk.hit_space);
         let child_start = walk.boxes.len();
         self.children(walk, node, ts, child_offset, child_rect);
+        if pushed_cb {
+            self.flush_fixed(walk);
+        }
+        if clips {
+            walk.fixed.pop_clip();
+        }
         if scrolls {
             walk.scroll_grids.pop();
         }
@@ -1456,34 +1477,9 @@ pub fn rgba(c: exact_kernel::Color) -> [u8; 4] {
 
 /// The bounding box of a rectangle under a transform.
 pub fn bbox(ts: Transform, r: Rect4) -> Rect4 {
-    if ts.is_identity() {
-        return r;
-    }
-    let corners = [
-        (r.0, r.1),
-        (r.0 + r.2, r.1),
-        (r.0, r.1 + r.3),
-        (r.0 + r.2, r.1 + r.3),
-    ];
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for (cx, cy) in corners {
-        let mut p = Point::from_xy(cx, cy);
-        ts.map_point(&mut p);
-        x0 = x0.min(p.x);
-        y0 = y0.min(p.y);
-        x1 = x1.max(p.x);
-        y1 = y1.max(p.y);
-    }
-    (x0, y0, x1 - x0, y1 - y0)
+    space::bbox(ts, r)
 }
-
-pub(crate) fn intersect(a: Rect4, b: Rect4) -> Rect4 {
-    let x0 = a.0.max(b.0);
-    let y0 = a.1.max(b.1);
-    let x1 = (a.0 + a.2).min(b.0 + b.2);
-    let y1 = (a.1 + a.3).min(b.1 + b.3);
-    (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
-}
+pub(crate) use space::intersect;
 
 #[cfg(test)]
 mod inline_image_tests;

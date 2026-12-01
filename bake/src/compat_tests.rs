@@ -7,6 +7,9 @@ mod gpu_tests;
 #[path = "compat_data_crate_tests.rs"]
 mod data_crate_tests;
 
+#[path = "compat_widgets_tests.rs"]
+mod widgets_tests;
+
 #[test]
 fn default_media_artwork_only_identifies_phone_binaries() {
     let dir = app("default-artwork");
@@ -145,75 +148,6 @@ fn resolved_manifest_is_the_only_reader_dialect() {
 }
 
 #[test]
-fn widget_gallery_labels_require_a_new_binary_cohort() {
-    let dir = app("widget-label-cohort");
-    let mut manifest = Manifest::read(&dir).unwrap();
-    manifest.json["widgets"] = serde_json::json!([{"kind":"card","families":["systemSmall"],
-        "component":"Card","props":"Props","refresh":"refresh","preview":{}}]);
-    let build = |manifest: &Manifest| {
-        compatibility_with_trust(
-            &dir,
-            "ios",
-            "aarch64-apple-ios",
-            manifest,
-            Some(""),
-            "development",
-        )
-        .unwrap()
-    };
-    let original = build(&manifest);
-    for key in ["title", "description"] {
-        let mut labelled = manifest.clone();
-        labelled.json["widgets"][0][key] = serde_json::json!("Next trains");
-        assert_ne!(original.id, build(&labelled).id, "{key} is generated Swift");
-    }
-    let mut account = manifest.clone();
-    account.json["widgets"][0]["requiresSecrets"] = serde_json::json!(true);
-    assert_ne!(
-        original.id,
-        build(&account).id,
-        "account privacy is a binary policy"
-    );
-    let mut watch = manifest.clone();
-    watch.json["widgets"][0]["watchFamilies"] = serde_json::json!(["accessoryCorner"]);
-    assert_ne!(
-        original.id,
-        build(&watch).id,
-        "watch families are generated Swift"
-    );
-    let mut configured = manifest.clone();
-    configured.json["widgets"][0]["configuration"] = serde_json::json!({"title":"Card",
-        "parameters":[{"name":"rows","type":"enum","title":"Rows","values":[{"value":"one","title":"1"}]}]});
-    assert_ne!(
-        original.id,
-        build(&configured).id,
-        "a configuration is a generated intent"
-    );
-    let implicit = build(&configured).id;
-    configured.json["widgets"][0]["configuration"]["parameters"][0]["default"] =
-        serde_json::json!("one");
-    assert_eq!(
-        implicit,
-        build(&configured).id,
-        "an omitted default is normalized"
-    );
-    configured.json["widgets"][0]["configuration"]["parameters"][0]["values"][0]["title"] =
-        serde_json::json!("One row");
-    assert_ne!(
-        implicit,
-        build(&configured).id,
-        "the option's label is generated metadata"
-    );
-    manifest.json["widgets"][0]["preview"] = serde_json::json!({"title":"new preview"});
-    assert_eq!(
-        original.id,
-        build(&manifest).id,
-        "preview props ride the bundle"
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn activity_state_rides_the_bundle_and_capabilities_require_a_binary() {
     let dir = app("activity-cohort");
     let mut m = Manifest::read(&dir).unwrap();
@@ -255,6 +189,7 @@ fn list_scroll_offset_requires_a_new_binary_cohort() {
         for name in contract_syntax::HOST_COMMANDS {
             let shape = match *name {
                 "share" => "3",
+                "showFile" => "2",
                 "stopSounds" => "1",
                 "setSounds" => "5",
                 "playSounds" => "1:4|5|6",
@@ -1193,6 +1128,8 @@ fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
     );
     // LLP 1133.024 D3's durable share acknowledgement.
     assert_eq!(needs(b"await acknowledgeShare(id)"), 21);
+    // LLP 1133.000 §2 (#2380): per-process identity.
+    assert_eq!(needs(b"exactProcess().id"), 22);
     assert_eq!(
         needs(b"fetch(u, {exactStream: m, exactProtocols: names})"),
         12
@@ -1379,5 +1316,60 @@ fn share_target_claim_acknowledged_changes_cohort() {
     let ack_id = build(&ack);
     assert_eq!(ack_id.inputs["shareTargetClaim"], "acknowledged");
     assert_ne!(ack_id.id, omitted.id);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn external_route_policy_enters_compat_cohort_and_blocks_silent_widening() {
+    let dir = app("external-routes");
+    let manifest = Manifest::read(&dir).unwrap();
+    let compat_for = |src: &str| {
+        std::fs::write(dir.join("app.contract"), src).unwrap();
+        crate::compatibility_id(&dir, "ios", "aarch64-apple-ios", &manifest, None, false).unwrap()
+    };
+
+    // No external-entry restriction: `externalRoutes` is omitted so existing ids do not move.
+    let plain = compat_for(
+        "routes nav\n  home \"/\"\n  transfer \"/transfer\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert!(plain.inputs.get("externalRoutes").is_none());
+
+    // Default-deny allowlist binds the external surface into `compat.id`.
+    let allowlist = compat_for(
+        "routes nav external=none fallback=unknown\n  home \"/\"\n  item \"/notifications/item/:id\" external=link\n  unknown \"/notifications/unknown\" external=link\n  transfer \"/transfer\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_ne!(allowlist.id, plain.id);
+    assert_eq!(allowlist.inputs["externalRoutes"]["default"], "none");
+    assert_eq!(
+        allowlist.inputs["externalRoutes"]["fallback"],
+        "/notifications/unknown"
+    );
+
+    // Adding a new internal-only route under `external=none` preserves the cohort id.
+    let more_internal = compat_for(
+        "routes nav external=none fallback=unknown\n  home \"/\"\n  item \"/notifications/item/:id\" external=link\n  unknown \"/notifications/unknown\" external=link\n  transfer \"/transfer\"\n  approve \"/approve\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_eq!(more_internal.id, allowlist.id);
+
+    // Widening external admission (marking `transfer` as `external=link` or broadening a pattern) moves the cohort id.
+    let widened = compat_for(
+        "routes nav external=none fallback=unknown\n  home \"/\"\n  item \"/notifications/item/:id\" external=link\n  unknown \"/notifications/unknown\" external=link\n  transfer \"/transfer\" external=link\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_ne!(widened.id, allowlist.id);
+
+    let broader = compat_for(
+        "routes nav external=none fallback=unknown\n  home \"/\"\n  item \"/notifications/detail/:id\" external=link\n  unknown \"/notifications/unknown\" external=link\n  transfer \"/transfer\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_ne!(broader.id, allowlist.id);
+
+    // Under default-link opt-out mode, moving a parameter route ahead of an `external=none` route moves the cohort id.
+    let opt_out = compat_for(
+        "routes nav\n  home \"/\"\n  secret \"/secret\" external=none\n  any \"/:slug\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    let reordered = compat_for(
+        "routes nav\n  home \"/\"\n  any \"/:slug\"\n  secret \"/secret/x\" external=none\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_ne!(opt_out.id, plain.id);
+    assert_ne!(opt_out.id, reordered.id);
     std::fs::remove_dir_all(dir).unwrap();
 }

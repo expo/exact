@@ -320,6 +320,25 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
 ## Lists and scrolling
 
+- **On the web, a route scrolls the page only when it is its bar, its scroller and nothing else.** A route the
+  window shows alone scrolls the document with the scroller its bar follows, so the browser draws its scroll bar at
+  the window's edge (on an iPhone Duo, outside the buttons Safari puts beside the page when closed or in Split
+  View's right pane), Safari collapses its toolbars as the reader scrolls, and it shows HDR pictures, which it
+  shows in standard range inside an inner scroller (LLP 1048.003 D4). That needs a route that fills the window
+  and holds its `header`, any boxes between the header and the scroller (a filter or range bar, which stay under
+  the bar), and one `scroll` that fills the rest. Any of these keeps the inner scroller, with its scroll bar inside
+  Safari's buttons and pictures in standard range: a box below the scroller (a composer, a toolbar), a box placed
+  absolutely in the route (place a floating control `position="fixed"` instead), a tab bar along the bottom, a
+  written `scrollTop`, `scrollFollowEnd`, or a virtualized list. A `scroll` handler is fine: it hears the page's
+  scrolls. (UI Gallery, 2026-11-30.)
+- **On the web, Safari colors its toolbar from the route's bar, not from `theme-color`.** Safari 26 and later ignore
+  `theme-color`, and fill the strip under the toolbar with the background color of the one bar fixed across the
+  window's top; nothing the page draws above the window's top shows there. A route that scrolls the page holds its
+  `header` there, so an opaque header gives a toolbar of its color, in light and dark mode; write the header's
+  `background-color` to choose it. In a split, the detail's bar colors the toolbar above both columns, so give the
+  list's bar the same ground. A header with `backgroundMaterial` lets the page show through it and the toolbar
+  alike. (UI Gallery on the iPhone Duo simulator, iOS 27.1, 2026-12-01.)
+
 - Bind both `pinchrelease` and `wheel` on a grid that changes columns, and keep
   column buttons for hosts where `pinchrelease` is silent (Android, Web, desktop).
   iOS and iPadOS deliver `pinchrelease`; a Mac or browser trackpad delivers a
@@ -552,6 +571,15 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   launch`; `adb shell screenrecord` on Android) and read its frames (the euxy port's white
   launch, 2026-10-21).
 
+- **A changed launch colour shows the system's background on a simulator that launched an
+  earlier build.** The simulator's launch-screen service (`splashboardd`) keeps the asset
+  catalog it first read for an app id, through reinstalls and uninstalls, until the service
+  or the simulator restarts. A launch colour's name ends in a digest of its value, so a
+  changed colour is missing from the kept catalog and the launch is white, or black in dark
+  mode; a changed picture still draws, from the PNGs beside the catalog, in its light
+  version. Fix: restart the simulator (`xcrun simctl shutdown <udid>`, then `boot`) before
+  judging a launch screen. A physical iPhone was not checked.
+
 - **A sticky child under the bar covers the first row at rest.** Cause: a `top` written
   as the bar's height to clear it (React Conf's day picker, `top=114`). A route's
   scroller begins at the bar's bottom, as a web scroller begins below a header in flow,
@@ -749,6 +777,17 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   padding them yourself, as the web needs (`-exact-safe-area="left right"` for a page
   whose boxes pad the sensor housing). (Signal Clone, build 5; LLP 1123 D3,
   2026-11-12.)
+- **A full-bleed picture stops at an iPhone Duo's side bar.** A hero under
+  `navigationBar="transparent"` filled the width on an upright phone; on an unfolded
+  Duo it stopped 84 points short of the right edge, with a strip of the page's colour
+  beside the status bar. Cause: a route clears its sides as it clears its bars (LLP
+  1123 D3), and a picture is content. Fix: `-exact-safe-area="left right"` on the
+  route, and `var(--exact-safe-area-inset-left)` and `-right` as padding on the boxes
+  that hold text and controls, so the picture and the backgrounds reach the edge and
+  the words stay inside. The opposite mistake has the same repair: a route that says
+  `-exact-safe-area="none"` for a colour that fills the screen, and pads only the top
+  and bottom, draws its words under the side bar; the build names that one
+  (`lower-safe-area-unpadded`). (On View, 2026-11-29.)
 - **A banner at the root of a tabbed app stays under the status bar on iOS.** A
   root-level `position="absolute" top=0` box padded with `env(safe-area-inset-top)`
   is drawn at y 0, and one at `top="calc(env(safe-area-inset-top) + 8px)"` at y 8.
@@ -1200,15 +1239,17 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   Drive a new package once (`agent web "clock data" logs`) before building on
   it. (LLP 1157 §1, 2026-11-10.)
 
-- **A drive against a real Convex deployment: the second launch's
-  writes do nothing.** A mutation replies ok and the data does not change.
-  Cause: under the driver `crypto.getRandomValues` is seeded on every host
-  (`--seed`, 1 by default), so every launch draws the same session
-  id, and Convex answers a request id it has seen from that session with the
-  first answer, without running it; `logs` says the draws are seeded. Fix: a new `--seed` for each launch
-  (`agent macos --seed 7 …`), or drive against the stand-in
-  (`bun exact.mjs docs convex live queries`). A launch outside the driver draws
-  the system's entropy. (LLP 1157 §6, 2026-11-10.)
+- **A drive against a real backend: the second launch's writes are refused or
+  ignored.** A write returns a 4xx duplicate-key error (for example,
+  `Idempotency-Key` reused) or replies ok without changing data (as on a real
+  Convex deployment). Cause: under the driver `crypto.randomUUID()` and
+  `crypto.getRandomValues()` draw a repeatable stream from the launch seed
+  (`--seed`, `1` by default), so every launch generates the same idempotency
+  keys, request IDs, client mutation IDs, or Convex session IDs; `logs` notes
+  that random draws are seeded on the first draw. Fix: pass a fresh `--seed`
+  per launch (`agent macos --seed 7 …`), or drive against a local stand-in
+  (`bun exact.mjs docs convex live queries`). Launches outside the driver draw
+  system entropy. (LLP 1157 §6, 2026-11-10.)
 
 - **A sign-out that also fetches leaves Convex signed in.** `cx.setAuth(undefined)`
   and then a `fetch` (an auth provider's sign-out) in one synchronous mutation
@@ -1810,10 +1851,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `traverseHistory`, `reload(id)`, `stopLoading`) move only a frame with
   `partition=` on Apple; without one they fire `navigateerror` with
   `NotSupportedError`. `clearSiteData` from Rust data code answers
-  `NotSupportedError` unless the Contract also names the send (`use clearSiteData
-  from "@exact/browser"` and a `send` of it): a module call is admitted only by a
-  row of the plan (LLP 1133.002 D14), and a package enters the plan when the
-  Contract reads one of its names or TypeScript that `app.ts` reaches imports it.
+  `NotSupportedError` unless `@exact/browser` is in the plan (via `app.json`'s
+  `rust.data.packages`, a Contract `use`, or an `app.ts` import): a module call
+  is admitted only by a row of the plan (LLP 1133.002 D14).
   (LLP 1020.002, stage 1, 2026-10-23.)
 
 - **A frame without `newwindow=` opens nothing.** On Apple a guest's
@@ -1825,19 +1865,21 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `tap @<ticket> ok` (or `cancel`, or `type @<ticket> <text>` for a prompt).
   (LLP 1020.002, stage 2, 2026-10-25.)
 
-- **Driving a browser tab from Rust data code needs a Contract send.** The calls
-  of `@exact/browser-automation` (`evaluate`, `performActions`, …) are data
-  code's. TypeScript that `app.ts` reaches and that imports the package puts it in
-  the plan; Rust data code does not, so without `use handleUserPrompt from
-  "@exact/browser-automation"` and a send of it (or of `releaseActions`), every
-  call answers `NotSupportedError` and the journal says `not a module this app's
-  plan names`. Without `browser.automation` in the
-  grants each answers `NotAllowedError`; a frame without `partition=` answers
-  `NotSupportedError`. An `evaluate` that opens `alert`, `confirm` or `prompt`
-  answers only once the dialog is answered, so call `handleUserPrompt` (after
-  `userpromptopened=`) without awaiting it first. `expression` is one expression;
-  statements go in `callFunction`'s body. `result` is typed as a record;
-  narrow it (`as unknown as string`). (LLP 1020.002, stage 4, 2026-10-25.)
+- **Calling a native module package from Rust data code needs it in the plan.**
+  TypeScript that `app.ts` reaches and that imports a package puts it in the
+  plan; a Rust data crate cannot be scanned before `modules.rs` is generated, so
+  list any package that only Rust data code calls in `app.json`'s
+  `rust.data.packages` (for example `"packages": ["@exact/browser-automation"]`).
+  Without that entry (or a `use` in Contract or import in `app.ts`), every call
+  answers `NotSupportedError` and the journal says `not a module this app's
+  plan names`. For `@exact/browser-automation` specifically: without
+  `browser.automation` in the grants each call answers `NotAllowedError`, a
+  frame without `partition=` answers `NotSupportedError`, an `evaluate` that
+  opens `alert`, `confirm` or `prompt` answers only once the dialog is answered
+  (so call `handleUserPrompt` after `userpromptopened=` without awaiting it
+  first), `expression` is one expression (`callFunction` takes statements), and
+  `result` is typed as a record (`as unknown as string`).
+  (LLP 1020.002, stage 4, 2026-10-25; updated for `rust.data.packages` in #2291.)
 
 - **A local PDF in an `iframe` is no web page on Apple.** An unsandboxed,
   unpartitioned frame of an `app:/` or `assets/` PDF shows PDFKit's view: `tree`
@@ -2659,3 +2701,10 @@ once, then reports it again only after its valid bindings disappear and return. 
   resource from launch bake and SSR caching. Sample the current timestamp or day key into
   `state` inside an action or timer task (`task` `every(...)`), then pass that state to
   the `resource`.
+
+- **A Markdown editor's `select` reports formatting state, not UTF-16 offsets.** On
+  `textarea markup="markdown"`, `select` delivers `MarkdownSelection` (active formats,
+  block type, link URL) rather than character indices. Listen to `selectionchange` (whose
+  `InputEvent` carries live UTF-16 `selectionStart`/`selectionEnd`, flushed before `press`,
+  `key`, and `atompress`) when you need source offsets, or call `format(id, ...)` and
+  `setRangeText(id, text)` with omitted offsets to edit the live selection directly.
