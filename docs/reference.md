@@ -2389,7 +2389,11 @@ language in its head, including on static hosting.
 ### When a staged update applies
 
 - `next-launch`: the next cold launch boots it; `deliveryActivate()` applies
-  it sooner.
+  it sooner. To gate foreground applies around a long activity (such as a voice
+  call) while keeping cold-launch activation as a safety net, use `next-launch`
+  and call `deliveryActivate()` from a gated `change` task when `staged` is true
+  and the activity is idle (an ask already queued behind in-flight requests
+  still applies once those requests finish).
 - `app-decides`: only `deliveryActivate()` applies it. No launch boots it,
   and `staged` stays true across launches.
 - `immediate`: it applies as soon as a check stages it while the app is in
@@ -2407,8 +2411,9 @@ update for as long as the app runs. The next cold launch boots it under
 `next-launch` and `immediate`; under `app-decides` it is still staged and
 waits for `deliveryActivate()` again. An update without a data module applies
 with requests in flight. Every host also waits while text is being composed,
-a pointer is down or a gesture is under way, including an interactive Back,
-and applies the update when that ends, without a second `deliveryActivate()`.
+a pointer is down, a scroll is decelerating or a gesture is under way, including
+an interactive Back, and applies the update when that ends, without a second
+`deliveryActivate()`.
 
 A check runs when the app comes to the foreground, at most once a minute,
 and every `deploy.check.interval` seconds (900 by default) while it stays
@@ -3391,7 +3396,16 @@ screenshot of a development build (a simulator screenshot service such as Exact 
 whose emulated clock can overrun budgets a device keeps). The budgets, the refusal and the
 console line are unchanged.
 The runner never retries a stream message
-that overruns.
+that overruns. When the turn's microtask drain contributed measurable CPU time
+or ran steps owned outside the current answer, the overrun message appends the
+call-versus-drain split and foreign step count. On every native turn overrun —
+including a resource's first retried overrun in a release build — the data
+module's global also receives an `error` event (LLP 1175 D2) after the refused
+turn ends: `event.error` is an `Error` with `name === "OverrunError"` and
+`source`, `ownMs`, `wallMs`, and `budgetMs` (never arguments or values), so an
+`addEventListener("error", …)` listener can report single overruns with the same
+plain-HTTP reporting `fetch` (and cancel platform logging with
+`event.preventDefault()`); an overrun inside a reporting listener never recurses.
 The host asks a yielded answer again at once, in its place among the source's
 requests, with no work and no clock, so an agent's `clock settle` runs it to its
 end without moving the clock. The browser keeps no such budget and
@@ -3865,7 +3879,9 @@ mapped value commits. Until a mapper settles, the messages after it, and
 the end, wait, so they are mapped in the order they arrived and a later
 message's mapper call never overtakes an earlier one's. Natively its later
 turns are an answer's: each `await scheduler.yield()` ends one, and the next
-has a budget of its own. A rejection is a throw: it ends the stream with that
+has a budget of its own. Work that a synchronous mapper leaves running has no
+turns of its own; return a promise (an `async` mapper) to give its yields host
+turns. A rejection is a throw: it ends the stream with that
 error and the resource keeps its last value. A stream let go (new arguments,
 `refresh`) lets go the call still pending, whose `scheduler.yield()` rejects
 with an `AbortError`. A mapper may await promises and `scheduler.yield()`;

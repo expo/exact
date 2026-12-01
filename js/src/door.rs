@@ -233,6 +233,13 @@ pub(crate) unsafe extern "C" fn host_door(
             }
             Ok((state.store.is_some() && !state.deferring()).then(|| "native".into()))
         }
+        12 if a == "process" => {
+            if let Some(store) = state.store {
+                (*store).observe_external_read();
+            }
+            Ok((state.store.is_some() && !state.deferring())
+                .then(|| exact_data::crypto::process_id(state.agent_seed)))
+        }
         12 => Ok(crypto::auth_callback(state, &a)),
         // A journal line the runtime writes (LLP 1097 D8): a failed or
         // refused storage operation, an unhandled rejection. `logs` reads
@@ -285,9 +292,15 @@ pub(crate) unsafe extern "C" fn host_door(
             19 => "store.locked",
             _ => "store.protect",
         })),
-        18..=20 => Ok(state.store.map(|s| {
+        18 => match state.store {
+            Some(s) => (*s)
+                .try_has(&a)
+                .map(|yes| Some(if yes { "1" } else { "0" }.to_string()))
+                .map_err(store_error),
+            None => Ok(None),
+        },
+        19..=20 => Ok(state.store.map(|s| {
             let yes = match op {
-                18 => (*s).has(&a),
                 19 => (*s).locked(&a),
                 _ => {
                     (*s).observe_external_read();
