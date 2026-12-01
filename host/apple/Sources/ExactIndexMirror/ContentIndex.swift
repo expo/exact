@@ -119,7 +119,7 @@ public enum ExactContentIndex {
         if read.identifierFormat != 2 {
             read.identifierFormat = 2
             read.resetIndex = true
-            read.pending = Array(Set(read.entries.map(key)))
+            read.pending = unique(read.entries.map(key))
             guard save(read) else { return nil }
         } else {
             mirror = read
@@ -174,6 +174,14 @@ public enum ExactContentIndex {
         let kind = e["kind"]?.string.map { $0.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: ":", with: "%3A") } ?? "%"
         return "\(kind):\(e["id"]?.string ?? "")"
     }
+    /// An id or key as its bytes, which identities compare: Swift's `String`
+    /// equality joins canonically equivalent ids, which D2 keeps apart.
+    private static func bytes(_ identity: String) -> Data { Data(identity.utf8) }
+    /// `keys` without repeats, in their order.
+    private static func unique(_ keys: [String]) -> [String] {
+        var seen = Set<Data>()
+        return keys.filter { seen.insert(bytes($0)).inserted }
+    }
 
     private static func refusal(_ entries: [[String: JSONValue]]) -> String? {
         if entries.count > most { return "QuotaExceededError" }
@@ -214,10 +222,10 @@ public enum ExactContentIndex {
         let tagged = entries.map { e -> [String: JSONValue] in var e = e; if let kind { e["kind"] = .string(kind) }; return e }
         let others = m.entries.filter { $0["kind"]?.string != kind }
         if let refused = refusal(others + tagged) { return refused }
-        let was = Dictionary(m.entries.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
-        let now = Dictionary(tagged.map { (key($0), $0) }, uniquingKeysWith: { _, b in b })
-        let changed = tagged.filter { was[key($0)] != $0 }
-        let gone = m.entries.filter { $0["kind"]?.string == kind && now[key($0)] == nil }.map(key)
+        let was = Dictionary(m.entries.map { (bytes(key($0)), $0) }, uniquingKeysWith: { a, _ in a })
+        let now = Dictionary(tagged.map { (bytes(key($0)), $0) }, uniquingKeysWith: { _, b in b })
+        let changed = tagged.filter { was[bytes(key($0))] != $0 }
+        let gone = m.entries.filter { $0["kind"]?.string == kind && now[bytes(key($0))] == nil }.map(key)
         m.entries = others + tagged
         return publish(&m, changed: changed, gone: gone) ? nil : "InvalidStateError"
     }
@@ -226,8 +234,8 @@ public enum ExactContentIndex {
         var entry = entry
         if within != .null { entry["within"] = within }
         guard var m = load() else { return "InvalidStateError" }
-        let k = key(entry)
-        var entries = m.entries.filter { key($0) != k }
+        let k = bytes(key(entry))
+        var entries = m.entries.filter { bytes(key($0)) != k }
         entries.append(entry)
         if let refused = refusal(entries) { return refused }
         m.entries = entries
@@ -236,9 +244,10 @@ public enum ExactContentIndex {
 
     @discardableResult static func delete(id: String) -> String? {
         guard var m = load() else { return "InvalidStateError" }
-        let gone = m.entries.filter { $0["id"]?.string == id }.map(key)
+        let named = { (e: [String: JSONValue]) in e["id"]?.string.map(bytes) == bytes(id) }
+        let gone = m.entries.filter(named).map(key)
         guard !gone.isEmpty else { return nil }
-        m.entries.removeAll { $0["id"]?.string == id }
+        m.entries.removeAll(where: named)
         return publish(&m, changed: [], gone: gone) ? nil : "InvalidStateError"
     }
 
@@ -254,7 +263,7 @@ public enum ExactContentIndex {
     /// The location of Spotlight's item `identifier`, from the mirror; nil
     /// when the mirror no longer has it (the app then opens at its start).
     public static func location(ofItem identifier: String) -> String? {
-        load()?.entries.first { key($0) == identifier }?["url"]?.string
+        load()?.entries.first { bytes(key($0)) == bytes(identifier) }?["url"]?.string
     }
 
     // MARK: Spotlight
@@ -280,7 +289,7 @@ public enum ExactContentIndex {
     @discardableResult private static func publish(_ m: inout Mirror, changed: [[String: JSONValue]], gone: [String]) -> Bool {
         let keys = changed.map(key) + gone
         guard !keys.isEmpty else { return save(m) }
-        m.pending = Array(Set(m.pending).union(keys))
+        m.pending = unique(m.pending + keys)
         // Spotlight is told only what the mirror holds as pending, so a crash leaves it to the next launch.
         guard save(m) else { return false }
         tell(changed: changed, gone: gone)
@@ -289,15 +298,16 @@ public enum ExactContentIndex {
     }
 
     /// Each told key's latest change in this process, by the number of the telling that made it.
-    private(set) static var stamps: [String: Int] = [:]
+    private static var stamps: [Data: Int] = [:]
     private static var told = 0
+    static func stamp(_ key: String) -> Int? { stamps[bytes(key)] }
 
     /// Spotlight told, and each key unmarked once it answers.
     private static func tell(changed all: [[String: JSONValue]], gone: [String]) {
         guard mirror?.resetIndex != true else { resetIndex(); return }
         told += 1
         let stamp = told
-        for k in all.map(key) + gone { stamps[k] = stamp }
+        for k in all.map(key) + gone { stamps[bytes(k)] = stamp }
         let done = { (keys: [String]) in DispatchQueue.main.async { acknowledge(keys, stamp: stamp) } }
         let changed = all.filter(searchable)
         // An entry kept out of search may still be in Spotlight, from before or from a failed deletion.
@@ -318,9 +328,9 @@ public enum ExactContentIndex {
     /// those changed again since, whose newer change is still to be answered.
     static func acknowledge(_ keys: [String], stamp: Int) {
         guard var m = load() else { return }
-        let answered = Set(keys.filter { stamps[$0] == stamp })
+        let answered = Set(keys.map(bytes).filter { stamps[$0] == stamp })
         guard !answered.isEmpty else { return }
-        m.pending.removeAll { answered.contains($0) }
+        m.pending.removeAll { answered.contains(bytes($0)) }
         if save(m) { for k in answered { stamps[k] = nil } }
     }
 
@@ -348,8 +358,8 @@ public enum ExactContentIndex {
         guard let m = load() else { return }
         guard m.resetIndex != true else { resetIndex(); return }
         if !m.pending.isEmpty {
-            let told = Dictionary(m.entries.filter(searchable).map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
-            tell(changed: m.pending.compactMap { told[$0] }, gone: m.pending.filter { told[$0] == nil })
+            let told = Dictionary(m.entries.filter(searchable).map { (bytes(key($0)), $0) }, uniquingKeysWith: { a, _ in a })
+            tell(changed: m.pending.compactMap { told[bytes($0)] }, gone: m.pending.filter { told[bytes($0)] == nil })
         }
         let waiting = reindexes
         reindexes = []
@@ -392,14 +402,22 @@ public enum ExactContentIndex {
             resetIndex()
             return
         }
-        let wanted = identifiers.map(Set.init)
-        let entries = m.entries.filter { searchable($0) && (wanted?.contains(key($0)) ?? true) }
-        m.pending = Array(Set(m.pending).union(entries.map(key)))
+        var entries = m.entries.filter(searchable), gone: [String] = []
+        if let identifiers {
+            // An identifier asked for is told again as the mirror now has it:
+            // indexed, or deleted when its kind is kept out of search (`tell`)
+            // or the mirror no longer holds it.
+            let held = Dictionary(m.entries.map { (bytes(key($0)), $0) }, uniquingKeysWith: { a, _ in a })
+            let asked = unique(identifiers)
+            entries = asked.compactMap { held[bytes($0)] }
+            gone = asked.filter { held[bytes($0)] == nil }
+        }
+        m.pending = unique(m.pending + entries.map(key) + gone)
         guard save(m) else {
             reindexes.append { reindex(identifiers: identifiers, acknowledge: acknowledge) }
             return
         }
-        tell(changed: entries, gone: [])
+        tell(changed: entries, gone: gone)
         acknowledge()
     }
 

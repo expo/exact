@@ -1,6 +1,9 @@
 #if !os(tvOS)
 import XCTest
 import ExactCore
+#if canImport(CoreSpotlight)
+import CoreSpotlight
+#endif
 @testable import ExactKit
 @testable import ExactToolDoor
 @testable import ExactIndexMirror
@@ -189,9 +192,9 @@ final class ContentIndexTests: XCTestCase {
     /// next launch.
     func testAnAnswerUnmarksOnlyTheChangeItAnswers() throws {
         XCTAssertNil(ExactContentIndex.set(kind: "book", [book("1", "Piranesi", "Susanna Clarke")]))
-        let first = try XCTUnwrap(ExactContentIndex.stamps["book:1"])
+        let first = try XCTUnwrap(ExactContentIndex.stamp("book:1"))
         XCTAssertNil(ExactContentIndex.set(kind: "book", [book("1", "Piranesi", "Susanna Clarke, 2020")]))
-        let second = try XCTUnwrap(ExactContentIndex.stamps["book:1"])
+        let second = try XCTUnwrap(ExactContentIndex.stamp("book:1"))
         XCTAssertNotEqual(first, second)
         ExactContentIndex.acknowledge(["book:1"], stamp: first)
         ExactContentIndex.file = ExactContentIndex.file
@@ -289,6 +292,68 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertEqual(acknowledgements, 1)
     }
 
+    /// Spotlight asks again for identifiers it was told about, as after a
+    /// deletion it journalled and failed to apply: one the mirror keeps out
+    /// of search, or no longer holds, is deleted again.
+    func testAReindexDeletesAHiddenOrRemovedIdentifierAgain() throws {
+        XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book("1", "First", "")]))
+        waitForMainQueue()
+        var indexed: [String] = [], deleted: [String] = [], replies: [(Error?) -> Void] = [], acknowledgements = 0
+        let realDelete = ExactContentIndex.deleteItems
+        ExactContentIndex.indexItems = { items, done in indexed += items.map(\.uniqueIdentifier); done(nil) }
+        ExactContentIndex.deleteItems = { keys, done in deleted += keys; replies.append(done) }
+        ExactContentIndex.hiddenKinds = ["shelf"]
+        defer { ExactContentIndex.deleteItems = realDelete; ExactContentIndex.hiddenKinds = [] }
+        ExactContentIndex.reindex(identifiers: ["shelf:reading", "book:gone", "book:1"]) { acknowledgements += 1 }
+        XCTAssertEqual(indexed, ["book:1"])
+        XCTAssertEqual(Set(deleted), ["shelf:reading", "book:gone"])
+        XCTAssertEqual(acknowledgements, 1)
+        waitForMainQueue()
+        ExactContentIndex.file = ExactContentIndex.file
+        XCTAssertEqual(Set(ExactContentIndex.pendingKeys), ["shelf:reading", "book:gone"], "owed until Spotlight answers")
+        try XCTUnwrap(replies.first)(nil)
+        waitForMainQueue()
+        ExactContentIndex.file = ExactContentIndex.file
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [])
+    }
+
+    /// A retry tells each pending key's own entry, not one equal to it in
+    /// another Unicode form, and settles only that key.
+    func testARetryTellsTheEntryOfItsOwnUnicodeForm() throws {
+        let composed = "\u{e9}", decomposed = "e\u{301}", key = "book:e\u{301}"
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book(composed, "Composed", ""), book(decomposed, "Decomposed", "")]))
+        waitForMainQueue()
+        var sent: [CSSearchableItem] = []
+        ExactContentIndex.indexItems = { items, done in sent += items; done(NSError(domain: "spotlight", code: 1)) }
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book(composed, "Composed", ""), book(decomposed, "Decomposed again", "")]))
+        XCTAssertEqual(ExactContentIndex.pendingKeys.map { Array($0.utf8) }, [Array(key.utf8)])
+        let retries: [() -> Void] = [{ ExactContentIndex.finishPending() }, { ExactContentIndex.reindex(identifiers: [key]) {} }]
+        for retry in retries {
+            sent = []
+            retry()
+            XCTAssertEqual(sent.map { Array($0.uniqueIdentifier.utf8) }, [Array(key.utf8)])
+            XCTAssertEqual(sent.map(\.attributeSet.title), ["Decomposed again"])
+        }
+        ExactContentIndex.indexItems = { items, done in sent = items; done(nil) }
+        ExactContentIndex.finishPending()
+        waitForMainQueue()
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [])
+    }
+
+    func testAddAndDeleteKeepAnIdInAnotherUnicodeForm() {
+        let composed = "\u{e9}", decomposed = "e\u{301}"
+        func titles() -> [String] { ExactContentIndex.query(kind: "book", ids: nil, matching: nil).compactMap { $0["title"] as? String } }
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book(composed, "Composed", "")]))
+        var entry = book(decomposed, "Decomposed", "")
+        entry["kind"] = .string("book")
+        XCTAssertNil(ExactContentIndex.add(entry))
+        XCTAssertEqual(titles(), ["Composed", "Decomposed"])
+        XCTAssertEqual(ExactContentIndex.location(ofItem: "book:" + decomposed).map { Array($0.utf8) }, Array("/book/\(decomposed)".utf8))
+        ExactContentIndex.delete(id: composed)
+        XCTAssertEqual(titles(), ["Decomposed"])
+    }
+
     func testKindsAndIdsHaveDistinctSpotlightIdentities() {
         let pairs: [(String?, String)] = [("env:prod", "7"), ("env", "prod:7"), ("env%3Aprod", "7"), ("", "7"), (nil, "7")]
         let entries = pairs.map { kind, id -> [String: JSONValue] in
@@ -347,7 +412,7 @@ final class ContentIndexTests: XCTestCase {
 
     func testAnOldAcknowledgementCannotSettleCleanupStartedDuringReadRecovery() throws {
         XCTAssertNil(ExactContentIndex.set(kind: "shelf", [book("reading", "Reading", "")]))
-        let old = try XCTUnwrap(ExactContentIndex.stamps["shelf:reading"])
+        let old = try XCTUnwrap(ExactContentIndex.stamp("shelf:reading"))
         let realDelete = ExactContentIndex.deleteItems
         ExactContentIndex.deleteItems = { _, _ in }
         ExactContentIndex.hiddenKinds = ["shelf"]
@@ -361,7 +426,7 @@ final class ContentIndexTests: XCTestCase {
         _ = query("shelf")
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ExactContentIndex.file.path)
         ExactContentIndex.acknowledge(["shelf:reading"], stamp: old)
-        XCTAssertNotEqual(ExactContentIndex.stamps["shelf:reading"], old)
+        XCTAssertNotEqual(ExactContentIndex.stamp("shelf:reading"), old)
         XCTAssertEqual(ExactContentIndex.pendingKeys, ["shelf:reading"])
     }
 
@@ -451,12 +516,12 @@ final class ContentIndexTests: XCTestCase {
         }
         poll()
         wait(for: [applied], timeout: 20)
-        let stamp = ExactContentIndex.stamps["shelf:reading"]
+        let stamp = ExactContentIndex.stamp("shelf:reading")
         ExactContentIndex.applyHiddenKinds()
-        XCTAssertEqual(ExactContentIndex.stamps["shelf:reading"], stamp, "an applied set is not applied again")
+        XCTAssertEqual(ExactContentIndex.stamp("shelf:reading"), stamp, "an applied set is not applied again")
         ExactContentIndex.hiddenKinds = []
         ExactContentIndex.applyHiddenKinds()
-        XCTAssertNotEqual(ExactContentIndex.stamps["shelf:reading"], stamp, "a kind back in search is told again")
+        XCTAssertNotEqual(ExactContentIndex.stamp("shelf:reading"), stamp, "a kind back in search is told again")
         ExactContentIndex.file = ExactContentIndex.file
         XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, [])
     }
@@ -482,9 +547,9 @@ final class ContentIndexTests: XCTestCase {
         ExactContentIndex.finishPending()
         XCTAssertEqual(deleted, [["shelf:reading"], ["shelf:reading"], ["shelf:reading"]], "the next launch of the same build asks for the removal again")
         ExactContentIndex.hiddenKinds = []
-        let stamp = ExactContentIndex.stamps["shelf:reading"]
+        let stamp = ExactContentIndex.stamp("shelf:reading")
         ExactContentIndex.applyHiddenKinds()
-        XCTAssertNotEqual(ExactContentIndex.stamps["shelf:reading"], stamp, "a build that searches the kind again gives its entries back")
+        XCTAssertNotEqual(ExactContentIndex.stamp("shelf:reading"), stamp, "a build that searches the kind again gives its entries back")
         ExactContentIndex.file = ExactContentIndex.file
         XCTAssertEqual(ExactContentIndex.appliedHiddenKinds, [])
         unanswered.forEach { $0(nil) }
@@ -501,7 +566,7 @@ final class ContentIndexTests: XCTestCase {
         ExactContentIndex.file = blocked.appendingPathComponent("exact-content-index.json")
         XCTAssertEqual(ExactContentIndex.set(kind: "book", [book("2", "Dune", "Frank Herbert")]), "InvalidStateError")
         XCTAssertEqual(ExactContentIndex.pendingKeys, [])
-        XCTAssertNil(ExactContentIndex.stamps["book:2"])
+        XCTAssertNil(ExactContentIndex.stamp("book:2"))
     }
     #endif
 

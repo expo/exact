@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 mod android;
 #[path = "compat_routes.rs"]
 mod routes;
+#[path = "compat_widgets.rs"]
+mod widgets;
 pub(crate) use android::{android_linked, android_uses, plan_extensions};
 
 /// The C ABI's header, whose `EXACT_ABI_VERSION` is one of the numbers.
@@ -910,39 +912,7 @@ pub(crate) fn compatibility_with_trust(
             inputs["shortcuts"] = shortcuts.clone();
         }
     }
-    if matches!(module_platform, "ios" | "macos") {
-        let kinds = (manifest.json.pointer("/intents/entities")).and_then(Value::as_object);
-        let hidden: Vec<&String> = (kinds.into_iter().flatten())
-            .filter(|(_, kind)| kind.get("search") == Some(&Value::Bool(false)))
-            .map(|(name, _)| name)
-            .collect();
-        if !hidden.is_empty() {
-            inputs["searchHidden"] = json!(hidden);
-        }
-        // Spotlight may hold a declared kind's entries from an earlier build, so
-        // the content index is linked to remove or restore them (LLP 1126.005 D3).
-        if kinds.is_some_and(|kinds| !kinds.is_empty()) {
-            inputs["declaresEntities"] = Value::Bool(true);
-        }
-    }
-    let widgets = manifest.widgets()?;
-    if !widgets.is_empty() {
-        // Only iOS and the Mac offer a row that follows another.
-        let follows = matches!(module_platform, "ios" | "macos");
-        inputs["widgets"] = json!(widgets
-            .iter()
-            .map(|w| {
-                let mut configuration = w.configuration.as_ref().map(contract::Configuration::json);
-                let rows = (configuration.iter_mut())
-                    .flat_map(|c| c["parameters"].as_array_mut())
-                    .flatten();
-                for row in rows.filter(|_| !follows) {
-                    row.as_object_mut().map(|row| row.remove("within"));
-                }
-                json!({"kind":w.kind,"families":w.families,"watchFamilies":w.watch_families,"requiresSecrets":w.requires_secrets,"title":w.title,"description":w.description,"configuration":configuration})
-            })
-            .collect::<Vec<_>>());
-    }
+    widgets::apply(&mut inputs, manifest, module_platform)?;
     let activities = manifest.live_activities()?;
     if !activities.is_empty() {
         inputs["liveActivities"] = json!(activities.iter().map(|a| json!({

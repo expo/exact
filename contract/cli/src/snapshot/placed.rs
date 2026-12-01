@@ -61,10 +61,10 @@ pub(crate) fn check(
             )));
             continue;
         };
-        if widget.configuration.is_none() {
+        let Some(configuration) = &widget.configuration else {
             errors.push(fail(format!("widget `{kind}` has no configuration, so its placements carry nothing to read; read a widget with a `configuration`")));
             continue;
-        }
+        };
         let answer = match &resource.shape {
             TypeExpr::Named(name, _) => file.shapes.iter().find(|s| &s.name == name),
             _ => None,
@@ -93,6 +93,14 @@ pub(crate) fn check(
         };
         if !answers(&|item| matches!(item, TypeExpr::Named(t, _) if *t == injected)) {
             errors.push(fail(format!("`{}` answers `readAt: option<number>` and `placements: {injected}[]`, the shape widget `{kind}` injects as its configuration", resource.name)));
+            continue;
+        }
+        // An app's or a frame's compile runs no widget entry, whose bake
+        // refuses a shape that cannot carry the configuration.
+        let shape = file.shapes.iter().find(|s| s.name == injected);
+        let parameters = &configuration.parameters;
+        if let Some(refused) = shape.and_then(|s| super::entry::fields_refusal(s, parameters)) {
+            errors.push(fail(format!("`{}` reads placements of `{injected}`, which widget `{kind}` cannot inject: {refused}", resource.name)));
         }
     }
     if errors.is_empty() {

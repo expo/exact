@@ -42,7 +42,7 @@ component Stats
     text "stats"
 "#;
 
-const APP: &str = r#"use Stats, Choice from "./stats.contract"
+const APP: &str = r#"use Stats, Choice, Titled from "./stats.contract"
 
 component App
   view
@@ -111,6 +111,10 @@ fn app(name: &str, resource: &str, answer: &str, inject: &str, inner: &str) -> S
 }
 
 const SLOT: &str = "inject\n    snapshot_configuration: Choice";
+/// An inject the widget's bake refuses: `Titled.book` is a `string`, and an
+/// entity row's field is an `option<string>`.
+const TITLED: &str = "inject\n    snapshot_configuration: Titled";
+const REFUSED_FIELD: &str = "`placed` reads placements of `Titled`, which widget `card` cannot inject: `snapshot_configuration`: declare `Titled.book` as `option<string>`";
 
 #[test]
 fn placed_widgets_in_another_file_answers_the_configuration_its_widget_injects() {
@@ -124,6 +128,7 @@ fn placed_widgets_in_another_file_answers_the_configuration_its_widget_injects()
         ("kind=\"card\"", "Listed", SLOT, "`placed` answers `readAt: option<number>` and `placements: Choice[]`, the shape widget `card` injects as its configuration"),
         ("kind=\"card\"", "Choice", SLOT, "`placed` answers `readAt: option<number>` and `placements: Choice[]`"),
         ("kind=\"card\"", "Placed", "", "widget `card` reads its configuration in no component, so `placed` has no shape to answer; inject `snapshot_configuration: <shape>` in `Card` or one it uses"),
+        ("kind=\"card\"", "Retitled", TITLED, REFUSED_FIELD),
     ] {
         let errors = compile(resource, answer, inject, "").unwrap_err();
         let found = errors.iter().find(|e| e.id == "snapshot-placed-widgets");
@@ -137,35 +142,41 @@ fn placed_widgets_in_another_file_answers_the_configuration_its_widget_injects()
 
 #[test]
 fn a_frame_without_the_widgets_component_builds() {
-    for (resource, answer, refusal) in [
-        ("kind=\"card\"", "Placed", None),
+    for (resource, answer, inject, refusal) in [
+        ("kind=\"card\"", "Placed", SLOT, None),
+        ("kind=\"card\"", "Retitled", TITLED, Some(REFUSED_FIELD)),
         (
             "kind=\"cards\"",
             "Placed",
+            SLOT,
             Some("names no widget of app.json"),
         ),
         (
             "kind=\"card\"",
             "OtherPlaced",
+            SLOT,
             Some("the shape widget `card` injects"),
         ),
         (
             "kind=\"card\"",
             "Listed",
+            SLOT,
             Some("the shape widget `card` injects"),
         ),
         (
             "kind=\"card\"",
             "Retitled",
+            SLOT,
             Some("the shape widget `card` injects"),
         ),
         (
             "kind=\"card\"",
             "Choice",
+            SLOT,
             Some("the shape widget `card` injects"),
         ),
     ] {
-        let dir = app("frame", resource, answer, SLOT, "");
+        let dir = app("frame", resource, answer, inject, "");
         let frame = dir.join("frames/stats.contract");
         std::fs::create_dir_all(frame.parent().unwrap()).unwrap();
         let source = "use Stats from \"../stats.contract\"\n\ncomponent App\n  view\n    Stats()\n";
