@@ -85,6 +85,18 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
+    /// [`Self::still`] with the presented values the acknowledged picture
+    /// painted: acknowledging it can commit data that moves them (the first
+    /// picture activates its data module).
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn painted_still(&self) -> Option<Still> {
+        let still = self.still()?;
+        Some(Still {
+            presented: self.display.presented().unwrap_or(still.presented),
+            ..still
+        })
+    }
+
     /// The scroll offsets a paint now would use.
     pub(crate) fn scroll_offsets(&self) -> &BTreeMap<ViewId, (f32, f32)> {
         &self.scroll
