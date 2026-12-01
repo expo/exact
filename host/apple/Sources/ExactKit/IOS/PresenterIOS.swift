@@ -237,8 +237,6 @@ package final class Presenter {
     package var keyboardEndFrame: CGRect?
     /// A reveal of the focused editor an interactive keyboard drag held (`payOwedReveal`).
     var revealOwed = false
-    /// The scroll views bound to this presenter's nodes (`KeyboardDrag.bind`), each held by its scroll view.
-    let keyboardDrags = NSHashTable<KeyboardDrag>.weakObjects()
     /// The first root, as of the last batch, whose overflow the session's page scrolls.
     private(set) weak var documentRoot: NodeView? {
         didSet { KeyboardDrag.bind(viewport, to: documentRoot) } // A destroyed root has already read nil
@@ -401,7 +399,7 @@ package final class Presenter {
         for id in Array(leaving.keys) { _ = endExit(id) }
         views.values.forEach { $0.forget() }
         root.subviews.forEach { $0.removeFromSuperview() }
-        chrome = ChromeIndex(); documentRoot = nil
+        chrome = ChromeIndex(); documentRoot = nil; revealOwed = false
         AriaCarriers.forget(presenter: self)
         views.removeAll(); inlineOwners.removeAll()
         stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
@@ -957,6 +955,7 @@ package final class Presenter {
             PaintOrder.end()
             if outermost {
                 applying = false
+                settleKeyboardWindow() // once the batch's scrollers and scroll positions stand, nested batches included
                 for id in changedText {
                     if let node = textViews[id] { noteOwedText(node) }
                 }
@@ -1279,6 +1278,7 @@ package final class Presenter {
         navigation.batchApplied(batch, rowsOnly: rowsOnly)
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.sync() }
+        owners.writeScrollers() // and what the batch's later passes asked for
         #endif
         keyboardToolbars.finishBackendChange()
         afterBatch { [weak self] in

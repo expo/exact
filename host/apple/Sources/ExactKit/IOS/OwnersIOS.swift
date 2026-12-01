@@ -176,7 +176,7 @@ extension Presenter {
     func revealFocusedEditor() {
         guard let editor else { revealOwed = false; return }
         // Hold the reveal while a finger drags the keyboard, whose offset is the finger's, and run it as the drag ends
-        guard !interactiveKeyboardDrag else { revealOwed = true; return }
+        guard !interactiveKeyboardDrag else { holdReveal(); return }
         revealOwed = false
         if editor.field == nil, editor.textArea == nil,
            let native = FirstResponder.current as? UIView, let input = native as? UITextInput,
@@ -191,13 +191,6 @@ extension Presenter {
             }
         }
         reveal(editor)
-    }
-
-    /// A finger's drag of a scroller ended (`KeyboardDrag`): a reveal the drag held runs on the main queue's next turn,
-    /// once UIKit has ended the scroll view's drag and set the keyboard's end, unless another drag holds it still.
-    func keyboardDragEnded() {
-        guard revealOwed else { return }
-        DispatchQueue.main.async { [weak self] in self?.payOwedReveal() }
     }
 
     /// Reveal after native blocks and any pending list fill have settled.
@@ -249,11 +242,21 @@ package final class OwnerBlocks {
     /// as the last layout sent it: what an open popover is reported by.
     package private(set) var blockRects: [UInt32: CGRect] = [:]
     /// The block of the owner whose root `id` is laid out at `laid`, in the same coordinates: under the owner layout the
-    /// root lies at its content root, the block less what its host clears (LLP 1123 D3), and the block is where layout
-    /// places the owner; otherwise the root fills its block, which is `laid`
+    /// root lies in its content root, the block less what its host clears (LLP 1123 D3), and the block is where layout
+    /// places the owner; otherwise `laid`
     package func block(of id: UInt32, laid: CGRect) -> CGRect {
         guard presenter.session?.ownerLayout == true, let block = blockRects[id] else { return laid }
         return block.offsetBy(dx: laid.minX, dy: laid.minY)
+    }
+    /// How far in from each edge of its block each owner's root lies by its own placement with nothing cleared, top right
+    /// bottom left (LLP 1123 D3, "A root its own placement sets in"), as the last batch under the owner layout sent it.
+    package private(set) var rootOffsets: [UInt32: UIEdgeInsets] = [:]
+    /// Where the owner whose root `id` is laid out at `laid` lies by its own placement, in the same coordinates: its block
+    /// set in by its own insets, margins and size with nothing cleared, which a change of its clearance cannot move;
+    /// `laid` without the owner layout
+    package func placed(_ id: UInt32, laid: CGRect) -> CGRect {
+        guard presenter.session?.ownerLayout == true else { return laid }
+        return block(of: id, laid: laid).inset(by: rootOffsets[id] ?? .zero)
     }
     #if os(iOS)
     /// Whether each take also samples the shown owners' updates in the pass that takes their blocks,
@@ -280,9 +283,10 @@ package final class OwnerBlocks {
     }
     /// The session's update as last sent (`reports`).
     private var toldSession: SessionUpdateWire?
-    /// The scrollers whose terms the batch being applied brought, which D14's writer writes once its frames stand
-    /// (`writeScrollers`).
-    private var termsCame: [UInt32] = []
+    /// The scrollers to write from their terms once the batch's frames stand (`writeScrollers`): those whose terms the
+    /// batch brought, and those a new scroll view took kept terms for, in the order asked, with the set of them, and the
+    /// buffer a drain walks.
+    private var termsCame: [UInt32] = [], termsQueued: Set<UInt32> = [], draining: [UInt32] = []
 
     /// Under the owner layout, the owners' updates sampled with these blocks and the session's update where it changed,
     /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2; the amendment of
@@ -305,25 +309,41 @@ package final class OwnerBlocks {
     func applied(_ op: BatchOp) {
         let name = op.payload["op"] as? String
         if name == "block" { blockRects[op.id] = op.blockRect }
+        if name == "rootOffset" {
+            let o = (op.payload["offset"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+            rootOffsets[op.id] = o?.count == 4 ? ScrollInsetsIOS.edgeInsets(o ?? []) : nil
+        }
         #if os(iOS)
         if name == "reach" || name == "scrollTerms" { applyReach(op, terms: name == "scrollTerms") }
         #endif
     }
 
-    /// D14's writer for each scroller whose terms the batch brought, the batch's frames standing (LLP 1123 D14).
+    /// Writes each queued scroller from its terms, the batch's frames standing (LLP 1123 D14), and those its writes ask
+    /// for in turn, for at most eight passes; called again as the batch ends, for what its later passes asked for. A
+    /// scroller still asked for after the eighth pass waits for the next batch, and the session's log names it.
     func writeScrollers() {
         #if os(iOS)
-        let ids = termsCame
-        termsCame = []
-        for id in ids { presenter.views[id]?.writeTerms() }
+        var passes = 0
+        while !termsCame.isEmpty {
+            guard passes < 8 else {
+                presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
+                return
+            }
+            passes += 1
+            swap(&termsCame, &draining)
+            termsQueued.removeAll(keepingCapacity: true)
+            for id in draining { presenter.views[id]?.writeTerms() }
+            draining.removeAll(keepingCapacity: true)
+        }
         #endif
     }
 
     #if os(iOS)
     /// LLP 1123 D13, D14: the kernel's reach for a box that does not scroll (a `reach` op), or its terms for a
     /// scroller (`terms`, a `scrollTerms` op), as the runtime sends them when they change (the Apple host's
-    /// `emit_reach`). A box's reach is applied at once, and a scroller's from its terms, the writer following once the
-    /// batch's frames stand (`writeScrollers`); without terms a scroller reaches nothing and is not written again.
+    /// `emit_reach`). A box's reach is applied at once. A scroller's terms are kept on its node and written, reach and
+    /// then insets, once the batch's frames stand and its scroll view is mounted (`writeScrollers`); withdrawn, the
+    /// scroller reaches nothing and is not written again.
     private func applyReach(_ op: BatchOp, terms: Bool) {
         guard terms else {
             let r = (op.payload["reach"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -333,8 +353,15 @@ package final class OwnerBlocks {
         guard let v = presenter.views[op.id] else { return }
         let given = ScrollTerms(reply: op.payload)
         v.more.scrollTerms = given
-        if v.scrollView != nil { v.setReach(given.map { ScrollInsetsIOS.edgeInsets($0.reach) } ?? .zero) }
-        if given != nil { termsCame.append(op.id) } else { (v.scrollView as? any SafeIndicators)?.rewrite = nil }
+        if given != nil { write(op.id); return }
+        if v.scrollView != nil { v.setReach(.zero) }
+        (v.scrollView as? any SafeIndicators)?.rewrite = nil
+    }
+
+    /// Writes scroller `id` from its terms with the batch's other scrollers (`writeScrollers`), or now outside a batch.
+    func write(_ id: UInt32) {
+        guard presenter.applying else { presenter.views[id]?.writeTerms(); return }
+        if termsQueued.insert(id).inserted { termsCame.append(id) }
     }
     #endif
 
@@ -666,6 +693,7 @@ package final class OwnerBlocks {
         toldBarItems = []
         toldSideBars = [:]
         blockRects = [:]
+        rootOffsets = [:]
         revealOwed = false
     }
 }
