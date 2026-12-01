@@ -656,11 +656,13 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 return UITargetedPreview(view: cell, parameters: parameters, target: target)
             }
         }
+        // A painted list's row shows its press's ground inside it while UIKit's preview stands in for it
+        if shown === source { presenter?.rowCells.lifting(source) }
         let parameters = LiftTarget.parameters(of: shown, source: source)
         // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
         // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
         // cards) and a stage can take its parent's space
-        guard LiftStage.cut(shown), LiftStage.carries(shown) else {
+        guard LiftStage.cut(shown, around: parameters.visiblePath?.bounds), LiftStage.carries(shown) else {
             return LiftTarget.target(shown, around: parameters.visiblePath?.bounds).map { UITargetedPreview(view: shown, parameters: parameters, target: $0) }
         }
         let key = ObjectIdentifier(configuration)

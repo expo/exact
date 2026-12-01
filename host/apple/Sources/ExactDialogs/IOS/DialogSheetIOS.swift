@@ -690,6 +690,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         #endif
         presenter.session?.natives.leaving(dialog)
         controller.scroller.addSubview(dialog)
+        KeyboardDrag.bind(controller.scroller, to: dialog) // It scrolls the dialog's overflow
         presenter.session?.natives.moved(dialog)
         controller.paintBackdrop()
         dialog.isHidden = false
@@ -782,6 +783,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     private func ended(_ entry: Entry, cancelled: Bool, restoreFocus: Bool = true) {
         guard let at = entries.firstIndex(where: { $0 === entry }) else { return }
         entries.remove(at: at)
+        KeyboardDrag.bind(entry.controller.scroller, to: nil) // however it ended
         let cancelled = cancelled || entry.cancelled
         defer {
             DispatchQueue.main.async { [weak self] in
