@@ -320,6 +320,25 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
 ## Lists and scrolling
 
+- **On the web, a route scrolls the page only when it is its bar, its scroller and nothing else.** A route the
+  window shows alone scrolls the document with the scroller its bar follows, so the browser draws its scroll bar at
+  the window's edge (on an iPhone Duo, outside the buttons Safari puts beside the page when closed or in Split
+  View's right pane), Safari collapses its toolbars as the reader scrolls, and it shows HDR pictures, which it
+  shows in standard range inside an inner scroller (LLP 1048.003 D4). That needs a route that fills the window
+  and holds its `header`, any boxes between the header and the scroller (a filter or range bar, which stay under
+  the bar), and one `scroll` that fills the rest. Any of these keeps the inner scroller, with its scroll bar inside
+  Safari's buttons and pictures in standard range: a box below the scroller (a composer, a toolbar), a box placed
+  absolutely in the route (place a floating control `position="fixed"` instead), a tab bar along the bottom, a
+  written `scrollTop`, `scrollFollowEnd`, or a virtualized list. A `scroll` handler is fine: it hears the page's
+  scrolls. (UI Gallery, 2026-11-30.)
+- **On the web, Safari colors its toolbar from the route's bar, not from `theme-color`.** Safari 26 and later ignore
+  `theme-color`, and fill the strip under the toolbar with the background color of the one bar fixed across the
+  window's top; nothing the page draws above the window's top shows there. A route that scrolls the page holds its
+  `header` there, so an opaque header gives a toolbar of its color, in light and dark mode; write the header's
+  `background-color` to choose it. In a split, the detail's bar colors the toolbar above both columns, so give the
+  list's bar the same ground. A header with `backgroundMaterial` lets the page show through it and the toolbar
+  alike. (UI Gallery on the iPhone Duo simulator, iOS 27.1, 2026-12-01.)
+
 - Bind both `pinchrelease` and `wheel` on a grid that changes columns, and keep
   column buttons for hosts where `pinchrelease` is silent (Android, Web, desktop).
   iOS and iPadOS deliver `pinchrelease`; a Mac or browser trackpad delivers a
@@ -2682,3 +2701,10 @@ once, then reports it again only after its valid bindings disappear and return. 
   resource from launch bake and SSR caching. Sample the current timestamp or day key into
   `state` inside an action or timer task (`task` `every(...)`), then pass that state to
   the `resource`.
+
+- **A Markdown editor's `select` reports formatting state, not UTF-16 offsets.** On
+  `textarea markup="markdown"`, `select` delivers `MarkdownSelection` (active formats,
+  block type, link URL) rather than character indices. Listen to `selectionchange` (whose
+  `InputEvent` carries live UTF-16 `selectionStart`/`selectionEnd`, flushed before `press`,
+  `key`, and `atompress`) when you need source offsets, or call `format(id, ...)` and
+  `setRangeText(id, text)` with omitted offsets to edit the live selection directly.

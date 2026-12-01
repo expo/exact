@@ -561,7 +561,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     private var heights: [UInt32: CGFloat] = [:]
     /// How far the collection reaches past the list's box at its left and
     /// right: over the window's side safe area where the list's edge meets
-    /// it, as a hand-built list spans the screen (iPhone landscape).
+    /// it, as a hand-built list spans the screen (iPhone landscape): the
+    /// horizontal outset of its last placing (`placeReach`), which the
+    /// margins it reports subtract.
     var reach: (left: CGFloat, right: CGFloat) = (0, 0)
     /// CSS padding applied inside the sections, separate from UIKit's card margins.
     private(set) var horizontalPadding = UIEdgeInsets.zero
@@ -899,7 +901,14 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
                 + (model.sections.last?.footer != nil ? model.spaceBelow ?? 0 : 0), right: 0)
         let roomChanged = added != addedInsets
         owner.mountNativeScrollView(collection, contentInsets: added)
-        if roomChanged {
+        #if os(iOS)
+        // D14's writer holds the collection: the room is its held term, written again with it (LLP 1123 D14)
+        let held = roomChanged && collection.writerHolds
+        if held { addedInsets = added; owner.writeTerms() }
+        #else
+        let held = false
+        #endif
+        if roomChanged, !held {
             let delta = UIEdgeInsets(top: added.top - addedInsets.top, left: 0,
                                      bottom: added.bottom - addedInsets.bottom, right: 0)
             addedInsets = added

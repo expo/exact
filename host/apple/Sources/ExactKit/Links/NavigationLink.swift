@@ -48,8 +48,6 @@ package protocol RouteSurface: UIViewController {
     var ridingBars: [NodeView] { get }
     /// The text field of the search the route's bar shows, while it shows one.
     var headerSearchEditor: UIView? { get }
-    /// Whether UIKit's search field in the route's bar is editing.
-    var searchBarEditing: Bool { get }
     /// The stack that holds the route (a navigation controller, a plain tab or the boot owner); nil once popped.
     var stack: UIViewController? { get }
     /// The navigation this route belongs to.
@@ -413,6 +411,12 @@ package protocol NavigationHosting: AnyObject {
     /// A paired search's results fitted to their controller now (LLP 1127.000 D1): the root, the view that holds it,
     /// its block in that view, and whether UIKit shows it. Nil with no paired search.
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)?
+    /// A paired search's results as last fitted, not fitted again: the root and the view that holds it. Nil with none.
+    var searchResultsMount: (root: NodeView, mount: UIView)? { get }
+    /// A paired search's results as a D2 owner under the owner layout, while UIKit shows them (LLP 1123, "Paired
+    /// search"): their root, their controller, the view their block lies in, its ordinary bottom band and the eligible
+    /// search field there. Nil otherwise.
+    func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)?
     /// The view of a paired search's results while UIKit shows them, else nil.
     var searchResultsSurface: UIView? { get }
     /// The nodes a paired search's results cover: the runner is told they show under a pane (`BlockShown.under`).
@@ -780,6 +784,8 @@ package final class NoNavigation: NavigationHosting {
     package func logicalParent(of route: NodeView) -> NodeView? { nil }
     package func searchResultsParent(of view: UIView) -> NodeView? { nil }
     package func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? { nil }
+    package var searchResultsMount: (root: NodeView, mount: UIView)? { nil }
+    package func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? { nil }
     package var searchResultsSurface: UIView? { nil }
     package var searchCoveredNodes: [UInt32] { [] }
     package func searchCovers(_ view: UIView) -> Bool { false }
