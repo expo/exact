@@ -774,14 +774,16 @@ fn a_column_s_intrinsic_width_is_its_largest_item_contribution() {
 #[test]
 fn a_column_whose_items_could_read_their_heights_keeps_the_flex_algorithm() {
     use crate::tree::{LayoutInput, LayoutOutput};
-    // A leaf with a context is `aaaa bbbb` at 10px a character: 40 wide on two lines, or 90 on one.
+    // A leaf with a context is `aaaa bbbb` at 10px a character: 40 wide on two lines, or 90 on one. Given a height
+    // of 100 or more, it is half that height wide, as a measure function may read the height.
     fn measure(input: LayoutInput, _: NodeId, text: Option<&mut ()>, style: &Style) -> LayoutOutput {
         let text = text.is_some();
         crate::compute::compute_leaf_layout(input, style, |_, _| 0.0, |known, available| {
             if !text {
                 return Size::ZERO;
             }
-            let width = known.width.unwrap_or(match available.width {
+            let tall = known.height.filter(|height| *height >= 100.0).map(|height| height / 2.0);
+            let width = known.width.or(tall).unwrap_or(match available.width {
                 AvailableSpace::MaxContent => 90.0,
                 AvailableSpace::Definite(width) if width >= 90.0 => 90.0,
                 _ => 40.0,
@@ -796,7 +798,7 @@ fn a_column_whose_items_could_read_their_heights_keeps_the_flex_algorithm() {
         let style = Style { size: Size { width: auto(), height }, aspect_ratio: Some(1.0), ..Default::default() };
         tree.new_leaf(style).unwrap()
     }
-    let cases: [(&str, fn(&mut TaffyTree<()>) -> (Style, Vec<NodeId>), f32, Option<f32>); 7] = [
+    let cases: [(&str, fn(&mut TaffyTree<()>) -> (Style, Vec<NodeId>), f32, Option<f32>); 11] = [
         ("an item that wraps its lines", |tree| {
             let items: Vec<_> = (0..4)
                 .map(|_| tree.new_leaf(Style { size: length(40.0), flex_shrink: 0.0, ..Default::default() }).unwrap())
@@ -852,6 +854,33 @@ fn a_column_whose_items_could_read_their_heights_keeps_the_flex_algorithm() {
             let row = tree.new_with_children(based, &[square]).unwrap();
             (Style::default(), vec![row])
         }, 100.0, Some(0.0)),
+        ("a grid whose row sizes a ratio", |tree| {
+            let cell = tree.new_leaf(Style { size: Size { width: zero(), height: length(40.0) }, ..Default::default() }).unwrap();
+            let square = tree.new_leaf(Style { aspect_ratio: Some(1.0), ..Default::default() }).unwrap();
+            let grid = tree.new_with_children(Style {
+                display: Display::Grid,
+                rare: crate::style::RareStyle {
+                    grid_template_columns: vec![auto(), auto()],
+                    grid_template_rows: vec![percent(1.0)],
+                    ..crate::style::RareStyle::DEFAULT
+                }
+                .into(),
+                ..Default::default()
+            }, &[cell, square]).unwrap();
+            (Style::default(), vec![grid])
+        }, 40.0, None),
+        ("a leaf's percentage height", |tree| {
+            let text = tree.new_leaf_with_context(Style { size: Size { width: auto(), height: percent(1.0) }, ..Default::default() }, ()).unwrap();
+            (Style { size: Size { width: auto(), height: length(200.0) }, ..Default::default() }, vec![text])
+        }, 100.0, None),
+        ("a growing leaf", |tree| {
+            let text = tree.new_leaf_with_context(Style { flex_grow: 1.0, ..Default::default() }, ()).unwrap();
+            (Style { size: Size { width: auto(), height: length(200.0) }, ..Default::default() }, vec![text])
+        }, 100.0, None),
+        ("a leaf's flex basis", |tree| {
+            let text = tree.new_leaf_with_context(Style { flex_basis: length(120.0), ..Default::default() }, ()).unwrap();
+            (Style::default(), vec![text])
+        }, 60.0, None),
     ];
     let mut failures = Vec::new();
     for (name, build, expected, chrome) in cases {

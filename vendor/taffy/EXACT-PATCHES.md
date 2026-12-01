@@ -2609,18 +2609,21 @@ columns, take 0.65 to 0.74 of theirs.
 
 The flex algorithm measures each item's width at the height the item flexes
 to, and that height can change the width. So the probe reads its items'
-styles first and leaves the column to the flex algorithm wherever it could:
-an item with a ratio, replaced content, or a keyword width, minimum width or
-maximum width; and an item with children in a column whose height is known
-or bounded, where items grow and shrink, or whose own height comes from a
-flex basis or a bound, is neither `auto` nor a length, or that wraps its
-lines. A childless item's width reads no height. A box further inside can
-still read it: the flex algorithm resolves a percentage height in an item's
-child against the item's content height, and a ratio carries it to a width.
-There the width asked alone and the width of a two-axis answer differ, so
-`TaffyTree::cache_get` answers a flex column's width under an intrinsic
-constraint only from an entry for that width alone, as patch 73 does for a
-box with a ratio. Alternating rows and columns no longer ask any box more
+styles before it measures any, and leaves the column to the flex algorithm
+for an item with a ratio, replaced content, or a keyword width, minimum
+width or maximum width; an item whose height comes from a flex basis or a
+bound, or is neither `auto` nor a length; an item that grows, or has
+children, in a column whose height is known or bounded; and an item with
+children that wraps its lines, or is a grid, whose columns can depend on its
+height (CSS Grid §11.1, step 3). Otherwise a measure function is taken to
+give a childless item the same width at the height the flex algorithm gives
+it as with none. A box further inside can still read the item's height: the
+flex algorithm resolves a percentage height in an item's child against the
+item's content height, and a ratio carries it to a
+width. There the width asked alone and the width of a two-axis answer differ,
+so `TaffyTree::cache_get` answers a single-line flex column's width under an
+intrinsic constraint only from an entry for the same axes, as patch 73 does
+for a box with a ratio. Alternating rows and columns no longer ask any box more
 than nine sizes, so the tests of patch 72 that need such a box nest wrapping
 containers instead.
 
@@ -2628,8 +2631,8 @@ containers instead.
 `a_column_s_intrinsic_width_is_its_largest_item_contribution` (the probe
 against the column laid out at both constraints),
 `a_column_whose_items_could_read_their_heights_keeps_the_flex_algorithm`
-(seven trees in which the probe answered otherwise, against the flex
-algorithm and Chrome 159) and
+(eleven trees in which the probe answered otherwise, against the flex
+algorithm and, where it applies, Chrome 159) and
 `a_column_s_intrinsic_width_does_not_depend_on_the_axes_asked_first`; and the
 "flex column in a squeezed row" cases of
 `kernel/tests/it/fixtures/browser_intrinsic.tsv` against Chrome 159: a

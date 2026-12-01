@@ -8,7 +8,7 @@ use crate::compute::common::alignment::{child_first_baseline, compute_alignment_
 use crate::geometry::{Line, Point, Rect, Size};
 use crate::style::{
     AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AlignmentSafety, AvailableSpace,
-    Contain, FlexWrap, JustifyContent, LengthPercentageAuto, Overflow, Position,
+    CompactLength, Contain, FlexWrap, JustifyContent, LengthPercentageAuto, Overflow, Position,
 };
 use crate::style::{CoreStyle, FlexDirection, FlexboxContainerStyle, FlexboxItemStyle};
 use crate::style_helpers::{TaffyMaxContent, TaffyMinContent};
@@ -395,9 +395,10 @@ pub fn compute_flexbox_layout(
 /// largest min-content or max-content contribution of its in-flow items (CSS Flexbox §9.9.2), each measured once
 /// with no height. The flex algorithm measures an item's width at the height it flexes to, so this answers None,
 /// for that algorithm, where that height could change the width: an item with a ratio, replaced content or a
-/// keyword width, and an item with children in a column whose height `flexes`, or whose own height comes from a
-/// flex basis or a bound, is neither `auto` nor a length, or that wraps its lines. A childless item's width reads
-/// no height.
+/// keyword width; a height from a flex basis or a bound, or that is neither `auto` nor a length; an item that
+/// grows, or has children, in a column whose height `flexes`; and an item with children that wraps its lines, or
+/// is a grid, whose columns can depend on its height (CSS Grid §11.1, step 3). Otherwise a measure function is
+/// taken to give a childless item the same width at the height the flex algorithm gives it as with none.
 fn intrinsic_column_width(
     tree: &mut impl LayoutFlexboxContainer,
     node: NodeId,
@@ -416,13 +417,12 @@ fn intrinsic_column_width(
         if style.aspect_ratio().is_some()
             || style.is_compressible_replaced()
             || [size.width, min.width, max.width].iter().any(|width| width.is_sizing_keyword())
-            || !leaf
-                && (flexes
-                    || wraps
-                    || !style.flex_basis().is_auto()
-                    || size.height.into_option().is_none() && !size.height.is_auto()
-                    || !min.height.is_auto()
-                    || !max.height.is_auto())
+            || !style.flex_basis().is_auto()
+            || !size.height.is_auto() && size.height.tag() != CompactLength::LENGTH_TAG
+            || !min.height.is_auto()
+            || !max.height.is_auto()
+            || flexes && (!leaf || style.flex_grow() > 0.0)
+            || !leaf && (wraps || style.is_grid())
         {
             return None;
         }

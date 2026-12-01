@@ -315,8 +315,10 @@ impl<NodeContext> CacheTree for TaffyTree<NodeContext> {
         // EXACT PATCH 84: a column's intrinsic width alone may differ from the width a two-axis answer holds.
         #[cfg(feature = "flexbox")]
         let exact_axis = exact_axis
-            || node.style.display == Display::Flex
+            || input.axis == RequestedAxis::Horizontal
+                && node.style.display == Display::Flex
                 && node.style.flex_direction.is_column()
+                && node.style.flex_wrap == crate::style::FlexWrap::NoWrap
                 && matches!(input.available_space.width, AvailableSpace::MinContent | AvailableSpace::MaxContent);
         let output = node.cache.get(input, self.layout_pass, exact_axis);
         if let Some(output) = output {
