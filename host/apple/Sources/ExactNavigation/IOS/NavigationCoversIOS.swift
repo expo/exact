@@ -44,17 +44,17 @@ extension NavigationHost {
               holder.superview === ownerMount(root) else { return [] }
         // Each shown route's box where CSS lays it out, within its logical parent (UIKit holds a tab's route at its
         // container's origin, sized to the page, which leaves out the panel's place; a parent with no box of its
-        // own leaves the frame as it is), and where its view is drawn. Under the owner layout each is the route's
-        // block: its root lies inside the block, past what this clearance clears (LLP 1123 D3), so a box measured
-        // from the root would grow the clearance on every pass.
+        // own leaves the frame as it is), and where its view is drawn. Under the owner layout each is where the route's
+        // own placement puts it: its root lies past what its host clears, which this clearance grows (LLP 1123 D3), so
+        // a box measured with that clearance would grow it on every pass.
         let shown = primaryRoutes.filter { $0.viewIfLoaded?.window != nil && presenter.views[$0.node.id] === $0.node }
         let routes = shown.map { c in
             let parent = logicalParent(of: c.node) ?? root
-            let frame = parent.container.convert(presenter.owners.block(of: c.node.id, laid: c.node.frame), to: root)
+            let frame = parent.container.convert(presenter.owners.placed(c.node.id, laid: c.node.frame), to: root)
             let within = frame.intersection(parent.convert(parent.bounds, to: root))
             return within.isEmpty ? frame : within
         }.filter { !$0.isEmpty }
-        let drawn = shown.map { $0.node.convert(presenter.owners.block(of: $0.node.id, laid: $0.node.bounds), to: root) }.filter { !$0.isEmpty }
+        let drawn = shown.map { $0.node.convert(presenter.owners.placed($0.node.id, laid: $0.node.bounds), to: root) }.filter { !$0.isEmpty }
         var owned = Set(tabPanels + (tablistAppearanceNone ? [] : [adoptedTablist].compactMap { $0 }))
         if let footer = sidebarFooter() { owned.insert(footer.id) }
         #if os(iOS)
@@ -686,15 +686,25 @@ extension NavigationHost {
     /// take the whole view, where `env()` is 0 but the screen's insets are not.
     /// Whether any changed.
     func reportLocalInsets() -> Bool {
-        var wanted: [UInt32?: [CGFloat]] = [:]
+        var wanted: [UInt32?: [CGFloat]] = [:], borrowed: Set<UInt32> = []
         for c in controllers.values where presenter.views[c.node.id] === c.node {
-            let last = localInsets.wanted[c.node.id]
+            // What UIKit last gave the route: nothing while it holds insets it borrowed arriving (`arrivingInsets`)
+            let last = localInsets.borrowed.contains(c.node.id) ? nil : localInsets.wanted[c.node.id]
             let stack = stackTransition(for: c)
             let moving = stack != nil || c.navigationController?.transitionCoordinator != nil
             let presenting = c.inPresentation && stack == nil
             let view = c.surface
             guard view.window != nil, c.node.window != nil, !c.safeAreaNeedsLayout, last == nil || !moving || c.appearing || presenting else {
-                wanted[c.node.id] = last
+                // A route written to a stack UIKit has yet to place it in borrows the insets of the route that stack
+                // shows, the safe area UIKit gives it there (`RouteController.arriving`): its content lays out where
+                // it will rest, and UIKit's first measure once it places the route changes nothing
+                if last == nil, view.window == nil, let insets = arrivingInsets(c) {
+                    wanted[c.node.id] = insets
+                    borrowed.insert(c.node.id)
+                } else {
+                    wanted[c.node.id] = localInsets.wanted[c.node.id]
+                    if localInsets.borrowed.contains(c.node.id) { borrowed.insert(c.node.id) }
+                }
                 continue
             }
             let box = c.node.convert(c.node.bounds, to: view)
@@ -719,8 +729,14 @@ extension NavigationHost {
             let safe = ExactView.agentSize == nil ? view.safeAreaInsets : .zero
             wanted[nil] = [safe.top, safe.right, safe.bottom, safe.left]
         }
-        defer { localInsets.wanted = wanted }
+        defer { localInsets.wanted = wanted; localInsets.borrowed = borrowed }
         return localInsets.wanted != wanted
+    }
+
+    /// The local insets of the route shown in the stack `route` is written to (`RouteController.arriving`).
+    private func arrivingInsets(_ route: RouteController) -> [CGFloat]? {
+        guard let shown = route.arriving?.stackRoutes.last as? RouteController, shown !== route else { return nil }
+        return localInsets.wanted[shown.node.id]
     }
 
     func padsTop(_ route: RouteController) -> Bool {

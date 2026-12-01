@@ -109,7 +109,7 @@ impl NodeArena {
                 } else {
                     for child in &self.children[s] {
                         match self.node_types[*child as usize] {
-                            NodeType::Text => {
+                            NodeType::Text if self.is_shown_run(*child) => {
                                 let rows = self.run_style_rows(*child, rows);
                                 let first = out.len();
                                 self.text_runs_after(*child, rows, out, boundary);
@@ -126,7 +126,7 @@ impl NodeArena {
                             // §10.8.1), so its run is in the paragraph's style.
                             NodeType::Image if self.is_run_image(*child) => {
                                 out.push(TextRun {
-                                    text: crate::text::inline_box::INLINE_BOX_TEXT.into(),
+                                    text: boundary.inline_box(),
                                     style: rows.style(),
                                     edges: Default::default(),
                                     inline: Some(
@@ -180,7 +180,7 @@ impl NodeArena {
         }
         for child in &self.children[slot as usize] {
             match self.node_types[*child as usize] {
-                NodeType::Text => self.text_leaves(*child, out),
+                NodeType::Text if self.is_shown_run(*child) => self.text_leaves(*child, out),
                 NodeType::Image if self.is_run_image(*child) => out.push(*child),
                 _ => {}
             }

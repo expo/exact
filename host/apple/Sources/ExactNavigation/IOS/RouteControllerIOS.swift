@@ -574,6 +574,10 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// for that Exact has not written yet.
     var held = false
     weak var lastStack: UINavigationController?
+    /// The stack the router last gave the route (`NavigationHost.prepareRoutes`), which UIKit places it in when it is
+    /// written there: until then the route borrows the local insets of the route that stack shows
+    /// (`reportLocalInsets`).
+    weak var arriving: UINavigationController?
 
     /// The route's node, left in place after a batch removed the route while
     /// UIKit still shows it (`NavigationHost.prepare`), until UIKit takes the
@@ -591,9 +595,14 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         }
     }
 
+    /// Gives back its page's scroller as the route ends: it no longer scrolls for the node (`KeyboardDrag.bind`).
+    func releasePage() {
+        if let scroll = contentViewport { KeyboardDrag.bind(scroll, to: nil) }
+    }
     private func finishRetirement() {
         guard let retiringRoot else { return }
         self.retiringRoot = nil
+        releasePage()
         (viewIfLoaded as? PresentationMount)?.didLeaveWindow = nil
         retiringRoot.removeFromSuperview()
     }

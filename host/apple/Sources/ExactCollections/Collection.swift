@@ -44,6 +44,18 @@ package struct CollectionFacts: Equatable {
     /// owner thread (LLP 1072 §5): build only, off main; then retire only.
     /// `glimpse`: `limit` bounds the rows of what shows it builds too.
     /// `reading`: flag bits 5 to 7 (`Reading`).
+    /// Flag bit 9, a deep window (the runner's `CollectionFill::deep`): on
+    /// the Mac a list keeps two viewports of rows each side, since a grid's
+    /// rows are costly to build at a trackpad's turn and a desktop keeps
+    /// them cheaply.
+    #if os(macOS)
+    static let deep = true
+    #else
+    static let deep = false
+    #endif
+    /// The ports past what shows a deep window keeps its rows at rest (the
+    /// runner's `far_viewports`); none for a window that is not deep.
+    static var reach: Double? { deep ? 3 : nil }
     func encode(view: UInt32, revision: UInt64, sequence: UInt64, velocity: Double = 0, limit: UInt32? = nil, ancestorMoving: Bool = false, createOnly: Bool = false, noBuild: Bool = false, glimpse: Bool = false, reading: Reading = Reading()) -> Data {
         #if DEBUG
         Self.encodedReports += 1
@@ -63,7 +75,8 @@ package struct CollectionFacts: Equatable {
             integer(focus ?? 0); integer(interaction ?? 0)
             integer((velocity.isFinite ? velocity : 0).bitPattern); integer(limit.map { Swift.min($0, UInt32.max - 1) } ?? UInt32.max)
             integer(UInt32(ancestorMoving ? 1 : 0) | UInt32(createOnly ? 2 : 0) | UInt32(noBuild ? 4 : 0) | UInt32(glimpse ? 16 : 0)
-                | UInt32(reading.scrolling ? 32 : 0) | UInt32(reading.gesture ? 64 : 0) | UInt32(reading.animating ? 128 : 0))
+                | UInt32(reading.scrolling ? 32 : 0) | UInt32(reading.gesture ? 64 : 0) | UInt32(reading.animating ? 128 : 0)
+                | UInt32(Self.deep ? 512 : 0))
             integer(UInt32(measurements.count))
             for row in measurements { integer(row.view); integer(row.epoch); integer(row.size.bitPattern) }
         }
@@ -76,10 +89,14 @@ struct CollectionCursor {
     private var correctedRevision: UInt64?
     mutating func advance() { if sequence < UInt64.max { sequence += 1 } }
     /// The sequence of the last move that was not the reader's travel (an
-    /// authored offset, a port resize): a relative correction from before
+    /// authored offset, a cross-size change): a relative correction from before
     /// it is stale, as an absolute one is.
     private(set) var jumpedAt: UInt64 = 0
     mutating func jump() { advance(); jumpedAt = sequence }
+    /// A port resize advances the sequence (stale absolute corrections are
+    /// rejected) but invalidates in-flight relative row-measurement shifts only
+    /// when the cross size changed (LLP 1010 §6.5).
+    mutating func resize(crossChanged: Bool) { advance(); if crossChanged { jumpedAt = sequence } }
     /// `authored`: the correction is a `scrollIntoView`'s, which applies whatever the reader scrolled since.
     mutating func takeCorrection(revision: UInt64, sequence: UInt64, authored: Bool = false) -> Bool {
         guard authored || sequence == self.sequence, correctedRevision.map({ revision > $0 }) ?? true else { return false }
@@ -555,7 +572,7 @@ final class CollectionHost: ListHosting {
             #endif
             let dimensions = [port.portCross, port.portMain, port.cross]
             let planned = entry.cursor.sequence, jumped = entry.cursor.jumpedAt
-            if let previous = entry.port, previous != dimensions { entry.cursor.jump() }
+            if let previous = entry.port, previous != dimensions { entry.cursor.resize(crossChanged: previous[2] != dimensions[2]) }
             entry.port = dimensions
             // The port went under the bar or came out from under it (LLP
             // 1116.000 D1.3): the platform's clamp to the new frame and its
@@ -618,7 +635,7 @@ final class CollectionHost: ListHosting {
             // The corrections landed under the geometry just kept: where the port rests now says whether it is at its end
             if !animating.contains(view) { held?.judgeEnd(settledNow: true) }
             #endif
-            entry.batchStart = nil
+            if batchDepth == 1 { entry.batchStart = nil }
             dirty.insert(view)
         }
         #if os(iOS) || os(tvOS)
@@ -733,7 +750,7 @@ final class CollectionHost: ListHosting {
               && covers(id, ahead: CGFloat(ahead))),
               !window.owesReveal(offset: top, port: facts.portMain, extent: entry.snapshot.extent),
               !window.owesEdge(offset: top, port: facts.portMain, velocity: speed),
-              !window.owesRetirement(offset: top, port: facts.portMain, moving: entry.travelled)
+              !window.owesRetirement(offset: top, port: facts.portMain, moving: entry.travelled, reach: CollectionFacts.reach)
         else { return false }
         // A reversal can bring an owed retirement back inside its band.
         retireOwed[id] = nil
@@ -791,7 +808,7 @@ final class CollectionHost: ListHosting {
                         rescuing.remove(view)
                         return
                     }
-                    if window.owesRetirement(offset: facts.offset, port: facts.portMain, moving: entry.travelled) {
+                    if window.owesRetirement(offset: facts.offset, port: facts.portMain, moving: entry.travelled, reach: CollectionFacts.reach) {
                         retireOwed[view] = 0
                     }
                 }
