@@ -90,6 +90,8 @@ internal class Structure {
     }
 
     private fun copy(b: IntBuffer, from: Int, to: Int) {
+        // An op that runs past the stream reads nothing beyond it, as `b.get` would refuse.
+        if (from < 0 || from > to || to > b.limit()) throw IndexOutOfBoundsException("words $from until $to of ${b.limit()}")
         if (!b.hasArray()) { for (k in from until to) put(b.get(k)); return }
         val n = to - from
         if (size + n > words.size) words = words.copyOf(maxOf(words.size * 2, size + n))
