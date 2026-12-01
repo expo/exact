@@ -1,10 +1,8 @@
 // The GPU capture (LLP 1014 D3 on a phone; LLP 1008 §9): a shadow tree of
 // plain CALayers mirrors the overlay's layer tree — geometry, opacity,
-// clipping, and its `contents` (images and surfaces shared rather than copied;
-// Core Animation backing stores copied into immutable `CGImage` snapshots per
-// display so `CARenderer` never shares a mutable backing store across
-// contexts) — and Core Animation renders that tree on the GPU (`CARenderer`)
-// into a Metal texture. The overlay itself stays in the
+// clipping, and the same `contents` objects, the views' backing stores,
+// shared rather than copied — and Core Animation renders that tree on the
+// GPU (`CARenderer`) into a Metal texture. The overlay itself stays in the
 // window's tree, where UIKit needs it (touches, the keyboard,
 // accessibility): a layer is in one tree only, so the tree that is rendered
 // is this one. Rasterizing the app on the CPU (`layer.render(in:)`) cost
@@ -16,7 +14,6 @@
 import Metal
 import QuartzCore
 #if os(iOS) || os(tvOS)
-import IOSurface
 import UIKit
 
 package final class Shadow {
@@ -49,10 +46,8 @@ package final class Shadow {
         let renderer: CARenderer
         let root = CALayer()
         var mirrors: [ObjectIdentifier: CALayer] = [:]
-        /// The `NodeLayer.displayGeneration` last mirrored into `mirrors[key]`.
-        var displayed: [ObjectIdentifier: UInt64] = [:]
-        /// Cached pixel snapshots for layers backed by Core Animation's own store.
-        var snapshots: [ObjectIdentifier: CGImage] = [:]
+        /// The redraw count (`redraws(of:)`) each mirror last took its contents at.
+        var redraws: [ObjectIdentifier: UInt64] = [:]
         var used: Set<ObjectIdentifier> = []
         /// How many times the tree was mirrored: the number its root carries.
         var mirrored: CGFloat = 0
@@ -190,9 +185,9 @@ package final class Shadow {
         // What was not seen this time is dropped from the cache.
         for key in pass.mirrors.keys where !pass.used.contains(key) {
             pass.mirrors.removeValue(forKey: key)
-            pass.displayed.removeValue(forKey: key)
-            pass.snapshots.removeValue(forKey: key)
+            pass.redraws.removeValue(forKey: key)
         }
+        for key in watched.keys where handed?.mirrors[key] == nil && readback?.mirrors[key] == nil { watched.removeValue(forKey: key) }
         // A property that draws nothing while the root is not rasterized.
         pass.mirrored += 1
         root.rasterizationScale = pass.mirrored
@@ -242,53 +237,25 @@ package final class Shadow {
         // What is captured is what Core Animation has: a view the batch just
         // invalidated draws now rather than at the display pass, so the
         // capture is not one frame behind it (the logo, as it loaded).
-        var redrew = layer.needsDisplay()
-        if redrew { layer.displayIfNeeded() }
+        if layer.needsDisplay() { layer.displayIfNeeded() }
         let shadow: CALayer
-        if let s = pass.mirrors[key], type(of: s) == shadowClass(for: layer) {
-            shadow = s
-        } else {
-            shadow = shadowClass(for: layer).init()
-            pass.mirrors[key] = shadow
-            pass.displayed.removeValue(forKey: key)
-            pass.snapshots.removeValue(forKey: key)
+        if let s = pass.mirrors[key], type(of: s) == shadowClass(for: layer) { shadow = s } else { shadow = shadowClass(for: layer).init(); pass.mirrors[key] = shadow }
+        // A layer redrawn in place keeps its backing-store object, whether
+        // it was redrawn just now or by Core Animation's display pass since
+        // the last capture: the copy below compares contents by identity and
+        // would leave the shadow holding the same object, which the renderer
+        // last read before the redraw (the mark under Weird Castle's sky: box
+        // captured, picture not; a paragraph that grew, its new lines
+        // missing). Through nil, the set is a real one.
+        let redraws = redraws(of: layer, key)
+        if pass.redraws[key] != redraws {
+            pass.redraws[key] = redraws
+            shadow.contents = nil
         }
         // A layer Core Animation is animating (an SVG draw-in, a pulse, a
         // colour: LLP 1055.000) is captured as it shows, not as its model.
         let shown = layer.animationKeys()?.isEmpty == false ? (layer.presentation() ?? layer) : layer
-        // A layer redrawn in place — here or by Core Animation between captures
-        // — keeps the same backing-store object across repaints and resizes.
-        // Sharing that backing store on a committed shadow layer leaves
-        // `CARenderer` stale when `needsDisplay()` is already false and lets
-        // `CATransaction.flush()` drop the live layer's pixels after a resize.
-        // Copy backing-store layers to immutable `CGImage`s (cached by
-        // `NodeLayer.displayGeneration`); images and `IOSurface`s stay shared.
-        let resized = shadow.bounds.size != shown.bounds.size || shadow.contentsScale != shown.contentsScale
-        if let nodeLayer = layer as? NodeLayer {
-            let generation = nodeLayer.displayGeneration
-            if pass.displayed[key] != generation {
-                pass.displayed[key] = generation
-                redrew = true
-            }
-        } else if shown.contents != nil, resized {
-            redrew = true
-        }
-        if Self.borrowsBackingStore(shown.contents), let raw = shown.contents {
-            if redrew || resized || !(layer is NodeLayer) || pass.snapshots[key] == nil {
-                pass.snapshots[key] = Self.snapshot(shown, contents: raw)
-            }
-            copy(shown, to: shadow, copyContents: false)
-            let image = pass.snapshots[key]
-            if (shadow.contents as AnyObject?) !== image { shadow.contents = image }
-            let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
-            if shadow.contentsRect != unit { shadow.contentsRect = unit }
-            if shadow.contentsCenter != unit { shadow.contentsCenter = unit }
-            if shadow.contentsGravity != .resize { shadow.contentsGravity = .resize }
-        } else {
-            pass.snapshots.removeValue(forKey: key)
-            if redrew { shadow.contents = nil }
-            copy(shown, to: shadow, copyContents: true)
-        }
+        copy(shown, to: shadow)
         if let node = layer.delegate as? NodeView { node.setPaintPosition(node.paintZPosition) }
         else { rank(layer, shown.zPosition) }
         // An SVG part's mask (a gradient under its shape) comes along; a
@@ -332,6 +299,33 @@ package final class Shadow {
         return shadow
     }
 
+    /// A layer other than a `NodeLayer` that shows a backing store of its
+    /// own (a UIKit label in the overlay), and how many times Core Animation
+    /// has set its contents: once per display.
+    private final class Watch {
+        weak var layer: CALayer?
+        var redraws: UInt64 = 0
+        private var observation: NSKeyValueObservation?
+        init(_ layer: CALayer) {
+            self.layer = layer
+            observation = layer.observe(\.contents) { [weak self] _, _ in self?.redraws &+= 1 }
+        }
+    }
+    private var watched: [ObjectIdentifier: Watch] = [:]
+
+    /// How many times `layer` has redrawn its backing store: a `NodeLayer`
+    /// counts its own displays, another layer is watched (`Watch`). Nil for
+    /// a layer showing no backing store, whose contents change identity
+    /// when they change.
+    private func redraws(of layer: CALayer, _ key: ObjectIdentifier) -> UInt64? {
+        if let node = layer as? NodeLayer { return node.displayGeneration }
+        if let watch = watched[key], watch.layer === layer { return watch.redraws }
+        guard Capture.borrowsBackingStore(layer) else { return nil }
+        let watch = Watch(layer)
+        watched[key] = watch
+        return watch.redraws
+    }
+
     private func shadowClass(for layer: CALayer) -> CALayer.Type {
         switch layer {
         case is CAShapeLayer: return CAShapeLayer.self
@@ -341,43 +335,11 @@ package final class Shadow {
         }
     }
 
-    /// The `contents` currently held by the hand-over shadow layer for `layer` (for tests).
-    func handedMirrorContents(for layer: CALayer) -> Any? {
-        handed?.mirrors[ObjectIdentifier(layer)]?.contents
-    }
-
-    /// Whether `contents` is a layer backing store Core Animation manages in
-    /// place rather than an image or surface Exact supplies.
-    static func borrowsBackingStore(_ contents: Any?) -> Bool {
-        guard let contents else { return false }
-        let type = CFGetTypeID(contents as CFTypeRef)
-        return type != CGImage.typeID && type != IOSurfaceGetTypeID()
-    }
-
-    /// An immutable pixel copy of a backing-store layer's current drawing.
-    private static func snapshot(_ shown: CALayer, contents: Any) -> CGImage? {
-        let scale = max(1, shown.contentsScale)
-        let w = Int((shown.bounds.width * scale).rounded()), h = Int((shown.bounds.height * scale).rounded())
-        guard w > 0, h > 0, let bmp = Bitmap.blank(width: w, height: h) else { return nil }
-        let ctx = bmp.context
-        ctx.translateBy(x: 0, y: CGFloat(h))
-        ctx.scaleBy(x: scale, y: -scale)
-        let copy = CALayer()
-        copy.bounds = CGRect(origin: .zero, size: shown.bounds.size)
-        copy.contents = contents
-        copy.contentsScale = scale
-        copy.contentsRect = shown.contentsRect
-        copy.contentsCenter = shown.contentsCenter
-        copy.contentsGravity = shown.contentsGravity
-        copy.render(in: ctx)
-        return ctx.makeImage()
-    }
-
     /// Everything a plain layer shows, copied where it differs (a set on a
     /// layer costs more than a read; during a scroll only the scroll
     /// container's bounds move); a shape, text, or gradient layer's own
     /// state besides.
-    private func copy(_ a: CALayer, to b: CALayer, copyContents: Bool) {
+    private func copy(_ a: CALayer, to b: CALayer) {
         if b.bounds != a.bounds { b.bounds = a.bounds }
         if b.position != a.position { b.position = a.position }
         if b.anchorPoint != a.anchorPoint { b.anchorPoint = a.anchorPoint }
@@ -396,13 +358,11 @@ package final class Shadow {
         if b.backgroundColor != a.backgroundColor { b.backgroundColor = a.backgroundColor }
         if b.borderWidth != a.borderWidth { b.borderWidth = a.borderWidth }
         if b.borderColor != a.borderColor { b.borderColor = a.borderColor }
-        if copyContents {
-            if (b.contents as AnyObject?) !== (a.contents as AnyObject?) { b.contents = a.contents }
-            if b.contentsRect != a.contentsRect { b.contentsRect = a.contentsRect }
-            if b.contentsCenter != a.contentsCenter { b.contentsCenter = a.contentsCenter }
-            if b.contentsGravity != a.contentsGravity { b.contentsGravity = a.contentsGravity }
-        }
+        if (b.contents as AnyObject?) !== (a.contents as AnyObject?) { b.contents = a.contents }
+        if b.contentsRect != a.contentsRect { b.contentsRect = a.contentsRect }
+        if b.contentsCenter != a.contentsCenter { b.contentsCenter = a.contentsCenter }
         if b.contentsScale != a.contentsScale { b.contentsScale = a.contentsScale }
+        if b.contentsGravity != a.contentsGravity { b.contentsGravity = a.contentsGravity }
         if b.isOpaque != a.isOpaque { b.isOpaque = a.isOpaque }
         // A shadow: a `box-shadow`'s (`BoxShadow.swift`), a lone
         // `drop-shadow()`'s on its box (`BoxFilter.swift`), a `text-shadow`'s

@@ -82,8 +82,9 @@ final class NodeLayer: CALayer {
         body()
         drawnElsewhere = true
     }
-    /// Incremented after each `CALayer.display()` that redraws this layer's
-    /// backing store, so `Shadow` detects repaints Core Animation ran between captures.
+    /// How many times `display()` has drawn the backing store. Core Animation
+    /// redraws a store in place, keeping its object, so `Shadow` tells a
+    /// redraw by this count.
     var displayGeneration: UInt64 = 0
     override func display() {
         guard let node = delegate as? NodeView else { super.display(); displayGeneration &+= 1; return }
