@@ -138,9 +138,8 @@ fn a_cancelled_pan_releases_at_rest() {
 }
 
 #[test]
-fn batched_pan_samples_preserve_release_velocity_without_extra_pan_dispatches() {
-    let mut p = boot(
-        r#"component App
+fn batched_pan_samples_release_at_the_velocity_every_move_gives() {
+    const SOURCE: &str = r#"component App
   state x = 0
   state moves = 0
   state vx = 0
@@ -155,21 +154,38 @@ fn batched_pan_samples_preserve_release_velocity_without_extra_pan_dispatches() 
     column width=400 height=500
       box testId="card" width=400 height=300 pan=moved panrelease=released touch-action="none"
       text `${x} ${moves} ${vx} ${releases}` testId="out"
-"#,
-    );
-    assert!(p.pointer_down(100., 100., 0.).unwrap());
-    // Before pan slop is crossed, samples fall back to full move handling so recognition still runs.
-    assert!(!p.record_pan_sample(120., 100., 16.));
-    p.pointer_move(120., 100., 16.).unwrap();
-    // Once panning is active, intermediate samples feed release velocity without extra Event::Pan commits.
-    for i in 2..=4 {
-        assert!(p.record_pan_sample(100. + 20. * i as f32, 100., 16. * i as f64));
-    }
-    p.pointer_move(200., 100., 80.).unwrap();
-    p.pointer_up(200., 100., 80.).unwrap();
-    let [x, moves, vx, releases] = out(&p)[..] else {
-        panic!()
+"#;
+    // Every 16 ms; the speed changes, so the release velocity depends on the points between the ends.
+    let trace = [120., 140., 190., 270., 300., 310.];
+    let release = |batched: bool| {
+        let mut p = boot(SOURCE);
+        assert!(p.pointer_down(100., 100., 0.).unwrap());
+        // Before the pan is recognized, a sample is a full move: recognition needs it.
+        if batched {
+            assert!(!p.record_pan_sample(trace[0], 100., 16.));
+        }
+        p.pointer_move(trace[0], 100., 16.).unwrap();
+        let last = trace.len() - 1;
+        for (i, &x) in trace.iter().enumerate().take(last).skip(1) {
+            let at = 16. * (i + 1) as f64;
+            if batched {
+                assert!(p.record_pan_sample(x, 100., at));
+            } else {
+                p.pointer_move(x, 100., at).unwrap();
+            }
+        }
+        let at = 16. * (last + 1) as f64;
+        p.pointer_move(trace[last], 100., at).unwrap();
+        p.pointer_up(trace[last], 100., at).unwrap();
+        let [x, moves, vx, releases] = out(&p)[..] else {
+            panic!()
+        };
+        assert_eq!((x, releases), (210., 1.));
+        (moves, vx)
     };
-    assert_eq!((x, moves, releases), (100., 2., 1.));
-    assert!((vx - 1250.).abs() <= 1., "{vx}");
+    let (moves, vx) = release(false);
+    assert_eq!(moves, 6.);
+    let (batched_moves, batched_vx) = release(true);
+    assert_eq!(batched_moves, 2.);
+    assert!((batched_vx - vx).abs() < 1e-6, "{batched_vx} vs {vx}");
 }

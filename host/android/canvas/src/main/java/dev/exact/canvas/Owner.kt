@@ -479,53 +479,35 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     }
 
     private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long)
-    private var movePending = false
-    private var moveX = 0f
-    private var moveY = 0f
-    private var moveTool = 0
-    private var moveAt = 0L
-    private var moveSamples = ArrayList<TouchSample>()
-
-    private fun flushMove(dispatchLast: Boolean) {
-        val samples: ArrayList<TouchSample>
-        val hasMove: Boolean
-        val x: Float; val y: Float; val tool: Int; val at: Long
-        synchronized(lock) {
-            hasMove = movePending
-            movePending = false
-            x = moveX; y = moveY; tool = moveTool; at = moveAt
-            samples = moveSamples
-            if (samples.isNotEmpty()) moveSamples = ArrayList()
-        }
-        for (s in samples) Native.touch(5, s.x, s.y, s.tool, s.at)
-        if (hasMove) Native.touch(if (dispatchLast) 2 else 5, x, y, tool, at)
-    }
+    /** The primary finger's moves queued for the exact thread as one batch, which the next move joins: null once the
+     * exact thread takes it or another touch event is queued after it, so no move is told before an event that came
+     * first. Guarded by [lock]; the main thread writes only the open batch. */
+    private var moves: ArrayList<TouchSample>? = null
+    private fun endMoves() = synchronized(lock) { moves = null }
 
     /** A touch: answered within [waitMs] if exact2 is free (as LLP 1072's events are synchronous, so the response is
-     * in this frame), else published when it is. Whether it was answered. Moves coalesce while one is already queued,
-     * keeping intermediate samples for release velocity without piling up commits behind a release. */
+     * in this frame), else published when it is. Whether it was answered. A move joins the batch still queued before
+     * it: its points but the last are velocity samples (action 5), so one commit carries them. */
     fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)? = null): Boolean {
         if (action == 2) {
+            val batch = ArrayList<TouchSample>()
             synchronized(lock) {
-                val already = movePending
-                if (already) {
-                    moveSamples.add(TouchSample(moveX, moveY, moveTool, moveAt))
-                }
-                if (history != null) {
-                    for (h in 0 until history.historySize) {
-                        moveSamples.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool, history.historyNanos(h)))
-                    }
-                }
-                movePending = true
-                moveX = x; moveY = y; moveTool = tool; moveAt = at
-                if (already) return false
+                val open = moves
+                val to = open ?: batch.also { moves = it }
+                if (history != null) for (h in 0 until history.historySize)
+                    to.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool, history.historyNanos(h)))
+                to.add(TouchSample(x, y, tool, at))
+                if (open != null) return false
             }
-            return answer(waitMs) { flushMove(true) }
+            return answer(waitMs) {
+                synchronized(lock) { if (moves === batch) moves = null }
+                for ((i, s) in batch.withIndex()) Native.touch(if (i == batch.lastIndex) 2 else 5, s.x, s.y, s.tool, s.at)
+            }
         }
+        endMoves()
         // Android recycles the delivered event as soon as the reader returns.
         val batch = history?.let { MotionEvent.obtain(it) }
         return answer(waitMs) {
-            flushMove(false)
             try { batch?.forwardHistory(tool) } finally { batch?.recycle() }
             val list = Native.touch(action, x, y, tool, at)
             if (list != null && released != null) main.post { released(list) }
@@ -534,11 +516,14 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     }
 
     /** A finger past the touch's first ([Native.finger]) on the exact thread, waiting as a touch does. */
-    fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float, waitMs: Long): Boolean = answer(waitMs) { Native.finger(action, id, x, y, tool, at, primaryX, primaryY) }
+    fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float, waitMs: Long): Boolean {
+        endMoves()
+        return answer(waitMs) { Native.finger(action, id, x, y, tool, at, primaryX, primaryY) }
+    }
 
     /** [Native.touching] on the exact thread, in order with the touch's own events and waiting for nothing: a
      * replacement the finger held applies in the frame this then produces. */
-    fun touching(on: Boolean) { handler.post { if (Native.touching(on)) produce() } }
+    fun touching(on: Boolean) { endMoves(); handler.post { if (Native.touching(on)) produce() } }
 
     /** ahead=0: off. What the press of the touch that is down would open is laid out ahead of its release (exact2's
      * `ahead`: its text shaped, in a scratch tree; nothing shown or committed), a slice of at most [AHEAD_US] of

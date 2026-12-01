@@ -20,7 +20,7 @@ import android.os.Handler
  * first frame's GPU work takes 7-10 ms more on the Nothing Phone (4a) Pro (the GPU wakes and clocks up), and a
  * response frame that pays that misses its deadline. Nothing of the window is drawn: no frame of the app's, no damage.
  */
-internal class Warm {
+internal class Warm : android.view.ViewTreeObserver.OnDrawListener {
     private var renderer: HardwareRenderer? = null
     private var reader: ImageReader? = null
     private val node = RenderNode("exact warm").apply { setPosition(0, 0, 1, 1) }
@@ -33,8 +33,8 @@ internal class Warm {
     private var drain: android.os.HandlerThread? = null
     private var worker: Handler? = null
 
-    /** Record that the window just drew a frame: the GPU is already awake during active drags and animations. */
-    fun drew() { lastDrawNs = System.nanoTime() }
+    /** The window draws a frame, whichever of its views changed: the GPU is awake while frames come. */
+    override fun onDraw() { lastDrawNs = System.nanoTime() }
 
     private fun activeRecently(): Boolean {
         val last = lastDrawNs

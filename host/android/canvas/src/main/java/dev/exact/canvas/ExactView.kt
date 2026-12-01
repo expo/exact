@@ -425,7 +425,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         }
     }
     /** A frame that draws what moved, with nothing recorded again. */
-    internal fun tick() { ticker?.invalidate(); warmer.drew() }
+    internal fun tick() { ticker?.invalidate() }
     /** The view's own drawing is recorded again from the last stream (what it names changed). */
     internal fun again() { invalidate() }
 
@@ -452,7 +452,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         shared.draw(canvas)
         textSelection.draw(canvas)
         android.os.Trace.endSection()
-        presents.drew(); warmer.drew()
+        presents.drew()
         // The first frame after startup counts even with no page ops (an empty page, or only bars).
         // Its mark goes before any turn this frame schedules.
         // Asynchronous: a traversal this frame schedules (rows made on the worker draw at the next) holds posted
@@ -526,7 +526,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (owner?.awaitingColdDraw == true) viewTreeObserver.addOnPreDrawListener(bootDraw)
-        presents.attach()
+        presents.attach(); viewTreeObserver.addOnDrawListener(warmer)
     }
     internal fun stopMainWakes() {
         owner?.endColdDraw()
@@ -536,7 +536,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(bootDraw)
-        presents.detach()
+        presents.detach(); viewTreeObserver.removeOnDrawListener(warmer)
         running(false, host = false)
         stopMainWakes()
         scrolling.stopped()
