@@ -19,7 +19,7 @@ use windows_sys::Win32::{
             MARGINS, STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN, STATE_SYSTEM_UNAVAILABLE,
         },
         HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi},
-        Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             GetClientRect, GetWindowLongW, GetWindowRect, IsWindowVisible, IsZoomed, SendMessageW,
             SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON,
@@ -249,15 +249,6 @@ pub(super) fn refit_replacement(
         window.request_redraw();
     }
     Ok(changed)
-}
-
-/// Whether the current client frame covers its title bar.
-pub(crate) fn overlay_enabled(hwnd: HWND) -> bool {
-    let mut data = 0;
-    unsafe {
-        GetWindowSubclass(hwnd, Some(message), 0, &mut data) != 0
-            && (*(data as *const Frame)).enabled.get()
-    }
 }
 
 fn hwnd(window: &Window) -> Option<HWND> {

@@ -66,14 +66,19 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
     events.pump_app_events(Some(Duration::ZERO), &mut native);
     let window = app.borrow().window.clone().expect("window started");
     let hwnd = super::hwnd(&window).unwrap();
-    assert!(app.borrow().titlebar.is_some());
-    assert!(overlay_enabled(hwnd));
+    let data = {
+        let state = app.borrow();
+        let bar = state
+            .titlebar
+            .as_ref()
+            .expect("overlay installed at startup");
+        assert!(bar.frame.enabled.get());
+        Rc::as_ptr(&bar.frame) as usize
+    };
 
     // Place the synthetic DPI size handler below the production subclass.
     // Keep the production callback's reference until WM_NCDESTROY.
     unsafe {
-        let mut data = 0;
-        assert_ne!(GetWindowSubclass(hwnd, Some(message), 0, &mut data), 0);
         assert_ne!(RemoveWindowSubclass(hwnd, Some(message), 0), 0);
         assert_ne!(
             SetWindowSubclass(
@@ -220,16 +225,10 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
             0
         );
     }
-    assert!(!overlay_enabled(hwnd));
     let state = app.borrow();
-    assert!(state
-        .titlebar
-        .as_ref()
-        .unwrap()
-        .frame
-        .geometry
-        .get()
-        .is_none());
+    let frame = &state.titlebar.as_ref().unwrap().frame;
+    assert!(!frame.enabled.get());
+    assert!(frame.geometry.get().is_none());
     assert_eq!(
         state
             .presenter

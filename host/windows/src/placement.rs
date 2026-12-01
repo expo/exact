@@ -229,9 +229,12 @@ mod os {
         } else {
             State::Normal
         };
-        let top = match state {
-            State::Normal if crate::window::titlebar::overlay_enabled(hwnd) => 0,
-            _ => -margins.top,
+        // A custom frame may already extend the client through its top
+        // margin. Keep that zero inset when predicting a hidden DPI change.
+        let top = if state == State::Normal && origin.y == outer.top {
+            0
+        } else {
+            -margins.top
         };
         Some(Frame {
             on_screen,
