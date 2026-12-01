@@ -91,6 +91,7 @@ impl<D: DataSource> Host<D> {
         if self.layout_withheld {
             batch.withhold(!batch.layout_provisional);
         }
+        self.emit_reach(&mut batch);
         batch.facts = self.facts_moved();
         batch.landing = self.runner.data_timer_landing();
         batch.stored = std::mem::take(&mut self.stored);
@@ -102,6 +103,7 @@ impl<D: DataSource> Host<D> {
         batch.wakelock = self.wakelock_moved();
         batch.orientationlock = self.orientation_moved();
         batch.must_finish = self.finish_moved();
+        batch.delivery_hold = self.delivery_hold_moved();
         self.navigation_shapes(&mut batch);
         // A package view's displayed state, by the same rule, now the
         // presenter's covers are set (LLP 1133.008 D8 item 2).
@@ -479,18 +481,20 @@ impl<D: DataSource> Host<D> {
             visited.push(id);
             let content = (!fits && overflow != (Overflow::Visible, Overflow::Visible))
                 .then(|| content_size(&node, kernel));
-            // An ancestor hint may change without touching the editor. Pass
-            // its effective value through native containment, or clear it to
-            // restore the platform default when the last declaration disappears.
             if node.node_type == NodeType::TextInput {
-                let spelling = node.spellcheck().map(|value| value.to_string());
-                if m.props.get("spellcheck") != spelling.as_ref() {
-                    if let Some(value) = spelling {
-                        batch.props(id, &[("spellcheck", value.clone())], &[]);
-                        m.props.insert("spellcheck", value);
-                    } else {
-                        batch.props(id, &[], &["spellcheck"]);
-                        m.props.remove("spellcheck");
+                for (name, hint) in [
+                    ("spellcheck", node.spellcheck()),
+                    ("writingSuggestions", node.writing_suggestions()),
+                ] {
+                    let next = hint.map(|value| value.to_string());
+                    if m.props.get(name) != next.as_ref() {
+                        if let Some(value) = next {
+                            batch.props(id, &[(name, value.clone())], &[]);
+                            m.props.insert(name, value);
+                        } else {
+                            batch.props(id, &[], &[name]);
+                            m.props.remove(name);
+                        }
                     }
                 }
             }

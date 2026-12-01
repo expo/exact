@@ -789,16 +789,8 @@ pub fn node<D: DataSource>(runner: &Runner<D>, id: u32) -> String {
     }
     // A scroller's terms for its host's writer (LLP 1123 D13, D14), each top right bottom left
     if let Some(t) = kernel.scroll_terms(node.key) {
-        let edges = |v: [f32; 4]| v.map(|x| num(x as f64).to_string()).join(",");
-        let _ = write!(
-            s,
-            ",\"scrollTerms\":{{\"reach\":[{}],\"reserved\":[{}],\"keyboard\":[{}],\"bandReaches\":[{}],\"container\":[{}]}}",
-            edges(t.reach),
-            t.reserved.map(|r| r.map_or("null".into(), |x| num(x as f64).to_string())).join(","),
-            edges(t.keyboard),
-            t.band_reaches.map(|b| b.to_string()).join(","),
-            t.container.map(|c| c.to_string()).join(",")
-        );
+        s.push_str(",\"scrollTerms\":");
+        crate::json::scroll_terms(&t, &mut s);
     }
     // A non-scrolling box's reach (LLP 1123 D13) where it reaches on some edge, each top right
     // bottom left
@@ -806,11 +798,8 @@ pub fn node<D: DataSource>(runner: &Runner<D>, id: u32) -> String {
         .box_reach(node.key)
         .filter(|r| r.iter().any(|&x| x != 0.0))
     {
-        let _ = write!(
-            s,
-            ",\"reach\":[{}]",
-            r.map(|x| num(x as f64).to_string()).join(",")
-        );
+        s.push_str(",\"reach\":");
+        crate::json::edges(r, &mut s);
     }
     // A box's extension (LLP 1123 D13): how far its picture is mirrored past its border box, each
     // top right bottom left
@@ -1233,6 +1222,9 @@ fn delivery<D: DataSource>(runner: &Runner<D>, s: &mut String) {
     s.push_str(",\"buildNumber\":");
     quote(&d.build_number, s);
     let _ = write!(s, ",\"production\":{}", d.production);
+    s.push_str(",\"refusedReason\":");
+    quote(&d.refused_reason, s);
+    let _ = write!(s, ",\"refusedSeq\":{}", d.refused_seq);
     s.push_str(",\"L\":");
     quote(&d.store.to_string(), s);
     s.push_str(",\"E\":[");
@@ -1341,7 +1333,32 @@ fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String {
     if after_key(request, "dropStream").is_some() {
         return error("drop stream is unavailable on this host");
     }
-    if let Some(source) = field_str(request, "failSource") {
+    if let Some(source) = field_str(request, "answerSource") {
+        let value: serde_json::Value = match serde_json::from_str(full_request) {
+            Ok(v) => v,
+            Err(e) => return error(&e.to_string()),
+        };
+        let Some(answer) = value["faults"].get("value") else {
+            return error("answer source needs a JSON value");
+        };
+        let Some(row) = runner
+            .plan()
+            .sources
+            .iter()
+            .find(|s| runner.plan().str(s.name) == source)
+        else {
+            return error(&format!(
+                "answer source {source}: the app has no source `{source}`"
+            ));
+        };
+        if let Err(e) = crate::entry::decode_source_answer(runner.plan(), row.ty, answer) {
+            return error(&format!("answer source {source}: {e}"));
+        }
+        if let Err(e) = table.answer_source(&source, answer.clone()) {
+            return error(&e);
+        }
+        runner.announce_source(&source);
+    } else if let Some(source) = field_str(request, "failSource") {
         let value: serde_json::Value = match serde_json::from_str(full_request) {
             Ok(v) => v,
             Err(e) => return error(&e.to_string()),

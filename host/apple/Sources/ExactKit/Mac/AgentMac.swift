@@ -840,14 +840,11 @@ extension Agent {
             // constructor for them; a gesture CGEvent carries the zoom fields.
             guard Agent.privateEvents else { return Agent.developmentOnly("tap pinch") }
             guard scale.isFinite, scale > 0 else { return ["malformed": true, "error": "pinch: expected a positive finite scale"] }
-            let point = (req["at"] as? [Double]).map { v.convert(CGPoint(x: $0[0], y: $0[1]), to: nil) } ?? p
-            let screen = win.convertPoint(toScreen: point)
-            let target = win.contentView?.hitTest(point) ?? v
-            let place = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.height ?? 0) - screen.y)
+            let target = win.contentView?.hitTest(p) ?? v
             var previous = 1.0
             for step in 0...9 {
                 let factor = step == 0 || step == 9 ? previous : 1 + (scale - 1) * Double(step) / 8
-                guard let e = Agent.magnifyEvent(at: place, delta: factor / previous - 1, phase: step == 0 ? 1 : step == 9 ? 4 : 2) else { return ["error": "no magnify event"] }
+                guard let e = Agent.magnifyEvent(at: p, in: win, delta: factor / previous - 1, phase: step == 0 ? 1 : step == 9 ? 4 : 2) else { return ["error": "no magnify event"] }
                 target.magnify(with: e)
                 previous = factor
             }
@@ -905,6 +902,11 @@ extension Agent {
         }
         PartLanding.delivered = true
         PartLanding.point = p
+        #if EXACT_INSPECT
+        let windowDrag = TitleBarAreaMac.windowServerMoves(win, at: p) // read before the click changes anything
+        #else
+        let windowDrag = false
+        #endif
         for clicks in 1...count {
             let t = ProcessInfo.processInfo.systemUptime
             let eventNumber = AgentMouseRelease.nextEventNumber()
@@ -929,6 +931,8 @@ extension Agent {
             }
         }
         var reply: [String: Any] = ["tapped": Int(v.id), "at": at, "delivery": "platform"]
+        // A person's click there may move the window and reach no node (`TitleBarAreaMac.windowServerMoves`).
+        if windowDrag { reply["windowDrag"] = true }
         // Its middle reaches a control inside it: the click landed beside it.
         if let avoided { reply["avoided"] = ["middle": [Agent.r2(center.x), Agent.r2(center.y)], "pressing": avoided.pressing ?? NSNull(), "what": avoided.described] as [String: Any] }
         return reply
