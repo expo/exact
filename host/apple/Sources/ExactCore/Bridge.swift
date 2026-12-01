@@ -390,11 +390,8 @@ package final class Runtime {
     /// Rebind retiring list rows to new items (LLP 1078): the presenter
     /// resets what it keeps by view on each `renew`.
     package func useRowReuse(_ on: Bool) {
-        rowReuse = on
         self.on { () -> Void in _ = exact_row_reuse(rt, on ? 1 : 0) }
     }
-    /// Whether the runner rebinds list rows, as last set.
-    package private(set) var rowReuse = false
     /// The modes of the boots after this call: flat nodes (LLP 1171 D4), stage 5's owner layout (LLP 1123, "stage
     /// 5, the switch"), and whether the host marks the person's acts, so the session keeps the budget of geometry
     /// corrections (LLP 1123 D6).

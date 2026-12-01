@@ -28,9 +28,9 @@ final class TextRasterizer {
     /// mounted and scrolled at 31–35 fps, where AppKit drawing the cells into
     /// their layers' own backing stores made 51–58. Smaller text draws.
     static let minPixels: CGFloat = 16384
-    /// Pixels, for text in a kept list row (`NodeView.inKeptRow`): a row of a
-    /// list that windows its rows and rebinds them. Its rows stay built while
-    /// they scroll in and out, so a surface is made once and shown at every
+    /// Pixels, for text in a kept list row (`NodeView.inKeptRow`): a row its
+    /// windowed list has rebound to another item. Such a row stays built as
+    /// it scrolls in and out, so a surface is made once and shown at every
     /// pass, where drawn text is drawn again on the main thread whenever
     /// AppKit redisplays it:
     /// a library grid's 556 card labels (125×32 and 125×20 points, just under
@@ -307,23 +307,31 @@ extension NodeView {
         return !paintsVisibleInlineRun
     }
 
-    /// Bumped by every mount (`prepareToMount(under:)`) and by row reuse
-    /// turning on or off: an `inKeptRow` from an earlier epoch is stale.
+    /// Bumped by every mount (`prepareToMount(under:)`), removal and first
+    /// renewal: an `inKeptRow` from an earlier epoch is stale.
     nonisolated(unsafe) static var mountEpoch: UInt64 = 0
 
-    /// Whether this node is in a row of a list that windows its rows and
-    /// rebinds them (`ListHosting.owns`, row reuse on), where its text
-    /// rasterizes from `TextRasterizer.minPixelsInList`. Each node is told
-    /// the node it mounts under, and the answer follows those parents, kept
-    /// until the next mount. Not an eager list's rows, which keep every
-    /// label they showed, nor rows while VoiceOver or Switch Control turns
-    /// reuse off, which build anew as a fling passes them: their surfaces
-    /// would be made on the main thread, a row at a time.
+    /// Whether this node is in a row its windowed list (`ListHosting.owns`)
+    /// has rebound to another item (LLP 1078), where its text rasterizes
+    /// from `TextRasterizer.minPixelsInList`. Other text keeps `minPixels`:
+    /// rows built anew (a row the runner never rebinds, as one holding a
+    /// text input; every row while VoiceOver or Switch Control turns reuse
+    /// off; a row not yet rebound), which a fling builds as it passes them,
+    /// a surface per label on the main thread; an eager list's, which keeps
+    /// every label it showed; and a native table's (`TableRowCell` mounts
+    /// its row under no parent), the narrow-cell case `minPixels` was
+    /// measured on. The answer follows the parents each node was mounted
+    /// under to the first list, and holds until the next epoch.
     var inKeptRow: Bool {
         if let kept = keptRowCache, kept.epoch == NodeView.mountEpoch { return kept.kept }
-        var kept = false
-        if let parent = mountParent, let presenter {
-            kept = (presenter.session?.runtime.rowReuse == true && presenter.collections.owns(parent.id)) || parent.inKeptRow
+        var kept = false, node = self, seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
+        // A stale parent can name a descendant: the walk ends where it began.
+        while let parent = node.mountParent, seen.insert(ObjectIdentifier(parent)).inserted {
+            if parent.kind == "list" {
+                kept = node.renewals > 0 && presenter?.collections.owns(parent.id) == true
+                break
+            }
+            node = parent
         }
         keptRowCache = (NodeView.mountEpoch, kept)
         return kept

@@ -52,7 +52,6 @@ enum RowReuse {
         let apply = { [weak session] in
             guard let session else { return }
             session.runtime.useRowReuse(!workspace.isVoiceOverEnabled && !workspace.isSwitchControlEnabled)
-            NodeView.mountEpoch &+= 1 // which rows are kept (`inKeptRow`)
         }
         apply()
         session.presenter.rowReuseWatch = [
@@ -120,6 +119,7 @@ extension NodeView {
     /// What this view keeps beyond its props and style, as a new view has it.
     fileprivate func renew() {
         renewals &+= 1
+        if renewals == 1 { NodeView.mountEpoch &+= 1 } // its row is now kept (`inKeptRow`)
         holdGone()
         lookState(hovered: false, focus: false)
         if pressed { pressed = false }
