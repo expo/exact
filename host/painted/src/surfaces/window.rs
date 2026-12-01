@@ -50,10 +50,13 @@ impl Surfaces {
     }
 
     pub(super) fn window_canvas(&self) -> Option<u32> {
+        // An HWND that has presented through a flip-model swap chain cannot
+        // switch back to the CPU window upload after detaching the swap chain.
+        // Keep overlay windows on readback even when they have no cutout.
         if self
             .window_owner
             .as_ref()
-            .is_some_and(|window| window.unpainted_rect().is_some())
+            .is_some_and(exact_ink::device::d3d11::Window::has_unpainted)
         {
             return None;
         }
@@ -89,9 +92,6 @@ impl<D: DataSource> Presenter<D> {
             self.attach_painter_window(window.clone(), window_pixels(self))?;
         }
         self.surfaces.window_owner = Some(window.clone());
-        if window.unpainted_rect().is_some() {
-            self.surfaces.detach_window_canvas();
-        }
         if let Some(mut direct) = self.surfaces.direct_window.take() {
             let frame = direct.frame(self);
             self.surfaces.direct_window = Some(direct);

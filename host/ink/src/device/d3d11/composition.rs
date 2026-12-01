@@ -116,6 +116,11 @@ impl Window {
         self
     }
 
+    /// The window reserves system chrome, even while the cutout is empty.
+    pub fn has_unpainted(&self) -> bool {
+        self.unpainted.is_some()
+    }
+
     /// The physical client region the OS paints itself, when it owns one.
     pub fn unpainted_rect(&self) -> Option<[i32; 4]> {
         self.unpainted.as_ref().and_then(|read| read())
