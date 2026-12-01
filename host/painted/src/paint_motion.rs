@@ -303,9 +303,10 @@ impl<D: DataSource> Host<D> {
             let entry = self.presented.entry(view).or_insert(base);
             if let Some(i) = svg_slot(p.property) {
                 // A shape's first sample is its committed geometry, which the
-                // paint without one already shows.
-                presented_changed |= entry.svg[i].is_some();
-                entry.svg[i] = Some(p.value.x as f32);
+                // paint without one already shows; a repeat changes nothing.
+                let value = p.value.x as f32;
+                presented_changed |= entry.svg[i].is_some_and(|was| was != value);
+                entry.svg[i] = Some(value);
                 continue;
             }
             presented_changed = true;
