@@ -266,6 +266,7 @@ pub fn project_tree<D: DataSource>(
         handlers,
         presses,
         &lazy,
+        runner.waiting_routes(),
         font_names_for_runner(runner),
         None,
         writing,
@@ -351,6 +352,7 @@ fn walk<D: DataSource>(
         handlers,
         presses,
         &lazy,
+        runner.waiting_routes(),
         font_names_for_runner(runner),
         computed,
         Writing {
@@ -384,6 +386,7 @@ fn write<S: Source>(
     handlers: SortedMap<ViewId, Vec<EventKind>>,
     presses: SortedMap<ViewId, bool>,
     lazy: &dyn Fn(ViewId) -> bool,
+    unbuilt: &[ViewId],
     fonts: Vec<String>,
     computed: Option<Computed>,
     writing: Writing<'_>,
@@ -408,6 +411,7 @@ fn write<S: Source>(
         handlers,
         presses,
         lazy,
+        unbuilt,
         routes: before.routes,
         bars: before.bars,
         sites: SortedSet::new(),
@@ -461,7 +465,7 @@ fn isolation<S: Source>(src: &S, roots: &[ViewId]) -> SortedMap<ViewId, Child> {
         let children = src.children(id);
         let exclusion = children.iter().any(|c| {
             src.facts(*c).is_some_and(|c| {
-                c.style.position_type == exact_kernel::PositionType::Absolute
+                c.style.position_type.is_out_of_flow()
                     && c.style.wrap_flow == exact_kernel::WrapFlow::Both
             })
         });
@@ -512,7 +516,11 @@ fn animations(style: &exact_kernel::StyleProps, keyframes: &mut SortedMap<String
         for a in style.animation.0.iter().chain(&style.rare.exit_animation.0) {
             let name = (link.name)(a, press);
             if keyframes.get(&name).is_none() {
-                let rule = format!("@keyframes {}{{{}}}", name, (link.body)(a, press));
+                let rule = format!(
+                    "@keyframes {}{{{}}}",
+                    css::keyframes_rule_name(&name),
+                    (link.body)(a, press)
+                );
                 keyframes.insert(name, rule);
             }
         }
@@ -638,6 +646,7 @@ struct Walk<'r, 'w, S: Source> {
     /// Whether an image's view is a row's, which loads as the row comes into
     /// view (`loading="lazy"`, LLP 1048.007 D5, as the JS build writes it).
     lazy: &'r dyn Fn(ViewId) -> bool,
+    unbuilt: &'r [ViewId],
     routes: SortedMap<ViewId, Route>,
     /// The headers marked as their route's bar ([`bar_header`]).
     bars: SortedSet<ViewId>,
@@ -798,7 +807,7 @@ impl<S: Source> Walk<'_, '_, S> {
             | (u16::from(node.style.isolation == exact_kernel::Isolation::Isolate) << 6)
             | (u16::from(node.is_root) << 7)
             | (u16::from(node.style.mask.has(exact_kernel::StyleId::LayoutTransition)) << 8)
-            | (u16::from(node.style.position_type == exact_kernel::PositionType::Absolute) << 9)
+            | (u16::from(node.style.position_type.is_out_of_flow()) << 9)
             | (u16::from(node.style.wrap_flow == exact_kernel::WrapFlow::Both) << 10)
             | (u16::from(node.node_type == exact_kernel::NodeType::Text) << 11)
             | (u16::from(matches!(
@@ -937,6 +946,9 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         if self.sites.contains(&id) {
             attrs.push(("data-exact-site".into(), None));
+        }
+        if self.unbuilt.contains(&id) {
+            attrs.push(("data-exact-unbuilt".into(), None));
         }
         if element == "img" {
             attrs.push(("decoding".into(), Some("async".into())));

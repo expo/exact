@@ -3,9 +3,9 @@ import { viewChildren } from "./navigation.js";
 // the JS target carries them): `exact.agentSettled(request)` answers what
 // `scripts/agent.mjs web` asks. Input and screenshots stay the carrier's own
 // (CDP). Loaded only under `?agent`; never part of an app's boot bytes.
-import names, { types } from './names.js';
+import names, { types, sourceTypes } from './names.js';
 import { replacement } from './checkpoint.js';
-import { pieces, pageHistory, Head, navigateRoot, Tasks, journal, unopened, busy as busyIds } from './rt.js';
+import { pieces, pageHistory, Head, navigateRoot, Tasks, journal, unopened, busy as busyIds, sourceChanged } from './rt.js';
 import * as perf from './perf.js';
 import { resourceKey } from './resource-inspection.js';
 import { deliveryFacts } from './facts.js';
@@ -141,7 +141,7 @@ export function install(exact, { passive = false } = {}) {
     if (el.dataset.testid) props.testId = el.dataset.testid;
     // Keep the semantic element as the runner's tree does, including the header a platform bar projects.
     if (SEMANTIC_TAGS.test(el.localName) && el.namespaceURI === 'http://www.w3.org/1999/xhtml') props.semanticTag = el.localName;
-    if (el.tagName === 'IMG') props.imageSource = el.dataset.symbolSource ?? el.dataset.appSrc ?? el.getAttribute('src') ?? '';
+    if (el.tagName === 'IMG') props.imageSource = el.dataset.symbolSource ?? el.dataset.appSrc ?? el.$unhashedSrc ?? el.getAttribute('src') ?? '';
     // A role the host gives is no prop: a sheet's `dialog` (below) and a menu row's `menuitem` (menu-rows.js).
     const hostRole = el.hasAttribute('data-exact-dialog') || el.hasAttribute('data-exact-menuitem');
     if (el.tagName === 'BUTTON' && (!el.hasAttribute('role') || hostRole)) props.accessibilityRole = 'button';
@@ -497,7 +497,7 @@ export function install(exact, { passive = false } = {}) {
         // request in flight, each answer's `then` landed — at the clock as it stands, no timer fired. A test's
         // first step waits for it (habits, pomodoro, kanban: storage opened after the first step).
         if (req.data) {
-          const end = performance.now() + 20000, busy = () => exact.inflight.n > unwaited(), activating = () => exact.resources.some(r => r.waiting);
+          const end = performance.now() + 20000, busy = () => exact.inflight.n > unwaited(), activating = () => exact.resources.some(r => r.waiting) || (exact.mutations ?? []).some(m => m.waiting);
           for (let round = 0; round < 16; round++) {
             while ((busy() || activating()) && performance.now() < end) await new Promise(r => setTimeout(r, 5));
             if (activating() || busy()) return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
@@ -684,7 +684,7 @@ export function install(exact, { passive = false } = {}) {
         const keyboard = { visible: overlap > 0, overlap: Math.round(overlap * 100) / 100, policy: document.querySelector('[interactiveWidget]')?.getAttribute('interactiveWidget') ?? 'resizes-visual', interactive: false };
         const media = [...document.querySelectorAll('#exact-root video, #exact-root audio')].map(el => ({ id: id(el), state: { currentTime: el.currentTime, duration: Number.isFinite(el.duration) ? el.duration : null, paused: el.paused, muted: el.muted, volume: el.volume, playbackRate: el.playbackRate, readyState: el.readyState, videoWidth: el.videoWidth, videoHeight: el.videoHeight, src: el.currentSrc, error: el.error ? { code: el.error.code, message: el.error.message } : null, renderer: el.constructor.name } }));
         // The active head's fields, `null` where none is set, as the runner's `state.head` (agent.rs).
-        const head = { ...Object.fromEntries(['title', 'description', 'image', 'canonical', 'robots', 'status'].map(k => [k, Head['head' + k[0].toUpperCase() + k.slice(1)] ?? null])), edited: Head.headEdited === 'true' };
+        const head = { ...Object.fromEntries(['title', 'description', 'image', 'canonical', 'robots', 'themeColor', 'status'].map(k => [k, Head['head' + k[0].toUpperCase() + k.slice(1)] ?? null])), edited: Head.headEdited === 'true' };
         // The drive's app storage (trivia F7): none unless it names a scratch store, as storage-environment.js's `storageKey`.
         const store = new URL(performance.getEntriesByType?.('navigation')[0]?.name ?? location.href).searchParams.get('storage');
         const storage = passive ? { available: true, store: 'page', message: "the page's own storage, which an attached session neither reads nor writes" } : store == null ? { available: false, code: 'agent', message: 'storage is unavailable in agent mode unless the drive names a scratch store (--storage <name>)' } : { available: true, store };
@@ -721,7 +721,7 @@ export function install(exact, { passive = false } = {}) {
       case 'cancel': return exact.calls ? exact.calls.cancel(req.id) : { error: 'cancel: this app declares no tool' };
       case 'launchEntry': if (req.launch === 'call' && exact.calls) { const [, tool, args] = String(req.entry ?? '').trim().match(/^(\S+)\s*(.*)$/s) ?? []; return { ...exact.calls.call({ tool, args: args || '{}', door: req.door ?? 'agent', cold: true }), cold: true }; }
         return exact.extensions?.launch ? exact.extensions.launch(req) : { error: `--${req.launch}: this app reads no module` }; // LLP 1133.004 §7
-      case 'prefer': { if (req.faults) return 'dropStream' in req.faults ? dropStreams(req.faults.dropStream) : faultOp(req.faults); if (req.extension || req.permission) return exact.extensions ? exact.extensions.prefer(req, "drive") : { error: 'prefer: this app reads no module' }; if (req.midi) return exact.midi ? exact.midi.prefer(req.midi) : { error: 'prefer midi: this plan keeps no MIDI queue' }; const pins = Object.entries(req.mode ?? {}), why = req.mode && (exact.modes ? exact.modes.check(pins) : pins.length > 0 && `${pins.map(([a, v]) => `\`${a}=${v}\``).join(" ")} names an axis or value the app's design lacks, or an axis twice`); if (why) return { error: `prefer mode: ${why}` }; try { const facts = (exact.page ?? ownPage()).prefer(req.page ?? {}); if (req.page?.['root-font-size'] !== undefined) dispatchEvent(new Event('resize')); if (req.page?.['visibility-state'] !== undefined) exact.foreground?.(facts['visibility-state'] !== 'hidden'); const fold = !req.fold ? foldEnv() : exact.fold ? exact.fold.prefer(req.fold) : preferFold(Object.keys(req.fold).length ? req.fold : null); const display = req.media?.['display-mode']; if (display != null) (exact.displayMode?.prefer ?? preferDisplayMode)(display); if (req.mode) exact.modes?.set(pins); if (req.fold) dispatchEvent(new Event(FOLD_EVENT)); return { page: facts, fold, ...(req.mode ? { mode: exact.modes?.read() ?? {} } : {}) }; } catch (e) { return { error: e.message, ...(e.malformed === true ? { malformed: true } : {}) }; } } // @ref LLP 1121 D13 — the mode group: checked before any fact is set, set after the rest
+      case 'prefer': { if (req.faults) { if ('dropStream' in req.faults) return dropStreams(req.faults.dropStream); globalThis.__exactSourceTypes = sourceTypes; const out = faultOp(req.faults); if (req.faults.answerSource !== undefined && !out.error) exact.commit(() => { for (const r of exact.resources) if (r.source === req.faults.answerSource) sourceChanged(r, 'answer source'); }, 'answer source'); return out; } if (req.extension || req.permission) return exact.extensions ? exact.extensions.prefer(req, "drive") : { error: 'prefer: this app reads no module' }; if (req.midi) return exact.midi ? exact.midi.prefer(req.midi) : { error: 'prefer midi: this plan keeps no MIDI queue' }; const pins = Object.entries(req.mode ?? {}), why = req.mode && (exact.modes ? exact.modes.check(pins) : pins.length > 0 && `${pins.map(([a, v]) => `\`${a}=${v}\``).join(" ")} names an axis or value the app's design lacks, or an axis twice`); if (why) return { error: `prefer mode: ${why}` }; try { const facts = (exact.page ?? ownPage()).prefer(req.page ?? {}); if (req.page?.['root-font-size'] !== undefined) dispatchEvent(new Event('resize')); if (req.page?.['visibility-state'] !== undefined) exact.foreground?.(facts['visibility-state'] !== 'hidden'); const fold = !req.fold ? foldEnv() : exact.fold ? exact.fold.prefer(req.fold) : preferFold(Object.keys(req.fold).length ? req.fold : null); const display = req.media?.['display-mode']; if (display != null) (exact.displayMode?.prefer ?? preferDisplayMode)(display); if (req.mode) exact.modes?.set(pins); if (req.fold) dispatchEvent(new Event(FOLD_EVENT)); return { page: facts, fold, ...(req.mode ? { mode: exact.modes?.read() ?? {} } : {}) }; } catch (e) { return { error: e.message, ...(e.malformed === true ? { malformed: true } : {}) }; } } // @ref LLP 1121 D13 — the mode group: checked before any fact is set, set after the rest
       default: return { error: `${req.op} is not carried by the JS target` };
     }
   };

@@ -624,7 +624,7 @@ pub(crate) fn apply(
     block.tactic.apply(s);
     let _env = crate::style::LayoutEnv::set(arena.env());
     cyclic(block, s);
-    let in_flow = s.position != Position::Absolute;
+    let in_flow = !s.position.is_out_of_flow();
     if s.position == Position::Static {
         s.position = Position::Relative;
     }
@@ -842,11 +842,10 @@ impl Kernel {
             }
         }
         self.block_changed(slot, before);
-        // Under the owner layout an owner's root is skipped in the walk for the scroller at a
-        // covered box's bottom (`cover.rs`), so the covered box above lays its bottom out again
-        // when this box becomes an owner or stops being one, whatever its block
-        let owner_layout = self.arena.observations.owner_layout;
-        if owner_layout && was_owner != owns(&self.arena, slot) {
+        // A box its host gave a block is skipped in the walk for the scroller at a covered box's
+        // bottom (`cover.rs`), being out of its parent's layout, so the covered box above lays its
+        // bottom out again when this box gains such a block or gives it back
+        if was_owner != owns(&self.arena, slot) {
             if let Some(layout) = self.layout.as_deref_mut() {
                 super::cover::chain_changed(&self.arena, layout, slot);
             }

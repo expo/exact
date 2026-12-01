@@ -353,9 +353,9 @@ function agentReply(request) {
             stream.retrying = { attempt, inMs: Math.max(0, Math.round(at - performance.now())), error };
           }
         }
-        /* a long poll's backoff (LLP 1016.000 D8), which only the page sees */ const faults = globalThis.__exactFaults?.entries;
+        /* a long poll's backoff (LLP 1016.000 D8), which only the page sees */ const faults = globalThis.__exactFaults?.entries?.filter((f) => f.family !== "source");
         if (faults?.length) {
-          st.faults = faults;
+          st.faults = [...(st.faults ?? []), ...faults];
         }
         // LLP 1103 D3 (faults.js keeps the table there)
         const r2 = (x) => Math.round(x * 100) / 100;
@@ -491,6 +491,7 @@ function agentReply(request) {
           return batch.error == null ? tagged({ dropped: true }) : { error: batch.error };
         }
         if (request.faults) {
+          if ("failSource" in request.faults || "passSource" in request.faults || "answerSource" in request.faults) return tagged(ask(request));
           return loadAfterPaint("./faults.js", "faults").then((m) => tagged(m.faultOp(request.faults)));
         }
         /* LLP 1103 D3: a fetch fault, a form of `prefer` */
@@ -622,7 +623,7 @@ function agentReply(request) {
       case "type": {
         const frame = views.get(request.id);
         if (frame?.hasAttribute("navigationBack") && request.key == null) {
-          const batch = globalThis.exact.navigate(request.text ?? "");
+          const batch = globalThis.exact.navigate(request.text ?? "", true);
           return {
             typed: request.id,
             delivery: "recognized",

@@ -30,7 +30,7 @@ export function helperClassifications(group) {
       "Contrast::keyword DisplayMode::keyword even_segments Fold::validate Gamut::keyword Geometry::field Geometry::of Geometry::restore Hover::keyword " +
       "Pointer::keyword Posture::from_bits Posture::from_keyword Posture::keyword Preferences::bits Preferences::color_scheme Preferences::from_bits ScreenReader::from_bits ScreenReader::keyword Update::keyword " +
       "Viewport::field Viewport::sized Viewport::validate"],
-    ["runner:runner/src/wakelock.rs", "bound bound_prop holders"],
+    ["runner:runner/src/wakelock.rs", "bound bound_prop delivery_holders holders Runner::delivery_held"],
   ]),
   group("picker results", ["one-shot"], "current picker/share request and its app file roots", "UI-owned",
     "The named public runner-crate source is the picker results API or its value/admission helper. host/painted/src/picker.rs configures app file roots and copies/selects paths for the current picker/share. Persistent copies are separate from the UI continuation receiving them.", [
@@ -202,8 +202,9 @@ export function helperClassifications(group) {
     ["painted:host/painted/src/canvas/requests.rs", "CanvasHost::journal"],
   ]),
   group("session lifecycle", ["one-shot"], "host/session startup and platform configuration", "UI-owned",
-    "canvas/jni_start.rs starts or adopts the process's canvas session; canvas/tls.rs installs its Android trust provider; canvas/jni_extensions.rs retires idle HTTP pools on Android network changes.", [
-    ["painted:host/painted/src/canvas/jni_start.rs", "Java_dev_exact_canvas_Native_adopt Java_dev_exact_canvas_Native_start Java_dev_exact_canvas_Native_startAsync"],
+    "canvas/jni_start.rs starts or adopts the process's canvas session and binds its APK AssetManager; snapshot/jni.rs binds the APK AssetManager for widget renders; canvas/tls.rs installs its Android trust provider; canvas/jni_extensions.rs retires idle HTTP pools on Android network changes.", [
+    ["painted:host/painted/src/canvas/jni_start.rs", "Java_dev_exact_canvas_Native_adopt Java_dev_exact_canvas_Native_assets Java_dev_exact_canvas_Native_start Java_dev_exact_canvas_Native_startAsync"],
+    ["painted:host/painted/src/snapshot/jni.rs", "Java_dev_exact_widgets_Native_assets"],
     ["painted:host/painted/src/canvas/tls.rs", "initialize Java_dev_exact_canvas_Native_trust"],
     ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_resetHttpPool reset_http_pool"],
     ["runner:runner/src/launch_env.rs", "value"],

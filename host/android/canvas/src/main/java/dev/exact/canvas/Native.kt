@@ -18,6 +18,8 @@ object Native {
     /** Bind the application JVM before any host starts TLS work. The host keeps [context] for the process and gives
      * it to a GPU artifact's initialization entry (LLP 1009 D11), so it is the application's, never an activity's. */
     @JvmStatic external fun trust(context: android.content.Context)
+    /** Bind the APK's `AssetManager` so entry-zero assets read directly from the APK without launch-time extraction. */
+    @JvmStatic external fun assets(manager: android.content.res.AssetManager)
     /** Boot the app's host on the calling thread, in a window of this size in pixels ([window] told its insets);
      * whether it booted. Where a host already runs on this thread (the activity was made again in this process,
      * LLP 1115.001 D15.1) nothing boots: that host is adopted in this window, and paints everything again for the
@@ -419,6 +421,8 @@ object Native {
     @JvmStatic external fun underAgent(name: String): Boolean
     /** Whether the session's storage is a drive's and not the app's own ([ExtensionContext.scratch]). Any thread. */
     @JvmStatic external fun scratchStorage(): Boolean
+    /** Whether a native extension currently holds warm OTA replacement (LLP 1030.003 D5). */
+    @JvmStatic external fun holdReplacement(key: String, held: Boolean)
     /** A package's call of the app's handler, `{"extension", "handle", "handler", "args"}` (LLP 1133.016 D15 item 1):
      *  its number, or -1 with no session; [invoked] reads its answer. */
     @JvmStatic external fun invoke(body: String): Int

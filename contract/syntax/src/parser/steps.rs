@@ -119,6 +119,7 @@ impl Parser {
                 && !matches!(
                     s,
                     Step::FailFetch { .. }
+                        | Step::FailSource { .. }
                         | Step::AnswerFetch { .. }
                         | Step::AnswerStream { .. }
                         | Step::AnswerSource { .. }
@@ -171,6 +172,7 @@ impl Parser {
                 Step::Rotate { .. } => Some("`rotate` waits for the scene on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Fold { .. } => Some("`fold` waits for the simulator hinge on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Background { .. } => Some("`background` waits on iOS and the wall clock, so it cannot run in a `perf` block".to_string()),
+                Step::Session { .. } => Some("a `perf` block measures one session's work: put `session` before the block".to_string()),
                 // `clock +N real`, `clock held` and `clock until` let real
                 // time pass while the agent's clock stands.
                 Step::Clock { arg, .. }
@@ -501,7 +503,7 @@ impl Parser {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `screenshot`, `fail fetch`, `answer fetch`, `answer source`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `stored`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `session`, `screenshot`, `fail fetch`, `answer fetch`, `answer source`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `stored`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
@@ -1037,7 +1039,8 @@ impl Parser {
                 self.next();
                 Step::BeforeData { span }
             }
-            // @ref LLP 1103 D3 — `fail fetch "<prefix>" [times N]`, `pass fetch|stream "<prefix>"`.
+            // @ref LLP 1103 D3 — `fail fetch "<prefix>" [times N]`, `fail source <name> ["<message>"] [times N]`,
+            // `pass fetch|stream "<prefix>"`, `pass source <name>`.
             "pass" => {
                 if self.at_ident("fetch") {
                     self.next();
@@ -1051,36 +1054,68 @@ impl Parser {
                         prefix: self.launch_str("pass stream", "the URL prefix a stream starts with")?,
                         span,
                     }
+                } else if self.at_ident("source") {
+                    self.next();
+                    let source = self.source_fault_name("pass source")?;
+                    Step::PassSource { source, span }
                 } else {
                     return self.err(
                         "syntax-expected-step",
-                        "`pass` takes `fetch` or `stream`: `pass fetch \"https://api.example.com/\"` or `pass stream \"https://api.example.com/\"`",
+                        "`pass` takes `fetch`, `stream`, or `source`: `pass fetch \"https://api.example.com/\"`, `pass stream \"https://api.example.com/\"`, or `pass source loadItems`",
                     );
                 }
             }
             "fail" => {
-                if !self.at_ident("fetch") {
+                if self.at_ident("source") {
+                    self.next();
+                    let source = self.source_fault_name("fail source")?;
+                    let message = if matches!(self.peek_kind(), TokenKind::Str(_)) {
+                        Some(self.str_lit("the error message")?)
+                    } else {
+                        None
+                    };
+                    let times = if self.at_ident("times") {
+                        self.next();
+                        let n = self.step_number("how many source calls fail, a positive whole number")?;
+                        if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
+                            return self.err(
+                                "syntax-expected-step",
+                                "`fail source … times` takes a positive whole number",
+                            );
+                        }
+                        Some(n as u32)
+                    } else {
+                        None
+                    };
+                    Step::FailSource {
+                        source,
+                        message,
+                        times,
+                        span,
+                    }
+                } else if self.at_ident("fetch") {
+                    self.next();
+                    let prefix = self.launch_str("fail fetch", "the URL prefix a fetch starts with")?;
+                    let times = if self.at_ident("times") {
+                        self.next();
+                        let n = self.step_number("how many fetches fail, a positive whole number")?;
+                        if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
+                            return self.err(
+                                "syntax-expected-step",
+                                "`fail fetch … times` takes a positive whole number",
+                            );
+                        }
+                        Some(n as u32)
+                    } else {
+                        None
+                    };
+                    Step::FailFetch { prefix, times, span }
+                } else {
                     return self.err(
                         "syntax-expected-step",
-                        "`fail` takes `fetch`: `fail fetch \"https://api.example.com/\"` (to fail a stream, write `answer stream` with a `fail \"...\"` row or non-2xx status)",
+                        "`fail` takes `fetch` or `source`: `fail fetch \"https://api.example.com/\"` or `fail source loadItems` (to fail a stream, write `answer stream` with a `fail \"...\"` row or non-2xx status)",
                     );
                 }
-                self.next();
-                let prefix = self.launch_str("fail fetch", "the URL prefix a fetch starts with")?;
-                let times = if self.at_ident("times") {
-                    self.next();
-                    let n = self.step_number("how many fetches fail, a positive whole number")?;
-                    if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
-                        return self.err(
-                            "syntax-expected-step",
-                            "`fail fetch … times` takes a positive whole number",
-                        );
-                    }
-                    Some(n as u32)
-                } else {
-                    None
-                };
-                Step::FailFetch { prefix, times, span }
             }
             "drop" => {
                 self.expect_word("stream")?;
@@ -1161,6 +1196,20 @@ impl Parser {
                     );
                 }
                 Step::Back { span }
+            }
+            "session" => {
+                let token = self.next();
+                let label = match token.kind {
+                    TokenKind::Ident(s) | TokenKind::Str(s) if !s.is_empty() => s,
+                    other => {
+                        return Err(SyntaxError {
+                            id: "syntax-expected-step",
+                            message: format!("`session` takes a session's label: `main`, a window's name (a link's `target`) or `window-<n>`, found {}", describe(&other)),
+                            span: token.span,
+                        })
+                    }
+                };
+                Step::Session { label, span }
             }
             "perf" => return self.perf_block(span),
             "screenshot" => Step::Screenshot {
@@ -1310,7 +1359,7 @@ impl Parser {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `secret`, `stored`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `session`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `secret`, `stored`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })
@@ -1318,6 +1367,28 @@ impl Parser {
         };
         self.newline()?;
         Ok(step)
+    }
+
+    fn source_fault_name(&mut self, verb: &str) -> R<String> {
+        let token = self.next();
+        let name = match token.kind {
+            TokenKind::Ident(s) | TokenKind::Str(s) => s,
+            other => {
+                return Err(SyntaxError {
+                    id: "syntax-expected-step",
+                    message: format!("`{verb}` takes a source name, found {}", describe(&other)),
+                    span: token.span,
+                })
+            }
+        };
+        if name.is_empty() || name.contains(['\t', '\r', '\n']) {
+            return Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: format!("`{verb}` takes a non-empty source name without tabs or newlines"),
+                span: token.span,
+            });
+        }
+        Ok(name)
     }
 }
 

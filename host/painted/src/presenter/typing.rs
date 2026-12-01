@@ -9,7 +9,7 @@ impl<D: DataSource> Presenter<D> {
     pub fn type_text(&mut self, id: ViewId, text: &str) -> Result<String, String> {
         if !self.alert_allows(id)
             || self.host.route_visibility(id).1
-            || events::css_hidden(self.host.kernel(), id, self.alert_root())
+            || events::css_hidden(self.host.kernel(), id, &self.alert_roots())
         {
             return Err(format!("view {id} is hidden or inert"));
         }
@@ -28,6 +28,11 @@ impl<D: DataSource> Presenter<D> {
             } else {
                 text.to_owned()
             };
+            let location = self
+                .host
+                .runner_mut()
+                .resolve_external(&location)
+                .map_err(|reason| format!("open {location}: {reason}"))?;
             let error = self
                 .host
                 .dispatch_at(id, Event::Navigate(location), self.host.now());
@@ -88,7 +93,7 @@ impl<D: DataSource> Presenter<D> {
         if self.focus() != Some(id)
             && self.focusable(id)
             && !self.host.route_visibility(id).1
-            && !events::css_hidden(self.host.kernel(), id, self.alert_root())
+            && !events::css_hidden(self.host.kernel(), id, &self.alert_roots())
         {
             if let Some(e) = self.set_focus(Some(id), now) {
                 return Err(e);
@@ -790,7 +795,7 @@ impl<D: DataSource> Presenter<D> {
             self.remote_key(id, (name, code, repeat), now_ms);
             return;
         }
-        if events::css_hidden(self.host.kernel(), id, self.alert_root()) {
+        if events::css_hidden(self.host.kernel(), id, &self.alert_roots()) {
             if name == "Tab" {
                 self.key_default(name, code, repeat, now_ms);
             }

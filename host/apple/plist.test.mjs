@@ -50,6 +50,7 @@ test('Bluetooth usage is localized on Apple and its background mode is iOS only'
   assert.doesNotMatch(infoPlist(app, false, { reach: { ...reach, backgroundModes: [] } }), /UIBackgroundModes/);
   assert.doesNotMatch(infoPlist(app), /NSBluetoothAlwaysUsageDescription|bluetooth-central/);
   assert.throws(() => infoPlist({ ...app, manifest: { host: { ios: { backgroundModes: ['bluetooth-central'] } } } }), /device.bluetooth-background.*device.bluetooth purpose/);
+  assert.throws(() => infoPlist({ ...app, manifest: { host: { ios: { backgroundModes: ['voip'] } } } }), /device.calls purpose.*device.microphone purpose/);
   for (const platform of ['ios', 'macos']) {
     const path = `host.${platform}.infoPlist.NSBluetoothAlwaysUsageDescription`;
     assert.equal(appleMetadataProblem(`${path}: not a known key`), `${path}: refused; write \`device.bluetooth purpose.<key>\``);
@@ -406,4 +407,43 @@ test('vendor keys reach the app bundle last and as typed, never a clip or the sa
   }
   assert.deepEqual(withVendorReach([], app.manifest).map(r => r.grant), ['Info.plist GADApplicationIdentifier (iOS)', ...Object.keys(macos).map(k => `Info.plist ${k} (macOS)`)]);
   assert.equal(withVendorReach(null, app.manifest), null);
+});
+
+test('host.ios.adAttribution writes SKAdNetworkItems and NSAdvertisingAttributionReportEndpoint on iOS only and keeps APPLE_KEY closed (#2403)', async () => {
+  const { readManifest } = await import('../../scripts/app.mjs');
+  const { withVendorReach } = await import('../../scripts/install-page.mjs');
+  const adAttribution = {
+    skAdNetworkIds: ['v9wttpbfk9.skadnetwork', 'cstr6suwn9.skadnetwork'],
+    reportEndpoint: 'https://appsflyer-skadnetwork.com/',
+  };
+  const app = { id: 'dev.exact.ads', displayName: 'Ads', name: 'ads', manifest: { host: { ios: { adAttribution } } } };
+  const ios = flat(infoPlist(app));
+  assert.match(ios, /<key>SKAdNetworkItems<\/key><array><dict><key>SKAdNetworkIdentifier<\/key><string>v9wttpbfk9\.skadnetwork<\/string><\/dict><dict><key>SKAdNetworkIdentifier<\/key><string>cstr6suwn9\.skadnetwork<\/string><\/dict><\/array>/);
+  assert.match(ios, /<key>NSAdvertisingAttributionReportEndpoint<\/key><string>https:\/\/appsflyer-skadnetwork\.com\/<\/string>/);
+  for (const other of [infoPlist(app, false, { tv: true }), infoPlist(app, false, { clip: true }), macInfoPlist(app)]) {
+    assert.doesNotMatch(other, /SKAdNetworkItems|NSAdvertisingAttributionReportEndpoint/);
+  }
+  assert.deepEqual(withVendorReach([], app.manifest).map(r => r.grant), [
+    'Info.plist SKAdNetworkItems (iOS)',
+    'Info.plist NSAdvertisingAttributionReportEndpoint (iOS)',
+  ]);
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-ad-attr-'));
+  try {
+    const save = (host) => writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Ads', app: { id: 'dev.exact.ads', name: 'Ads' }, host }));
+    save({ ios: { adAttribution } });
+    assert.deepEqual(readManifest(dir, 'ads').host.ios.adAttribution, adAttribution);
+    for (const [host, expected] of [
+      [{ ios: { infoPlist: { SKAdNetworkItems: [] } } }, /host\.ios\.infoPlist\.SKAdNetworkItems: refused; write `host\.ios\.adAttribution`/],
+      [{ ios: { infoPlist: { NSAdvertisingAttributionReportEndpoint: 'https://example.com' } } }, /host\.ios\.infoPlist\.NSAdvertisingAttributionReportEndpoint: refused; write `host\.ios\.adAttribution`/],
+      [{ ios: { adAttribution: { skAdNetworkIds: ['V9WTTPBFK9.skadnetwork'] } } }, /skAdNetworkIds\[0\]/],
+      [{ ios: { adAttribution: { skAdNetworkIds: ['v9wttpbfk9.skadnetwork', 'v9wttpbfk9.skadnetwork'] } } }, /duplicate identifier/],
+      [{ ios: { adAttribution: { reportEndpoint: 'http://example.com' } } }, /reportEndpoint/],
+      [{ ios: { adAttribution: { reportEndpoint: 'https://example.com/postback' } } }, /reportEndpoint/],
+      [{ ios: { adAttribution: { reportEndpoint: 'https://user@example.com' } } }, /reportEndpoint/],
+      [{ macos: { adAttribution } }, /adAttribution: not a known key/],
+    ]) {
+      save(host);
+      assert.throws(() => readManifest(dir, 'ads'), expected, JSON.stringify(host));
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

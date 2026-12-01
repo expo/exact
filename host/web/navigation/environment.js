@@ -92,11 +92,18 @@ export function onVisualViewport(fit) {
   addEventListener("resize", fit);
 }
 // Read CSS when the JS fold interfaces are absent (LLP 1078 D6). Share agent substitutes with agent-navigation.js; they change facts, not CSS env() resolution (D7).
+// Where the browser reports segments to script, that report alone is read: as the device opens, Safari on the iPhone Duo
+// (iOS 27.1 simulator) reports one segment to script while a segment media query read earlier still counts two and
+// `env(viewport-segment-*)` places none, until the frame's media queries are evaluated. Both read together would be two
+// segments with no rectangles, which ends a split for that moment.
 const r2 = (x) => Math.round(x * 100) / 100;
 function readFold() {
   const posture = globalThis.navigator?.devicePosture?.type ?? (foldMedia("(device-posture: folded)") ? "folded" : "continuous");
   const segments = globalThis.viewport?.segments;
-  if (Array.isArray(segments) && segments.length >= 2) {
+  if (Array.isArray(segments) && segments.length < 2) {
+    return { posture, cols: 1, rows: 1, rects: [] };
+  }
+  if (Array.isArray(segments)) {
     const rects = segments.map((s) => [
       s.x,
       s.y,
@@ -546,12 +553,19 @@ export function placeReporter(params, platform = globalThis) {
         throw new Error("seed: a whole number from 0 through 2^32 - 1 (4294967295)");
       }
       const preferred = launchPlatform(params);
+      const sourceFaults = params.has("failFetch") && typeof platform.__exactLaunchFaults === "string"
+        ? platform.__exactLaunchFaults.split(/\r?\n/).filter((line) => {
+            const payload = line.split("\t")[5];
+            if (!payload) return false;
+            try { return JSON.parse(payload)?.source === true; } catch { return false; }
+          }).join("\n")
+        : "";
       return [
         params.get("locale") ?? "en-US",
         params.get("timeZone") ?? "UTC",
         value,
         params.get("formatLocale") ?? "",
-        ...(preferred ? [preferred] : [])
+        ...(sourceFaults ? [preferred ?? "", sourceFaults] : preferred ? [preferred] : [])
       ].join("\0");
     }
     // Take a render's seed, 0, as its time facts do (host/web-js/build.mjs `exactTime`), since a draw there would count

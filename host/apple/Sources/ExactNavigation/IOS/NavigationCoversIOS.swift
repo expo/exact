@@ -44,14 +44,17 @@ extension NavigationHost {
               holder.superview === ownerMount(root) else { return [] }
         // Each shown route's box where CSS lays it out, within its logical parent (UIKit holds a tab's route at its
         // container's origin, sized to the page, which leaves out the panel's place; a parent with no box of its
-        // own leaves the frame as it is), and where its view is drawn
+        // own leaves the frame as it is), and where its view is drawn. Under the owner layout each is the route's
+        // block: its root lies inside the block, past what this clearance clears (LLP 1123 D3), so a box measured
+        // from the root would grow the clearance on every pass.
         let shown = primaryRoutes.filter { $0.viewIfLoaded?.window != nil && presenter.views[$0.node.id] === $0.node }
         let routes = shown.map { c in
             let parent = logicalParent(of: c.node) ?? root
-            let frame = parent.container.convert(c.node.frame, to: root), within = frame.intersection(parent.convert(parent.bounds, to: root))
+            let frame = parent.container.convert(presenter.owners.block(of: c.node.id, laid: c.node.frame), to: root)
+            let within = frame.intersection(parent.convert(parent.bounds, to: root))
             return within.isEmpty ? frame : within
         }.filter { !$0.isEmpty }
-        let drawn = shown.map { $0.node.convert($0.node.bounds, to: root) }.filter { !$0.isEmpty }
+        let drawn = shown.map { $0.node.convert(presenter.owners.block(of: $0.node.id, laid: $0.node.bounds), to: root) }.filter { !$0.isEmpty }
         var owned = Set(tabPanels + (tablistAppearanceNone ? [] : [adoptedTablist].compactMap { $0 }))
         if let footer = sidebarFooter() { owned.insert(footer.id) }
         #if os(iOS)
@@ -302,6 +305,7 @@ extension NavigationHost {
         wanted.merge(dialogBarCovers) { a, _ in a }
         #endif
         var extras: [ObjectIdentifier: ClearanceInset] = [:]
+        let ownerLayout = presenter.session?.ownerLayout == true
         for c in controllers.values where presenter.views[c.node.id] === c.node {
             // A lifted header takes no room, on a stack yet or not (`coverLifted`).
             for node in c.coveredBarNodes { wanted[node.id] = NavigationHost.cover(of: node, in: c) }
@@ -315,6 +319,9 @@ extension NavigationHost {
                 if c.surface.window != nil { for id in [c.node, c.collapseScroll, c.edgeScroll].compactMap({ $0?.id }) { wanted[id] = covers[id] } }
                 continue
             }
+            // Under the owner layout the route's content root clears its band, and D14's writer insets its scrollers
+            // (LLP 1123, the amendment of 2026-11-29, "the insets model"): no cover pads the route or insets them
+            if ownerLayout { continue }
             // A presented route's controller takes its sheet's whole view, and
             // the document's insets (`env()`) are not the sheet's: its route is
             // covered for its own safe area whatever the document's fit (LLP
@@ -566,22 +573,6 @@ extension NavigationHost {
         let told = coversReported
         let inChain = { (work: () -> Void) in if let session = self.presenter.session { session.inCoversChain(chain, work) } else { work() } }
         inChain {
-            // A stack change held for a lifted header (`liftHeld`) is given to
-            // UIKit by the sync of the runtime's answer to its cover. The session
-            // applies answers in the order asked, a slice in flight first: the
-            // hold ends just before this answer, and what it did not sync (an
-            // answer that moved nothing) syncs after it. An answer applied here
-            // can lift another header, whose own delivery runs once this one ends.
-            let release = { [weak self] in
-                guard let self else { return }
-                liftReleased = max(liftReleased, told)
-            }
-            let idle = { [weak self] (work: @escaping () -> Void) in
-                guard let session = self?.presenter.session else { return work() }
-                session.whenIdle(bound: true, work, cancelled: release)
-            }
-            let held = liftHeld
-            if held { idle(release) }
             if untold, !spent {
                 presenter.session?.localInsets(localInsets.take { views[$0] != nil })
                 // Read the covers once the local insets are told, so covers their answer changes at once, as it does
@@ -591,8 +582,16 @@ extension NavigationHost {
                 delivered = covers
                 if !changes.isEmpty { presenter.onCovers?(changes) }
             }
+            // A stack change held for a lifted header (`liftHeld`) goes to UIKit once the runtime's answer to its cover
+            // is applied, which the write counts answered, at once or as the work ahead of it ends, so the arriving
+            // route is laid out without the header. The hold is read before the write can answer it. An answer applied
+            // here can lift another header, whose own delivery runs once this one ends.
+            let liftWaited = liftHeld
             writeCarriedScrollsWhenAnswered(through: told)
-            if held || liftHeld { idle { [weak self] in release(); self?.liftAnswered() } }
+            if liftWaited {
+                let answered: () -> Void = { [weak self] in self?.liftAnswered() }
+                if let session = presenter.session { session.whenIdle(bound: true, answered, cancelled: answered) } else { answered() }
+            }
         }
     }
 
@@ -833,11 +832,9 @@ extension NavigationHost {
 }
 
 extension RouteController {
-    /// A large title at rest opens after its route appears, once UIKit has
-    /// given its scroller the bar's insets. The same repair keeps it open
-    /// when the text size changes. UIKit draws the title at the new size in
-    /// the bar's old height, which grows only when the list is pulled:
-    /// at the largest size the title ran under
+    /// A large title at rest stays open when the text size changes. UIKit
+    /// draws the title at the new size in the bar's old height, which grows
+    /// only when the list is pulled: at the largest size the title ran under
     /// the bar's buttons (meal-planner, bake-off round 34), and a hand-built
     /// bar clips it the same way. A scroller at its start is pulled open on
     /// the next turn, after UIKit's layout, as a title that turns large

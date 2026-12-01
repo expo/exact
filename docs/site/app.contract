@@ -57,6 +57,7 @@ routes nav
   learnContractForAgentsRepairCommonMistakes "/learn/contract-for-agents/repair-common-mistakes" render=build activate=idle
   learnContractForAgentsCompletionCriteria "/learn/contract-for-agents/completion-criteria" render=build activate=idle
   learnContractForAgentsCssLayoutAndPainting "/learn/contract-for-agents/css-layout-and-painting" render=build activate=idle
+  modules "/modules" render=build activate=idle
   recipeAfterAWrite "/recipes/after-a-write" render=build activate=idle
   recipeAlternateAppIcons "/recipes/alternate-app-icons" render=build activate=idle
   recipeAnnounce "/recipes/announce" render=build activate=idle
@@ -73,6 +74,7 @@ routes nav
   recipeDeclaredSource "/recipes/declared-source" render=build activate=idle
   recipeDevice "/recipes/device" render=build activate=idle
   recipeDisplays "/recipes/displays" render=build activate=idle
+  recipeDragFormattedText "/recipes/drag-formatted-text" render=build activate=idle
   recipeDragIn "/recipes/drag-in" render=build activate=idle
   recipeDragOut "/recipes/drag-out" render=build activate=idle
   recipeEasAndroid "/recipes/eas-android" render=build activate=idle
@@ -115,6 +117,7 @@ routes nav
   recipeNumericReadout "/recipes/numeric-readout" render=build activate=idle
   recipeOauth "/recipes/oauth" render=build activate=idle
   recipeOverTheAirUpdates "/recipes/over-the-air-updates" render=build activate=idle
+  recipePerformance "/recipes/performance" render=build activate=idle
   recipePermissions "/recipes/permissions" render=build activate=idle
   recipePersistedSetting "/recipes/persisted-setting" render=build activate=idle
   recipePhoneManifest "/recipes/phone-manifest" render=build activate=idle
@@ -258,6 +261,7 @@ component App
   state linked = false
   state copiedId = ""
   state copies = 0
+  state awaitedCopy = ""
   state voted = ""
   state active = ""
   state visible: string[] = []
@@ -332,6 +336,7 @@ component App
       copied = false
       linked = false
       copiedId = ""
+      awaitedCopy = ""
       voted = ""
       visible = []
       active = ""
@@ -352,6 +357,7 @@ component App
     copiedId = ""
   // One control shows its tick at a time: a copy clears the others' and restarts the clearing.
   action copyBlock(id: string, text: string)
+    awaitedCopy = ""
     copyText(text)
     copiedId = id
     copied = false
@@ -366,19 +372,23 @@ component App
   action pick(set: string, id: string)
     opened = opened.filter(x => not x.startsWith(`${set}|`)).concat([id])
   action copyMarkdown
+    awaitedCopy = "markdown"
     send markdown = fetchMarkdown(top(nav).name)
   action copyLink
+    awaitedCopy = "link"
     send address = pageAddress(page.path)
   action copyAddress
-    match address
-      case some(a)
-        copyText(a.url)
-        linked = true
-        copied = false
-        copiedId = ""
-        copies = copies + 1
-      case none
-        linked = false
+    if awaitedCopy == "link"
+      awaitedCopy = ""
+      match address
+        case some(a)
+          copyText(a.url)
+          linked = true
+          copied = false
+          copiedId = ""
+          copies = copies + 1
+        case none
+          linked = false
   action seen(id: string, entry: IntersectionObserverEntry)
     let now = entry.isIntersecting ? (visible.includes(id) ? visible : visible.concat([id])) : visible.filter(x => x != id)
     visible = now
@@ -388,15 +398,17 @@ component App
       case none
         visible = now
   action copyFetched
-    match markdown
-      case some(m)
-        copyText(m.text)
-        copied = true
-        linked = false
-        copiedId = ""
-        copies = copies + 1
-      case none
-        copied = false
+    if awaitedCopy == "markdown"
+      awaitedCopy = ""
+      match markdown
+        case some(m)
+          copyText(m.text)
+          copied = true
+          linked = false
+          copiedId = ""
+          copies = copies + 1
+        case none
+          copied = false
   action chooseTheme(value: string)
     theme = value
     setScheme(value)

@@ -140,6 +140,10 @@ pub struct Launch {
     /// The router launches rooted: the launch location's screen alone, as a
     /// window opened at a route shows it (LLP 1030.004 D2).
     pub rooted: bool,
+    /// The launch location arrived from outside the app (universal link,
+    /// custom scheme, push tap, shortcut, CLI argument, or non-root web URL;
+    /// LLP 1038 D8), so the route table's `external=` policy governs it.
+    pub external_launch: bool,
     /// The platform's layout direction, on a host where it is fixed for the
     /// process and governs a direction the author left unsaid (AppKit's
     /// `NSApp.userInterfaceLayoutDirection` on the Mac): the document's
@@ -150,6 +154,12 @@ pub struct Launch {
     /// (LLP 1060.000 D3; the Mac). Told on its own, not implied by
     /// `direction`.
     pub natural_text: bool,
+    /// Launch-time driver faults spec (LLP 1103) supplied by a host without
+    /// process environment variables (web wasm) or by tests.
+    pub faults: Option<String>,
+    /// The host's module target at boot (`web`, `ios`, `macos`, `android`, etc.).
+    /// `None` uses the runner's build target until `set_module_target`.
+    pub module_target: Option<&'static str>,
     /// What `exactPage()` says at the first settlement, given the plan the
     /// boot runs, where the host knows it at launch: a resource whose
     /// arguments read a fact is asked with the device's answer, not the
@@ -196,8 +206,11 @@ impl Launch {
         claims: None,
         window_name: None,
         rooted: false,
+        external_launch: false,
         direction: None,
         natural_text: false,
+        faults: None,
+        module_target: None,
         page: None,
     };
 }
@@ -244,8 +257,11 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
         claims: launch.claims,
         window_name: launch.window_name,
         rooted: launch.rooted,
+        external_launch: launch.external_launch,
         direction: launch.direction,
         natural_text: launch.natural_text,
+        faults: launch.faults,
+        module_target: launch.module_target,
         page: launch.page,
     };
     let _restore = Restore(Some(LAUNCH.with(|l| l.replace(launch))));
@@ -326,6 +342,11 @@ pub(crate) fn launch_rooted() -> bool {
     LAUNCH.with(|l| l.borrow().rooted)
 }
 
+/// Whether a boot under [`launching_with`] arrived from an external entry.
+pub(crate) fn launch_external() -> bool {
+    LAUNCH.with(|l| l.borrow().external_launch)
+}
+
 /// The platform's layout direction, when a boot under [`launching_with`] was told.
 pub(crate) fn launch_direction() -> Option<exact_kernel::Direction> {
     LAUNCH.with(|l| l.borrow().direction)
@@ -342,6 +363,14 @@ pub(crate) fn launch_keyboard() -> crate::page::Keyboard {
 
 pub(crate) fn launch_platform() -> Option<crate::page::Platform> {
     LAUNCH.with(|l| l.borrow().platform)
+}
+
+pub(crate) fn launch_faults() -> Option<String> {
+    LAUNCH.with(|l| l.borrow().faults.clone())
+}
+
+pub(crate) fn launch_module_target() -> Option<String> {
+    LAUNCH.with(|l| l.borrow().module_target.map(str::to_owned))
 }
 
 /// Where the viewer is, when a boot under [`launching_with`] was told.

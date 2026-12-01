@@ -590,7 +590,7 @@ function apply(batch) {
           // `light`/`dark` are the property's own values.
           if (op.name === "setScheme") {
             const s = String(op.args[0] ?? "");
-            const apply = () => { document.documentElement.style.colorScheme = s === "system" ? "" : s; };
+            const apply = () => { document.documentElement.style.colorScheme = s === "system" ? "" : s; globalThis.exact?.syncThemeColor?.(); };
             const x = globalThis.exact;
             (x.asked ??= {}).scheme = { value: s, apply };
             const deferred = host.restoringScheme && op.source == null && AGENT_ADMITTED && self !== parent && /^exact-copy-\d{1,2}$/.test(self.name) && !document.getElementById("exact-dev-pin");
@@ -729,9 +729,24 @@ function apply(batch) {
             }
           } else if (op.name === "openURL") {
             let opened = false;
-            const answer = op.args?.[1], asked = host.incarnation;
-            if (!op.args?.length || op.args.length > 2 || typeof op.args[0] !== "string") {
-              console.error("exact: openURL requires a string, then optionally an element id");
+            const answer = op.args?.[1], targetMode = op.args?.[2], asked = host.incarnation;
+            if (!op.args?.length || op.args.length > 3 || typeof op.args[0] !== "string") {
+              console.error("exact: openURL requires a string, optionally an element id, and optionally target");
+            } else if (targetMode === "_self") {
+              try {
+                const parsed = new URL(op.args[0]);
+                if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                  throw Error("target=\"_self\" requires an absolute http or https URL");
+                }
+                if (agentMode) {
+                  log(`openURL _self ${parsed.origin} (journaled, not navigated under the agent)`);
+                } else {
+                  location.assign(parsed.href);
+                }
+                opened = true;
+              } catch (error) {
+                console.error("exact: openURL refused", String(error));
+              }
             } else {
               try {
                 // `change` at the element named second hears `opened` (handed to the browser) or `failed`, after the batch
@@ -848,6 +863,32 @@ function apply(batch) {
                 text,
                 url
               }).filter(([, v]) => v != null))).then(() => "share: shared", (e) => e?.name === "AbortError" ? "share: dismissed" : `share: refused: ${e?.name ?? e}`).then(log);
+            }
+          } else if (op.name === "showFile") {
+            // LLP 1069.012: runner validates `app:/` + `fs.read` or holds under agent;
+            // open an opener-severed tab synchronously only for passive inline extensions.
+            const [path, title] = op.args ?? [], ruling = JSON.parse(readOut(host.wasm.exact_command(writeIn(JSON.stringify({
+              command: "showFile",
+              path,
+              title,
+              source: op.source,
+              agent: agentMode
+            })))));
+            if (ruling.present) {
+              const base = String(ruling.path ?? "").split("/").pop() || "";
+              const ext = base.includes(".") ? base.toLowerCase().split(".").pop() : "";
+              const passive = /^(pdf|txt|log|md|markdown|csv|tsv|json|yaml|yml|css|png|jpe?g|gif|webp|avif|bmp|ico|mp3|wav|m4a|ogg|flac|mp4|webm|mov|m4v)$/.test(ext);
+              let tab = null;
+              if (passive && typeof globalThis.open === "function") {
+                tab = globalThis.open("", "_blank");
+                if (tab) { try { tab.opener = null; } catch {} }
+              }
+              const p = picker().then((m) => m.showFile(ruling.path, ruling.title, tab)).then(log, (e) => {
+                try { tab?.close?.(); } catch {}
+                log(`showFile: refused: ${e?.message ?? e}`);
+              });
+              inflight.add(p);
+              p.finally(() => inflight.delete(p));
             }
           } else if (/^(navigate|traverseHistory|stopLoading|captureScreenshot)$/.test(op.name) || op.name === "reload" && op.args?.[0] != null) {
             frameNav().then((m) => m.command(op.name, op.args ?? [], log, [...views.values()].filter((e) => e instanceof HTMLIFrameElement && !retiredViews.has(e))));

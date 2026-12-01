@@ -701,7 +701,7 @@ package final class Presenter {
         views.values.forEach { $0.forget() }
         root.subviews.forEach { $0.removeFromSuperview() }
         views.removeAll(); inlineOwners.removeAll()
-        stickies.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
+        stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
         hoveredInline = nil
         hoveredNodes = []; hovered = nil
         chrome = ChromeIndex()
@@ -896,7 +896,7 @@ package final class Presenter {
         pressHeld = held; defer { pressHeld = "" } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
               fromNativeMenu || (segments.shown(node) ?? sidebar.shows(node) ?? dataTables.shows(node) ?? !node.isHiddenOrHasHiddenAncestor) || toolbar.contains(node) else { return }
-        commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)
+        fieldSelections.flush(); commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)
         guard views[node.id] === node else { return }
         // A route this press brings is the row's detail (SplitMac.swift): its batch says which row it was.
         let outer = pressSplitRow
@@ -1042,7 +1042,7 @@ package final class Presenter {
         guard hoverTransition == generation else { return }
         if let inline, inlineEnabled(inline) { hoverInline(inline) }
     }
-    package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in onKey?(id, press) } }
+    package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in fieldSelections.flush(); onKey?(id, press) } }
     func clipboard(_ id: UInt32, _ kind: UInt32, _ text: String) { send(id) { [self] in onClipboard?(id, kind, text) } }
     func selectionChange(_ id: UInt32, _ text: String, _ start: Int, _ end: Int, rects: [CGRect] = []) { send(id) { [self] in onSelectionChange?(id, text, start, end, rects) } }
     func contextmenu(_ id: UInt32) { send(id) { [self] in onContextmenu?(id) } }
@@ -1232,7 +1232,7 @@ package final class Presenter {
             case .flight: subsystemTracked.insert(id); flightHost.begin(op)
             case .land: flightHost.land(id)
             case .rank:
-                if let rank = op.rank { views[id]?.setRank(rank) }
+                if let rank = op.rank { views[id]?.setRank(rank); fixedOverlay.noteRank(id) }
             case .layoutHits, .layoutHitsWithdrawn: break
             case .sticky: subsystemTracked.insert(id); stickies.apply(id, op.payload)
             case .fragments: views[id]?.applyColumns(op.payload)
@@ -1275,7 +1275,7 @@ package final class Presenter {
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
         if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone) }
-        regridMoved(); if !renewing.isEmpty { renewsApplied() }
+        fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
         for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })
         if !flightHost.isEmpty { flightHost.batchApplied() }
@@ -1379,7 +1379,7 @@ package final class Presenter {
     func placeChildren(_ op: BatchOp, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
         let id = op.id
         guard let parent = views[id] else { return }
-        let want = ScrollportBars.place(parent, regionPopoverChildren(op.ids, of: parent), in: self).compactMap { views[$0] } // D12's bars aside
+        let want = fixedOverlay.place(parent, ScrollportBars.place(parent, regionPopoverChildren(op.ids, of: parent), in: self), in: self).compactMap { views[$0] } // D12's bars aside
         let container = parent.container
         dialogs.children(container, want)
         menus.children(container, want)

@@ -244,6 +244,19 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `fail source <name> ["<message>"] [times N]`: every later query or
+    /// mutation against the named source fails at the runner / web-js source
+    /// boundary with `code: "error"`, or the next `times` of them.
+    FailSource {
+        /// The source name as the app's resources and sends name it.
+        source: String,
+        /// Optional error message (`None` uses the driver default).
+        message: Option<String>,
+        /// How many matching calls fail; `None`, every one until `pass source`.
+        times: Option<u32>,
+        /// Where.
+        span: Span,
+    },
     /// An immediate HTTP fixture, installed before boot when leading a test.
     AnswerFetch {
         /// What a matching fetch's URL starts with.
@@ -282,6 +295,13 @@ pub enum Step {
     PassFetch {
         /// The prefix a `fail fetch` armed.
         prefix: String,
+        /// Where.
+        span: Span,
+    },
+    /// `pass source <name>`: the source stops failing.
+    PassSource {
+        /// The source name a `fail source` armed.
+        source: String,
         /// Where.
         span: Span,
     },
@@ -585,6 +605,15 @@ pub enum Step {
     /// swipe down), else the pushed route popped (iOS's Back button, the
     /// browser's Back, ⌘[). With nothing to go back from, the step fails.
     Back {
+        /// Where.
+        span: Span,
+    },
+    /// `session settings`: the later steps go to the session that label
+    /// names, a Mac window's name (`main`, a link's `target`, `window-<n>`)
+    /// or a sample host's pane, as the driver's `session` does.
+    Session {
+        /// The session's label.
+        label: String,
         /// Where.
         span: Span,
     },

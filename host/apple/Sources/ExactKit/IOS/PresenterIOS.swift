@@ -82,6 +82,7 @@ package final class Presenter {
     package let viewport: ScrollView = Viewport(frame: .zero)
     /// The document's mount while a native container owns the screen (`hostDocument`).
     package let documentMount = DocumentMount()
+    package let fixedOverlay = FixedOverlay()
     package var views: [UInt32: NodeView] = [:]
     lazy var focusEvents = FocusEvents(self)
     /// Views leaving with their exit, by id (LLP 1063, `PresenceIOS.swift`).
@@ -232,10 +233,16 @@ package final class Presenter {
     package var keyboardPolicy: String { interactiveWidget ?? "resizes-content" }
     /// The keyboard guide's top in window coordinates for this session's current layout.
     package var keyboardTop: CGFloat?
-    /// A reveal of the focused editor an interactive keyboard drag held (`keyboardDragEnded`).
+    /// Latest shown keyboard end frame in screen coordinates, used as a fallback until `keyboardLayoutGuide` populates (#2308).
+    package var keyboardEndFrame: CGRect?
+    /// A reveal of the focused editor an interactive keyboard drag held (`payOwedReveal`).
     var revealOwed = false
-    /// The first root, as of the last batch.
-    private(set) weak var documentRoot: NodeView?
+    /// The scroll views bound to this presenter's nodes (`KeyboardDrag.bind`), each held by its scroll view.
+    let keyboardDrags = NSHashTable<KeyboardDrag>.weakObjects()
+    /// The first root, as of the last batch, whose overflow the session's page scrolls.
+    private(set) weak var documentRoot: NodeView? {
+        didSet { KeyboardDrag.bind(viewport, to: documentRoot) } // A destroyed root has already read nil
+    }
     private var aspectFitWord: String? // the first root's `-exact-safe-area-aspect-fit` as last read (LLP 1123 D16)
     /// The safe-area insets the kernel was given (LLP 1008 §9): the
     /// screen's under `viewport-fit=cover`, zero when the viewport is the
@@ -276,10 +283,6 @@ package final class Presenter {
         // after the commit, or they show without it (LLP 1050.000 D1).
         collections.rescued = { [unowned self] in paintVisibleText() }
         textRasters.slotFreed = { [unowned self] in scrollPump.textSlotFreed() }
-        viewport.keyboardDismissMode = .interactive
-        #if os(iOS)
-        KeyboardDrag.watch(viewport) { [weak self] in self?.documentRoot }
-        #endif
         viewport.contentInsetAdjustmentBehavior = .never
         viewport.backgroundColor = .platformBackground(in: root)
     }
@@ -289,13 +292,15 @@ package final class Presenter {
         let c = NotificationCenter.default
         c.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         c.addObserver(self, selector: #selector(keyboardSettled(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        c.addObserver(self, selector: #selector(keyboardHidden(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         #endif
     }
 
     #if !os(tvOS)
     /// Use notifications for animation timing; read geometry from the guide at layout.
     @objc func keyboardChanged(_ n: Notification) {
-        if let screen = n.object as? UIScreen, screen !== viewport.window?.screen { return }
+        if let screen = n.object as? UIScreen, let current = viewport.window?.screen, screen !== current { return }
+        updateKeyboardEndFrame(from: n)
         HostLog.note(session, {
             let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
             let shown = end.height > 0 && end.minY < (viewport.window?.screen.bounds.height ?? .infinity)
@@ -396,10 +401,10 @@ package final class Presenter {
         for id in Array(leaving.keys) { _ = endExit(id) }
         views.values.forEach { $0.forget() }
         root.subviews.forEach { $0.removeFromSuperview() }
-        chrome = ChromeIndex()
+        chrome = ChromeIndex(); documentRoot = nil
         AriaCarriers.forget(presenter: self)
         views.removeAll(); inlineOwners.removeAll()
-        stickies.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
+        stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
         scrollers.removeAll(); pendingScrolls.removeAll(); materialNodes.removeAll(); contextNodes.removeAll()
         hoveredInline = nil
         scrollPump.reset()
@@ -621,6 +626,9 @@ package final class Presenter {
         #if os(iOS)
         target.headerSearch?.keepEditing()
         #endif
+        #if !os(tvOS)
+        session?.view?.installKeyboardProbe()
+        #endif
         guard responder.becomeFirstResponder() else {
             session?.log("focus \"\(name)\" refused: UIKit did not accept first responder")
             return
@@ -709,7 +717,7 @@ package final class Presenter {
     private(set) var pressPoint: CGPoint?
     /// `at`: the touch's point in the window.
     package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, bubbled: Bool = false) {
-        navigation.finishBootOwner()
+        fieldSelections.flush(); navigation.finishBootOwner()
         let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
         defer { finishActivation?() }
         pressHeld = held; pressPoint = at.map(client); defer { pressHeld = ""; pressPoint = nil }
@@ -792,7 +800,7 @@ package final class Presenter {
             send(view.id) { [self] in onHover?(view.id, false) }
         }
     }
-    package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in onKey?(id, press) } }
+    package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in fieldSelections.flush(); onKey?(id, press) } }
     /// An event of `kind` with its line at node `id`: a clipboard's, a popover's toggle, a drag's (LLP 1094.001 D1).
     /// False when no node `id` is there to hear it.
     @discardableResult package func clipboard(_ id: UInt32, _ kind: UInt32, _ text: String) -> Bool {
@@ -1085,7 +1093,7 @@ package final class Presenter {
             case .land:
                 flightHost.land(id)
             case .rank:
-                if let rank = op.rank { flats.rank(id, rank) }
+                if let rank = op.rank { flats.rank(id, rank); fixedOverlay.noteRank(id) }
             case .layoutHits:
                 if flats.isFlat(id) { flats.promote(id) }
                 if let owner = views[id] {
@@ -1114,7 +1122,7 @@ package final class Presenter {
                 listRowDependencies?.rowOwners.removeValue(forKey: id)
                 views[id]?.holdGone()
                 elements.destroyed(id)
-                stickies.forget(id)
+                stickies.forget(id); fixedOverlay.forget(id)
                 tableGrid.forget(id)
                 flightHost.forget(id)
                 if flats.isFlat(id) { flats.destroy(id); return }
@@ -1188,7 +1196,7 @@ package final class Presenter {
             if animating { moveOrPlace(kind == .create ? nil : views[id] ?? leaving[id]?.view) { applyOp(op, kind, id) } } else { applyOp(op, kind, id) }
         }
         for id in placedAnew[anewFrom...] { views[id]?.promotedLayoutHit?.finishTransfers() }
-        schemes.end(); regridMoved() // every override and move made: the traits before anything reads them
+        fixedOverlay.sync(in: self); schemes.end(); regridMoved() // every override and move made: the traits before anything reads them
         #if os(iOS)
         // A reference changes default corners and shadow even when the material stays the same.
         if contextReferencesChanged {
@@ -1227,6 +1235,7 @@ package final class Presenter {
         groupedLists?.sync(changed: changed)
         if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
         if !rowFill { pageGeometryOwed = false; reachPageEdges() } // a list mounted now reaches its bands too
+        owners.writeScrollers()
         if !flightHost.isEmpty { flightHost.batchApplied() }
         #if os(tvOS)
         menuKey.sync()
@@ -1314,7 +1323,7 @@ package final class Presenter {
     /// then its flat leaves' layers among them (LLP 1068 §6.1).
     func placeChildren(_ parent: NodeView, _ ids: [UInt32]) {
         // The whole list is what a replay places again, a scroller's bars on its scrollport among it
-        let all = regionPopoverChildren(ids, of: parent), ids = ScrollportBars.place(parent, all, in: self)
+        let all = regionPopoverChildren(ids, of: parent), ids = fixedOverlay.place(parent, ScrollportBars.place(parent, all, in: self), in: self)
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.record(parent, children: all) }
         #endif
@@ -1341,7 +1350,7 @@ package final class Presenter {
             #endif
             return false
         }
-        let contained = NodeView.keepingGhosts(want.filter { !heldByArrangement($0) && !navigation.ownsContainment(of: $0, under: parent) && !menus.lifted($0) && !flightHost.isFlying($0) && navigation.lifted?.holds($0, under: parent) != true }, in: container)
+        let contained = NodeView.keepingGhosts(want.filter { !fixedOverlay.isLifted($0) && !heldByArrangement($0) && !navigation.ownsContainment(of: $0, under: parent) && !menus.lifted($0) && !flightHost.isFlying($0) && navigation.lifted?.holds($0, under: parent) != true }, in: container)
         // Keep paragraph coverage below authored children when UIKit owns its view
         let text = parent.specs?.rasterView
         if let text, text.superview === container, container.subviews.first !== text {
