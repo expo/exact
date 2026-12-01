@@ -256,9 +256,13 @@ package final class OwnerBlocks {
     /// Whether each take also samples the shown owners' updates in the pass that takes their blocks,
     /// after UIKit's layout, so a resize step's blocks, placements, bands and targets describe one
     /// native layout, taken when it is told and never while a report waits (LLP 1123 D2,
-    /// "Windows"): activation turns it on and sends the updates with the blocks (stage 5); tests
-    /// turn it on now.
-    package var samplesOwners = false
+    /// "Windows"): a session made with the owner layout samples them and sends them with the blocks
+    /// (`reports`); a test can set it either way.
+    package var samplesOwners: Bool {
+        get { sampling ?? (presenter.session?.ownerLayout == true) }
+        set { sampling = newValue }
+    }
+    private var sampling: Bool?
     /// Each shown owner's update as last taken, by its node.
     package private(set) var toldUpdates: [UInt32: OwnerUpdateIOS] = [:]
     /// The updates taken since a sender last took them, each owner's latest, each compared whole with
@@ -271,13 +275,65 @@ package final class OwnerBlocks {
         defer { pending = [:] }
         return pending
     }
+    /// The session's update as last sent (`reports`).
+    private var toldSession: SessionUpdateWire?
+    /// The scrollers whose terms the batch being applied brought, which D14's writer writes once its frames stand
+    /// (`writeScrollers`).
+    private var termsCame: [UInt32] = []
+
+    /// Under the owner layout, the owners' updates sampled with these blocks and the session's update where it changed,
+    /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2; the amendment of
+    /// 2026-11-29, "the insets model", rule 4). Without the owner layout no update is sent: an owner's cover still
+    /// pads its root, so its band would be cleared twice.
+    private func reports(_ session: ExactSession) -> Data {
+        guard samplesOwners, session.ownerLayout else { return Data() }
+        let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
+        let wire = session.view.map { presenter.sessionUpdate(of: $0) }
+        let changed = wire != nil && wire != toldSession
+        if changed { toldSession = wire }
+        guard !updates.isEmpty || changed else { return Data() }
+        return Runtime.reportRecords(updates: updates, registrations: [], session: changed ? wire?.encode() : nil)
+    }
     #endif
     init(_ presenter: Presenter) { self.presenter = presenter }
 
-    /// The batch's `block` op; one with no size takes the block away.
+    /// The batch's `block` op, one with no size taking the block away, and under the owner layout its `reach` and
+    /// `scrollTerms` ops (`applyReach`).
     func applied(_ op: BatchOp) {
-        if op.payload["op"] as? String == "block" { blockRects[op.id] = op.blockRect }
+        let name = op.payload["op"] as? String
+        if name == "block" { blockRects[op.id] = op.blockRect }
+        #if os(iOS)
+        if name == "reach" || name == "scrollTerms" { applyReach(op, terms: name == "scrollTerms") }
+        #endif
     }
+
+    /// D14's writer for each scroller whose terms the batch brought, the batch's frames standing (LLP 1123 D14).
+    func writeScrollers() {
+        #if os(iOS)
+        let ids = termsCame
+        termsCame = []
+        for id in ids { presenter.views[id]?.writeTerms() }
+        #endif
+    }
+
+    #if os(iOS)
+    /// LLP 1123 D13, D14: the kernel's reach for a box that does not scroll (a `reach` op), or its terms for a
+    /// scroller (`terms`, a `scrollTerms` op), as the runtime sends them when they change (the Apple host's
+    /// `emit_reach`). A box's reach is applied at once, and a scroller's from its terms, the writer following once the
+    /// batch's frames stand (`writeScrollers`); without terms a scroller reaches nothing and is not written again.
+    private func applyReach(_ op: BatchOp, terms: Bool) {
+        guard terms else {
+            let r = (op.payload["reach"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+            presenter.setReach(op.id, r?.count == 4 ? ScrollInsetsIOS.edgeInsets(r ?? []) : .zero)
+            return
+        }
+        guard let v = presenter.views[op.id] else { return }
+        let given = ScrollTerms(reply: op.payload)
+        v.more.scrollTerms = given
+        if v.scrollView != nil { v.setReach(given.map { ScrollInsetsIOS.edgeInsets($0.reach) } ?? .zero) }
+        if given != nil { termsCame.append(op.id) } else { (v.scrollView as? ScrollView)?.rewrite = nil }
+    }
+    #endif
 
     /// Every route a navigation holds, the primary stacks' first and each
     /// presentation's after, bottom to top; in each stack in its order, the
@@ -510,13 +566,18 @@ package final class OwnerBlocks {
             return (id, (sides.left, sides.right))
         }
         toldSideBars = sideBars
+        #if os(iOS)
+        let updates = reports(session)
+        #else
+        let updates = Data()
+        #endif
         guard withShown else {
             if !shownChanges().isEmpty { publish() }
-            return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges)
+            return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges) + updates
         }
         let shown = shownChanges()
         toldShown = visibilityClaims()
-        return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges)
+        return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges) + updates
     }
 
     /// How the routes with a block show against their stacks' tops, where

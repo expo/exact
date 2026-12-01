@@ -2401,7 +2401,14 @@ language in its head, including on static hosting.
 
 Applying an update while the app runs (`deliveryActivate()`, `immediate`)
 waits until no request is in flight when the update carries a data module,
-as every update of an app with `app.ts` does. A resource still loading, a
+as every update of an app with `app.ts` does, and while any mounted element in
+a live session sets `deliveryHold=true` (or an active `@exact/calls` call,
+`@exact/speech-recognition` session, `@exact/recording` take, or live
+`@exact/media-capture` track is running; reported as hold reason `"app"`).
+`deliveryHold` is mounted-scoped rather than displayed-scoped, so an active
+call in an unselected tab or covered route keeps its hold until the element
+unmounts or its binding becomes `false`; it never blocks cold-launch activation
+or manual developer reloads. A resource still loading, a
 mutation still sending and a stream that has not delivered its first value
 are in flight; a stream that has is not. The running app keeps the ask and
 applies the update when the requests finish or are cancelled, without a
@@ -3396,7 +3403,16 @@ screenshot of a development build (a simulator screenshot service such as Exact 
 whose emulated clock can overrun budgets a device keeps). The budgets, the refusal and the
 console line are unchanged.
 The runner never retries a stream message
-that overruns.
+that overruns. When the turn's microtask drain contributed measurable CPU time
+or ran steps owned outside the current answer, the overrun message appends the
+call-versus-drain split and foreign step count. On every native turn overrun —
+including a resource's first retried overrun in a release build — the data
+module's global also receives an `error` event (LLP 1175 D2) after the refused
+turn ends: `event.error` is an `Error` with `name === "OverrunError"` and
+`source`, `ownMs`, `wallMs`, and `budgetMs` (never arguments or values), so an
+`addEventListener("error", …)` listener can report single overruns with the same
+plain-HTTP reporting `fetch` (and cancel platform logging with
+`event.preventDefault()`); an overrun inside a reporting listener never recurses.
 The host asks a yielded answer again at once, in its place among the source's
 requests, with no work and no clock, so an agent's `clock settle` runs it to its
 end without moving the clock. The browser keeps no such budget and

@@ -1,5 +1,6 @@
 #if os(iOS)
 @testable import ExactKit
+@testable import ExactNavigation
 import UIKit
 import XCTest
 
@@ -111,6 +112,75 @@ final class OwnerUpdateIOSTests: XCTestCase {
         }
         XCTAssertFalse(moved[0].isEmpty, "the cover moves the root's children")
         XCTAssertEqual(moved[1], [], "the owner's root takes no padding from its cover")
+    }
+
+    /// Under the owner layout each route's update goes with its block (LLP 1123 D2), so its content root clears the band
+    /// the update carries and its first box lies below the bars, where UIKit's safe area ends; with no update sent the
+    /// band is unavailable and the content root clears none of it.
+    func testUnderTheOwnerLayoutARoutesUpdateGoesWithItsBlock() throws {
+        var tops: [CGFloat] = []
+        for sends in [true, false] {
+            let session = try fixture(ownerLayout: true, sends: sends)
+            let (route, view) = try firstRoute(session)
+            let safe = view.safeAreaInsets.top
+            XCTAssertGreaterThan(safe, 0, "the route lies under bars")
+            /// The top of the first box the route lays out, in its controller's view: its laid-out box, which its drawing
+            /// may reach past (D13).
+            func top() -> CGFloat? {
+                var boxes: [UIView] = [route.node]
+                while let box = boxes.first {
+                    boxes.removeFirst()
+                    let nodes = box.subviews.compactMap { $0 as? NodeView }
+                    if let first = nodes.first(where: { $0.bounds.height > 0 }) { return first.convert(first.laidOutBox, to: view).minY }
+                    boxes += nodes
+                }
+                return nil
+            }
+            if sends { until("the route's band reaches its layout") { (top() ?? 0) >= safe - 0.5 } }
+            else { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+            tops.append(try XCTUnwrap(top()))
+            session.destroy()
+            sessions.removeAll { $0 === session }
+            window?.isHidden = true
+        }
+        XCTAssertLessThan(tops[1], tops[0], "with no update sent, the content root clears none of the band")
+    }
+
+    /// Under the owner layout no cover pads a route or insets its scrollers, which its content root and D14's writer do
+    /// (LLP 1123, the amendment of 2026-11-29, "the insets model"); without it, a route under bars is covered.
+    func testUnderTheOwnerLayoutNoCoverPadsARoute() throws {
+        var covered: [Bool] = []
+        for on in [false, true] {
+            let session = try fixture(ownerLayout: on)
+            let (route, _) = try firstRoute(session)
+            let host = session.presenter.navigationHost
+            let ids = [route.node.id] + route.node.subviews.compactMap { ($0 as? NodeView)?.scrollView != nil ? ($0 as? NodeView)?.id : nil }
+            if on { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) } else { until("the route under bars is covered") { host.covers[route.node.id] != nil } }
+            covered.append(ids.contains { host.covers[$0] != nil })
+            session.destroy()
+            sessions.removeAll { $0 === session }
+            window?.isHidden = true
+        }
+        XCTAssertEqual(covered, [true, false], "a cover without the owner layout, none under it")
+    }
+
+    /// Under the owner layout a route's top scroller reaches under its bar, and D14's writer puts its content back below
+    /// it from the kernel's terms: its scroll view runs to the route view's top, and its adjusted top inset is the band
+    /// it lies under (LLP 1123 D13, D14).
+    func testUnderTheOwnerLayoutARoutesTopScrollerReachesUnderItsBarAndIsWritten() throws {
+        let session = try fixture(ownerLayout: true)
+        let (_, view) = try firstRoute(session)
+        let written = { () -> UIScrollView? in
+            session.presenter.views.values.compactMap { v -> UIScrollView? in
+                guard v.extras?.scrollTerms != nil, let sv = v.scrollView as? ScrollView, sv.writtenWhole, sv.isDescendant(of: view) else { return nil }
+                return sv
+            }.min { $0.convert($0.bounds, to: view).minY < $1.convert($1.bounds, to: view).minY }
+        }
+        until("a scroller of the route is written") { written() != nil }
+        let sv = try XCTUnwrap(written())
+        XCTAssertGreaterThan(view.safeAreaInsets.top, 0, "the route lies under a bar")
+        XCTAssertEqual(sv.convert(sv.bounds, to: view).minY, 0, accuracy: 0.5, "it reaches the route view's top")
+        XCTAssertEqual(sv.adjustedContentInset.top, view.safeAreaInsets.top, accuracy: 0.5, "its content starts below the bar")
     }
 
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area
@@ -589,11 +659,12 @@ final class OwnerUpdateIOSTests: XCTestCase {
     }
 
     /// The native fixture booted in a window of the test host's scene, 402 by 874.
-    private func fixture(ownerLayout: Bool = false) throws -> ExactSession {
+    private func fixture(ownerLayout: Bool = false, sends: Bool = true) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(env["EXACT_FIXTURE_PLAN"], "build.mjs --test --ios compiles EXACT_FIXTURE_PLAN")
         let plan = try Data(contentsOf: URL(fileURLWithPath: path))
         let session = ExactApp.shared.makeSession(label: "owner-update", ownerLayout: ownerLayout)
+        if !sends { session.presenter.owners.samplesOwners = false }
         sessions.append(session)
         let view = ExactView(session: session)
         sessionView = view
