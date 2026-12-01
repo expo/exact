@@ -203,8 +203,8 @@ fn main() {
             "  delete global.__exact_host;\n  global.__feedMark = function (id) { host(254, id, ''); };",
         ),
         (
-            "global.__exact_fulfill = function (ticket, outcomeJson) {",
-            "global.__exact_fulfill = function (ticket, outcomeJson) {\n    global.__feedMark('enter');",
+            "global.__exact_fulfill = function (ticket, outcomeJson, bodyText) {",
+            "global.__exact_fulfill = function (ticket, outcomeJson, bodyText) {\n    global.__feedMark('enter');",
         ),
         (
             "    var o = JSON.parse(outcomeJson);",

@@ -62,14 +62,14 @@
     }
     return n;
   }
-  // A stream message's `data`: the bytes the host fills, base64 where they
-  // crossed as JSON (the web's module realm, a worker's turn), or text.
+  function bytesFromHost(size) {
+    var buffer = new ArrayBuffer(size);
+    door(9, "", buffer);
+    return buffer;
+  }
+  // A stream message's `data`: bytes filled by the host, base64 carried as JSON in the browser, or text.
   function messageData(message) {
-    if (message.size !== undefined) {
-      var bytes = new ArrayBuffer(message.size);
-      door(9, "", bytes);
-      return bytes;
-    }
+    if (message.size !== undefined) return bytesFromHost(message.size);
     return message.binary !== undefined ? fromBase64(message.binary).buffer : message.data;
   }
   // LLP 1133.003 §9's gate, until `VideoDecoder`: a chunk's bytes copied
@@ -990,7 +990,7 @@
       configurable: true,
     });
     // Fetch's "consume body": a body is read once; none reads as empty, as often as asked. An app's body is bytes or a
-    // stream; a host reply's, its bytes in base64 and their UTF-8 text, as the host decoded it. `read` makes the
+    // stream; a host reply's is UTF-8 text, bytes, or both in the browser's envelope. `read` makes the
     // reader's value from it, and the promise is resolved with that value alone: the body held stays out of reach. As
     // Fetch consumes one, a body is marked read now and read in a later turn, and none is read now, so its promise is
     // settled already, rejected if `read` throws.
@@ -1014,16 +1014,23 @@
         return read(body);
       });
     }
+    var encoder = new TextEncoder(),
+      decoder = new TextDecoder(),
+      encode = encoder.encode.bind(encoder),
+      decode = decoder.decode.bind(decoder);
+    function bodyBuffer(body, api) {
+      if (typeof body === "string") return slot(viewSlots[0], encode(body));
+      if (body instanceof Bytes) return copyBytes(body, api);
+      return fromBase64(body.base64).buffer;
+    }
     Response.prototype.arrayBuffer = function () {
       return consumed(this, function (body) {
-        return body instanceof Uint8Array ? copyBytes(body, "Response.arrayBuffer()") : fromBase64(body.base64).buffer;
+        return bodyBuffer(body, "Response.arrayBuffer()");
       });
     };
     Response.prototype.bytes = function () {
       return consumed(this, function (body) {
-        return new Uint8Array(
-          body instanceof Uint8Array ? copyBytes(body, "Response.bytes()") : fromBase64(body.base64).buffer
-        );
+        return new Bytes(bodyBuffer(body, "Response.bytes()"));
       });
     };
     Response.prototype.blob = function () {
@@ -1035,14 +1042,14 @@
       }
       var type = (s.headers.get("content-type") || "").trim();
       return consumed(this, function (body) {
-        var buf = body instanceof Uint8Array ? copyBytes(body, "Response.blob()") : fromBase64(body.base64).buffer;
-        return new global.Blob([buf], { type: type });
+        return new global.Blob([bodyBuffer(body, "Response.blob()")], { type: type });
       });
     };
-    // A body UTF-8 decoded, a leading byte order mark dropped (Fetch's "UTF-8 decode")
+    // Fetch's UTF-8 decode drops a leading byte order mark (RFC 3629 §6). Byte readers keep it.
     function decoded(body) {
-      if (body instanceof Uint8Array) return new TextDecoder().decode(body);
-      return body.text.charCodeAt(0) === 0xfeff ? body.text.slice(1) : body.text;
+      if (body instanceof Bytes) return decode(body);
+      var text = typeof body === "string" ? body : body.text;
+      return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     }
     Response.prototype.text = function () {
       return consumed(this, decoded);
@@ -1095,8 +1102,12 @@
         guard: "immutable",
       });
     };
-    // A host reply. A HEAD's, and one whose status has no body, has none (Fetch, "HTTP-network fetch").
-    function reply(r, to, head) {
+    function hostBody(r, text) {
+      if (r.body !== undefined || text === undefined) return { base64: r.bodyBase64 || "", text: r.body || "" };
+      return r.bodySize === undefined ? text : new Bytes(bytesFromHost(r.bodySize));
+    }
+    // Fetch has a null body for HEAD, 204, 205 and 304 (RFC 9110 §§9.3.2, 15.3.5, 15.3.6 and 15.4.5).
+    function reply(r, to, head, text) {
       var written = to === undefined ? undefined : bodyWritten(r),
         empty = head || r.status === 204 || r.status === 205 || r.status === 304;
       return made({
@@ -1105,7 +1116,7 @@
         headers: headersOf(r.headers, "immutable"),
         guard: "immutable",
         used: false,
-        body: empty ? null : { base64: r.bodyBase64 || "", text: r.body || "" },
+        body: empty ? null : hostBody(r, text),
         exactBodyTo: written === undefined ? null : { path: to, bytes: written },
       });
     }

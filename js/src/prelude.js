@@ -1458,7 +1458,7 @@
       return failed;
     };
   delete global.__exact_launch_refusal;
-  global.__exact_fulfill = function (ticket, outcomeJson) {
+  global.__exact_fulfill = function (ticket, outcomeJson, bodyText) {
     var p = settled(Number(ticket));
     if (!p) return;
     var o = JSON.parse(outcomeJson);
@@ -1480,6 +1480,6 @@
       var failure = new FetchError(launchRefusal(o.failed, p.url));
       p.reject(p.report ? errors.quietReason(failure) : failure);
     }
-    else p.resolve(hostReply(o.response, p.bodyTo, p.head));
+    else p.resolve(hostReply(o.response, p.bodyTo, p.head, bodyText));
   };
 })(globalThis);

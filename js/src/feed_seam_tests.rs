@@ -115,17 +115,15 @@ fn phases(feed: Outcome, rows: usize, source: &str) -> [Duration; 8] {
     ));
     MARKS.with_borrow_mut(Vec::clear);
     let call = module.parked[0].1.call;
-    let ticket = module.parked[0].1.ticket.to_string();
+    let ticket = module.parked[0].1.ticket;
     let started = Instant::now();
-    let envelope = outcome_to_json(&feed).to_string();
+    let wire = wire::FetchWire::new(feed);
     let written = Instant::now();
     let engine = module.engine.as_mut().unwrap();
     module.host.store = Some(&mut store);
     module_work::begin_turn(engine, call, source).unwrap();
     let hand = Instant::now();
-    engine
-        .call("__exact_fulfill", [&ticket, &envelope, ""])
-        .unwrap();
+    wire.fulfill(engine, &mut module.host, ticket).unwrap();
     engine.drain().unwrap();
     let text = engine
         .call("__exact_settle", [&call.to_string(), "", ""])

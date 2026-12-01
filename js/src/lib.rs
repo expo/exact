@@ -109,7 +109,6 @@ use std::sync::Arc;
 use std::time::Instant;
 use turn::{TurnClock, TurnTime};
 use watch::{Watch, Watched};
-use wire::outcome_to_json;
 
 type NativeFactory = fn(&str) -> Box<dyn NativeModule>;
 
