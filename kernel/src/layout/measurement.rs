@@ -101,6 +101,17 @@ impl LayoutTree {
         }
     }
 
+    /// After the runs of the text `slot` changed: re-derive its engine style where it no
+    /// longer says whether they all advance forward (`style::measured_by_width`).
+    pub(crate) fn runs_changed(&mut self, arena: &NodeArena, slot: u32, node: NodeId) {
+        let stale = self.taffy.style(node).is_ok_and(|style| {
+            style.item_measured_by_width != crate::style::measured_by_width(arena, slot, style)
+        });
+        if stale {
+            self.restyle(arena, slot, node);
+        }
+    }
+
     pub(crate) fn text_pending(&self, arena: &NodeArena, slot: u32) -> bool {
         arena
             .taffy(slot)
@@ -264,5 +275,102 @@ mod tests {
             !offers.iter().any(|o| matches!(o, AxisOffer::Definite(_))),
             "{offers:?}"
         );
+    }
+
+    /// The frames of a text (2) styled `item` in a box (1) styled `column`, of a run `text`
+    /// and a span (3) of `span.0`, under `MonospaceMeasurer`'s 9.6 by 19.2 cells: laid out,
+    /// then with the span styled `span.1` laid out again, and that laid out from scratch.
+    fn spanned(
+        column: &[(StyleId, StyleValue)],
+        item: &[(StyleId, StyleValue)],
+        text: &str,
+        span: (&str, &[(StyleId, StyleValue)]),
+    ) -> [crate::Frame; 2] {
+        let style = |id, rows: &[(StyleId, StyleValue)]| {
+            let mut patch = StyleProps::default();
+            for (row, value) in rows {
+                patch.set_dynamic(*row, value).unwrap();
+            }
+            Op::SetStyle {
+                id,
+                patch: Box::new(patch),
+            }
+        };
+        let text_op = |id, value: &str| Op::SetProp {
+            id,
+            prop: PropId::Text,
+            value: value.into(),
+        };
+        let view = |id, node_type| Op::CreateView { id, node_type };
+        let mut k = Kernel::with_monospace();
+        let ops = [
+            view(1, NodeType::View),
+            view(2, NodeType::Text),
+            view(4, NodeType::Text),
+            view(3, NodeType::Text),
+            style(1, column),
+            style(2, item),
+            text_op(4, text),
+            text_op(3, span.0),
+            Op::SetChildren {
+                id: 2,
+                children: vec![4, 3],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            Op::AttachRoot { id: 1 },
+        ];
+        let offer = Offer::definite(400.0, 400.0);
+        k.apply(0, 1, &ops).unwrap();
+        k.compute_layout(1, offer).unwrap();
+        k.apply(0, 2, &[style(3, span.1)]).unwrap();
+        k.compute_layout(1, offer).unwrap();
+        let mut fresh = k.rehydrate(Box::new(MonospaceMeasurer::default()));
+        fresh.compute_layout(1, offer).unwrap();
+        [k.node(2).unwrap().frame, fresh.node(2).unwrap().frame]
+    }
+
+    /// Where a negative advance makes a line's start wider than the line, a width its
+    /// max-content line fits can still break it: the text is measured there. "aaaa bbbb"
+    /// breaks before "bbbb" at 60, though a margin of -50 on " c" makes its one line 55.6
+    /// wide; and at 64, though a letter-spacing of -12 on " cccccccccc" makes it 60.
+    #[test]
+    fn a_line_a_negative_advance_narrows_is_measured_at_a_width_it_fits() {
+        let margin: &[_] = &[(StyleId::MarginLeft, StyleValue::Number(-50.0))];
+        let spacing: &[_] = &[(StyleId::LetterSpacing, StyleValue::Number(-12.0))];
+        for (width, span) in [(60.0, (" c", margin)), (64.0, (" cccccccccc", spacing))] {
+            let row = [
+                (StyleId::Display, StyleValue::Text("flex".into())),
+                (StyleId::AlignItems, StyleValue::Text("flex-start".into())),
+                (StyleId::Width, StyleValue::Number(width)),
+            ];
+            let item = [(StyleId::FlexGrow, StyleValue::Number(1.0))];
+            for frame in spanned(&row, &item, "aaaa bbbb", span) {
+                assert_eq!(frame.height, 2.0 * 19.2, "{width}");
+            }
+        }
+    }
+
+    /// A text's fit-content width is its min-content width where that exceeds its
+    /// max-content width, as fit-content sizing floors it: "aaaa " then "b" with a margin of
+    /// -40, or "bbbbbbbbbb" with a letter-spacing of -12, is 38.4 wide at min-content, 17.6
+    /// or 24 at max-content, and 38.4 wide centred in a column 30 wide.
+    #[test]
+    fn a_text_whose_min_content_width_exceeds_its_max_content_width_takes_it() {
+        let column = [
+            (StyleId::Display, StyleValue::Text("flex".into())),
+            (StyleId::FlexDirection, StyleValue::Text("column".into())),
+            (StyleId::AlignItems, StyleValue::Text("center".into())),
+            (StyleId::Width, StyleValue::Number(30.0)),
+        ];
+        let margin: &[_] = &[(StyleId::MarginLeft, StyleValue::Number(-40.0))];
+        let spacing: &[_] = &[(StyleId::LetterSpacing, StyleValue::Number(-12.0))];
+        for span in [("b", margin), ("bbbbbbbbbb", spacing)] {
+            for frame in spanned(&column, &[], "aaaa ", span) {
+                assert_eq!(frame.width, 4.0 * 9.6, "{span:?}");
+            }
+        }
     }
 }

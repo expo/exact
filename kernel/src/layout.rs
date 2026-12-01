@@ -1194,10 +1194,11 @@ impl LayoutTree {
                     // Reuse before flattening runs or crossing the host seam. Height
                     // stays in the key, and the 0.14 proof above updates on hits too.
                     // A text's max-content lines that fit a definite width are its
-                    // lines there too, unless shapes flow them: that measurement
-                    // answers the width.
+                    // lines there too, where its advances are all at least zero
+                    // and no shapes flow them: that measurement answers the width.
                     let fits = |m: &Measurement| {
                         height_free
+                            && style.item_measured_by_width
                             && m.width == AxisOffer::MaxContent
                             && matches!(width, AxisOffer::Definite(w) if m.metrics.width <= w)
                             && context.flow.is_empty()

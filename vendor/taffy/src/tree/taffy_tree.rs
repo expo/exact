@@ -1429,10 +1429,13 @@ impl<NodeContext> TaffyTree<NodeContext> {
     }
 
     /// EXACT PATCH 87: whether the measure function never reads the height offered to a leaf
-    /// `item_measured_by_width`; clear existing answers when it changes.
+    /// `item_measured_by_width`; forget every answer, recorded layout (patch 29) and saved
+    /// input (patch 9) when it changes, since each was found under the other setting.
     pub fn set_heights_free(&mut self, on: bool) {
         if self.heights_free != on {
             for node in self.nodes.values_mut() { node.cache.clear(); }
+            self.memo.clear();
+            for replay in self.layout_inputs.values_mut() { *replay = Replay::default(); }
             self.heights_free = on;
         }
     }
@@ -2177,9 +2180,14 @@ impl<NodeContext> TaffyTree<NodeContext> {
         {
             return None;
         }
+        let no_baseline = data.style.rare.no_baseline;
         self.begin_layout_pass();
         let mut view = TaffyView::over(self, measure_function);
-        let output = crate::compute::flexbox::place_children(&mut view, node, inputs, previous, &resized)?;
+        let mut output = crate::compute::flexbox::place_children(&mut view, node, inputs, previous, &resized)?;
+        // As `compute_child_layout` answers the parent (patch 80).
+        if no_baseline {
+            output.baselines = Baselines::NONE;
+        }
         CacheTree::cache_store(view.taffy, node, &inputs, output);
         let mut layout = view.taffy.nodes[node.into()].unrounded_layout;
         layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
@@ -2556,6 +2564,82 @@ mod tests {
         assert_eq!(after, before);
         assert_eq!((none, after.size.width), (0, 40.0));
         assert!(asked > 0);
+    }
+
+    /// EXACT PATCH 87: a marked root (patch 29) recorded while heights were free is laid out
+    /// again once they are not, its leaf asked the height offered, as in a tree that never
+    /// freed them.
+    #[test]
+    fn turning_heights_free_off_forgets_layouts_recorded_with_it_on() {
+        let lay_out = |toggled: bool| {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            let leaf = taffy.new_leaf_with_context(Style { item_measured_by_width: true, ..Default::default() }, ()).unwrap();
+            let row = Style {
+                align_items: crate::AlignItems::FLEX_START,
+                size: Size { width: length(200.0), height: auto() },
+                ..Default::default()
+            };
+            let row = taffy.new_with_children(row, &[leaf]).unwrap();
+            taffy.set_memo_root(row, true);
+            let column = Style {
+                flex_direction: FlexDirection::Column,
+                size: Size { width: length(200.0), height: length(20.0) },
+                ..Default::default()
+            };
+            let column = taffy.new_with_children(column, &[row]).unwrap();
+            // 40 px wide where it is offered no height, 120 where it is offered at most 20.
+            let mut measure = |inputs, _, context: Option<&mut ()>, style: &Style| {
+                compute_leaf_layout(inputs, style, |_, _| 0.0, |known, space| {
+                    let width = match (context.is_some(), space.height) {
+                        (false, _) => 0.0,
+                        (true, AvailableSpace::Definite(height)) if height <= 20.0 => 120.0,
+                        (true, _) => 40.0,
+                    };
+                    Size { width: known.width.unwrap_or(width), height: known.height.unwrap_or(10.0) }
+                })
+            };
+            if toggled {
+                taffy.set_heights_free(true);
+                taffy.compute_layout_with_measure(column, Size::MAX_CONTENT, &mut measure).unwrap();
+            }
+            taffy.set_heights_free(false);
+            taffy.compute_layout_with_measure(column, Size::MAX_CONTENT, &mut measure).unwrap();
+            *taffy.layout(leaf).unwrap()
+        };
+        assert_eq!(lay_out(true), lay_out(false));
+    }
+
+    /// EXACT PATCH 96: where a later item resized across a line does not qualify to be placed
+    /// alone, an earlier one is not laid out either.
+    #[test]
+    fn a_placement_refused_changes_no_item() {
+        let mut taffy: TaffyTree<()> = TaffyTree::new();
+        let item = || Style { size: Size { width: length(20.0), height: length(10.0) }, ..Default::default() };
+        let (first, second) = (taffy.new_leaf(item()).unwrap(), taffy.new_leaf(item()).unwrap());
+        let row = Style {
+            align_items: crate::AlignItems::FLEX_END,
+            size: Size { width: length(100.0), height: length(50.0) },
+            ..Default::default()
+        };
+        let row = taffy.new_with_children(row, &[first, second]).unwrap();
+        taffy.track_layout_input(row, true);
+        let root = Style { size: Size { width: length(200.0), height: length(200.0) }, ..Default::default() };
+        let root = taffy.new_with_children(root, &[row]).unwrap();
+        taffy.compute_layout(root, Size::MAX_CONTENT).unwrap();
+        let (input, previous) = taffy.last_layout_input(row).unwrap();
+        let before = *taffy.unrounded_layout(first);
+        // The first grows across the row; the second, given a minimum height, does not qualify.
+        let taller = Style { size: Size { width: length(20.0), height: length(30.0) }, ..Default::default() };
+        let bounded = Style { min_size: Size { width: auto(), height: length(5.0) }, ..item() };
+        taffy.set_style_unmarked(first, taller);
+        taffy.set_style_unmarked(second, bounded);
+        taffy.mark_dirty_to(first, first);
+        taffy.mark_dirty_to(second, second);
+        let placed = taffy.place_with_measure(row, input, previous, |c| c == first || c == second, |inputs, _, _, style| {
+            compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO)
+        });
+        assert_eq!(placed, None);
+        assert_eq!(*taffy.unrounded_layout(first), before);
     }
 
     #[test]

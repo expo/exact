@@ -252,13 +252,58 @@ fn cells(clip: bool, cell: &[(StyleId, StyleValue<'static>)]) -> Strip {
         },
         Op::AttachRoot { id: 1 },
     ]);
-    let mut grid = Strip {
+    laid_out(&ops)
+}
+
+/// The tree `ops` make, rooted at 1, laid out.
+fn laid_out(ops: &[Op]) -> Strip {
+    let mut tree = Strip {
         k: Kernel::with_monospace(),
         batch: 1,
         roots: vec![1],
     };
-    grid.apply(&ops);
-    grid
+    tree.apply(ops);
+    tree
+}
+
+/// A page (1) 200 by 200 styled `page` holding a box (2) styled `outer` that holds a box (3)
+/// styled `inner`.
+fn nested(
+    page: &[(StyleId, StyleValue)],
+    outer: &[(StyleId, StyleValue)],
+    inner: &[(StyleId, StyleValue)],
+) -> Strip {
+    let size = [
+        (StyleId::Width, StyleValue::Number(200.0)),
+        (StyleId::Height, StyleValue::Number(200.0)),
+    ];
+    laid_out(&[
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        },
+        Op::CreateView {
+            id: 2,
+            node_type: NodeType::View,
+        },
+        Op::CreateView {
+            id: 3,
+            node_type: NodeType::View,
+        },
+        style(1, &size),
+        style(1, page),
+        style(2, outer),
+        style(3, inner),
+        Op::SetChildren {
+            id: 2,
+            children: vec![3],
+        },
+        Op::SetChildren {
+            id: 1,
+            children: vec![2],
+        },
+        Op::AttachRoot { id: 1 },
+    ])
 }
 
 /// A cell's bar (an item of its single-line column) resized across the
@@ -468,4 +513,62 @@ fn a_dot_in_a_fixed_cell_keeps_its_flow() {
         Op::DestroyView { id: 100 },
     ]);
     assert_eq!((strip.held(), strip.placed()), (1, 1), "unmounted");
+}
+
+/// A relative item's percentage inset resolves against its column's height, and to 0 where
+/// that height is automatic (CSS 2 §9.4.3, §10.5): a dot placed in a scrolling column of
+/// automatic height leaves the scroll extent its end padding gives it.
+#[test]
+fn a_dot_beside_an_item_offset_by_a_percentage_keeps_the_scroll_extent() {
+    for inset in [StyleId::Bottom, StyleId::Top] {
+        let mut tree = nested(
+            &[(StyleId::Display, text("block"))],
+            &[
+                (StyleId::Display, text("flex")),
+                (StyleId::FlexDirection, text("column")),
+                (StyleId::PositionType, text("relative")),
+                (StyleId::OverflowY, text("scroll")),
+                (StyleId::Width, StyleValue::Number(100.0)),
+                (StyleId::PaddingBottom, StyleValue::Number(20.0)),
+            ],
+            &[
+                (StyleId::PositionType, text("relative")),
+                (inset, text("50%")),
+                (StyleId::Height, StyleValue::Number(50.0)),
+            ],
+        );
+        let mut ops = tree.dot(100, 2, 3.0);
+        ops.pop();
+        ops.push(Op::SetChildren {
+            id: 2,
+            children: vec![3, 100],
+        });
+        tree.apply(&ops);
+        assert_eq!(tree.placed(), 1, "{inset:?}");
+    }
+}
+
+/// A row that gives its parent no baseline (`safe-area-ignore`) gives none when an item
+/// resized across it is placed alone.
+#[test]
+fn an_item_resized_in_a_row_without_a_baseline_gives_it_none() {
+    let mut tree = nested(
+        &[
+            (StyleId::Display, text("flex")),
+            (StyleId::AlignItems, text("baseline")),
+        ],
+        &[
+            (StyleId::Display, text("flex")),
+            (StyleId::AlignItems, text("flex-end")),
+            (StyleId::Width, StyleValue::Number(100.0)),
+            (StyleId::Height, StyleValue::Number(50.0)),
+            (StyleId::SafeAreaIgnore, text("top")),
+        ],
+        &[
+            (StyleId::Width, StyleValue::Number(20.0)),
+            (StyleId::Height, StyleValue::Number(10.0)),
+        ],
+    );
+    tree.apply(&[style(3, &[(StyleId::Height, StyleValue::Number(30.0))])]);
+    assert_eq!((tree.held(), tree.placed()), (1, 1));
 }

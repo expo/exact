@@ -10,11 +10,22 @@ pub fn taffy_style(arena: &crate::arena::NodeArena, slot: u32) -> taffy::style::
         .get(slot)
         .or_else(|| arena.blocks.root_fits().block(arena.key(slot)));
     let mut s = super::style_in_block(arena, slot, block);
-    // A text answers by the width offered alone (Taffy's patch 87), but for one laid out as a
-    // grid, whose anonymous grid reads the height offered (`layout/text_item.rs`).
-    s.item_measured_by_width =
-        arena.node_type(slot) == crate::NodeType::Text && s.display != taffy::style::Display::Grid;
+    s.item_measured_by_width = measured_by_width(arena, slot, &s);
     s
+}
+
+/// Whether the text `slot` is measured by the width offered alone (Taffy's patch 87) with its
+/// min-content width at most its max-content width (patch 95): one whose advances are all at
+/// least zero (`NodeArena::advances_forward`), unless laid out as a grid, whose anonymous grid
+/// reads the height offered (`layout/text_item.rs`).
+pub(crate) fn measured_by_width(
+    arena: &crate::arena::NodeArena,
+    slot: u32,
+    style: &taffy::style::Style,
+) -> bool {
+    arena.node_type(slot) == crate::NodeType::Text
+        && style.display != taffy::style::Display::Grid
+        && arena.advances_forward(slot)
 }
 
 pub(super) fn rare(style: &StyleProps, env: &crate::Env) -> taffy::style::Rare {

@@ -2674,12 +2674,18 @@ a leaf, `compute_child_layout` asks it under no height constraint, so the
 min-content, max-content and definite heights a flex algorithm offers it
 share one cache entry. Only the available height changes: the requested
 axis and the known sizes stay in the key. A change of the switch clears
-every cache, as a change of the size policy does (patch 72).
+every cache, as a change of the size policy does (patch 72), and with them
+the marked roots' recorded layouts (patch 29) and the saved final inputs
+(patch 9), each found under the other setting.
 
-The kernel marks each text but one laid out as a grid, whose anonymous grid
-sizes its rows from the height offered (`kernel/src/layout/text_item.rs`),
-and sets the switch from `TextMeasurer::height_free` for each layout. A
-fitted text (`-exact-fit`) is marked: its scale reads only the width.
+The kernel marks each text whose advances are all at least zero
+(`NodeArena::advances_forward`: no negative `letter-spacing`, `text-indent`
+or inline padding, border or margin), as patch 95 needs, but for one laid
+out as a grid, whose anonymous grid sizes its rows from the height offered
+(`kernel/src/layout/text_item.rs`). It derives the mark with the engine
+style and again whenever the text's runs change, and sets the switch from
+`TextMeasurer::height_free` for each layout. A fitted text (`-exact-fit`)
+is marked: its scale reads only the width.
 
 In `bench/layout`, Taffy asks a grid's label six times a layout, not
 seven, a feed's text six times at mount, not ten, and once less after an
@@ -2692,7 +2698,10 @@ mount takes 0.96, and the other ops 0.97 to 1.0.
 
 **Held by** `tree::taffy_tree::tests::a_leaf_measured_by_width_answers_every_height_from_one_entry`:
 a text in a row's `flex: 1` column is measured fewer times with the switch
-than without, and laid out the same.
+than without, and laid out the same; and
+`turning_heights_free_off_forgets_layouts_recorded_with_it_on`: a marked
+row recorded with the switch on is laid out as in a tree that never had it
+on, its leaf asked the height offered.
 
 ## Patch 88: a box its cache cannot answer asks it once — Exact only
 
@@ -2857,7 +2866,12 @@ the union of the flow's (each in-flow item's contribution as
 `calculate_flex_item` adds it, with a scroll container's end padding past the
 item's margin box before its relative offset, patch 67) and the absolute
 pass's, in its layout, its cached final layout and its replay record
-(`compute/flexbox/placed.rs`). Patch 83's `fixed` children are out of flow
+(`compute/flexbox/placed.rs`). A relative item's insets resolve against the
+sizes `compute_flexbox_layout` gives the flex algorithm (`container_sizes`),
+so an axis of automatic size is indefinite there, as in the full layout; a
+container with keyword bounds, which would be measured, answers None. Its
+answer has no baselines for a box that gives none (patch 80), as
+`compute_child_layout`'s has not. Patch 83's `fixed` children are out of flow
 too, and the pass places those the container contains. It answers None, and
 the caller lays the container out, for another box, a dirty one, a
 right-to-left one, a replaced, outset (patch 80) or barred (patch 81) one, a
@@ -2870,7 +2884,11 @@ passes alone (`dot-placed`) take 0.28 of the time each cell's replay took
 
 **Held by** `kernel/src/layout/absolute_tests.rs` (frames and scroll extents
 bit for bit against a fresh engine; `a_dot_in_a_fixed_cell_keeps_its_flow`,
-a dot made at the top right of a fixed cell that does not clip) and, in
+a dot made at the top right of a fixed cell that does not clip;
+`a_dot_beside_an_item_offset_by_a_percentage_keeps_the_scroll_extent`, a
+relative item at `top` or `bottom: 50%` in a scrolling column of automatic
+height; `an_item_resized_in_a_row_without_a_baseline_gives_it_none`, a row
+with `safe-area-ignore`) and, in
 debug, by `kernel/src/layout/replay.rs`, which lays such a container out the
 general way on a copy of the tree (each in a tree of up to 512 boxes, the
 first in a larger one) and compares its output and every shown child's
@@ -2880,13 +2898,16 @@ layout.
 
 A box's fit-content width is its max-content width clamped by the available
 width and floored by its min-content width (CSS Sizing 3 §5.2), and
-`fit_content_width` (`compute/common/mod.rs`) asked the box for both. A
-text's min-content width, its longest unbreakable run, is never greater than
-its max-content width, its longest line, so a max-content width that fits
-the available width is the answer. For a leaf `item_measured_by_width`
-(patch 87), read through `CoreStyle::is_measured_by_width`, the helper asks
-the max-content width first and the min-content width only when that does
-not fit. Computed values are unchanged.
+`fit_content_width` (`compute/common/mod.rs`) asked the box for both. Where
+a text's advances are all at least zero, its min-content width, its longest
+line when every break is taken, is never greater than its max-content
+width, its longest line when none is, so a max-content width that fits the
+available width is the answer. A negative `letter-spacing`, `text-indent` or
+inline margin can make the min-content width the greater, which the floor
+then gives, and the kernel does not mark such a text (patch 87). For a
+leaf `item_measured_by_width`, read through `CoreStyle::is_measured_by_width`,
+the helper asks the max-content width first and the min-content width only
+when that does not fit. Computed values are unchanged.
 
 In `bench/layout`, Taffy asks a grid's label, centred in its cell's column,
 four times a layout, not six, and the host measures it twice, not three
@@ -2897,8 +2918,11 @@ a row, is asked a fit-content width, and its ops are unchanged.
 
 **Held by** `tree::taffy_tree::tests::a_text_whose_max_content_width_fits_is_not_asked_its_min_content_width`:
 a text centred in a column 60 px wide is not asked its min-content width,
-and is laid out as without the flag; and the kernel's Chrome-parity suites
-(`kernel/tests/it/browser_*.rs`), unchanged.
+and is laid out as without the flag; the kernel's Chrome-parity suites
+(`kernel/tests/it/browser_*.rs`), unchanged; and, for texts that are not
+marked, `layout::measurement::tests::a_text_whose_min_content_width_exceeds_its_max_content_width_takes_it`
+(a span's negative margin or letter-spacing) and the painted host's
+`a_line_negative_letter_spacing_runs_back_is_measured_at_each_width`.
 
 ## Patch 96: an item resized across a single line keeps the line — Exact only
 
@@ -2915,7 +2939,9 @@ cross size and position steps 7, 11 and 14 give it (`resize`, in
 first item, and then places the absolutely positioned children and the
 overflow as patch 94 does. The container's size must be given and definite
 on both axes, and it may have no keyword bounds; anything else answers None.
-The kernel asks it of a boundary whose child alone was resized. In
+Every resized item qualifies before any is laid out, so that a None leaves
+the tree as it was. The kernel asks it of a boundary whose child alone was
+resized. In
 `bench/layout`'s grid, where each bar's width changes, the bars laid out
 alone take 0.44 of the time each cell's replay took, for cells that clip
 (`width-resized` against `width-cell`) and cells that do not
@@ -2926,4 +2952,6 @@ from the root (`width`).
 `an_item_resized_across_its_line_is_placed_alone` (each alignment, a margin,
 a row's baseline, a relative item in a scroll container with end padding,
 and the cases laid out whole: a bound, a resize along the line, a wrapping
-container) and the debug comparison of patch 94.
+container), `tree::taffy_tree::tests::a_placement_refused_changes_no_item`
+(a later item that does not qualify leaves an earlier one as it was) and the
+debug comparison of patch 94.

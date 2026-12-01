@@ -35,16 +35,30 @@ pub(crate) fn place_children(
         return None;
     }
     let suppresses_baseline = style.contain().suppresses_baseline();
-    // `compute_constants` is not given the container's own keyword bounds.
-    let keyword_bounded = [style.min_size(), style.max_size()]
-        .iter()
-        .any(|s| s.width.is_sizing_keyword() || s.height.is_sizing_keyword());
+    // `container_sizes` is not given the container's own keyword bounds, which take a measure.
+    let bounds = [style.min_size(), style.max_size()];
+    if bounds.iter().any(|s| s.width.is_sizing_keyword() || s.height.is_sizing_keyword()) {
+        return None;
+    }
+    // The sizes the flex algorithm lays it out at, which a relative item's insets resolve
+    // against: an axis of automatic size is indefinite there, whatever size its layout took.
+    // Both given, they are those, as the caller said, but for an absolute row's height (patch 44).
+    let given = inputs.known_dimensions.width.is_some()
+        && inputs.known_dimensions.height.is_some()
+        && !(style.position().is_out_of_flow() && style.flex_direction().is_row());
+    drop(style);
+    let (known, definite) = if given {
+        (inputs.known_dimensions, inputs.known_dimensions_are_definite)
+    } else {
+        let sizes = container_sizes(tree, node, OwnKeywordBounds::NONE, inputs);
+        (sizes.known, sizes.definite(&tree.get_flexbox_container_style(node), inputs))
+    };
     let mut constants = compute_constants(
         tree,
-        style,
+        tree.get_flexbox_container_style(node),
         OwnKeywordBounds::NONE,
-        inputs.known_dimensions.or(previous.size.map(Some)),
-        inputs.known_dimensions_are_definite,
+        known,
+        definite,
         inputs.parent_size,
         inputs.available_space,
         inputs.sizing_mode,
@@ -52,9 +66,6 @@ pub(crate) fn place_children(
     constants.container_size = previous.size;
     let mut baselines = previous.baselines;
     if tree.child_ids(node).any(resized) {
-        if keyword_bounded {
-            return None;
-        }
         baselines =
             resize(tree, node, inputs, &constants, resized)?.filter(|_| !suppresses_baseline).unwrap_or(baselines);
     }
@@ -173,9 +184,9 @@ fn resize(
         constants.node_inner_size.with_main(dir, None)
     };
     let start = constants.content_box_inset.cross_start(dir);
-    let mut baselines = None;
     // Each in-flow item, the first of which gives a row its baseline; none aligned by its
-    // baseline (a None after some are placed lays the container out whole).
+    // baseline. Every resized one qualifies before any is laid out, so that a None changes nothing.
+    let mut items: smallvec::SmallVec<[_; 2]> = smallvec::SmallVec::new();
     let mut first = true;
     for order in 0..tree.child_count(node) {
         let child = tree.get_child_id(node, order);
@@ -222,7 +233,11 @@ fn resize(
         let overflow_y = style.overflow().y;
         drop(style);
         // Step 7: a definite cross size, floored by padding and border; step 11: no stretch.
-        let cross = given.max(pb_sum.cross(dir));
+        items.push((child, is_first, align, given.max(pb_sum.cross(dir)), relative, overflow_y));
+    }
+    let mut baselines = None;
+    for (child, is_first, align, cross, relative, overflow_y) in items {
+        let old = tree.get_unrounded_layout(child);
         // Its margins, padding and border are as its last layout resolved them: its style
         // changed in its size alone, and the container's inner width stands.
         let margin = old.margin;
