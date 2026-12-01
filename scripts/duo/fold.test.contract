@@ -1,0 +1,62 @@
+// Duo Lab's cases across folds, which need an iPhone Duo simulator's hinge: `bun scripts/smoke.mjs duo --only lab` runs
+// them (`bun scripts/agent.mjs ios --app duo-lab --chrome platform --test scripts/duo/fold.test.contract` on a Duo, by
+// hand). The hinge and the turn are the device's, not the session's, so each test opens the device flat before it turns
+// and ends flat. The panes' edges are the Duo's segments: 455.5 points, then the 40-point band.
+
+test "folded like a book, the list keeps to the first segment, the detail to the second, and the claim stays chosen" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "item-3"
+  fold 130
+  clock settle
+  expect text "fact-said" == "Folded like a book: two segments side by side"
+  expect text "fact-h" == "2"
+  expect layout "pane-list" right == 455.5 within 0.5
+  expect layout "pane-detail" left == 495.5 within 0.5
+  expect text "detail-title" == "The list and its detail take a segment each"
+  fold 0
+  clock settle
+  expect text "detail-title" == "The list and its detail take a segment each"
+  fold 180
+  clock settle
+  expect text "detail-title" == "The list and its detail take a segment each"
+
+test "folded like a laptop, the list keeps to the upper segment and the detail to the lower" on ios
+  fold 180
+  clock settle
+  rotate portrait
+  clock settle
+  fold 130
+  clock settle
+  expect text "fact-said" == "Folded like a laptop: one segment above the other"
+  expect text "fact-v" == "2"
+  expect layout "pane-list" bottom == 455.5 within 0.5
+  expect layout "pane-detail" top == 495.5 within 0.5
+  fold 180
+  clock settle
+
+// Folded, the sheet spans 8 to 467 points, 12 past the first segment, its Done inside it
+test "a sheet is centred flat, and folded like a book rises on the leading segment with Done off the band" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "item-11"
+  tap "detail-demo"
+  clock until state navigation.popover.phase == "open" within 3000
+  expect layout "fold-sheet" centerX == 475.5 within 1
+  tap "fold-sheet-done"
+  clock until state navigation.popover == null within 3000
+  fold 130
+  clock settle
+  tap "detail-demo"
+  clock until state navigation.popover.phase == "open" within 3000
+  expect layout "fold-sheet" left <= 9
+  expect layout "fold-sheet" right <= 468
+  expect layout "fold-sheet-done" right <= 455.5
+  tap "fold-sheet-done"
+  clock until state navigation.popover == null within 3000
+  fold 180
+  clock settle
