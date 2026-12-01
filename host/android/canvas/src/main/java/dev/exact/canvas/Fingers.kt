@@ -67,10 +67,11 @@ internal class Fingers(private val view: ExactView) {
                 return if (index < 0) -1 else 2
             }
             else -> {
-                // exact2 cancels the fingers it took with the touch.
+                // exact2 cancels the fingers it took with the touch, and those the cancel does not name where they
+                // were last.
                 for (i in 0 until e.pointerCount) if (down.containsKey(e.getPointerId(i))) send(3, e, i)
-                down.clear()
-                index = e.findPointerIndex(first).coerceAtLeast(0); first = -1
+                index = e.findPointerIndex(first).coerceAtLeast(0)
+                cancel(notify = true)
                 return 3
             }
         }
@@ -90,8 +91,8 @@ internal class Fingers(private val view: ExactView) {
      * under it. */
     fun relay(e: MotionEvent) { val action = touch(e); if (action >= 0) forward(e, action) }
 
-    /** Clear tracked secondary fingers; when [notify] is true (primary already lifted so exact2 was not cancelled via
-     * touch cancel), cancel each remaining finger in exact2 so an active multi-touch hold is not stranded. */
+    /** Forget the fingers past the first. With [notify], exact2 is told each is cancelled, where the touch's own cancel
+     * does not reach them (the first finger lifted, or the cancel does not name them), so no hold is left on them. */
     fun cancel(notify: Boolean) {
         if (down.isEmpty()) { first = -1; return }
         if (notify && view.started) {

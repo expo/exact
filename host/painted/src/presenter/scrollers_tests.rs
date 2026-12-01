@@ -1192,8 +1192,11 @@ fn rtl_overflow_x_scrolls_into_negative_offsets_while_ltr_stays_clamped_at_zero(
 }
 
 #[test]
-fn reader_under_marks_transform_pinch_targets_independently_of_axis_claims() {
-    for (touch_action, expected_claims) in [("pan-y", 1), ("pan-x pan-y", 0), ("none", 3)] {
+fn reader_under_marks_a_transform_pinch_and_where_its_pair_may_scroll() {
+    // The claims are the drag's; the pair scrolls along an axis the touch-action gives to the scroller.
+    for (touch_action, claims, scrolls) in
+        [("pan-y", 1, 2048), ("pan-x pan-y", 0, 2048), ("none", 3, 0)]
+    {
         let src = format!(
             r#"component App
   state n = 0
@@ -1210,17 +1213,17 @@ fn reader_under_marks_transform_pinch_targets_independently_of_axis_claims() {
 "#
         );
         let mut p = boot(&src);
-        let w = p.reader_under(200., 120., 1.);
-        assert_eq!(
-            w[0] & 512,
-            512,
-            "transformDragFor with touch-action={touch_action} must set pinch bit 512, got {:#b}",
-            w[0]
-        );
-        assert_eq!(w[0] & 3, expected_claims, "touch-action={touch_action}");
+        let w = p.reader_under(400., 240., 2.);
+        assert_eq!(w[0] & !0xe00, claims, "touch-action={touch_action}");
+        assert_eq!(w[0] & 0xe00, 512 | scrolls, "touch-action={touch_action}");
+        // The handle's box, in pixels, after the one scroller's words.
+        let region: Vec<f32> = w[3 + 11..]
+            .iter()
+            .map(|&v| f32::from_bits(v as u32))
+            .collect();
+        assert_eq!(region, [0., 0., 800., 480.]);
     }
 
-    // A non-transform horizontal swipe row must NOT set bit 512.
     let mut swipe = boot(
         r#"component App
   state n = 0
@@ -1233,7 +1236,8 @@ fn reader_under_marks_transform_pinch_targets_independently_of_axis_claims() {
 "#,
     );
     let w = swipe.reader_under(200., 60., 1.);
-    assert_eq!(w[0] & 512, 0, "swipe row must not set pinch bit 512");
+    assert_eq!(w[0] & 0xe00, 0);
+    assert_eq!(w.len(), 3 + 11);
 }
 
 #[test]

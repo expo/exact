@@ -140,11 +140,23 @@ class ScrollTouchTest {
 
     private fun answer(words: IntArray) = thread.answers.removeFirst()(words)
 
-    private fun touch(action: Int, vararg fingers: Pair<Float, Float>, index: Int = 0) {
-        val props = Array(fingers.size) { k -> MotionEvent.PointerProperties().apply { id = k; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+    private fun touch(action: Int, vararg fingers: Pair<Float, Float>, index: Int = 0, ids: IntArray? = null) {
+        val props = Array(fingers.size) { k -> MotionEvent.PointerProperties().apply { id = ids?.get(k) ?: k; toolType = MotionEvent.TOOL_TYPE_FINGER } }
         val coords = Array(fingers.size) { k -> MotionEvent.PointerCoords().apply { x = fingers[k].first; y = fingers[k].second } }
         val e = MotionEvent.obtain(0, time, action or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), fingers.size,
             props, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+        time += 10
+        view.dispatchTouchEvent(e)
+        e.recycle()
+    }
+    /** One move of fingers 0, 1 and on, Android having batched [samples] into it, the last its current one. */
+    private fun moves(vararg samples: List<Pair<Float, Float>>) {
+        val n = samples[0].size
+        val props = Array(n) { k -> MotionEvent.PointerProperties().apply { id = k; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        fun coords(at: List<Pair<Float, Float>>) = Array(n) { k -> MotionEvent.PointerCoords().apply { x = at[k].first; y = at[k].second } }
+        val e = MotionEvent.obtain(0, time, MotionEvent.ACTION_MOVE, n, props, coords(samples[0]),
+            0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+        for (sample in samples.drop(1)) { time += 4; e.addBatch(time, coords(sample), 0) }
         time += 10
         view.dispatchTouchEvent(e)
         e.recycle()
@@ -784,43 +796,141 @@ class ScrollTouchTest {
         touch(MotionEvent.ACTION_UP, 900f to 200f)
     }
 
-    @Test fun twoFingerMoveDoesNotHijackParentVerticalScroll() {
-        // Test both touch-action: pan-y (claims = 1) and pan-x pan-y (claims = 0) with pinch bit 512,
-        // and both lifting finger 1 and lifting finger 0 mid-pinch then panning vertically.
-        for (claimBits in listOf(512 or 1, 512)) for (liftFirst in listOf(false, true)) {
+    // Two fingers on a transform: the reader decides as exact2 does (`contact/pinch.rs`).
+
+    /** exact2's answer for a touch on a transform whose box is the view's top [height] px, over a vertical list:
+     * [claims] the drag's own, [scrolls] the axes a pair may scroll along (bit 0 sideways, bit 1 up and down). */
+    private fun onPhoto(claims: Int, scrolls: Int = 2, height: Float = 800f) =
+        reply(scroller(1, 0f)).also { it[0] = claims or 512 or (scrolls shl 10) } + box(height)
+
+    private fun box(height: Float) = intArrayOf(0, 0, 400f.toBits(), height.toBits())
+
+    /** Both fingers down on a `pan-y` photo, at (100, 400) and (220, 400). */
+    private fun pair() {
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(onPhoto(1))
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+    }
+
+    @Test fun aPinchKeepsTheTouchAfterEitherFingerLifts() {
+        // touch-action pan-y claims a sideways drag; pan-x pan-y claims none.
+        for (claims in listOf(1, 0)) for (liftFirst in listOf(false, true)) {
             setUp()
             touch(MotionEvent.ACTION_DOWN, 100f to 400f)
-            answer(reply(scroller(1, 0f)).also { it[0] = claimBits })
+            answer(onPhoto(claims))
             touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
-            // Spread vertically past touch slop with two fingers down: parent scroll must not steal the pinch.
             touch(MotionEvent.ACTION_MOVE, 100f to 330f, 220f to 470f)
-            assertFalse("two-finger pinch must not start parent scroll", view.scrolling().dragging())
-            assertNull(thread.moved[1])
-            assertTrue("exact2 must hear both fingers during pinch", thread.touches.contains(2) && thread.fingers.contains(2 to 1))
-            // Lift one finger and pan the remaining finger vertically past slop: active hold must stay with exact2.
+            assertFalse(view.scrolling().dragging())
+            thread.fingers.clear()
+            // The finger left goes on up and down, and exact2 hears it to its lift.
             if (liftFirst) {
                 touch(MotionEvent.ACTION_POINTER_UP, 100f to 330f, 220f to 470f, index = 0)
-                touch(MotionEvent.ACTION_MOVE, 220f to 380f)
-                touch(MotionEvent.ACTION_UP, 220f to 380f)
+                touch(MotionEvent.ACTION_MOVE, 220f to 380f, ids = intArrayOf(1))
+                touch(MotionEvent.ACTION_UP, 220f to 380f, ids = intArrayOf(1))
+                assertEquals(listOf(2 to 1, 1 to 1), thread.fingers)
             } else {
                 touch(MotionEvent.ACTION_POINTER_UP, 100f to 330f, 220f to 470f, index = 1)
                 touch(MotionEvent.ACTION_MOVE, 100f to 250f)
                 touch(MotionEvent.ACTION_UP, 100f to 250f)
+                assertEquals(listOf(1 to 1), thread.fingers)
+                assertEquals(1, thread.touches.last())
             }
-            assertFalse("post-pinch single-finger pan must not hijack parent scroll", view.scrolling().dragging())
+            assertFalse(view.scrolling().dragging())
             assertNull(thread.moved[1])
-            assertFalse("parent scroll must not cancel exact2 during or after pinch", thread.touches.contains(3))
+            assertFalse(thread.touches.contains(3))
         }
 
-        // A non-pinchable horizontal swipe row (claims = 1, bit 512 clear) still allows two-finger vertical scroll.
+        // Off a transform, a claimed row leaves two fingers the list's open axis.
         setUp()
         touch(MotionEvent.ACTION_DOWN, 100f to 400f)
         answer(reply(scroller(1, 0f)).also { it[0] = 1 })
         touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
         touch(MotionEvent.ACTION_MOVE, 100f to 320f, 220f to 320f)
-        assertTrue("non-pinchable claimed target must still allow two-finger scroll on open axis", view.scrolling().dragging())
+        assertTrue(view.scrolling().dragging())
         assertTrue(thread.moved[1]!! > 0f)
-        touch(MotionEvent.ACTION_UP, 100f to 320f)
+    }
+
+    @Test fun aPairPastTheSlopOnlyAtItsMidpointScrolls() {
+        pair()
+        // Together, three quarters of the slop right and seven eighths up: neither axis alone is past it.
+        val dx = 0.75f * slop; val dy = 0.875f * slop
+        touch(MotionEvent.ACTION_MOVE, 100f + dx to 400f - dy, 220f + dx to 400f - dy)
+        assertTrue(view.scrolling().dragging())
+        touch(MotionEvent.ACTION_MOVE, 100f + dx to 340f, 220f + dx to 340f)
+        assertTrue(thread.moved.getValue(1) > 0f)
+        assertEquals(3, thread.touches.last())
+    }
+
+    @Test fun aSecondFingerOffTheTransformLeavesTheFirstItsScroll() {
+        // The photo is the top 240 px; the second finger lands on the row below it, and exact2 lets go of the touch.
+        touch(MotionEvent.ACTION_DOWN, 100f to 100f)
+        answer(onPhoto(1, height = 240f))
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 100f, 100f to 400f, index = 1)
+        touch(MotionEvent.ACTION_MOVE, 100f to 60f, 100f to 440f)
+        assertTrue(view.scrolling().dragging())
+        assertTrue(thread.moved.getValue(1) > 0f)
+    }
+
+    @Test fun aSpreadSeenOnlyAsAFingerLiftsIsTheTransforms() {
+        pair()
+        touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 280f to 400f, index = 1)
+        touch(MotionEvent.ACTION_MOVE, 100f to 300f)
+        touch(MotionEvent.ACTION_UP, 100f to 300f)
+        assertNull(thread.moved[1])
+        assertFalse(thread.touches.contains(3))
+    }
+
+    @Test fun aSpreadBatchedIntoAMovesHistoryIsTheTransforms() {
+        touch(MotionEvent.ACTION_DOWN, 100f to 300f)
+        answer(onPhoto(1))
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 300f, 100f to 400f, index = 1)
+        // The fingers spread apart, then both went up as far as they had spread: the spread came first.
+        moves(listOf(100f to 285f, 100f to 415f), listOf(100f to 250f, 100f to 350f))
+        touch(MotionEvent.ACTION_MOVE, 100f to 200f, 100f to 300f)
+        assertFalse(view.scrolling().dragging())
+        assertNull(thread.moved[1])
+    }
+
+    @Test fun aThirdFingersTapLeavesThePairToDecide() {
+        pair()
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, 300f to 600f, index = 2)
+        touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 220f to 400f, 300f to 600f, index = 2)
+        touch(MotionEvent.ACTION_MOVE, 100f to 340f, 220f to 340f)
+        assertTrue(view.scrolling().dragging())
+    }
+
+    @Test fun aSecondFingerJoinsATransformAlreadyDragged() {
+        // pan-x pan-y on a photo in a vertical list: a drag sideways is the photo's.
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(onPhoto(0))
+        touch(MotionEvent.ACTION_MOVE, 120f to 400f)
+        touch(MotionEvent.ACTION_MOVE, 140f to 400f)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 140f to 400f, 260f to 400f, index = 1)
+        touch(MotionEvent.ACTION_MOVE, 140f to 340f, 260f to 340f)
+        assertFalse(view.scrolling().dragging())
+        assertNull(thread.moved[1])
+        assertFalse(thread.touches.contains(3))
+    }
+
+    @Test fun aPairOnATransformInARaisedSheetRaisesIt() {
+        // The sheet claims the vertical drag, which it shares with its list; the pair may scroll up and down.
+        touch(MotionEvent.ACTION_DOWN, 100f to 500f)
+        answer(onSheet(scroller(1, 0f), 300f).also { it[0] = 32 or 4 or 2 or 512 or (2 shl 10) } + box(800f))
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 500f, 220f to 500f, index = 1)
+        touch(MotionEvent.ACTION_MOVE, 100f to 470f, 220f to 470f)
+        touch(MotionEvent.ACTION_MOVE, 100f to 420f, 220f to 420f)
+        assertTrue(view.scrolling().dragging())
+        assertTrue(Host.sheetPositions.isNotEmpty())
+    }
+
+    @Test fun aCancelNamingOnlyTheLiftedFingerCancelsTheOneLeft() {
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(reply())
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+        touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 220f to 400f, index = 0)
+        thread.fingers.clear()
+        touch(MotionEvent.ACTION_CANCEL, 100f to 400f, ids = intArrayOf(0))
+        assertEquals(listOf(3 to 1), thread.fingers)
     }
 
     @Test fun multitouchHistoricalMovesDoNotBlockAndStopCancelsSecondaryFingers() {

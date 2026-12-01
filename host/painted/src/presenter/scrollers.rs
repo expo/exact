@@ -732,7 +732,9 @@ impl<D: DataSource> Presenter<D> {
     /// upward and downward claims over a list, bit 5 nested sheet follows,
     /// bit 6 a lifted reorder row, bit 7 sideways claim yields to a hosted
     /// view's `dragAxes`, bit 8 non-sheet vertical claim yields to a hosted
-    /// view's `dragAxes`), a count, the
+    /// view's `dragAxes`, bit 9 a second finger can make the touch a
+    /// transform's pinch, bits 10 and 11 that pair may scroll sideways and up
+    /// and down: [`Presenter::begin_transform_pinch`]), a count, the
     /// hosted text field the touch is for (0: none; LLP 1115.001 D8), and
     /// eleven words a scroller: id, flags (bit 0 it takes a sideways drag
     /// from here, bit 1 one up or down, bit 2 it has rows the reader can
@@ -741,7 +743,10 @@ impl<D: DataSource> Presenter<D> {
     /// bit 7 the keyboard follows that drag, bit 8 it zooms, bit 9 a double
     /// tap from here zooms it), revision, then as float bits its offset
     /// (x, y), its farthest offset (x, y) and its port (x, y, width, height). The reader is told
-    /// of each from now on ([`Presenter::reader_scrollers`]).
+    /// of each from now on ([`Presenter::reader_scrollers`]). After a nested
+    /// sheet's five words (bit 5), a pinch's (bit 9): as float bits, the box
+    /// a second finger joins it in (x, y, width, height), the transform
+    /// handle's painted box within its clip.
     pub fn reader_under(&mut self, x: f32, y: f32, scale: f32) -> Vec<i32> {
         self.scroll_end_release_all();
         let under = self.scrollers_at(x / scale, y / scale);
@@ -765,8 +770,16 @@ impl<D: DataSource> Presenter<D> {
             out[0] |= 64;
         }
         let hit = self.hit(x / scale, y / scale);
-        if hit.is_some_and(|hit| self.pinch_binding_at(hit).is_some()) {
-            out[0] |= 512;
+        let pinch = hit.and_then(|hit| {
+            let handle = self.pinch_binding_at(hit)?.handle;
+            self.box_of(self.host.kernel().node_by_key(handle)?.id)
+        });
+        if let Some(hit) = hit.filter(|_| pinch.is_some()) {
+            // The scroller `begin_transform_pinch` gives a pair's parallel travel along each axis.
+            let kept = self.touch_kept(self.host.kernel().node(hit).unwrap().key);
+            let sideways = under.chain.iter().any(|s| !kept.0 && s.axes.0);
+            let upright = under.chain.iter().any(|s| !kept.1 && s.axes.1);
+            out[0] |= 512 | i32::from(sideways) << 10 | i32::from(upright) << 11;
         }
         let tapped = hit.and_then(|hit| self.double_tap_container(hit));
         for s in &under.chain {
@@ -786,6 +799,9 @@ impl<D: DataSource> Presenter<D> {
             out[0] |= 32;
             out.extend([modal.index as i32, modal.generation as i32]);
             out.extend(bounds.map(|v| bits(v * scale)));
+        }
+        if let Some(b) = pinch {
+            out.extend(shown(b.rect, b.clip).map(|v| bits(v * scale)));
         }
         out
     }

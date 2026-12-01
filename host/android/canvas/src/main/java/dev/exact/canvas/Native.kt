@@ -113,7 +113,9 @@ object Native {
      * and down; bit 2: the latter is a sheet's drag alone, which a hosted view that disallows interception or declares
      * [NativeModule.DRAG_VERTICAL] keeps, [Contacts]; bits 3 and 4: a nested sheet takes an upward or downward finger
      * drag; bit 5: five nested-sheet words follow the scrollers; bit 6: a long press lifted a reorder row; bits 7 and 8:
-     * sideways or non-sheet vertical claims yield to a hosted view's [NativeModule.dragAxes]), a count, the hosted text field the touch is for (0: none; [Fields]), and eleven numbers a scroller,
+     * sideways or non-sheet vertical claims yield to a hosted view's [NativeModule.dragAxes]; bit 9: a second finger can
+     * make the touch a transform's pinch, whose box follows the nested-sheet words as four float bits, x, y, width
+     * and height, in pixels ([Pinch]); bits 10 and 11: that pair may scroll sideways, or up and down), a count, the hosted text field the touch is for (0: none; [Fields]), and eleven numbers a scroller,
      * innermost first: its id, flags (bit 0 it takes a sideways drag from here, bit 1 one up or down, bit 2 its
      * rows are a node the reader can move, bit 3 no scrollbar, bit 4 it hears `refresh`, bit 5 its `refreshing`
      * is true, bits 6 and 7 its `keyboardDismissMode`), its revision, then as float bits its offset (x, y), its farthest offset

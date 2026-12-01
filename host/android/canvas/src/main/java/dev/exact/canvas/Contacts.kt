@@ -104,9 +104,12 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
     }
 
     /** The count of long presses exact2 has taken, in a hit reply ([Native.under]). */
-    private fun longPressesIn(words: IntArray): Int {
-        val at = 3 + 11 * words.getOrElse(1) { 0 } + (if (words.getOrElse(0) { 0 } and 32 != 0) 5 else 0)
-        return words.getOrElse(at + 7) { longPresses }
+    private fun longPressesIn(words: IntArray): Int = words.getOrElse(moduleAt(words) + 7) { longPresses }
+
+    /** Where a hit reply's module words begin: after the scrollers, a nested sheet's words and a pinch's. */
+    private fun moduleAt(words: IntArray): Int {
+        val flags = words.getOrElse(0) { 0 }
+        return 3 + 11 * words.getOrElse(1) { 0 } + (if (flags and 32 != 0) 5 else 0) + (if (flags and 512 != 0) 4 else 0)
     }
 
     private fun finishHold(words: IntArray?) {
@@ -221,7 +224,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                     val flags = words.getOrElse(0) { 0 }
                     yields = (flags ushr 7) and 3
                     claims = flags and 31
-                    val at = 3 + 11 * words.getOrElse(1) { 0 } + (if (flags and 32 != 0) 5 else 0)
+                    val at = moduleAt(words)
                     longPresses = longPressesIn(words)
                     contextPending = words.getOrElse(at + 12) { 0 } != 0
                     if (!field && words.size >= at + 13) {
