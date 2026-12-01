@@ -22,13 +22,6 @@ extension RouteController: RouteSurface {
         nil
         #endif
     }
-    var searchBarEditing: Bool {
-        #if os(iOS)
-        search?.controller.searchBar.searchTextField.isEditing == true
-        #else
-        false
-        #endif
-    }
     var hosting: (any NavigationHosting)? { host }
     #if os(iOS)
     func bandEdges(top: UIScrollView?, bottom: UIScrollView?) {
@@ -79,6 +72,22 @@ extension NavigationHost: NavigationHosting {
         if let results = pairedSearch?.results, results.root === view { return results.owner?.node }
         #endif
         return nil
+    }
+
+    var searchResultsMount: (root: NodeView, mount: UIView)? {
+        #if os(iOS)
+        pairedSearch?.results?.block.map { ($0.root, $0.view) }
+        #else
+        nil
+        #endif
+    }
+
+    func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? {
+        #if os(iOS)
+        pairedSearch?.results?.sampleAsOwner()
+        #else
+        nil
+        #endif
     }
 
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? {

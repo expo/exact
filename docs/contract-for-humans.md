@@ -1255,7 +1255,9 @@ and linked checks describe the more specialized picker, sharing, formatting,
 scrolling, and delivery commands. Commands are distinct from pure functions:
 `openURL` does not return a Contract value, and a `fn` cannot issue it; to hear
 whether the URL opened, name an element, `openURL(url, "opened")`, whose `change`
-hears `opened` or `failed`. The compiler does not check most commands'
+hears `opened` or `failed`. On the web, pass `target="_self"` (`openURL(url,
+target="_self")`) to redirect the current tab to an `http` or `https` URL with
+`location.assign` (preserving Back); native hosts ignore `target`. The compiler does not check most commands'
 arguments, and hosts differ: headless Linux does not carry
 `openURL`. Check the host you target.
 
@@ -1506,7 +1508,7 @@ smaller and larger side), as CSS's `vh` is the viewport's and never a
 dialog's, so `height: 50vh` is half the screen at any sheet height
 and `min-height: 100vh` opens the sheet at its tallest. A scrolling route is
 measured the same way; its rows can keep the default `flex-shrink: 1`. On a window
-narrower than 900 pixels the web's sheet opens at the height iOS opens it at, its foot on
+narrower than 840 pixels the web's sheet opens at the height iOS opens it at, its foot on
 the window's, and stays there: it has no grabber and is not dragged between
 heights. A route pushed inside it stays in it at that height, as in UIKit's
 sheet. It is the tallest sheet in a window under 480 pixels tall (UIKit's compact
@@ -1559,7 +1561,10 @@ caption displays the application label.
 [AOSP window decoration source](https://android.googlesource.com/platform/frameworks/base.git/+/f4e211cf82c8c3bffa3afd671e66c95eafdd28ad/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java#780)
 
 Use `scroll document` for document scrolling and ordinary `scroll` for an inner
-scrollport. Both need a bound. Route rows can declare `render`, `activate`,
+scrollport. Both need a bound. A route the window shows alone also scrolls the
+page with its own `scroll`, unmarked, where the route is its `header`, boxes
+above the scroller and the scroller filling the rest; `document=false` keeps it
+inner (LLP 1048.003 D4). Route rows can declare `render`, `activate`,
 `paint` and `pages` policies for the site's build, rendering and client-side view.
 Leave `activate` unsaid unless a page needs otherwise: a rendered page then
 loads no script until the reader acts, when nothing on it needs the runtime sooner
