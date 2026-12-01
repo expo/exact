@@ -204,11 +204,16 @@ class LayersTest {
         assertEquals(0, recorded)
     }
 
-    private fun identityLayer(dashWord: Int = -1, tx: Float = 0f, alpha: Float = 1f, drawing: IntArray = background) =
-        intArrayOf(
-            1f.toRawBits(), 0, 0, 0, 1f.toRawBits(), 0, 0, 0,
-            tx.toRawBits(), 0, 1f.toRawBits(), 0, alpha.toRawBits(), 0, 1f.toRawBits(), 1f.toRawBits(), dashWord,
-        ) + drawing
+    private fun identityLayer(
+        dashWord: Int = -1,
+        tx: Float = 0f,
+        alpha: Float = 1f,
+        scaleY: Float = 1f,
+        drawing: IntArray = background,
+    ) = intArrayOf(
+        1f.toRawBits(), 0, 0, 0, 1f.toRawBits(), 0, 0, 0,
+        tx.toRawBits(), 0, 1f.toRawBits(), 0, alpha.toRawBits(), 0, 1f.toRawBits(), scaleY.toRawBits(), dashWord,
+    ) + drawing
 
     private fun simpleTrack(
         code: Int,
@@ -330,6 +335,63 @@ class LayersTest {
         assertEquals(0f, layers.node(8).translationX, 1e-3f)
     }
 
+    @Test fun aDashWordPastTheDrawingIsNotWritten() {
+        var recorded = 0
+        val layers = Layers({ _, _, _, _, _, _ -> recorded++ })
+        val words = identityLayer(dashWord = background.size, alpha = 0.5f)
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val dash = simpleTrack(6, 0f, 20f)
+        layers.tracks(7, IntBuffer.wrap(dash), 0, dash.size)
+        layers.sample(500_000_000L)
+        assertEquals(0.5f, layers.node(7).alpha, 1e-3f)
+        assertEquals(0, recorded)
+    }
+
+    @Test fun aNewLayerWithoutTracksShowsItsBaseTransform() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer(scaleY = 0.5f)
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        assertTrue(layers.playing())
+        layers.sample(0L)
+        assertEquals(0.5f, layers.node(7).scaleY, 0f)
+        assertFalse(layers.playing())
+    }
+
+    @Test fun colourTracksEndingLeaveEachTextRunItsOwnColour() {
+        val seen = ArrayList<IntArray>()
+        val layers = Layers({ _, words, _, _, _, _ -> seen.add(words.copyOf()) })
+        fun run(color: Int) = intArrayOf(9, 0, 14f.toRawBits(), color, 0, 0)
+        val red = 0xffff0000.toInt(); val blue = 0xff0000ff.toInt(); val green = 0xff00ff00.toInt()
+        val words = identityLayer(dashWord = -2, drawing = background + run(red) + run(blue))
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        fun colour(first: Int, from: Float, to: Float) =
+            simpleTrack(first, 0f, 0f) + simpleTrack(first + 1, from, to) + simpleTrack(first + 2, 0f, 0f) +
+                simpleTrack(first + 3, 255f, 255f)
+        fun runs() = seen.last().let { listOf(it[background.size + 3], it[background.size + 9]) }
+
+        // A background transition leaves the runs as they are.
+        val backgroundTracks = colour(13, 0f, 255f)
+        layers.tracks(7, IntBuffer.wrap(backgroundTracks), 0, backgroundTracks.size)
+        layers.sample(500_000_000L)
+        assertEquals(listOf(red, blue), runs())
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.sample(600_000_000L)
+        assertEquals(blue, seen.last()[1])
+        assertEquals(listOf(red, blue), runs())
+
+        // A text colour transition sets every run, and each takes its own back when it ends.
+        val textTracks = colour(9, 255f, 255f)
+        layers.tracks(7, IntBuffer.wrap(textTracks), 0, textTracks.size)
+        layers.sample(700_000_000L)
+        assertEquals(listOf(green, green), runs())
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.sample(800_000_000L)
+        assertEquals(listOf(red, blue), runs())
+    }
+
     @Test fun settledForwardsAndHeldTracksReportNotPlaying() {
         val layers = Layers({ _, _, _, _, _, _ -> })
         layers.set(7, IntBuffer.wrap(layerWords), 0, layerWords.size)
@@ -340,7 +402,8 @@ class LayersTest {
         assertTrue(layers.sample(500_000_000L))
         assertEquals(0.25f, layers.node(7).alpha, 1e-3f)
         assertTrue(layers.playing())
-        assertFalse(layers.sample(2_000_000_000L))
+        // Sampled at its end, it shows its last value and asks for no further frame.
+        assertFalse(layers.sample(1_000_000_000L))
         assertEquals(0.5f, layers.node(7).alpha, 1e-3f)
         assertFalse(layers.playing())
 
