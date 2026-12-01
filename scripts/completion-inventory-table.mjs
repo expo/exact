@@ -466,7 +466,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/hatch.rs", "Presenter::wake_due_ms Presenter::wants_frames"],
     ["painted:host/painted/src/presenter/height_drag.rs", "Presenter::height_candidate"],
     ["painted:host/painted/src/presenter/layout_json.rs", "Presenter::layout_json Presenter::laid_out_display_none"],
-    ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_hit"],
+    ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_hit Presenter::inline_hit_with_region"],
     ["painted:host/painted/src/presenter/media.rs", "Presenter::media_json Presenter::video_in_picture"],
     ["painted:host/painted/src/presenter/painter.rs",
       "Presenter::apple_painter_can_draw Presenter::apple_painter_retry_deadline Presenter::apple_painter_starting Presenter::apple_window_frame " +
