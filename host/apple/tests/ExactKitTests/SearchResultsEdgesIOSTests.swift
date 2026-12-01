@@ -12,7 +12,18 @@ import XCTest
 extension SearchLevelsIOSTests {
     func testTheResultsListRunsUnderTheBarsAndOnlyItsInsetsFollowTheKeysAndTheArea() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
-        let fixture = try boot(fullScreen: true)
+        try resultsRunUnderTheBars(ownerLayout: false)
+    }
+
+    /// Under the owner layout the results are a D2 owner with their ordinary band, whose content root clears the bars and
+    /// whose list reaches back under them, D14's writer insetting it for the keys and the field (LLP 1123, "Paired search").
+    func testUnderTheOwnerLayoutTheResultsListRunsUnderTheBarsAndOnlyItsInsetsFollowTheKeys() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        try resultsRunUnderTheBars(ownerLayout: true)
+    }
+
+    private func resultsRunUnderTheBars(ownerLayout: Bool) throws {
+        let fixture = try boot(fullScreen: true, ownerLayout: ownerLayout)
         let window = try XCTUnwrap(window)
         let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
         try fixture.openQuery("Fuji")
@@ -116,5 +127,141 @@ extension SearchLevelsIOSTests {
         XCTAssertEqual(moved, [], "the route's list keeps its frame \(drawn) as the keys go down")
         check("with the results and the keys down")
     }
+
+    /// Under the owner layout the visible fallback list, the route's own list while a paired search's results hide,
+    /// takes the paired search rule (LLP 1123, "Paired search"): the route keeps its size, so its list still runs to
+    /// the route's foot, and the list's inset, not its frame, clears the keys and the field.
+    func testUnderTheOwnerLayoutTheFallbackListRunsToItsFootAndItsInsetClearsTheKeys() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true, ownerLayout: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let route = fixture.list, list = try XCTUnwrap(try fixture.node("books").scrollView)
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys are up over the list")
+        XCTAssertNotEqual(fixture.search.results?.visible, true, "no query shows no results. \(fixture.searchFacts)")
+        let top = try XCTUnwrap(fixture.session.presenter.keyboardTop)
+        waitFor("the list runs to the route's foot and its inset clears the keys", facts: {
+            "list \(screen(list)), route \(screen(route.view)), inset \(list.adjustedContentInset), keys at \(top). \(fixture.searchFacts)"
+        }) {
+            abs(screen(list).maxY - screen(route.view).maxY) < 0.5 && screen(list).maxY - list.adjustedContentInset.bottom <= top + 0.5
+        }
+    }
+
+    /// Focusing a search field that kept its query brings its results back as they were, without animating their rows,
+    /// as UIKit fades a search's results in (LLP 1127.000 D2): at each display frame until the keys are up and the list
+    /// rests, each row and each view UIKit lays out in it (its background, its content) is drawn where it is laid out,
+    /// never on its way from where an earlier layout put it, and the list and its rows end as wide and as far in as they were.
+    func testAKeptQuerysResultsComeBackWithoutAnimatingTheirRows() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        let list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        func sides(_ view: UIView) -> [CGFloat] { let r = view.convert(view.bounds, to: window); return [r.minX, r.width] }
+        func rowSides() -> Set<[CGFloat]> { Set(list.subviews.filter { $0 is UICollectionViewCell && !$0.isHidden }.map(sides)) }
+        let before = (list: sides(list), rows: rowSides())
+        fixture.search.controller.isActive = false
+        fixture.settle("the search closes with its query kept")
+        XCTAssertEqual(try fixture.value(), "Fuji", "the query stays. \(fixture.searchFacts)")
+        func presented(_ view: UIView) -> CGRect {
+            guard let p = view.layer.presentation(), let w = window.layer.presentation() else { return view.convert(view.bounds, to: window) }
+            return p.convert(p.bounds, to: w)
+        }
+        func differ(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) > 0.5 || abs(a.minY - b.minY) > 0.5 || abs(a.width - b.width) > 0.5 || abs(a.height - b.height) > 0.5
+        }
+        // Each display frame from the focus until the keys are up and the shown results have not moved for ten frames:
+        // each row, its content view and the other views UIKit lays out in it and in them, drawn against laid out
+        var rows = 0, contents = 0, others = 0, still = 0, keysUp = false, moving: [String] = [], parts: [String] = []
+        var lastRows: [CGRect] = []
+        let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
+        defer { NotificationCenter.default.removeObserver(up) }
+        let start = CACurrentMediaTime()
+        let sampler = EachFrame {
+            let at = String(format: "%.3f", CACurrentMediaTime() - start)
+            var animating = list.layer.animationKeys() != nil, shownRows: [CGRect] = []
+            for case let cell as UICollectionViewCell in list.subviews where !cell.isHidden && cell.window != nil {
+                rows += 1
+                let shown = presented(cell), laid = cell.convert(cell.bounds, to: window)
+                shownRows.append(laid)
+                if differ(shown, laid) { moving.append("\(at) row \(Int(laid.minY)) drawn \(shown) laid \(laid)") }
+                animating = animating || cell.layer.animationKeys() != nil
+                for part in cell.subviews + cell.subviews.flatMap(\.subviews) {
+                    // A part not yet committed has no presentation; it is compared from its first commit on
+                    guard let shown = part.layer.presentation()?.frame else { continue }
+                    if part === cell.contentView { contents += 1 } else { others += 1 }
+                    animating = animating || part.layer.animationKeys() != nil
+                    if differ(shown, part.frame) { parts.append("\(at) row \(Int(laid.minY)) \(part === cell.contentView ? "content" : String(describing: type(of: part))) drawn \(shown) laid \(part.frame)") }
+                }
+            }
+            let rests = keysUp && !animating && !shownRows.isEmpty && fixture.search.results?.visible == true && !fixture.agent.nativeInFlight()
+                && shownRows == lastRows
+            still = rests ? still + 1 : 0
+            lastRows = shownRows
+        }
+        XCTAssertTrue(fixture.search.bindEditor().becomeFirstResponder())
+        waitFor("the keys are up and the shown results rest for ten frames", cap: 10) { still >= 10 }
+        sampler.stop()
+        XCTAssertGreaterThan(rows, 0, "rows were sampled. \(fixture.searchFacts)")
+        XCTAssertGreaterThan(contents, rows / 2, "the rows' content views were compared as drawn")
+        XCTAssertGreaterThan(others, 0, "the rows' backgrounds were compared as drawn")
+        XCTAssertEqual(moving.count, 0, "rows drawn on their way at \(moving.count) of \(rows) samples: " + moving.prefix(12).joined(separator: "; "))
+        XCTAssertEqual(parts.count, 0, "rows' backgrounds and contents drawn on their way at \(parts.count) samples: " + parts.prefix(6).joined(separator: "; "))
+        XCTAssertEqual(sides(list), before.list, "the list comes back across the width it had")
+        XCTAssertEqual(rowSides(), before.rows, "the rows come back as wide and as far in as they were")
+    }
+
+    /// Results in the detail column clear the search field UIKit carries above the keys from the sidebar's bar: UIKit
+    /// fits that field into the safe area of the sidebar's own views, not the detail's, so the results' list takes it
+    /// into its inset, and its last row ends above the field.
+    func testDetailResultsClearTheSearchFieldAboveTheKeys() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        if let keys = KeyboardSampleIOS.existing(in: window)?.sample, !keys.frame.intersects(window.bounds) {
+            throw XCTSkip("the simulator laid the keyboard out at \(keys.frame), outside this window \(window.bounds); run this class alone")
+        }
+        let results = try XCTUnwrap(fixture.search.results)
+        XCTAssertTrue(results.parent === fixture.split.detail, fixture.searchFacts)
+        let list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        let insets = list.adjustedContentInset
+        list.setContentOffset(CGPoint(x: list.contentOffset.x, y: max(-insets.top, list.contentSize.height + insets.bottom - list.bounds.height)), animated: false)
+        list.layoutIfNeeded()
+        let row = try XCTUnwrap(list.subviews.filter { $0 is UICollectionViewCell && !$0.isHidden }.map(screen).max { $0.maxY < $1.maxY })
+        let field = fixture.search.bindEditor(), drawn = screen(field)
+        let chain = sequence(first: field as UIView, next: \.superview).prefix(8).map { "\(type(of: $0)) \(screen($0))" }.joined(separator: " < ")
+        let facts = "last row \(row), field \(drawn), keys top \(String(describing: fixture.session.presenter.keyboardTop)), list \(screen(list)) "
+            + "insets \(list.adjustedContentInset), field's views \(chain)"
+        XCTAssertTrue(drawn.minX < row.maxX && drawn.maxX > row.minX, "the field lies over the results' column. \(facts)")
+        XCTAssertLessThanOrEqual(row.maxY, drawn.minY + 0.5, "the last row ends above the field. \(facts)")
+    }
+}
+
+/// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.
+private final class EachFrame: NSObject {
+    private let body: () -> Void
+    private var link: CADisplayLink?
+    init(_ body: @escaping () -> Void) {
+        self.body = body
+        super.init()
+        link = CADisplayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+    @objc private func tick() { body() }
+    func stop() { link?.invalidate(); link = nil }
 }
 #endif

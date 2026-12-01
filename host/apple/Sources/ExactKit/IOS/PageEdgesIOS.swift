@@ -63,7 +63,7 @@ extension Presenter {
     /// control bars between it and its page's or route's edge; none for every
     /// other. After a batch's frames or a change of the viewport or its margins.
     package func reachPageEdges() {
-        let m = pageMargins, area = viewportSize
+        let m = pageMargins, area = viewportSize, ownerLayout = session?.ownerLayout == true
         // Control bars are iOS 26's, where UIKit draws the edge effect over them (LLP 1131 D4).
         var judge: ControlBars? = ControlBars(self)
         #if os(tvOS)
@@ -111,8 +111,11 @@ extension Presenter {
                 // A row that scrolls sideways inside the route's scroller runs under the sides that scroller reaches
                 sides = sidesSettled(in: route) ? nestedSideReach(of: v, in: route.node) : v.sideInset
             }
+            // The kernel's reach takes the band's place (LLP 1123 D13); under the owner layout its terms come with the
+            // first layout's batch, so a scroller takes no band or side reach of the host's meanwhile
+            if v.reachGiven || ownerLayout { (found.band, own) = (.zero, .zero) }
             if v.pageBand != found.band || v.bandInset != own { v.setPageBand(found.band, inset: own) }
-            v.setSideReach(sides)
+            if !ownerLayout { v.setSideReach(sides) }
             bars += found.topLifts.map { ($0.bar, v, $0.over, .top) } + found.bottomLifts.map { ($0.bar, v, $0.over, .bottom) }
         }
         #if os(iOS)
@@ -286,8 +289,9 @@ extension NodeView {
     /// Reach (LLP 1123 D13): the scroll view's frame grows past the box by `reach` on each edge,
     /// as the kernel's terms give it, keeping CSS `scrollTop` and `scrollLeft` unclamped. D14's
     /// writer, called next, measures every term from the reached frame, writes the insets that put
-    /// the content back where layout put it, and clamps the offset to the range they make; so
-    /// activation applies reach first and the writer after it, as reach grows and as it shrinks.
+    /// the content back where layout put it, and clamps the offset to the range they make; so its
+    /// reach is applied first and the writer after it (`NodeView.writeTerms`), as reach grows
+    /// and as it shrinks.
     package func setReach(_ reach: UIEdgeInsets) {
         guard scrollView != nil else { reachBox(reach); return }
         let changed = !reachGiven || reach != self.reach
@@ -305,7 +309,7 @@ extension NodeView {
         let mark = presenter?.collections.portMark(id)
         defer { if let mark { presenter?.collections.portMoved(id, since: mark) } }
         more.reach = reach
-        if sideInset != held {
+        if sideInset != held, !sv.writerHolds {
             let moved = sideInset.less(held)
             sv.contentInset = sv.contentInset.adding(moved)
             // The horizontal indicator's track keeps inside them, and the vertical indicator takes no side (D14)
@@ -339,15 +343,17 @@ extension NodeView {
         if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
         sv.frame = scrollFrame
         syncScrollCorner()
-        var inset = sv.contentInset, bars = sv.verticalScrollIndicatorInsets
-        inset.top += own.top - oldOwn.top; inset.bottom += own.bottom - oldOwn.bottom
-        bars.top += own.top - oldOwn.top; bars.bottom += own.bottom - oldOwn.bottom
-        sv.contentInset = inset
-        sv.verticalScrollIndicatorInsets = bars
-        // UIKit's indicator adjustment would add its own top and bottom to the band; the scroll view adds its safe area
-        // instead while it is off (`SafeIndicatorTerm`)
-        if let scroll = sv as? any SafeIndicators, scroll.automaticallyAdjustsScrollIndicatorInsets != (own == .zero) {
-            scroll.automaticallyAdjustsScrollIndicatorInsets = own == .zero
+        if !sv.writerHolds {
+            var inset = sv.contentInset, bars = sv.verticalScrollIndicatorInsets
+            inset.top += own.top - oldOwn.top; inset.bottom += own.bottom - oldOwn.bottom
+            bars.top += own.top - oldOwn.top; bars.bottom += own.bottom - oldOwn.bottom
+            sv.contentInset = inset
+            sv.verticalScrollIndicatorInsets = bars
+            // UIKit's indicator adjustment would add its own top and bottom to the band; the scroll view adds its safe
+            // area instead while it is off (`SafeIndicatorTerm`)
+            if let scroll = sv as? any SafeIndicators, scroll.automaticallyAdjustsScrollIndicatorInsets != (own == .zero) {
+                scroll.automaticallyAdjustsScrollIndicatorInsets = own == .zero
+            }
         }
         fitScroll()
         if atEnd { sv.layoutIfNeeded() }

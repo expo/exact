@@ -28,6 +28,12 @@ final class GroupedReachIOSTests: GroupedListFixture {
         let reached = box.inset(by: UIEdgeInsets(top: 0, left: -band.left, bottom: 0, right: -band.right))
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached)
         let card = try cell()
+        // A page band's write keeps the side reach: the collection grows by the band alone, and the cards keep their place
+        node.setPageBand(UIEdgeInsets(top: 12, left: 0, bottom: 0, right: 0))
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached.inset(by: UIEdgeInsets(top: -12, left: 0, bottom: 0, right: 0)), "a page band's write keeps the side reach")
+        XCTAssertEqual(try cell(), card, "the cards where they were under a page band")
+        node.setPageBand(.zero)
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached, "the band gone, the side reach stays")
         // The kernel's side reach gives the same frame, through a batch's mount too
         node.setReach(UIEdgeInsets(top: 0, left: band.left, bottom: 0, right: band.right))
         place(box.height + 1)
@@ -57,6 +63,27 @@ final class GroupedReachIOSTests: GroupedListFixture {
             XCTAssertEqual([collection.adjustedContentInset.left, collection.adjustedContentInset.right], [0, 0], "\(adjustment.rawValue)")
             XCTAssertEqual(try cell(), card, "\(adjustment.rawValue): the cards inset once")
         }
+    }
+
+    /// The kernel's terms in the batch at whose end the list's collection mounts reach the collection in that batch,
+    /// reach and then D14's writer (LLP 1123 D13, D14), rather than when the terms next change.
+    func testTermsThatComeBeforeTheCollectionMountsReachItInTheirBatch() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "D14's writer writes in a scene window's controller") }
+        var shown = false
+        let p = presenter { shown ? self.model() : nil }
+        let root = inScene(p, scene)
+        let node = try XCTUnwrap(p.views[1])
+        XCTAssertNil(host(p).lists[1], "no native list yet")
+        shown = true
+        let terms: [String: Any] = ["reach": [0, 20, 0, 20], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()], "keyboard": [0, 0, 0, 0],
+                                    "bandReaches": [true, true, true, true], "container": [true, true, true, true]]
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms],
+                           ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": Double(node.bounds.width), "h": Double(node.bounds.height + 1)]]))
+        let collection = try list(p).collection
+        XCTAssertTrue(node.reachGiven, "the kernel's reach is the collection's")
+        let box = node.convert(node.bounds, to: root.view)
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box.inset(by: UIEdgeInsets(top: 0, left: -20, bottom: 0, right: -20)),
+                       "reached in the batch that mounted it")
     }
 
     func testACustomHeaderAndTheMarginsFollowTheKernelsReachAndItsZero() throws {
@@ -210,6 +237,34 @@ final class GroupedReachIOSTests: GroupedListFixture {
         let turned = layer({ CALayer() }, .black)
         turned.transform = CATransform3DMakeRotation(.pi / 4, 0, 0, 1)
         XCTAssertNil(GroupedListView.maskCoverage(turned), "a transform, whose frame's corners it leaves clear")
+    }
+
+    /// A grouped list's padding is room around its sections, which D14's writer holds as a held term once it holds the
+    /// collection: a change of the padding writes the collection again through the writer, the list's own inset
+    /// writes leaving it (LLP 1123 D14).
+    func testTheWriterHoldsAGroupedListsPaddingAsItsHeldTerm() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
+        let p = presenter { self.model() }
+        _ = inScene(p, scene)
+        let node = try XCTUnwrap(p.views[1]), l = try list(p), collection = l.collection
+        let pad = { (top: CGFloat) in
+            node.applyKernelContentBox(node.bounds, padding: [top, 0, 0, 0])
+            l.mount()
+        }
+        pad(24)
+        ScrollInsetsIOS.foreignWrites = []
+        node.more.scrollTerms = ScrollTerms()
+        node.writeTerms()
+        XCTAssertTrue(collection.writerHolds)
+        let room = { collection.adjustedContentInset.top - collection.safeAreaInsets.top }
+        XCTAssertEqual(room(), 24, accuracy: 0.5, "UIKit's adjustment holds the band, the writer the padding")
+        pad(40)
+        XCTAssertEqual(room(), 40, accuracy: 0.5, "the new padding, through the writer")
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "the list leaves the collection the writer holds")
+        // UIKit moving the band writes it again with the room it holds now
+        collection.rewrite?()
+        XCTAssertEqual(room(), 40, accuracy: 0.5)
+        ScrollInsetsIOS.foreignWrites = []
     }
 
     private func inScene(_ p: Presenter, _ scene: UIWindowScene) -> UIViewController {

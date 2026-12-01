@@ -107,9 +107,10 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val bounds = Bounds().also { it.row = { id -> rows[id] } }
     private val measured = RectF()
     private val placed = android.graphics.Rect()
+    @Volatile internal var deviceScale = Device.scale(context) // the scale ExactActivity.window last told exact2
     /** Resolve the stream's node references against the live scene. */
     private fun resolving(p: Player): Player {
-        p.origins = nativeOrigins
+        p.origins = nativeOrigins; p.density = { deviceScale }
         p.dotsAtOnce = (context as Activity).intent.getStringExtra("dots") != "0"
         p.layer = { id -> layers.drawn(id)?.also { slots.refill(Slots.layer(id)) } }
         p.shared = { shared.node(it) }
@@ -127,7 +128,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     /** Records a layer again from its kept drawing ([Layers]), which can come while [main] replays a row: a Player's
      * scratch state is one replay's. */
     private val relayer: Player = resolving(Player(fonts))
-    private val background = Player(fonts).also { it.origins = nativeOrigins }
+    private val background = Player(fonts).also { it.origins = nativeOrigins; it.density = { deviceScale } }
     private val shared = SharedElements(main, { images[it] }, layers::mapShared, layers::sharedOpacity) { id, rect ->
         rect.offset(groupOffsetX(id), groupOffsetY(id))
     }
@@ -526,7 +527,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (owner?.awaitingColdDraw == true) viewTreeObserver.addOnPreDrawListener(bootDraw)
-        presents.attach()
+        presents.attach(); viewTreeObserver.addOnDrawListener(warmer)
     }
     internal fun stopMainWakes() {
         owner?.endColdDraw()
@@ -536,7 +537,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(bootDraw)
-        presents.detach()
+        presents.detach(); viewTreeObserver.removeOnDrawListener(warmer)
         running(false, host = false)
         stopMainWakes()
         scrolling.stopped()
@@ -996,7 +997,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         nativeLayerRows.clear()
         shared.finish()
         shared.releaseImages { id -> ingest(IntBuffer.wrap(intArrayOf(12, id)), 0, 2) }
-        if (layers.playing()) { layers.sample(System.nanoTime()); playLayers() }
+        if (layers.playing() && layers.sample(System.nanoTime())) playLayers()
         // After the stream: a row drawn again under a new id names its elements before the old row lets them go.
         natives?.let { n -> for (id in freed) n.rowFreed(id); n.unrowed(unrowedSeen) }
         feedRows()

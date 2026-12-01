@@ -48,6 +48,9 @@ package protocol SafeIndicators: UIScrollView {
     /// D14's writer writes the indicator insets whole (`ScrollInsetsIOS.write`), the side bands among its terms, and
     /// the term is none of them.
     var writtenWhole: Bool { get set }
+    /// D14's writer with the inputs it last wrote the scroll view with (`ScrollInsetsIOS.write`), which it runs again in
+    /// its layout after UIKit moves the band over it.
+    var rewrite: (() -> Void)? { get set }
     /// The safe area its indicators keep within: UIKit's, and a grouped list's sides it reaches over too.
     var indicatorSafeArea: UIEdgeInsets { get }
 }
@@ -182,6 +185,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package internal(set) var snapPages = false
     package override func layoutSubviews() {
         super.layoutSubviews()
+        if rewriteOwed { rewriteOwed = false; rewrite?() }
         fitContent() // the port's size may have changed
         settlePort()
         syncIndicators()
@@ -228,10 +232,15 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// What the padding edge's mask adds to both indicators' insets on each side: the border's widths while it
     /// masks, else none. It moves as a difference, as the keyboard's and a page band's terms do
     /// (`KeyboardAvoidanceIOS.swift`, `PageEdgesIOS.swift`), so each leaves the others' in place and the insets are
-    /// as they were once the border goes. D14's writer, which writes them whole, adds it (`ScrollInsetsIOS.write`).
+    /// as they were once the border goes. Once D14's writer writes the insets whole, the mask is its floor and a
+    /// change writes them again (`ScrollInsetsIOS.write`).
     var paddingInset = UIEdgeInsets.zero {
         didSet {
             guard paddingInset != oldValue else { return }
+            guard !writtenWhole else {
+                rewrite?()
+                return
+            }
             let moved = UIEdgeInsets(top: paddingInset.top - oldValue.top, left: paddingInset.left - oldValue.left,
                                      bottom: paddingInset.bottom - oldValue.bottom, right: paddingInset.right - oldValue.right)
             verticalScrollIndicatorInsets = verticalScrollIndicatorInsets.adding(moved)
@@ -240,11 +249,41 @@ package class ScrollView: UIScrollView, SafeIndicators {
     }
     private var safeIndicators = SafeIndicatorTerm()
     package var writtenWhole = false { didSet { safeIndicators.sync(self) } }
-    package override var automaticallyAdjustsScrollIndicatorInsets: Bool { didSet { safeIndicators.sync(self) } }
+    /// D14's writer with the inputs it last wrote this scroll view with (`ScrollInsetsIOS.write`).
+    package var rewrite: (() -> Void)?
+    package override var automaticallyAdjustsScrollIndicatorInsets: Bool {
+        didSet {
+            safeIndicators.sync(self)
+            ScrollInsetsIOS.claimed(self, of: scrollingNode, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets)
+        }
+    }
+    #if EXACT_INSPECT
+    package override var contentInset: UIEdgeInsets { didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "contentInset", oldValue != contentInset) } }
+    package override var contentInsetAdjustmentBehavior: UIScrollView.ContentInsetAdjustmentBehavior {
+        didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "contentInsetAdjustmentBehavior", oldValue != contentInsetAdjustmentBehavior) }
+    }
+    package override var verticalScrollIndicatorInsets: UIEdgeInsets {
+        didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "verticalScrollIndicatorInsets", oldValue != verticalScrollIndicatorInsets) }
+    }
+    package override var horizontalScrollIndicatorInsets: UIEdgeInsets {
+        didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "horizontalScrollIndicatorInsets", oldValue != horizontalScrollIndicatorInsets) }
+    }
+    #endif
     package override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
+        // UIKit moved the band over it: the writer measures it anew with the same terms in its layout, once UIKit has
+        // settled the adjustment that follows the band, not while UIKit is still handing the band down
+        if writtenWhole, rewrite != nil, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
     }
+    private var rewriteOwed = false
+    #if os(iOS)
+    package override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // The writer skips a scroller out of a window: it writes one that enters a window now
+        if window != nil, let node = scrollingNode, node.scroll === self { node.writeTerms() }
+    }
+    #endif
     /// UIKit exposes an indicator and its thumb to accessibility even when
     /// the axis has no range. Keep the requested visibility across resizes
     /// and content changes, including CSS `none` and native hatch writes.
@@ -730,7 +769,7 @@ extension NodeView {
         guard extras?.nativeScrollView !== view else { return }
         if pageBand != .zero { setPageBand(.zero) } // the scroll view leaving gives its band back (LLP 1130 D3)
         setSideReach(.zero)
-        if reach != .zero || reachGiven { more.reach = .zero; more.reachGiven = false } // and its reach, which its successor waits for anew (LLP 1123 D13)
+        if reach != .zero || reachGiven { more.reach = .zero; more.reachGiven = false } // and its reach, which its successor takes anew (LLP 1123 D13)
         more.nativeScrollView = view
         more.nativeScrollDelegate = view?.delegate
         if scrollView == nil { presenter?.scrollers.remove(id) }
@@ -743,6 +782,9 @@ extension NodeView {
         applyAffordances()
         presenter?.navigation.scrollBackendChanged(self)
         presenter?.keyboardToolbars.backendChanged()
+        #if os(iOS)
+        writeKeptTerms() // the backend set up, native or the plain one the node falls back to
+        #endif
     }
 
     /// The reader's move supersedes a position Exact carries (`retainScrollPosition`), as an authored write does.

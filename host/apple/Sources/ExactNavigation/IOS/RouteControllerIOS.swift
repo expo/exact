@@ -17,7 +17,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     weak var bootSurface: UIView?
     var surface: UIView { bootSurface ?? view }
     var contentMount: UIView { contentViewport ?? surface }
-    private var viewportKeyboardDismissal: UIScrollView.KeyboardDismissMode { node.props["keyboardDismissMode"] == nil ? .interactive : node.keyboardDismissal }
     /// What Exact last projected into the navigation item, and that plus
     /// what the route hatch last saw; whether the hatch has run; the header
     /// lifted into the bar; the content scroll view a hatch was handed.
@@ -96,7 +95,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     var search: HeaderSearch?
     #if os(iOS)
     /// Where UIKit had put the search field when the route's filter was last projected (`searchLayout`, `scope`).
-    var searchLayoutRead: [Int]?
+    var searchLayoutRead: SearchLayout?
+    /// The last `searchLayout` read while the scene was not in the background.
+    var foregroundSearchLayout: SearchLayout?
     #endif
     /// The title Exact drew from the heading's group, and the subtitle it
     /// wrote; whether the root's tablist was hidden when it last looked (§9.10).
@@ -111,6 +112,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         #if os(iOS)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (c: RouteController, _: UITraitCollection) in c.reopenTitle() }
         registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (c: RouteController, _: UITraitCollection) in c.widthClassChanged() }
+        let moves = [UIScene.didEnterBackgroundNotification, UIScene.didActivateNotification, UIScene.didDisconnectNotification]
+        sceneObservers = moves.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let scene = note.object as? UIScene, entered = note.name == UIScene.didEnterBackgroundNotification
+                MainActor.assumeIsolated { self?.sceneMoved(scene, toBackground: entered) }
+            }
+        }
         #endif
     }
     /// Whether UIKit is making it appear as the destination of its stack's pop: from `viewIsAppearing` until
@@ -131,12 +139,38 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appearing = false
-        #if os(iOS)
-        if navigationItem.largeTitleDisplayMode == .always { reopenTitle() }
-        #endif
         appeared?()
     }
     required init?(coder: NSCoder) { nil }
+    #if os(iOS)
+    private nonisolated(unsafe) var sceneObservers: [NSObjectProtocol] = []
+    /// The scene whose move to the background set the search field's hold, which its activation releases
+    private weak var backgroundedScene: UIScene?
+    deinit { for observer in sceneObservers { NotificationCenter.default.removeObserver(observer) } }
+
+    /// Whether the content rests at its top under the whole search field, where the field's hold applies
+    /// (`HeaderSearch.backgroundedAtTop`). An active search's bar is left to UIKit (`searchField`).
+    var restsWithWholeField: Bool {
+        guard let search, search.showsWholeField, let host, !host.searching(self) else { return false }
+        return host.contentScrollView(of: self).map(NavigationHost.restsAtTop) ?? false
+    }
+
+    /// A scene entered the background, or is active again or gone: the whole search field holds open while its scene is
+    /// away with the content at rest at its top (`HeaderSearch.backgroundedAtTop`)
+    func sceneMoved(_ scene: UIScene?, toBackground: Bool) {
+        guard let scene else { return }
+        if !toBackground {
+            if scene === backgroundedScene { backgroundedScene = nil; search?.backgroundedAtTop = false }
+            // A fold or a turn made in the background moves a projected filter, though no layout may follow
+            // (`searchLayout`)
+            if scene === viewIfLoaded?.window?.windowScene { filterPlacementMoved() }
+            return
+        }
+        guard let search, scene === viewIfLoaded?.window?.windowScene, restsWithWholeField else { return }
+        backgroundedScene = scene
+        search.backgroundedAtTop = true
+    }
+    #endif
 
     /// D4's controller allocation and vertical bar, from the route's node (LLP 1123): the edges and bars its view lies
     /// under, and on iOS 27.1 whether its bars may move into the vertical bar, which UIKit's containers take from the
@@ -389,9 +423,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             scroll.documentNode = node
             scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             scroll.contentInsetAdjustmentBehavior = .never
-            scroll.keyboardDismissMode = viewportKeyboardDismissal
+            KeyboardDrag.bind(scroll, to: node) // It scrolls the route's overflow
             #if os(iOS)
-            KeyboardDrag.watch(scroll) { [weak scroll] in scroll?.documentNode }
             scroll.scrollsToTop = false
             #endif
             scroll.delegate = self
@@ -402,6 +435,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             followTopEdge(contentScrollView(for: .top))
         } else if !usesPageViewport, let scroll = contentViewport {
             contentViewport = nil
+            KeyboardDrag.bind(scroll, to: nil) // retired: no longer the route's
             keyboardInset.apply(0, to: scroll)
             node.movingRoute(into: view) { view.addSubview(node) }
             scroll.removeFromSuperview()
@@ -464,7 +498,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         let allocation = block ?? presenter.owners.block(in: view)
         let frame = ExactEnv.authoredChrome ? allocation : view.bounds
         if scroll.frame != frame { scroll.frame = frame }
-        scroll.keyboardDismissMode = viewportKeyboardDismissal
         scroll.scrollsX = pageScrollAxes?.x ?? true
         scroll.scrollsY = pageScrollAxes?.y ?? true
         let extent = CGSize(width: max(node.bounds.width, node.style["overflow_x"]?.string == "visible" || node.style["overflow_x"] == nil ? node.content.width : 0),
@@ -580,6 +613,11 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.viewDidDisappear(animated)
         // A transition that made it appear was cancelled
         appearing = false
+        #if os(iOS)
+        // Off the screen, the route leaves its scene's background hold too
+        backgroundedScene = nil
+        search?.backgroundedAtTop = false
+        #endif
         finishRetirement()
     }
 

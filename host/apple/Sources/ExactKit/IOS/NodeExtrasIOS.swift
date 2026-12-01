@@ -99,6 +99,9 @@ final class NodePaintExtras {
 }
 
 final class NodeExtras {
+    /// The scroll view that scrolls its overflow other than its own: the page's, a route's page or a dialog's sheet
+    /// (`KeyboardDrag.bind`).
+    weak var pageScroller: UIScrollView?
     var nativeActiveRefusals: [String: String] = [:]
     /// The tint its authored `accent-color` gives its subtree (`applyAccentTint`)
     var authoredAccentTint: UIColor?
@@ -256,6 +259,8 @@ final class NodeExtras {
     /// Whether the kernel has given its reach (`setReach`), zero included: until then a grouped list reaches by its own
     /// rule (`GroupedListView.sideReach`).
     var reachGiven = false
+    /// The kernel's terms for its scroller, which D14's writer writes it from (`NodeView.writeTerms`).
+    var scrollTerms: ScrollTerms?
     /// The bottom inset a keyboard toolbar gives its scroll view (`KeyboardToolbarIOS.swift`).
     var keyboardInset: CGFloat = 0
     /// A control bar over a scroller's content (LLP 1131 D3, D4): its sibling that holds the scroller, which
@@ -588,6 +593,11 @@ extension NodeView {
     package var reach: UIEdgeInsets { extras?.reach ?? .zero }
     /// Its extension (`setExtension`), nil while its picture is not mirrored.
     package var boxExtension: BoxExtension? { extras?.boxExtension }
+    /// The scroll view that scrolls its overflow other than its own (`NodeExtras.pageScroller`).
+    var pageScroller: UIScrollView? {
+        get { extras?.pageScroller }
+        set { if newValue !== pageScroller { more.pageScroller = newValue } }
+    }
     /// Whether the kernel has given its reach (`NodeExtras.reachGiven`).
     package var reachGiven: Bool { extras?.reachGiven ?? false }
     /// Whether it reaches past its top or bottom.
@@ -598,7 +608,8 @@ extension NodeView {
         (extras.pageBand, extras.bandInset, extras.reach, extras.reachGiven) = (.zero, .zero, .zero, false)
     }
     /// How far its scroll view lies past its box on each edge: its page band's top and bottom, or
-    /// its reach, whichever is larger, the page band reaching no side.
+    /// its reach, whichever is larger, the page band reaching no side. A grouped list's collection
+    /// also lies over its list's own sides (`scrollFrame(for:)`).
     package var scrollOutset: UIEdgeInsets {
         let band = pageBand, reach = reach
         return UIEdgeInsets(top: max(band.top, reach.top), left: reach.left, bottom: max(band.bottom, reach.bottom), right: reach.right)
@@ -653,9 +664,13 @@ extension NodeView {
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
     /// Its scroll view's frame: its bounds, and the band or reach past them.
-    package var scrollFrame: CGRect {
-        let o = scrollOutset
-        return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+    package var scrollFrame: CGRect { scrollFrame(for: scrollView) }
+    /// The frame of `sv`, its scroll view now or one it is placing: its bounds and `scrollOutset` past them, and, until
+    /// the kernel gives a reach, the sides a grouped list's collection lies over by its list's own rule
+    /// (`GroupedScroller.ownSides`), so every writer of that frame keeps them and nothing that reads `reach` sees them.
+    package func scrollFrame(for sv: UIScrollView?) -> CGRect {
+        let o = scrollOutset, sides = reachGiven ? .zero : (sv as? GroupedScroller)?.ownSides ?? .zero
+        return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left - sides.left, bottom: -o.bottom, right: -o.right - sides.right))
     }
     /// Native padding and footer space are content, unlike a bar or keyboard.
     package func scrollPortInsets(_ sv: UIScrollView) -> UIEdgeInsets {

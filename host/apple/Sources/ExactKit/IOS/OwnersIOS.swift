@@ -176,7 +176,7 @@ extension Presenter {
     func revealFocusedEditor() {
         guard let editor else { revealOwed = false; return }
         // Hold the reveal while a finger drags the keyboard, whose offset is the finger's, and run it as the drag ends
-        guard !interactiveKeyboardDrag else { revealOwed = true; return }
+        guard !interactiveKeyboardDrag else { holdReveal(); return }
         revealOwed = false
         if editor.field == nil, editor.textArea == nil,
            let native = FirstResponder.current as? UIView, let input = native as? UITextInput,
@@ -191,17 +191,6 @@ extension Presenter {
             }
         }
         reveal(editor)
-    }
-
-    /// A finger's drag of a scroller ended (`KeyboardDrag`): a reveal the drag held runs on the main queue's next turn,
-    /// once UIKit has ended the scroll view's drag and set the keyboard's end, unless another drag holds it still.
-    func keyboardDragEnded() {
-        guard revealOwed else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.revealOwed, !self.interactiveKeyboardDrag else { return }
-            self.revealOwed = false
-            self.revealSettledEditor()
-        }
     }
 
     /// Reveal after native blocks and any pending list fill have settled.
@@ -251,14 +240,25 @@ package final class OwnerBlocks {
     private var viewChanges = 0
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
-    private(set) var blockRects: [UInt32: CGRect] = [:]
+    package private(set) var blockRects: [UInt32: CGRect] = [:]
+    /// The block of the owner whose root `id` is laid out at `laid`, in the same coordinates: under the owner layout the
+    /// root lies at its content root, the block less what its host clears (LLP 1123 D3), and the block is where layout
+    /// places the owner; otherwise the root fills its block, which is `laid`
+    package func block(of id: UInt32, laid: CGRect) -> CGRect {
+        guard presenter.session?.ownerLayout == true, let block = blockRects[id] else { return laid }
+        return block.offsetBy(dx: laid.minX, dy: laid.minY)
+    }
     #if os(iOS)
     /// Whether each take also samples the shown owners' updates in the pass that takes their blocks,
     /// after UIKit's layout, so a resize step's blocks, placements, bands and targets describe one
     /// native layout, taken when it is told and never while a report waits (LLP 1123 D2,
-    /// "Windows"): activation turns it on and sends the updates with the blocks (stage 5); tests
-    /// turn it on now.
-    package var samplesOwners = false
+    /// "Windows"): a session made with the owner layout samples them and sends them with the blocks
+    /// (`reports`); a test can set it either way.
+    package var samplesOwners: Bool {
+        get { sampling ?? (presenter.session?.ownerLayout == true) }
+        set { sampling = newValue }
+    }
+    private var sampling: Bool?
     /// Each shown owner's update as last taken, by its node.
     package private(set) var toldUpdates: [UInt32: OwnerUpdateIOS] = [:]
     /// The updates taken since a sender last took them, each owner's latest, each compared whole with
@@ -271,13 +271,85 @@ package final class OwnerBlocks {
         defer { pending = [:] }
         return pending
     }
+    /// The session's update as last sent (`reports`).
+    private var toldSession: SessionUpdateWire?
+    /// The scrollers to write from their terms once the batch's frames stand (`writeScrollers`): those whose terms the
+    /// batch brought, and those a new scroll view took kept terms for, in the order asked, with the set of them, and the
+    /// buffer a drain walks.
+    private var termsCame: [UInt32] = [], termsQueued: Set<UInt32> = [], draining: [UInt32] = []
+
+    /// Under the owner layout, the owners' updates sampled with these blocks and the session's update where it changed,
+    /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2; the amendment of
+    /// 2026-11-29, "the insets model", rule 4). Without the owner layout no update is sent: an owner's cover still
+    /// pads its root, so its band would be cleared twice.
+    private func reports(_ session: ExactSession) -> Data {
+        guard samplesOwners, session.ownerLayout else { return Data() }
+        let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
+        let wire = session.view.map { presenter.sessionUpdate(of: $0) }
+        let changed = wire != nil && wire != toldSession
+        if changed { toldSession = wire }
+        guard !updates.isEmpty || changed else { return Data() }
+        return Runtime.reportRecords(updates: updates, registrations: [], session: changed ? wire?.encode() : nil)
+    }
     #endif
     init(_ presenter: Presenter) { self.presenter = presenter }
 
-    /// The batch's `block` op; one with no size takes the block away.
+    /// The batch's `block` op, one with no size taking the block away, and under the owner layout its `reach` and
+    /// `scrollTerms` ops (`applyReach`).
     func applied(_ op: BatchOp) {
-        if op.payload["op"] as? String == "block" { blockRects[op.id] = op.blockRect }
+        let name = op.payload["op"] as? String
+        if name == "block" { blockRects[op.id] = op.blockRect }
+        #if os(iOS)
+        if name == "reach" || name == "scrollTerms" { applyReach(op, terms: name == "scrollTerms") }
+        #endif
     }
+
+    /// Writes each queued scroller from its terms, the batch's frames standing (LLP 1123 D14), and those its writes ask
+    /// for in turn, for at most eight passes; called again as the batch ends, for what its later passes asked for. A
+    /// scroller still asked for after the eighth pass waits for the next batch, and the session's log names it.
+    func writeScrollers() {
+        #if os(iOS)
+        var passes = 0
+        while !termsCame.isEmpty {
+            guard passes < 8 else {
+                presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
+                return
+            }
+            passes += 1
+            swap(&termsCame, &draining)
+            termsQueued.removeAll(keepingCapacity: true)
+            for id in draining { presenter.views[id]?.writeTerms() }
+            draining.removeAll(keepingCapacity: true)
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    /// LLP 1123 D13, D14: the kernel's reach for a box that does not scroll (a `reach` op), or its terms for a
+    /// scroller (`terms`, a `scrollTerms` op), as the runtime sends them when they change (the Apple host's
+    /// `emit_reach`). A box's reach is applied at once. A scroller's terms are kept on its node and written, reach and
+    /// then insets, once the batch's frames stand and its scroll view is mounted (`writeScrollers`); withdrawn, the
+    /// scroller reaches nothing and is not written again.
+    private func applyReach(_ op: BatchOp, terms: Bool) {
+        guard terms else {
+            let r = (op.payload["reach"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+            presenter.setReach(op.id, r?.count == 4 ? ScrollInsetsIOS.edgeInsets(r ?? []) : .zero)
+            return
+        }
+        guard let v = presenter.views[op.id] else { return }
+        let given = ScrollTerms(reply: op.payload)
+        v.more.scrollTerms = given
+        if given != nil { write(op.id); return }
+        if v.scrollView != nil { v.setReach(.zero) }
+        (v.scrollView as? any SafeIndicators)?.rewrite = nil
+    }
+
+    /// Writes scroller `id` from its terms with the batch's other scrollers (`writeScrollers`), or now outside a batch.
+    func write(_ id: UInt32) {
+        guard presenter.applying else { presenter.views[id]?.writeTerms(); return }
+        if termsQueued.insert(id).inserted { termsCame.append(id) }
+    }
+    #endif
 
     /// Every route a navigation holds, the primary stacks' first and each
     /// presentation's after, bottom to top; in each stack in its order, the
@@ -318,6 +390,10 @@ package final class OwnerBlocks {
             block.size.height = max(0, min(block.height, end - block.minY))
             return block
         }
+        // Under the owner layout the block is the controller's bounds, which the kernel clears the keyboard's occupancy
+        // from (LLP 1123 D3, D7), or a paired search's route takes the keys in its scrollers ("Paired search"); a
+        // block that also ended at the keys would have its bottom band cleared above them
+        if presenter.session?.ownerLayout == true { return block }
         if let search = presenter.navigation.searchContentBlock(in: view) { return search }
         // Outside paired search, an editor in the content shortens its own block.
         guard editor?.isDescendant(of: view) == true else { return block }
@@ -438,7 +514,18 @@ package final class OwnerBlocks {
         #if os(iOS)
         var sampled: [UInt32: OwnerUpdateIOS] = [:]
         let sample = { (id: UInt32, controller: UIViewController, view: UIView) in
-            if self.samplesOwners { sampled[id] = OwnerUpdateIOS.sample(controller: controller, view: view, session: session.view) }
+            guard self.samplesOwners else { return }
+            var update = OwnerUpdateIOS.sample(controller: controller, view: view, session: session.view)
+            update.holdsEditor = self.presenter.ownsKeyboard(in: view)
+            // The visible fallback list's route, while a paired search's results hide, takes the paired search rule
+            // with its ordinary band, as the results do (LLP 1123, "Paired search"); the writer reads that band too
+            let paired = self.presenter.navigation.pairedFallback(in: view)
+            if let paired {
+                update.band?.bottom = paired.bottom
+                update.paired = .some(paired.field)
+            }
+            view.ordinaryBand = paired.flatMap { _ in update.band }
+            sampled[id] = update
         }
         #endif
         for (route, view, block, shown, presented) in routes {
@@ -470,6 +557,15 @@ package final class OwnerBlocks {
                 : told[results.root.id]?.placement
             now[results.root.id] = (.stretch(results.block.size), placement)
         }
+        #if os(iOS)
+        // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
+        if samplesOwners, let results = presenter.navigation.sampleSearchResults() {
+            var update = OwnerUpdateIOS.sample(controller: results.controller, view: results.view, session: session.view)
+            update.band?.bottom = results.bottom
+            update.paired = .some(results.field)
+            sampled[results.root.id] = update
+        }
+        #endif
         #if os(iOS)
         if #available(iOS 27.1, *) {
             let panes = samplesOwners ? presenter.arrangements.shownPanes : [:]
@@ -510,13 +606,18 @@ package final class OwnerBlocks {
             return (id, (sides.left, sides.right))
         }
         toldSideBars = sideBars
+        #if os(iOS)
+        let updates = reports(session)
+        #else
+        let updates = Data()
+        #endif
         guard withShown else {
             if !shownChanges().isEmpty { publish() }
-            return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges)
+            return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges) + updates
         }
         let shown = shownChanges()
         toldShown = visibilityClaims()
-        return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges)
+        return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges) + updates
     }
 
     /// How the routes with a block show against their stacks' tops, where
