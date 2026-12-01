@@ -1477,7 +1477,9 @@ reason)`. The mapper may also send and close on its own socket while it
 answers `open` or a `message` (a subscribe, an Ack per frame), with no
 `fetch`. A mapper may be `async` (inflating a frame with `DecompressionStream`,
 splitting a large parse with `await scheduler.yield()`): later frames wait for
-it, in order; after its first `await` it sends as an answer's turn does
+it, in order; work a synchronous mapper leaves running has no turns of its own,
+so return a promise (an `async` mapper) to give its yields host turns; after
+its first `await` it sends as an answer's turn does
 natively and cannot send on the web. Sends run after the commit that settles
 the mutation or the frame stands, in order, and have bounded admission. A mutation's source that
 sends answers now or with a promise, and cannot also `fetch` (whichever
@@ -1768,7 +1770,14 @@ app's server, which the page never reads.** Follow [web sign-in tokens and
 sessions](recipes/web-sessions.md) for SameSite, credentialed fetch, CSRF, rotation
 and logout, sharing the flow with native `secret.keep`. Inside an answer,
 `exactHost()` returns `'web'` or `'native'` at run time; no per-build transport
-setting is needed. This string store does not protect a web token from
+setting is needed. Inside an answer, `exactProcess()` returns a frozen
+`{ id: string }` for the current OS process natively (constant across
+`deploy.activate: "immediate"` runtime replacements, dev reloads, OOM
+retirements, and multiple windows in one process; fresh after a relaunch) or
+the current browser document load on the web, letting crash marks distinguish
+an in-process replacement from a process restart without clock arithmetic;
+extensions and widgets run in separate OS processes and get their own `id`
+(answers reading `exactProcess()` are never baked). This string store does not protect a web token from
 injected scripts. See the browser's [cookie attributes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie).
 
 A secret that only the person in front of the device may read (an account's token
@@ -4989,6 +4998,10 @@ On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
 
+On the web, a fold moves the columns to it and back on UIKit's spring, as UIKit moves its own, and the detail
+scrolls the page beside its list. Write `-exact-layout-transition="0s"` on the route that asks for the split to
+place the columns at once, or a curve to move them on it.
+
 On iOS, `overflow="auto"` or `"scroll"` on the navigation root keeps the native
 container inside that scroller, sized to the root's box. Otherwise the native
 container fills the session view.
@@ -5067,7 +5080,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
 - **The iOS bar holds a closed set, and the compiler refuses the rest.** In an app that
   ships iOS, a route's `header` that is the bar holds its heading; the first text after
   it as the subtitle (or the first text in a plain box after it, or a line of symbols and
-  words); an avatar before the heading in its box; buttons, links and badges as above;
+  words); an avatar before an inline heading (`aria-level=2`) in a wrapper box around the
+  heading (UIKit's public `UINavigationItem` API has no picture beside an expanded
+  `aria-level=1` large title — put a brand mark below the `header` in the scrollable page
+  head, or an account avatar in a trailing badge button); buttons, links and badges as above;
   readouts; one search field; and one tablist of titled tabs. Plain boxes around them,
   or empty between them, lay them out. Anything else (a spinner or a picture beside the
   heading, a second text, a switch, a pressed row of more than words, a button with a
@@ -5314,7 +5330,7 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   route is measured the same way; its rows can keep the default `flex-shrink: 1`.
   The route does not pad `env(safe-area-inset-bottom)`: UIKit adds that band
   below the detent.
-  iOS sizes a sheet, and so does the web on a window narrower than 900 px: it opens
+  iOS sizes a sheet, and so does the web on a window narrower than 840 px: it opens
   at the same height, its foot on the window's, and stays there (no grabber, no
   drag between heights), with the bottom safe area below, and a route pushed inside
   it stays in it at that height. There it is the tallest sheet in a window under 480 px tall
@@ -6573,7 +6589,10 @@ tests a height (`when viewport.keyboardHeight >= 120`). A `row role="toolbar"
 toolbarPlacement="keyboard"` at the bottom of the page or of a sheet route sits on
 the keys under every `interactive-widget`: a sheet's layout ends at the keys while
 its field has the focus, whatever the root says; on the page, `overlays-content`
-lifts the toolbar onto them and `resizes-content` ends the page there.
+lifts the toolbar onto them and `resizes-content` ends the page there. Because it lifts
+the authored row without painting a full-width strip of its own, author a floating glass
+capsule directly inside it (for example a transparent toolbar holding a pill with
+`backgroundMaterial="glass"` and `border-radius`).
 On iOS a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard
@@ -7538,9 +7557,10 @@ for `press`, `hold` or `during`; use native device input to verify those gesture
 `into keyboard` (library: `drag.into: 'keyboard'`) lets the end pass the
 viewport's bottom, down to the screen minus its bottom safe area. It requires
 an iOS simulator with `--touch platform` and the software keyboard up at the
-press. The start stays in the viewport. For a held dismissal, write
-`tap transcript drag 0 200 hold 1000 into keyboard during "state"` and compare
-`keyboard.top` with the finger's endpoint.
+press. The start stays in the viewport. For a held dismissal on a transcript
+whose `keyboardDismissMode` is `"interactive"`, write `tap transcript drag 0 200
+hold 1000 into keyboard during "state"` and compare `keyboard.top` with the
+finger's endpoint.
 
 Append `then dx dy [over ms] [hold ms] [during "op" …]` to script another leg
 with the same finger, in a drive or a test file. For example:
@@ -8159,6 +8179,16 @@ the home indicator". Padding on a box inside the route always adds. A header the
 bar replaces neither clears nor counts. `-exact-safe-area` on the route (or a
 `tabpanel`) turns the clearance off: `none`, or the edges to turn off
 (`-exact-safe-area="top"`), the rest staying cleared; anywhere else it is refused.
+
+In an Android sheet, the route clears the visible grabber and the header that the
+sheet's bar replaces. This clearance moves the origin of an absolutely positioned
+child. On iOS, when the replaced header is followed by a list that takes the top
+inset, a sibling at `top=0` starts at the route's top edge. To position an overlay
+from another view's `frame()` on both hosts, place a 1-by-1 view with `position="absolute"`,
+`left=0` and `top=0` beside the overlay, with `pointer-events="none"` and `aria-hidden=true`.
+Subtract that view's frame origin from the anchor's frame origin. The route's
+own `frame()` measures its border box, including the area behind the chrome.
+
 The route's `background-color` already fills under the bars. For a background or
 picture under the bar:
 
@@ -8201,8 +8231,9 @@ history retains a toolbar bring none; an authored toolbar or sidebar can still
 supply one. With no toolbar of the session's own, `"display_override": ["window-controls-overlay"]`
 in `app.json` gives the page the platform's tall title row and its title-bar area,
 routes or not. In that row the page's presses are its own and its empty ground drags the
-window. Under `viewport-fit="cover"` alone the title bar stays the window's: a press there
-moves the window, and a box the page paints there takes no click.
+window. With `viewport-fit="cover"` and no toolbar, AppKit leaves a standard native button
+outside the title bar's drag region. A painted pressable can still lie inside it, even
+with `app-region="no-drag"`. The Mac agent reports `windowDrag=true` when it taps there.
 Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
 (write `0px`, not `0`), a `var()` naming neither a design token nor one of those four, more than 32 values or 32 levels (LLP 1001 §2,
 "Comparisons").
@@ -8642,7 +8673,12 @@ or summary between its `header` and the list sits on the list's grey (LLP 1116.0
 `background-color` on the route, or on that content, wins. One on the list itself is its
 ground around the cards, which keep theirs: `transparent` shows what lies behind it, such
 as an `aria-hidden` `svg` at `z-index=-1` (LLP 1084 §6.5). A brand colour
-the platform has no role for is the one place for a literal.
+the platform has no role for is the one place for a literal. For custom Increased
+Contrast variants on app tokens in `app.forma`, write `when contrast=more: <value>`
+on the token (combinable with declared app axes such as `when dark-style=dim contrast=more:`;
+`contrast` is a read-only host trait, so never declare it in `axes`, `setMode`, or `-exact-mode`).
+On the web it lowers to `@media (prefers-contrast: more)` CSS custom properties; on native
+hosts it follows the OS Increased Contrast preference automatically (LLP 1121 D5).
 
 **Type: say a heading, not a size.** Body text is the platform's body size
 already (the root font size: Dynamic Type's body on iOS, 13 on the Mac, the
@@ -9088,7 +9124,11 @@ On iOS, setting both `autocorrect="off"` and `spellcheck=false` hides the
 QuickType suggestion bar above the software keyboard; `autocorrect="off"` alone
 clears suggestions while leaving the empty strip. UIKit has no public API to
 hide the QuickType bar while keeping autocorrection (`inlinePredictionType`
-toggles only inline ghost completions inside the field).
+toggles only inline ghost completions inside the field). Setting
+`writingsuggestions=false` (or `writingsuggestions="false"`, inherited from an
+ancestor as in HTML) disables Writing Tools (`writingToolsBehavior = .none`)
+and inline predictions (`inlinePredictionType = .no`) on iOS and macOS, while
+leaving unsaid fields at the platform default.
 
 An `input type="password"`'s value is never agent output, on any host: `tree`,
 `layout <field>` and the `type` reply show `value="•••"` for any value that is
