@@ -20,7 +20,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/geometry/modal.rs", "Scrolled::top_layer_backdrop"],
     ["runner:runner/src/head.rs", "Head::fields"],
     ["runner:runner/src/orientation.rs", "conflict_line Lock::json session Session::lock types"],
-    ["runner:runner/src/page.rs", "Page::bits Page::field Page::from_bits Page::gpu_tier Page::in_background Page::navigation_type Page::visibility_state"],
+    ["runner:runner/src/page.rs", "Page::bits Page::field Page::from_bits Page::gpu_tier Page::in_background Page::navigation_type Page::visibility_state Platform::from_name"],
     ["runner:runner/src/runner/resize.rs", "ResizeRect::parse ResizeRect::value"],
     ["runner:runner/src/runner/forma.rs", "Forma::color Forma::dark Forma::font Forma::get Forma::has Forma::inputs Forma::length Forma::measures_json Forma::number Forma::tuple Token::new"],
     ["runner:runner/src/store.rs", "Store::clock_ms Store::entropy_draws Store::observe_entropy Store::set_clock_ms"],
@@ -30,7 +30,7 @@ export function helperClassifications(group) {
       "Contrast::keyword DisplayMode::keyword even_segments Fold::validate Gamut::keyword Geometry::field Geometry::of Geometry::restore Hover::keyword " +
       "Pointer::keyword Posture::from_bits Posture::from_keyword Posture::keyword Preferences::bits Preferences::color_scheme Preferences::from_bits ScreenReader::from_bits ScreenReader::keyword Update::keyword " +
       "Viewport::field Viewport::sized Viewport::validate"],
-    ["runner:runner/src/wakelock.rs", "bound bound_prop holders"],
+    ["runner:runner/src/wakelock.rs", "bound bound_prop delivery_holders holders Runner::delivery_held"],
   ]),
   group("picker results", ["one-shot"], "current picker/share request and its app file roots", "UI-owned",
     "The named public runner-crate source is the picker results API or its value/admission helper. host/painted/src/picker.rs configures app file roots and copies/selects paths for the current picker/share. Persistent copies are separate from the UI continuation receiving them.", [
@@ -202,8 +202,9 @@ export function helperClassifications(group) {
     ["painted:host/painted/src/canvas/requests.rs", "CanvasHost::journal"],
   ]),
   group("session lifecycle", ["one-shot"], "host/session startup and platform configuration", "UI-owned",
-    "canvas/jni_start.rs starts or adopts the process's canvas session; canvas/tls.rs installs its Android trust provider; canvas/jni_extensions.rs retires idle HTTP pools on Android network changes.", [
-    ["painted:host/painted/src/canvas/jni_start.rs", "Java_dev_exact_canvas_Native_adopt Java_dev_exact_canvas_Native_start Java_dev_exact_canvas_Native_startAsync"],
+    "canvas/jni_start.rs starts or adopts the process's canvas session and binds its APK AssetManager; snapshot/jni.rs binds the APK AssetManager for widget renders; canvas/tls.rs installs its Android trust provider; canvas/jni_extensions.rs retires idle HTTP pools on Android network changes.", [
+    ["painted:host/painted/src/canvas/jni_start.rs", "Java_dev_exact_canvas_Native_adopt Java_dev_exact_canvas_Native_assets Java_dev_exact_canvas_Native_start Java_dev_exact_canvas_Native_startAsync"],
+    ["painted:host/painted/src/snapshot/jni.rs", "Java_dev_exact_widgets_Native_assets"],
     ["painted:host/painted/src/canvas/tls.rs", "initialize Java_dev_exact_canvas_Native_trust"],
     ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_resetHttpPool reset_http_pool"],
     ["runner:runner/src/launch_env.rs", "value"],
@@ -259,7 +260,8 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner/owned.rs", "Runner::bake_launch_answers Runner::instance_resources"],
     ["runner:runner/src/runner/source.rs", "Native::library_load_time Native::record_library_load"],
     ["runner:runner/src/sandbox.rs", "device line"],
-    ["runner:runner/src/stdlib.rs", "format_time_two_digit"],
+    ["runner:runner/src/stdlib.rs", "format_time_iso format_time_two_digit"],
+    ["runner:runner/src/storage.rs", "AppPath::canonical AppPath::components AppPath::join_under AppPath::root AppRoot::index AppRoot::name AppRoot::parse StorageRoots::new StorageRoots::resolve StorageRoots::resolve_dir StorageRoots::root_dir parse_app_dir parse_app_path validate_component"],
     ["runner:runner/src/uses.rs", "sources_can_be_remote"],
     ["runner:runner/src/vm.rs", "Owned::request Owned::send Owned::shared"],
   ]),

@@ -1532,6 +1532,10 @@ shows no icon in either appearance. Both hosts accept a dark PNG inside `launchI
 `{ "src": "mark-light.png", "width": 128, "color_scheme_dark": { "src": "mark-dark.png" } }`.
 Each picture uses the parent's width and its own aspect ratio. Without a dark PNG the
 same picture appears in both schemes. Changing a colour or picture requires a new native build.
+On iOS the picture is in the app's asset catalog, and its light version also lies beside
+the catalog as PNGs at 2x and 3x. The system service that draws launch screens keeps the
+catalog it first read for an app until the service restarts, and finds a picture that
+catalog lacks as a file.
 
 ### Store category, Game Mode and memory
 
@@ -2163,6 +2167,8 @@ An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity
 
 For Android package visibility, put `"queries": [{"action": "android.intent.action.TTS_SERVICE"}]` in `host.android`. Entries take `{package}`, `{action}` or `{action, scheme}` under the same allow-list as a bound package's `manifest.queries`. The APK merges matching entries once. A package with a Kotlin POI car service declares `manifest.carAppService` in its Android implementation. [Android module implementations](../host/android/README.md#module-implementations-llp-1133001-d5)
 
+Exact owns Android's backup rules (`@xml/exact_backup` and `@xml/exact_data_extraction`, with `tools:replace` on `<application>`) so a third-party AAR's backup rule cannot break the manifest merge or drop the built-in `file/exact-presence/` exclusion (LLP 1133.010 D6). To exclude additional files or preferences from both Auto Backup and Android 12+ cloud backup / device transfer, add `"backupExclude": [{"domain": "sharedpref", "path": "appsflyer-data.xml"}]` in `host.android` (allowed domains: `root`, `file`, `database`, `sharedpref`, `external`). To suppress an AAR's auto-initializing `ContentProvider` (such as `io.sentry.android.core.SentryInitProvider`) so your code initializes the SDK after startup, add its fully-qualified class name to `"removeProviders"` in `host.android` (LLP 1133.030 D9). Exact's own providers (`dev.exact.*`), platform providers (`android.*`), `androidx.startup.InitializationProvider`, and bound packages' own classes cannot be removed. Both keys are binary inputs.
+
 `EXACT_BUILD_NUMBER` sets Android's `versionCode` (1 by default, an integer
 from 1 through 2100000000); `EXACT_VERSION` sets `versionName` (0.1.0 by
 default). The app reads their baked strings as `buildNumber` and `version`
@@ -2385,7 +2391,11 @@ language in its head, including on static hosting.
 ### When a staged update applies
 
 - `next-launch`: the next cold launch boots it; `deliveryActivate()` applies
-  it sooner.
+  it sooner. To gate foreground applies around a long activity (such as a voice
+  call) while keeping cold-launch activation as a safety net, use `next-launch`
+  and call `deliveryActivate()` from a gated `change` task when `staged` is true
+  and the activity is idle (an ask already queued behind in-flight requests
+  still applies once those requests finish).
 - `app-decides`: only `deliveryActivate()` applies it. No launch boots it,
   and `staged` stays true across launches.
 - `immediate`: it applies as soon as a check stages it while the app is in
@@ -2393,7 +2403,14 @@ language in its head, including on static hosting.
 
 Applying an update while the app runs (`deliveryActivate()`, `immediate`)
 waits until no request is in flight when the update carries a data module,
-as every update of an app with `app.ts` does. A resource still loading, a
+as every update of an app with `app.ts` does, and while any mounted element in
+a live session sets `deliveryHold=true` (or an active `@exact/calls` call,
+`@exact/speech-recognition` session, `@exact/recording` take, or live
+`@exact/media-capture` track is running; reported as hold reason `"app"`).
+`deliveryHold` is mounted-scoped rather than displayed-scoped, so an active
+call in an unselected tab or covered route keeps its hold until the element
+unmounts or its binding becomes `false`; it never blocks cold-launch activation
+or manual developer reloads. A resource still loading, a
 mutation still sending and a stream that has not delivered its first value
 are in flight; a stream that has is not. The running app keeps the ask and
 applies the update when the requests finish or are cancelled, without a
@@ -2403,8 +2420,9 @@ update for as long as the app runs. The next cold launch boots it under
 `next-launch` and `immediate`; under `app-decides` it is still staged and
 waits for `deliveryActivate()` again. An update without a data module applies
 with requests in flight. Every host also waits while text is being composed,
-a pointer is down or a gesture is under way, including an interactive Back,
-and applies the update when that ends, without a second `deliveryActivate()`.
+a pointer is down, a scroll is decelerating or a gesture is under way, including
+an interactive Back, and applies the update when that ends, without a second
+`deliveryActivate()`.
 
 A check runs when the app comes to the foreground, at most once a minute,
 and every `deploy.check.interval` seconds (900 by default) while it stays
@@ -2652,6 +2670,22 @@ keys, the ones a library the app links reads from its bundle:
   says so. They do not move the compatibility id, so installed binaries keep taking
   updates. The deploy table and the install page list each key under what the app
   can reach.
+
+For Apple's SKAdNetwork attribution keys on iOS (`SKAdNetworkItems` and
+`NSAdvertisingAttributionReportEndpoint`), use `host.ios.adAttribution` instead of
+`host.ios.infoPlist`:
+
+```json
+"host": { "ios": { "adAttribution": {
+  "skAdNetworkIds": ["v9wttpbfk9.skadnetwork"],
+  "reportEndpoint": "https://example.com"
+} } }
+```
+
+Each identifier in `skAdNetworkIds` must be unique and lowercase (`<id>.skadnetwork`),
+and `reportEndpoint` must be a bare `https://` origin. Both keys are written only to the
+main iOS/iPadOS app bundle (never tvOS, App Clip, or macOS), listed in the reach table,
+and recorded as binary inputs.
 
 ### Language and direction on macOS
 
@@ -2963,6 +2997,14 @@ mounted host geometry. Each read is labelled passive. The frame ring ends before
 these observations, and their wall-clock bounds, clock mode, scheduling and substitutions
 are recorded. This path never seeks or settles the app.
 
+A drive the driver launches starts in the app's first window, `main`. `session <label>` sends
+the ops after it to another window, by its name (a link's `target`, or `window-<n>` for one
+without a name), and `session main` comes back: `"type root key Meta+," "session settings" tree
+"screenshot settings.png window"`. Each window has its own clock and journal, which the driver
+keeps apart. A label no window has is refused, naming the windows there are. The Mac routes by
+name and the sample hosts by their sessions' labels; a host with one window takes only `main`,
+and the web driver reads one tab.
+
 `bun scripts/agent.mjs macos --app <app> --attach [pid] tree state logs layout "screenshot now.png"`
 reads the development Mac app a person already has open, with its own window, store and wall
 clock (LLP 1012.000). Nothing is built or launched. The person chooses **Develop ▸ Enable Agent
@@ -3037,9 +3079,10 @@ unavailable backdrop: opaque content samples normally while bare or
 translucent glass pixels refuse. Inside a glass group (`NSGlassEffectContainerView`),
 direct glass members composite above ordinary group siblings and potential merge bridges
 within `spacing` refuse conservatively. If a point needs missing pixels, the reply
-names the node and the reason. An opaque cover can still be sampled. On iOS 27
-the layer renderer clips native extended-range gradients and omits layer
-shadows.
+names the node and the reason. An opaque cover can still be sampled. On iOS,
+where Core Animation's layer renderer clips a gradient's extended-range colors
+and leaves box shadows out, the host draws both itself, so a sample reads them
+as the screen shows them.
 
 On iOS and the JS web target, `check` and `verify` count the part of
 `-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
@@ -3379,7 +3422,16 @@ screenshot of a development build (a simulator screenshot service such as Exact 
 whose emulated clock can overrun budgets a device keeps). The budgets, the refusal and the
 console line are unchanged.
 The runner never retries a stream message
-that overruns.
+that overruns. When the turn's microtask drain contributed measurable CPU time
+or ran steps owned outside the current answer, the overrun message appends the
+call-versus-drain split and foreign step count. On every native turn overrun —
+including a resource's first retried overrun in a release build — the data
+module's global also receives an `error` event (LLP 1175 D2) after the refused
+turn ends: `event.error` is an `Error` with `name === "OverrunError"` and
+`source`, `ownMs`, `wallMs`, and `budgetMs` (never arguments or values), so an
+`addEventListener("error", …)` listener can report single overruns with the same
+plain-HTTP reporting `fetch` (and cancel platform logging with
+`event.preventDefault()`); an overrun inside a reporting listener never recurses.
 The host asks a yielded answer again at once, in its place among the source's
 requests, with no work and no clock, so an agent's `clock settle` runs it to its
 end without moving the clock. The browser keeps no such budget and
@@ -3853,7 +3905,9 @@ mapped value commits. Until a mapper settles, the messages after it, and
 the end, wait, so they are mapped in the order they arrived and a later
 message's mapper call never overtakes an earlier one's. Natively its later
 turns are an answer's: each `await scheduler.yield()` ends one, and the next
-has a budget of its own. A rejection is a throw: it ends the stream with that
+has a budget of its own. Work that a synchronous mapper leaves running has no
+turns of its own; return a promise (an `async` mapper) to give its yields host
+turns. A rejection is a throw: it ends the stream with that
 error and the resource keeps its last value. A stream let go (new arguments,
 `refresh`) lets go the call still pending, whose `scheduler.yield()` rejects
 with an `AbortError`. A mapper may await promises and `scheduler.yield()`;
@@ -4745,7 +4799,14 @@ APNs then refuses the token as `BadDeviceToken`.
 
 On Apple no app code runs when a push arrives. The backend sends `title` and
 `body` at the top level of the message, which the system shows, and `navigate`
-in `data`, which the tap opens.
+in `data`, which the tap opens. To restrict which routes external entries (push
+taps, universal links, App Links, custom schemes, and external launch URLs) may
+open, declare `external=none` and an optional `fallback=<route>` on `routes` or
+individual routes (LLP 1038 D2/D8; LLP 1133.004 §9 P5). External-entry policy
+reduces blast radius against untrusted links and compromised push servers, and
+is not an authorization boundary (on Android `MainActivity` is exported and
+intent extras can be forged): sensitive screens must still authorize actions in
+place rather than acting on route arrival.
 
 ### Android Expo push example
 

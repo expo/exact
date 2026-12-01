@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::mpsc;
 
 // Microsoft list/details: stacked at 320–640 epx, beside at 641; SplitView's
-// OpenPaneLength defaults to 320. The neutral web shell splits at 900 px.
+// OpenPaneLength defaults to 320. The neutral web shell splits at 840 px.
 const THRESHOLD: f32 = if cfg!(target_os = "android") {
     840.
 } else if cfg!(windows) {
@@ -635,7 +635,7 @@ impl<D: DataSource> Presenter<D> {
             // width that does not end there is refused below.
             let env = kernel.env_of(root.id);
             let (env, style) = (&env, root.style);
-            let edge = if root.layout_position() == exact_kernel::PositionType::Absolute {
+            let edge = if root.layout_position().is_out_of_flow() {
                 s.rect.2
                     - style.right.at_basis(env, s.rect.2)
                     - style.margin_right.at_basis(env, s.rect.2)

@@ -166,12 +166,18 @@ impl<D: DataSource> Bridge<D> {
             .map_or(0, |location| self.emit(location))
     }
 
-    /// A pre-boot location; a live session receives dispatch kind 14 instead.
+    /// A pre-boot location; a live session receives dispatch kind 14 or 72 instead.
+    /// A leading NUL marks an internal launch (`start_url`, named window); any
+    /// other pre-boot location is an external entry (LLP 1038 D8).
     pub fn set_launch_location(&mut self, len: usize) {
         if self.host.is_none() && self.launch.is_none() {
-            self.launch = Some(
-                String::from_utf8_lossy(&self.input[..len.min(self.input.len())]).into_owned(),
-            );
+            let raw = String::from_utf8_lossy(&self.input[..len.min(self.input.len())]);
+            let (loc, external) = match raw.strip_prefix('\0') {
+                Some(s) => (s.to_owned(), false),
+                None => (raw.into_owned(), true),
+            };
+            self.launch = Some(loc);
+            self.launch_facts.external_launch = external;
         }
     }
 
@@ -783,7 +789,7 @@ impl<D: DataSource> Bridge<D> {
                 PlanBytes::input(&plan, entry),
                 data,
                 measurer,
-                self.launch_layout,
+                self.launch_layout.clone(),
                 self.boot_viewport(width, height),
                 carried.as_ref(),
                 snapshot,
@@ -831,6 +837,7 @@ impl<D: DataSource> Bridge<D> {
                     module: false,
                     let_go: false,
                     carried_from: self.host.as_ref().map(Host::carry),
+                    geometry: self.launch_layout.geometry.clone(),
                 });
                 self.output.len() as u32
             }
@@ -912,7 +919,7 @@ impl<D: DataSource> Bridge<D> {
             candidate.batch,
             candidate.carried_from.as_ref(),
         );
-        self.launch_layout.insets = None;
+        self.launch_layout.clear_geometry();
         self.adopt_app_module();
         self.parked.clear();
         self.emit(batch)
@@ -1006,8 +1013,9 @@ impl<D: DataSource> Bridge<D> {
                     Err(error) => return self.refuse(error),
                 }
             }
-            // @ref LLP 1038 D8 — the next ABI kind after scroll.
+            // @ref LLP 1038 D8 — the next ABI kind after scroll; 72 is external entry.
             14 => Event::Navigate(payload),
+            72 => return self.dispatch_external_navigate(view, payload, act, now_ms),
             15 => {
                 let Some(event) = Event::height_release_payload(&payload) else {
                     let out = self.host.as_ref().map_or_else(not_booted, |h| {

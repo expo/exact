@@ -651,6 +651,11 @@
       "kind": "str"
     },
     {
+      "id": 361,
+      "name": "writingSuggestions",
+      "kind": "str"
+    },
+    {
       "id": 63,
       "name": "emojiPicker",
       "kind": "bool"
@@ -2290,6 +2295,18 @@
       "name": "searchResultsPlacement",
       "kind": "str",
       "_comment": "@ref LLP 1127.000 D1: 'detail' puts paired header search results in an iOS split's secondary column while the split is expanded."
+    },
+    {
+      "id": 360,
+      "name": "headThemeColor",
+      "kind": "str",
+      "_comment": "@ref LLP 1048.003 D1 (amended 2026-11-30): dynamic <meta name=\"theme-color\"> override on web."
+    },
+    {
+      "id": 362,
+      "name": "deliveryHold",
+      "kind": "bool",
+      "_comment": "@ref LLP 1030.003 D5 (amended 2026-11-30, #2392): mounted-scoped boolean hold on any element. While any mounted element in a live session has deliveryHold=true, warm OTA replacements (immediate and queued deliveryActivate()) wait with hold reason \"app\"; cold launches and manual developer reloads are unaffected."
     }
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
@@ -2454,7 +2471,8 @@
         "relative",
         "absolute",
         "static",
-        "sticky"
+        "sticky",
+        "fixed"
       ],
       "default": "static"
     },
@@ -4919,9 +4937,9 @@
       "bit": 165,
       "field": "symbol_effect",
       "codec": "enum:SymbolEffect",
-      "_comment": "@ref LLP 1077 D12: not CSS. An SF Symbol effect. With `symbolEffectValue`, one with a discrete form (all but scale) plays once each time the value changes; without it, one with an indefinite form runs while set (bounce, wiggle, breathe and rotate from iOS 18 and macOS 15); replace plays when the source changes. The web stands in for bounce, pulse and scale.",
+      "_comment": "@ref LLP 1077 D12: not CSS. An SF Symbol effect. With `symbolEffectValue`, one with a discrete form (all but scale) plays once each time the value changes; without it, one with an indefinite form runs while set (bounce, wiggle, breathe and rotate from iOS 18 and macOS 15); replace plays when the source changes. The web and the painted hosts stand in for bounce, pulse and scale.",
       "hosts": [
-        { "host": "painted", "fidelity": "none", "why": "no symbol effect is drawn; the symbol stays still" }
+        { "host": "painted", "fidelity": "best-effort", "why": "it stands in for bounce, pulse and scale as the web does, over the image's scale and opacity; the other effects stay still" }
       ],
       "cold": true
     },
@@ -6819,6 +6837,10 @@
         },
         "mustFinish": {
           "member": "mustFinish",
+          "codec": "optionalBool"
+        },
+        "deliveryHold": {
+          "member": "deliveryHold",
           "codec": "optionalBool"
         },
         "orientationlock": {
@@ -9634,7 +9656,7 @@
     ["menu-row-gap", "length", "0.5em"],
     ["popover-padding", "length", "1rem"],
     ["popover-margin", "length", 16],
-    ["sheet-wide", "length", 900],
+    ["sheet-wide", "length", 840],
     ["sheet-width", "length", "35rem"],
     ["sheet-height", "length", "45rem"],
     ["sheet-margin", "length", 64],

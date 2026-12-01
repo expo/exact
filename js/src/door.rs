@@ -39,6 +39,11 @@ pub(crate) unsafe extern "C" fn host_door(
     let a = String::from_utf8_lossy(std::slice::from_raw_parts(a as *const u8, a_len));
     let b = String::from_utf8_lossy(std::slice::from_raw_parts(b as *const u8, b_len));
     let reply: Result<Option<String>, String> = match op {
+        #[cfg(all(test, exact_js_engine))]
+        254 => {
+            super::feed_seam_tests::mark(&a);
+            Ok(None)
+        }
         op if state.refused_ops.contains(&op) => Err(format!("__exact_host: no op {op}")),
         1 => fetch(state, &a, &b, None),
         // A locked presence name throws `InvalidAccessError` (LLP 1133.010 D5).
@@ -233,6 +238,13 @@ pub(crate) unsafe extern "C" fn host_door(
             }
             Ok((state.store.is_some() && !state.deferring()).then(|| "native".into()))
         }
+        12 if a == "process" => {
+            if let Some(store) = state.store {
+                (*store).observe_external_read();
+            }
+            Ok((state.store.is_some() && !state.deferring())
+                .then(|| exact_data::crypto::process_id(state.agent_seed)))
+        }
         12 => Ok(crypto::auth_callback(state, &a)),
         // A journal line the runtime writes (LLP 1097 D8): a failed or
         // refused storage operation, an unhandled rejection. `logs` reads
@@ -285,9 +297,15 @@ pub(crate) unsafe extern "C" fn host_door(
             19 => "store.locked",
             _ => "store.protect",
         })),
-        18..=20 => Ok(state.store.map(|s| {
+        18 => match state.store {
+            Some(s) => (*s)
+                .try_has(&a)
+                .map(|yes| Some(if yes { "1" } else { "0" }.to_string()))
+                .map_err(store_error),
+            None => Ok(None),
+        },
+        19..=20 => Ok(state.store.map(|s| {
             let yes = match op {
-                18 => (*s).has(&a),
                 19 => (*s).locked(&a),
                 _ => {
                     (*s).observe_external_read();

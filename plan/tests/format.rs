@@ -1202,11 +1202,21 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
 /// source (LLP 1094.000 D16): every plan-reading host rebuilds for them.
 /// `Stdlib::ShareId` reads an acknowledged inbox share's identifier (LLP 1133.024 D3):
 /// every plan-reading host rebuilds for it.
+/// The `escapeHtml` and `cssValue` roster entries write data into a drag's
+/// `html=` (LLP 1094.000 D19): every plan-reading host rebuilds for them.
+/// `formatTime` takes `"iso"` (expo/exact#2289), printing locale-free 24-hour
+/// ASCII `HH:MM:SS`: every plan-reading host rebuilds for it.
+/// Route external-entry policy (`ExternalPolicy`, `routes.external`,
+/// `routes.external_fallback`, header `routes_external` and
+/// `routes_external_fallback`; LLP 1038 D2/D8, expo/exact#2250): every
+/// plan-reading host rebuilds for it.
+/// Width media rules (`media` table; LLP 1048.003 D3, expo/exact#2256):
+/// every plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x19dc_cbd3_4a0f_4ac0,
+        FORMAT_DIGEST, 0x0ef3_c85c_ba7b_164a,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

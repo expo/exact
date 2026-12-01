@@ -23,7 +23,7 @@ extension NavigationHost {
         guard !ExactEnv.authoredChrome, let root, let session = presenter.session else { return .some(nil) }
         // The tab or window can have a custom primary. An explicit split
         // still uses the runner's row associations when it finds a list.
-        let requested = tabWantsSplit(root) ? StackSplit(asked: true, list: nil, width: nil, rows: [:]) : nil
+        let requested = tabWantsSplit(root) ? StackSplit(asked: true, list: nil, width: Self.tabSplitWidth(root.node.props["navigationSplit"]), rows: [:]) : nil
         let retained = split?.list.stackRoutes.first === root ? split?.listNode ?? 0 : 0
         let results = candidateSearchResult(in: root)?.id ?? 0
         if let heard = heardSplit, heard.read.view == root.node.id, heard.read.retained == retained, heard.read.results == results { return .some(Self.admitted(heard.rule) ?? requested) }
@@ -123,7 +123,9 @@ extension NavigationHost {
         prepareRoutes(Array(first.prefix(1)), in: list, splitDetail: .incoming(firstDetail))
         prepareRoutes(Array(first.dropFirst()), in: detail)
         // The detail's column keeps its bar, the empty detail's too (LLP 1127 D7)
-        detail.setNavigationBarHidden(!barShows(detail), animated: false)
+        let hidden = !barShows(detail)
+        detail.setNavigationBarHidden(hidden, animated: false)
+        stacks[ObjectIdentifier(detail)]?.hidBar = hidden
         split.show(first, animated: false)
         syncSplitBack(split)
         for nav in [list, detail] { watchPops(nav) }

@@ -128,6 +128,7 @@ typedef struct ExactRasterDemand {
     uint32_t priority; /* 0 visible, 1 overscan */
     uint32_t variant;  /* storage (LLP 1100 D7): 1 sRGB8, 2 own-space 8, 3 deep 16F, 4 HDR 16F, 5 reduced 8 */
     uint64_t encoded_bytes, header_bytes, stride, scratch_bytes;
+    uint32_t rank;     /* viewport order within priority (smaller = closer / more urgent) */
 } ExactRasterDemand;
 typedef struct ExactRasterWork {
     uint64_t permit, session, source, generation, charge;
@@ -150,7 +151,8 @@ void exact_raster_session_trim(uint64_t session, uint64_t bytes);
 void exact_raster_session_trim_generation(uint64_t session, uint64_t generation);
 /* Forget a source's decoded entries, preserving surviving backing charges. */
 void exact_raster_session_retire_generation(uint64_t session, uint64_t generation);
-/* 0 reset, 1 pause, 2 resume, 3 shutdown, 4 trim, 5 wake a worker (a source to read). */
+/* 0 reset, 1 pause, 2 resume, 3 shutdown, 4 trim, 5 wake a worker (a source to read),
+   6 set process decode concurrency (first argument is the running limit, clamped to 1..4). */
 void exact_raster_session_control(uint64_t session, uint32_t op);
 uint64_t exact_raster_request(uint64_t session, ExactRasterDemand demand);
 void exact_raster_cancel(uint64_t session, uint64_t request);

@@ -20,12 +20,14 @@
 
 pub mod anatomy;
 pub mod ast;
+pub mod class;
 mod clock;
 mod colours;
 pub mod fmt;
 pub mod idioms;
 pub mod inline;
 pub mod lexer;
+pub mod media;
 pub mod members;
 mod midi;
 pub mod migrate;
@@ -65,7 +67,7 @@ pub use parser::{
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
-pub use walk::{Binds, Walk, WalkWith};
+pub use walk::{Binds, Rewrite, Walk, WalkWith};
 
 /// A token range in one source file. Lines and byte columns are 1-based.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, PartialOrd, Ord)]
@@ -197,6 +199,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "hidePopover",
     "togglePopover",
     "share",
+    // @ref LLP 1069.012 — preview an `app:/` file in the platform's viewer.
+    "showFile",
     // @ref LLP 1069.010 D3 — export: the host copies an `app:/` file out.
     "saveFile",
     // @ref LLP 1069.010 D2 — the File System Access API's pickers.

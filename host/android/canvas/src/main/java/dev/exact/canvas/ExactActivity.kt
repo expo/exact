@@ -191,6 +191,7 @@ open class ExactActivity : Activity() {
         // exact2's thread, made before the assets are checked: it loads exact2's library meanwhile.
         owner()
         Native.trust(applicationContext)
+        Native.assets(applicationContext.assets)
         HttpNetworkWatch.start(applicationContext)
         // The modules' implementations the APK carries answer their names (LLP 1133.001 D5).
         Extensions.bind(this)
@@ -455,8 +456,8 @@ open class ExactActivity : Activity() {
         }
     }
 
-    /** Where exact2 keeps the app's files, and the APK's assets are copied: the app's own files directory, which
-     * the system keeps encrypted until the phone is first unlocked, as any app's is. */
+    /** Where exact2 keeps the app's files, and APK assets that need a file path are extracted on demand: the app's
+     * own files directory, which the system keeps encrypted until the phone is first unlocked, as any app's is. */
     private val storage: File by lazy { filesDir }
     /** A driver was asked for, once ([drive]), and told of the first content once, whatever view draws it again. */
     private var driven = false
@@ -1032,7 +1033,7 @@ open class ExactActivity : Activity() {
             intent.getStringExtra(k)?.let { android.system.Os.setenv("MIMALLOC_" + k.removePrefix("mi_").uppercase(), it, true) }
         }
         listOf("x_agent", "x_auth_fixture", "x_hatches", "x_agent_storage", "x_agent_storage_fresh", "x_agent_stored", "x_agent_stored_file", "x_plan", "x_store",
-            "x_agent_epoch", "x_agent_seed", "x_agent_locale", "x_agent_format_locale", "x_agent_time_zone",
+            "x_agent_epoch", "x_agent_seed", "x_agent_locale", "x_agent_format_locale", "x_agent_time_zone", "x_agent_platform",
             "x_agent_substitutes", "x_agent_fail_fetch", "x_agent_process", "x_agent_home", "x_agent_login_env",
             "x_agent_share", "x_agent_bind", "x_agent_pads", "x_agent_timing", "x_agent_presentation", "x_agent_chrome",
             "x_rows", "x_moves", "x_idle_frames", "x_slots", "x_lower", "x_row_reuse",

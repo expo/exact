@@ -221,6 +221,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             val store = context.noBackupFilesDir.absolutePath
             try { Native.hardwarePictures(hwbuf) } catch (e: UnsatisfiedLinkError) { }
             Native.trust(context.applicationContext)
+            Native.assets(context.applicationContext.assets)
             HttpNetworkWatch.start(context.applicationContext)
             started = Native.start(window.first, window.second, Device.scale(context), dir, store, live)
         }
@@ -907,21 +908,21 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     private enum class Change { NONE, MOVE, GROUP, ROOT }
-    private var pendingStream: IntBuffer? = null
-    /** Take the next ownerless stream and report which recording changed. */
+    private var pendingStream: Pair<IntBuffer, Long>? = null
     private fun take(vsync: Boolean = false): Change {
         if (!running) return Change.NONE
-        val stream = pendingStream ?: run {
+        var picture = pendingStream?.second ?: 0L
+        val stream = pendingStream?.first ?: run {
             android.os.Trace.beginSection("exact native frame")
             val fresh = Native.frame(vsync)
-            presents.ingested(Native.presentToken())
+            if (fresh != null) picture = Native.presentToken()
             android.os.Trace.endSection()
             fresh?.order(ByteOrder.LITTLE_ENDIAN)?.asIntBuffer()?.let { b ->
                 val words = IntArray(b.limit()); b.get(words); IntBuffer.wrap(words)
             }
         }
         if (stream != null && natives?.prepare(stream, structure) { post { pump() } } == false) {
-            pendingStream = stream
+            pendingStream = stream to picture
             return Change.NONE
         }
         pendingStream = null
@@ -933,6 +934,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         Formas.turned()
         Native.chrome()?.let(chrome)
         stream ?: return Change.NONE
+        presents.ingested(picture)
         val told = Native.scrollers()
         val move = stream.limit() > 0 && stream.get(0) == 22
         val change = if (move) {
@@ -1151,7 +1153,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                     val bytes = ByteArray(len)
                     for (k in 0 until len) bytes[k] = (b.get(i + 3 + k / 4) ushr (8 * (k % 4))).toByte()
                     try {
-                        val d = android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(File(String(bytes))))
+                        val d = android.graphics.ImageDecoder.decodeDrawable(AssetRoot.imageSource(context, String(bytes)))
                         if (d is android.graphics.drawable.AnimatedImageDrawable) {
                             d.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
                             d.start()

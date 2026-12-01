@@ -983,6 +983,9 @@ extension Presenter {
             }
             let target: UIResponder = node.textArea ?? node.field ?? node, caret = pressCaret(in: node)
             autofocused(node) // the app's focus now, as Tab's and focus(id)'s
+            #if !os(tvOS)
+            session?.view?.installKeyboardProbe()
+            #endif
             let took = target.becomeFirstResponder()
             HostLog.note(session, took ? "focus: autofocus #\(node.id)" : "focus: autofocus #\(node.id) not applied: its view declined the focus")
             if took {
@@ -1200,7 +1203,7 @@ extension Presenter {
             // Hidden, undisplayed or painted over, it or any ancestor (a sheet's stack beside a root overlay).
             var below = true // covers are judged inside the session's viewport
             for at in ancestors(view) {
-                if at === viewport || at === documentMount { below = false }
+                if at === viewport || at === documentMount || at === fixedOverlay.viewportHolder { below = false }
                 if at.accessibilityElementsHidden || (at as? NodeView)?.style["display"]?.string == "none" || (below && covered(at, covering: view)) { return false }
             }
             return true

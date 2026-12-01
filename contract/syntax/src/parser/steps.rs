@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// The hosts a test's `on` names, as the driver names them.
-pub const TEST_HOSTS: [&str; 7] = ["web", "macos", "ios", "tvos", "linux", "windows", "android"];
-
 impl Parser {
     /// `font "Name" = "path.ttf"`, or a block of `weight [weight] [italic] =
     /// path`: one weight, or a variable face's range of them.
@@ -122,6 +119,7 @@ impl Parser {
                 && !matches!(
                     s,
                     Step::FailFetch { .. }
+                        | Step::FailSource { .. }
                         | Step::AnswerFetch { .. }
                         | Step::AnswerStream { .. }
                         | Step::AnswerSource { .. }
@@ -174,6 +172,7 @@ impl Parser {
                 Step::Rotate { .. } => Some("`rotate` waits for the scene on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Fold { .. } => Some("`fold` waits for the simulator hinge on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Background { .. } => Some("`background` waits on iOS and the wall clock, so it cannot run in a `perf` block".to_string()),
+                Step::Session { .. } => Some("a `perf` block measures one session's work: put `session` before the block".to_string()),
                 // `clock +N real`, `clock held` and `clock until` let real
                 // time pass while the agent's clock stands.
                 Step::Clock { arg, .. }
@@ -504,7 +503,7 @@ impl Parser {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `screenshot`, `fail fetch`, `answer fetch`, `answer source`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `stored`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `session`, `screenshot`, `fail fetch`, `answer fetch`, `answer source`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `stored`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
@@ -538,6 +537,34 @@ impl Parser {
                     };
                     self.newline()?;
                     return Ok(Step::PreferExtension { key, value, span });
+                }
+                if prefer_key(&name) == "platform" {
+                    let token = self.next();
+                    let platform = match token.kind {
+                        TokenKind::Ident(value) | TokenKind::Str(value) => value,
+                        _ => {
+                            return Err(SyntaxError {
+                                id: "syntax-expected-step",
+                                message: format!(
+                                    "`prefer platform` takes one of {}",
+                                    PLATFORMS.join(", ")
+                                ),
+                                span: token.span,
+                            })
+                        }
+                    };
+                    if !PLATFORMS.contains(&platform.as_str()) {
+                        return Err(SyntaxError {
+                            id: "syntax-expected-step",
+                            message: format!(
+                                "`prefer platform` takes one of {}; got `{platform}`",
+                                PLATFORMS.join(", ")
+                            ),
+                            span: token.span,
+                        });
+                    }
+                    self.newline()?;
+                    return Ok(Step::PreferPlatform { platform, span });
                 }
                 if prefer_key(&name) == "mode" && matches!(self.peek2(), TokenKind::Punct("=")) {
                     return Err(SyntaxError {
@@ -1012,7 +1039,8 @@ impl Parser {
                 self.next();
                 Step::BeforeData { span }
             }
-            // @ref LLP 1103 D3 — `fail fetch "<prefix>" [times N]`, `pass fetch|stream "<prefix>"`.
+            // @ref LLP 1103 D3 — `fail fetch "<prefix>" [times N]`, `fail source <name> ["<message>"] [times N]`,
+            // `pass fetch|stream "<prefix>"`, `pass source <name>`.
             "pass" => {
                 if self.at_ident("fetch") {
                     self.next();
@@ -1026,36 +1054,68 @@ impl Parser {
                         prefix: self.launch_str("pass stream", "the URL prefix a stream starts with")?,
                         span,
                     }
+                } else if self.at_ident("source") {
+                    self.next();
+                    let source = self.source_fault_name("pass source")?;
+                    Step::PassSource { source, span }
                 } else {
                     return self.err(
                         "syntax-expected-step",
-                        "`pass` takes `fetch` or `stream`: `pass fetch \"https://api.example.com/\"` or `pass stream \"https://api.example.com/\"`",
+                        "`pass` takes `fetch`, `stream`, or `source`: `pass fetch \"https://api.example.com/\"`, `pass stream \"https://api.example.com/\"`, or `pass source loadItems`",
                     );
                 }
             }
             "fail" => {
-                if !self.at_ident("fetch") {
+                if self.at_ident("source") {
+                    self.next();
+                    let source = self.source_fault_name("fail source")?;
+                    let message = if matches!(self.peek_kind(), TokenKind::Str(_)) {
+                        Some(self.str_lit("the error message")?)
+                    } else {
+                        None
+                    };
+                    let times = if self.at_ident("times") {
+                        self.next();
+                        let n = self.step_number("how many source calls fail, a positive whole number")?;
+                        if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
+                            return self.err(
+                                "syntax-expected-step",
+                                "`fail source … times` takes a positive whole number",
+                            );
+                        }
+                        Some(n as u32)
+                    } else {
+                        None
+                    };
+                    Step::FailSource {
+                        source,
+                        message,
+                        times,
+                        span,
+                    }
+                } else if self.at_ident("fetch") {
+                    self.next();
+                    let prefix = self.launch_str("fail fetch", "the URL prefix a fetch starts with")?;
+                    let times = if self.at_ident("times") {
+                        self.next();
+                        let n = self.step_number("how many fetches fail, a positive whole number")?;
+                        if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
+                            return self.err(
+                                "syntax-expected-step",
+                                "`fail fetch … times` takes a positive whole number",
+                            );
+                        }
+                        Some(n as u32)
+                    } else {
+                        None
+                    };
+                    Step::FailFetch { prefix, times, span }
+                } else {
                     return self.err(
                         "syntax-expected-step",
-                        "`fail` takes `fetch`: `fail fetch \"https://api.example.com/\"` (to fail a stream, write `answer stream` with a `fail \"...\"` row or non-2xx status)",
+                        "`fail` takes `fetch` or `source`: `fail fetch \"https://api.example.com/\"` or `fail source loadItems` (to fail a stream, write `answer stream` with a `fail \"...\"` row or non-2xx status)",
                     );
                 }
-                self.next();
-                let prefix = self.launch_str("fail fetch", "the URL prefix a fetch starts with")?;
-                let times = if self.at_ident("times") {
-                    self.next();
-                    let n = self.step_number("how many fetches fail, a positive whole number")?;
-                    if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
-                        return self.err(
-                            "syntax-expected-step",
-                            "`fail fetch … times` takes a positive whole number",
-                        );
-                    }
-                    Some(n as u32)
-                } else {
-                    None
-                };
-                Step::FailFetch { prefix, times, span }
             }
             "drop" => {
                 self.expect_word("stream")?;
@@ -1136,6 +1196,20 @@ impl Parser {
                     );
                 }
                 Step::Back { span }
+            }
+            "session" => {
+                let token = self.next();
+                let label = match token.kind {
+                    TokenKind::Ident(s) | TokenKind::Str(s) if !s.is_empty() => s,
+                    other => {
+                        return Err(SyntaxError {
+                            id: "syntax-expected-step",
+                            message: format!("`session` takes a session's label: `main`, a window's name (a link's `target`) or `window-<n>`, found {}", describe(&other)),
+                            span: token.span,
+                        })
+                    }
+                };
+                Step::Session { label, span }
             }
             "perf" => return self.perf_block(span),
             "screenshot" => Step::Screenshot {
@@ -1285,7 +1359,7 @@ impl Parser {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `secret`, `stored`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `session`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `secret`, `stored`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })
@@ -1293,6 +1367,28 @@ impl Parser {
         };
         self.newline()?;
         Ok(step)
+    }
+
+    fn source_fault_name(&mut self, verb: &str) -> R<String> {
+        let token = self.next();
+        let name = match token.kind {
+            TokenKind::Ident(s) | TokenKind::Str(s) => s,
+            other => {
+                return Err(SyntaxError {
+                    id: "syntax-expected-step",
+                    message: format!("`{verb}` takes a source name, found {}", describe(&other)),
+                    span: token.span,
+                })
+            }
+        };
+        if name.is_empty() || name.contains(['\t', '\r', '\n']) {
+            return Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: format!("`{verb}` takes a non-empty source name without tabs or newlines"),
+                span: token.span,
+            });
+        }
+        Ok(name)
     }
 }
 
@@ -1322,174 +1418,4 @@ pub(super) fn during_read(op: &str) -> bool {
         head,
         "tree" | "layout" | "state" | "logs" | "screenshot" | "clock"
     ) && !(head == "screenshot" && words.nth(1) == Some("over"))
-}
-
-/// The words of a test's launch lines, which a test file may also write at
-/// its top level for every test in it (habits F7, calendar F13).
-pub(super) const LAUNCH: [&str; 14] = [
-    "size",
-    "at",
-    "epoch",
-    "time-zone",
-    "locale",
-    "seed",
-    "signed-in",
-    "secret",
-    "stored",
-    "fresh",
-    "before",
-    "fail",
-    "answer",
-    "prefer",
-];
-
-/// A launch line's word, or `""` for any other step.
-pub(super) fn launch_word(step: &Step) -> &'static str {
-    match step {
-        Step::Prefer { .. } => "prefer",
-        Step::PreferExtension { .. } => "prefer extension",
-        Step::Size { .. } => "size",
-        Step::At { .. } => "at",
-        Step::Epoch { .. } => "epoch",
-        Step::TimeZone { .. } => "time-zone",
-        Step::Locale { .. } => "locale",
-        Step::Seed { .. } => "seed",
-        Step::SignedIn { .. } => "signed-in",
-        Step::Secret { .. } => "secret",
-        Step::Stored { .. } => "stored",
-        Step::Fresh { .. } => "fresh",
-        Step::BeforeData { .. } => "before data",
-        Step::FailFetch { .. } => "fail fetch",
-        Step::AnswerFetch { .. } => "answer fetch",
-        Step::AnswerStream { .. } => "answer stream",
-        Step::AnswerSource { .. } => "answer source",
-        _ => "",
-    }
-}
-
-/// Whether a step is a launch line where it leads a test's steps.
-pub fn is_launch(step: &Step) -> bool {
-    !launch_word(step).is_empty()
-}
-
-/// Whether two launch lines set the same fact: `fail fetch` lines, the same
-/// prefix; preferences, the same fact after resolving drive aliases.
-pub fn same_launch(a: &Step, b: &Step) -> bool {
-    fn fetch_rule(step: &Step) -> Option<(&str, Option<String>)> {
-        match step {
-            Step::FailFetch { prefix, .. } => Some((prefix, None)),
-            Step::AnswerFetch { prefix, method, .. } => {
-                Some((prefix, method.as_deref().map(str::to_ascii_uppercase)))
-            }
-            _ => None,
-        }
-    }
-    fn stream_rule(step: &Step) -> Option<(&str, Option<String>)> {
-        match step {
-            Step::AnswerStream { prefix, method, .. } => {
-                Some((prefix, method.as_deref().map(str::to_ascii_uppercase)))
-            }
-            _ => None,
-        }
-    }
-    fn secret_slot(step: &Step) -> Option<&str> {
-        match step {
-            Step::SignedIn { key, .. } => Some(key),
-            Step::Secret { name, .. } => Some(name),
-            _ => None,
-        }
-    }
-    if let (Some(x), Some(y)) = (fetch_rule(a), fetch_rule(b)) {
-        return x == y;
-    }
-    if let (Some(x), Some(y)) = (stream_rule(a), stream_rule(b)) {
-        return x == y;
-    }
-    if let (Step::AnswerSource { source: x, .. }, Step::AnswerSource { source: y, .. }) = (a, b) {
-        return x == y;
-    }
-    if let (Some(x), Some(y)) = (secret_slot(a), secret_slot(b)) {
-        return x == y;
-    }
-    if let (Step::Stored { name: x, .. }, Step::Stored { name: y, .. }) = (a, b) {
-        return x == y;
-    }
-    if let (Step::Prefer { name: x, .. }, Step::Prefer { name: y, .. }) = (a, b) {
-        return prefer_key(x) == prefer_key(y);
-    }
-    if let (Step::PreferExtension { key: x, .. }, Step::PreferExtension { key: y, .. }) = (a, b) {
-        return x == y;
-    }
-    let word = launch_word(a);
-    !word.is_empty() && word == launch_word(b)
-}
-
-// Match `scripts/agent-prefer.mjs`'s `preferGroups`. Unknown names, including
-// module permissions, keep their exact spelling for the driver's validation.
-fn prefer_key(name: &str) -> &str {
-    fn norm(name: &str) -> String {
-        let letters: String = name
-            .chars()
-            .flat_map(char::to_lowercase)
-            .filter(char::is_ascii_lowercase)
-            .collect();
-        letters
-            .strip_prefix("prefers")
-            .or_else(|| letters.strip_prefix("prefer"))
-            .unwrap_or(&letters)
-            .to_owned()
-    }
-    let normalized = norm(name);
-    [
-        "display-mode",
-        "prefers-reduced-motion",
-        "prefers-reduced-transparency",
-        "prefers-contrast",
-        "prefers-color-scheme",
-        "color-gamut",
-        "dynamic-range",
-        "pointer",
-        "hover",
-        "frozen",
-        "visibility-state",
-        "online",
-        "can-share",
-        "can-share-files",
-        "can-share-pictures",
-        "can-open-files",
-        "iframe-partition",
-        "has-focus",
-        "keyboard-navigation",
-        "bold-text",
-        "root-font-size",
-        "safe-area",
-        "display-scale",
-        "gpu-tier",
-        "ask-siri",
-        "posture",
-        "segments",
-        "gap",
-        "mode",
-        "extension",
-        "midi.state",
-        "midi.inputs",
-        "midi.outputs",
-    ]
-    .into_iter()
-    .find(|key| norm(key) == normalized)
-    .unwrap_or(name)
-}
-
-/// `YYYY-MM-DD`, alone or before a `T` time: what the driver's epoch reads.
-fn iso_date(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() >= 10
-        && b[..10].iter().enumerate().all(|(i, c)| {
-            if i == 4 || i == 7 {
-                *c == b'-'
-            } else {
-                c.is_ascii_digit()
-            }
-        })
-        && (b.len() == 10 || b[10] == b'T')
 }

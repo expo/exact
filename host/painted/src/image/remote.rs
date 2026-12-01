@@ -197,6 +197,8 @@ pub(super) struct Load {
     /// When it fails for want of a byte: set once a thread takes it, moved
     /// on by each response and read.
     idle: Mutex<Option<Instant>>,
+    /// Packed `(Priority, rank)` (`image::order::pack`), updated as views scroll.
+    order: AtomicU64,
 }
 impl Load {
     /// The body, or why there is none; `None` while it downloads.
@@ -205,6 +207,17 @@ impl Load {
     }
     pub fn settled(&self) -> bool {
         self.outcome.lock().unwrap().is_some()
+    }
+    pub(super) fn order(&self) -> u64 {
+        self.order.load(Ordering::Relaxed)
+    }
+    pub(super) fn set_order(&self, order: u64) {
+        if self.order.load(Ordering::Relaxed) != order {
+            self.order.store(order, Ordering::Relaxed);
+        }
+    }
+    pub(super) fn min_order(&self, order: u64) {
+        self.order.fetch_min(order, Ordering::Relaxed);
     }
     /// Let go of a body no decode can use, keeping `failure` as the outcome;
     /// the body, if there was one to let go of.
@@ -315,7 +328,9 @@ impl Downloads {
     fn with(policy: Policy, disk: Option<disk::Disk>) -> Arc<Self> {
         Arc::new(Self {
             policy,
-            transport: Box::new(RustlsHttpTransport::new()),
+            transport: Box::new(
+                RustlsHttpTransport::new().with_user_agent(crate::executor::default_user_agent()),
+            ),
             queue: Mutex::new(VecDeque::new()),
             queued: Condvar::new(),
             running: AtomicUsize::new(0),
@@ -335,14 +350,43 @@ impl Downloads {
     /// An `urgent` one (a picture that fills the screen) goes ahead of the
     /// ordinary ones waiting, behind any urgent one, and has the longer whole-load
     /// bound ([`Policy`]).
+    #[cfg(test)]
     pub fn load(
         self: &Arc<Self>,
         url: &str,
         urgent: bool,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Arc<Load>, Refusal> {
+        let default_order = if urgent {
+            super::order::pack(
+                exact_raster::Priority::Visible,
+                super::order::RANK_FILLS_SCREEN,
+            )
+        } else {
+            super::order::pack(exact_raster::Priority::Visible, 1)
+        };
+        self.load_ranked(url, urgent, default_order, wake)
+    }
+    /// [`Downloads::load`] with an initial packed viewport order
+    /// (`image::order::pack`). Ordinary queued downloads are popped in lowest
+    /// order first, breaking ties by FIFO arrival order.
+    pub(super) fn load_ranked(
+        self: &Arc<Self>,
+        url: &str,
+        urgent: bool,
+        order: u64,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Arc<Load>, Refusal> {
         let cached = self.cache.lock().unwrap().get(url);
         let asked = Instant::now();
+        let initial_order = if urgent {
+            super::order::pack(
+                exact_raster::Priority::Visible,
+                super::order::RANK_FILLS_SCREEN,
+            )
+        } else {
+            order
+        };
         let load = |outcome| {
             Arc::new(Load {
                 controller: AbortController::new(),
@@ -358,6 +402,7 @@ impl Downloads {
                         },
                 ),
                 idle: Mutex::new(None),
+                order: AtomicU64::new(initial_order),
             })
         };
         if let Some(body) = cached {
@@ -407,6 +452,10 @@ impl Downloads {
         };
         let mut job = queue.remove(at).expect("found");
         job.urgent = true;
+        load.set_order(super::order::pack(
+            exact_raster::Priority::Visible,
+            super::order::RANK_FILLS_SCREEN,
+        ));
         queue_urgent(&mut queue, job);
         let mut whole = load.whole.lock().unwrap();
         *whole = (*whole).max(load.asked + self.policy.urgent);
@@ -457,6 +506,14 @@ impl Downloads {
             disk.remove(url.as_str());
         }
     }
+    /// Forget what the disk holds for `key`, and the copy of it the memory
+    /// cache holds under `url`: a final answer replaced it.
+    fn unstore(&self, url: &str, key: &str) {
+        self.cache.lock().unwrap().remove(url);
+        if let Some(disk) = self.disk() {
+            disk.remove(key);
+        }
+    }
     /// A test's own disk cache, else the process's.
     fn disk(&self) -> Option<&disk::Disk> {
         self.disk.as_ref().or_else(|| KEPT.get())
@@ -486,14 +543,7 @@ impl Downloads {
             let job = {
                 let mut queue = self.queue.lock().unwrap();
                 loop {
-                    // After URGENT_STREAK urgent ones, the oldest ordinary one, if any waits.
-                    let ordinary = (self.streak.load(Ordering::SeqCst) >= URGENT_STREAK)
-                        .then(|| queue.iter().position(|job| !job.urgent))
-                        .flatten();
-                    let mut taken = match ordinary {
-                        Some(at) => queue.remove(at),
-                        None => queue.pop_front(),
-                    };
+                    let mut taken = take_next(&mut queue, self.streak.load(Ordering::SeqCst));
                     // Nothing waits: a picture shown stale is refreshed.
                     if taken.is_none() && self.running.load(Ordering::SeqCst) < REFRESHING {
                         taken = self.refreshes.lock().unwrap().pop().map(|url| Job {
@@ -581,7 +631,7 @@ impl Downloads {
             // A 200 that came to no body still replaces the stored one.
             (Some(Then::Store(key, head)), Some(disk)) => match body {
                 Some(body) => disk.put(&key, &head, &body.path, body.len),
-                None => disk.remove(&key),
+                None => self.unstore(url, &key),
             },
             (Some(Then::Refresh), Some(_)) => {
                 let mut refreshes = self.refreshes.lock().unwrap();
@@ -629,7 +679,7 @@ impl Downloads {
                 stored = None;
             }
         }
-        let (mut response, received, delay, direct) = loop {
+        let (mut response, received, delay, answered) = loop {
             let mut url = asked_for.clone();
             let started = Instant::now();
             let mut redirects = 0;
@@ -672,14 +722,20 @@ impl Downloads {
                     break response;
                 };
                 redirects += 1;
-                if redirects > MAX_REDIRECTS {
-                    return Err(refused("too many redirects"));
-                }
-                url = url
-                    .join(location)
-                    .ok()
-                    .and_then(|next| clean(next.as_str()))
-                    .ok_or_else(|| refused(format!("a redirect to {}", without_query(location))))?;
+                // A refused redirect is a final answer too.
+                let next = (redirects <= MAX_REDIRECTS)
+                    .then(|| url.join(location).ok())
+                    .flatten()
+                    .and_then(|next| clean(next.as_str()));
+                let Some(next) = next else {
+                    self.unstore(&job.url, &key);
+                    return Err(refused(if redirects > MAX_REDIRECTS {
+                        "too many redirects".to_owned()
+                    } else {
+                        format!("a redirect to {}", without_query(location))
+                    }));
+                };
+                url = next;
             };
             let (received, delay) = (SystemTime::now(), started.elapsed());
             let Some(mut entry) = stored
@@ -688,7 +744,7 @@ impl Downloads {
             else {
                 // Where a redirect leads may change, and its own headers are not
                 // read: an answer that came through one is not kept.
-                break (response, received, delay, redirects == 0);
+                break (response, received, delay, url);
             };
             let refreshed =
                 (entry.head).refreshed(response.headers.entries(), &sent, received, delay);
@@ -697,8 +753,8 @@ impl Downloads {
                     drop(entry);
                     if head.selects(&sent) {
                         *then = Some(Then::Store(key, head));
-                    } else if let Some(disk) = self.disk() {
-                        disk.remove(&key);
+                    } else {
+                        self.unstore(&job.url, &key);
                     }
                     return Ok(body);
                 }
@@ -706,17 +762,17 @@ impl Downloads {
             // A 304 for another representation, or a stored body that cannot be
             // read: asked for whole, and the entry goes.
             drop(entry);
-            if let Some(disk) = self.disk() {
-                disk.remove(&key);
-            }
+            self.unstore(&job.url, &key);
         };
         // A final answer that is not kept, a 403 or a 200 that may not be
         // stored, takes the stored one with it, as a browser's cache does.
+        // A redirect's target answered for itself as well.
         let head = disk::Head::of(response.headers.entries(), &sent, received, delay);
-        if response.status == 200 && direct && head.selects(&sent) {
+        if response.status == 200 && answered == asked_for && head.selects(&sent) {
             *then = Some(Then::Store(key, head));
-        } else if let Some(disk) = self.disk() {
-            disk.remove(&key);
+        } else {
+            self.unstore(&job.url, &key);
+            self.unstore(answered.as_str(), answered.as_str());
         }
         // A status that is not 2xx is the failure of a body that is not an
         // image; its body is read all the same, as a browser reads it.
@@ -817,6 +873,32 @@ fn spooled(entry: &mut disk::Entry) -> Result<Arc<Body>, Failure> {
 fn queue_urgent(queue: &mut VecDeque<Job>, job: Job) {
     let at = queue.iter().position(|j| !j.urgent).unwrap_or(queue.len());
     queue.insert(at, job);
+}
+
+/// Pop the next queued download: urgent jobs go first in FIFO order up to
+/// [`URGENT_STREAK`] in a row while an ordinary job waits; among ordinary jobs,
+/// pick the lowest packed viewport order (`Load::order`), breaking ties by FIFO
+/// queue position. Expired or settled jobs are dropped first.
+fn take_next(queue: &mut VecDeque<Job>, streak: usize) -> Option<Job> {
+    queue.retain(|job| job.load.upgrade().is_some_and(|load| !load.settled()));
+    let best_ordinary = queue
+        .iter()
+        .enumerate()
+        .filter(|(_, job)| !job.urgent)
+        .min_by_key(|(idx, job)| {
+            let order = job.load.upgrade().map_or(u64::MAX, |load| load.order());
+            (order, *idx)
+        })
+        .map(|(idx, _)| idx);
+    if streak >= URGENT_STREAK {
+        if let Some(at) = best_ordinary {
+            return queue.remove(at);
+        }
+    }
+    if queue.front().is_some_and(|job| job.urgent) {
+        return queue.pop_front();
+    }
+    best_ordinary.and_then(|at| queue.remove(at))
 }
 
 /// The longest a picture on screen waits to ask again (its retries take about

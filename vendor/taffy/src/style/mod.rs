@@ -104,6 +104,11 @@ pub trait CoreStyle {
     fn is_compressible_replaced(&self) -> bool {
         false
     }
+    /// EXACT PATCH 84: is it a grid container?
+    #[inline(always)]
+    fn is_grid(&self) -> bool {
+        false
+    }
     /// EXACT PATCH 82: is it a form control (a text field or a native
     /// control)? Its natural size is a preferred size, never scrollable
     /// overflow past its box (CSS Overflow 3 §2.1).
@@ -177,6 +182,12 @@ pub trait CoreStyle {
     #[inline(always)]
     fn is_containing_block(&self) -> ContainingBlockClaims {
         ContainingBlockClaims { absolute: self.position().is_positioned(), fixed: false }
+    }
+    /// EXACT PATCH 83 (LLP 1083.001): on a content-fitting host block root, whether each axis
+    /// sizes its `position: fixed` containing block to the laid-out border box (capped by the offer).
+    #[inline(always)]
+    fn fixed_viewport_fit(&self) -> [bool; 2] {
+        [false; 2]
     }
 
     // Size properies
@@ -966,6 +977,11 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
         self.item_is_replaced || self.item_is_compressible_replaced
     }
     #[inline(always)]
+    #[cfg(feature = "grid")]
+    fn is_grid(&self) -> bool {
+        matches!(self.display, Display::Grid)
+    }
+    #[inline(always)]
     fn is_replaced(&self) -> bool {
         self.item_is_replaced
     }
@@ -1046,6 +1062,14 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
     fn contain(&self) -> Contain {
         self.contain
     }
+    #[inline(always)]
+    fn is_containing_block(&self) -> ContainingBlockClaims {
+        ContainingBlockClaims { absolute: self.position.is_positioned(), fixed: self.rare.fixed_cb }
+    }
+    #[inline(always)]
+    fn fixed_viewport_fit(&self) -> [bool; 2] {
+        self.rare.fixed_viewport_fit
+    }
 }
 
 impl<S: CheapCloneStr> OofItemStyle for Style<S> {
@@ -1089,6 +1113,10 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     #[inline(always)]
     fn is_compressible_replaced(&self) -> bool {
         (*self).is_compressible_replaced()
+    }
+    #[inline(always)]
+    fn is_grid(&self) -> bool {
+        (*self).is_grid()
     }
     #[inline(always)]
     fn is_form_control(&self) -> bool {
@@ -1138,6 +1166,10 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     #[inline(always)]
     fn is_containing_block(&self) -> ContainingBlockClaims {
         (*self).is_containing_block()
+    }
+    #[inline(always)]
+    fn fixed_viewport_fit(&self) -> [bool; 2] {
+        (*self).fixed_viewport_fit()
     }
     #[inline(always)]
     fn size(&self) -> Size<Dimension> {

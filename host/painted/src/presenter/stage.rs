@@ -11,15 +11,11 @@
 //! tallest, `fit-content` its route's content measured alone, as the iOS
 //! host measures it, each with the bar under its foot added below and
 //! none above the tallest), opening at `navigationInitialDetent`, else
-//! the first. It is laid out at its tallest, as Compose lays out a sheet's
-//! content: at a lower detent the rest is below the window's edge. It
-//! slides up as it opens and down as it leaves. While the keyboard is up
-//! it rests at its tallest, but for a sheet resting at `fit-content`,
-//! which keeps its content's height on the keys, as Compose's
-//! `ModalBottomSheet` rises with the IME inset, and goes to the tallest
-//! only where that does not fit. A route pushed while a sheet is on top
-//! is shown in it (expo/exact#326), and the sheet keeps the detents of the
-//! route that opened it.
+//! the first. Its route is laid out at its visible height (clamped to at
+//! least its shortest detent; LLP 1115.001 D10), matching iOS. It slides up
+//! as it opens and down as it leaves. While the keyboard is up it rests at
+//! its tallest, except `fit-content` which rises with the IME inset until
+//! it no longer fits. A route pushed inside a sheet shares its detents.
 //!
 //! **Pushes and pops** cross on Material's shared X axis: the route that
 //! leaves slides 30 toward where it goes and fades out in the first 35 % of
@@ -54,14 +50,13 @@ pub(super) mod tests;
 mod touch;
 mod zoom;
 
-use authored::{Authored, Top};
+use authored::{keys_above, Authored, Top};
 pub use detents::SHEET_HANDLE;
-use detents::{fits, initial_rest, reconcile_index, resolve_sheet_stops};
+use detents::{fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners};
 pub(crate) use detents::{sheet_handle, sheet_span};
 use exact_kernel::StyleId;
 
-/// Material 3's sheet top corners and scrim.
-const SHEET_CORNER: f32 = 28.0;
+/// Material 3's sheet scrim.
 const SCRIM: f32 = 0.32;
 
 /// Material's motion: a sheet's entrance (emphasized decelerate), its exit
@@ -198,6 +193,8 @@ struct Sheet {
     scheme: Option<bool>,
     /// The sheet route's projected top app bar picture, kept for `Closing`.
     bar: Option<Rc<Tape>>,
+    /// Corner radii `[tl, tr, 0, 0]`, kept for `Closing`.
+    corners: [f32; 4],
 }
 
 /// A sheet whose route has gone, sliding out of the window.
@@ -214,6 +211,7 @@ struct Closing {
     scale: f32,
     scheme: Option<bool>,
     bar: Option<Rc<Tape>>,
+    corners: [f32; 4],
 }
 
 /// A route crossing.
@@ -258,17 +256,6 @@ impl Shift {
         };
         destination_path(kernel, route, &other)
     }
-}
-
-/// The keys of `id`'s ancestors, nearest first.
-fn keys_above(kernel: &Kernel, id: ViewId) -> Vec<NodeKey> {
-    let mut keys = Vec::new();
-    let mut at = kernel.node(id).and_then(|n| n.parent);
-    while let Some(node) = at.and_then(|id| kernel.node(id)) {
-        keys.push(node.key);
-        at = node.parent;
-    }
-    keys
 }
 
 /// A route's motion in its box, or in the page for a fade through.
@@ -462,6 +449,7 @@ impl<D: DataSource> Presenter<D> {
                     scale,
                     scheme: sheet.scheme,
                     bar: sheet.bar,
+                    corners: sheet.corners,
                 });
             }
             if matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, .. }) if *modal == sheet.modal)
@@ -557,6 +545,12 @@ impl<D: DataSource> Presenter<D> {
                 .iter()
                 .any(|k| matches!(k, Presented::Over | Presented::Full));
             let scheme = self.scheme_of(stack[i]);
+            let corners = sheet_corners(
+                self.host.kernel(),
+                self.host.kernel().node(stack[i]),
+                width,
+                tallest,
+            );
             match self.stage.sheets.iter_mut().find(|s| s.modal == keys[i]) {
                 Some(sheet) => {
                     sheet.scheme = scheme;
@@ -564,6 +558,7 @@ impl<D: DataSource> Presenter<D> {
                     sheet.shown = keys[last];
                     sheet.covered = covered;
                     sheet.measured = measured;
+                    sheet.corners = corners;
                     if sheet.reader_dragging
                         && (covered || last + 1 != keys.len() || sheet.said != said)
                     {
@@ -606,6 +601,7 @@ impl<D: DataSource> Presenter<D> {
                         covered,
                         scheme,
                         bar: None,
+                        corners,
                     });
                 }
             }
@@ -630,7 +626,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The routes in each sheet laid out in its block: the sheet's width
-    /// and its tallest height (on a shell with no bars, the box its own
+    /// and visible detent height (on a shell with no bars, the box its own
     /// route was laid out in); the rest given back theirs.
     fn place_sheets(&mut self, stack: &[ViewId], kinds: &[Presented]) {
         let kernel = self.host.kernel();
@@ -648,11 +644,15 @@ impl<D: DataSource> Presenter<D> {
                 }) else {
                     continue;
                 };
-                let tallest = sheet.heights[sheet.heights.len() - 1];
+                let h = detents::sheet_layout_height(
+                    self.viewport.1,
+                    self.sheet_top_now(sheet),
+                    &sheet.heights,
+                );
                 HostBlock {
                     tactic: Default::default(),
                     width: BlockAxis::Is(width),
-                    height: BlockAxis::Is(tallest.round()),
+                    height: BlockAxis::Is(h.round()),
                 }
             } else {
                 // A route pushed inside a sheet takes the box its sheet was
@@ -1259,7 +1259,7 @@ impl<D: DataSource> Presenter<D> {
             .transform((x, top));
             let tallest = sheet.heights[sheet.heights.len() - 1];
             let body = (0.0, 0.0, width, (foot - top).max(tallest));
-            let shape = Shape::new(body, [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0]);
+            let shape = Shape::new(body, sheet_corners(kernel, modal, body.2, body.3));
             items.push(Item::Clip(shape, ts));
             let dark = sheet.scheme.unwrap_or(self.dark());
             items.push(Item::Fill(shape, container(modal, dark), ts));
@@ -1348,7 +1348,7 @@ impl<D: DataSource> Presenter<D> {
             }
             .transform((closing.x, top));
             let body = (0.0, 0.0, closing.width, (foot - closing.from).max(1.0));
-            let shape = Shape::new(body, [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0]);
+            let shape = Shape::new(body, closing.corners);
             let dark = closing.scheme.unwrap_or(self.dark());
             stage.sheets.push(Item::Clip(shape, ts));
             stage
