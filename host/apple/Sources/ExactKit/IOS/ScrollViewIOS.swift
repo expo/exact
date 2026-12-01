@@ -51,6 +51,9 @@ package protocol SafeIndicators: UIScrollView {
     /// D14's writer with the inputs it last wrote the scroll view with (`ScrollInsetsIOS.write`), which it runs again in
     /// its layout after UIKit moves the band over it.
     var rewrite: (() -> Void)? { get set }
+    /// What the scroll view held as the writer claimed it, which the writer gives back as it lets it go
+    /// (`ScrollInsetsIOS.release`).
+    var baseline: ScrollInsetsIOS.Baseline? { get set }
     /// The safe area its indicators keep within: UIKit's, and a grouped list's sides it reaches over too.
     var indicatorSafeArea: UIEdgeInsets { get }
 }
@@ -251,6 +254,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package var writtenWhole = false { didSet { safeIndicators.sync(self) } }
     /// D14's writer with the inputs it last wrote this scroll view with (`ScrollInsetsIOS.write`).
     package var rewrite: (() -> Void)?
+    package var baseline: ScrollInsetsIOS.Baseline?
     package override var automaticallyAdjustsScrollIndicatorInsets: Bool {
         didSet {
             safeIndicators.sync(self)
@@ -280,8 +284,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
     #if os(iOS)
     package override func didMoveToWindow() {
         super.didMoveToWindow()
-        // The writer skips a scroller out of a window: it writes one that enters a window now
-        if window != nil, let node = scrollingNode, node.scroll === self { node.writeTerms() }
+        // The writer skips a scroller out of a window: it writes one that enters a window now, or with the batch's others
+        if window != nil, let node = scrollingNode, node.scroll === self { node.writeKeptTerms() }
     }
     #endif
     /// UIKit exposes an indicator and its thumb to accessibility even when
@@ -1132,12 +1136,11 @@ extension NodeView {
         afterScrollAnimation = nil
         sv.setContentOffset(initial, animated: animated)
         if animated {
-            // Where it landed, if that is where it was aimed (on y, by its offset or by CSS's: UIKit moves the offset
-            // by what a collapsing title gives up), it goes on to the range as the bar has it then; a touch that
-            // stopped it elsewhere ends it there
+            // The bar can change in flight, and the insets that follow it move the offset, which UIKit's animation
+            // carries to its end (iOS 27.1): it goes on to the position asked for in the range as the bar has it then,
+            // wherever it landed, unless a finger holds the list (a drag that took it dropped this)
             afterScrollAnimation = { [weak self, weak sv] in
-                guard let self, let sv, abs(sv.contentOffset.x - initial.x) < 0.5,
-                      abs(sv.contentOffset.y - initial.y) < 0.5 || abs(sv.contentOffset.y + sv.adjustedContentInset.top - initial.y - inset) < 0.5 else { return nil }
+                guard let self, let sv, !sv.isTracking else { return nil }
                 let next = self.scrollTarget(in: sv, left: left, top: top)
                 return next == sv.contentOffset ? nil : next
             }

@@ -23,7 +23,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/page.rs", "Page::bits Page::field Page::from_bits Page::gpu_tier Page::in_background Page::navigation_type Page::visibility_state Platform::from_name"],
     ["runner:runner/src/runner/resize.rs", "ResizeRect::parse ResizeRect::value"],
     ["runner:runner/src/runner/forma.rs", "Forma::color Forma::dark Forma::font Forma::get Forma::has Forma::inputs Forma::length Forma::measures_json Forma::number Forma::tuple Token::new"],
-    ["runner:runner/src/store.rs", "Store::clock_ms Store::entropy_draws Store::observe_entropy Store::set_clock_ms"],
+    ["runner:runner/src/store.rs", "Store::clock_ms Store::entropy_draws Store::observe_entropy Store::observe_entropy_draws Store::set_clock_ms"],
     ["runner:runner/src/time.rs", "agent_seed launching launching_with Place::field Place::launched Place::validate posix_locales WallTime::field WallTime::validate without_launch_time"],
     ["runner:runner/src/viewport_reads.rs", "Media::holds Reads::any Reads::key Reads::media Reads::of Reads::reads"],
     ["runner:runner/src/viewport.rs",
@@ -309,6 +309,10 @@ export function helperClassifications(group) {
     ["runner:runner/src/request.rs", "Request::is_share_ack Request::share_ack"],
     ["runner:runner/src/runner/picker/shared.rs", "Claims::claim_inner#tokens:2"],
     ["runner:runner/src/share_ack.rs", "AckRequest::from_json AckRequest::to_json arm begin_claim bind_id canonical_uuid clear_token complete conflicts_with_live finish_claim forgotten has_live_uuid has_visit is_live_ticket requeue_settled revoke stage_id take_any_settled"],
+  ]),
+  group("declared list hydration", ["one-shot"], "session-scoped entry reference for a host-reported call hydrated into a runner-kept list", "UI-owned",
+    "runner/src/runner/modules/declared/handed.rs allocates a session-scoped list entry reference (matching Runner::apply_effect#next_ticket:1) when the host hydrates a cold incoming call into the runner's calls list (LLP 1133.033 D12).", [
+    ["runner:runner/src/runner/modules/declared/handed.rs", "Runner::listed_hydrate_linked#next_ticket:1"],
   ]),
   ];
 }
