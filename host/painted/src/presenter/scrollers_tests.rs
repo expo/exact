@@ -1213,13 +1213,25 @@ fn swipe_candidate_yields_horizontal_claim_inside_gesture_edge() {
     let center = directional.scrollers_at(200., 40.);
     assert_eq!(center.claims, (true, false));
     assert_eq!(center.hard_claims, (true, false));
-    for edge_x in [5., 392.] {
+    assert_eq!(directional.reader_under(400., 80., 2.)[0], 0b0000_0001);
+    // Exact boundary check: at < gestures[3] (12) or at >= size.0 - gestures[1] (388) yields.
+    for claimed_x in [12., 387.9] {
+        let inside = directional.scrollers_at(claimed_x, 40.);
+        assert_eq!(inside.claims, (true, false), "claimed x={claimed_x}");
+        assert_eq!(inside.hard_claims, (true, false), "claimed x={claimed_x}");
+    }
+    for edge_x in [5., 11.9, 388., 392.] {
         let edge = directional.scrollers_at(edge_x, 40.);
         assert_eq!(edge.claims, (false, false), "directional edge x={edge_x}");
         assert_eq!(
             edge.hard_claims,
             (false, false),
             "directional edge x={edge_x}"
+        );
+        assert_eq!(
+            directional.reader_under(edge_x * 2., 80., 2.)[0],
+            0b0000_0000,
+            "directional wire flags at scale=2 x={edge_x}"
         );
     }
 
@@ -1246,9 +1258,16 @@ fn swipe_candidate_yields_horizontal_claim_inside_gesture_edge() {
     let center = pan_y.scrollers_at(200., 40.);
     assert_eq!(center.claims, (true, false));
     assert_eq!(center.hard_claims, (true, false));
-    for edge_x in [5., 392.] {
+    assert_eq!(pan_y.reader_under(400., 80., 2.)[0], 0b0000_0001);
+    for edge_x in [5., 11.9, 388., 392.] {
         let edge = pan_y.scrollers_at(edge_x, 40.);
         assert_eq!(edge.claims, (true, false), "pan-y edge x={edge_x}");
         assert_eq!(edge.hard_claims, (false, false), "pan-y edge x={edge_x}");
+        // Bit 7 (128) marks the remaining X claim as yieldable to hosted views.
+        assert_eq!(
+            pan_y.reader_under(edge_x * 2., 80., 2.)[0],
+            0b1000_0001,
+            "pan-y wire flags at scale=2 x={edge_x}"
+        );
     }
 }

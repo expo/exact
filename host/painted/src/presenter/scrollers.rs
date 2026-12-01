@@ -352,7 +352,7 @@ impl<D: DataSource> Presenter<D> {
     /// along: what its candidates accept (`contact.rs`), alongside the subset
     /// (`hard_claims`) that comes from an exclusive Exact gesture rather than
     /// a strict ancestor `pan` or CSS `touch-action` (LLP 1133.008 D8 item 6).
-    fn claims_at(&self, hit: ViewId, x: f32) -> ((bool, bool), (bool, bool)) {
+    fn claims_at(&self, hit: ViewId, at_x: f32) -> ((bool, bool), (bool, bool)) {
         let kernel = self.host.kernel();
         let Some(key) = kernel.node(hit).map(|n| n.key) else {
             return ((false, false), (false, false));
@@ -379,7 +379,7 @@ impl<D: DataSource> Presenter<D> {
                 Candidate::Arrange(_) => ((false, false), false),
                 Candidate::Height { .. } => ((false, true), true),
                 Candidate::Swipe(_) => {
-                    if self.in_gesture_edge(x) {
+                    if self.in_gesture_edge(at_x) {
                         ((false, false), false)
                     } else {
                         ((true, false), true)
