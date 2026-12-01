@@ -63,6 +63,8 @@ mod crypto;
 mod crypto_subtle;
 mod door;
 mod engine;
+#[cfg(all(test, exact_js_engine))]
+mod feed_seam_tests;
 mod launch;
 mod module_work;
 mod native;
