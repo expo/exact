@@ -1477,7 +1477,9 @@ reason)`. The mapper may also send and close on its own socket while it
 answers `open` or a `message` (a subscribe, an Ack per frame), with no
 `fetch`. A mapper may be `async` (inflating a frame with `DecompressionStream`,
 splitting a large parse with `await scheduler.yield()`): later frames wait for
-it, in order; after its first `await` it sends as an answer's turn does
+it, in order; work a synchronous mapper leaves running has no turns of its own,
+so return a promise (an `async` mapper) to give its yields host turns; after
+its first `await` it sends as an answer's turn does
 natively and cannot send on the web. Sends run after the commit that settles
 the mutation or the frame stands, in order, and have bounded admission. A mutation's source that
 sends answers now or with a promise, and cannot also `fetch` (whichever
@@ -5314,7 +5316,7 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   route is measured the same way; its rows can keep the default `flex-shrink: 1`.
   The route does not pad `env(safe-area-inset-bottom)`: UIKit adds that band
   below the detent.
-  iOS sizes a sheet, and so does the web on a window narrower than 900 px: it opens
+  iOS sizes a sheet, and so does the web on a window narrower than 840 px: it opens
   at the same height, its foot on the window's, and stays there (no grabber, no
   drag between heights), with the bottom safe area below, and a route pushed inside
   it stays in it at that height. There it is the tallest sheet in a window under 480 px tall
@@ -6453,6 +6455,12 @@ overrides out of a shipped binary, and an over-the-air update cannot change it.
 Gate a developer-only control on it, and gate what that control reads as well, so
 a production build never asks for it:
 `resource overrides = loadOverrides() when not build.production as shape Overrides`.
+`exactDelivery()` also carries `refusedReason` (string, `""` when none) and
+`refusedSeq` (number, `0` when unknown or none), reporting a typed, non-leaking
+code (`"origin"`, `"network"`, `"signature"`, `"rollback"`, `"bad-bundle"`,
+`"incompatible"`, `"corrupt"`, `"storage"`, `"boot"`, or `"refused"`) and the
+refused candidate's stream sequence when the last update check or boot selection
+was refused; both clear once a subsequent check succeeds or activates.
 
 `exactGeometry(id[, space[, node[, regions]]])` reads a node's geometry from the layout
 just committed (LLP 1123 D6). `space` is `"owner"` (the default, the document's outside
@@ -8082,8 +8090,11 @@ Contract attributes. See [CSS Grid's track sizing](https://www.w3.org/TR/css-gri
 Dimension rows (width/height, their min/max, padding/margins, offsets and
 border radii) accept `vw`, `vh`, `vmin`, `vmax`, and `svw/svh/lvw/lvh/dvw/dvh`.
 On native, all viewport variants follow the window: small, large and dynamic
-viewport sizes coincide and update on resize. On iOS, every viewport unit is the
-window's in every sheet, never the sheet's. On the web, browsers resolve
+viewport sizes coincide and update on resize. On iOS and the Mac every viewport unit
+is the window's wherever it is written, never a sheet's or a pane's: on the Mac a
+list's column beside its detail, the detail's pane and a page beside a sidebar all
+read the window's width, as `exactViewport().width` and `@media` do. A view embedded
+in another app's window reads its own size. On the web, browsers resolve
 `vw`/`vh` against the large viewport and the other variants against CSS's
 small/large/dynamic viewports. Font size, line height, letter spacing, text indent,
 gaps, border widths, border spacing and shape margin accept these units too.
@@ -8150,6 +8161,16 @@ the home indicator". Padding on a box inside the route always adds. A header the
 bar replaces neither clears nor counts. `-exact-safe-area` on the route (or a
 `tabpanel`) turns the clearance off: `none`, or the edges to turn off
 (`-exact-safe-area="top"`), the rest staying cleared; anywhere else it is refused.
+
+In an Android sheet, the route clears the visible grabber and the header that the
+sheet's bar replaces. This clearance moves the origin of an absolutely positioned
+child. On iOS, when the replaced header is followed by a list that takes the top
+inset, a sibling at `top=0` starts at the route's top edge. To position an overlay
+from another view's `frame()` on both hosts, place a 1-by-1 view with `position="absolute"`,
+`left=0` and `top=0` beside the overlay, with `pointer-events="none"` and `aria-hidden=true`.
+Subtract that view's frame origin from the anchor's frame origin. The route's
+own `frame()` measures its border box, including the area behind the chrome.
+
 The route's `background-color` already fills under the bars. For a background or
 picture under the bar:
 
@@ -8192,8 +8213,9 @@ history retains a toolbar bring none; an authored toolbar or sidebar can still
 supply one. With no toolbar of the session's own, `"display_override": ["window-controls-overlay"]`
 in `app.json` gives the page the platform's tall title row and its title-bar area,
 routes or not. In that row the page's presses are its own and its empty ground drags the
-window. Under `viewport-fit="cover"` alone the title bar stays the window's: a press there
-moves the window, and a box the page paints there takes no click.
+window. With `viewport-fit="cover"` and no toolbar, AppKit leaves a standard native button
+outside the title bar's drag region. A painted pressable can still lie inside it, even
+with `app-region="no-drag"`. The Mac agent reports `windowDrag=true` when it taps there.
 Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
 (write `0px`, not `0`), a `var()` naming neither a design token nor one of those four, more than 32 values or 32 levels (LLP 1001 §2,
 "Comparisons").
@@ -9079,7 +9101,11 @@ On iOS, setting both `autocorrect="off"` and `spellcheck=false` hides the
 QuickType suggestion bar above the software keyboard; `autocorrect="off"` alone
 clears suggestions while leaving the empty strip. UIKit has no public API to
 hide the QuickType bar while keeping autocorrection (`inlinePredictionType`
-toggles only inline ghost completions inside the field).
+toggles only inline ghost completions inside the field). Setting
+`writingsuggestions=false` (or `writingsuggestions="false"`, inherited from an
+ancestor as in HTML) disables Writing Tools (`writingToolsBehavior = .none`)
+and inline predictions (`inlinePredictionType = .no`) on iOS and macOS, while
+leaving unsaid fields at the platform default.
 
 An `input type="password"`'s value is never agent output, on any host: `tree`,
 `layout <field>` and the `type` reply show `value="•••"` for any value that is

@@ -1,7 +1,7 @@
 import { leaving, live, liveChildren, viewChildren, viewParent } from "./lists.js";
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, foldColumns, launched, onFold, launchLocation, launchVisits } from "./environment.js";
-import { levelBars } from "./split-bars.js";
+import { contentScroller, offerPage, projected } from "./page-scroll.js";
 import { agentParameters } from "./agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
@@ -112,7 +112,7 @@ const stacksOf = (nav) => {
   return panels.length ? panels.map(routesIn) : [nav ? routesIn(nav) : []];
 };
 // @ref LLP 1115.002 D4, LLP 1116.004 D1.2 — WIDE changes presentation; the list/outer-press rule stays shared.
-const WIDE_WIDTH = 900, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
+const WIDE_WIDTH = 840, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
   if (!globalThis.matchMedia?.(WIDE).matches) {
     return false;
   }
@@ -604,23 +604,6 @@ export function pageTitle(said = saidTitle) {
   if (document.title !== title) {
     document.title = title;
   }
-}
-// The scroller whose top a route's bar sits at (presenter/bars.rs `content_scroller`): the one `navigationScroll` names,
-// else the shallowest under the route that scrolls up and down, eight levels at most.
-function contentScroller(route) {
-  const scrolls = (el) => /^(auto|scroll)$/.test(getComputedStyle(el).overflowY), named = route.getAttribute("data-navigationscroll");
-  if (named) {
-    return [...route.querySelectorAll(`[id="${CSS.escape(named)}"]`)].find(scrolls) ?? null;
-  }
-  let level = [route];
-  for (let depth = 0; depth < 8 && level.length && level.length <= 256; depth++) {
-    const hit = level.find(scrolls);
-    if (hit) {
-      return hit;
-    }
-    level = level.flatMap((el) => getComputedStyle(el).display === "none" ? [] : [...el.children]);
-  }
-  return null;
 }
 const clearInset = new WeakMap(), clearBars = new WeakMap(), pendingBars = new Set();
 let barResized, barFrame = 0;
@@ -1315,6 +1298,7 @@ export const navigation = {
       }
       if (key === undefined) {
         shownRoutes.delete(nav);
+        offerPage(nav, null);
         // No route is framed, so no stack of sheets is reached: one whose routes have left this root goes here.
         if (SHEETS) {
           for (const [stack, routes] of stacks.entries()) {
@@ -1374,12 +1358,13 @@ export const navigation = {
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
           clearBar(route);
         }
+        // The route the window shows alone: the top, or the one a sheet covers
+        stack === at && offerPage(nav, split ? null : routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null);
         if (!SPLITS) {
           continue;
         }
         // A split's detail shown is the top, or the route a sheet covers; its row is the one whose press pushed it, or pushed a route beneath it in its column, else (a detail the app opened itself, at launch or after Back) the row the app says is current.
         const detail = split ? routes.findLastIndex((r, i) => i > 0 && i <= selected && !sheet(r) && sheetAt(routes, i) < 0) : -1;
-        levelBars(routes[0], detail > 0 ? routes[detail] : null, headerOf);
         let row = null;
         for (let i = detail; i > 0 && !row; i--) {
           row = rowOf.get(routes[i])?.isConnected ? rowOf.get(routes[i]) : null;
@@ -1417,6 +1402,7 @@ export const navigation = {
     globalThis.exact?.onProject?.(root);
     globalThis.exact?.wakeLockGlue?.projected(root);
     globalThis.exact?.orientationLockGlue?.projected(root);
+    projected();
     pageTitle();
   },
   // The agent's methods, which a production bake leaves out with the agent (LLP 1069.007 D2, LLP 1047.002 D4.1).
