@@ -230,9 +230,9 @@ impl Catalog {
         #[cfg(target_os = "android")]
         let density = crate::fields::hosting().map_or(1., |h| h.scale);
         #[cfg(target_os = "android")]
-        let layout = super::android_advances::context(&files, density);
+        let layout = super::android_advances::context(&files, density, locale);
         #[cfg(not(target_os = "android"))]
-        let layout = LayoutContext::new();
+        let layout = super::sa_breaks::layout_context(locale);
         Self {
             fonts,
             layout,
@@ -476,7 +476,8 @@ impl Catalog {
             next.files = Arc::new(files);
             #[cfg(target_os = "android")]
             {
-                next.layout = super::android_advances::context(&next.files, next.density);
+                next.layout =
+                    super::android_advances::context(&next.files, next.density, &next.locale);
             }
             for (stack_index, primary, alias, staged) in declared {
                 for (weight, italic, info) in staged.iter().filter(|_| primary) {
@@ -511,24 +512,19 @@ impl Catalog {
         stretch: f32,
     ) -> Option<FontData> {
         let choices = self.choice(family);
-        let fonts = &mut self.fonts;
-        let mut query = fonts.collection.query(&mut fonts.source_cache);
-        query.set_families(choices.iter().map(FamilyChoice::family_query));
-        query.set_attributes(Attributes::new(
-            FontWidth::from_percentage(stretch),
-            if italic {
-                FontStyle::Italic
-            } else {
-                FontStyle::Normal
-            },
-            FontWeight::new(f32::from(weight)),
-        ));
-        let mut found = None;
-        query.matches_with(|font| {
-            found = Some(FontData::new(font.blob.clone(), font.index));
-            QueryStatus::Stop
-        });
-        found
+        FamilyChoice::first_available(
+            &choices,
+            &mut self.fonts,
+            Attributes::new(
+                FontWidth::from_percentage(stretch),
+                if italic {
+                    FontStyle::Italic
+                } else {
+                    FontStyle::Normal
+                },
+                FontWeight::new(f32::from(weight)),
+            ),
+        )
     }
 
     /// The face CSS font matching picks for a run's family, weight and style.
@@ -825,11 +821,12 @@ impl Catalog {
         if text_bytes >= 256 * 1024 {
             #[cfg(target_os = "android")]
             {
-                self.layout = super::android_advances::context(&self.files, self.density);
+                self.layout =
+                    super::android_advances::context(&self.files, self.density, &self.locale);
             }
             #[cfg(not(target_os = "android"))]
             {
-                self.layout = LayoutContext::new();
+                self.layout = super::sa_breaks::layout_context(&self.locale);
             }
         }
     }
@@ -944,6 +941,22 @@ fn monospace_family(c: &mut fontique::Collection, configured: &str) -> Option<St
 }
 
 impl FamilyChoice {
+    pub(crate) fn first_available(
+        families: &[Self],
+        fonts: &mut FontContext,
+        attributes: Attributes,
+    ) -> Option<FontData> {
+        let mut query = fonts.collection.query(&mut fonts.source_cache);
+        query.set_families(families.iter().map(Self::family_query));
+        query.set_attributes(attributes);
+        let mut found = None;
+        query.matches_with(|font| {
+            found = Some(FontData::new(font.blob.clone(), font.index));
+            QueryStatus::Stop
+        });
+        found
+    }
+
     /// The authored families in Parley's shaping order.
     pub(crate) fn stack(families: &[Self]) -> parley::FontFamily<'_> {
         match families {
