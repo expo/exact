@@ -48,6 +48,8 @@ fn main() {
         "src/intl.js",
         "tests/fixtures/harden-probe.js",
         "tests/fixtures/feed-seam.ts",
+        "tests/fixtures/feed-reply-probe.js",
+        "tests/fixtures/feed-reply-values.js",
         // (imported by `pure.ts`, which the loop below names)
         "tests/fixtures/pure-streams.ts",
         "../packages/oauth/index.ts",
@@ -212,7 +214,22 @@ fn main() {
         ),
         (
             "  function keptReply(reply, step) {",
-            "  function keptReply(reply, step) {\n    global.__feedMark('replyStart');\n    var text = keptReplyMeasured(reply, step);\n    global.__feedMark('replyEnd');\n    return text;\n  }\n  function keptReplyMeasured(reply, step) {\n    if (global.__feedPlain) return JSON.stringify(reply);",
+            concat!(
+                include_str!("tests/fixtures/feed-reply-probe.js"),
+                "  function keptReply(reply, step) {\n    global.__feedMark('replyStart');\n    var text = keptReplyMeasured(reply, step);\n    global.__feedMark('replyEnd');\n    return text;\n  }\n",
+                "  function keptReplyMeasured(reply, step) {\n    var mode = global.__feedMode;\n    var trial = mode === 'bounded' || mode === 'keys' || mode === 'bulk';\n    if (mode === 'plain' || (trial && flatReply(reply.value, mode))) {\n      global.__feedMark('candidatePlain');\n      return JSON.stringify(reply);\n    }",
+            ),
+        ),
+        (
+            "    if (keeps && plainReply(reply.value)) return JSON.stringify(reply);",
+            "    if (mode !== 'old' && keeps && plainReply(reply.value)) {\n      global.__feedMark('productionPlain');\n      return JSON.stringify(reply);\n    }\n    global.__feedMark('oldPath');",
+        ),
+        (
+            "  var ok = replies.ok,\n    fail = replies.fail;",
+            concat!(
+                "  var ok = replies.ok,\n    fail = replies.fail;\n",
+                include_str!("tests/fixtures/feed-reply-values.js"),
+            ),
         ),
         (
             "    return call ? settle(call, final === \"final\") : fail(new Error(\"no such call\"));",

@@ -137,6 +137,15 @@ fn phases(feed: Outcome, rows: usize, source: &str) -> [Duration; 8] {
     check_rows(decoded.value.unwrap(), rows);
     module.host.store = None;
     MARKS.with_borrow(|marks| {
+        let expected_path = match source {
+            SOURCE => "productionPlain",
+            "old" => "oldPath",
+            _ => "candidatePlain",
+        };
+        assert!(
+            marks.iter().any(|(key, _)| key == expected_path),
+            "{source}"
+        );
         let at = |name| marks.iter().find(|(key, _)| key == name).unwrap().1;
         [
             written - started,
@@ -149,6 +158,93 @@ fn phases(feed: Outcome, rows: usize, source: &str) -> [Duration; 8] {
             decoded_at - decode,
         ]
     })
+}
+
+#[test]
+#[ignore = "manual comparison of reply checks through the lean VM"]
+fn feed_reply_preflight_costs() {
+    for rows in [2_000, 25_000] {
+        let feed = feed(rows);
+        let modes = ["old", "plain", "bounded", "keys", "bulk", SOURCE];
+        let sample = || modes.map(|mode| phases(feed.clone(), rows, mode)[5]);
+        eprintln!(
+            "{rows} rows, {SAMPLES} samples after {WARMUP} warmups; load before: {}",
+            phase_cost_tests::load()
+        );
+        for _ in 0..WARMUP {
+            sample();
+        }
+        let samples: Vec<_> = (0..SAMPLES).map(|_| sample()).collect();
+        for (index, mode) in modes.into_iter().enumerate() {
+            eprintln!(
+                "{mode:>12} {:9.3}",
+                median(samples.iter().map(|times| times[index]).collect())
+            );
+        }
+        eprintln!("load after: {}", phase_cost_tests::load());
+    }
+}
+
+#[test]
+fn plain_replies_match_the_replacer_even_with_json_hooks_and_captures() {
+    let mut module = setup(SOURCE, true);
+    let sig = &module.sigs[SOURCE];
+    let engine = module.engine.as_mut().unwrap();
+    let mut serialize = |mode, seed: u32, case| {
+        MARKS.with_borrow_mut(Vec::clear);
+        let text = engine
+            .call("__feedProperty", [mode, &seed.to_string(), case])
+            .unwrap();
+        let mut decoded: Json = exact_js_value::json::parse(text.as_bytes()).unwrap().into();
+        let captured = engine.has_reply_strings();
+        if matches!(case, "typed" | "large-early" | "large-late") {
+            let reply = Module::decode_reply(sig, engine, SOURCE, &text).unwrap();
+            let Step::Done(result) = Module::step(sig, engine, SOURCE, reply, false) else {
+                panic!("expected a typed answer");
+            };
+            decoded = to_json(&result.unwrap(), &sig.result).unwrap();
+        } else {
+            engine.restore_reply(&mut decoded).unwrap();
+        }
+        let plain =
+            MARKS.with_borrow(|marks| marks.iter().any(|(key, _)| key == "productionPlain"));
+        (text, decoded, plain, captured)
+    };
+
+    for (case, seeds, plain, captured) in [
+        ("records", 128, true, false),
+        ("nested", 128, true, false),
+        ("typed", 16, true, false),
+        ("omitted", 32, false, false),
+        ("frozen", 32, false, false),
+        ("boxed", 32, false, false),
+        ("boxed-plain-prototype", 32, false, false),
+        ("toJSON", 32, false, true),
+        ("getter", 32, false, false),
+        ("proxy", 32, false, false),
+        ("large-early", 4, false, true),
+        ("large-late", 4, false, true),
+    ] {
+        for seed in 1..=seeds {
+            let old = serialize("old", seed, case);
+            let current = serialize("", seed, case);
+            assert_eq!(
+                (&current.0, &current.1),
+                (&old.0, &old.1),
+                "{case} seed {seed}"
+            );
+            assert!(!old.2, "{case} seed {seed}");
+            assert_eq!(current.2, plain, "{case} seed {seed}");
+            assert_eq!(current.3, captured, "{case} seed {seed}");
+            if matches!(case, "getter" | "proxy" | "toJSON") {
+                assert_eq!(
+                    current.1["value"][1]["reads"],
+                    serde_json::json!(1),
+                    "{case} seed {seed}"
+                );
+            }
+        }
+    }
 }
 
 fn median(mut values: Vec<Duration>) -> f64 {

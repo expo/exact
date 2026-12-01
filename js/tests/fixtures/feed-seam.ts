@@ -19,7 +19,7 @@ global.exact = {
 
 async function answer(source: string) {
   const mark = global.__feedMark;
-  if (source === "plain") global.__feedPlain = true;
+  if (mark && source !== "feed") global.__feedMode = source;
   const reply = await fetch("https://feed.test/rows");
   if (mark) mark("parseStart");
   const entries: Entry[] = await reply.json();

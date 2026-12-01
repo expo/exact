@@ -594,6 +594,7 @@
   var replies = global.__exact_reply({
     captureString: captureString,
     keptReply: binary.keptReply,
+    replyStringLimit: binary.replyStringLimit,
     owe: function () {
       gcOwed = true;
     },

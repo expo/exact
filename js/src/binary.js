@@ -518,14 +518,18 @@
   // the web's module realm is unhardened.
   // `step(holder, key, item)` is the prelude's own replacer (its large-string capture), run as JSON would.
   var isFrozen = Object.isFrozen,
+    isExtensible = Object.isExtensible,
     protoOf = Object.getPrototypeOf,
-    names = Object.getOwnPropertyNames;
+    names = Object.getOwnPropertyNames,
+    ownKeys = Reflect.ownKeys;
   var symbols = Object.getOwnPropertySymbols,
     describe = Object.getOwnPropertyDescriptor;
   var unbox = Function.prototype.call.bind(String.prototype.valueOf),
+    objectTag = Function.prototype.call.bind(Object.prototype.toString),
     hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
   var PLAIN = [Object.prototype, Array.prototype, null],
-    keptJson = new WeakMap();
+    keptJson = new WeakMap(),
+    REPLY_STRING_LIMIT = 65536;
   // Every Proxy made from here on, natively (the prelude's, then the app's): a trap can answer a later read
   // differently from what the keep check saw, and no JS check tells a Proxy apart, so these are never kept.
   var proxies = new WeakSet();
@@ -564,7 +568,7 @@
     SPELLED = /^\u0000\d+$/;
   function frozenData(v, depth) {
     if (v === null) return true;
-    if (typeof v === "string") return v.length < 65536; // a large string is captured
+    if (typeof v === "string") return v.length < REPLY_STRING_LIMIT;
     if (typeof v !== "object") return typeof v !== "function"; // a function's own toJSON would be read
     // Own symbols: a wrapper's own Symbol.toPrimitive would be read (its prototype's are hardened intrinsics).
     // JSON reads an object's own names and its `toJSON`: an own one is a function (refused below), and its
@@ -579,8 +583,42 @@
     }
     return true;
   }
+  function plainReply(value) {
+    // The fallback runs the serializer's hooks once. A preflight may inspect only data descriptors.
+    // Every value must be checked before writing inline. A late string can exhaust the heap.
+    var remaining = 250000;
+    function container(v, depth, arrayItem) {
+      if (depth > 64 || proxies.has(v) || (arrayItem && !isExtensible(v))) return false;
+      var array = Array.isArray(v),
+        proto = protoOf(v);
+      if (proto !== null && proto !== (array ? Array.prototype : Object.prototype)) return false;
+      if (array && hasOwn(v, "toJSON")) return false;
+      var keys = array ? null : ownKeys(v),
+        length = array ? v.length : keys.length;
+      remaining -= length;
+      if (remaining < 0) return false;
+      for (var i = 0; i < length; i++) {
+        var key = array ? i : keys[i];
+        if (key === "toJSON" || typeof key === "symbol") return false;
+        var d = describe(v, key);
+        if (!d || !("value" in d)) return false;
+        var item = d.value,
+          type = typeof item;
+        if (type === "string" && item.length >= REPLY_STRING_LIMIT) return false;
+        if (type === "function" || type === "bigint") return false;
+        if (type === "object" && item !== null && !container(item, depth + 1, array)) return false;
+      }
+      // A box can be given a plain prototype. The symbol check above makes this brand read inert.
+      return array || objectTag(v) === "[object Object]";
+    }
+    var type = typeof value;
+    if (type === "string") return value.length < REPLY_STRING_LIMIT;
+    if (type === "object") return value === null || container(value, 0, false);
+    return type !== "function" && type !== "bigint";
+  }
   function keptReply(reply, step) {
     var keeps = !!door && isFrozen(Object.prototype) && isFrozen(Array.prototype);
+    if (keeps && plainReply(reply.value)) return JSON.stringify(reply);
     // Every token in the text, and every string or key spelled like one, in the order JSON writes them: a
     // kept text, or null where the text stays as written.
     var texts = [],
@@ -1147,6 +1185,7 @@
     requestBody: requestBody,
     sendRequest: sendRequest,
     keptReply: keptReply,
+    replyStringLimit: REPLY_STRING_LIMIT,
     responses: responses,
     copyBytes: copyBytes,
     fileRefusal: fileRefusal,
