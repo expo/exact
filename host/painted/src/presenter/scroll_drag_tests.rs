@@ -482,3 +482,35 @@ fn a_vertical_drag_on_a_horizontal_scroller_moves_its_page() {
     assert!((reply["scrolledBy"][1].as_f64().unwrap() - 170.).abs() < 0.01);
     assert_eq!(p.scroll_of(shelf), (0., 0.));
 }
+
+#[test]
+fn rtl_scrolldragend_target_clamps_to_negative_min_x() {
+    let source = r#"fn at(n: option<number>): string = match n { case some(v) => `${v}`, case none => "-" }
+
+component App
+  state log = ""
+  action ended(e: ScrollDragEvent)
+    log = log + `e(${at(e.targetLeft)},${at(e.targetTop)})`
+  view
+    column width=400 height=400
+      scroll testId="rtl" direction="rtl" overflow-x="auto" overflow-y="hidden" width=200 height=80 scrolldragend=ended
+        row width=450 height=80 flex-shrink=0
+          box width=150 height=80 flex-shrink=0
+          box width=150 height=80 flex-shrink=0
+          box width=150 height=80 flex-shrink=0
+      text log testId="log"
+"#;
+    let mut p = boot(source);
+    let rtl = id(&p, "rtl");
+    p.reader_under(100., 40., 1.);
+    assert!(p.reader_knows(rtl));
+    assert_eq!(
+        p.reader_drag_ended(rtl, (-600., 0.), Some((-120., 0.)), true),
+        None
+    );
+    assert_eq!(
+        p.reader_drag_ended(rtl, (-1200., 0.), Some((-900., 0.)), true),
+        None
+    );
+    assert_eq!(log(&p), "e(-120,0)e(-250,0)");
+}
