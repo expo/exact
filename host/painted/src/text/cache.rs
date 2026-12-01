@@ -418,7 +418,7 @@ impl Cache {
             // The oldest quarter at once: a scan per bind would be quadratic
             // in a frame's binds.
             let mut ages: Vec<u64> = self.bindings.values().map(|b| b.recency).collect();
-            let cut = *ages.select_nth_unstable(SHORTCUTS / 4).1;
+            let cut = *ages.select_nth_unstable(SHORTCUTS / 4 - 1).1;
             self.bindings.retain(|_, b| b.recency > cut);
         }
         self.push_binding(stamp, key);

@@ -171,8 +171,11 @@ impl Registry {
             return source.clone();
         }
         let blob = file_blob(path.clone());
-        self.files
-            .insert(blob.id(), Arc::from(path.to_string_lossy().as_ref()));
+        // A path that is not UTF-8 has no name to give the Canvas host, which
+        // then takes the face's bytes.
+        if let Some(name) = path.to_str() {
+            self.files.insert(blob.id(), Arc::from(name));
+        }
         let source = SourceInfo::new(SourceId::new(), SourceKind::Memory(blob));
         self.sources.insert(path.clone(), source.clone());
         source

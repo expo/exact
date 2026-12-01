@@ -348,7 +348,7 @@ fn stamp_shortcuts_are_bounded_replace_revisions_and_do_not_pin_cold_storage() {
     }
     assert_eq!(
         e.borrow().paragraphs.binding_count(),
-        cache::SHORTCUTS - cache::SHORTCUTS / 4 + 43
+        cache::SHORTCUTS - cache::SHORTCUTS / 4 + 44
     );
     for i in 0..300 {
         apply(
@@ -423,6 +423,67 @@ fn pixel_oracle_after_appearance_scale_width_and_metric_changes() {
         assert_eq!(repeated.pixmap.data(), oracle.pixmap.data());
         assert_eq!(work(), Work::default());
     }
+}
+
+/// A run whose padding reads `env()` moves its glyphs when the inset
+/// changes, with the paragraph's shortcut still held.
+#[test]
+fn a_runs_environment_edge_moves_its_glyphs() {
+    let e = crate::text::fixtures::shared();
+    let mut k = Kernel::new(Box::new(Measurer(e.clone())));
+    let mut width = StyleProps::default().with_rows(|rows| {
+        rows.width = Dimension::Points(200.);
+    });
+    width.mask.set(StyleId::Width);
+    let mut inset = StyleProps::default().with_rows(|rows| {
+        rows.padding_left = Dimension::Env(exact_kernel::Edge::Left, 0.);
+    });
+    inset.mask.set(StyleId::PaddingLeft);
+    let view = |id, node_type| Op::CreateView { id, node_type };
+    let style = |id, patch: &StyleProps| Op::SetStyle {
+        id,
+        patch: Box::new(patch.clone()),
+    };
+    apply(
+        &mut k,
+        &[
+            view(1, NodeType::View),
+            view(2, NodeType::Text),
+            view(3, NodeType::Text),
+            prop(3, PropId::Text, "X"),
+            style(2, &width),
+            style(3, &inset),
+            Op::SetChildren {
+                id: 2,
+                children: vec![3],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            Op::AttachRoot { id: 1 },
+        ],
+    );
+    let mut p = Painter::new(e.clone(), 1., Box::new(Raster::new()));
+    let mut ink = |k: &mut Kernel| {
+        k.compute_layout(1, Offer::definite(360., 160.)).unwrap();
+        let frame = paint(&mut p, k);
+        let pixmap = &frame.pixmap;
+        let ground = &pixmap.data()[..4];
+        let left = (pixmap.data().chunks(4).enumerate())
+            .filter(|(_, px)| *px != ground)
+            .map(|(i, _)| i as u32 % pixmap.width())
+            .min();
+        (left.expect("the X's ink"), pixmap.data().to_vec())
+    };
+    let (before, _) = ink(&mut k);
+    let mut env = k.env();
+    env.left = 24.;
+    k.set_env(env).unwrap();
+    let (after, fast) = ink(&mut k);
+    assert_eq!(after, before + 24);
+    e.borrow_mut().paragraphs.forget_bindings();
+    assert_eq!(ink(&mut k).1, fast);
 }
 
 #[test]
