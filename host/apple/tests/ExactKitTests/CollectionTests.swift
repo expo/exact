@@ -114,8 +114,12 @@ final class CollectionTests: XCTestCase {
         XCTAssertEqual(Array(bytes[8..<16]), [9, 0, 0, 0, 0, 0, 0, 0])
         XCTAssertEqual(Array(bytes[56..<72]), double(92) + double(83), "the padding laid out (LLP 1010 §6.9)")
         XCTAssertEqual(Array(bytes[72..<80]), [31, 0, 0, 0, 0, 0, 0, 0])
-        // Flag bit 9 is a deep window, the Mac's (`CollectionFacts.deep`).
-        let deep: UInt8 = CollectionFacts.deep ? 2 : 0
+        // Flag bit 9 is a deep window, which only the Mac asks for.
+        #if os(macOS)
+        let deep: UInt8 = 2
+        #else
+        let deep: UInt8 = 0
+        #endif
         XCTAssertEqual(Array(bytes[88..<100]), [255, 255, 255, 255, 0, deep, 0, 0, 1, 0, 0, 0], "no limit, no moving ancestor, one row")
         XCTAssertEqual(Array(bytes[104..<112]), [0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe])
         let filled = [UInt8](facts.encode(view: 17, revision: 9, sequence: 11, velocity: -2, limit: 3, ancestorMoving: true))
@@ -134,6 +138,12 @@ final class CollectionTests: XCTestCase {
         XCTAssertFalse(band.owesRetirement(offset: 1300, port: 200, moving: false, reach: 3), "within a deep window's three")
         XCTAssertTrue(band.owesRetirement(offset: 1300, port: 200, moving: false), "past a window's one")
         XCTAssertFalse(band.owesRetirement(offset: 1300, port: 200, moving: true), "moving, within the lead")
+        // The runner keeps a row exactly three ports away (`far_viewports`).
+        let edge = CollectionSnapshot.Window(built: [400, 1800], retire: [400, 1800], reveal: [400, 1800], edges: [0, 2000],
+            margin: [0, 0], mask: 0, leadSeconds: 0.25, maxLead: 400)
+        XCTAssertFalse(edge.owesRetirement(offset: 1000, port: 200, moving: false, reach: 3), "three ports exactly")
+        XCTAssertTrue(edge.owesRetirement(offset: 999, port: 200, moving: false, reach: 3), "past three ports after")
+        XCTAssertTrue(edge.owesRetirement(offset: 1001, port: 200, moving: false, reach: 3), "past three ports before")
     }
 
     func testCorrectionIsOncePerRevisionAndCannotReplaceNewUserIntent() {

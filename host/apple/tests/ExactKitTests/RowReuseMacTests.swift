@@ -127,8 +127,12 @@ final class RowReuseMacTests: XCTestCase {
             // Which item each view showed: a view seen with two items was rebound.
             var shown: [ObjectIdentifier: Int] = [:], rebound = Set<ObjectIdentifier>(), freshViews: [ObjectIdentifier: Int] = [:]
             var compared = 0
+            // Every view seen is held: a retired view's identifier is free
+            // for the next view allocated at its address.
+            var seen: [NodeView] = []
             func compare(_ note: String) throws {
                 let a = reused.mounted, b = fresh.mounted
+                seen += a.values; seen += b.values
                 for (item, row) in a {
                     if let was = shown.updateValue(item, forKey: ObjectIdentifier(row)), was != item { rebound.insert(ObjectIdentifier(row)) }
                 }

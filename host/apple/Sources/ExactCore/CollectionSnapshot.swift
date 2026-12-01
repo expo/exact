@@ -23,14 +23,20 @@ package struct CollectionSnapshot {
         package func owesReveal(offset: Double, port: Double, extent: Double) -> Bool {
             max(0, offset) < reveal[0] || min(extent, max(0, offset) + port) > reveal[1]
         }
-        /// `reach`: the ports past what shows the runner keeps rows (a deep
-        /// window's hold, three on the Mac; `CollectionFacts.deep`), which
-        /// owe no retirement. Measured from one, a deep window looked
-        /// overfull at rest, and an unrelated update sent the still list
-        /// through a main-thread pass over every row.
-        package func owesRetirement(offset: Double, port: Double, moving: Bool, reach: Double = 1) -> Bool {
-            let bound = max(port * reach, port + (moving ? maxLead : 0))
-            return retire[0] <= max(0, offset) - bound || retire[1] >= max(0, offset) + port + bound
+        /// `reach`: the ports past what shows within which the runner keeps
+        /// every row at rest, that bound included (a deep window's,
+        /// `CollectionFacts.reach`), so none there owes retirement: owed, a
+        /// still list would take a main-thread pass over every row at each
+        /// unrelated update.
+        package func owesRetirement(offset: Double, port: Double, moving: Bool, reach: Double? = nil) -> Bool {
+            let top = max(0, offset)
+            let bound = port + (moving ? maxLead : 0)
+            if let reach {
+                // As the runner's `far_viewports`: a row exactly that far stays.
+                let far = max(port * reach, bound)
+                return retire[0] < top - far || retire[1] > top + port + far
+            }
+            return retire[0] <= top - bound || retire[1] >= top + port + bound
         }
     }
     package struct Row {

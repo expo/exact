@@ -83,6 +83,17 @@ fn far_viewports(fill: CollectionFill) -> f64 {
     keep_viewports(fill) + 1.0
 }
 
+/// What a realization does with the mounted rows past its window.
+#[derive(Clone, Copy, PartialEq)]
+enum Leaving {
+    /// A limited report retires them in slices, an unlimited one all.
+    Report,
+    /// All retire, whatever the limit (the pins changed).
+    Retire,
+    /// The runner's own: all, but a deep window at rest keeps them.
+    Own,
+}
+
 /// What a window that leans ([`CollectionFill::lean`]) keeps behind its
 /// travel, in viewports.
 const LEAN_BEHIND: f64 = 0.5;
@@ -101,11 +112,11 @@ const KEEP_VIEWPORTS: f64 = 1.0;
 /// builds at most one (none over 8 ms).
 const DEEP_KEEP_VIEWPORTS: f64 = 2.0;
 
-/// Whether a report keeps every row past the window within
-/// [`far_viewports`]: a deep window's at rest, where a slice would retire
-/// what the travel before it built ahead.
+/// Whether a realization keeps every row past the window within
+/// [`far_viewports`]: a deep window's at rest, a retire-only report's
+/// included, where retiring them tore down what its travel built ahead.
 fn keeps_at_rest(fill: CollectionFill) -> bool {
-    fill.deep && fill.velocity == 0.0 && !fill.no_build
+    fill.deep && fill.velocity == 0.0
 }
 
 fn keep_viewports(fill: CollectionFill) -> f64 {
@@ -460,7 +471,7 @@ impl Collection {
         // Invalidated zeroes now have positive estimates. Re-select the window
         // and emit its spacers in this commit, even if no old rows were mounted;
         // otherwise the host has nothing to lay out and cannot measure again.
-        self.realize_window(u, frames, false, self.own_fill())?;
+        self.realize_window(u, frames, false)?;
         self.bump_revision()?;
         Ok(())
     }
@@ -631,7 +642,7 @@ impl Collection {
         let mounts = remount
             && !changed
             && (self.kept_rows().iter()).any(|p| !self.mounted.iter().any(|m| m.position == *p));
-        let realized = self.realize_window(u, frames, true, self.own_fill());
+        let realized = self.realize_window(u, frames, true);
         self.instant = false;
         realized?;
         if mounts {
@@ -758,27 +769,29 @@ impl Collection {
             .and_then(|i| self.index.key(i))
             .map(str::to_owned)
     }
-    /// Realize the window: every row it owes (visible and pinned), then, on
-    /// a limited report, at most `fill.limit` more, nearest the viewport on
-    /// the side of travel first, retiring at most `max(2·limit, 4)` rows past
-    /// the window (none for a limit of zero), farthest first, more when the
-    /// rows kept past the window would outnumber the window's own, and every
-    /// row more than two viewports from what shows (@ref LLP 1050.000 §6). A
-    /// data update realizes the whole window. What a limit leaves undone is
-    /// `pending`.
+    /// Realize the whole window on the runner's own account (a data update,
+    /// new estimates, a pin released, a restored position), in the window
+    /// the last report asked for ([`Self::own_fill`]).
     fn realize_window(
         &mut self,
         u: &mut Update<'_>,
         frames: &[Frame],
         update: bool,
-        fill: CollectionFill,
     ) -> Result<(), InstanceError> {
-        self.realize_window_with_row(u, frames, update, fill, None, false)
+        let fill = self.own_fill();
+        self.realize_window_with_row(u, frames, update, fill, None, Leaving::Own)
     }
 
-    /// A requested row is owed even when its measured height or port is
-    /// zero. `retire_leaving`: every row past the window retires, whatever
-    /// the limit (the pins changed).
+    /// Realize the window: every row it owes (visible and pinned), then, on
+    /// a limited report, at most `fill.limit` more, nearest the viewport on
+    /// the side of travel first, retiring at most `max(2·limit, 4)` rows past
+    /// the window (none for a limit of zero, nor at rest in a deep window),
+    /// farthest first, more when the rows kept past the window would
+    /// outnumber the window's own, and every row more than
+    /// [`far_viewports`] from what shows (@ref LLP 1050.000 §6). An
+    /// unlimited report and a data update realize the whole window. What a
+    /// limit leaves undone is `pending`. A requested row is owed even when
+    /// its measured height or port is zero.
     fn realize_window_with_row(
         &mut self,
         u: &mut Update<'_>,
@@ -786,7 +799,7 @@ impl Collection {
         update: bool,
         fill: CollectionFill,
         required: Option<usize>,
-        retire_leaving: bool,
+        leaving_rows: Leaving,
     ) -> Result<(), InstanceError> {
         self.fixed_window()?;
         let limit = fill.limit.filter(|_| !update);
@@ -950,12 +963,17 @@ impl Collection {
             self.emit_preview(u)?;
             return Ok(());
         }
-        // Rows past the window: all retire, unless a limited report bounds it.
+        // Rows past the window: all retire, unless a limited report bounds
+        // it or the runner's own realization keeps a deep window at rest.
+        let bounded = limited.or_else(|| {
+            port.filter(|_| leaving_rows == Leaving::Own && keeps_at_rest(fill))
+                .map(|port| (0, port))
+        });
         let mut leaving: Vec<(f64, String, Mounted)> = Vec::new();
         let mut retiring: Vec<Mounted> = Vec::new();
         let mut kept: Vec<(f64, String, Mounted)> = Vec::new();
         for (text, mut mounted) in old {
-            match (limited, self.index.position(&text)) {
+            match (bounded, self.index.position(&text)) {
                 (Some((_, (top, end))), Some(p)) => {
                     leaving.push((self.distance(p, top, end).1, text, mounted))
                 }
@@ -972,7 +990,7 @@ impl Collection {
                 }
             }
         }
-        if let Some((limit, (top, end))) = limited {
+        if let Some((limit, (top, end))) = bounded {
             // A rescue (no limit past what shows) only builds; slices retire,
             // but a row past [`far_viewports`] always goes: travel faster
             // than slices retire must not keep every row it passed. A deep
@@ -982,7 +1000,7 @@ impl Collection {
             // first frames (five rows of a grid, about 300 ms, at each start
             // on a Mac). A moving list's retire-only reports retire as any
             // window's do: only rest keeps what travel built.
-            let cap = if retire_leaving {
+            let cap = if leaving_rows == Leaving::Retire {
                 usize::MAX
             } else if limit == 0 || keeps_at_rest(fill) {
                 0
@@ -1024,9 +1042,13 @@ impl Collection {
         // What a deep window keeps at rest is its own, not a slice owed:
         // counted pending, a `scrollIntoView` that landed never completed.
         pending |= !kept.is_empty() && !keeps_at_rest(fill);
+        let body = &u.sites.data.deps.bodies[self.region.0 as usize];
         for (_, text, mut mounted) in kept {
             let position = self.index.position(&text).unwrap();
-            self.reposition(&mut mounted, position, true);
+            let dirty = self.reposition(&mut mounted, position, body.reads_position());
+            if update {
+                update_row(u, &mut mounted.row, frames, dirty, body)?;
+            }
             self.settle_mounted(u, mounted, &text)?;
         }
         sort_mounted(&mut self.mounted);
@@ -1182,7 +1204,6 @@ impl Collection {
             slots: Some(slots),
         })
     }
-    /// Called only after preflight and release of the transferred pin categories.
     /// The fill for a realization the runner makes on its own: none of a
     /// report's limits, in the window the last report asked for.
     fn own_fill(&self) -> CollectionFill {
@@ -1192,6 +1213,7 @@ impl Collection {
         }
     }
 
+    /// Called only after preflight and release of the transferred pin categories.
     fn feedback(
         &mut self,
         u: &mut Update<'_>,
@@ -1332,7 +1354,12 @@ impl Collection {
         // One that landed: its row is built with its window, and a nested
         // request's inner list begins its part.
         let row = if landing { self.target_row() } else { None };
-        self.realize_window_with_row(u, frames, false, fill, row, pins_changed)?;
+        let leaving = if pins_changed {
+            Leaving::Retire
+        } else {
+            Leaving::Report
+        };
+        self.realize_window_with_row(u, frames, false, fill, row, leaving)?;
         if let Some((key, inner)) = done_nested {
             // Done where the port stands: its inner part begins in the outer
             // row the port shows, as at rest; refused, nothing has moved.
@@ -1464,7 +1491,7 @@ impl Collection {
         if categories[1] {
             g.interaction_view = None;
         }
-        self.realize_window(u, frames, false, self.own_fill())?;
+        self.realize_window(u, frames, false)?;
         // Invalidate queued reports that still claim the former ownership,
         // even when its old pinned row happens to remain inside the window.
         self.bump_revision()?;

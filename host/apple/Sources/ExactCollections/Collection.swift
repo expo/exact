@@ -53,9 +53,9 @@ package struct CollectionFacts: Equatable {
     #else
     static let deep = false
     #endif
-    /// The ports past what shows a list keeps its rows at rest: a deep
-    /// window's hold (the runner's `far_viewports`), else one.
-    static var reach: Double { deep ? 3 : 1 }
+    /// The ports past what shows a deep window keeps its rows at rest (the
+    /// runner's `far_viewports`); none for a window that is not deep.
+    static var reach: Double? { deep ? 3 : nil }
     func encode(view: UInt32, revision: UInt64, sequence: UInt64, velocity: Double = 0, limit: UInt32? = nil, ancestorMoving: Bool = false, createOnly: Bool = false, noBuild: Bool = false, glimpse: Bool = false, reading: Reading = Reading()) -> Data {
         #if DEBUG
         Self.encodedReports += 1
