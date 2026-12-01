@@ -28,7 +28,7 @@ pub(crate) fn fit_content_width(
         vertical_margins_are_collapsible: Line::FALSE,
     }).size.width;
     let max = intrinsic(AvailableSpace::MaxContent);
-    // EXACT PATCH 93: a text's min-content width is at most its max-content width, so a
+    // EXACT PATCH 95: a text's min-content width is at most its max-content width, so a
     // max-content width that fits is the answer, its min-content width not asked.
     if text && max <= available_width {
         return max;

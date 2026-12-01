@@ -147,7 +147,7 @@ pub(crate) fn container_sizes_through_ratio(
     max: Size<Option<f32>>,
     sizing_mode: crate::SizingMode,
 ) -> (Size<Option<f32>>, Size<Option<f32>>, Size<Option<f32>>) {
-    // EXACT PATCH 87: without a ratio nothing transfers, and a box given no width has none to take.
+    // EXACT PATCH 89: without a ratio nothing transfers, and a box given no width has none to take.
     if style.aspect_ratio().is_none() {
         return (given, min, max);
     }

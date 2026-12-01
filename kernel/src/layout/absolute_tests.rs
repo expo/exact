@@ -262,7 +262,7 @@ fn cells(clip: bool, cell: &[(StyleId, StyleValue<'static>)]) -> Strip {
 }
 
 /// A cell's bar (an item of its single-line column) resized across the
-/// column keeps the cell's flow: placed alone (Taffy's patch 94), under each
+/// column keeps the cell's flow: placed alone (Taffy's patch 96), under each
 /// alignment and with a margin. In a row, the first item resized moves the
 /// row's baseline. A bar that bounds its width, one resized along the
 /// column, or a cell that wraps, is laid out whole.
@@ -411,7 +411,7 @@ fn what_the_block_s_ancestors_read_lays_out_from_the_root() {
 
 /// A wrapping row of fixed 17 by 17 cells that do not clip, each a centred
 /// column holding a bar: a dot made at the top right of one and dropped
-/// keeps the cell's flow (Taffy's patch 92).
+/// keeps the cell's flow (Taffy's patch 94).
 #[test]
 fn a_dot_in_a_fixed_cell_keeps_its_flow() {
     let mut strip = Strip::new();

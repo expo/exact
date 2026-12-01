@@ -2639,7 +2639,32 @@ algorithm and, where it applies, Chrome 159) and
 percentage height under the column's height that reaches a ratio, and a
 nested wrapping column.
 
-## Patch 85: a text that wraps at its width answers every height offered once — Exact only
+## Patch 85: a grid with no items keeps its explicit tracks
+
+`TaffyView::compute_child_layout` dispatched a `display: grid` node without
+children as a leaf, so a grid with `grid-template-rows: 22px 30px` and no
+items was 0 tall, and one with `grid-template-columns: 40px 10px` in a
+shrinking flex column was as narrow as its padding. CSS Grid 1 §7.1: the
+explicit grid's tracks exist whether or not items fill them, and Chrome sizes
+an empty grid to its tracks and gaps. A childless grid without a measure
+context now runs the grid algorithm; a measured leaf (a text) keeps its
+measure.
+
+**Held by** `kernel/tests/it/browser_cases.rs::a_grid_with_no_items_keeps_its_explicit_tracks`.
+
+## Patch 86: an inset-modified containing block is never negative
+
+`solve_axis` gave an absolutely positioned box's auto margins
+`area - start - end - size - margins` even when the insets alone left less
+than nothing of the containing block. CSS Position 3 §4.1 reduces the inset
+that gives way until the inset-modified containing block is empty, so a
+50px box with `top: 0; bottom: 130px; margin-top: auto` in a 100px block
+sits at -50, as in Chrome, not at -80. Only the free space the auto margins
+share changes; the offset still comes from the inset that holds.
+
+**Held by** `kernel/tests/it/browser_cases.rs::auto_margins_share_an_inset_modified_containing_block_no_smaller_than_zero`.
+
+## Patch 87: a text that wraps at its width answers every height offered once — Exact only
 
 `Style::item_measured_by_width` says that the measure function answers a
 leaf by the width offered alone, whatever height is offered, as a text
@@ -2669,7 +2694,7 @@ mount takes 0.96, and the other ops 0.97 to 1.0.
 a text in a row's `flex: 1` column is measured fewer times with the switch
 than without, and laid out the same.
 
-## Patch 86: a box its cache cannot answer asks it once — Exact only
+## Patch 88: a box its cache cannot answer asks it once — Exact only
 
 `compute_child_layout` asks a box's cache before reading its rare style
 (patch 80), and on a miss used to lay it out through `compute_cached_layout`,
@@ -2684,10 +2709,10 @@ most of a grid's 0.94 to 0.98 and those of `block` 0.94 to 0.96, faster in
 eight to twelve rounds of twelve; with each host measure taking 1 µs, 0.97
 to 0.99. No box moves and no measure is added or saved.
 
-**Held by** the tests of patches 72, 80 and 85 above, which lay boxes out
+**Held by** the tests of patches 72, 80 and 87 above, which lay boxes out
 through this path, and the layout digests of `bench/layout`.
 
-## Patch 87: items without a ratio or keyword bounds skip their helpers — to upstream
+## Patch 89: items without a ratio or keyword bounds skip their helpers — to upstream
 
 The flex and block algorithms asked every item for its ratio's minimum width
 (patch 12) and its keyword bounds (patch 78), the flex cross size transferred
@@ -2707,7 +2732,7 @@ have neither, the grid's ops take 0.81 to 0.95 of the time they did
 **Held by** the ratio and keyword-bound suites of patches 12 and 78,
 unchanged, and `bench/layout`'s digests, equal before and after.
 
-## Patch 88: a changed box costs no hash, and a block's items no regrowth — Exact only
+## Patch 90: a changed box costs no hash, and a block's items no regrowth — Exact only
 
 `changed_layout_indices`, which keeps one entry per box whose layout changed
 until the kernel takes them (patch 9), is slotmap's dense `SecondaryMap`
@@ -2726,7 +2751,7 @@ about the same.
 `unpublished_layout_writes_are_bounded_by_live_nodes` checks the changes a
 layout reports, and `bench/layout`'s digests are equal before and after.
 
-## Patch 89: a container's one flex line is not allocated — to upstream
+## Patch 91: a container's one flex line is not allocated — to upstream
 
 `collect_flex_lines` returned a `Vec` even for the one line of a single-line
 container: an allocation and a free for each flex container a layout
@@ -2739,7 +2764,7 @@ they did, the grid's 0.89 to 1.0 and those of `block` 0.91 to 0.99.
 **Held by** the flexbox suites, unchanged, and `bench/layout`'s digests,
 equal before and after.
 
-## Patch 90: a flex item's content minimum is probed when a step needs it — to upstream
+## Patch 92: a flex item's content minimum is probed when a step needs it — to upstream
 
 A flex item's automatic minimum main size (CSS Flexbox §4.5) is the smaller of
 its specified size and its content's min-content size, floored by its padding
@@ -2770,7 +2795,7 @@ their time.
 fixed item in a row with room whose content is offered only the item's width,
 and one in a narrower row that shrinks to its content's minimum.
 
-## Patch 91: a row's intrinsic width is the sum of its items' contributions — to upstream
+## Patch 93: a row's intrinsic width is the sum of its items' contributions — to upstream
 
 The min-content or max-content main size of a single-line flex row is the sum
 of its items' min-content or max-content contributions and the gaps between
@@ -2819,7 +2844,7 @@ not shrink or grow from, a maximum width, a maximum below the minimum, a
 ratio, a `content` basis, and a definite height that stretches a wrapping
 column.
 
-## Patch 92: a flex container whose absolutely positioned children alone changed keeps its flow — Exact only
+## Patch 94: a flex container whose absolutely positioned children alone changed keeps its flow — Exact only
 
 No step of the flex algorithm before the absolute pass reads an absolutely
 positioned child (CSS Flexbox §4.1). Where the kernel shows that only such
@@ -2851,7 +2876,7 @@ general way on a copy of the tree (each in a tree of up to 512 boxes, the
 first in a larger one) and compares its output and every shown child's
 layout.
 
-## Patch 93: a text whose max-content width fits is not asked its min-content width — Exact only
+## Patch 95: a text whose max-content width fits is not asked its min-content width — Exact only
 
 A box's fit-content width is its max-content width clamped by the available
 width and floored by its min-content width (CSS Sizing 3 §5.2), and
@@ -2859,7 +2884,7 @@ width and floored by its min-content width (CSS Sizing 3 §5.2), and
 text's min-content width, its longest unbreakable run, is never greater than
 its max-content width, its longest line, so a max-content width that fits
 the available width is the answer. For a leaf `item_measured_by_width`
-(patch 85), read through `CoreStyle::is_measured_by_width`, the helper asks
+(patch 87), read through `CoreStyle::is_measured_by_width`, the helper asks
 the max-content width first and the min-content width only when that does
 not fit. Computed values are unchanged.
 
@@ -2875,7 +2900,7 @@ a text centred in a column 60 px wide is not asked its min-content width,
 and is laid out as without the flag; and the kernel's Chrome-parity suites
 (`kernel/tests/it/browser_*.rs`), unchanged.
 
-## Patch 94: an item resized across a single line keeps the line — Exact only
+## Patch 96: an item resized across a single line keeps the line — Exact only
 
 In a single-line flex container of definite cross size the line is that size
 (CSS Flexbox §9.4 step 8), so an item's cross size moves no other item. Where
@@ -2888,7 +2913,7 @@ lays that item out at its main size and position as they stood and at the
 cross size and position steps 7, 11 and 14 give it (`resize`, in
 `calculate_flex_item`'s order of sums), takes a row's first baseline from its
 first item, and then places the absolutely positioned children and the
-overflow as patch 92 does. The container's size must be given and definite
+overflow as patch 94 does. The container's size must be given and definite
 on both axes, and it may have no keyword bounds; anything else answers None.
 The kernel asks it of a boundary whose child alone was resized. In
 `bench/layout`'s grid, where each bar's width changes, the bars laid out
@@ -2901,4 +2926,4 @@ from the root (`width`).
 `an_item_resized_across_its_line_is_placed_alone` (each alignment, a margin,
 a row's baseline, a relative item in a scroll container with end padding,
 and the cases laid out whole: a bound, a resize along the line, a wrapping
-container) and the debug comparison of patch 92.
+container) and the debug comparison of patch 94.

@@ -375,9 +375,9 @@ struct BlockItem {
     min_size: Size<Option<f32>>,
     /// The maximum allowable size of this item
     max_size: Size<Option<f32>>,
-    /// EXACT PATCH 87: whether the item has an aspect ratio.
+    /// EXACT PATCH 89: whether the item has an aspect ratio.
     has_ratio: bool,
-    /// EXACT PATCH 87: whether a minimum or maximum size is a content keyword.
+    /// EXACT PATCH 89: whether a minimum or maximum size is a content keyword.
     keyword_bounds: bool,
 
     /// The overflow style of the item
@@ -982,7 +982,7 @@ fn generate_item_list(
     direction: Direction,
 ) -> Vec<BlockItem> {
     let parent_justify = (justify_items.keyword != AlignItemsKeyword::Normal).then_some(justify_items);
-    // EXACT PATCH 88: sized once; the filter hides the length from `collect`.
+    // EXACT PATCH 90: sized once; the filter hides the length from `collect`.
     let mut items = new_vec_with_capacity(tree.child_count(node));
     items.extend(tree.child_ids(node)
         .map(|child_node_id| (child_node_id, tree.get_block_child_style(child_node_id)))

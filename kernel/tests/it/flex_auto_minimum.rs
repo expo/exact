@@ -188,7 +188,7 @@ fn fixed_items(row: Style, n: usize) -> (TaffyTree<Widths>, Vec<NodeId>, Vec<Ava
 fn a_fixed_item_in_a_row_with_room_is_not_probed_for_its_minimum() {
     // An item's automatic minimum is at most its 17-point width (§4.5), and no
     // line of five in 100 points shrinks, so no answer of its content's can move
-    // an item: the content is offered only its box's width (vendor/taffy patch 90).
+    // an item: the content is offered only its box's width (vendor/taffy patch 92).
     let (tree, items, offers) = fixed_items(
         Style {
             flex_wrap: FlexWrap::Wrap,

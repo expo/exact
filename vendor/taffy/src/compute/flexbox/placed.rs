@@ -1,4 +1,4 @@
-//! EXACT PATCH 92 and 94: a flex container's flow kept, what changed placed again alone.
+//! EXACT PATCH 94 and 96: a flex container's flow kept, what changed placed again alone.
 //!
 //! No step of the flex algorithm before the absolute pass reads an absolutely positioned
 //! child (CSS Flexbox §4.1: it does not participate in flex layout), so where only those
@@ -8,7 +8,7 @@
 //! `calculate_flex_item` adds it, and a scroll container's end padding, as
 //! `final_layout_pass` does) and the absolute pass's.
 //!
-//! Patch 94: in a single-line container of definite cross size, the line is that size (§9.4
+//! Patch 96: in a single-line container of definite cross size, the line is that size (§9.4
 //! step 8), so an item's cross size moves no other item. Where an item's cross size alone
 //! changed, between lengths, and the item is a leaf that measures nothing (so its main size
 //! does not read its cross size) and is neither stretched nor aligned by its baseline, its
@@ -136,7 +136,7 @@ pub(crate) fn place_children(
     Some(LayoutOutput { scrollable_overflow_rect: rect, baselines, ..previous })
 }
 
-/// Lay out each in-flow item that is `resized` at its new cross size and position (patch 94), as
+/// Lay out each in-flow item that is `resized` at its new cross size and position (patch 96), as
 /// `compute_preliminary` would, reading what `generate_anonymous_flex_items` resolves of it.
 /// None where one does not qualify; else the container's first baseline where the first item
 /// moved it (a row's), and None where it stands.

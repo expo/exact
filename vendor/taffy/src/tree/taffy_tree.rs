@@ -197,7 +197,7 @@ pub struct TaffyTree<NodeContext = ()> {
 
     // EXACT PATCH 9: sparse publication and opt-in replay at proven boundaries.
     changed_layouts: Vec<NodeId>,
-    // EXACT PATCH 88: dense, so a changed box costs no hash.
+    // EXACT PATCH 90: dense, so a changed box costs no hash.
     changed_layout_indices: slotmap::SecondaryMap<DefaultKey, usize>,
     layout_inputs: SecondaryMap<DefaultKey, Replay>,
 
@@ -229,7 +229,7 @@ pub struct TaffyTree<NodeContext = ()> {
     // EXACT PATCH 72: one count per engine entry, independent of the caller's passes.
     layout_pass: u16,
     size_cache_policy: SizeCachePolicy,
-    // EXACT PATCH 85: the measure function never reads the height offered to a leaf `item_measured_by_width`.
+    // EXACT PATCH 87: the measure function never reads the height offered to a leaf `item_measured_by_width`.
     heights_free: bool,
     size_counts_enabled: bool,
     size_counts: core::cell::RefCell<SizeCounts>,
@@ -451,7 +451,7 @@ where
         inputs: LayoutInput,
         #[cfg(feature = "block_layout")] block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
-        // EXACT PATCH 85: a leaf measured by its width alone is asked under no height constraint, so
+        // EXACT PATCH 87: a leaf measured by its width alone is asked under no height constraint, so
         // the heights its parent offers it (min-content, max-content, a line's) share one answer.
         let inputs = match self.taffy.heights_free
             && inputs.available_space.height != AvailableSpace::MaxContent
@@ -597,7 +597,7 @@ where
     }
 
     /// [`Self::compute_child_layout`] for a box laid out where its parent places it, whose cache
-    /// holds no answer for `inputs`. EXACT PATCH 86: its caller has asked the cache, so this only
+    /// holds no answer for `inputs`. EXACT PATCH 88: its caller has asked the cache, so this only
     /// stores the result, where `compute_cached_layout` asked again.
     #[inline(always)]
     fn placed_layout(
@@ -692,6 +692,12 @@ where
                 (Display::Flex, true) => compute_flexbox_layout(tree, node_id, inputs),
                 #[cfg(feature = "grid")]
                 (Display::Grid, true) => tree.grid(node_id, inputs),
+                // EXACT PATCH 85: a grid with no items still has its explicit tracks and
+                // gaps (CSS Grid 1 §7.1); a measured leaf stays its measure's
+                #[cfg(feature = "grid")]
+                (Display::Grid, false) if !tree.taffy.nodes[node_id.into()].has_context => {
+                    tree.grid(node_id, inputs)
+                }
                 (_, false) => {
                     let node_key = node_id.into();
                     // EXACT PATCH 30: a multi-column leaf (a paragraph) reports its height
@@ -1422,7 +1428,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
         }
     }
 
-    /// EXACT PATCH 85: whether the measure function never reads the height offered to a leaf
+    /// EXACT PATCH 87: whether the measure function never reads the height offered to a leaf
     /// `item_measured_by_width`; clear existing answers when it changes.
     pub fn set_heights_free(&mut self, on: bool) {
         if self.heights_free != on {
@@ -2089,7 +2095,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
         self.layout_inputs.get(node.into()).and_then(|r| r.saved)
     }
 
-    /// EXACT PATCH 92: whether `node` holds out-of-flow boxes that are not its children
+    /// EXACT PATCH 94: whether `node` holds out-of-flow boxes that are not its children
     /// ([`Self::set_hoisted_absolutes`], [`Self::set_hoisted_fixed`]).
     fn holds_hoisted(&self, node: NodeId) -> bool {
         let key = node.into();
@@ -2131,7 +2137,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
         output
     }
 
-    /// EXACT PATCH 92 and 94: lay out the `resized` items of `node` (whose cross size alone
+    /// EXACT PATCH 94 and 96: lay out the `resized` items of `node` (whose cross size alone
     /// changed) and the absolutely positioned children of `node`, a flex container whose flow is
     /// otherwise as its last final layout (`inputs`, `previous`) left it, and give `node` the
     /// scrollable overflow and baseline that layout would (`compute/flexbox/placed.rs`): its new
@@ -2466,7 +2472,7 @@ mod tests {
         assert_eq!(taffy.layout(root).unwrap().size.height, 0f32);
     }
 
-    /// EXACT PATCH 85: a text that wraps at the width offered, asked by a row's `flex: 1` column at
+    /// EXACT PATCH 87: a text that wraps at the width offered, asked by a row's `flex: 1` column at
     /// several heights, is measured once per width, and laid out as when each height was its own key.
     #[test]
     fn a_leaf_measured_by_width_answers_every_height_from_one_entry() {
@@ -2510,7 +2516,7 @@ mod tests {
         assert!(shared < keyed, "{shared} measures by width, {keyed} by every height");
     }
 
-    /// EXACT PATCH 93: a text centred in a column, whose max-content width fits the column, is not
+    /// EXACT PATCH 95: a text centred in a column, whose max-content width fits the column, is not
     /// asked its min-content width, and is laid out as when it was.
     #[test]
     fn a_text_whose_max_content_width_fits_is_not_asked_its_min_content_width() {

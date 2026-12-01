@@ -56,7 +56,7 @@ struct FlexItem {
     max_size: Size<Option<f32>>,
     /// The aspect ratio of this item
     aspect_ratio: Option<f32>,
-    /// EXACT PATCH 87: whether a minimum or maximum size is a content keyword.
+    /// EXACT PATCH 89: whether a minimum or maximum size is a content keyword.
     keyword_bounds: bool,
     /// The cross-alignment of this item
     align_self: AlignSelf,
@@ -79,7 +79,7 @@ struct FlexItem {
     /// The minimum size of the item. This differs from min_size above because it also
     /// takes into account content based automatic minimum sizes
     resolved_minimum_main_size: f32,
-    /// EXACT PATCH 90: the content probe of an automatic minimum no step has read yet.
+    /// EXACT PATCH 92: the content probe of an automatic minimum no step has read yet.
     deferred_minimum: Option<DeferredMinimum>,
 
     /// The `position: relative` offset of this item, resolved to (width, height) in the
@@ -160,7 +160,7 @@ impl FlexItem {
     }
 }
 
-/// EXACT PATCH 89: a container's lines, its first kept inline: most hold one.
+/// EXACT PATCH 91: a container's lines, its first kept inline: most hold one.
 type FlexLines<'a> = smallvec::SmallVec<[FlexLine<'a>; 1]>;
 
 /// A line of [`FlexItem`] used for intermediate computation
@@ -363,7 +363,7 @@ pub fn compute_flexbox_layout(
     {
         known_dimensions_are_definite.height = false;
     }
-    // EXACT PATCH 84, 91: a single-line container asked only for its width under a min-content or max-content
+    // EXACT PATCH 84, 93: a single-line container asked only for its width under a min-content or max-content
     // constraint takes it from its items' contributions.
     let intrinsic_width = run_mode == RunMode::ComputeSize
         && inputs.axis == RequestedAxis::Horizontal
@@ -1739,7 +1739,7 @@ fn sum_axis_gaps(gap: f32, num_items: usize) -> f32 {
     }
 }
 
-/// EXACT PATCH 91: the min-content or max-content width (`available.width`) of single-line row `node`, whose
+/// EXACT PATCH 93: the min-content or max-content width (`available.width`) of single-line row `node`, whose
 /// height is not known, is the sum of its in-flow items' contributions and the gaps between them (CSS Flexbox
 /// §9.9.1), as `determine_container_main_size` sums them. Without a flex basis, a maximum width or a ratio, no
 /// item's contribution depends on its flex base size or automatic minimum, so neither is found. `available.height`

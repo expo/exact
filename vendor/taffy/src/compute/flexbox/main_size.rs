@@ -406,7 +406,7 @@ pub(super) fn determine_flex_base_size(
             child.flex_basis.maybe_clamp(Some(min), transferred_max_size.main(dir))
         };
 
-        // EXACT PATCH 90: the content probe waits for a step whose answer it can change.
+        // EXACT PATCH 92: the content probe waits for a step whose answer it can change.
         let deferred = (style_min_main_size.is_none()
             && replaced_ratio.is_none()
             && fit_content_available.is_none()
@@ -486,7 +486,7 @@ pub(super) fn determine_flex_base_size(
     }
 }
 
-/// EXACT PATCH 90: an automatic minimum main size whose content probe has not run. Every
+/// EXACT PATCH 92: an automatic minimum main size whose content probe has not run. Every
 /// step that read it so far answered the same for any content (`bounds`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct DeferredMinimum {
@@ -770,7 +770,7 @@ pub(super) fn determine_container_main_size(
 ) {
     let dir = constants.dir;
     let main_content_box_inset = constants.content_box_inset.main_axis_sum(constants.dir);
-    // EXACT PATCH 90: an intrinsic main size reads every item's minimum.
+    // EXACT PATCH 92: an intrinsic main size reads every item's minimum.
     for item in lines.iter_mut().flat_map(|line| line.items.iter_mut()) {
         item.minimum(tree, dir);
     }
@@ -1259,7 +1259,7 @@ pub(super) fn resolve_flexible_lengths(
             let max_main = child.max_size.main(constants.dir);
             let target = child.target_size.main(constants.dir);
             let clamp = |min: f32| target.maybe_clamp(Some(min), max_main).max(0.0);
-            // EXACT PATCH 90: a deferred minimum is probed only where it can move the clamp.
+            // EXACT PATCH 92: a deferred minimum is probed only where it can move the clamp.
             let clamped = match child.deferred_minimum.map(|minimum| minimum.bounds) {
                 Some((low, high)) if clamp(low).to_bits() == clamp(high).to_bits() => clamp(low),
                 _ => clamp(child.minimum(tree, constants.dir)),

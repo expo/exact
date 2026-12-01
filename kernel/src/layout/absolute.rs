@@ -28,7 +28,7 @@ pub(super) struct Changes {
     /// layout (`resized_alone`).
     pub(super) resized: IdSet<NodeId>,
     /// The boundaries whose replay may place such children of theirs alone,
-    /// their flow otherwise kept (Taffy's patch 94).
+    /// their flow otherwise kept (Taffy's patch 96).
     pub(super) resizing: IdSet<NodeId>,
     /// The boundaries the last layout replayed that kept their flow.
     #[cfg(test)]

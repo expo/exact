@@ -116,7 +116,7 @@ pub trait CoreStyle {
     fn is_form_control(&self) -> bool {
         false
     }
-    /// EXACT PATCH 93: does its measure function answer it by the width offered alone, as a text
+    /// EXACT PATCH 95: does its measure function answer it by the width offered alone, as a text
     /// whose lines wrap at that width does (`Style::item_measured_by_width`)?
     #[inline(always)]
     fn is_measured_by_width(&self) -> bool {
@@ -765,10 +765,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// EXACT PATCH 82: is it a form control (a text field or a native
     /// control)? Only its scrollable overflow reads this.
     pub item_is_form_control: bool,
-    /// EXACT PATCH 85: does its measure function answer it by the width offered alone, whatever
-    /// height is offered, as a text whose lines wrap at that width does? Patch 85 reads this only
+    /// EXACT PATCH 87: does its measure function answer it by the width offered alone, whatever
+    /// height is offered, as a text whose lines wrap at that width does? Patch 87 reads this only
     /// in a tree whose measure function never reads the height offered
-    /// (`TaffyTree::set_heights_free`); patch 93 takes its min-content width to be at most its
+    /// (`TaffyTree::set_heights_free`); patch 95 takes its min-content width to be at most its
     /// max-content width.
     pub item_measured_by_width: bool,
     /// Is it a compressible replaced element that is not a replaced element (a form control with

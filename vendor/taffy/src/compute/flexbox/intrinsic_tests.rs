@@ -931,7 +931,7 @@ fn a_column_s_intrinsic_width_does_not_depend_on_the_axes_asked_first() {
     assert_eq!((alone, both, width(&mut tree)), (0.0, 20.0, 0.0));
 }
 
-// EXACT PATCH 91: a single-line row's intrinsic width, taken from its items' contributions, is the width the flex
+// EXACT PATCH 93: a single-line row's intrinsic width, taken from its items' contributions, is the width the flex
 // algorithm lays it out at under the same constraint: the outer contributions, a width floored by padding and border,
 // a nested row's measured width, a minimum width, the gaps, and neither an absolutely positioned nor a hidden child.
 #[test]
@@ -981,7 +981,7 @@ fn a_row_s_intrinsic_width_is_the_sum_of_its_item_contributions() {
     }
 }
 
-// EXACT PATCH 91: a row's width asked alone is its main size, which the flex algorithm finds before it sizes any
+// EXACT PATCH 93: a row's width asked alone is its main size, which the flex algorithm finds before it sizes any
 // item's height, so an item whose width could read its height reads the same one on both paths. Each tree is a row
 // at `width: min-content` and `max-content` in a 500px block 300px tall and of an automatic height; `expected` is
 // the flex algorithm's width in each of those four, found without this patch.
