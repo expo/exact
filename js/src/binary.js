@@ -1059,7 +1059,8 @@
     function bodyBuffer(body, api) {
       if (typeof body === "string") return slot(viewSlots[0], encode(body));
       if (body instanceof Bytes) return copyBytes(body, api);
-      return fromBase64(body.base64).buffer;
+      if (body.base64 !== undefined) return fromBase64(body.base64).buffer;
+      return copyBytes(body.bytes, api);
     }
     Response.prototype.arrayBuffer = function () {
       return consumed(this, function (body) {
@@ -1086,6 +1087,11 @@
     // Fetch's UTF-8 decode drops a leading byte order mark (RFC 3629 §6). Byte readers keep it.
     function decoded(body) {
       if (body instanceof Bytes) return decode(body);
+      if (typeof body !== "string" && body.base64 === undefined) {
+        // Clones share the host body. Decode and strip its BOM once.
+        if (body.text === undefined) body.text = decode(body.bytes);
+        return body.text;
+      }
       var text = typeof body === "string" ? body : body.text;
       return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     }
@@ -1142,7 +1148,7 @@
     };
     function hostBody(r, text) {
       if (r.body !== undefined || text === undefined) return { base64: r.bodyBase64 || "", text: r.body || "" };
-      return r.bodySize === undefined ? text : new Bytes(bytesFromHost(r.bodySize));
+      return r.bodySize === undefined ? text : { bytes: new Bytes(bytesFromHost(r.bodySize)), text: undefined };
     }
     // Fetch has a null body for HEAD, 204, 205 and 304 (RFC 9110 §§9.3.2, 15.3.5, 15.3.6 and 15.4.5).
     function reply(r, to, head, text) {

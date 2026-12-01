@@ -7,7 +7,7 @@ fn a_response_reads_its_text_and_bytes_with_fetch_body_semantics() {
     let mut m = module();
     m.bind(&contract::compile("component App\n  resource result = readResponse(\"GET\") as shape string\n  view\n    text result\n").unwrap());
     let mut s = store();
-    let cases: [(&str, u16, &[u8], &str, Json); 10] = [
+    let cases: [(&str, u16, &[u8], &str, Json); 11] = [
         ("GET", 200, b"", "", json!({"error": "SyntaxError"})),
         (
             "GET",
@@ -30,6 +30,13 @@ fn a_response_reads_its_text_and_bytes_with_fetch_body_semantics() {
             b"\"\xe2\x82!\xff\"",
             "\"�!�\"",
             json!({"value": "�!�"}),
+        ),
+        (
+            "GET",
+            200,
+            b"\xef\xbb\xbf\xef\xbb\xbf\xff",
+            "\u{feff}�",
+            json!({"error": "SyntaxError"}),
         ),
         (
             "GET",
