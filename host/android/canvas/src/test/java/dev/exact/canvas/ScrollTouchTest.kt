@@ -47,20 +47,26 @@ class ScrollTouchTest {
         val answers = ArrayDeque<(IntArray) -> Unit>()
         @Implementation fun __constructor__(hwbuf: Boolean, fast: Boolean, priority: Int, intent: (String) -> String?) {}
         @Implementation fun under(x: Float, y: Float, done: (IntArray) -> Unit) { answers.addLast(done) }
-        /** Where exact2's word for a pair goes, as the last event sent asked ([Native.paired]). */
-        var paired: ((IntArray) -> Unit)? = null
-        @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)?, paired: ((IntArray) -> Unit)?): Boolean {
+        /** Where exact2's word for a pair goes after each touch or finger sent, in order ([Native.paired]). */
+        val sent = ArrayList<Paired?>()
+        val paired get() = sent.lastOrNull()
+        /** Each finger's other finger and where it was, as sent with it ([Native.finger]). */
+        val peers = ArrayList<Triple<Int, Float, Float>>()
+        @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)?, paired: Paired?): Boolean {
             touches.add(action)
             touchWaits.add(action to waitMs)
             if (action == MotionEvent.ACTION_UP) heightRelease = released
-            this.paired = paired
+            sent.add(paired)
             return false
         }
-        @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float, waitMs: Long, paired: ((IntArray) -> Unit)?): Boolean {
+        @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float, waitMs: Long, paired: Paired?): Boolean {
             fingers.add(action to id)
-            this.paired = paired
+            peers.add(Triple(peer, peerX, peerY))
+            sent.add(paired)
             return false
         }
+        /** The owner thread's waits on the main thread ([Owner.answer]). */
+        var waits = 0
         /** What exact2 was told of the touch itself: down, then lifted. */
         val touching = ArrayList<Boolean>()
         @Implementation fun touching(on: Boolean) { touching.add(on) }
@@ -70,7 +76,7 @@ class ScrollTouchTest {
             moveSeq = seq
             Host.told.add("move $id")
         }
-        @Implementation fun answer(waitMs: Long, f: () -> Unit) = false
+        @Implementation fun answer(waitMs: Long, f: () -> Unit): Boolean { waits++; return false }
         @Implementation fun call(f: () -> Unit) = f()
         @Implementation fun input() {}
         @Implementation fun held(on: Boolean) {}
@@ -805,26 +811,24 @@ class ScrollTouchTest {
     /** exact2's answer for a touch on a transform over a vertical list, [claims] the drag's own. */
     private fun onPhoto(claims: Int) = reply(scroller(1, 0f)).also { it[0] = claims or 512 }
 
-    /** exact2's word for the pair ([Native.paired]): [kind] (1 the transform's, 2 a scroll's, 0 neither) at the sample
-     * at [at] ms, then the rest of a scroll's. */
-    private fun word(kind: Int, at: Long, vararg rest: Int) =
-        intArrayOf(kind, (at * 1_000_000L).toInt(), ((at * 1_000_000L) ushr 32).toInt()) + rest
+    /** exact2's word for the pair ([Native.paired]): [kind] (1 the transform's, 2 a scroll's, 0 exact2 let go of the
+     * touch, 3 neither while exact2 keeps it), then the rest of a scroll's. */
+    private fun word(kind: Int, vararg rest: Int) = intArrayOf(kind) + rest
 
     /** A scroll's word: up and down, the pair's midpoint having gone [travel] px, its [fingers] then (-1 the touch's own,
      * -2 none), and [scroller]'s words. */
-    private fun scrolls(at: Long, travel: Float, vararg fingers: Int, scroller: IntArray = IntArray(0)) =
-        word(2, at, 1, travel.toBits(), *fingers) + scroller
+    private fun scrolls(travel: Float, vararg fingers: Int, scroller: IntArray = IntArray(0)) =
+        word(2, 1, travel.toBits(), *fingers) + scroller
 
-    /** exact2 gives the word it owes the reader. */
-    private fun say(w: IntArray) = thread.paired!!(w)
+    /** exact2 gives its word after [call], the touch or finger the reader sent so numbered (the last by default), at
+     * that call's batched sample [h] (-1 its own point). */
+    private fun say(w: IntArray, call: Int = thread.sent.lastIndex, h: Int = -1) = thread.sent[call]!!(h, w)
 
-    /** Both fingers down on the photo, at (100, 400) and (220, 400): when the second came down. */
-    private fun pair(claims: Int = 1): Long {
+    /** Both fingers down on the photo, at (100, 400) and (220, 400). */
+    private fun pair(claims: Int = 1) {
         touch(MotionEvent.ACTION_DOWN, 100f to 400f)
         answer(onPhoto(claims))
-        val at = time
         touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
-        return at
     }
 
     @Test fun aPinchKeepsTheTouchAfterEitherFingerLifts() {
@@ -832,9 +836,8 @@ class ScrollTouchTest {
         for (claims in listOf(1, 0)) for (liftFirst in listOf(false, true)) {
             setUp()
             pair(claims)
-            val spread = time
             touch(MotionEvent.ACTION_MOVE, 100f to 330f, 220f to 470f)
-            say(word(1, spread))
+            say(word(1))
             assertFalse(view.scrolling().dragging())
             thread.fingers.clear()
             // The finger left goes on up and down, and exact2 hears it to its lift.
@@ -868,36 +871,51 @@ class ScrollTouchTest {
 
     @Test fun exact2HearsThePairWhileTheReaderWaitsOnItsWord() {
         pair()
-        // exact2 finds the pair a scroll at the first of the move's batched samples.
-        val crossed = time
+        // exact2 finds the pair a scroll at the first of the move's batched samples: the first finger's, sent second.
+        val before = thread.sent.size
         moves(listOf(100f to 340f, 220f to 340f), listOf(100f to 300f, 220f to 300f))
         assertFalse(view.scrolling().dragging())
         assertNull(thread.moved[1])
         assertEquals(listOf(0, 2, 2), thread.touches)
-        // The drag takes the way past the slop from that sample on, and exact2 lets go of the touch.
-        say(scrolls(crossed, -60f, -1, 1))
+        // The drag takes the way past the slop from that sample on, and exact2 lets go of the touch. The catching up
+        // waits for exact2's paint of the list once.
+        thread.waits = 0
+        say(scrolls(-60f, -1, 1), call = before + 1)
         assertTrue(view.scrolling().dragging())
         assertEquals(100f - slop, thread.moved.getValue(1), 0.01f)
         assertEquals(3, thread.touches.last())
+        assertEquals(1, thread.waits)
+    }
+
+    @Test fun theSampleOfAScrollIsTheOneExact2sWordCameAfter() {
+        // Before Android 14 two samples can share a millisecond.
+        pair()
+        touch(MotionEvent.ACTION_MOVE, 100f to 400f - slop / 4f, 220f to 400f - slop / 4f)
+        time -= 10
+        touch(MotionEvent.ACTION_MOVE, 100f to 396f - slop, 220f to 396f - slop)
+        say(scrolls(-4f - slop, -1, 1))
+        assertEquals(4f, thread.moved.getValue(1), 0.01f)
     }
 
     @Test fun aSecondFingerExact2DoesNotPairLeavesTheFirstItsScroll() {
         // The second finger landed on a button in the photo. The fingers spread and part, and the first goes on up, all
         // before exact2's word that it let go of the touch.
-        val landed = pair()
+        pair()
+        val landed = thread.sent.lastIndex
         touch(MotionEvent.ACTION_MOVE, 100f to 400f, 300f to 400f)
         touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 300f to 400f, index = 1)
         touch(MotionEvent.ACTION_MOVE, 100f to 300f)
         assertFalse(view.scrolling().dragging())
-        say(word(0, landed))
+        say(word(0), call = landed)
         assertTrue(view.scrolling().dragging())
         assertEquals(100f - slop, thread.moved.getValue(1), 0.01f)
 
         // A finger that tapped elsewhere and lands again, with its id, is not waited on: exact2 let go of the touch.
         setUp()
-        val tapped = pair()
+        pair()
+        val tapped = thread.sent.lastIndex
         touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 220f to 400f, index = 1)
-        say(word(0, tapped))
+        say(word(0), call = tapped)
         touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
         assertNull(thread.paired)
         touch(MotionEvent.ACTION_MOVE, 100f to 320f, 220f to 320f)
@@ -905,14 +923,40 @@ class ScrollTouchTest {
         assertTrue(thread.moved.getValue(1) > 0f)
     }
 
+    @Test fun aTouchExact2LetGoOfLeavesTheListWhatThePhotoClaimed() {
+        // A pan-y photo claims a sideways drag. The second finger lands on its button, the fingers spread sideways and
+        // part, and the first goes on up: exact2 let go of the touch at the second finger's down, or after the spread.
+        for (late in listOf(false, true)) {
+            setUp()
+            pair()
+            val landed = thread.sent.lastIndex
+            touch(MotionEvent.ACTION_MOVE, 80f to 400f, 240f to 400f)
+            val spread = thread.sent.lastIndex
+            touch(MotionEvent.ACTION_POINTER_UP, 80f to 400f, 240f to 400f, index = 1)
+            touch(MotionEvent.ACTION_MOVE, 80f to 300f)
+            say(word(0), call = if (late) spread else landed)
+            assertEquals("late: $late", 100f - slop, thread.moved.getValue(1), 0.01f)
+        }
+
+        // The first finger had the photo's sideways drag already.
+        setUp()
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(onPhoto(1))
+        touch(MotionEvent.ACTION_MOVE, 140f to 400f)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 140f to 400f, 260f to 400f, index = 1)
+        say(word(0))
+        touch(MotionEvent.ACTION_POINTER_UP, 140f to 400f, 260f to 400f, index = 1)
+        touch(MotionEvent.ACTION_MOVE, 140f to 300f)
+        assertEquals(100f - slop, thread.moved.getValue(1), 0.01f)
+    }
+
     @Test fun aSecondFingerExact2DoesNotPairAfterAPanLeavesTheListItsAxis() {
         // A child's `pan` in a `pan-x pan-y` photo had the drag sideways, and exact2 pairs no finger with it.
         touch(MotionEvent.ACTION_DOWN, 100f to 400f)
         answer(onPhoto(0))
         touch(MotionEvent.ACTION_MOVE, 140f to 400f)
-        val landed = time
         touch(MotionEvent.ACTION_POINTER_DOWN, 140f to 400f, 260f to 400f, index = 1)
-        say(word(0, landed))
+        say(word(0))
         touch(MotionEvent.ACTION_MOVE, 140f to 300f, 260f to 300f)
         assertTrue(view.scrolling().dragging())
         assertTrue(thread.moved.getValue(1) > 0f)
@@ -923,24 +967,25 @@ class ScrollTouchTest {
         touch(MotionEvent.ACTION_DOWN, 100f to 400f)
         answer(onPhoto(0))
         moves(listOf(100f + 3 * slop to 400f), listOf(100f to 400f))
-        val landed = time
         touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
-        say(word(1, landed))
+        say(word(1))
         touch(MotionEvent.ACTION_MOVE, 100f to 300f, 220f to 300f)
         assertFalse(view.scrolling().dragging())
         assertNull(thread.moved[1])
         assertFalse(thread.touches.contains(3))
     }
 
-    @Test fun aScrollExact2GivesThePairMovesAListTheDownFoundWithNowhereToGo() {
-        // Rows came between the downs: at the first the list had no travel, and the answer named no scroller.
-        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
-        answer(reply().also { it[0] = 512 })
-        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
-        val crossed = time
-        touch(MotionEvent.ACTION_MOVE, 100f to 340f, 220f to 340f)
-        say(scrolls(crossed, -60f, -1, 1, scroller = scroller(1, 0f)))
-        assertEquals(60f - slop, thread.moved.getValue(1), 0.01f)
+    @Test fun aScrollExact2GivesThePairMovesTheListAsItIsNow() {
+        // Rows came between the downs: at the first the list had no travel, or travel only sideways.
+        for (first in listOf(reply(), reply(scroller(1, 0f).also { it[1] = 1 }))) {
+            setUp()
+            touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+            answer(first.also { it[0] = 512 })
+            touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+            touch(MotionEvent.ACTION_MOVE, 100f to 340f, 220f to 340f)
+            say(scrolls(-60f, -1, 1, scroller = scroller(1, 0f)))
+            assertEquals(60f - slop, thread.moved[1] ?: 0f, 0.01f)
+        }
     }
 
     @Test fun aScrollExact2FindsAtTheLastLiftTakesItsWayAndFlings() {
@@ -948,19 +993,44 @@ class ScrollTouchTest {
         pair()
         touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 220f to 400f, index = 1)
         move(400f - slop / 3f); move(400f - 2 * slop / 3f)
-        val lifted = time
         up(340f)
-        say(scrolls(lifted, -60f, -1, -2))
+        say(scrolls(-60f, -1, -2))
         assertEquals(60f - slop, thread.moved.getValue(1), 0.01f)
         assertTrue(Host.told.toString(), Host.told.contains("end 1 flings"))
+    }
+
+    @Test fun aScrollWhoseWordComesAfterTheTouchKeepsItsWay() {
+        // The pair goes up past the slop and lifts, and the next touch comes down, all before exact2's word.
+        pair()
+        touch(MotionEvent.ACTION_MOVE, 100f to 340f, 220f to 340f)
+        val crossed = thread.sent.lastIndex
+        touch(MotionEvent.ACTION_POINTER_UP, 100f to 340f, 220f to 340f, index = 1)
+        up(340f)
+        down(500f)
+        say(scrolls(-60f, -1, 1), call = crossed)
+        assertEquals(60f - slop, thread.moved.getValue(1), 0.01f)
+        assertTrue(Host.told.toString(), Host.told.any { it.startsWith("end 1") })
+        // The touch that came down takes its own answer as ever.
+        answer(reply(scroller(1, 60f - slop)))
+        move(500f - 3 * slop)
+        assertTrue(view.scrolling().dragging())
+
+        // A cancel before the word ends the drag where it got to.
+        setUp()
+        pair()
+        touch(MotionEvent.ACTION_MOVE, 100f to 340f, 220f to 340f)
+        val moved = thread.sent.lastIndex
+        touch(MotionEvent.ACTION_CANCEL, 100f to 340f, 220f to 340f)
+        say(scrolls(-60f, -1, 1), call = moved)
+        assertEquals(60f - slop, thread.moved.getValue(1), 0.01f)
+        assertFalse(view.scrolling().timerActive)
     }
 
     @Test fun aPairsScrollFollowsItsMidpoint() {
         // The first finger stays and the second goes up: the midpoint goes half as far.
         pair()
-        val crossed = time
         touch(MotionEvent.ACTION_MOVE, 100f to 400f, 220f to 340f)
-        say(scrolls(crossed, -30f, -1, 1))
+        say(scrolls(-30f, -1, 1))
         val began = thread.moved.getValue(1)
         touch(MotionEvent.ACTION_MOVE, 100f to 400f, 220f to 300f)
         assertEquals(20f, thread.moved.getValue(1) - began, 0.01f)
@@ -970,23 +1040,45 @@ class ScrollTouchTest {
         pair()
         val ids = intArrayOf(0, 2, 1)
         touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 300f to 600f, 220f to 400f, index = 1, ids = ids)
-        val moved = time
         touch(MotionEvent.ACTION_MOVE, 100f to 340f, 300f to 600f, 220f to 340f, ids = ids)
-        say(scrolls(moved, -60f, -1, 1))
+        say(scrolls(-60f, -1, 1))
         val scrolled = thread.moved.getValue(1)
         touch(MotionEvent.ACTION_POINTER_UP, 100f to 340f, 300f to 600f, 220f to 340f, index = 0, ids = ids)
         touch(MotionEvent.ACTION_MOVE, 300f to 600f, 220f to 310f, ids = intArrayOf(2, 1))
         assertEquals(30f, thread.moved.getValue(1) - scrolled, 0.01f)
         touch(MotionEvent.ACTION_MOVE, 300f to 500f, 220f to 310f, ids = intArrayOf(2, 1))
         assertEquals(30f, thread.moved.getValue(1) - scrolled, 0.01f)
+
+        // Nor is a third finger that taps after the pair crossed the slop, before exact2's word.
+        setUp()
+        pair()
+        touch(MotionEvent.ACTION_MOVE, 100f to 400f, 220f to 340f)
+        val crossed = thread.sent.lastIndex
+        val three = intArrayOf(0, 1, 2)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 340f, 300f to 600f, index = 2, ids = three)
+        touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 220f to 340f, 300f to 600f, index = 2, ids = three)
+        say(scrolls(-30f, -1, 1), call = crossed)
+        touch(MotionEvent.ACTION_MOVE, 100f to 400f, 220f to 300f)
+        assertEquals(30f - slop + 20f, thread.moved.getValue(1), 0.01f)
+    }
+
+    @Test fun eachFingerOfAPairIsSentWithTheOtherAtTheSameSample() {
+        // The touch's own finger lifts while the pair is undecided and lands again, with its id, in line with the other:
+        // neither is the touch's own now, and each is sent with where the other is, so their moves together are one.
+        pair()
+        touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, 220f to 400f, index = 0)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 220f to 280f, 220f to 400f, index = 0)
+        touch(MotionEvent.ACTION_MOVE, 220f to 279f, 220f to 399f)
+        thread.peers.clear()
+        touch(MotionEvent.ACTION_MOVE, 220f to 270f, 220f to 390f)
+        assertEquals(listOf(Triple(1, 220f, 390f), Triple(0, 220f, 270f)), thread.peers)
     }
 
     @Test fun aScrollExact2FindsWithinTheReadersOwnSlopTakesTheTouch() {
         // The pair went the slop exactly in pixels, a hair past it in exact2's points.
         pair()
-        val crossed = time
         touch(MotionEvent.ACTION_MOVE, 100f to 400f - slop, 220f to 400f - slop)
-        say(scrolls(crossed, -(slop + 0.0001f), -1, 1))
+        say(scrolls(-(slop + 0.0001f), -1, 1))
         assertTrue(view.scrolling().dragging())
         // A spread after it is the scroll's too: exact2 let go of the touch.
         touch(MotionEvent.ACTION_MOVE, 60f to 380f - slop, 260f to 380f - slop)
@@ -998,10 +1090,10 @@ class ScrollTouchTest {
         touch(MotionEvent.ACTION_DOWN, 100f to 500f)
         answer(onSheet(scroller(1, 0f), 300f).also { it[0] = 32 or 4 or 2 or 512 })
         touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 500f, 220f to 500f, index = 1)
-        val crossed = time
         touch(MotionEvent.ACTION_MOVE, 100f to 470f, 220f to 470f)
+        val crossed = thread.sent.lastIndex
         touch(MotionEvent.ACTION_MOVE, 100f to 420f, 220f to 420f)
-        say(scrolls(crossed, -30f, -1, 1))
+        say(scrolls(-30f, -1, 1), call = crossed)
         assertTrue(view.scrolling().dragging())
         assertTrue(Host.sheetPositions.isNotEmpty())
     }

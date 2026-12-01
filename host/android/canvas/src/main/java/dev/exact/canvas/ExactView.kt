@@ -340,7 +340,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private var heard = false
 
     /** Forward a touch in view pixels. A negative [wait] uses the action's usual wait in milliseconds. */
-    internal fun forward(action: Int, x: Float, y: Float, tool: Int, wait: Long, at: Long, history: MotionEvent? = null) {
+    internal fun forward(action: Int, x: Float, y: Float, tool: Int, wait: Long, at: Long, history: MotionEvent? = null, sample: Int = Int.MAX_VALUE) {
         // A scroll that takes a hosted field's touch cancels it in the field: exact2 never heard of it.
         if (action == 3 && fields?.cancel() == true) return
         // Nor is a touch whose end exact2 has heard cancelled there: one that lifted before exact2's answer for its
@@ -363,14 +363,14 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                 o.held(true)
             }
             if (action == 1 || action == 3) holdFrom = 0L
-            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired())
+            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample))
             if (action == 1 || action == 3) o.held(false)
             if (answered) publish()
             return
         }
-        history?.forwardHistory(tool)
-        val list = Native.touch(action, x, y, tool, at)
-        scrolling.heard(list)
+        val paired = scrolling.onPaired(sample)
+        history?.forwardHistory(tool) { h -> scrolling.heard(null, paired, h) }
+        scrolling.heard(Native.touch(action, x, y, tool, at), paired)
         // A frame only when the touch changed what exact2 draws (a down on a plain row changes nothing).
         if (started) pump()
     }

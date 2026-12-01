@@ -265,46 +265,46 @@ impl<D: DataSource> Presenter<D> {
         self.contact.as_ref().is_some_and(|c| c.pinch.is_some())
     }
 
-    /// Whether a pair is down that is neither the transform's nor a scroll's yet.
-    pub fn pair_undecided(&self) -> bool {
-        self.contact
-            .as_ref()
-            .is_some_and(|c| c.pinch.is_some() && c.hold.is_none())
+    /// Whether the reader waits on the word for a pair
+    /// ([`Presenter::note_pair`]).
+    pub fn waits_on_pair(&self) -> bool {
+        self.reader.pair_waits
     }
 
-    /// After a finger's down, or a touch or finger while a pair was
-    /// undecided, at `at_ns`: what became of the pair, for the reader that
-    /// waits on it ([`Presenter::take_pair`]); nothing while it is still
-    /// undecided. The words: 1 the pair is the transform's, 2 a scroll's, 0
-    /// exact2 let go of the touch with neither (a finger it did not pair, a
-    /// lift or a cancel before the pair moved, or a transform that changed);
-    /// then `at_ns` as two words, low and high. A scroll's go on with its
-    /// axis (0 sideways, 1 up and down), the pair's midpoint's travel along it
-    /// in pixels as float bits, measured as `transform_finger` measures it,
-    /// the pair's two fingers as they were at that sample (-1 the touch's
-    /// own, -2 none), and the scroller's eleven words as
+    /// After a finger's down, or a touch or finger while the reader waits on
+    /// a pair: what became of the pair, for the reader
+    /// ([`Presenter::take_pair`]), or nothing while it is still undecided.
+    /// Every way the pair ends is told, a contact a commit retired included.
+    /// The words: 1 the pair is the transform's (even one its lift has
+    /// ended), 2 a scroll's, 0 exact2 let go of the touch with neither (a
+    /// finger it did not pair, a lift or a cancel before the pair moved, a
+    /// transform that changed or went), 3 neither while exact2 keeps the
+    /// touch. A scroll's go on with its axis (0 sideways, 1 up and down), the
+    /// pair's midpoint's travel along it in pixels as float bits, measured as
+    /// `transform_finger` measures it, the pair's two fingers as they were
+    /// then (-1 the touch's own, -2 none), and the scroller's eleven words as
     /// [`Presenter::reader_under`] gives them, when it is still under the
     /// touch.
-    pub fn note_pair(&mut self, at_ns: i64, scale: f32) {
+    pub fn note_pair(&mut self, scale: f32) {
         let scroll = self.reader.pair_scroll.take();
-        let held = match self
+        let held = std::mem::take(&mut self.reader.pair_held);
+        let contact = self
             .contact
             .as_ref()
-            .and_then(|c| c.pinch.map(|_| c.hold.is_some()))
-        {
-            Some(false) => {
-                self.reader.pair = None;
-                return;
-            }
-            held => held.is_some(),
-        };
-        let kind = if held {
-            1
-        } else {
-            2 * i32::from(scroll.is_some())
-        };
-        let mut words = vec![kind, at_ns as i32, (at_ns >> 32) as i32];
-        if let Some(s) = scroll.filter(|_| !held) {
+            .map(|c| (c.pinch.is_some(), c.hold.is_some()));
+        let undecided = !held && scroll.is_none() && contact == Some((true, false));
+        self.reader.pair_waits = undecided;
+        if undecided {
+            self.reader.pair = None;
+            return;
+        }
+        let mut words = vec![match (held, contact) {
+            (true, _) | (_, Some((true, true))) => 1,
+            _ if scroll.is_some() => 2,
+            (_, None) => 0,
+            _ => 3,
+        }];
+        if let Some(s) = scroll.filter(|_| words[0] == 2) {
             words.extend([s.axis as i32, (s.travel * scale).to_bits() as i32]);
             words.extend(s.fingers.map(|f| f.map_or(-2, |id| id as i32)));
             words.extend(
@@ -458,6 +458,7 @@ impl<D: DataSource> Presenter<D> {
                 unreachable!()
             };
             p.values = [pair.translate().value, pair.scale().value];
+            self.reader.pair_held = self.zooms.shell_taps;
             let c = self.contact.as_mut().unwrap();
             c.hold = Some(held);
             c.candidate = Some(Candidate::Transform(p.binding));

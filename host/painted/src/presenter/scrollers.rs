@@ -98,10 +98,14 @@ pub(super) struct Reader {
     pub(super) lifting_touch: bool,
     pub(super) pending_height_end: Option<exact_kernel::NodeKey>,
     pub(super) height_scroll_release: Option<(exact_kernel::NodeKey, f32)>,
-    /// A pair that gave its travel to a scroller, for the reader that
-    /// scrolls by itself, and what became of the pair it waits on
+    /// What a pair became since the reader was last told, for the reader
+    /// that scrolls by itself: a scroller's drag, or (`pair_held`) the
+    /// transform's, which may already have ended. `pair_waits`: the reader
+    /// waits on the word for a pair, and `pair` is that word
     /// ([`Presenter::note_pair`]).
     pub(super) pair_scroll: Option<PairScroll>,
+    pub(super) pair_held: bool,
+    pub(super) pair_waits: bool,
     pub(super) pair: Option<Vec<i32>>,
     tracked: BTreeMap<ViewId, (u32, (f32, f32))>,
     /// The last statement [`Presenter::reader_scrollers`] returned.

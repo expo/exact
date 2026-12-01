@@ -18,6 +18,10 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
+/** Where exact2's word for a pair goes ([Scrolling.onPaired]), with the sample it came after: one batched into the
+ * call that sent it ([MotionEvent.getHistoricalX]), or -1 for the call's own point. */
+internal typealias Paired = (Int, IntArray) -> Unit
+
 /**
  * A finger scrolls (LLP 1115.001 D7.1 to D7.3). The gesture and its physics are the reader's, with the platform's own
  * classes and nothing imitated: the system's touch slop and fling velocities ([ViewConfiguration]), [VelocityTracker],
@@ -152,6 +156,15 @@ internal class Scrolling(private val view: ExactView) {
     private var pinches = false
     /** What came of the touch from its second finger on while the reader waits on that word. */
     private var awaiting: ArrayList<MotionEvent>? = null
+    /** A touch that ended while the reader waited on the word for its pair, as it was then, while a later one began:
+     * taken when the word comes ([paired]). */
+    private class Late(val serial: Int, val held: ArrayList<MotionEvent>, val chain: List<Link>, val claims: Int,
+        val sheet: Sheet?, val mode: Int, val tracker: VelocityTracker?, val at: FloatArray, val fingers: IntArray)
+    private var late: Late? = null
+    /** A replay takes many moves at once: a scroller with no node of its own waits for exact2's paint once, after
+     * them ([awaitScrolled]). */
+    private var catchingUp = false
+    private var owesPaint = false
     /** The touch's first finger, which exact2 hears as the touch itself ([Fingers]). */
     private var primary = -1
     /** A drag a pair gave the scroll follows the midpoint of [pointer] and this finger until either lifts; else -1. */
@@ -227,6 +240,11 @@ internal class Scrolling(private val view: ExactView) {
      */
     fun touch(e: MotionEvent, disallowIntercept: Boolean = false, heard: Boolean = false): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            awaiting?.takeIf { it.last().actionMasked.let { a -> a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL } }?.let { held ->
+                unlate()
+                late = Late(serial, held, chain, claims, sheet, mode, tracker, floatArrayOf(downX, downY, lastX, lastY), intArrayOf(pointer, primary, partner, tool))
+                awaiting = null; tracker = null; sheet = null
+            }
             settleSheet(0f)
             dismissal.lifted(0f)
             // A down that replaces one never lifted ends its drag.
@@ -275,11 +293,8 @@ internal class Scrolling(private val view: ExactView) {
     /** [e], a touch event after the down, once exact2 has answered for the touch: whether the scroll took it. [heard]:
      * exact2 hears the touch ([Contacts]). */
     private fun take(e: MotionEvent, disallowIntercept: Boolean = false, heard: Boolean = false): Boolean {
-        awaiting?.let { held ->
-            // Held for exact2's word, and not taken: exact2 hears all of it meanwhile.
-            if (e.actionMasked != MotionEvent.ACTION_CANCEL) { held.add(MotionEvent.obtain(e)); return false }
-            unpair()
-        }
+        // Held for exact2's word, and not taken: exact2 hears all of it meanwhile, its end included.
+        awaiting?.let { held -> held.add(MotionEvent.obtain(e)); return false }
         if (zooming.touch(e, disallowIntercept)) {
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 if (mode != FLINGING) mode = IDLE
@@ -298,9 +313,10 @@ internal class Scrolling(private val view: ExactView) {
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (mode == WATCHING && pinches && heard) { awaiting = arrayListOf(MotionEvent.obtain(e)); return false }
+                if ((mode == WATCHING || mode == THEIRS) && pinches && heard) { awaiting = arrayListOf(MotionEvent.obtain(e)); return false }
                 if (mode != DRAGGING) return false
-                // Another finger takes the drag, as ScrollView's does.
+                // A pair's drag follows its midpoint still. Otherwise another finger takes the drag, as ScrollView's does.
+                if (partner >= 0) return true
                 val i = e.actionIndex
                 pointer = e.getPointerId(i); partner = -1; lastX = e.getX(i); lastY = e.getY(i)
                 return true
@@ -354,7 +370,7 @@ internal class Scrolling(private val view: ExactView) {
         caughtSharedFling = false
         zooming.stopped()
         if (mode == WATCHING || mode == DRAGGING) mode = IDLE
-        unpair()
+        unpair(); unlate()
         forget()
         for (o in owing) for (e in o.events) e.recycle()
         owing.clear()
@@ -388,31 +404,41 @@ internal class Scrolling(private val view: ExactView) {
      * touch came down. The later touch, which has done nothing yet but wait for its own answer, is set aside meanwhile.
      */
     private fun owed(o: Owed, w: IntArray) {
+        try {
+            aside {
+                val first = o.events[0]
+                tracker = VelocityTracker.obtain().also { it.addMovement(first) }
+                pointer = first.getPointerId(0); tool = first.getToolType(0); primary = pointer; partner = -1
+                downX = first.x; downY = first.y; lastX = first.x; lastY = first.y
+                mode = WATCHING
+                if (w.size >= 3) {
+                    answered(w)
+                    for (e in o.events.drop(1)) take(e)
+                }
+            }
+        } finally { for (e in o.events) e.recycle() }
+    }
+
+    /** [f] takes an earlier touch while the later one, which has done nothing yet but wait for its own answer, is set
+     * aside, and is as it was after. A fling the earlier one threw stops where the later came down. */
+    private fun aside(f: () -> Unit) {
         val held = ArrayList(early); early.clear()
         val heldDown = down; down = null
-        val heldTracker = tracker
+        val heldTracker = tracker; tracker = null
         val at = floatArrayOf(downX, downY, lastX, lastY)
         val heldPointer = pointer; val heldTool = tool; val heldMode = mode; val heldPrimary = primary
+        val heldChain = chain; val heldClaims = claims; val heldSheet = sheet; val heldLift = liftSerial
         replaying = true
         try {
-            val first = o.events[0]
-            tracker = VelocityTracker.obtain().also { it.addMovement(first) }
-            pointer = first.getPointerId(0); tool = first.getToolType(0); primary = pointer; partner = -1
-            downX = first.x; downY = first.y; lastX = first.x; lastY = first.y
-            mode = WATCHING
-            if (w.size >= 3) {
-                answered(w)
-                for (e in o.events.drop(1)) take(e)
-            }
+            f()
             if (mode == FLINGING) { halt(); mode = IDLE }
         } finally {
             replaying = false
-            for (e in o.events) e.recycle()
             tracker?.recycle()
             tracker = heldTracker; early.addAll(held); down = heldDown
             downX = at[0]; downY = at[1]; lastX = at[2]; lastY = at[3]
             pointer = heldPointer; tool = heldTool; primary = heldPrimary; partner = -1
-            mode = heldMode; answered = false; chain = emptyList(); claims = 0
+            mode = heldMode; answered = false; chain = heldChain; claims = heldClaims; sheet = heldSheet; liftSerial = heldLift
             unpair()
         }
     }
@@ -444,7 +470,7 @@ internal class Scrolling(private val view: ExactView) {
         released()
         serial++
         mode = IDLE; answered = false; chain = emptyList(); active = emptyList(); pointer = -1; primary = -1; partner = -1
-        unpair()
+        unpair(); unlate()
         halt()
         frames.removeFrameCallback(edger); edging = false
         for (s in scrollers.values) for (edge in s.edges) edge?.finish()
@@ -521,60 +547,87 @@ internal class Scrolling(private val view: ExactView) {
     }
 
     /** What exact2, running on this thread, answered the touch or finger it was just told: a shared list's release
-     * ([list]), and the word for a pair the reader waits on, which is taken after this event, as it is when exact2 has a
-     * thread of its own ([Owner]). */
-    fun heard(list: IntArray?, paired: ((IntArray) -> Unit)? = onPaired()) {
+     * ([list]), and the word for a pair the reader waits on ([paired]), sample [h]'s, which is taken after this event,
+     * as it is when exact2 has a thread of its own ([Owner]). */
+    fun heard(list: IntArray?, paired: Paired?, h: Int = -1) {
         if (list != null) heightReleased(serial, list)
-        paired?.let { done -> Native.paired()?.let { w -> view.post { done(w) } } }
+        paired?.let { done -> Native.paired()?.let { w -> view.post { done(h, w) } } }
     }
 
-    /** While the reader waits on exact2's word for a pair, where that word goes ([Native.paired]). */
-    fun onPaired(): ((IntArray) -> Unit)? {
-        if (awaiting == null) return null
-        val touch = serial
-        return { w -> paired(touch, w) }
+    /** While the reader waits on exact2's word for a pair, where the word that comes after a sample of the event just
+     * held goes ([Paired]): [own] is that event's sample sent as the touch's or the finger's own point (one of its
+     * [MotionEvent.getHistorySize] batched ones, or past them its current one). */
+    fun onPaired(own: Int = Int.MAX_VALUE): Paired? {
+        val held = awaiting ?: return null
+        val touch = serial; val k = held.lastIndex
+        return { h, w -> paired(touch, k, if (h < 0) own else h, w) }
     }
 
     /**
-     * exact2's word [w] for the pair of touch [touch] ([Native.paired]): what came of the touch meanwhile is taken as it
-     * would have been had the word come at once. The transform's pair is exact2's for the rest of the touch; a scroll's
-     * drag begins at the sample exact2 names ([scrollFrom]). Otherwise exact2 let go of the touch, and the first finger
-     * goes on deciding alone.
+     * exact2's word [w] for the pair of touch [touch] ([Native.paired]), which came after sample [h] of event [k] held
+     * meanwhile: what came of the touch is taken as it would have been had the word come at once. The transform's pair
+     * is exact2's for the rest of the touch, and a scroll's drag begins at that sample ([scrollFrom]). Otherwise the
+     * first finger goes on deciding alone, with what exact2 claimed if it keeps the touch.
      */
-    private fun paired(touch: Int, w: IntArray) {
-        val held = awaiting
-        if (touch != serial || held == null || w.size < 3) return
+    private fun paired(touch: Int, k: Int, h: Int, w: IntArray) {
+        if (touch != serial) {
+            val l = late?.takeIf { it.serial == touch } ?: return
+            late = null
+            // The touch that came down since has done nothing yet but wait for its answer ([owed]).
+            if (mode != WATCHING || answered) { l.held.forEach { it.recycle() }; l.tracker?.recycle(); return }
+            aside {
+                chain = l.chain; claims = l.claims; sheet = l.sheet; mode = l.mode; tracker = l.tracker
+                downX = l.at[0]; downY = l.at[1]; lastX = l.at[2]; lastY = l.at[3]
+                pointer = l.fingers[0]; primary = l.fingers[1]; partner = l.fingers[2]; tool = l.fingers[3]
+                resolve(l.held, k, h, w)
+            }
+            return
+        }
+        val held = awaiting ?: return
         awaiting = null; pinches = false
+        resolve(held, k, h, w)
+    }
+
+    private fun resolve(held: List<MotionEvent>, k: Int, h: Int, w: IntArray) {
+        catchingUp = true
         try {
-            when (w[0]) {
+            when (w.getOrElse(0) { 3 }) {
                 1 -> { mode = THEIRS; for (e in held) take(e) }
-                2 -> if (w.size >= 7) scrollFrom(held, w) else for (e in held) take(e)
+                2 -> if (w.size >= 5) scrollFrom(held, k.coerceAtMost(held.lastIndex), h, w) else for (e in held) take(e)
+                0 -> {
+                    // exact2 let go of the touch: what it claimed is no one's.
+                    claims = 0
+                    if (mode == THEIRS) mode = WATCHING
+                    for (e in held) take(e)
+                }
                 else -> for (e in held) take(e)
             }
-        } finally { for (e in held) e.recycle() }
+        } finally {
+            catchingUp = false
+            for (e in held) e.recycle()
+            if (owesPaint) { owesPaint = false; view.awaitScrolled() }
+        }
     }
 
     /**
-     * The pair's travel became a scroll's at the sample of [held] exact2 names in [w]: its time, then the axis, the way
-     * the pair's midpoint went along it, the pair's fingers then, and the scroller's words ([Native.paired]). The drag
-     * follows the midpoint of the fingers still down, and takes the way past the slop as [begin] does.
+     * The pair's travel became a scroll's at sample [h] of [held]`[k]`, and [w] says how: the axis, the way the pair's
+     * midpoint went along it, the pair's fingers then, and the scroller's words ([Native.paired]). The drag follows the
+     * midpoint of the fingers still down, and takes the way past the slop as [begin] does.
      */
-    private fun scrollFrom(held: List<MotionEvent>, w: IntArray) {
-        val time = (w[1].toLong() and 0xffffffffL) or (w[2].toLong() shl 32)
-        var k = held.lastIndex
-        var h = held[k].historySize
-        find@ for ((n, e) in held.withIndex()) for (s in 0..e.historySize) {
-            if (e.sampleNanos(s) >= time) { k = n; h = s; break@find }
-        }
-        for (n in 0..k) if (held[n].actionMasked == MotionEvent.ACTION_MOVE) tracker?.addMovement(held[n])
-        // The scroller may have had nowhere to go at the touch's down, and so not be in the chain.
-        if (w.size >= 18) link(w, 7).let { l -> if (chain.none { it.s === l.s }) chain = listOf(l) + chain }
+    private fun scrollFrom(held: List<MotionEvent>, k: Int, sample: Int, w: IntArray) {
         val e = held[k]
-        val fingers = intArrayOf(w[5], w[6]).map { if (it == -1) primary else it }.filter { it >= 0 && e.findPointerIndex(it) >= 0 }
+        val h = sample.coerceAtMost(e.historySize)
+        for (n in 0..k) if (held[n].actionMasked == MotionEvent.ACTION_MOVE) tracker?.addMovement(held[n])
+        // The scroller as it is now: it may have had nowhere to go at the touch's down, or only another way.
+        if (w.size >= 16) link(w, 5).let { l ->
+            val at = chain.indexOfFirst { it.s === l.s }
+            chain = if (at < 0) listOf(l) + chain else chain.toMutableList().also { it[at] = l }
+        }
+        val fingers = intArrayOf(w[3], w[4]).map { if (it == -1) primary else it }.filter { it >= 0 && e.findPointerIndex(it) >= 0 }
         pointer = fingers.firstOrNull() ?: e.getPointerId(e.actionIndex)
         partner = fingers.getOrElse(1) { -1 }
-        val sideways = w[3] == 0
-        val travel = Float.fromBits(w[4])
+        val sideways = w[1] == 0
+        val travel = Float.fromBits(w[2])
         val x = followed(e, h, true); val y = followed(e, h, false)
         downX = if (sideways) x - travel else x
         downY = if (sideways) y else y - travel
@@ -606,6 +659,13 @@ internal class Scrolling(private val view: ExactView) {
         awaiting?.let { for (e in it) e.recycle() }
         awaiting = null
     }
+
+    private fun unlate() {
+        late?.let { l -> l.held.forEach { it.recycle() }; l.tracker?.recycle() }
+        late = null
+    }
+
+    private fun awaitScrolled() { if (catchingUp) owesPaint = true else view.awaitScrolled() }
 
     /** Past the slop: whose the touch is. Along an axis exact2 claims, its own; along one a scroller under it scrolls
      * on, the scroll's, and exact2 is told to let go of the touch. Otherwise nobody's yet. */
@@ -772,7 +832,7 @@ internal class Scrolling(private val view: ExactView) {
         }
         view.placeScrolled()
         view.tick()
-        if (waits) view.awaitScrolled()
+        if (waits) awaitScrolled()
         return rest
     }
 
@@ -789,7 +849,7 @@ internal class Scrolling(private val view: ExactView) {
             view.placeScrolled()
             view.tick()
         } else {
-            view.awaitScrolled()
+            awaitScrolled()
         }
     }
 

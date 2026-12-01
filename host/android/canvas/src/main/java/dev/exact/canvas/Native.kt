@@ -250,14 +250,16 @@ object Native {
     @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long): IntArray?
     /** A finger past the touch's first ([Fingers]): 0 down, 1 up, 2 move, 3 cancel, at the view's pixels, by its pointer
      * [id] ([android.view.MotionEvent.getPointerId]). The canvas holding the touch takes it where it lands on that
-     * canvas. A transform binding takes both positions from this event while both fingers are down. */
-    @JvmStatic external fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float)
-    /** After a finger's down, or a touch or finger while a pair on a transform is undecided: what exact2 made of the
-     * pair, once, or null while it is undecided (`Presenter::note_pair`). The words: 1 the transform's, 2 a scroll's, 0
-     * exact2 let go of the touch with neither; then the deciding sample's [touch] or [finger] time as two words, low and
-     * high. A scroll's go on with its axis (0 sideways, 1 up and down), how far the pair's midpoint went along it in
-     * pixels as float bits, the pair's two fingers at that sample (pointer ids; -1 the touch's own, -2 none), and the
-     * scroller's eleven words as [under] gives them, when it is still under the touch ([Scrolling]). */
+     * canvas. [peer] is another finger down and ([peerX], [peerY]) where it was at the same sample: -1 the touch's own,
+     * NaN none. A transform binding takes both positions from this event while both fingers are down. */
+    @JvmStatic external fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float)
+    /** After a finger's down, or a touch or finger while the reader waits on a pair on a transform: what exact2 made of
+     * the pair, once, or null while it is undecided (`Presenter::note_pair`). Each way the pair ends is told, at the
+     * latest after the touch's end. The words: 1 the transform's, 2 a scroll's, 0 exact2 let go of the touch with
+     * neither, 3 neither while exact2 keeps the touch. A scroll's go on with its axis (0 sideways, 1 up and down), how
+     * far the pair's midpoint went along it in pixels as float bits, the pair's two fingers then (pointer ids; -1 the
+     * touch's own, -2 none), and the scroller's eleven words as [under] gives them, when it is still under the touch.
+     * The reader reads it after each sample it sends while it waits, and so knows which sample decided ([Scrolling]). */
     @JvmStatic external fun paired(): IntArray?
     /** Whether a finger, a pen or a mouse button is down on the view: true at the touch's down, before the reader
      * routes it, and false at its last lift or the system's cancel. A scroll, a field or a hosted view takes a touch

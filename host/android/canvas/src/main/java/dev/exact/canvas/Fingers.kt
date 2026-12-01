@@ -35,7 +35,7 @@ internal class Fingers(private val view: ExactView, private val scrolling: Scrol
                 if (primary >= 0) {
                     // Historical samples during multi-touch never wait synchronously on the UI thread.
                     view.forward(2, e.getHistoricalX(primary, h), e.getHistoricalY(primary, h),
-                        e.getToolType(primary), 0L, e.historyNanos(h), null)
+                        e.getToolType(primary), 0L, e.historyNanos(h), null, h)
                 }
             }
         }
@@ -99,11 +99,13 @@ internal class Fingers(private val view: ExactView, private val scrolling: Scrol
             for ((id, at) in down) {
                 val x = Float.fromBits((at ushr 32).toInt())
                 val y = Float.fromBits(at.toInt())
+                val paired = scrolling.onPaired()
                 if (o == null) {
-                    Native.finger(3, id, x, y, 0, -1L, Float.NaN, Float.NaN)
+                    Native.finger(3, id, x, y, 0, -1L, -1, Float.NaN, Float.NaN)
+                    scrolling.heard(null, paired)
                     if (view.started) view.pump()
                 } else {
-                    if (o.finger(3, id, x, y, 0, -1L, Float.NaN, Float.NaN, 0L)) view.publish()
+                    if (o.finger(3, id, x, y, 0, -1L, -1, Float.NaN, Float.NaN, 0L, paired)) view.publish()
                 }
             }
         }
@@ -125,20 +127,24 @@ internal class Fingers(private val view: ExactView, private val scrolling: Scrol
             else -> down.remove(id)
         }
         if (!view.started) return
+        // Another finger down, where it is at this sample: the first, else one of the others once the first lifted, so
+        // that exact2 measures two fingers this sample moved as one move of both.
         val primary = e.findPointerIndex(first)
-        val px = if (primary >= 0) x(primary) else Float.NaN
-        val py = if (primary >= 0) y(primary) else Float.NaN
+        val other = if (primary >= 0) primary else (0 until e.pointerCount).firstOrNull { it != index && down.containsKey(e.getPointerId(it)) } ?: -1
+        val peer = if (other < 0 || other == primary) -1 else e.getPointerId(other)
+        val px = if (other >= 0) x(other) else Float.NaN
+        val py = if (other >= 0) y(other) else Float.NaN
         val o = view.owner
-        val paired = scrolling.onPaired()
+        val paired = scrolling.onPaired(if (history >= 0) history else Int.MAX_VALUE)
         if (o == null) {
-            Native.finger(action, id, x, y, tool, time, px, py)
+            Native.finger(action, id, x, y, tool, time, peer, px, py)
             scrolling.heard(null, paired)
             if (view.started) view.pump()
             return
         }
         if (action != 2) o.input()
         // A move waits for nothing: several fingers cost the main thread no frame time.
-        if (o.finger(action, id, x, y, tool, time, px, py, if (action == 2) 0L else view.releaseWait, paired)) view.publish()
+        if (o.finger(action, id, x, y, tool, time, peer, px, py, if (action == 2) 0L else view.releaseWait, paired)) view.publish()
     }
 }
 
@@ -153,10 +159,11 @@ internal fun MotionEvent.sampleNanos(h: Int) = when {
     else -> eventTime * 1_000_000L
 }
 
-/** Replay a single finger's batch as velocity samples on the thread that owns the presenter, before its current position. */
-internal fun MotionEvent.forwardHistory(tool: Int) {
+/** Replay a single finger's batch as velocity samples on the thread that owns the presenter, before its current
+ * position, [each] after each. */
+internal fun MotionEvent.forwardHistory(tool: Int, each: ((Int) -> Unit)? = null) {
     for (h in 0 until historySize) {
-        val at = historyNanos(h)
-        Native.touch(5, getHistoricalX(0, h), getHistoricalY(0, h), tool, at)
+        Native.touch(5, getHistoricalX(0, h), getHistoricalY(0, h), tool, historyNanos(h))
+        each?.invoke(h)
     }
 }
