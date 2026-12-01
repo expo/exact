@@ -183,6 +183,7 @@ export const updateActivation = (app) => ({ ...(app.manifest.deploy?.activate ? 
 export function backgroundKeys(ios, reach, id, only) {
   const declared = ios.backgroundModes ?? [];
   if (declared.includes('bluetooth-central')) throw new Error('host.ios.backgroundModes: bluetooth-central comes from `device.bluetooth-background` beside `device.bluetooth purpose.<key>`, not the manifest');
+  if (declared.includes('voip')) throw new Error('host.ios.backgroundModes: voip comes from `device.calls purpose.<key>` beside `device.microphone purpose.<key>`, not the manifest');
   const derived = declared.filter((mode) => mode === 'fetch' || mode === 'processing');
   if (derived.length) throw new Error(`host.ios.backgroundModes: ${derived.join(' and ')} comes from a grant line (device.background-sync, device.periodic-background-sync; LLP 1133.017 D14), not the manifest`);
   const modes = [...new Set([...declared, ...(only ? [] : reach?.backgroundModes ?? [])])];
@@ -207,6 +208,17 @@ export function nfcKeys(ios, tv) {
  * "Specifying synonyms for your app name"). A watch app inherits none of them, so it copies the iPhone app's. */
 export const alternativeNames = (host) => host?.alternativeNames?.length ? { INAlternativeAppNames: host.alternativeNames.map(({ name, pronunciationHint }) =>
   ({ INAlternativeAppName: name, ...(pronunciationHint ? { INAlternativeAppNamePronunciationHint: pronunciationHint } : {}) })) } : {};
+
+/** StoreKit Ad Network attribution keys from `host.ios.adAttribution` (LLP 1069.008 D4, #2403): written only to the
+ * main iOS/iPadOS app bundle (not tvOS, App Clip, or macOS). */
+export function adAttributionKeys(ios, tv = false, clip = false) {
+  const ad = tv || clip ? {} : ios?.adAttribution ?? {};
+  const ids = ad.skAdNetworkIds;
+  return {
+    ...(ids?.length ? { SKAdNetworkItems: ids.map(id => ({ SKAdNetworkIdentifier: id })) } : {}),
+    ...(ad.reportEndpoint ? { NSAdvertisingAttributionReportEndpoint: ad.reportEndpoint } : {}),
+  };
+}
 
 /** The Info.plist keys a package's Apple implementation may declare in its `exact.json` `"plistKeys"`, by name, with
  * the one value each may take and the platforms whose plist takes it, as Android's `METADATA`
@@ -373,8 +385,9 @@ export function appleMetadataOwners() {
     [['ios'], ['GCSupportsGameMode']],
     [['ios'], ['UIApplicationShortcutItems']],
     [['macos'], ['ExactShortcutItems']],
+    [['ios', 'macos'], ['ExactSearchHiddenKinds']],
     [['ios'], ['NSAppClip']],
-    [['ios', 'macos'], ['ExactAppGroup', 'ExactAppIdentifier', 'ExactWidgetKinds', 'ExactWidgetEntities', 'ExactWidgetTypeScript', 'ExactWidgetGeneration', 'ExactKeychainAccessGroup', 'ExactWatchSync']],
+    [['ios', 'macos'], ['ExactAppGroup', 'ExactAppIdentifier', 'ExactWidgetKinds', 'ExactWidgetEntities', 'ExactWidgetParameters', 'ExactWidgetTypeScript', 'ExactWidgetGeneration', 'ExactKeychainAccessGroup', 'ExactWatchSync']],
     [['ios'], ['NSSupportsLiveActivities', 'NSSupportsLiveActivitiesFrequentUpdates']],
     [['macos'], ['ExactWidgetRequiresSecrets']],
     [['ios', 'macos'], ['ExactFirstFrameModules']],
@@ -432,6 +445,7 @@ export function appleMetadataOwners() {
   }
   add(hosts.ios.entitlements, ['aps-environment'], advice('device.push'));
   add(hosts.ios.entitlements, ['com.apple.developer.applesignin'], advice('auth.apple'));
+  add(hosts.ios.infoPlist, ['SKAdNetworkItems', 'NSAdvertisingAttributionReportEndpoint'], 'write `host.ios.adAttribution`');
   const hardened = readFileSync(new URL('../../runner/src/hardened.rs', import.meta.url), 'utf8');
   add(hosts.macos.entitlements, [...hardened.matchAll(/entitlement: "([^"]+)"/g)].map(m => m[1]));
   add(hosts.ios.infoPlist, ['WKApplication', 'WKCompanionAppBundleIdentifier', 'WKRunsIndependentlyOfCompanionApp']);
@@ -481,12 +495,36 @@ const vendorKeys = (manifest, platform) => {
  * reference, and its two unprefixed keys. */
 const APPLE_KEY = /^((NS|UI|LS|CF|UT|CA|GC|GK|MK|BG|WK|IN|NFC|ITS|SK|CK|AV|PH|QL|DT)[A-Z]|MinimumOSVersion$|BuildMachineOSBuild$)/;
 
+/** Semantic checks for `host.ios.adAttribution`: unique SKAdNetwork IDs and a bare HTTPS origin endpoint. */
+function adAttributionProblems(manifest) {
+  const ad = manifest?.host?.ios?.adAttribution;
+  if (!ad || typeof ad !== 'object' || Array.isArray(ad)) return [];
+  const problems = [];
+  if (Array.isArray(ad.skAdNetworkIds)) {
+    const seen = new Set();
+    for (const id of ad.skAdNetworkIds) {
+      if (typeof id !== 'string') continue;
+      if (seen.has(id)) problems.push(`host.ios.adAttribution.skAdNetworkIds: duplicate identifier ${JSON.stringify(id)}`);
+      seen.add(id);
+    }
+  }
+  if (typeof ad.reportEndpoint === 'string') {
+    let url = null;
+    try { url = new URL(ad.reportEndpoint); } catch {}
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash || !url.hostname.includes('.')) {
+      problems.push(`host.ios.adAttribution.reportEndpoint: expected an HTTPS origin (for example "https://example.com"), got ${JSON.stringify(ad.reportEndpoint)}`);
+    }
+  }
+  return problems;
+}
+
 /** The refusals of `host.ios.infoPlist` and `host.macos.infoPlist` keys that are not a vendor's: a key in Apple's
- * namespaces, an `Exact` key, or one the build writes itself. */
+ * namespaces, an `Exact` key, or one the build writes itself, plus `host.ios.adAttribution` semantic checks. */
 export function vendorPlistProblems(manifest) {
   return ['ios', 'macos'].flatMap(platform => Object.keys(vendorKeys(manifest, platform))
     .filter(key => APPLE_KEY.test(key) || key.startsWith('Exact') || appleMetadataOwners()[platform].infoPlist.has(key))
-    .map(key => `host.${platform}.infoPlist.${key}: refused; ${metadataAdvice(platform, 'infoPlist', key)}`));
+    .map(key => `host.${platform}.infoPlist.${key}: refused; ${metadataAdvice(platform, 'infoPlist', key)}`))
+    .concat(adAttributionProblems(manifest));
 }
 
 /** Add the vendor keys of `manifest` (`host.<platform>.infoPlist`; none for null) to `dict`, last. Refuse, naming the

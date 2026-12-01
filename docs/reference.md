@@ -957,7 +957,32 @@ that kind that the app last published with `setContentIndex`
 when the sheet opens, so the list is as fresh as the app's last publication.
 Publish again when the content changes, and publish an empty list when the
 person signs out. The entries are in the system's search too, as every
-content-index entry is.
+content-index entry is, unless the kind says `"search": false`
+(LLP 1126.005 D3):
+
+```json
+"intents": {"entities": {"shelf": {"title": "Shelf", "search": false}}}
+```
+
+Such a kind's entries serve widget rows, tool parameters and
+`contentIndexEntries` as before, and the app never gives them to Core
+Spotlight. Each still needs a `url` that starts with `/`, because a tool or
+the app may open it; name the page that lists or filters by it (Shelf's
+shelves open the library). An update that adds `"search": false` removes the
+kind's entries from Spotlight once, at the next launch, and one that removes it
+gives them to Spotlight again. Each change to such an entry asks Spotlight to
+delete it, which also removes one that a failed removal left there. On iOS and
+macOS a build that declares an entity kind links the content index whether or
+not it calls it, so the removal, and the return to search, also run for an
+update with no call left. Declaring the first kind is a binary compatibility
+input; adding another is not. Android has no system search for app content,
+so nothing changes there.
+
+If the stored content index cannot be read, cleanup waits for a successful
+read and retries at activation. Index mutations and `contentIndexEntries`
+refuse `InvalidStateError` while that file is unavailable; they preserve it
+rather than replacing it with an empty index. A failed Spotlight deletion
+stays pending until Spotlight confirms it.
 
 In the shape the field is `option<string>`: `none` until the person chooses, then
 the entry's `id`. The refresh receives the same field (`string | null` in
@@ -965,9 +990,50 @@ TypeScript) and decides what to show for `none` and for an id it does not know.
 Exact keeps a saved id when the published list no longer has it, so a list
 cleared at sign-out does not turn a chosen widget into an unchosen one.
 
+A kind may be declared `within` another, so that a row of it lists only the
+entries within the choice of a row of the other kind (LLP 1126.005 D2):
+
+```json
+"intents": {"entities": {"shelf": {"title": "Shelf"}, "book": {"title": "Book", "within": "shelf"}}},
+"widgets": [{"kind": "progress", "configuration": {"title": "Reading Progress", "parameters": [
+  {"name": "shelf", "type": "entity", "title": "Shelf", "entity": "shelf"},
+  {"name": "book", "type": "entity", "title": "Book", "entity": "book"}]}}]
+```
+
+The call that publishes the inner kind names each entry's parents with its
+`within` option, by the entry's id and the parents' ids, one or several. An
+entry the option does not name belongs to every parent, and one with an empty
+list to none. A call that leaves the option out publishes as before:
+
+```
+setContentIndex(kind="book", entries=lib.books.map(b => ContentDescription(id=b.id, kind=none, title=b.title,
+  description=some(b.author), category=none, icons=none, url=`/book/${b.id}`, apple=none)),
+  within=lib.books.map(b => ContentParents(id=b.id, within=[b.status])))
+addContentIndexEntry(description=entry, within=["reading"])
+```
+
+In a widget with both rows, the Book row's list and its search have only the
+entries within the chosen shelf; with no shelf chosen, or in a widget with no
+Shelf row, they have all. When the person chooses another shelf, Edit Widget
+clears the Book row. When the app later publishes the chosen book within
+another shelf, the refresh and the render receive `none` for the book until the
+person chooses again; a chosen id the list no longer has still passes, as above.
+The relation is the kind's, so every widget that offers both kinds gets it. The
+parent row comes first, and a widget has at most one row of the parent kind;
+the build refuses otherwise, and refuses a `within` that names an undeclared
+kind or makes a cycle. `setContentIndex` and `addContentIndexEntry` refuse a
+`within` with an empty id, and one for an entry the call does not publish
+(`TypeError`), on every host; they do not check that the parent ids exist,
+since the parent kind may be published later. `contentIndexEntries` answers
+the entries without their parents. On Apple the inner kind's
+query reads the parent row through
+[`IntentParameterDependency`](https://developer.apple.com/documentation/appintents/intentparameterdependency).
+A tool parameter of the inner kind lists every entry.
+
 Edit Widget on iOS and macOS offers the entries. watchOS and Android offer none:
 the field is `none` there, and a widget whose parameters are all entities has no
-choices on those hosts.
+choices on those hosts, so its refresh should show something with nothing
+chosen. Android keeps `within` in its mirror and does not use it.
 
 A configured widget's refresh receives the configuration too, as its second
 argument: a record with one field per parameter, in the order the injected shape
@@ -980,15 +1046,90 @@ configuration's placements in every family, and each render still reads its own
 values. On Android the argument is the defaults, as above, so a render there must
 not rely on the refresh having read its choice.
 
+The app can read the configurations of the widgets a person has placed with
+`placedWidgets` from `@exact/widgets`
+(LLP 1126.005 D4). A weather app can fetch only the cities placed widgets show:
+
+```
+use placedWidgets from "@exact/widgets"
+
+shape Placed
+  readAt: option<number>
+  placements: Rows[]
+
+component Trains
+  resource placed = placedWidgets(kind="next-trains") as shape Placed else empty()
+```
+
+`kind` is a literal that names a widget of `app.json` with a `configuration`,
+and `placements` holds the shape that widget's component, or one it uses,
+injects as `snapshot_configuration`; the build refuses anything else, in any
+source file of the app. An app reads each of its kinds with a resource of its
+own, each with that kind's shape.
+
+The answer is what the widget extension last read from WidgetKit:
+`placements` are the configurations of the kind's placed widgets in that read,
+and `readAt` is when the read started, in milliseconds since the Unix epoch,
+or `none` while there is no read of the kind's current rows. Each record has the
+values the refresh receives, entity rows included, after the rule for a row
+within another. The app applies that rule to the saved choices when it
+answers, so an entry it has published under another parent since is `none` at
+once. WidgetKit lists placements with the same choices once, and placements
+the rule makes equal are one record, so there is one record for each different
+configuration, not for each widget.
+
+On iOS and macOS, the extension starts the read when WidgetKit asks it for a
+timeline, from
+[`getCurrentConfigurations`](https://developer.apple.com/documentation/widgetkit/widgetcenter/getcurrentconfigurations(_:))
+and [`widgetConfigurationIntent(of:)`](https://developer.apple.com/documentation/widgetkit/widgetinfo/widgetconfigurationintent(of:)),
+without holding the timeline, and writes it to the App Group. It pings the
+app only when the placements change, so a read that changes only `readAt`
+reaches a resource the next time it asks. Within one extension process, a
+read that started earlier never replaces a later one: the process numbers its
+reads as they start, so two reads in the same millisecond, or a change to the
+clock during a read, do not change their order. A read of another process
+replaces the record, as a new process's reads come after an ended one's; if two
+processes read at once, the next read corrects the record. A record written for other
+rows (an update that renamed a row, changed a fixed row's values or default,
+or changed an entity row's kind or the row it follows) is not answered. The
+app reads the record when it becomes active, on the ping, which a suspended
+app does not receive, and when its published entries change. The first time a
+resource reads a kind during an activation, while the app is active, the app
+asks WidgetKit to reload that kind's timelines, so the extension reads again
+soon; WidgetKit does not count
+that reload against the widget's budget while the app is in the foreground.
+
+Each kind has its own placement record, so a write by another extension
+process for a different kind cannot erase it.
+
+`readAt` is when the list was read, not proof that it is still the placed
+set. The extension reads only when WidgetKit asks it for a timeline, so the
+list keeps what WidgetKit listed then until the next read:
+
+- Right after Edit Widget or a removal, WidgetKit can still list the
+  configuration that is gone, for up to about a minute (seen on iOS 27.2). A
+  read in that minute keeps it until a later read.
+- A removed widget runs no timeline, so the last widget of a kind stays in the
+  list until a widget of that kind runs a timeline again.
+- The system can suspend the extension before a read answers; the list then
+  waits for the next timeline.
+
+A read holds the configuration of the timeline it was started for, even when
+WidgetKit's list lacks it, and leaves out a placement whose settings do not
+decode. Other hosts have no implementation, and the resource keeps its
+`else`.
+
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value
 identifiers stable across updates; changing a title does not change a choice.
 A removed or renamed parameter is ignored, and a missing or removed value uses
 that parameter's current default. Other valid choices are retained. Reordering
 entries, parameters or values does not reassign a saved choice. The refresh
-receives a saved choice by the same rules. Not supported: choices computed when
-Edit Widget opens, entities that are not content-index entries, an image for an
-entry, and a parameter whose choices depend on another's.
+receives a saved choice by the same rules. A kind's `within` is generated Swift
+too; adding it keeps saved choices. Not supported: choices computed when Edit
+Widget opens, entities that are not content-index entries, an image for an
+entry, a parameter whose choices depend on a fixed `enum` row, and a default
+entry for an entity row.
 
 `component` and the `props` shape are declared or imported by `app.contract`;
 every component prop must match a field of that shape. `preview` supplies all
@@ -2167,6 +2308,8 @@ An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity
 
 For Android package visibility, put `"queries": [{"action": "android.intent.action.TTS_SERVICE"}]` in `host.android`. Entries take `{package}`, `{action}` or `{action, scheme}` under the same allow-list as a bound package's `manifest.queries`. The APK merges matching entries once. A package with a Kotlin POI car service declares `manifest.carAppService` in its Android implementation. [Android module implementations](../host/android/README.md#module-implementations-llp-1133001-d5)
 
+Exact owns Android's backup rules (`@xml/exact_backup` and `@xml/exact_data_extraction`, with `tools:replace` on `<application>`) so a third-party AAR's backup rule cannot break the manifest merge or drop the built-in `file/exact-presence/` exclusion (LLP 1133.010 D6). To exclude additional files or preferences from both Auto Backup and Android 12+ cloud backup / device transfer, add `"backupExclude": [{"domain": "sharedpref", "path": "appsflyer-data.xml"}]` in `host.android` (allowed domains: `root`, `file`, `database`, `sharedpref`, `external`). To suppress an AAR's auto-initializing `ContentProvider` (such as `io.sentry.android.core.SentryInitProvider`) so your code initializes the SDK after startup, add its fully-qualified class name to `"removeProviders"` in `host.android` (LLP 1133.030 D9). Exact's own providers (`dev.exact.*`), platform providers (`android.*`), `androidx.startup.InitializationProvider`, and bound packages' own classes cannot be removed. Both keys are binary inputs.
+
 `EXACT_BUILD_NUMBER` sets Android's `versionCode` (1 by default, an integer
 from 1 through 2100000000); `EXACT_VERSION` sets `versionName` (0.1.0 by
 default). The app reads their baked strings as `buildNumber` and `version`
@@ -2389,7 +2532,11 @@ language in its head, including on static hosting.
 ### When a staged update applies
 
 - `next-launch`: the next cold launch boots it; `deliveryActivate()` applies
-  it sooner.
+  it sooner. To gate foreground applies around a long activity (such as a voice
+  call) while keeping cold-launch activation as a safety net, use `next-launch`
+  and call `deliveryActivate()` from a gated `change` task when `staged` is true
+  and the activity is idle (an ask already queued behind in-flight requests
+  still applies once those requests finish).
 - `app-decides`: only `deliveryActivate()` applies it. No launch boots it,
   and `staged` stays true across launches.
 - `immediate`: it applies as soon as a check stages it while the app is in
@@ -2397,7 +2544,14 @@ language in its head, including on static hosting.
 
 Applying an update while the app runs (`deliveryActivate()`, `immediate`)
 waits until no request is in flight when the update carries a data module,
-as every update of an app with `app.ts` does. A resource still loading, a
+as every update of an app with `app.ts` does, and while any mounted element in
+a live session sets `deliveryHold=true` (or an active `@exact/calls` call,
+`@exact/speech-recognition` session, `@exact/recording` take, or live
+`@exact/media-capture` track is running; reported as hold reason `"app"`).
+`deliveryHold` is mounted-scoped rather than displayed-scoped, so an active
+call in an unselected tab or covered route keeps its hold until the element
+unmounts or its binding becomes `false`; it never blocks cold-launch activation
+or manual developer reloads. A resource still loading, a
 mutation still sending and a stream that has not delivered its first value
 are in flight; a stream that has is not. The running app keeps the ask and
 applies the update when the requests finish or are cancelled, without a
@@ -2407,8 +2561,9 @@ update for as long as the app runs. The next cold launch boots it under
 `next-launch` and `immediate`; under `app-decides` it is still staged and
 waits for `deliveryActivate()` again. An update without a data module applies
 with requests in flight. Every host also waits while text is being composed,
-a pointer is down or a gesture is under way, including an interactive Back,
-and applies the update when that ends, without a second `deliveryActivate()`.
+a pointer is down, a scroll is decelerating or a gesture is under way, including
+an interactive Back, and applies the update when that ends, without a second
+`deliveryActivate()`.
 
 A check runs when the app comes to the foreground, at most once a minute,
 and every `deploy.check.interval` seconds (900 by default) while it stays
@@ -2656,6 +2811,22 @@ keys, the ones a library the app links reads from its bundle:
   says so. They do not move the compatibility id, so installed binaries keep taking
   updates. The deploy table and the install page list each key under what the app
   can reach.
+
+For Apple's SKAdNetwork attribution keys on iOS (`SKAdNetworkItems` and
+`NSAdvertisingAttributionReportEndpoint`), use `host.ios.adAttribution` instead of
+`host.ios.infoPlist`:
+
+```json
+"host": { "ios": { "adAttribution": {
+  "skAdNetworkIds": ["v9wttpbfk9.skadnetwork"],
+  "reportEndpoint": "https://example.com"
+} } }
+```
+
+Each identifier in `skAdNetworkIds` must be unique and lowercase (`<id>.skadnetwork`),
+and `reportEndpoint` must be a bare `https://` origin. Both keys are written only to the
+main iOS/iPadOS app bundle (never tvOS, App Clip, or macOS), listed in the reach table,
+and recorded as binary inputs.
 
 ### Language and direction on macOS
 
@@ -3049,9 +3220,10 @@ unavailable backdrop: opaque content samples normally while bare or
 translucent glass pixels refuse. Inside a glass group (`NSGlassEffectContainerView`),
 direct glass members composite above ordinary group siblings and potential merge bridges
 within `spacing` refuse conservatively. If a point needs missing pixels, the reply
-names the node and the reason. An opaque cover can still be sampled. On iOS 27
-the layer renderer clips native extended-range gradients and omits layer
-shadows.
+names the node and the reason. An opaque cover can still be sampled. On iOS,
+where Core Animation's layer renderer clips a gradient's extended-range colors
+and leaves box shadows out, the host draws both itself, so a sample reads them
+as the screen shows them.
 
 On iOS and the JS web target, `check` and `verify` count the part of
 `-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
@@ -3391,7 +3563,16 @@ screenshot of a development build (a simulator screenshot service such as Exact 
 whose emulated clock can overrun budgets a device keeps). The budgets, the refusal and the
 console line are unchanged.
 The runner never retries a stream message
-that overruns.
+that overruns. When the turn's microtask drain contributed measurable CPU time
+or ran steps owned outside the current answer, the overrun message appends the
+call-versus-drain split and foreign step count. On every native turn overrun —
+including a resource's first retried overrun in a release build — the data
+module's global also receives an `error` event (LLP 1175 D2) after the refused
+turn ends: `event.error` is an `Error` with `name === "OverrunError"` and
+`source`, `ownMs`, `wallMs`, and `budgetMs` (never arguments or values), so an
+`addEventListener("error", …)` listener can report single overruns with the same
+plain-HTTP reporting `fetch` (and cancel platform logging with
+`event.preventDefault()`); an overrun inside a reporting listener never recurses.
 The host asks a yielded answer again at once, in its place among the source's
 requests, with no work and no clock, so an agent's `clock settle` runs it to its
 end without moving the clock. The browser keeps no such budget and
@@ -3865,7 +4046,9 @@ mapped value commits. Until a mapper settles, the messages after it, and
 the end, wait, so they are mapped in the order they arrived and a later
 message's mapper call never overtakes an earlier one's. Natively its later
 turns are an answer's: each `await scheduler.yield()` ends one, and the next
-has a budget of its own. A rejection is a throw: it ends the stream with that
+has a budget of its own. Work that a synchronous mapper leaves running has no
+turns of its own; return a promise (an `async` mapper) to give its yields host
+turns. A rejection is a throw: it ends the stream with that
 error and the resource keeps its last value. A stream let go (new arguments,
 `refresh`) lets go the call still pending, whose `scheduler.yield()` rejects
 with an `AbortError`. A mapper may await promises and `scheduler.yield()`;

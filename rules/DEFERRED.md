@@ -44,7 +44,7 @@ substreams with dedicated `clock_reader` and module-sticky bake/SSR taint (hard-
 `typescriptRuntime` bump (19). Still out on Exact2: actor-owned `WebSocket`/`EventSource`/
 `setInterval` (reserved for Exact3 LLP 1192) and global `Buffer`.
 
-**iPad split views (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0).** LLP 1127 D19. An iPad tab splits only when its first route says `navigationSplit="split"`. The untabbed directory default stays automatic. Column counts, display mode, split behaviour, compact column, column width controls and a split event wait for an app that needs them. A presented route as the root of a split is deferred.
+**iPad split views (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0; amended 2026-11-30, `#2375`).** LLP 1127 D19. An iPad tab splits only when its first route says `navigationSplit="split"` or a literal width in px (`1..=999999`). The untabbed directory default stays automatic. Column counts, display mode, split behaviour, compact column, authored split breakpoints and a split event wait for an app that needs them. A presented route as the root of a split is deferred.
 
 **Expanded (James, 2026-11-24: "We can make the ruling"):** `swipe=action`
 with `swipe-flick` (LLP 1057.001 §8), the platform's discrete swipe in one
@@ -721,6 +721,19 @@ The Expo Services Active Users widget can list the person’s projects. Edit
 Widget reads the list the app published to the App Group. Its refresh and
 render receive the selected ID. Computing options in the extension, images,
 dependent parameters and entity choices on watchOS and Android stay deferred.
+
+**Expanded (Charlie, 2026-11-29, #2089, "waiver is ok, granted"; LLP 1126.005):**
+On iOS and macOS, a content-index kind may be `within` another, and a widget's
+row of it lists only the entries within its parent row's choice; a kind may be
+kept out of the system's search with `"search": false`; and the app reads the
+configurations of its placed widgets of a kind with `placedWidgets`
+(`@exact/widgets`). Consumer: the Expo Services app's Observe widgets, whose
+Environment row must list the chosen project's environments, whose
+environments must not appear in Spotlight, and whose background fetch must ask
+only for what placed widgets show. Still deferred:
+computing options in the extension, images, a default entry for an entity
+row, a row that follows a fixed `enum` row, entity choices and `within` on
+watchOS and Android, and placed widgets on Android and the watch.
 
 **Expanded (Charlie, 2026-11-18, #710, "the `rules/DEFERRED.md` waiver is
 granted"; LLP 1126.004):** controls, a button the system draws outside the
@@ -1779,14 +1792,24 @@ reading. Nothing that isn't HTML is added by it.
   by the lines `device.microphone-background` and `device.calls`, which
   also derive iOS's `audio` mode; `@exact/calls`, the system's call screen
   through CallKit and Core-Telecom and Media Session's call actions on the
-  web. Consumer: the recorder's background takes; Harmony's test call,
-  which stays out of App Store builds until a real call transport exists
-  (question 4). Unblocks a take that goes on while the person uses another
-  app or locks the phone, and a call in the system's call screen, without
-  app Swift or Kotlin. Take: none named; the ruling is its own waiver.
-  Still refused (LLP 1133.033 §11): foreground services for an app's own
-  work, ringing an app that is not running (PushKit, FCM), a call's media
-  transport, and the rest of §11's list.
+  web. Consumer: the recorder's background takes; Harmony's test call
+  (development-scoped via `development device.calls`). Unblocks a take that
+  goes on while the person uses another app or locks the phone, and a call in
+  the system's call screen, without app Swift or Kotlin. Take: none named; the
+  ruling is its own waiver. Still refused (LLP 1133.033 §11): foreground
+  services for an app's own work, a call's media transport, and the rest of
+  §11's list.
+- **Expanded (Charlie, 2026-12-01, waived; LLP 1133.033 D12, expo/exact#2348):**
+  `device.calls` admitted unconditionally in production builds (apps with
+  test-only calls scope the line with `development`), and host-owned incoming-call
+  push wake waived and admitted (PushKit + CallKit on iOS first, Android
+  high-priority FCM `exact-call` follow-up) together with a sticky Tier-3
+  `AVAudioSession` activation/deactivation hook on `@exact/calls` for app-own
+  call transports (`RTCAudioSession` with `useManualAudio = true`). Consumer:
+  calling app with an app-own WebRTC Swift module (`expo/exact#2348`). Take:
+  none named; push's own ruling (Q7's precondition) has already landed. Still
+  refused: app-own Swift launch hooks that own `PKPushRegistry` or a second
+  `CXProvider`, and a built-in call media transport.
 - **Expanded (Charlie, 2026-11-27, waived; LLP 1156.008.001 B2):** host-owned
   `device.geolocation-service` foreground location service on Android
   (`ForegroundService.Location` with `FOREGROUND_SERVICE_LOCATION`, deriving iOS's

@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 mod android;
 #[path = "compat_routes.rs"]
 mod routes;
+#[path = "compat_widgets.rs"]
+mod widgets;
 pub(crate) use android::{android_linked, android_uses, plan_extensions};
 
 /// The C ABI's header, whose `EXACT_ABI_VERSION` is one of the numbers.
@@ -103,7 +105,8 @@ pub(crate) const RUST_ABI: u32 = exact_logic_abi::ABI;
 /// 20: `fetch`'s `exactStreamOpen` (LLP 1016.000 D12), which an older prelude would ignore,
 /// delivering no `open` head event when an HTTP stream opens.
 /// 21: `acknowledgeShare(id)` (LLP 1133.024 D3), which an older prelude does not expose.
-pub(crate) const TYPESCRIPT_RUNTIME: u32 = 21;
+/// 22: `exactProcess()` (LLP 1133.000 §2, #2380), which an older prelude does not expose.
+pub(crate) const TYPESCRIPT_RUNTIME: u32 = 22;
 
 /// What each runtime past the first added that a bundle names to use (see
 /// [`TYPESCRIPT_RUNTIME`]): a `fetch` option an older prelude would ignore,
@@ -114,7 +117,8 @@ pub(crate) const TYPESCRIPT_RUNTIME: u32 = 21;
 /// `Response` now needs 8, as do constructors whose readable side can become
 /// a request body. `structuredClone` names none of them. 10 is read from the
 /// grants, not the bundle.
-const RUNTIME_OPTIONS: [(u32, &str); 38] = [
+const RUNTIME_OPTIONS: [(u32, &str); 39] = [
+    (22, "exactProcess"),
     (21, "acknowledgeShare"),
     (20, "exactStreamOpen"),
     (19, "FormData"),
@@ -231,6 +235,8 @@ pub struct Compat {
     pub reach: serde_json::Value,
     /// The binary's painter choice, outside the compatibility hash (LLP 1030 D3a).
     pub painter: Option<&'static str>,
+    /// The Windows shell extends content into its native title bar.
+    pub window_controls_overlay: bool,
     /// The manifest declares the game engine; outside the compatibility hash (LLP 1149 D12).
     pub game: bool,
     /// The app's sources hand the executor work no grant names (LLP 1047.001
@@ -280,6 +286,9 @@ impl Compat {
         if let Some(painter) = self.painter {
             s.push_str(",\"painter\":");
             canonical(&serde_json::json!(painter), &mut s);
+        }
+        if self.window_controls_overlay {
+            s.push_str(",\"windowControlsOverlay\":true");
         }
         if self.game {
             s.push_str(",\"game\":true");
@@ -903,13 +912,7 @@ pub(crate) fn compatibility_with_trust(
             inputs["shortcuts"] = shortcuts.clone();
         }
     }
-    let widgets = manifest.widgets()?;
-    if !widgets.is_empty() {
-        inputs["widgets"] = json!(widgets
-            .iter()
-            .map(|w| json!({"kind":w.kind,"families":w.families,"watchFamilies":w.watch_families,"requiresSecrets":w.requires_secrets,"title":w.title,"description":w.description,"configuration":w.configuration.as_ref().map(contract::Configuration::json)}))
-            .collect::<Vec<_>>());
-    }
+    widgets::apply(&mut inputs, manifest, module_platform)?;
     let activities = manifest.live_activities()?;
     if !activities.is_empty() {
         inputs["liveActivities"] = json!(activities.iter().map(|a| json!({
@@ -959,6 +962,21 @@ pub(crate) fn compatibility_with_trust(
             "buildNumber": version("EXACT_BUILD_NUMBER", "1")? }),
         reach: serde_json::Value::Null,
         painter: manifest.painter(platform)?,
+        window_controls_overlay: platform == "windows"
+            && manifest
+                .json
+                .get("display_override")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|mode| {
+                    matches!(
+                        *mode,
+                        "window-controls-overlay" | "standalone" | "minimal-ui" | "browser"
+                    )
+                })
+                == Some("window-controls-overlay"),
         game: manifest
             .json
             .get("game")

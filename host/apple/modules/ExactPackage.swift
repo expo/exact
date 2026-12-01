@@ -356,6 +356,7 @@ public final class ExactPackageContext {
     public let shortcuts = ExactShortcutStore()
     /// The host's content index mirror (LLP 1133.023 D4, D15 item 2).
     public let contentIndex = ExactContentIndexStore()
+    public let placedWidgets = ExactWidgetPlacements()
     /// The process's pad slots (LLP 1133.022 D10 item 1); nil on a host
     /// older than them, where a pad module reads no pads (item 4).
     public let pads: ExactPads?
@@ -546,6 +547,16 @@ public final class ExactPackageContext {
         NotificationCenter.default.post(name: Notification.Name("exact.leave"), object: ask)
         return ask["allow"] as? Bool ?? true
     }
+
+    /// Hold warm OTA replacements (`"app"`) while an active call, recording,
+    /// capture track, or dictation owned by this package is running (LLP 1030.003 D5).
+    /// Always release (`held: false`) on end and `deinit`. Main thread.
+    public func holdReplacement(_ held: Bool, key: String) {
+        NotificationCenter.default.post(
+            name: Notification.Name("exact.replacement.hold"),
+            object: ["session": label, "key": key, "held": held] as [String: Any]
+        )
+    }
 }
 
 /// The session's window (`ExactPackageContext.presentation`).
@@ -723,13 +734,28 @@ public final class ExactContentIndexStore {
         return answer["taken"] == nil ? "NotSupportedError" : answer["error"] as? String
     }
     /// The entries of `kind` replaced by `entries`, in their order.
-    public func set(kind: String?, entries: [[String: Any]]) -> String? {
-        change("set", ["kind": kind as Any, "entries": entries])
+    public func set(kind: String?, entries: [[String: Any]], within: Any? = nil) -> String? {
+        change("set", ["kind": kind as Any, "entries": entries, "within": within ?? NSNull()])
     }
-    public func add(_ entry: [String: Any]) -> String? { change("add", ["entry": entry]) }
-    public func delete(id: String) { _ = post("delete", ["id": id]) }
+    public func add(_ entry: [String: Any], within: Any? = nil) -> String? { change("add", ["entry": entry, "within": within ?? NSNull()]) }
+    @discardableResult public func delete(id: String) -> String? { change("delete", ["id": id]) }
     /// Every entry, in the order the app set them.
-    public var entries: [[String: Any]] { post("entries", [:])["entries"] as? [[String: Any]] ?? [] }
+    public var entries: [[String: Any]] {
+        get throws {
+            let answer = post("entries", [:])
+            if let error = answer["error"] as? String { throw NSError(domain: error, code: 1) }
+            return answer["entries"] as? [[String: Any]] ?? []
+        }
+    }
+}
+
+public final class ExactWidgetPlacements {
+    public static let changed = Notification.Name("exact.widgets.placementsChanged")
+    public func answer(kind: String, reply: @escaping ([String: Any]) -> Void) {
+        let body = NSMutableDictionary(dictionary: ["kind": kind, "reply": reply])
+        NotificationCenter.default.post(name: Notification.Name("exact.widgets.placed"), object: body)
+        if body["taken"] == nil { reply(["readAt": NSNull(), "placements": [Any]()]) }
+    }
 }
 
 /// The host's background `URLSession`s and their durable records (LLP

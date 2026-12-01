@@ -235,10 +235,14 @@ package final class Presenter {
     package var keyboardTop: CGFloat?
     /// Latest shown keyboard end frame in screen coordinates, used as a fallback until `keyboardLayoutGuide` populates (#2308).
     package var keyboardEndFrame: CGRect?
-    /// A reveal of the focused editor an interactive keyboard drag held (`keyboardDragEnded`).
+    /// A reveal of the focused editor an interactive keyboard drag held (`payOwedReveal`).
     var revealOwed = false
-    /// The first root, as of the last batch.
-    private(set) weak var documentRoot: NodeView?
+    /// The scroll views bound to this presenter's nodes (`KeyboardDrag.bind`), each held by its scroll view.
+    let keyboardDrags = NSHashTable<KeyboardDrag>.weakObjects()
+    /// The first root, as of the last batch, whose overflow the session's page scrolls.
+    private(set) weak var documentRoot: NodeView? {
+        didSet { KeyboardDrag.bind(viewport, to: documentRoot) } // A destroyed root has already read nil
+    }
     private var aspectFitWord: String? // the first root's `-exact-safe-area-aspect-fit` as last read (LLP 1123 D16)
     /// The safe-area insets the kernel was given (LLP 1008 §9): the
     /// screen's under `viewport-fit=cover`, zero when the viewport is the
@@ -279,10 +283,6 @@ package final class Presenter {
         // after the commit, or they show without it (LLP 1050.000 D1).
         collections.rescued = { [unowned self] in paintVisibleText() }
         textRasters.slotFreed = { [unowned self] in scrollPump.textSlotFreed() }
-        viewport.keyboardDismissMode = .interactive
-        #if os(iOS)
-        KeyboardDrag.watch(viewport) { [weak self] in self?.documentRoot }
-        #endif
         viewport.contentInsetAdjustmentBehavior = .never
         viewport.backgroundColor = .platformBackground(in: root)
     }
@@ -401,7 +401,7 @@ package final class Presenter {
         for id in Array(leaving.keys) { _ = endExit(id) }
         views.values.forEach { $0.forget() }
         root.subviews.forEach { $0.removeFromSuperview() }
-        chrome = ChromeIndex()
+        chrome = ChromeIndex(); documentRoot = nil
         AriaCarriers.forget(presenter: self)
         views.removeAll(); inlineOwners.removeAll()
         stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
@@ -717,7 +717,7 @@ package final class Presenter {
     private(set) var pressPoint: CGPoint?
     /// `at`: the touch's point in the window.
     package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, bubbled: Bool = false) {
-        navigation.finishBootOwner()
+        fieldSelections.flush(); navigation.finishBootOwner()
         let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
         defer { finishActivation?() }
         pressHeld = held; pressPoint = at.map(client); defer { pressHeld = ""; pressPoint = nil }
@@ -800,7 +800,7 @@ package final class Presenter {
             send(view.id) { [self] in onHover?(view.id, false) }
         }
     }
-    package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in onKey?(id, press) } }
+    package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in fieldSelections.flush(); onKey?(id, press) } }
     /// An event of `kind` with its line at node `id`: a clipboard's, a popover's toggle, a drag's (LLP 1094.001 D1).
     /// False when no node `id` is there to hear it.
     @discardableResult package func clipboard(_ id: UInt32, _ kind: UInt32, _ text: String) -> Bool {
@@ -1235,6 +1235,7 @@ package final class Presenter {
         groupedLists?.sync(changed: changed)
         if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
         if !rowFill { pageGeometryOwed = false; reachPageEdges() } // a list mounted now reaches its bands too
+        owners.writeScrollers()
         if !flightHost.isEmpty { flightHost.batchApplied() }
         #if os(tvOS)
         menuKey.sync()

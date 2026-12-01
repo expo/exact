@@ -22,13 +22,6 @@ extension RouteController: RouteSurface {
         nil
         #endif
     }
-    var searchBarEditing: Bool {
-        #if os(iOS)
-        search?.controller.searchBar.searchTextField.isEditing == true
-        #else
-        false
-        #endif
-    }
     var hosting: (any NavigationHosting)? { host }
     #if os(iOS)
     func bandEdges(top: UIScrollView?, bottom: UIScrollView?) {
@@ -79,6 +72,22 @@ extension NavigationHost: NavigationHosting {
         if let results = pairedSearch?.results, results.root === view { return results.owner?.node }
         #endif
         return nil
+    }
+
+    var searchResultsMount: (root: NodeView, mount: UIView)? {
+        #if os(iOS)
+        pairedSearch?.results?.block.map { ($0.root, $0.view) }
+        #else
+        nil
+        #endif
+    }
+
+    func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? {
+        #if os(iOS)
+        pairedSearch?.results?.sampleAsOwner()
+        #else
+        nil
+        #endif
     }
 
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? {
@@ -151,6 +160,20 @@ extension NavigationHost: NavigationHosting {
         return nil
         #endif
     }
+    func pairedFallback(in view: UIView) -> (bottom: CGFloat, field: CGRect?)? {
+        #if os(iOS)
+        guard let split, let search = split.pairedSearch, search.results?.visible != true,
+              let route = ViewPresentation.controller(for: view) as? RouteController, route.surface === view,
+              let nav = route.navigationController, split.holds(nav), let occupancy = searchOccupancy(in: view),
+              let stack = nav.viewIfLoaded, stack.window === view.window else { return nil }
+        let foot = stack.convert(CGPoint(x: stack.bounds.minX, y: stack.bounds.maxY - stack.safeAreaInsets.bottom), to: view)
+        let field = occupancy.bar.isNull || route.node.props["keyboardAvoidance"] == "none" ? nil : occupancy.bar
+        return (max(0, view.bounds.maxY - foot.y), field)
+        #else
+        return nil
+        #endif
+    }
+
     func searchContentBlock(in view: UIView) -> CGRect? {
         #if os(iOS)
         guard let split, presenter.keyboardPolicy == "resizes-content",
