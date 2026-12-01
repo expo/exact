@@ -33,7 +33,7 @@ mod service;
 mod session_end;
 mod theme;
 #[allow(unsafe_code)]
-mod titlebar;
+pub(crate) mod titlebar;
 mod tray;
 use frames::{next_frame_deadline, presentation_resumes, FrameSchedule};
 use theme::system_theme;

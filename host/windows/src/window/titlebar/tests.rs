@@ -8,12 +8,12 @@ unsafe extern "system" fn apply_suggested_size(
     wp: WPARAM,
     lp: LPARAM,
     id: usize,
-    _: usize,
+    app: usize,
 ) -> LRESULT {
     unsafe {
         if msg == WM_DPICHANGED {
             let rect = &*(lp as *const RECT);
-            return SetWindowPos(
+            let sized = SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
                 0,
@@ -21,7 +21,11 @@ unsafe extern "system" fn apply_suggested_size(
                 rect.right - rect.left,
                 rect.bottom - rect.top,
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            ) as LRESULT;
+            );
+            // Handle the resulting resize before the outer DPI message returns.
+            let app = &*(app as *const std::cell::RefCell<crate::window::App<()>>);
+            app.borrow_mut().resized();
+            return sized as LRESULT;
         }
         if msg == WM_NCDESTROY {
             RemoveWindowSubclass(hwnd, Some(apply_suggested_size), id);
@@ -34,53 +38,65 @@ unsafe extern "system" fn apply_suggested_size(
 #[ignore = "requires a native Windows desktop"]
 #[allow(deprecated)]
 fn native_overlay_hit_test_follows_authored_drag_and_slop() {
-    use exact_painted::presenter::PainterChoice;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SWP_SHOWWINDOW;
+    use crate::accessibility::Event;
+    use std::{cell::RefCell, time::Duration};
     use winit::{
-        dpi::LogicalSize, event_loop::EventLoop, platform::windows::EventLoopBuilderExtWindows,
+        event_loop::EventLoop,
+        platform::{pump_events::EventLoopExtPumpEvents, windows::EventLoopBuilderExtWindows},
     };
 
-    let events = EventLoop::builder().with_any_thread(true).build().unwrap();
-    let window = events
-        .create_window(
-            Window::default_attributes()
-                .with_visible(false)
-                .with_inner_size(LogicalSize::new(440., 200.)),
-        )
+    let mut events = EventLoop::<Event>::with_user_event()
+        .with_any_thread(true)
+        .build()
         .unwrap();
-    let hwnd = super::hwnd(&window).unwrap();
-    unsafe {
-        assert_ne!(SetWindowSubclass(hwnd, Some(apply_suggested_size), 0, 0), 0);
-    }
     let plan = contract::compile(r#"component App
   view
     row width="env(titlebar-area-width, 100%)" height=100 margin-left="env(titlebar-area-x, 0px)" app-region="drag"
       box width=48 height=90 app-region="no-drag" -exact-hit-slop-right=8
 "#).unwrap().encode();
-    let (presenter, error) = Presenter::boot_with(
-        &plan,
-        (),
-        (440., 200.),
-        window.scale_factor() as f32,
-        Default::default(),
-        PainterChoice::Cpu,
-    )
-    .unwrap();
-    assert!(error.is_none());
-    let presenter = Rc::new(std::cell::RefCell::new(presenter));
-    let weak = Rc::downgrade(&presenter);
-    let bar = TitleBar::install(
-        &window,
-        r#"{"windowControlsOverlay":true}"#,
-        &mut *presenter.borrow_mut(),
-        move |x, y| {
-            weak.upgrade()
-                .is_some_and(|p| p.try_borrow().is_ok_and(|p| p.window_drag_hit(x, y)))
-        },
-    )
-    .unwrap()
-    .expect("overlay installed");
-    assert!(bar.frame.enabled.get());
+    let compat = r#"{"windowControlsOverlay":true,"painter":"cpu"}"#;
+    let mut app = crate::window::tests::windowless_app(events.create_proxy(), &plan);
+    app.config = crate::window::Config::from_env(&plan, compat);
+    app.config.size = (440., 200.);
+    app.direct = false;
+    app.painter = crate::window::PainterBoot::windows::<false>(compat);
+    let app = Rc::new(RefCell::new(app));
+    app.borrow_mut().own_app = Rc::downgrade(&app);
+    let mut native = crate::window::file_drop::Window::new(app.clone());
+    events.pump_app_events(Some(Duration::ZERO), &mut native);
+    let window = app.borrow().window.clone().expect("window started");
+    let hwnd = super::hwnd(&window).unwrap();
+    assert!(app.borrow().titlebar.is_some());
+    assert!(overlay_enabled(hwnd));
+
+    // Place the synthetic DPI size handler below the production subclass.
+    // Keep the production callback's reference until WM_NCDESTROY.
+    unsafe {
+        let mut data = 0;
+        assert_ne!(GetWindowSubclass(hwnd, Some(message), 0, &mut data), 0);
+        assert_ne!(RemoveWindowSubclass(hwnd, Some(message), 0), 0);
+        assert_ne!(
+            SetWindowSubclass(
+                hwnd,
+                Some(apply_suggested_size),
+                0,
+                Rc::as_ptr(&app) as usize
+            ),
+            0
+        );
+        assert_ne!(SetWindowSubclass(hwnd, Some(message), 0, data), 0);
+    }
+    let mut hidden = crate::placement::test_frame(hwnd).unwrap();
+    assert_eq!(hidden.margins[1], 0);
+    hidden.on_screen = false;
+    hidden.dpi = 192;
+    hidden.monitor_dpi = 96;
+    let shown = crate::placement::shown(&hidden, (1., 1.));
+    assert_eq!(shown.client.origin[1], shown.outer[1]);
+    assert_eq!(
+        shown.outer[3] - shown.outer[1] - hidden.margins[3],
+        (f64::from(hidden.client[3] - hidden.client[1]) / 2.).round() as i32
+    );
     let inner_height = window.inner_size().height as i32;
     let outer = window.outer_size();
     // A synthetic message doesn't change this HWND's monitor DPI. Windows
@@ -120,35 +136,37 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
             );
         }
         assert_eq!(window.inner_size().height as i32, expected);
-        assert_eq!(bar.frame.dpi_caption.get(), 0);
-    }
-    unsafe {
-        assert_ne!(
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE
-            ),
+        assert_eq!(
+            app.borrow()
+                .titlebar
+                .as_ref()
+                .unwrap()
+                .frame
+                .dpi_caption
+                .get(),
             0
         );
     }
-    bar.fit(&window, &mut *presenter.borrow_mut()).unwrap();
-    let geometry = bar.frame.geometry.get().unwrap();
+    let geometry = app
+        .borrow()
+        .titlebar
+        .as_ref()
+        .unwrap()
+        .frame
+        .geometry
+        .get()
+        .unwrap();
     let size = window.inner_size();
     let scale = geometry.dpi as f32 / 96.;
-    assert_eq!(
-        presenter.borrow_mut().resize_scaled(
-            size.width as f32 / scale,
-            size.height as f32 / scale,
-            scale
-        ),
-        None
-    );
-    presenter.borrow_mut().frame();
+    {
+        let mut state = app.borrow_mut();
+        let p = state.presenter.as_mut().unwrap();
+        assert_eq!(
+            p.resize_scaled(size.width as f32 / scale, size.height as f32 / scale, scale),
+            None
+        );
+        p.frame();
+    }
     let mut client = RECT::default();
     unsafe {
         assert_ne!(GetClientRect(hwnd, &mut client), 0);
@@ -160,8 +178,11 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
         let coordinates = (x as u16 as u32) | ((y as u16 as u32) << 16);
         unsafe { SendMessageW(hwnd, WM_NCHITTEST, 0, coordinates as LPARAM) }
     };
-    let area = presenter
+    let area = app
         .borrow()
+        .presenter
+        .as_ref()
+        .unwrap()
         .host()
         .kernel()
         .env()
@@ -170,21 +191,56 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
     assert!(area.height < 80.);
     assert_eq!(classify(area.x + 52., 80.), HTCLIENT as LRESULT);
     assert_eq!(classify(area.x + 120., 80.), HTCAPTION as LRESULT);
-    let held = presenter.borrow_mut();
+    let held = app.borrow_mut();
     assert_eq!(classify(area.x + 120., 80.), HTCLIENT as LRESULT);
     drop(held);
 
     let plain = contract::compile("component App\n  view\n    view\n")
         .unwrap()
         .encode();
-    presenter.borrow_mut().reload(&plain, ()).unwrap();
+    {
+        let mut state = app.borrow_mut();
+        let presenter = state.presenter.as_mut().unwrap();
+        presenter.reload(&plain, ()).unwrap();
+        assert_eq!(presenter.host().kernel().env().titlebar_area, Some(area));
+    }
+    let suggested = RECT {
+        right: outer.width as i32,
+        bottom: outer.height as i32,
+        ..Default::default()
+    };
+    unsafe {
+        assert_ne!(
+            SendMessageW(
+                hwnd,
+                WM_DPICHANGED,
+                192 | (192 << 16),
+                (&suggested as *const RECT) as LPARAM,
+            ),
+            0
+        );
+    }
+    assert!(!overlay_enabled(hwnd));
+    let state = app.borrow();
+    assert!(state
+        .titlebar
+        .as_ref()
+        .unwrap()
+        .frame
+        .geometry
+        .get()
+        .is_none());
     assert_eq!(
-        presenter.borrow().host().kernel().env().titlebar_area,
-        Some(area)
+        state
+            .presenter
+            .as_ref()
+            .unwrap()
+            .host()
+            .kernel()
+            .env()
+            .titlebar_area,
+        None
     );
-    bar.fit(&window, &mut *presenter.borrow_mut()).unwrap();
-    assert!(!bar.frame.enabled.get());
-    assert_eq!(presenter.borrow().host().kernel().env().titlebar_area, None);
 }
 
 #[test]
@@ -257,5 +313,16 @@ fn a_close_only_measurement_reserves_room_for_three_buttons() {
         let bounds = caption_bounds(group, &buttons).unwrap();
         assert_eq!([bounds.left, bounds.right], expected);
         assert_eq!([bounds.top, bounds.bottom], [0, 56]);
+        let geometry = Geometry {
+            area: RECT::default(),
+            buttons: Some([bounds.left, bounds.top, bounds.right, bounds.bottom]),
+            maximized_buttons: buttons,
+            dpi: 96,
+        };
+        let missing = if left == 0 { 90 } else { 910 };
+        let hit = |x| caption_hit(&geometry, POINT { x, y: 25 });
+        assert_eq!(hit(missing), Some(HTCLIENT as LRESULT));
+        assert_eq!(hit(left + 24), Some(HTCLOSE as LRESULT));
+        assert_eq!(hit(500), None);
     }
 }

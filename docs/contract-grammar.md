@@ -283,8 +283,17 @@ the session's own gets the platform's tall title row: an empty unified toolbar o
 the page, whatever its `viewport-fit`. The area is that row beside the traffic lights,
 and `exactViewport().displayMode` is `window-controls-overlay`.
 
-On Windows, the manifest can enable the overlay for a plan with authored app
-regions. The app extends into the title bar beside the native caption buttons.
+With `viewport-fit="cover"` and no toolbar, AppKit reserves part of the title bar for
+dragging the window. It excludes visible, enabled native controls that accept first
+responder, such as a standard button. A painted pressable can lie inside the drag
+region even with `app-region="no-drag"`. The Mac agent sends `tap` inside the app.
+A reply with `windowDrag=true` means a mouse press at that point may move the window
+even though the agent ran the action. Use the overlay for a title row with custom
+pressables. Its controls receive clicks and its empty ground keeps the system's
+window drag and double click.
+
+On Windows, the manifest can enable the overlay if the first plan loaded into
+the window declares an app region. The app extends into the title bar beside the native caption buttons.
 Windows reports the overlay display mode after the native window negotiates it,
 before the first frame. Mark ground that moves the window with
 `app-region="drag"`. A nested control can take input with
@@ -294,14 +303,6 @@ on every screen that shows the overlay.
 Chrome gives the same environment names to an installed app. When the area is
 undefined, as in a browser tab, `env(titlebar-area-height, 0px)` takes its
 fallback, and without one the row takes its initial value.
-With `viewport-fit="cover"` and no toolbar, AppKit reserves part of the title bar for
-dragging the window. It excludes visible, enabled native controls that accept first
-responder, such as a standard button. A painted pressable can lie inside the drag
-region even with `app-region="no-drag"`. The Mac agent sends `tap` inside the app.
-A reply with `windowDrag=true` means a mouse press at that point may move the window
-even though the agent ran the action. Use the overlay for a title row with custom
-pressables. Its controls receive clicks and its empty ground keeps the system's
-window drag and double click.
 
 `-exact-fit="shrink"` on a `text` (CSS has no such property; LLP 1116.001 D1.4) draws
 a line too wide for its content box at the scale that fits: its whole line under

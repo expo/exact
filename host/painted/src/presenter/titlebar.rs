@@ -14,7 +14,8 @@ impl<D: DataSource> Presenter<D> {
     /// The window procedure may call this while it owns the window's input.
     pub fn window_drag_hit(&self, x: f32, y: f32) -> bool {
         if !self.display.contains(x, y)
-            || self.top_open()
+            || self.shape_surface_open()
+            || !self.alerts.is_empty()
             || self.menu.is_some()
             || self.sheet_open()
         {
@@ -23,7 +24,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(id) = self.painted_hit(&self.boxes, x, y, PaintHit::Published) else {
             return false;
         };
-        let mut cursor = Some(self.inline_hit(id, x, y).unwrap_or(id));
+        let mut cursor = Some(self.inline_hit_with_region(id, x, y, true).unwrap_or(id));
         while let Some(node) = cursor.and_then(|id| self.host.kernel().node(id)) {
             if node.style.mask.has(StyleId::AppRegion) {
                 return node.style.app_region == AppRegion::Drag;
@@ -80,4 +81,40 @@ mod tests {
         assert!(!presenter.window_drag_hit(160., 20.));
         assert!(!presenter.window_drag_hit(100., 2.));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_inline_drag_exclusion_needs_no_press_handler() {
+    let plan = crate::test_plan(
+        r#"component App
+  view
+    text app-region="drag" font-size=18
+      text "Blocked" app-region="no-drag" testId="blocked"
+      text " Drag" testId="drag"
+"#,
+    );
+    let (mut presenter, error) = Presenter::boot_with_fixture_fonts(
+        &plan,
+        (),
+        (240., 80.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    presenter.frame();
+    let center = |name| {
+        let kernel = presenter.host.kernel();
+        let view = kernel
+            .node_by_key(kernel.find_by_test_id(name)[0])
+            .unwrap()
+            .id;
+        presenter.inline_box(view).unwrap().center()
+    };
+    let (x, y) = center("blocked");
+    assert!(!presenter.window_drag_hit(x, y));
+    let (x, y) = center("drag");
+    assert!(presenter.window_drag_hit(x, y));
 }

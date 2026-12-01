@@ -1631,9 +1631,10 @@ browser tabs, iOS, Linux and windows that do not cover their title bar.
 `"display_override": ["window-controls-overlay"]` in `app.json` gives a Mac window the
 platform's tall title row (an empty unified toolbar, about 52 points) while it shows no
 toolbar of its own, whatever `viewport-fit` says, and the area is that row beside the
-traffic lights. On Windows, a plan that declares an app region gets the area beside
-the native caption buttons when the manifest selects the overlay. Both hosts report `exactViewport().displayMode` as `window-controls-overlay` when the
-overlay is enabled. On Windows, use `app-region="drag"` for the window's drag area
+traffic lights. On Windows, if the first plan declares an app region and the
+manifest selects the overlay, the app gets the area beside the native caption
+buttons. Both hosts report `exactViewport().displayMode` as
+`window-controls-overlay` when enabled. On Windows, use `app-region="drag"` for the window's drag area
 and `app-region="no-drag"` on controls inside it. Every screen that shows the overlay
 needs a drag area.
 

@@ -19,7 +19,7 @@ use windows_sys::Win32::{
             MARGINS, STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN, STATE_SYSTEM_UNAVAILABLE,
         },
         HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi},
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             GetClientRect, GetWindowLongW, GetWindowRect, IsWindowVisible, IsZoomed, SendMessageW,
             SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON,
@@ -114,13 +114,16 @@ impl Frame {
 }
 
 impl TitleBar {
+    // A window using the module’s swap chain cannot later switch to GDI.
+    // Only the initial plan can opt this HWND into retaining the cutout.
     pub(super) fn install(
         window: &Window,
         compat: &str,
         presenter: &mut Presenter<impl DataSource>,
         draggable: impl Fn(f32, f32) -> bool + 'static,
     ) -> Result<Option<Self>, String> {
-        if window.fullscreen().is_some()
+        if !presenter.uses_window_drag_regions()
+            || window.fullscreen().is_some()
             || serde_json::from_str::<serde_json::Value>(compat)
                 .ok()
                 .and_then(|json| json["windowControlsOverlay"].as_bool())
@@ -152,7 +155,7 @@ impl TitleBar {
             }
         }
         bar.fit(window, presenter)?;
-        Ok(Some(bar))
+        Ok(bar.frame.enabled.get().then_some(bar))
     }
 
     pub(super) fn fit(
@@ -246,6 +249,15 @@ pub(super) fn refit_replacement(
         window.request_redraw();
     }
     Ok(changed)
+}
+
+/// Whether the current client frame covers its title bar.
+pub(crate) fn overlay_enabled(hwnd: HWND) -> bool {
+    let mut data = 0;
+    unsafe {
+        GetWindowSubclass(hwnd, Some(message), 0, &mut data) != 0
+            && (*(data as *const Frame)).enabled.get()
+    }
 }
 
 fn hwnd(window: &Window) -> Option<HWND> {
@@ -548,8 +560,10 @@ unsafe extern "system" fn message(
                 });
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                 frame.dpi_caption.set(previous);
-                extend_frame(hwnd);
-                frame.refresh(hwnd);
+                if frame.enabled.get() {
+                    extend_frame(hwnd);
+                    frame.refresh(hwnd);
+                }
                 return result;
             }
             WM_WINDOWPOSCHANGING => {
@@ -567,8 +581,10 @@ unsafe extern "system" fn message(
             | WM_SETTINGCHANGE
             | WM_THEMECHANGED => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                extend_frame(hwnd);
-                frame.refresh(hwnd);
+                if frame.enabled.get() {
+                    extend_frame(hwnd);
+                    frame.refresh(hwnd);
+                }
                 return result;
             }
             WM_SIZE => frame.refresh(hwnd),
@@ -636,17 +652,8 @@ unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, frame: &Frame) -> LRES
             x: point.x - origin.x,
             y: point.y - origin.y,
         };
-        if maximized {
-            for (rect, hit) in geometry.maximized_buttons.iter().flatten() {
-                if *hit != 0
-                    && point.x >= rect.left
-                    && point.x < rect.right
-                    && point.y >= rect.top
-                    && point.y < rect.bottom
-                {
-                    return *hit;
-                }
-            }
+        if let Some(caption) = caption_hit(&geometry, point) {
+            return caption;
         }
         let scale = 96.0 / dpi as f32;
         if (frame.draggable)(point.x as f32 * scale, point.y as f32 * scale) {
@@ -655,6 +662,23 @@ unsafe fn hit(hwnd: HWND, point: LPARAM, native: LRESULT, frame: &Frame) -> LRES
             native
         }
     }
+}
+
+fn caption_hit(geometry: &Geometry, point: POINT) -> Option<LRESULT> {
+    let contains = |[left, top, right, bottom]: [i32; 4]| {
+        (left..right).contains(&point.x) && (top..bottom).contains(&point.y)
+    };
+    for &(rect, hit) in geometry.maximized_buttons.iter().flatten() {
+        if hit != 0 && contains([rect.left, rect.top, rect.right, rect.bottom]) {
+            return Some(hit);
+        }
+    }
+    // Keep the whole caption strip out of authored dragging, including
+    // buttons whose native hit or exact bounds Windows did not report.
+    geometry
+        .buttons
+        .filter(|bounds| contains(*bounds))
+        .map(|_| HTCLIENT as LRESULT)
 }
 
 #[cfg(test)]
