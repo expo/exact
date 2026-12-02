@@ -11,13 +11,9 @@ export const ANDROID_TARGET = 'aarch64-linux-android';
 export const ANDROID_ABIS = { 'arm64-v8a': ANDROID_TARGET, x86_64: 'x86_64-linux-android' };
 /** Production Cargo profiles for Android (LLP 1047.001 D9): speed (`release`), `balanced` and `size`. */
 export const ANDROID_RELEASE_PROFILES = ['release', 'balanced', 'size'];
-/** An opt-in split uses the same signing and trust as a regular release. */
+/** Request a separate bake for a release signed with an upload key. */
 export function androidReleaseSplit(env, profile) {
-  if (env.EXACT_ANDROID_RELEASE_SPLIT !== '1') return false;
-  if (env.EXACT_UPDATE_TRUST !== 'production' || !ANDROID_RELEASE_PROFILES.includes(profile) || !env.EXACT_KEYSTORE) {
-    throw new Error('EXACT_ANDROID_RELEASE_SPLIT requires Android signing, a release profile and EXACT_UPDATE_TRUST=production');
-  }
-  return true;
+  return env.EXACT_UPDATE_TRUST === 'production' && ANDROID_RELEASE_PROFILES.includes(profile) && !!env.EXACT_KEYSTORE;
 }
 /** Production compiler policy for Android, matching `appleProduction` (LLP 1047.001 D9). */
 export function androidProduction(app, flagValue = undefined) {

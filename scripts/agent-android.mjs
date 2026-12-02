@@ -1106,7 +1106,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
     const triple = ANDROID_ABIS[abi], toolchain = androidToolchainEnv(env, process.platform, API, triple);
     return bakeGpuLibraries(app, {profile, target:triple, env:{...toolchain, EXACT_ANDROID_MANIFEST_PERMISSIONS:names}, androidPayload, record:false, analysis,
       capture: (receipt, image, modules) => {
-        if (releaseSplit && (!receipt.linkedPlan || receipt.compat.embedded?.trust !== 'production')) throw new Error('expected a separate production Android bake');
+        if (releaseSplit && receipt.compat.embedded?.trust !== 'production') throw new Error('a signed Android release requires a production bake');
         bakes.push(receipt);
         // Snapshot the inputs to Gradle while buildBake still owns the Cargo products.
         const jniLibs = resolve(staged, 'jniLibs', abi), canvas = resolve(jniLibs, 'libexactcanvas.so');
@@ -1137,7 +1137,6 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
   const maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
   if (!writeLocks && !mavenLocksPresent(app, maven)) return null;
   const compat = JSON.parse(readFileSync(resolve(out, 'compat.json'), 'utf8')), development = compat.embedded?.trust !== 'production';
-  // Any release profile also enforces release-required keys under development trust.
   let config; const release = ANDROID_RELEASE_PROFILES.includes(profile) || !development;
   try { config = packageConfigs(app.dir, 'android', { extensions, release, development, env, warn: (m) => console.warn(`${app.name}: ${m}`) }); configMetaData(config); } catch (error) { console.error(`${app.name}: ${error.message}`); return null; }
   // Firebase's options for an app that pushes (LLP 1133.004.000 D6). The file beside app.json needs no configuration

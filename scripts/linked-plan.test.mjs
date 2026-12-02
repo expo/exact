@@ -298,7 +298,7 @@ test.skipIf(process.platform === 'win32').each([
     const app = {dir, name:'fixture', id:'com.example.first', target:dir, generated:true, manifest:{}};
     const production = change === 'production rebrand', profile = 'balanced';
     const env = {EXACT_BAKE_OUTPUT:resolve(dir, 'bakes'), CARGO_HOME:resolve(dir, 'cargo-home'), THEME:'light',
-      ...(production ? {EXACT_ANDROID_RELEASE_SPLIT:'1', EXACT_UPDATE_TRUST:'production'} : {})};
+      ...(production ? {EXACT_UPDATE_TRUST:'production'} : {})};
     const root = production ? resolve(dir, 'android-release-bake', appSourceKey(app), profile, 'target') : linkedBakeDir(env, 'android', 'target');
     const workspace = resolve(dir, 'workspace'), executable = resolve(dir, 'baker');
     const source = resolve(dir, 'app.contract'), config = resolve(workspace, '.cargo/config.toml');
@@ -468,11 +468,16 @@ test('Android splits complete bakes and preserves authored build script outputs'
   try {
     const src_path = resolve(dir, 'build.rs'), entry = resolve(dir, 'lib.rs');
     const pkg = {targets:[{kind:['custom-build'], src_path}, {kind:['cdylib'], src_path:entry}]};
+    const env = {EXACT_BAKE_OUTPUT:resolve(dir, 'bakes'), CARGO_HOME:resolve(dir, 'cargo-home'), EXACT_UPDATE_TRUST:'production'};
+    const app = {dir, name:'fixture', target:dir, manifest:{}};
+    const build = cargoEnv => cargoEnv;
+    const bake = buildEnv => buildAndroidBake(app, pkg, 'target', buildEnv, dir, [], 'libexactbaked.so', build, 'balanced');
     const [, standard] = copiedBuildScripts().android;
     writeFileSync(src_path, standard);
     const stock = authoredCrates(dir, {}, 'test', ['android']).android['src/lib.rs'];
     writeFileSync(entry, stock + 'const PLAN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.plan"));\n');
     expect(androidLinkable(pkg)).toBe(false);
+    expect(bake(env)).toEqual({result:env});
     writeFileSync(entry, stock);
     expect(androidLinkable(pkg)).toBe(true);
     writeFileSync(src_path, standard.replaceAll('\n', '\r\n'));
@@ -488,10 +493,25 @@ test('Android splits complete bakes and preserves authored build script outputs'
     }`);
     writeFileSync(src_path, custom);
     expect(androidLinkable(pkg)).toBe(true);
-    const env = {EXACT_BAKE_OUTPUT:resolve(dir, 'bakes'), CARGO_HOME:resolve(dir, 'cargo-home')};
-    const app = {dir, name:'fixture', manifest:{}};
-    const build = cargoEnv => cargoEnv.EXACT_BAKED;
-    expect(buildAndroidBake(app, pkg, 'target', {...env, EXACT_RUST_BUNDLE:resolve(dir, 'rust')}, dir, [], 'libexactbaked.so', build).dir).toBeUndefined();
+    const withBundle = {...env, EXACT_RUST_BUNDLE:resolve(dir, 'rust')};
+    expect(bake(withBundle)).toEqual({result:withBundle});
+  } finally { rmSync(dir, {recursive:true, force:true}); }
+});
+
+test('a signed Android release refuses a Cargo trust downgrade before building', async () => {
+  const {buildAndroidBake} = await import('./linked-plan.mjs');
+  const dir = mkdtempSync(resolve(import.meta.dir, '../target/android-release-trust-'));
+  try {
+    const config = resolve(dir, '.cargo/config.toml');
+    mkdirSync(dirname(config));
+    writeFileSync(config, '[env]\nEXACT_UPDATE_TRUST = { value = "development", force = true }\n');
+    const app = {dir, name:'fixture', target:dir, manifest:{}};
+    const env = {EXACT_UPDATE_TRUST:'production', CARGO_HOME:resolve(dir, 'cargo-home')};
+    let built = false;
+    const build = () => { built = true; };
+    expect(() => buildAndroidBake(app, {targets:[]}, 'target', env, dir, [], 'libexactbaked.so', build, 'balanced'))
+      .toThrow(/production trust/);
+    expect(built).toBe(false);
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 

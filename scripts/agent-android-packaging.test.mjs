@@ -82,14 +82,12 @@ test('only development-trust APKs at the dev profile request shrink-only packagi
   expect(() => androidProduction({manifest: {}}, 'fast')).toThrow(/--optimize is speed, size or balanced/);
 });
 
-test('a separate Android release bake requires production trust, a release profile and signing', () => {
+test('signed production Android releases request a separate bake by default', () => {
   const release = { EXACT_UPDATE_TRUST: 'production', EXACT_KEYSTORE: 'upload.jks' };
-  expect(androidReleaseSplit(release, 'balanced')).toBe(false);
-  const enabled = { ...release, EXACT_ANDROID_RELEASE_SPLIT: '1' };
-  expect(androidReleaseSplit(enabled, 'balanced')).toBe(true);
-  expect(() => androidReleaseSplit({ ...enabled, EXACT_KEYSTORE: undefined }, 'balanced')).toThrow(/signing/);
-  expect(() => androidReleaseSplit({ ...enabled, EXACT_UPDATE_TRUST: 'development' }, 'balanced')).toThrow(/production/);
-  expect(() => androidReleaseSplit(enabled, 'host-dev')).toThrow(/release profile/);
+  for (const profile of ['release', 'balanced', 'size']) expect(androidReleaseSplit(release, profile)).toBe(true);
+  expect(androidReleaseSplit({ ...release, EXACT_KEYSTORE: undefined }, 'balanced')).toBe(false);
+  expect(androidReleaseSplit({ ...release, EXACT_UPDATE_TRUST: 'development' }, 'balanced')).toBe(false);
+  expect(androidReleaseSplit(release, 'host-dev')).toBe(false);
 });
 
 test('an APK carries each GPU library the bake built, by the name Cargo gave it, unstripped (#306)', async () => {

@@ -622,8 +622,7 @@ export function ensureShells(dir, manifest = readBaseManifest(dir), name = null)
   const shells = shellsDir(dir), crates = shellCrates(manifest), members = appMembers(dir, name);
   const config = hostConfiguration(dir, manifest, name, members.host, true);
   const { title, native, data, dataCrate, typescript, preload, updates } = config;
-  const androidReleaseSplit = crates.includes('android') && process.env.EXACT_ANDROID_RELEASE_SPLIT === '1';
-  const workspaceTitle = androidReleaseSplit ? titleOf(name) : title;
+  const workspaceTitle = crates.includes('android') ? titleOf(name) : title;
   const taken = takenFromExact2(members.host.map(member => member.manifest), ['exact-runner', 'contract']), checkout = cargoCheckout(dir, true);
   // The paths written are relative (`pathWithin`), which reads real directories.
   for (const kind of crates) mkdirSync(resolve(shells, kind), { recursive: true });
@@ -643,7 +642,6 @@ export function ensureShells(dir, manifest = readBaseManifest(dir), name = null)
   const commit = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() ?? '';
   const stamp = {
     exact2: ROOT, app: dir, commit, name, title, crates, native, members: own, taken: taken.stamp, data, typescript,
-    ...(androidReleaseSplit ? { androidReleaseSplit } : {}),
     ...(preload ? { preload } : {}),
     ...(updates ? { updates } : {}),
     inputs: createHash('sha256').update([readFileSync(fileURLToPath(import.meta.url), 'utf8'), APPLE_BUILD_SCRIPT, ...copied.map(([, text]) => text), ...patches, readFileSync(resolve(ROOT, 'Cargo.lock'), 'utf8')].join('\0')).digest('hex'),

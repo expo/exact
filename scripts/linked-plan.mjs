@@ -386,12 +386,11 @@ function refreshAndroidUnit(app, dir, target, env, workspace, outputs, watch) {
  * unit, prepare it before Cargo so changed Rust needs just one invocation. */
 export function buildAndroidBake(app, pkg, target, env, workspace, outputs, library, build, profile) {
   const effective = cargoBuildEnv(workspace, cargoEnvironment(env));
-  const releaseSplit = env.EXACT_ANDROID_RELEASE_SPLIT === '1';
+  const releaseSplit = env.EXACT_UPDATE_TRUST === 'production';
+  const production = effective.EXACT_UPDATE_TRUST === 'production';
+  if (releaseSplit && !production) throw new Error('a signed Android release requires production trust in Cargo');
   const linkable = !effective.EXACT_RUST_BUNDLE && androidLinkable(pkg, app.generated || !!app.manifest.game);
-  if (releaseSplit && (!linkable || effective.EXACT_UPDATE_TRUST !== 'production')) {
-    throw new Error('EXACT_ANDROID_RELEASE_SPLIT requires a linkable Android host with production trust and no supplemental Rust bundle');
-  }
-  if (!releaseSplit && (!linkable || effective.EXACT_UPDATE_TRUST === 'production')) return {result:build(env)};
+  if (!linkable || (production && !releaseSplit)) return {result:build(env)};
   // Keep the Cargo handoff stable across app IDs; app receipts still use EXACT_BAKE_OUTPUT.
   const root = releaseSplit ? resolve(app.target, 'android-release-bake', appSourceKey(app), profile, target) : linkedBakeDir(env, 'android', target);
   const watch = resolve(root, '.cargo-watch');
