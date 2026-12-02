@@ -677,26 +677,26 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     std::fs::create_dir_all(&widget_dir).unwrap();
     std::env::set_var("EXACT_WIDGET_STATE_DIR", &widget_dir);
     let read_rev = || -> Option<String> {
-        std::fs::read_to_string(widget_dir.join("app-revision"))
+        std::fs::read_to_string(widget_dir.join("store-generation"))
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
 
-    // Clean idle queue: a storage-only commit advances app-revision asynchronously.
+    // Clean idle queue: a storage-only commit advances store-generation asynchronously.
     let clean_app = "test.exact.store-writer-storage-only";
     assert!(submit_with_storage(clean_app, Vec::new(), true).is_empty());
     assert!(drain(Duration::from_secs(10)));
-    let rev1 = read_rev().expect("storage-only commit writes app-revision");
+    let rev1 = read_rev().expect("storage-only commit writes store-generation");
 
-    // Deleting app-revision must never cause the next mutation to repeat rev1.
-    std::fs::remove_file(widget_dir.join("app-revision")).unwrap();
+    // Deleting store-generation must never cause the next mutation to repeat rev1.
+    std::fs::remove_file(widget_dir.join("store-generation")).unwrap();
     assert!(submit_with_storage(clean_app, Vec::new(), true).is_empty());
     assert!(drain(Duration::from_secs(10)));
-    let rev2 = read_rev().expect("second storage-only commit writes fresh app-revision");
+    let rev2 = read_rev().expect("second storage-only commit writes fresh store-generation");
     assert_ne!(rev1, rev2, "revisions must never repeat after marker loss");
 
-    // Partial batch failure (one key succeeds while another fails) still advances app-revision.
+    // Partial batch failure (one key succeeds while another fails) still advances store-generation.
     let app = "test.exact.store-writer-partial-rev";
     block_kept(app, true);
     assert!(submit(
@@ -708,11 +708,11 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     )
     .is_empty());
     assert!(drain(Duration::from_secs(10)));
-    let rev3 = read_rev().expect("partial batch success writes app-revision");
+    let rev3 = read_rev().expect("partial batch success writes store-generation");
     assert_ne!(rev2, rev3);
     block_kept(app, false);
 
-    // Revision write failure: fail closed by truncating app-revision (never deleting back to absent ""),
+    // Revision write failure: fail closed by truncating store-generation (never deleting back to absent ""),
     // keep revision_dirty armed, and succeed on retry once the state directory is writable again.
     let blocked_dir =
         std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets-blocked");
@@ -729,8 +729,8 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
         drain_clean(Duration::from_secs(10)),
         "drain_clean must succeed once revision dir is writable"
     );
-    let rev4 =
-        read_rev().expect("retry after transient revision write failure writes fresh app-revision");
+    let rev4 = read_rev()
+        .expect("retry after transient revision write failure writes fresh store-generation");
     assert_ne!(rev3, rev4);
 
     // Direct secret-write revision failure (outside store_writer commits) also arms dirty state
@@ -746,17 +746,17 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
         drain_clean(Duration::from_secs(10)),
         "drain_clean must retry and clear direct marker failure once writable"
     );
-    let rev5 = read_rev().expect("retry after direct marker failure writes fresh app-revision");
+    let rev5 = read_rev().expect("retry after direct marker failure writes fresh store-generation");
     assert_ne!(rev4, rev5);
 
-    // When rename fails on an existing app-revision (e.g. target is a directory or read-only dir),
+    // When rename fails on an existing store-generation (e.g. read-only dir),
     // truncating a writable existing marker leaves it 0-byte (fail-closed), never absent.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let ro_dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets-ro");
         std::fs::create_dir_all(&ro_dir).unwrap();
-        let marker = ro_dir.join("app-revision");
+        let marker = ro_dir.join("store-generation");
         std::fs::write(&marker, b"stale-token").unwrap();
         std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
         if std::fs::File::create(ro_dir.join(".probe")).is_err() {

@@ -687,7 +687,10 @@ class InflaterTest {
                     "children":[
                         {"x":0,"y":0,"w":40,"h":20,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
                         $childJson]}""")
-                val rv = Inflater(context, links, now, 10_000L, bitmapScale = 1f, assetRoots = listOf(rasterDir)).widget(tree, 0f)
+                val rv = Inflater(
+                    context, links, now, 10_000L, bitmapScale = 1f, assetRoots = listOf(rasterDir),
+                    otaAssetReader = { root, rel -> WidgetAssets.readConfinedJvm(root, rel.split('/')) },
+                ).widget(tree, 0f)
                 return rv.apply(context, FrameLayout(context))
             }
             val clearView = inflateWithRaster("""{"x":0,"y":0,"w":100,"h":40,"image":{"src":"clear.png","fit":"contain"}},
@@ -713,6 +716,65 @@ class InflaterTest {
             )
         } finally {
             rasterDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ota_asset_loader_honours_signed_roster_tombstones_and_digests_without_apk_fallback() {
+        fun sha256(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        val entryDir = File(context.noBackupFilesDir, "updates/ota-roster-test").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val genDir = File(entryDir, "assets").apply { mkdirs() }
+        val appDir = File(context.filesDir, "app").apply { mkdirs() }
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        val cohort = "${info.longVersionCode}-${info.lastUpdateTime}"
+        try {
+            val goodBytes = byteArrayOf(10, 20, 30, 40)
+            val tamperedOrig = byteArrayOf(50, 60, 70, 80)
+            val strayBytes = byteArrayOf(90, 91, 92, 93)
+            File(genDir, "assets/good.png").apply { parentFile!!.mkdirs(); writeBytes(goodBytes) }
+            File(genDir, "assets/tampered.png").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(99, 99, 99, 99)) }
+            File(genDir, "assets/unlisted.png").apply { parentFile!!.mkdirs(); writeBytes(strayBytes) }
+            // Also materialize unlisted.png in fresh filesDir/app to prove OTA refuses fallthrough to APK files.
+            File(appDir, ".done").writeText(cohort)
+            File(appDir, "assets/unlisted.png").apply { parentFile!!.mkdirs(); writeBytes(strayBytes) }
+
+            val assetsJson = JSONObject().put(
+                "assets",
+                org.json.JSONArray()
+                    .put(JSONObject().put("name", "assets/good.png").put("sha256", sha256(goodBytes)).put("bytes", goodBytes.size))
+                    .put(JSONObject().put("name", "assets/tampered.png").put("sha256", sha256(tamperedOrig)).put("bytes", tamperedOrig.size)),
+            ).toString().toByteArray()
+            File(entryDir, "assets.json").writeBytes(assetsJson)
+            val envJson = JSONObject().put(
+                "assets",
+                JSONObject()
+                    .put("url", "./assets.json")
+                    .put("sha256", sha256(assetsJson))
+                    .put("bytes", assetsJson.size)
+                    .put("count", 2),
+            ).toString().toByteArray()
+            File(entryDir, "exact.json").writeBytes(envJson)
+
+            val defaultPainter = Painter(context, Inflater.ROLES, 1f, assetRoots = listOf(genDir))
+            assertNull("default otaAssetReader must fail closed without an explicit verifier", defaultPainter.loadConfinedBytes("assets/good.png"))
+
+            val painter = Painter(
+                context, Inflater.ROLES, 1f,
+                assetRoots = listOf(genDir),
+                otaAssetReader = WidgetAssets::readVerifiedOtaAssetJvm,
+            )
+            assertEquals(goodBytes.toList(), painter.loadConfinedBytes("assets/good.png")?.toList())
+            assertNull("tampered OTA asset must be refused", painter.loadConfinedBytes("assets/tampered.png"))
+            assertNull("unlisted/tombstoned asset must not load from OTA dir or fall back to filesDir/app", painter.loadConfinedBytes("assets/unlisted.png"))
+        } finally {
+            entryDir.deleteRecursively()
+            File(appDir, "assets/unlisted.png").delete()
+            File(appDir, ".done").delete()
         }
     }
 }

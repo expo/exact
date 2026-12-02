@@ -59,6 +59,7 @@ internal class Painter(
     private val budget: Budget = Budget(),
     private val allowAppStorage: Boolean = true,
     private val confinedReader: (File, List<String>) -> ByteArray? = WidgetAssets::readConfinedJvm,
+    private val otaAssetReader: (File, String) -> ByteArray? = { _, _ -> null },
 ) {
     /** Shared bitmap memory accumulator across all size variants of one widget update pass. */
     internal class Budget(val maxBytes: Long = MAX_RENDER_BYTES) {
@@ -752,11 +753,16 @@ internal class Painter(
         }
         val relPath = WidgetAssets.sanitizeRelativeAsset(src) ?: return null
         val relParts = relPath.split('/')
-        for (root in assetRoots) {
-            confinedReader(root, relParts)?.let { return it }
-            if (!relPath.startsWith("assets/")) {
-                confinedReader(root, listOf("assets") + relParts)?.let { return it }
+        // Under a delivered OTA cohort (`assetRoots` non-empty), honour the signed assets.json roster & tombstones
+        // and never fall through to extracted APK files or APK assets.
+        if (assetRoots.isNotEmpty()) {
+            for (root in assetRoots) {
+                otaAssetReader(root, relPath)?.let { return it }
+                if (!relPath.startsWith("assets/")) {
+                    otaAssetReader(root, "assets/$relPath")?.let { return it }
+                }
             }
+            return null
         }
         if (isExtractedAppFresh()) {
             confinedReader(context.filesDir, listOf("app") + relParts)?.let { return it }

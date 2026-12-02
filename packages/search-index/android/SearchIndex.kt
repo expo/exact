@@ -20,15 +20,20 @@ class SearchIndexModule(context: ExtensionContext) : ExactExtension(context) {
     private val file get() = File(context.application.filesDir, "exact-content-index.json")
 
     override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) {
+        var changed = true
         val refused = when (name) {
             "setContentIndex" -> set(args.optString("kind").takeIf { args.has("kind") }, args.optJSONArray("entries") ?: JSONArray(), args.opt("within"))
             "addContentIndexEntry" -> add(args.optJSONObject("description") ?: JSONObject(), args.opt("within"))
-            "deleteContentIndexEntry" -> { delete(args.optString("id")); null }
+            "deleteContentIndexEntry" -> { changed = delete(args.optString("id")); null }
             "contentIndexEntries" -> return reply(JSONObject().put("exact:answer", JSONArray(load().map { JSONObject(it.toString()).apply { remove("within") } })))
             else -> return reply(JSONObject().put("error", "NotSupportedError"))
         }
         if (refused != null) return reply(JSONObject().put("error", refused))
-        context.changed("search-index.contentIndexEntries")
+        if (changed) {
+            context.changed("search-index.contentIndexEntries")
+            dev.exact.canvas.WidgetNotify.bumpStoreGeneration(context.application)
+            dev.exact.canvas.WidgetNotify.debounced(context.application)
+        }
         reply(JSONObject())
     }
 
@@ -40,9 +45,12 @@ class SearchIndexModule(context: ExtensionContext) : ExactExtension(context) {
     } catch (_: Exception) { emptyList() }
 
     private fun save(entries: List<JSONObject>) {
-        val next = File(file.path + ".new")
+        val next = File(file.parentFile, ".${file.name}.${java.util.UUID.randomUUID()}.tmp")
         next.writeText(JSONObject().put("entries", JSONArray(entries)).toString())
-        next.renameTo(file)
+        if (!next.renameTo(file)) {
+            file.delete()
+            if (!next.renameTo(file)) next.delete()
+        }
     }
 
     private fun refusal(entries: List<JSONObject>): String? {
@@ -88,9 +96,13 @@ class SearchIndexModule(context: ExtensionContext) : ExactExtension(context) {
         return refusal(all) ?: run { save(all); null }
     }
 
-    private fun delete(id: String) {
+    private fun delete(id: String): Boolean {
         val was = load()
         val now = was.filter { it.optString("id") != id }
-        if (now.size != was.size) save(now)
+        if (now.size != was.size) {
+            save(now)
+            return true
+        }
+        return false
     }
 }

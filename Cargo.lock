@@ -2348,6 +2348,7 @@ dependencies = [
  "caltrain-data",
  "cc",
  "contract",
+ "ed25519-dalek",
  "exact-bake",
  "exact-canvas",
  "exact-color",

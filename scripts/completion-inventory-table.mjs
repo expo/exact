@@ -659,8 +659,8 @@ export const classifications = [
     ["painted:host/painted/src/surfaces/window.rs", "Presenter::collect_painter_retirement Presenter::reset_painter_present_deadline"],
     ["web-js:host/web-js/motion/src/abi.rs", "m_gesture m_in m_out m_scale m_scratch m_translate"],
     ["painted:host/painted/src/presenter/zoom.rs", "Presenter::move_zoom Presenter::port_point Presenter::reported_zoom Presenter::zoom_layout Presenter::zoom_now"],
-    ["painted:host/painted/src/snapshot.rs", "error_json read_confined render Session::tree"],
-    ["painted:host/painted/src/snapshot/jni.rs", "Java_dev_exact_widgets_Native_readConfined Java_dev_exact_widgets_Native_render"],
+    ["painted:host/painted/src/snapshot.rs", "BakedUpdates::from_compat DeliveredCohort::module DeliveredPlan::assets error_json load_delivered_cohort load_delivered_plan read_confined read_verified_ota_asset render render_with_assets Session::boot_with_assets Session::tree"],
+    ["painted:host/painted/src/snapshot/jni.rs", "Java_dev_exact_widgets_Native_readConfined Java_dev_exact_widgets_Native_readDeliveredAsset Java_dev_exact_widgets_Native_render"],
   ]),
   group("raster decodes", ["one-shot"], "raster session, decode request and retained lease", "UI-owned",
     "host/apple/src/raster_exports.rs exposes session/request handles, cancellation and lease release. RasterBackend.swift trims cold pictures by session/source generation and retires evicted sources while surviving leases keep their backing charges. A completed decode belongs to those consumer leases, not an app operation.", [

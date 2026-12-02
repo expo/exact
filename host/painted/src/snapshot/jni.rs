@@ -21,6 +21,18 @@ macro_rules! widgets_jni {
             use super::*;
             use $crate::canvas::jni_sys::{jbyteArray, jclass, jdouble, jfloat, jfloatArray, jlong, jobject, JNIEnv};
 
+            include!(concat!(env!("OUT_DIR"), "/baked.rs"));
+
+            fn baked_updates() -> Option<&'static $crate::snapshot::BakedUpdates> {
+                static BAKED: std::sync::OnceLock<Option<$crate::snapshot::BakedUpdates>> =
+                    std::sync::OnceLock::new();
+                BAKED
+                    .get_or_init(|| {
+                        $crate::snapshot::BakedUpdates::from_compat(exact_compat(), exact_plan())
+                    })
+                    .as_ref()
+            }
+
             /// Bind the APK's `AssetManager` so entry-zero widget fonts and
             /// assets read directly from the APK.
             #[no_mangle]
@@ -47,6 +59,35 @@ macro_rules! widgets_jni {
                     std::path::Path::new(&base),
                     &rel,
                     $crate::snapshot::MAX_CONFINED_BYTES,
+                ) {
+                    Some(bytes) => $crate::canvas::jni::bytes(env, &bytes),
+                    None => std::ptr::null_mut(),
+                }
+            }
+
+            /// Read an OTA asset `rel` from a delivered generation at `generation_rel`
+            /// beneath `store_base` (`noBackupFilesDir`), cryptographically authenticated
+            /// against the baked update keys, envelope digest, and signed `assets.json`.
+            #[no_mangle]
+            pub unsafe extern "system" fn Java_dev_exact_widgets_Native_readDeliveredAsset(
+                env: *mut JNIEnv,
+                _class: jclass,
+                store_base: jbyteArray,
+                generation_rel: jbyteArray,
+                rel: jbyteArray,
+            ) -> jbyteArray {
+                let Some(baked) = baked_updates() else {
+                    return std::ptr::null_mut();
+                };
+                let store_base = $crate::canvas::jni::utf8(env, store_base);
+                let generation_rel = $crate::canvas::jni::utf8(env, generation_rel);
+                let rel = $crate::canvas::jni::utf8(env, rel);
+                match $crate::snapshot::read_verified_ota_asset(
+                    std::path::Path::new(&store_base),
+                    &generation_rel,
+                    &rel,
+                    $crate::snapshot::MAX_CONFINED_BYTES,
+                    baked,
                 ) {
                     Some(bytes) => $crate::canvas::jni::bytes(env, &bytes),
                     None => std::ptr::null_mut(),
@@ -92,7 +133,9 @@ macro_rules! widgets_jni {
 
             /// Render `kind` at each (width, height) pair of `sizes` (dp),
             /// at `now` (ms since the epoch), with `fontScale` the root font
-            /// size over 16 dp: `snapshot::render`'s JSON.
+            /// size over 16 dp: `snapshot::render`'s JSON. When `store_base` and
+            /// `generation_rel` name a signed delivered cohort, its plan and assets
+            /// are used together; otherwise the embedded cohort is used.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_widgets_Native_render(
                 env: *mut JNIEnv,
@@ -101,6 +144,8 @@ macro_rules! widgets_jni {
                 kind: jbyteArray,
                 props: jbyteArray,
                 configuration: jbyteArray,
+                store_base: jbyteArray,
+                generation_rel: jbyteArray,
                 sizes: jfloatArray,
                 now: jdouble,
                 font_scale: jfloat,
@@ -111,52 +156,137 @@ macro_rules! widgets_jni {
                 let kind = $crate::canvas::jni::utf8(env, kind);
                 let props = optional(env, props);
                 let configuration = optional(env, configuration);
+                let gen_base = optional(env, store_base)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .filter(|s| !s.is_empty());
+                let gen_rel = optional(env, generation_rel)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .filter(|s| !s.is_empty());
+                let delivered_plan = match (gen_base.as_deref(), gen_rel.as_deref()) {
+                    (Some(base), Some(rel)) => {
+                        let Some(baked) = baked_updates() else {
+                            return answer(env, Err("delivered cohort unavailable".into()));
+                        };
+                        match $crate::snapshot::load_delivered_plan(
+                            std::path::Path::new(base),
+                            rel,
+                            &kind,
+                            $module,
+                            baked,
+                        ) {
+                            Some(p) => Some(p),
+                            None => return answer(env, Err("delivered cohort unavailable".into())),
+                        }
+                    }
+                    (None, None) => None,
+                    _ => return answer(env, Err("delivered cohort unavailable".into())),
+                };
                 let len = ((**env).GetArrayLength.expect("jni"))(env, sizes).max(0) as usize;
                 let mut flat = vec![0f32; len];
                 ((**env).GetFloatArrayRegion.expect("jni"))(env, sizes, 0, len as i32, flat.as_mut_ptr());
                 let sizes: Vec<(f32, f32)> = flat.chunks_exact(2).map(|p| (p[0], p[1])).collect();
-                let result = match plan(&kind) {
-                    None => Err(format!("no widget `{kind}`")),
-                    Some(plan) => $crate::snapshot::render(
-                        $crate::snapshot::Entry {
-                            plan,
-                            kind: &kind,
-                            props: props.as_deref(),
-                            configuration: configuration.as_deref(),
-                        },
-                        || (),
-                        std::path::Path::new(&format!("{dir}/app")),
-                        &sizes,
-                        now,
-                        font_scale,
-                    ),
+                let embedded_assets = std::path::PathBuf::from(format!("{dir}/app"));
+                let result = match &delivered_plan {
+                    Some(delivered) => {
+                        let assets = delivered.assets(&embedded_assets);
+                        $crate::snapshot::render_with_assets(
+                            $crate::snapshot::Entry {
+                                plan: &delivered.plan,
+                                kind: &kind,
+                                props: props.as_deref(),
+                                configuration: configuration.as_deref(),
+                            },
+                            || (),
+                            &assets,
+                            &sizes,
+                            now,
+                            font_scale,
+                        )
+                    }
+                    None => match plan(&kind) {
+                        None => Err(format!("no widget `{kind}`")),
+                        Some(plan) => $crate::snapshot::render(
+                            $crate::snapshot::Entry {
+                                plan,
+                                kind: &kind,
+                                props: props.as_deref(),
+                                configuration: configuration.as_deref(),
+                            },
+                            || (),
+                            embedded_assets.as_path(),
+                            &sizes,
+                            now,
+                            font_scale,
+                        ),
+                    },
                 };
                 answer(env, result)
             }
 
-            /// Run `kind`'s refresh at `now` within `budget` ms: its
-            /// timeline, JSON.
+            /// Run `kind`'s refresh at `now` with `configuration` within
+            /// `budget` ms: its timeline, JSON.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_widgets_Native_timeline(
                 env: *mut JNIEnv,
                 _class: jclass,
                 dir: jbyteArray,
                 kind: jbyteArray,
+                configuration: jbyteArray,
+                store_base: jbyteArray,
+                generation_rel: jbyteArray,
                 now: jdouble,
                 budget: jlong,
             ) -> jbyteArray {
+                let deadline = std::time::Instant::now()
+                    + std::time::Duration::from_millis(budget.max(0) as u64);
                 let dir = $crate::canvas::jni::utf8(env, dir);
                 environment(&dir);
                 $crate::canvas::secrets::attach(env);
                 let kind = $crate::canvas::jni::utf8(env, kind);
-                let deadline = std::time::Instant::now()
-                    + std::time::Duration::from_millis(budget.max(0) as u64);
-                let result = match plan(&kind) {
+                let configuration = optional(env, configuration);
+                let gen_base = optional(env, store_base)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .filter(|s| !s.is_empty());
+                let gen_rel = optional(env, generation_rel)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .filter(|s| !s.is_empty());
+                let delivered = match (gen_base.as_deref(), gen_rel.as_deref()) {
+                    (Some(base), Some(rel)) => {
+                        let Some(baked) = baked_updates() else {
+                            return answer(env, Err("delivered cohort unavailable".into()));
+                        };
+                        match $crate::snapshot::load_delivered_cohort(
+                            std::path::Path::new(base),
+                            rel,
+                            &kind,
+                            $module,
+                            baked,
+                        ) {
+                            Some(cohort) => Some(cohort),
+                            None => return answer(env, Err("delivered cohort unavailable".into())),
+                        }
+                    }
+                    (None, None) => None,
+                    _ => return answer(env, Err("delivered cohort unavailable".into())),
+                };
+                if std::time::Instant::now() >= deadline {
+                    return answer(env, Err("widget refresh timed out".into()));
+                }
+                let (plan_bytes, mod_ref) = match &delivered {
+                    Some(cohort) => (Some(cohort.plan.as_slice()), cohort.module()),
+                    None => (plan(&kind), module()),
+                };
+                let result = match plan_bytes {
                     None => Err(format!("no widget `{kind}`")),
                     Some(plan) => $crate::snapshot::timeline(
-                        $crate::snapshot::Entry { plan, kind: &kind, props: None, configuration: None },
+                        $crate::snapshot::Entry {
+                            plan,
+                            kind: &kind,
+                            props: None,
+                            configuration: configuration.as_deref(),
+                        },
                         $data,
-                        module(),
+                        mod_ref,
                         now,
                         deadline,
                     ),

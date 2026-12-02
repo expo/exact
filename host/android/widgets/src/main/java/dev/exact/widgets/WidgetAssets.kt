@@ -9,6 +9,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.min
 
@@ -56,6 +58,38 @@ internal object WidgetAssets {
             }
         }.getOrNull()
     }
+
+    /** JVM-side signed OTA roster + SHA-256 verification mirroring Rust `read_verified_ota_asset` for unit tests. */
+    fun readVerifiedOtaAssetJvm(genDir: File, rel: String): ByteArray? {
+        val cleaned = sanitizeRelativeAsset(rel) ?: return null
+        val entryDir = genDir.parentFile ?: return null
+        val envRaw = readConfinedJvm(entryDir, listOf("exact.json")) ?: return null
+        val envJson = runCatching { JSONObject(envRaw.decodeToString()) }.getOrNull() ?: return null
+        val idxObj = envJson.optJSONObject("assets") ?: return null
+        val idxSha = idxObj.optString("sha256")
+        val idxBytes = idxObj.optLong("bytes", -1L)
+        val idxCount = idxObj.optInt("count", -1)
+        if (idxSha.length != 64 || idxBytes <= 0L || idxBytes > (4L shl 20) || idxCount < 0) return null
+        val idxRaw = readConfinedJvm(entryDir, listOf("assets.json")) ?: return null
+        if (idxRaw.size.toLong() != idxBytes || sha256Hex(idxRaw) != idxSha) return null
+        val idxJson = runCatching { JSONObject(idxRaw.decodeToString()) }.getOrNull() ?: return null
+        val list = idxJson.optJSONArray("assets") ?: return null
+        if (list.length() != idxCount) return null
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            if (item.optString("name") != cleaned) continue
+            val expectedSha = item.optString("sha256")
+            val expectedBytes = item.optLong("bytes", -1L)
+            if (expectedSha.length != 64 || expectedBytes < 0L || expectedBytes > MAX_RASTER_BYTES) return null
+            val bytes = readConfinedJvm(genDir, cleaned.split('/')) ?: return null
+            if (bytes.size.toLong() != expectedBytes || sha256Hex(bytes) != expectedSha) return null
+            return bytes
+        }
+        return null
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     fun readApkAssetBytes(context: Context, assetPath: String): ByteArray? {
         val clean = sanitizeRelativeAsset(assetPath) ?: return null

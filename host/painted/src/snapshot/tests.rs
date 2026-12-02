@@ -264,3 +264,37 @@ fn an_expired_deadline_refuses_before_booting() {
     let err = timeline(entry, caltrain_data::Caltrain, None, 0.0, Instant::now()).unwrap_err();
     assert!(err.contains("timed out"), "{err}");
 }
+
+#[test]
+fn widget_state_dir_records_store_revisions_and_generation_updates() {
+    let dir = std::env::temp_dir().join(format!("exact-widget-state-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(super::note_widget_store_write_in(&dir));
+    let rev1 = std::fs::read_to_string(dir.join("store-generation")).unwrap();
+    assert!(!rev1.trim().is_empty());
+
+    assert!(super::note_widget_store_write_in(&dir));
+    let rev2 = std::fs::read_to_string(dir.join("store-generation")).unwrap();
+    assert_ne!(rev1, rev2);
+
+    // Deleting the marker must never cause the next write to repeat an earlier token.
+    std::fs::remove_file(dir.join("store-generation")).unwrap();
+    assert!(super::note_widget_store_write_in(&dir));
+    let rev3 = std::fs::read_to_string(dir.join("store-generation")).unwrap();
+    assert_ne!(rev1, rev3);
+    assert_ne!(rev2, rev3);
+
+    let gen_dir = dir.join("gen-a");
+    super::publish_widget_generation_in(&dir, Some(&gen_dir), "42-999");
+    let published: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("generation.json")).unwrap())
+            .unwrap();
+    assert_eq!(published["dir"], gen_dir.to_string_lossy().as_ref());
+    assert_eq!(published["apk"], "42-999");
+
+    super::publish_widget_generation_in(&dir, None, "42-999");
+    assert!(!dir.join("generation.json").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
