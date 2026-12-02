@@ -77,6 +77,9 @@ impl NodeArena {
             && patch.relative.is_empty()
             && held.relative.is_empty()
             && plain_dimensions(held, patch)
+            // A box that ignores a region is measured again on any restyle
+            // (`restyled_taker`), which only the general path does.
+            && !self.ignoring.contains(slot)
         {
             let style = Rc::make_mut(&mut self.styles[slot as usize]);
             style.apply_patch(patch);
@@ -348,5 +351,19 @@ mod tests {
         assert!(!arena.shared.unshared.contains(a));
         assert!(!arena.readers.local.contains(a));
         assert_eq!(arena.style(a).left, Dimension::Points(8.));
+
+        // A box that ignores a region takes the general path, which measures it again.
+        let mut ignores = box_style(Dimension::Points(1.), Dimension::Points(0.));
+        ignores
+            .set_dynamic(
+                StyleId::SafeAreaIgnore,
+                &crate::StyleValue::Text("container".into()),
+            )
+            .unwrap();
+        arena.set_style(b, ignores);
+        assert!(arena.ignoring.contains(b));
+        arena.patch_style(b, &box_style(Dimension::Points(1.), Dimension::Percent(0.)));
+        assert!(!arena.shared.unshared.contains(b));
+        assert_eq!(arena.style(b).width, Dimension::Percent(0.));
     }
 }
