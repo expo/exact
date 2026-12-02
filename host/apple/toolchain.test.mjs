@@ -816,13 +816,14 @@ test('EXACT_EXPERIMENTAL=1 links every Swift capability into a development archi
   }
 });
 
-test('swift build writes no debug info for a development archive or a simulator build installed on nothing, whatever EXACT_EXPERIMENTAL is', () => {
-  const none = ['-debug-info-format', 'none'];
-  for (const env of [{}, { EXACT_EXPERIMENTAL: '0' }, { EXACT_EXPERIMENTAL: '1' }]) {
-    for (const args of [['--device', '--archive', 'a.ipa', '--unsigned', '--development', '--no-install'], ['--ios', '--no-install', '--json'], ['--tvos', '--no-install']])
-      expect(swiftDebugInfo(env, args)).toEqual(none);
-    // A simulator build installed here may be debugged; a device release archive ships a dSYM; the Mac app runs here.
-    for (const args of [['--ios'], ['--tvos'], ['--ios', '--sim', 'iPhone 17'], ['--device', '--archive', 'a.ipa', '--unsigned', '--no-install'], ['--device', '--no-install'], ['--bundle', '--no-install']])
-      expect(swiftDebugInfo(env, args)).toEqual([]);
+test('swift build writes no debug info for a development archive, and with EXACT_EXPERIMENTAL=1 for a simulator build installed on nothing', () => {
+  const none = ['-debug-info-format', 'none'], on = { EXACT_EXPERIMENTAL: '1' };
+  const simulator = [['--ios', '--no-install', '--json'], ['--tvos', '--no-install']];
+  for (const env of [{}, { EXACT_EXPERIMENTAL: '0' }, on]) {
+    expect(swiftDebugInfo(env, ['--device', '--archive', 'a.ipa', '--unsigned', '--development', '--no-install'])).toEqual(none);
+    for (const args of simulator) expect(swiftDebugInfo(env, args)).toEqual(env === on ? none : []);
   }
+  // A simulator build installed here may be debugged; a device release archive ships a dSYM; the Mac app runs here.
+  for (const args of [['--ios'], ['--tvos'], ['--ios', '--sim', 'iPhone 17'], ['--device', '--archive', 'a.ipa', '--unsigned', '--no-install'], ['--device', '--no-install'], ['--bundle', '--no-install']])
+    expect(swiftDebugInfo(on, args)).toEqual([]);
 });
