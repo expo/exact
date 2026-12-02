@@ -119,3 +119,10 @@ section with no such sentence takes the first sentence of each item of its list,
 180 characters. A sentence over 180 characters ends at its last full stop that fits, or is cut.
 `bun run build` stops when two pages share a description, or when one is under 40 characters or
 ends with a colon. It names each page whose description is cut and carries on.
+
+## Link text
+
+A link's text names what it opens, as "[Drags on iOS](...)" does, not "more" or "here".
+`tools/seo-check.ts` stops the build on a link whose whole text is one of the phrases that
+Lighthouse's `link-text` audit fails (`LIGHTHOUSE_VAGUE_LINK_TEXTS`), and it skips the links
+Lighthouse skips: a fragment of the same page, `mailto:`, `javascript:` and `rel="nofollow"`.
