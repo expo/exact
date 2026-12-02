@@ -8,7 +8,7 @@ const SITE = resolve(import.meta.dir, '..');
 const DIST = resolve(SITE, process.argv[2] ?? 'dist');
 const ORIGIN = site.origin;
 
-type Page = { path: string; route: string; title: string; description: string; source: string; section: string; updated: string; breadcrumbs: { name: string; path: string }[] };
+type Page = { path: string; route: string; title: string; headTitle: string; description: string; source: string; section: string; updated: string; breadcrumbs: { name: string; path: string }[] };
 const pages: Page[] = JSON.parse(readFileSync(join(SITE, 'content/pages.json'), 'utf8'));
 if (!existsSync(join(DIST, 'routes.json'))) throw new Error(`${DIST} has no routes.json: run web-build first`);
 
@@ -139,14 +139,14 @@ function structuredData(p: Page): object {
   return graph(article, breadcrumb);
 }
 const headFor = (p: Page | undefined) =>
-  p ? `${ORIGIN ? `<link rel="canonical" href="${esc(ORIGIN + p.path)}"><meta property="og:url" content="${esc(ORIGIN + p.path)}">` : ''}<link rel="alternate" type="text/markdown" href="${esc(ORIGIN + (p.path === '/' ? '/index' : p.path))}.md"><link rel="llms-txt" href="/llms.txt"><meta property="og:locale" content="${site.locale}"><meta name="twitter:site" content="${site.twitterSite}"><script type="application/ld+json">${json(structuredData(p))}</script>` : '';
+  p ? `<link rel="alternate" type="text/markdown" href="${esc(ORIGIN + (p.path === '/' ? '/index' : p.path))}.md"><link rel="llms-txt" href="/llms.txt"><meta property="og:locale" content="${site.locale}"><meta name="twitter:site" content="${site.twitterSite}"><script type="application/ld+json">${json(structuredData(p))}</script>` : '';
 
 const SHARED_TITLE_TAGS = [/<meta property="og:title" content="[^"]*"[^>]*>/, /<meta name="twitter:title" content="[^"]*"[^>]*>/];
 function withSharedTitles(html: string, p: Page | undefined): string {
   if (!p) return html;
   return SHARED_TITLE_TAGS.reduce((text, tag) => {
     if (!tag.test(text)) throw new Error(`postbuild: ${p.path} has no tag matching ${tag.source}`);
-    return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(p.title)}"`));
+    return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(p.headTitle)}"`));
   }, html);
 }
 const withShareImageVariants = (html: string) =>
@@ -216,6 +216,7 @@ writeFileSync(
     '/*',
     `  Link: </llms.txt>; rel="llms-txt"${ORIGIN ? ', </sitemap.xml>; rel="sitemap"' : ''}`,
     '  X-Llms-Txt: /llms.txt',
+    `  Origin-Trial: ${site.webmcpOriginTrialToken}`,
     '/*.md',
     '  Content-Type: text/markdown; charset=utf-8',
     "# A font the browser must revalidate is requested again when the runtime replaces the page's sheet, and the text falls back when that answer is late.",
@@ -250,5 +251,5 @@ if (ORIGIN) {
   for (const file of ['ard.json', 'ai-catalog.json']) writeFileSync(join(DIST, '.well-known', file), `${JSON.stringify(catalog, null, 2)}\n`);
 }
 
-console.log(`${DIST}: head (favicon, stored choices, Markdown link, JSON-LD${ORIGIN ? ', canonical' : ''}) on ${prepainted} pages, _redirects (${rules.filter(rule => !rule.startsWith('#')).length} rules), _headers, ${pages.length} .md pages and 404.md, ${Object.keys(redirects).length} moved-page fallbacks, robots.txt, llms.txt, sitemap.md${ORIGIN ? ', sitemap.xml, .well-known/ard.json and .well-known/ai-catalog.json' : ''}`);
+console.log(`${DIST}: head (favicon, stored choices, Markdown link, JSON-LD) on ${prepainted} pages, _redirects (${rules.filter(rule => !rule.startsWith('#')).length} rules), _headers, ${pages.length} .md pages and 404.md, ${Object.keys(redirects).length} moved-page fallbacks, robots.txt, llms.txt, sitemap.md${ORIGIN ? ', sitemap.xml, .well-known/ard.json and .well-known/ai-catalog.json' : ''}`);
 if (!ORIGIN) console.log('  no origin: set it in constants/site.ts (or SITE_ORIGIN) for sitemap.xml, the agent catalog, canonical links and JSON-LD URLs');

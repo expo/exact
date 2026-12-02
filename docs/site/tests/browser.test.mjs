@@ -78,6 +78,14 @@ test('the sidebar can be shown after a full reload with it hidden', () => withPa
   expect(new URL(page.url()).pathname).toBe('/recipes/website');
 }));
 
+test("a sidebar group's chevron sits at the right end of its row, after a one-line title too", () => withPage({}, async page => {
+  await visit(page, '/reference/contract-grammar');
+  const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle =>
+    [toggle.previousElementSibling.textContent, Math.round(toggle.parentElement.getBoundingClientRect().right - toggle.getBoundingClientRect().right)]));
+  expect(rows.map(([title]) => title)).toContain('Exact developer reference');
+  expect(rows).toEqual(rows.map(([title]) => [title, 0]));
+}));
+
 for (const interactive of [false, true]) {
   for (const width of [959, 960, 961, 1279, 1280, 1281]) {
     test(`navigation and page actions are visible at ${width}px ${interactive ? 'after activation' : 'before JavaScript'}`, () =>
@@ -131,6 +139,21 @@ test('copying delivers the onboarding prompt and the current article after navig
   expect(markdown).toStartWith('# Recipe: a website');
   expect(markdown).toContain('## A deep link');
   expect(markdown).not.toContain('# Start here: building an app with Exact');
+}));
+
+test('the canonical link and og:url name the page a link opens, and the page Back returns to', () => withPage({}, async page => {
+  const head = () => page.evaluate(() => [
+    [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
+    [...document.querySelectorAll('meta[property="og:url"]')].map(meta => meta.getAttribute('content')),
+  ]);
+  await visit(page, '/');
+  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
+  await page.getByTestId('nav-recipeWebsite').click();
+  await page.waitForFunction(() => document.title.startsWith('Recipe: a website'));
+  expect(await head()).toEqual([[`${site.origin}/recipes/website`], [`${site.origin}/recipes/website`]]);
+  await page.goBack();
+  await page.waitForFunction(title => document.title === title, site.homeTitle);
+  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
 }));
 
 test('a late Copy markdown answer copies nothing after a later copy or a page change', () => withPage({}, async page => {
