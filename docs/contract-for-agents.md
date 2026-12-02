@@ -2917,7 +2917,9 @@ snapport, page as UIKit's `isPagingEnabled` (SwiftUI's `.paging`) does. An overs
 Nested scroll containers own their descendants' snap areas: `hidden` is a
 boundary; `clip` is not. When a commit moves the area a mandatory scroller rests
 on, the scroller follows it (iOS, macOS, Linux and Windows; on Android the
-reader keeps its offset). A virtualized list also reads at most 64 unmounted row
+reader keeps its offset). A commit that turns a scroller's `scroll-snap-type`
+mandatory snaps it: with the area it rested on if that area moved, otherwise to
+the nearest position (iOS, macOS, Linux and Windows). A virtualized list also reads at most 64 unmounted row
 roots near the projection (iOS, macOS; on Android around its offset when a touch
 lands and around the projection at the release), from their measured or
 estimated sizes, and an unmounted `always` row between the release and the rest
@@ -6647,7 +6649,9 @@ a root that says `resizes-content` takes the visual viewport's height while the
 page is unzoomed and the document does not scroll. While Safari's keys are up over
 such a root, its tab bar along the bottom is hidden, as the keys cover a tab bar on
 iOS, and the box above it ends at the keys; Chromium's resized page keeps the bar
-above them. `keyboardHeight` is 0 with no keyboard, and
+above them. When Safari's keys shorten such a root, the text field that has the
+focus is scrolled into view above them, unless it is there already.
+`keyboardHeight` is 0 with no keyboard, and
 on macOS, desktop Linux and Windows. On a native host it changes in
 the commit that shrinks the viewport, so `height + keyboardHeight` holds still
 while the keys move; on the web the sum moves with the keys.
@@ -7592,11 +7596,14 @@ painted popover, as the tap's first step.
 `datetime-local` input its HTML value (`2026-10-09`, `14:00`,
 `2026-10-09T14:30`), a range a number, a checkbox `true` or `false`, a radio
 `true` (it is unchecked only by checking another of its group). A
-`select`, a range and a date, time or `datetime-local` input keep the person's
-choice until their bound `value` changes, as a text field does (LLP 1069.001 D4,
-amended): an action that writes nothing, or only sends a mutation, shows the
-choice until the bound value moves, on every host, and `type` replies with what
-the control shows. A checkbox still snaps back to its bound `checked`.
+`select`, a range and a date, time or `datetime-local` input follow a text
+field's rule (LLP 1069.001 D4, amended): the control's own `input` or `change`
+action that assigns a slot its `value` reads shows the committed value, even
+when it assigns the value the slot had, so an action can cap a range or refuse
+a choice. An action that writes nothing, or only sends a mutation whose reply
+will write the value, shows the choice until the bound value changes. This
+holds on every host, and `type` replies with what the control shows. A
+checkbox still snaps back to its bound `checked`.
 On a text field or textarea `type` inserts the text, one `input` (in a CLI op the
 text is the rest of the op's words, joined by one space, quotes included:
 `"type new-task buy milk"`;

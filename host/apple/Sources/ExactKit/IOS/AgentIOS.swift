@@ -562,7 +562,10 @@ extension Agent {
                 presenter.hoverInline(run.handlers.contains("hover") ? id : nil)
                 return ["tapped": Int(id), "hover": true]
             }
-            if req["contextmenu"] == nil, req["dblclick"] == nil, node.activateInline(id) { return delivered(["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"], node) }
+            if req["contextmenu"] == nil, req["dblclick"] == nil,
+               node.activateInline(id, at: tapPoint(req, node: node).map(windowPoint)) {
+                return delivered(["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"], node)
+            }
         }
 
         #if os(iOS)
@@ -843,7 +846,7 @@ extension Agent {
         // On a module's own view, what Contract hears of a finger (a press,
         // a pointer listener) is delivered; with nothing to hear it, refused.
         let unreached = plain && reach.action == nil ? moduleTouch(hit) : nil
-        if let why = unreached, fingers.isEmpty { return ["error": "unsupported: tap #\(v.id) at (\(at[0]), \(at[1])) \(why)"] }
+        if let why = unreached, fingers.isEmpty { return ["error": "unsupported: tap #\(v.id) at (\(at[0]), \(at[1])) \(why)", "nativeView": true] }
         // An iPad's hardware keys held through the tap (gallery F20).
         let held = Agent.heldPrefix(req)
         MainActor.assumeIsolated { HeldState.input(at: hit) } // the finger lands where its hit was checked: a held node there lets go (HeldState.swift)

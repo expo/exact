@@ -574,13 +574,31 @@ fn android_resolves_text_default_symbols_by_file_and_explicit_presentation() {
                     .unwrap();
             Arc::new(order).configure(&mut c.fonts.collection, locale);
         }
+        // Both fixture faces that cover bare `↔` draw it in colour, so with no
+        // order the first of them in the host's fallback list takes it: the
+        // emoji face on Linux, whose list names Noto Color Emoji.
+        let both = if locale.is_empty() {
+            let common =
+                fontique::FallbackKey::new(fontique::Script::from_str_unchecked("Zyyy"), None);
+            let listed: Vec<_> = c.fonts.collection.fallback_families(common).collect();
+            listed
+                .into_iter()
+                .find_map(|id| match c.fonts.collection.family_name(id)? {
+                    "Mixed Presentation" => Some(EARLY),
+                    "Noto Color Emoji" => Some(EMOJI),
+                    _ => None,
+                })
+                .unwrap()
+        } else {
+            arrow
+        };
         let mut engine = TextEngine::with_catalog(c);
         if locale == "en" {
             assert_face(&engine.paragraph(&spec(4, "✌"), None), 0, LATE);
         }
         for (text, face) in [
             ("↗", arrow),
-            ("↔", arrow),
+            ("↔", both),
             ("✌", hand),
             ("✌︎", LATE),
             ("✌️", EMOJI),
@@ -638,6 +656,7 @@ fn apple_system_is_the_sans_serif_in_its_place() {
 
 /// A text field in `-apple-system` alone is set in the device's default
 /// family, as one in `system-ui` is: the shell is given no file and no axes.
+/// Either name alone in a run-time list is that family too.
 #[test]
 fn a_field_in_apple_system_alone_takes_the_default_family() {
     let plan = contract::compile(
@@ -648,13 +667,29 @@ fn a_field_in_apple_system_alone_takes_the_default_family() {
         .map(|family| exact_runner::bridge::plan_stack(&plan, family).unwrap());
     let assets = Assets::embedded(Path::new("").into());
     let mut engine = TextEngine::with_catalog(fixture().with_assets(&plan, &assets));
+    let runtime = plan.stacks.len() as u16;
+    engine.install_runtime(
+        runtime.into(),
+        &[
+            "-Apple-System".into(),
+            "system-ui".into(),
+            "'-apple-system'".into(),
+        ],
+    );
     let mut face = |family: u16| {
         let rows = StyleProps::default().with_rows(|rows| rows.font_family = family);
         let style = exact_kernel::TextStyle::from_style(&rows);
         crate::fields::face(&mut engine, &style, false, 1.0)
     };
     assert_ne!(alone, 0);
-    assert_eq!(face(alone), face(0));
+    for family in [alone, runtime, runtime + 1] {
+        assert_eq!(face(family), face(0), "{family}");
+    }
     assert!(face(alone).axes.is_empty());
-    assert!(!face(list).axes.is_empty(), "a list is drawn from a file");
+    for family in [list, runtime + 2] {
+        assert!(
+            !face(family).axes.is_empty(),
+            "{family} is drawn from a file"
+        );
+    }
 }

@@ -1704,9 +1704,10 @@ A colour is `#RGB`, `#RRGGBB`, `#RRGGBBAA`, or Display P3 as
 `color(display-p3 r g b)` (`/ a` for alpha), which iOS and the web's first paint
 show in Display P3 and Android takes clipped to sRGB. A fixed
 `userInterfaceStyle` shows its side in both on iOS and the web; Android follows
-the device. The web page has the colour until the first frame, the iOS launch
-screen centres `host.ios.launchImage` on it, and the Android launch window is
-it, with the bars' icons dark over a light colour. `theme_color` takes the same
+the device. The web page has the colour until the first frame, `host.web.launchImage`
+centres a PNG on it (`{ "src": "<png>", "width": <px>, "color_scheme_dark"?: { "src": "<png>" } }`,
+stripped from pre-rendered pages), the iOS launch screen centres `host.ios.launchImage`
+on it, and the Android launch window is it, with the bars' icons dark over a light colour. `theme_color` takes the same
 three places for the browser's toolbar. The `manifest.json` a browser reads has
 only the W3C members, so a colour named for light alone is not in it.
 
@@ -2359,7 +2360,7 @@ An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity
 
 For Android package visibility, put `"queries": [{"action": "android.intent.action.TTS_SERVICE"}]` in `host.android`. Entries take `{package}`, `{action}` or `{action, scheme}` under the same allow-list as a bound package's `manifest.queries`. The APK merges matching entries once. A package with a Kotlin POI car service declares `manifest.carAppService` in its Android implementation. [Android module implementations](../host/android/README.md#module-implementations-llp-1133001-d5)
 
-Exact owns Android's backup rules (`@xml/exact_backup` and `@xml/exact_data_extraction`, with `tools:replace` on `<application>`) so a third-party AAR's backup rule cannot break the manifest merge or drop the built-in `file/exact-presence/` exclusion (LLP 1133.010 D6). To exclude additional files or preferences from both Auto Backup and Android 12+ cloud backup / device transfer, add `"backupExclude": [{"domain": "sharedpref", "path": "appsflyer-data.xml"}]` in `host.android` (allowed domains: `root`, `file`, `database`, `sharedpref`, `external`). To suppress an AAR's auto-initializing `ContentProvider` (such as `io.sentry.android.core.SentryInitProvider`) so your code initializes the SDK after startup, add its fully-qualified class name to `"removeProviders"` in `host.android` (LLP 1133.030 D9). Exact's own providers (`dev.exact.*`), platform providers (`android.*`), `androidx.startup.InitializationProvider`, and bound packages' own classes cannot be removed. Both keys are binary inputs.
+Exact owns Android's backup rules (`@xml/exact_backup` and `@xml/exact_data_extraction`, with `tools:replace` on `<application>`) so a third-party AAR's backup rule cannot break the manifest merge or drop the built-in `file/exact-presence/` exclusion (LLP 1133.010 D6). To exclude additional files or preferences from both Auto Backup and Android 12+ cloud backup / device transfer, add `"backupExclude": [{"domain": "sharedpref", "path": "appsflyer-data.xml"}]` in `host.android` (allowed domains: `root`, `file`, `database`, `sharedpref`, `external`). To suppress an AAR's auto-initializing `ContentProvider` (such as `io.sentry.android.core.SentryInitProvider`) so your code initializes the SDK after startup, add its fully-qualified class name to `"removeProviders"` in `host.android` (LLP 1133.030 D9). Exact's own providers (`dev.exact.*`), platform providers (`android.*`), `androidx.startup.InitializationProvider`, and bound packages' own classes cannot be removed. For explicit-component SDK callbacks such as WeChat login, add `{"package": "com.tencent.mm"}` to `host.android.queries` (or a package's `manifest.queries`) and declare `"callbacks": [{"role": "wechat-entry", "class": "com.example.app.WeChatEntryActivity"}]` in `host.android` or a bound package's `manifest` (admitted roles: `wechat-entry` → `${applicationId}.wxapi.WXEntryActivity`, `wechat-pay` → `${applicationId}.wxapi.WXPayEntryActivity`; each role may be claimed once, and emits an unexported translucent `singleTask` target plus an exported `${applicationId}`-prefixed `<activity-alias>`, or a single exported `<activity>` when the app places the class directly at `${applicationId}.wxapi.<Activity>`). All of these keys are binary inputs.
 
 `EXACT_BUILD_NUMBER` sets Android's `versionCode` (1 by default, an integer
 from 1 through 2100000000); `EXACT_VERSION` sets `versionName` (0.1.0 by
@@ -3577,7 +3578,10 @@ not independent by default: ordinary resource reads already overlap and settle
 on arrival, while still respecting earlier sends and mutations. Use
 `exactIndependentHttp` when a read must bypass send barriers or use the
 independent lane's budget. Leave writes in the ordered sequence. Storage steps
-and native continuations cannot opt out of it.
+cannot opt out of it; native `Request::continuation` work is linked-native only
+and is refused across the Rust Wasm module seam (see
+`docs/recipes/web-rust-data.md` for portable `answer`/`parse` chains, streams,
+and `Store` invalidation on the web).
 
 A Hermes data module has a 64 MiB heap limit by default. Terminal heap exhaustion
 fails its outstanding requests and tool invocations with

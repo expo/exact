@@ -3254,6 +3254,15 @@ visible. A later change to the binding updates the field normally. The
 caret follows the accepted part of the edit. The terminal currently displays
 the bound text between keystrokes even when the action only validates.
 
+A `select`, an `input type="range"` and a `date`, `time` or `datetime-local`
+input follow the same rule for their `input` and `change` actions, on every
+host: the control shows its bound `value` after its own action assigns state
+that expression read, the old value included, so `level = min(v, 40)` stops a
+range at 40 and `pick = pick` refuses a choice. An action that writes
+nothing, or only `send`s a mutation whose reply will write the value, leaves
+the person's choice showing until the binding changes. A checkbox, a switch
+and a radio show their bound `checked` after every action.
+
 While an input method composes in a text field or a textarea (Japanese kana
 before its kanji, pinyin, a Korean syllable), `input` fires at every change
 with the composing text in the value, as the DOM's does, on every host that
@@ -3371,16 +3380,16 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   whose target is `<body>`, and a `preventDefault()` there cancels the key's
   default (Tab's move to the first stop; the terminal's scroll). Hearing a
   key this way does not focus the root: it gets no `focus` event and no
-  ring. So on the web, macOS, iOS, Linux and Windows. Whether the root is
-  itself a Tab stop differs by host. On the web the first root is none for
-  what it hears this way: a `key`, `keyup`, `copy`, `cut` or `paste` handler
-  alone gives it no `tabindex`, so a click on the page's text leaves the
-  focus on `<body>` and Tab moves on from the click; a `press`, `focus` or
-  `blur` handler, or a `tabindex`, makes it a stop as it makes any element
-  one. On the other hosts a root with a `key` handler is a Tab stop and
-  takes the focus as any element with one does. The terminal's root hears
-  `key` alone, and first, as its focused node's handler does: before the
-  shortcuts and a dialog's Escape. Android hands keys only to a focused field.
+  ring. So on the web, macOS, iOS, Linux and Windows. Nor is the first root
+  a Tab stop for what it hears this way: a `key`, `keyup`, `copy`, `cut` or
+  `paste` handler alone gives it no `tabindex` on the web and no focus on
+  the other hosts, so a click on the page's text does not focus the root
+  and Tab does not stop at it; a `press`, `focus` or `blur` handler, or a
+  `tabindex`, makes it a stop as it makes any element one. On tvOS, where
+  a node hears the remote only while it holds the focus, such a root stays
+  a stop. The terminal's root hears `key` alone, and first, as its focused
+  node's handler does: before the shortcuts and a dialog's Escape. Android
+  hands keys only to a focused field.
   On the Mac a click on a `button`, or on a box that is only pressable, leaves
   the focus where it is, as a click on an AppKit button does: a field beside
   it keeps its caret, and its pending `change` is committed before the `press`

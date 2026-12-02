@@ -118,6 +118,7 @@ package final class Presenter {
     /// Each scroller's offset, held while the scene is in the background (`holdScrollPlaces`)
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
     var pendingScrolls: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
+    var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     var materialNodes: Set<UInt32> = []
@@ -833,7 +834,7 @@ package final class Presenter {
         guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
               waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil else { return false }
         collections.beginBatch(batch)
-        collections.endBatch()
+        collections.endBatch(); settleOwedSnaps()
         return true
     }
     func apply(_ batch: Batch) {
@@ -905,6 +906,7 @@ package final class Presenter {
         // undone its additions before the pool looks at their rows; inside
         // the batch, so what a hatch clicks waits for it (`afterBatch`).
         elements.begin(batch)
+        let snapKinds = snapKindsBefore(batch)
         var moved = false // create, frame or content ops: rows may have come or moved (`HeavyLeaves.batchApplied`)
         defer {
             collections.endBatch()
@@ -912,7 +914,9 @@ package final class Presenter {
             // Restore and author offsets after collection inset compensation,
             // before deferred callbacks can replace the captured positions.
             finishScrollPositions(restoring: capturedScrolls)
+            noteSnapTypeChanges(snapKinds)
             if moved { for id in scrollers where !rowFill || collections.owns(id) { views[id]?.resnap() } }
+            settleOwedSnaps(outermost)
             pool.end()
             PaintOrder.end()
             if outermost {
@@ -1003,6 +1007,7 @@ package final class Presenter {
                 if flats.isFlat(id) { if flats.props(id, op) { return }; flats.promote(id) }
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
                 views[id]?.applyProps(set: op.props, clear: op.clear)
+                if op.props["value"] != nil { controls.valueWritten(id) }
                 elements.propsChanged(id)
             case .flow:
                 views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])

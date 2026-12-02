@@ -93,6 +93,8 @@ package final class Presenter {
     let glassGroups = GlassGroups()
     /// Views with an authored offset waiting for their frames.
     var pendingScrolls: Set<UInt32> = []
+    /// Scrollers that may owe a re-snap (`settleOwedSnaps`).
+    var snapOwed: Set<UInt32> = []
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     /// Transform and height drag handles, which the Drag module keeps.
@@ -825,17 +827,21 @@ package final class Presenter {
     /// A native button's click being sent as a press (`activateNative`): its
     /// point only, since its focus is AppKit's button's, not `pressMount`'s.
     var nativeClick: NSEvent?
+    /// Where a synthetic agent inline tap landed in the window when no `NSEvent` exists.
+    var pressWindowPoint: CGPoint?
     /// Where that click was in the viewport, its `MouseEvent`'s `clientX`/`clientY`
     /// (LLP 1021 D2); none for a key's or VoiceOver's press, which DOM puts at 0, 0.
     var pressPoint: CGPoint? {
-        guard let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) else { return nil }
-        return client(NodeView.point(click, in: viewport.window))
+        if let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) {
+            return client(NodeView.point(click, in: viewport.window))
+        }
+        return pressWindowPoint.map(client)
     }
     /// The row of the split's list the press being sent is (`press`), which its batch carries (`Batch.splitPress`).
     var pressSplitRow: (row: UInt32, list: UInt32)?
     /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`).
-    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, splitList: UInt32? = nil) {
-        pressHeld = held; defer { pressHeld = "" } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
+    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, at: CGPoint? = nil, splitList: UInt32? = nil) {
+        pressHeld = held; pressWindowPoint = at; defer { pressHeld = ""; pressWindowPoint = nil } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
               fromNativeMenu || (segments.shown(node) ?? sidebar.shows(node) ?? dataTables.shows(node) ?? !node.isHiddenOrHasHiddenAncestor) || toolbar.contains(node) else { return }
         fieldSelections.flush(); commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)
@@ -1039,8 +1045,8 @@ package final class Presenter {
         let pressChanged = pressPaintChanges(batch)
         // Keep the surface's explicit transactions inside the batch: a top-level
         // commit can submit its size before the following sibling transforms.
-        CATransaction.begin()
-        defer { CATransaction.commit() }
+        SheetTransitions.batchBegan()
+        defer { SheetTransitions.batchEnded() }
         session?.fieldChrome.presented(batch.layoutProvisional)
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); toolbar.languageApplied(batch); applyWakeLock(batch); applyOrientationLock(batch) }
@@ -1054,6 +1060,7 @@ package final class Presenter {
         let keepFit = preservesDocumentFit(batch) && viewport.hasCurrentDocumentFit
         if !keepFit { viewport.invalidateDocumentFit() }
         collections.beginBatch(batch)
+        let snapKinds = snapKindsBefore(batch)
         let stage = revealing?.revealCount == batch.ops.count ? revealing : nil
         let bulkRetired = stage?.retiredPlainSet
         // The window's bar is read again only by a batch that touches what it read (`WindowToolbarHost.concerns`),
@@ -1084,7 +1091,7 @@ package final class Presenter {
         // What may now lie under a resting pointer: boxes made, moved, gone or transformed.
         let relaid = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.create, .renew, .frame, .children, .roots, .destroy, .present, .style, .props, .rank, .sticky, .fragments, .exit].contains($0.op) }
         defer {
-            collections.endBatch()
+            collections.endBatch(); settleOwedSnaps(outermost)
             collections.observeKnobDrags()
             collections.limitPrepared()
             PaintOrder.end()
@@ -1143,6 +1150,7 @@ package final class Presenter {
                 fragmentOffsetsWritten(op)
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
                 views[id]?.applyProps(set: op.props, clear: op.clear)
+                if op.props["value"] != nil { controls.valueWritten(id) }
                 elements.propsChanged(id)
             case .flow:
                 views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])
@@ -1255,6 +1263,7 @@ package final class Presenter {
         let names = Set(session?.pendingElementScrolls ?? [])
         let authored = (names.isEmpty ? [] : views.values.filter { $0.props["id"].map(names.contains) == true })
             + scrollers.union(pendingScrolls).compactMap { views[$0] }.filter { $0.pendingScrollTop != nil || $0.pendingScrollLeft != nil }
+        noteSnapTypeChanges(snapKinds)
         for id in scrollers.union(pendingScrolls) {
             guard let node = views[id] else { continue }
             if !collections.owns(node.id) { node.restoreScrollPosition(authored: authored.contains { $0.isDescendant(of: node) }) }

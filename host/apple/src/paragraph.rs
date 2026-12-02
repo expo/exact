@@ -305,6 +305,12 @@ impl<D: DataSource> Host<D> {
                 }
                 let mut props = props_for(&run);
                 if let Some(b) = inline {
+                    // `props_for` takes the image's own view out of the accessibility tree. Its
+                    // run is out only where the author wrote `aria-hidden`: its label is read in
+                    // its paragraph's words (LLP 1011.002 D4).
+                    if run.props.bool(PropId::AccessibilityElementsHidden) != Some(true) {
+                        props.remove(PropId::AccessibilityElementsHidden.name());
+                    }
                     props.insert(PropId::Text.name(), exact_kernel::INLINE_BOX_TEXT.into());
                     // Its own `visibility`: its style here is its paragraph's.
                     if run
@@ -939,6 +945,15 @@ pub(super) fn props_for(node: &NodeRef<'_>) -> exact_kernel::SortedMap<&'static 
         out.remove(PropId::ScrollFollowEnd.name());
     }
     if node.node_type == NodeType::TextInput {
+        // An input is sent the value it shows. A textarea is sent its value
+        // as written: the Markdown editor keeps its source's CR (LLP 1045).
+        if node.props.str(PropId::SemanticTag) != Some("textarea") {
+            if let std::borrow::Cow::Owned(shown) =
+                exact_kernel::control::bound_field_value(node.props)
+            {
+                out.insert(PropId::Value.name(), shown);
+            }
+        }
         out.remove("spellcheck");
         if let Some(value) = node.spellcheck() {
             out.insert("spellcheck", value.to_string());

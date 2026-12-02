@@ -209,10 +209,25 @@ final class NavigationStack {
     var barPrepared = false
     var hatched = false
     var barTint: UIColor?, hatchTintsBar = false
+    #if os(iOS)
+    /// Whether a route of the stack has been laid out in a window, which `RouteController.finishInitialTitleLayout`
+    /// records before iOS 27.
+    var laidOutInWindow = false
+    #endif
     init(showsBar: Bool, order: Int) { (self.showsBar, self.order, label) = (showsBar, order, "#\(order)") }
 }
 
 extension NavigationHost {
+    /// Lay a stack out now, unless its root's large title waits for the stack's first layout in a window
+    /// (`RouteController.waitsForInitialTitleLayout`).
+    func layoutNavigation(_ stack: UIViewController) {
+        #if os(iOS)
+        if #unavailable(iOS 27.0), let nav = stack as? UINavigationController,
+           let top = nav.topViewController as? RouteController, top.waitsForInitialTitleLayout(in: nav) { return }
+        #endif
+        stack.view.layoutIfNeeded()
+    }
+
     /// Whether a stack's routes may show the bar: they may, unless the app's
     /// hatch chose otherwise, and never under the agent's own chrome, where
     /// the authored header paints (LLP 1075.003 §3.4). Whether one route
@@ -1064,7 +1079,9 @@ extension NavigationHost {
         shown?.contentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) ? .never : .automatic
         // …and is there before UIKit is handed it: a bar handed a
         // scroller that far from its top closes an open large title.
-        if atStart, let sv = shown, sv.contentOffset.y != -sv.adjustedContentInset.top { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
+        if atStart, let sv = shown, sv.contentOffset.y != -sv.adjustedContentInset.top {
+            ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
+        }
         c.projectContentScrollView(c.automaticTopScroll, for: .top)
         // The scroller left behind gets the page's offsets back only once the
         // bar follows the new one: UIKit reads its inset taken away while the
@@ -1074,7 +1091,9 @@ extension NavigationHost {
             // The bottom edge's scroller stays UIKit's to inset (`reachBottom`).
             if old !== c.edgeScroll || sv !== old.scrollView { sv.contentInsetAdjustmentBehavior = .never }
             old.scrollOrigin = 0
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top - old.scrollTopInset(sv)), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+            ScrollView.writingOffset {
+                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top - old.scrollTopInset(sv)), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+            }
         }
         // UIKit keeps a pushed route's large title inside the scroller the bar
         // follows and moves it only on the bar's next layout, which handing
@@ -1096,7 +1115,7 @@ extension NavigationHost {
     /// Select the top edge's scroller again where the route's selection differs (an app gave the edge back with nil), as
     /// `reachBottom` does for the bottom edge, and lay the bar out for a pushed large title (`collapse`).
     private func reselectTop(_ c: RouteController) {
-        guard c.contentScrollView(for: .top) !== c.automaticTopScroll else { return }
+        guard c.contentScrollView(for: .top) !== c.wantedTopScroll else { return }
         c.projectContentScrollView(c.automaticTopScroll, for: .top)
         c.navigationController?.navigationBar.setNeedsLayout()
     }
