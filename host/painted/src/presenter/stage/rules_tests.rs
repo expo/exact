@@ -92,6 +92,7 @@ fn a_full_screen_route_over_a_sheet_is_over_it() {
         tap(&mut p, "open-info");
         after(&mut p, 1000.0);
         assert!(p.top_sheet().is_some());
+        let in_front = p.rect_of(id(&p, "info-body"));
         tap(&mut p, open);
         after(&mut p, 1000.0);
         assert!(p.top_sheet().is_none(), "{open}: no sheet in front");
@@ -111,6 +112,7 @@ fn a_full_screen_route_over_a_sheet_is_over_it() {
         let sheet = p.rect_of(id(&p, "info-body"));
         assert_eq!(sheet.is_some(), translucent, "{open}: {sheet:?}");
         if translucent {
+            assert_eq!(sheet, in_front, "{open}: where it was in front");
             let boxes: Vec<ViewId> = p.boxes().iter().map(|b| b.id).collect();
             let at = |name: &str| boxes.iter().position(|b| *b == id(&p, name)).unwrap();
             assert!(at("info-body") < at(press), "drawn beneath the route above");

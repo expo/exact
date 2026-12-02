@@ -237,12 +237,11 @@ impl<D: DataSource> Presenter<D> {
                 let tape = !self.motion_off();
                 stage.sheets.push(Item::Route {
                     id,
-                    ts,
+                    place: Place::Border(ts),
                     tape,
-                    in_block: false,
                 });
             }
-            None => stage.sheets.push(Item::Taped(key, ts)),
+            None => stage.sheets.push(Item::Taped(key, Place::Border(ts))),
         }
         if let Some((tape, frame)) = bar {
             let bar_page = self.window_to_page(frame);

@@ -1124,6 +1124,7 @@ impl Painter {
             paint.background = [0; 4];
         }
         self.clipped = Some((node.id, paint.background));
+        self.canvas(node.id, paints_self, &mut paint.background, ts);
         let mut geometry = paint.geometry(rect);
         // @ref LLP 1063 — a layout transition's size is the surface's alone, as a reach is (LLP 1123 D13).
         let mut surface = match grid::outward(
