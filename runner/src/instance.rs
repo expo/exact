@@ -964,8 +964,8 @@ impl NodeInst {
                 .filter(|s| layered.has(*s));
             let evaluated = u.work.bindings_evaluated;
             // A constant's value is the one it was created with.
-            let raw_slot = u.sites.data.binding_slots[bi];
-            let slot = (raw_slot != u32::MAX).then_some(raw_slot as usize);
+            let meta = u.sites.data.node_binding(self.node, i);
+            let slot = (meta.slot != u32::MAX).then_some(meta.slot as usize);
             let value = if slot.is_none() {
                 let known = u.sites.constants.borrow().get(&b.0).cloned();
                 match known {
@@ -980,7 +980,7 @@ impl NodeInst {
                     }
                 }
             } else {
-                let dup_of = u.sites.data.binding_dup_of[bi];
+                let dup_of = meta.dup_of;
                 let cached = (dup_of != u32::MAX)
                     .then(|| {
                         dup_last
@@ -997,7 +997,7 @@ impl NodeInst {
                 } else {
                     u.work.bindings_evaluated += 1;
                     let res = self.eval_row(u, b, frames)?;
-                    if u.sites.data.binding_dup_source[bi] {
+                    if meta.dup_source {
                         if let Evaluated::Value(ref val) = res {
                             dup_last = Some((i as u32, val.clone()));
                         }
@@ -1097,7 +1097,7 @@ impl NodeInst {
                     if !self.skip_zero_translate(
                         fresh,
                         forced,
-                        u.sites.data.binding_dup_translate[bi],
+                        meta.dup_translate,
                         patch.as_deref(),
                         &value,
                         slot,

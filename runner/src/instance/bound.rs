@@ -7,13 +7,13 @@ impl NodeInst {
     /// constant (euxy's first screen: 3,652 of 3,974), and those are kept once
     /// for the plan's life in [`SiteIndex::constants`], not per instance.
     #[inline]
-    pub(super) fn slot(sites: &SiteIndex, row: &exact_plan::NodesRow, i: usize) -> usize {
-        sites.data.binding_slots[(row.bindings.start + i as u32) as usize] as usize
+    pub(super) fn slot(sites: &SiteIndex, node: NodesId, i: usize) -> usize {
+        sites.data.node_binding(node, i).slot as usize
     }
 
     #[inline]
-    pub(super) fn constant(sites: &SiteIndex, row: &exact_plan::NodesRow, i: usize) -> bool {
-        sites.data.binding_slots[(row.bindings.start + i as u32) as usize] == u32::MAX
+    pub(super) fn constant(sites: &SiteIndex, node: NodesId, i: usize) -> bool {
+        sites.data.node_binding(node, i).slot == u32::MAX
     }
 
     /// Record what a nonconstant binding last emitted.
@@ -23,12 +23,12 @@ impl NodeInst {
 
     /// The value binding `i` last emitted.
     pub(super) fn emitted(&self, plan: &Plan, sites: &SiteIndex, i: usize) -> Option<Value> {
-        let row = plan.node(self.node);
-        if Self::constant(sites, &row, i) {
+        if Self::constant(sites, self.node, i) {
+            let row = plan.node(self.node);
             let b = row.bindings.start + i as u32;
             return sites.constants.borrow().get(&b).cloned();
         }
-        self.last.as_ref().expect("binding slots")[Self::slot(sites, &row, i)].clone()
+        self.last.as_ref().expect("binding slots")[Self::slot(sites, self.node, i)].clone()
     }
 
     /// The value a style binding last emitted.
@@ -282,15 +282,11 @@ impl NodeInst {
 
 impl NodeInst {
     /// True when a `TranslatePercent`/`TranslateZ` row shares its bytecode with
-    /// this node's `Translate` row (`dup_translate`), `Translate` already
-    /// validated the value on this pass, and both the prior and new raw strings
-    /// are plain 2D pixel translates (so percent and z stay 0).
-    ///
-    /// Relies on length tokens (`theme::measured` / `metrics::of`) never
-    /// expanding to percentages (`forma/src/measure.rs`). If the prior value
-    /// was invalid (leaving the row cleared) yet matched `is_plain_2d_translate`,
-    /// skipping leaves the row cleared instead of setting `(0, 0)`, which has
-    /// the same computed value.
+    /// this node's `Translate` row (`dup_translate`), `Translate` already set
+    /// its patch on this pass, and both the prior and new raw strings are
+    /// verified 2D pixel literals (`<number>px` or `0`), so percent and z stay
+    /// `(0, 0)` / `0` with their mask bits already set and no theme tokens to
+    /// unregister.
     pub(super) fn skip_zero_translate(
         &self,
         fresh: bool,
@@ -323,22 +319,38 @@ impl NodeInst {
     }
 }
 
-/// True when `s` is a plain 2D pixel translate (no `%`, no `calc(...)`, 1 or 2 tokens).
+/// True when `tok` is a finite `<number>px` literal or unitless `0`.
+fn is_plain_px_token(tok: &str) -> bool {
+    let bytes = tok.as_bytes();
+    let (num_str, has_px) =
+        if bytes.len() >= 2 && bytes[bytes.len() - 2..].eq_ignore_ascii_case(b"px") {
+            (&tok[..tok.len() - 2], true)
+        } else {
+            (tok, false)
+        };
+    let num_bytes = num_str.as_bytes();
+    if num_bytes.is_empty()
+        || !num_bytes
+            .iter()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'))
+    {
+        return false;
+    }
+    match num_str.parse::<f32>() {
+        Ok(v) if v.is_finite() => has_px || v == 0.0,
+        _ => false,
+    }
+}
+
+/// True when `s` is 1 or 2 plain 2D pixel literals (`<number>px` or `0`),
+/// rejecting `%`, `calc(...)`, 3D translates, keywords (`unset`, `none`),
+/// theme tokens, platform metrics, and invalid values.
 pub(super) fn is_plain_2d_translate(s: &str) -> bool {
     let mut tokens = 0u32;
-    let mut in_ws = true;
-    for &b in s.as_bytes() {
-        if b == b'%' || b == b'(' {
+    for tok in s.split_ascii_whitespace() {
+        tokens += 1;
+        if tokens > 2 || !is_plain_px_token(tok) {
             return false;
-        }
-        if b.is_ascii_whitespace() {
-            in_ws = true;
-        } else if in_ws {
-            tokens += 1;
-            if tokens > 2 {
-                return false;
-            }
-            in_ws = false;
         }
     }
     tokens >= 1
@@ -364,11 +376,20 @@ mod tests {
         assert!(is_plain_2d_translate("10px"));
         assert!(is_plain_2d_translate("10px 20px"));
         assert!(is_plain_2d_translate("  -12.5px\t4.0px "));
+        assert!(is_plain_2d_translate("0"));
+        assert!(is_plain_2d_translate("0 0"));
+        assert!(is_plain_2d_translate("10px 0"));
         assert!(!is_plain_2d_translate(""));
         assert!(!is_plain_2d_translate("   "));
         assert!(!is_plain_2d_translate("10px 20px 30px"));
         assert!(!is_plain_2d_translate("50% 0px"));
         assert!(!is_plain_2d_translate("calc(10px + 2px) 0px"));
+        assert!(!is_plain_2d_translate("unset"));
+        assert!(!is_plain_2d_translate("none"));
+        assert!(!is_plain_2d_translate("bad-value"));
+        assert!(!is_plain_2d_translate("shift"));
+        assert!(!is_plain_2d_translate("-exact-grouped-section-width"));
+        assert!(!is_plain_2d_translate("10 20"));
     }
 
     #[test]
@@ -384,10 +405,12 @@ mod tests {
             }
         }
 
-        let src = r#"
+        let make_src = |init_step: i32| {
+            format!(
+                r#"
 component App
-  state step = 0
-  derive tx = step == 0 ? "10px 20px" : step == 1 ? "30px 40px" : step == 2 ? "50% 0px" : step == 3 ? "5px 6px" : step == 4 ? "bad-value" : "12px 14px"
+  state step = {init_step}
+  derive tx = step == 0 ? "10px 20px" : step == 1 ? "30px 40px" : step == 2 ? "50% 0px" : step == 3 ? "5px 6px" : step == 4 ? "bad-value" : step == 5 ? "12px 14px" : step == 6 ? "unset" : "18px 22px"
 
   action next
     step = step + 1
@@ -397,20 +420,26 @@ component App
       view testId="box" translate=tx
       button testId="go" press=next
         text "go"
-"#;
-        let plan = contract::compile(src).unwrap();
-        let mut r = Runner::boot(
-            plan,
-            NoData,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let box_id = {
-            let k = r.kernel().find_first_by_test_id("box").unwrap();
-            r.kernel().node_by_key(k).unwrap().id
+"#
+            )
         };
+        let boot_at = |step: i32| {
+            let plan = contract::compile(&make_src(step)).unwrap();
+            Runner::boot(
+                plan,
+                NoData,
+                Kernel::with_monospace(),
+                Default::default(),
+                "/",
+            )
+            .unwrap()
+        };
+        let box_style = |r: &Runner<NoData>| {
+            let k = r.kernel().find_first_by_test_id("box").unwrap();
+            let id = r.kernel().node_by_key(k).unwrap().id;
+            r.kernel().node(id).unwrap().style.clone()
+        };
+        let mut r = boot_at(0);
         let go_id = {
             let k = r.kernel().find_first_by_test_id("go").unwrap();
             r.kernel().node_by_key(k).unwrap().id
@@ -424,40 +453,99 @@ component App
         // TranslatePercent/TranslateZ skipped, scalar patch box recycled into patch_pool.
         let work = press(&mut r);
         assert_eq!(work.bindings_evaluated, 1);
-        let s = r.kernel().node(box_id).unwrap().style;
-        assert_eq!(s.translate, Vec2 { x: 30.0, y: 40.0 });
-        assert_eq!(s.translate_percent, Vec2 { x: 0.0, y: 0.0 });
-        assert_eq!(s.translate_z, 0.0);
+        assert_eq!(box_style(&r), box_style(&boot_at(1)));
+        assert_eq!(box_style(&r).translate, Vec2 { x: 30.0, y: 40.0 });
         assert!(!r.patch_pool.is_empty());
 
-        // 1 -> 2: px -> 50% 0px: translate_percent updates to 50.
+        // Pin that the next update reuses the recycled patch box from `patch_pool`
+        // rather than growing the pool with a second allocation.
+        let pool_ptr = &*r.patch_pool[0] as *const StyleProps;
+        let pool_len_before = r.patch_pool.len();
+
+        // 1 -> 2: px -> 50% 0px: translate_percent updates to 50 and matches fresh mount.
         let work = press(&mut r);
         assert_eq!(work.bindings_evaluated, 1);
-        let s = r.kernel().node(box_id).unwrap().style;
-        assert_eq!(s.translate, Vec2 { x: 0.0, y: 0.0 });
-        assert_eq!(s.translate_percent, Vec2 { x: 50.0, y: 0.0 });
+        assert_eq!(box_style(&r), box_style(&boot_at(2)));
+        assert_eq!(box_style(&r).translate_percent, Vec2 { x: 50.0, y: 0.0 });
+        assert_eq!(r.patch_pool.len(), pool_len_before);
+        assert_eq!(&*r.patch_pool[0] as *const StyleProps, pool_ptr);
 
         // 2 -> 3: 50% 0px -> 5px 6px: translate_percent resets to 0.
         let work = press(&mut r);
         assert_eq!(work.bindings_evaluated, 1);
-        let s = r.kernel().node(box_id).unwrap().style;
-        assert_eq!(s.translate, Vec2 { x: 5.0, y: 6.0 });
-        assert_eq!(s.translate_percent, Vec2 { x: 0.0, y: 0.0 });
+        assert_eq!(box_style(&r), box_style(&boot_at(3)));
 
-        // 3 -> 4: trap clears rows; 4 -> 5: recovery restores translate cleanly.
+        // 3 -> 4: style refusal clears rows; 4 -> 5: recovery matches fresh mount (including mask).
         let _ = press(&mut r);
-        assert!(!r
-            .kernel()
-            .node(box_id)
-            .unwrap()
-            .style
-            .mask
-            .has(exact_kernel::StyleId::Translate));
+        assert!(!box_style(&r).mask.has(exact_kernel::StyleId::Translate));
         let work = press(&mut r);
         assert_eq!(work.bindings_evaluated, 1);
-        let s = r.kernel().node(box_id).unwrap().style;
-        assert_eq!(s.translate, Vec2 { x: 12.0, y: 14.0 });
-        assert_eq!(s.translate_percent, Vec2 { x: 0.0, y: 0.0 });
-        assert_eq!(s.translate_z, 0.0);
+        assert_eq!(box_style(&r), box_style(&boot_at(5)));
+
+        // 5 -> 6: `unset` clears Translate/TranslatePercent/TranslateZ mask bits;
+        // 6 -> 7: plain px recovery restores all three mask bits to match a fresh mount.
+        let _ = press(&mut r);
+        assert_eq!(box_style(&r), box_style(&boot_at(6)));
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        assert_eq!(box_style(&r), box_style(&boot_at(7)));
+    }
+
+    #[test]
+    fn overlapping_node_binding_ranges_do_not_collide_in_site_index() {
+        use exact_plan::{
+            asm::Asm, builder::PlanBuilder, BindingKind, BindingsRange, BindingsRow, Opcode,
+            TypeKind,
+        };
+
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let init = b.constant(&Value::Number(0.5));
+        let slot = b.slot("x", ty, init);
+        let mut asm = Asm::new();
+        asm.load_slot(slot).op(Opcode::Return, &[]);
+        let expr = b.code(asm);
+        let rows = [
+            BindingsRow {
+                kind: BindingKind::Style,
+                id: exact_kernel::StyleId::Opacity as u16,
+                expr,
+                written: true,
+            },
+            BindingsRow {
+                kind: BindingKind::Style,
+                id: exact_kernel::StyleId::ZIndex as u16,
+                expr,
+                written: true,
+            },
+        ];
+        let n0 = b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            0,
+            &rows,
+            &[],
+            None,
+        );
+        let n1 = b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            1,
+            &[],
+            &[],
+            None,
+        );
+        let mut plan = b.finish().unwrap();
+        // Give n1 a binding range that overlaps n0's second binding (1..2).
+        plan.nodes.to_mut()[n1.0 as usize].bindings = BindingsRange { start: 1, len: 1 };
+
+        let index = SiteIndex::new(&plan);
+        assert_eq!(index.data.node_binding(n0, 0).slot, 0);
+        assert_eq!(index.data.node_binding(n0, 1).slot, 1);
+        assert_eq!(index.data.node_binding(n0, 1).dup_of, 0);
+        assert_eq!(index.data.node_binding(n1, 0).slot, 0);
+        assert_eq!(index.data.node_binding(n1, 0).dup_of, u32::MAX);
     }
 }

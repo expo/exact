@@ -408,7 +408,6 @@ pub struct Runner<D: DataSource> {
     reorder_owner: Option<exact_kernel::NodeKey>,
     reorder_target: Option<exact_kernel::NodeKey>,
     reorder_ops: Vec<exact_kernel::Op>,
-    /// Recycled default `StyleProps` patch boxes for pure scalar updates.
     pub(crate) patch_pool: Vec<Box<exact_kernel::StyleProps>>,
     /// The wide colours the queued patches hold, kept from the table's sweep.
     reorder_kept: exact_kernel::style::wide::Keep,

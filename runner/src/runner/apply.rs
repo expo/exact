@@ -165,15 +165,7 @@ impl<D: DataSource> Runner<D> {
                         && affected.minus(scalar).is_empty()
                         && patch.relative.is_empty()
                     {
-                        patch.translate = exact_kernel::style::Vec2::default();
-                        patch.translate_percent = exact_kernel::style::Vec2::default();
-                        patch.translate_z = 0.0;
-                        patch.opacity = 1.0;
-                        patch.rotate = 0.0;
-                        patch.rotate_axis = Default::default();
-                        patch.scale = exact_kernel::style::Vec2 { x: 1.0, y: 1.0 };
-                        patch.mask = exact_kernel::StyleMask::EMPTY;
-                        patch.written = exact_kernel::StyleMask::EMPTY;
+                        patch.clear(affected);
                         debug_assert_eq!(*patch, exact_kernel::StyleProps::default());
                         self.patch_pool.push(patch);
                     }
