@@ -1,7 +1,9 @@
 (() => {
   const MEASUREMENT_ID = 'G-L6GVXZ5W6J';
+  const PRODUCTION_HOST = 'exact.expo.dev';
   const TITLE_WAIT_MS = 1000;
 
+  if (location.hostname !== PRODUCTION_HOST) return;
   if (navigator.globalPrivacyControl === true || navigator.doNotTrack === '1' || window.doNotTrack === '1') return;
 
   window.dataLayer = window.dataLayer || [];

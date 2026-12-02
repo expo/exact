@@ -660,20 +660,35 @@ for (const path of ['/', '/recipes/website', '/learn/website-recipe', '/_compone
   }));
 }
 
+const PRODUCTION = 'https://exact.expo.dev';
+
 async function withTag(page) {
   const tagLoads = [];
   await page.route('https://www.googletagmanager.com/gtag/js**', route => {
     tagLoads.push(route.request().url());
     return route.fulfill({ contentType: 'text/javascript', body: '' });
   });
+  await page.route(`${PRODUCTION}/**`, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    try {
+      await route.fulfill({ response: await route.fetch({ url: origin + pathname + search }) });
+    } catch {
+      await route.abort().catch(() => {});
+    }
+  });
   return tagLoads;
+}
+
+async function visitProduction(page, path) {
+  await page.goto(PRODUCTION + path);
+  await page.waitForSelector('#exact-root[data-boot-ms]');
 }
 
 const sentEvents = page => page.evaluate(() => (window.dataLayer ?? []).map(entry => Array.from(entry)).filter(([kind]) => kind === 'event').map(([, name, params]) => ({ name, ...params })));
 
-test('analytics reports home page clicks and section views, and page votes', () => withPage({}, async page => {
+test('analytics reports home page clicks and section views, and page votes, on exact.expo.dev', () => withPage({}, async page => {
   const tagLoads = await withTag(page);
-  await visit(page, '/');
+  await visitProduction(page, '/');
   await page.waitForFunction(() => window.dataLayer?.some(entry => entry[0] === 'config' && entry[1] === 'G-L6GVXZ5W6J'));
   expect(tagLoads).toEqual(['https://www.googletagmanager.com/gtag/js?id=G-L6GVXZ5W6J']);
   await page.getByTestId('for-agents').scrollIntoViewIfNeeded();
@@ -683,16 +698,24 @@ test('analytics reports home page clicks and section views, and page votes', () 
   await page.getByTestId('helpful-yes').click();
   const events = await sentEvents(page);
   expect(events.filter(e => e.name === 'home_section_view').map(e => e.section)).toContain('for-ai-agents');
-  expect(events.find(e => e.name === 'home_click')).toEqual({ name: 'home_click', section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${origin}/start` });
+  expect(events.find(e => e.name === 'home_click')).toEqual({ name: 'home_click', section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${PRODUCTION}/start` });
   expect(events.find(e => e.name === 'page_vote_up')).toEqual({ name: 'page_vote_up', event_category: 'Page vote', value: '/start', non_interaction: true, anonymize_ip: true });
 }));
 
-test('analytics loads no tag and sends nothing under Global Privacy Control', () => withPage({}, async page => {
-  const tagLoads = await withTag(page);
-  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true }));
-  await visit(page, '/start');
-  await page.getByTestId('helpful-no').click();
-  await page.waitForFunction(() => document.querySelector('script[src="/assets/analytics.js"]'));
-  expect(tagLoads).toEqual([]);
-  expect(await page.evaluate(() => window.dataLayer)).toBeUndefined();
-}));
+test('analytics loads no tag and sends nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
+  for (const [label, open] of [
+    ['a local build', page => visit(page, '/start')],
+    ['Global Privacy Control', async page => {
+      await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true }));
+      await visitProduction(page, '/start');
+    }],
+  ]) {
+    await withPage({}, async page => {
+      const tagLoads = await withTag(page);
+      await open(page);
+      await page.getByTestId('helpful-no').click();
+      await page.waitForFunction(() => document.querySelector('script[src="/assets/analytics.js"]'));
+      expect({ label, tagLoads, dataLayer: await page.evaluate(() => window.dataLayer) }).toEqual({ label, tagLoads: [], dataLayer: undefined });
+    });
+  }
+});

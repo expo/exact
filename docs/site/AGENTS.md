@@ -93,7 +93,8 @@ lists the pages that `searchSuggestions` in `constants/navigation.ts` names.
 
 `assets/analytics.js`, which `host.web.head` in `app.json` loads on every page, reports to the GA4
 property "https://exact.expo.dev - GA4" (Measurement ID `G-L6GVXZ5W6J`) with the events that
-docs.expo.dev's `providers/Analytics.tsx` sends. It shows no consent banner. A browser that sends
+docs.expo.dev's `providers/Analytics.tsx` sends. It runs only on `exact.expo.dev`, so a local build
+and a pull request's preview send nothing. It shows no consent banner. A browser that sends
 Global Privacy Control or Do Not Track loads no tag and sends nothing.
 
 - `config` counts the page that loads. When a route changes the path or the query, the script
@@ -103,8 +104,9 @@ Global Privacy Control or Do Not Track loads no tag and sends nothing.
 - On the home page, a click sends `home_click` (section, link text, link URL), and a section
   that scrolls into view sends `home_section_view`. The section is the nearest
   `data-home-section`, a word that `app.json` declares under `data`.
-- `withPage` in `tests/browser.test.mjs` blocks Google's tag, and `withTag` answers it with an
-  empty script.
+- `withPage` in `tests/browser.test.mjs` blocks Google's tag. `withTag` answers it with an empty
+  script and answers `https://exact.expo.dev` from the local build, so a test can open the site
+  at its own host.
 
 ## WebMCP tools
 
