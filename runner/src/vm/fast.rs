@@ -5,8 +5,8 @@
 //! permitted) run this tight jump-table loop with unboxed number/bool slots,
 //! an inline byte buffer for template-string assembly, and reusable value
 //! scratch tracked by bitmasks. Any unsupported opcode, deep stack, non-scalar
-//! value, or potential trap returns `None` so the caller falls back to the full
-//! interpreter with identical semantics and exact trap program counters.
+//! operation, or potential trap returns `None` so the caller falls back to the
+//! full interpreter with identical semantics and exact trap program counters.
 
 use super::{decode, Env, Scratch, MAX_STRING};
 use crate::stdlib;
@@ -241,6 +241,10 @@ pub(crate) struct FastProg {
 }
 
 impl FastProg {
+    pub(crate) fn len(&self) -> usize {
+        self.ops.len()
+    }
+
     pub(crate) fn compile(code: &[u8], plan: &exact_plan::Plan) -> Option<Self> {
         if code.is_empty() {
             return None;
@@ -922,31 +926,63 @@ fn run_ops(
                     break None;
                 }
                 sp -= 1;
-                if st_tag[sp] == TAG_NUM && st_tag[sp - 1] == TAG_SBUF {
-                    if let Some(w) = write_number_fast(st_num[sp], &mut sbuf[slen..]) {
-                        slen += w;
-                        continue;
-                    }
-                    let Ok(sa) = std::str::from_utf8(&sbuf[..slen]) else {
-                        break None;
-                    };
-                    let b = format_number_fast(st_num[sp]);
-                    let Some(sb) = b.as_str() else {
-                        break None;
-                    };
-                    if sa.len() + sb.len() > MAX_STRING {
-                        break None;
-                    }
-                    let out = stdlib::assembled(|s| {
-                        s.push_str(sa);
-                        s.push_str(sb);
-                    });
-                    sbuf_active = false;
-                    st_tag[sp - 1] = TAG_VAL;
-                    st_val[sp - 1] = Some(out);
-                    st_mask |= 1u32 << (sp - 1);
-                } else {
+                if st_tag[sp] != TAG_NUM {
                     break None;
+                }
+                match st_tag[sp - 1] {
+                    TAG_SBUF => {
+                        if let Some(w) = write_number_fast(st_num[sp], &mut sbuf[slen..]) {
+                            slen += w;
+                            continue;
+                        }
+                        let Ok(sa) = std::str::from_utf8(&sbuf[..slen]) else {
+                            break None;
+                        };
+                        let b = format_number_fast(st_num[sp]);
+                        let Some(sb) = b.as_str() else {
+                            break None;
+                        };
+                        if sa.len() + sb.len() > MAX_STRING {
+                            break None;
+                        }
+                        let out = stdlib::assembled(|s| {
+                            s.push_str(sa);
+                            s.push_str(sb);
+                        });
+                        sbuf_active = false;
+                        st_tag[sp - 1] = TAG_VAL;
+                        st_val[sp - 1] = Some(out);
+                        st_mask |= 1u32 << (sp - 1);
+                    }
+                    TAG_VAL => {
+                        let Some(sa) = st_val[sp - 1].as_ref().and_then(Value::as_str) else {
+                            break None;
+                        };
+                        if !sbuf_active && sa.len() < SBUF_CAP {
+                            if let Some(w) = write_number_fast(st_num[sp], &mut sbuf[sa.len()..]) {
+                                sbuf[..sa.len()].copy_from_slice(sa.as_bytes());
+                                slen = sa.len() + w;
+                                sbuf_active = true;
+                                st_val[sp - 1] = None;
+                                st_mask &= !(1u32 << (sp - 1));
+                                st_tag[sp - 1] = TAG_SBUF;
+                                continue;
+                            }
+                        }
+                        let b = format_number_fast(st_num[sp]);
+                        let Some(sb) = b.as_str() else {
+                            break None;
+                        };
+                        if sa.len() + sb.len() > MAX_STRING {
+                            break None;
+                        }
+                        let out = stdlib::assembled(|s| {
+                            s.push_str(sa);
+                            s.push_str(sb);
+                        });
+                        st_val[sp - 1] = Some(out);
+                    }
+                    _ => break None,
                 }
             }
             FastTag::Concat => {

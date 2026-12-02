@@ -281,3 +281,172 @@ fn owned_slot_bails_out_of_fast_path() {
         "owned LoadSlot must fall back to general VM instead of reading global Unit"
     );
 }
+
+#[test]
+fn fast_prog_handles_concat_num_with_string_prefix_and_jump_remapping() {
+    // `"step " + ToString(step)`: prefix is a regular string (TAG_VAL), not TAG_SBUF.
+    run_both(
+        |pb| {
+            let prefix = pb.str("step ");
+            let mut a = Asm::new();
+            a.str(prefix)
+                .load_slot(exact_plan::SlotsId(0))
+                .call(Stdlib::ToString)
+                .op(Opcode::Concat, &[])
+                .op(Opcode::Return, &[]);
+            a
+        },
+        &[Value::Number(12.5)],
+        true,
+        "concat_num_regular_string_prefix",
+    );
+
+    // `x + (flag ? 2 : 3)`: jump lands on `Add` right after fusible `Number(3.0)`.
+    for (flag, expected_label) in [
+        (true, "jump_remap_true_branch"),
+        (false, "jump_remap_false_branch"),
+    ] {
+        run_both(
+            |_| {
+                let mut a = Asm::new();
+                let else_lbl = a.label();
+                let join_lbl = a.label();
+                a.load_slot(exact_plan::SlotsId(0))
+                    .load_slot(exact_plan::SlotsId(1))
+                    .jump_if_false(else_lbl)
+                    .number(2.0)
+                    .jump(join_lbl)
+                    .place(else_lbl)
+                    .number(3.0)
+                    .place(join_lbl)
+                    .op(Opcode::Add, &[])
+                    .op(Opcode::Return, &[]);
+                a
+            },
+            &[Value::Number(10.0), Value::Bool(flag)],
+            true,
+            expected_label,
+        );
+    }
+}
+
+#[test]
+fn eval_value_reusing_preserves_exact_trap_pc_on_fast_fallback() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut asm = Asm::new();
+    asm.bool(true)
+        .number(1.0)
+        .op(Opcode::Add, &[])
+        .op(Opcode::Return, &[]);
+    let code_ref = b.code(asm);
+    let plan = b.finish().unwrap();
+    let constants = Arc::new(Constants::new(&plan));
+    let strings = Strings::with_constants(&plan, constants);
+    let code = plan.code(code_ref);
+    let env = Env {
+        plan: &plan,
+        strings: &strings,
+        router: None,
+        lists: None,
+        format: None,
+        geometry: None,
+        slots: &[],
+        derives: &[],
+        resources: (&[]).into(),
+        params: &[],
+        frames: &[],
+        now_ms: 0.0,
+        pending_resources: (&[]).into(),
+        current_resources: (&[]).into(),
+        failed_resources: (&[]).into(),
+        failed_why: (&[]).into(),
+        pending_mutations: &[],
+        failed_mutations: &[],
+        store_dependent_derives: &[],
+        store_dependent_resources: (&[]).into(),
+    };
+    let mut s1 = Scratch::default();
+    let expected = eval_machine(code, &env, &[], &mut s1).unwrap_err();
+    let mut s2 = Scratch::default();
+    let actual = super::eval_value_reusing(code, &env, &mut s2).unwrap_err();
+    assert_eq!(actual, expected);
+    assert!(matches!(actual, super::Trap::TypeMismatch { .. }));
+}
+
+#[test]
+fn site_index_deduplicates_shared_fast_progs_and_caps_total_ops() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let ty = b.primitive(exact_plan::TypeKind::Number);
+    let init = b.constant(&Value::Number(1.0));
+    let slot = b.slot("x", ty, init);
+    let mut asm = Asm::new();
+    asm.load_slot(slot)
+        .number(2.0)
+        .op(Opcode::Add, &[])
+        .op(Opcode::Return, &[]);
+    let shared_code = b.code(asm);
+    let rows: Vec<exact_plan::BindingsRow> = (0..20)
+        .map(|_| exact_plan::BindingsRow {
+            kind: exact_plan::BindingKind::Style,
+            id: exact_kernel::StyleId::Opacity as u16,
+            expr: shared_code,
+            written: true,
+        })
+        .collect();
+    b.node(
+        exact_kernel::NodeType::View as u8,
+        None,
+        None,
+        0,
+        &rows,
+        &[],
+        None,
+    );
+    let plan = b.finish().unwrap();
+    let index = crate::instance::SiteIndex::new(&plan);
+    assert_eq!(
+        index.data.fast_progs.len(),
+        1,
+        "20 bindings sharing one Code range must compile one FastProg"
+    );
+    assert!(index.data.binding_fast_prog.iter().all(|&id| id == 0));
+
+    // Distinct bindings past MAX_FAST_OPS are left uncompiled (u32::MAX).
+    let mut b2 = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let ty2 = b2.primitive(exact_plan::TypeKind::Number);
+    let init2 = b2.constant(&Value::Number(1.0));
+    let slot2 = b2.slot("x", ty2, init2);
+    let mut rows2 = Vec::with_capacity(200);
+    for k in 0..200 {
+        let mut a = Asm::new();
+        a.load_slot(slot2);
+        for j in 0..100 {
+            a.number((k * 100 + j) as f64).op(Opcode::Add, &[]);
+        }
+        a.op(Opcode::Return, &[]);
+        let c = b2.code(a);
+        rows2.push(exact_plan::BindingsRow {
+            kind: exact_plan::BindingKind::Style,
+            id: exact_kernel::StyleId::Opacity as u16,
+            expr: c,
+            written: true,
+        });
+    }
+    b2.node(
+        exact_kernel::NodeType::View as u8,
+        None,
+        None,
+        0,
+        &rows2,
+        &[],
+        None,
+    );
+    let plan2 = b2.finish().unwrap();
+    let index2 = crate::instance::SiteIndex::new(&plan2);
+    let compiled_ops: usize = index2.data.fast_progs.iter().map(FastProg::len).sum();
+    assert!(compiled_ops <= crate::instance::MAX_FAST_OPS);
+    assert!(
+        index2.data.binding_fast_prog.contains(&u32::MAX),
+        "bindings past MAX_FAST_OPS must stay uncompiled"
+    );
+}

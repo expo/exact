@@ -20,10 +20,16 @@ pub(crate) struct SiteData {
     pub(super) contains_regions: Vec<bool>,
     pub(super) deps: Deps,
     pub(super) projections: Vec<vm::Prepared>,
-    pub(super) fast_progs: Vec<Option<vm::FastProg>>,
+    /// Deduplicated pre-compiled fast programs, bounded per plan.
+    pub(crate) fast_progs: Vec<vm::FastProg>,
+    /// Index into `fast_progs` per binding, or `u32::MAX` when uncompiled.
+    pub(crate) binding_fast_prog: Vec<u32>,
     /// The type and family tokens that vary by an app axis, sorted.
     varying_type: Vec<Box<str>>,
 }
+
+/// Cap total compiled `FastOp`s per plan (~256 KiB at 16 bytes/op).
+pub(crate) const MAX_FAST_OPS: usize = 16_384;
 
 impl SiteIndex {
     /// Index the exact parent/arm pair, preserving authored order and rank
@@ -92,16 +98,34 @@ impl SiteIndex {
             .iter()
             .map(|b| vm::Prepared::new(plan.code(b.expr)))
             .collect();
-        let fast_progs: Vec<Option<vm::FastProg>> = plan
-            .bindings
-            .iter()
-            .zip(&projections)
-            .map(|(b, p)| {
-                matches!(p, vm::Prepared::General)
-                    .then(|| vm::FastProg::compile(plan.code(b.expr), plan))
-                    .flatten()
-            })
-            .collect();
+        let mut fast_progs: Vec<vm::FastProg> = Vec::new();
+        let mut binding_fast_prog: Vec<u32> = Vec::with_capacity(plan.bindings.len());
+        let mut compiled_by_code: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+        let mut total_fast_ops: usize = 0;
+        for (b, p) in plan.bindings.iter().zip(&projections) {
+            if !matches!(p, vm::Prepared::General) {
+                binding_fast_prog.push(u32::MAX);
+                continue;
+            }
+            let key = (b.expr.offset, b.expr.len);
+            let idx = if let Some(&cached) = compiled_by_code.get(&key) {
+                cached
+            } else {
+                let compiled = match vm::FastProg::compile(plan.code(b.expr), plan) {
+                    Some(prog) if total_fast_ops + prog.len() <= MAX_FAST_OPS => {
+                        total_fast_ops += prog.len();
+                        let id = fast_progs.len() as u32;
+                        fast_progs.push(prog);
+                        id
+                    }
+                    _ => u32::MAX,
+                };
+                compiled_by_code.insert(key, compiled);
+                compiled
+            };
+            binding_fast_prog.push(idx);
+        }
         let mut index = Self {
             data: std::sync::Arc::new(SiteData {
                 groups,
@@ -110,6 +134,7 @@ impl SiteIndex {
                 deps: Deps::default(),
                 projections,
                 fast_progs,
+                binding_fast_prog,
                 varying_type,
             }),
             keyframes: bridge::keyframes(plan),

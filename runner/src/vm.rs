@@ -654,6 +654,20 @@ pub(crate) fn eval_value_reusing(
     Ok(eval_machine(code, env, &[], scratch)?.value)
 }
 
+/// General-VM fallback for callers that already tried a pre-compiled `FastProg`,
+/// avoiding a second fast-path pass on miss.
+#[inline]
+pub(crate) fn eval_value_general(
+    code: &[u8],
+    env: &Env<'_>,
+    scratch: &mut Scratch,
+) -> Result<Value, Trap> {
+    if let Some(value) = prepare_projection(code, env, scratch)? {
+        return Ok(value);
+    }
+    Ok(eval_machine(code, env, &[], scratch)?.value)
+}
+
 #[inline]
 fn prepare_projection(
     code: &[u8],
