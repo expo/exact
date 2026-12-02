@@ -88,6 +88,33 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  routes:
+    if: >-
+      github.repository == 'expo/exact' &&
+      (github.event_name != 'pull_request' || contains(fromJSON('["opened", "reopened", "synchronize"]'), github.event.action))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Bun dependencies
+        run: bun install --frozen-lockfile --cwd docs/site
+
+      - name: The routes block in app.contract lists every page
+        working-directory: docs/site
+        run: |
+          bun tools/gen.ts > /dev/null
+          if ! git diff --exit-code -- app.contract; then
+            echo "::error file=docs/site/app.contract::The routes block differs from the one tools/gen.ts writes. Run bun run build in docs/site and commit app.contract."
+            exit 1
+          fi
+
   deploy:
     needs: build
     # Only the branch main is published as the site. A tag named main has another ref.
