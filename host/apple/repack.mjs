@@ -2,6 +2,8 @@
 // build, which a development archive made with the same switch can be:
 //
 //   EXACT_EXPERIMENTAL=1 bun host/apple/repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions <kinds>] [--simulator] <app>
+// With --production, use the same app's unsigned production archive made with --repack-base. Its dSYMs
+// must be beside the base IPA. The result keeps production trust and writes matching dSYMs for distribution signing.
 //
 // With --simulator, an iOS simulator development build instead, from a previous one's (`build.mjs --ios`), each as an
 // archive of the bundle in an IPA's layout (Payload/<App>.app). The simulator reads its entitlements from the
@@ -55,7 +57,7 @@ import { copyWidgetFonts, hasEntries, platformWidgetEntries, widgetExtensionInfo
 import { EXTENSION_KINDS, extensionKinds, notificationService, withoutExtensions } from './extensions.mjs';
 import { appleAssetsKey, bakedAssetInputs, frameworkInfo, frameworkVersions, iosAssets, plistFile } from './assets.mjs';
 import { buildInfo } from './buildinfo.mjs';
-import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
+import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, machoUuid, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
 import { nativeExtras } from './native-extras.mjs';
 import { signsGrant } from './presence.mjs';
 import { renameZipPrefix } from './zip-rename.mjs';
@@ -164,13 +166,28 @@ export const repackedBuild = (base, baked, app, own) => {
     ...('linkedPlan' in (base ?? {}) ? { linkedPlan: baked, linkedInputs: linkedInputs(baked) } : {}) };
 };
 
+const symbolsFor = ipa => [`${ipa.replace(/\.ipa$/, '')}.dSYM`, `${ipa.replace(/\.ipa$/, '')}.dSYMs`];
+
+function copyMatchingSymbols(from, to, base, binary) {
+  cpSync(from, to, { recursive: true });
+  const dwarf = resolve(to, 'Contents/Resources/DWARF');
+  const files = readdirSync(dwarf);
+  if (files.length !== 1) refuse(`${basename(from)} must contain one DWARF image`);
+  const before = machoUuid(base), after = machoUuid(binary);
+  // Fitting replaces data at reserved offsets. The original DWARF still describes the same instructions.
+  machoUuid(resolve(dwarf, files[0]), before, after);
+}
+
 export async function repack(args) {
   if (!experimental()) refuse('repack is experimental: set EXACT_EXPERIMENTAL=1');
   const at = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : null;
   const baseIpa = at('--base'), ipa = at('--archive') && resolve(process.cwd(), at('--archive'));
   const appArg = args.find((a, i) => !a.startsWith('--') && !['--base', '--archive', '--extensions'].includes(args[i - 1]));
-  if (!baseIpa || !ipa || !appArg) throw new Error('usage: repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions kinds] [--simulator] <app>');
+  if (!baseIpa || !ipa || !appArg) throw new Error('usage: repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions kinds] [--simulator | --production] <app>');
   const made = args.includes('--simulator') ? SIMULATOR : DEVICE, TARGET = made.target, SDK_NAME = made.sdk;
+  const production = args.includes('--production'), trust = production ? 'production' : 'development';
+  if (production && !made.device) refuse('--production needs a device archive');
+  const outputSymbols = production ? symbolsFor(ipa) : [];
   const started = Date.now(), times = {}, mark = (name) => { times[name] = (Date.now() - started) / 1000; };
   const app = resolveApp(appArg);
   // The extensions this build packages, as build.mjs takes them (--extensions): a widget left out is no widget here.
@@ -190,12 +207,16 @@ export async function repack(args) {
 
   // The app's build claim, as build.mjs holds it: the one writer of its bake directory (bakeOutside) until this is done.
   const release = awaitBuildOutput(app, appleArtifacts(app).lock, () => console.error(`waiting for the Apple build of ${app.name} already running`));
-  let work = null, unzipping = null, staged = null;
+  let work = null, unzipping = null, staged = null, stagedSymbols = null;
+  const placedSymbols = [];
   try {
-  // The bake, as build.mjs's buildBake prepares it for a development device archive, outside Cargo.
+  if (production && [ipa, ...outputSymbols].some(existsSync)) refuse('the production repack output and its dSYMs need a new path');
+  // Bake the new data without building the device's native code.
   const sdk = tool('xcrun', ['--sdk', SDK_NAME, '--show-sdk-path']).stdout.trim();
-  let env = withHostDeployment({ ...process.env, ...developmentBuildEnv(), EXACT_WIDGET_GALLERY: '0', SDKROOT: sdk, MACOSX_DEPLOYMENT_TARGET: process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS, IPHONEOS_DEPLOYMENT_TARGET: compiledTargets(app, 'development').ios, EXACT_APPLE_LINK: 'all' });
-  if (env.EXACT_UPDATE_TRUST && env.EXACT_UPDATE_TRUST !== 'development') refuse('only a development archive repacks');
+  let env = withHostDeployment({ ...process.env, ...developmentBuildEnv(), EXACT_WIDGET_GALLERY: '0', SDKROOT: sdk, MACOSX_DEPLOYMENT_TARGET: process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS,
+    IPHONEOS_DEPLOYMENT_TARGET: compiledTargets(app, trust).ios, EXACT_APPLE_LINK: production ? 'plan' : 'all', EXACT_APPLE_EXTENSIONS: [...packaged].join(',') });
+  if (production) env.EXACT_UPDATE_TRUST = 'production';
+  else if (env.EXACT_UPDATE_TRUST !== 'development') refuse('a production archive needs --production');
   env.CARGO_TARGET_DIR = app.target; env.EXACT_BAKE_OUTPUT = bakeOutput(app, env);
   mkdirSync(env.EXACT_BAKE_OUTPUT, { recursive: true });
   if (prepareRustBundle(app, 'ios', TARGET, env)) refuse('an app with interpreted Rust bundles builds in full');
@@ -218,7 +239,7 @@ export async function repack(args) {
     mark('unzip');
     const apps = readdirSync(resolve(work, 'Payload')).filter(name => name.endsWith('.app'));
     if (apps.length !== 1) refuse('the base IPA does not hold exactly one app');
-    const paths = appleArtifacts(app, { destination: made.destination, composition: compat.inputs.store?.L === '0' ? 'embedded' : 'updating', trust: 'development' });
+    const paths = appleArtifacts(app, { destination: made.destination, composition: compat.inputs.store?.L === '0' ? 'embedded' : 'updating', trust });
     // NFD and iOS's flat-bundle name, as the Apple build names the executable and CFBundleExecutable (scripts/app.mjs
     // appleExecutableName(app, true), expo/exact#467: " App" after a name the bundle root reserves): an
     // app named with an accent ("Caf\u00e9") otherwise looks up and writes an NFC name the base bundle never had.
@@ -237,10 +258,21 @@ export async function repack(args) {
     try { was = readLinkedSections(resolve(base, holder)); }
     catch (error) { refuse(`the base's ${holder} has no linked plan sections (${error.message})`); }
     const baseCompat = JSON.parse(was.compat.toString('utf8'));
+    if (production && baseCompat.inputs?.app !== app.id) refuse('a production repack needs a base from the same app');
     const changes = bindingChanges(baseCompat, compat);
+    if (production) for (const key of ['grantCeiling', 'rustGrants', 'javascriptGrants']) {
+      if (canonical(baseCompat.inputs[key]) !== canonical(compat.inputs[key])) changes.push(`inputs.${key}`);
+    }
     if (changes.length) refuse(`the Contract changed what the binary provides (compat.json ${changes.join(', ')})`);
     // The Swift module's generated inputs, which compat.json does not carry (a package `use`, data words, the theme).
     const baseReceipt = JSON.parse(readFileSync(resolve(base, 'receipt.json'), 'utf8'));
+    if (production) {
+      if (baseReceipt.build?.productionRepack !== true) refuse('the production base must have been built with --repack-base');
+      if (baseReceipt.compatibilityId !== baseCompat.id || baseReceipt.build.trust !== trust
+          || baseCompat.embedded?.trust !== trust || compat.embedded?.trust !== trust)
+        refuse('the production base receipt must match its native image and retain production trust');
+      tool('codesign', ['--verify', '--deep', '--strict', base]);
+    }
     if (!baseReceipt.build?.nativeExtras) refuse('the base build recorded no Swift module digest (built before repacks)');
     const extras = nativeExtras(app, 'ios', graph.extensions, graph.contractSources); mark('extras');
     if (baseReceipt.build.nativeExtras !== extras) refuse('the app\'s Swift module inputs changed (a package use or import, data words, or the theme of an app with Swift)');
@@ -257,7 +289,7 @@ export async function repack(args) {
     // The entitlements, as the full build writes them: a simulator's are linked into the executable (build.mjs
     // entitledArgs) and written into its __TEXT,__entitlements below, where the base's room allows; a device archive's
     // are its signature's, written here.
-    const entitled = made.device ? entitlements({ ...app, id: app.id, widgetTV: false, widgetHost: false }, undefined, false, appleReach, { simulator: false, prefix: undefined, allows: [], distributed: false })
+    const entitled = made.device ? entitlements({ ...app, id: app.id, widgetTV: false, widgetHost: false }, undefined, false, appleReach, { simulator: false, prefix: undefined, allows: [], distributed: production })
       : entitlements({ ...app, id: app.id, widgetTV: false, widgetHost: false }, null, true, appleReach, { simulator: true, distributed: false });
     if (!made.device) {
       try { readLinkedSections(baseExecutable, ENTITLEMENTS_SECTION); }
@@ -311,8 +343,6 @@ export async function repack(args) {
     // (Converting the plist is a process of its own: only when the key is there at all.)
     const baseInfo = readFileSync(resolve(base, 'Info.plist')).includes('ExactFirstFrameModules') ? JSON.parse(tool('plutil', ['-convert', 'json', '-o', '-', resolve(base, 'Info.plist')]).stdout) : {};
     const rosterKeys = baseInfo.ExactFirstFrameModules ? { ExactFirstFrameModules: baseInfo.ExactFirstFrameModules } : {};
-    writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, made.device, { development: null, distributed: false, reach: appleReach, tv: false }));
-    mark('plist1');
     copyAppleStaticTrees(app.dir, bundle, [['assets', 'assets'], ['deck', 'deck']]);
     thinTextures(bundle, compat.inputs.textureFamily);
     // The bake's entry trees, copied directly from the validated `baked` directory (B1: plans/, typescript/, activities/),
@@ -336,12 +366,12 @@ export async function repack(args) {
     // Icons drawn from the same inputs as the base's are the base's (development archives record what theirs were made
     // from, bundle.mjs): taken from the base bundle with the Info.plist keys they gave, else drawn again.
     mark('swiftc');
-    const assetsKey = appleAssetsKey(app, { platform: 'ios', device: made.device, catalog: false, stamp: swiftc, ...bakedAssetInputs(graph) });
+    const assetsKey = appleAssetsKey(app, { platform: 'ios', device: made.device, catalog: production, stamp: swiftc, ...bakedAssetInputs(graph) });
     let assetKeys;
     if (baseReceipt.build.assets?.key === assetsKey && baseReceipt.build.assets.keys) {
       for (const entry of readdirSync(base)) if (entry === 'Assets.car' || /^(AppIcon|ExactLaunchImage-).*\.png$/.test(entry)) cpSync(resolve(base, entry), resolve(bundle, entry));
       assetKeys = baseReceipt.build.assets.keys;
-    } else assetKeys = iosAssets(app, bundle, made.device, { tv: false, catalog: false, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(graph) });
+    } else assetKeys = iosAssets(app, bundle, made.device, { tv: false, catalog: production, requireIcon: production, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(graph) });
     mark('assets');
     const stampSdk = { sdk: SDK_NAME, sdkVersion: designCompatible(app, 'ios') ? COMPATIBLE_SDK.ios : null, purpose: purposeOf(basePlist) };
     // The toolchain and store keys (distributionKeys: DT*, UIRequiredDeviceCapabilities, orientations, versions) are in
@@ -351,8 +381,8 @@ export async function repack(args) {
     // the base's too: a development archive is `debug` where this SDK's full build stamps an archive only when it is
     // distributed (bundle.mjs), `archive` where it stamps every one.
     const stamped = basePlist.includes('<key>DTSDKName</key>');
-    const stamp = { ...rosterKeys, ...(stamped ? distributionKeys(SDK_NAME) : {}), ...buildInfo(app, { root, archive: archivedBase(basePlist), production: false, ...stampSdk }) };
-    writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, made.device, { development: null, distributed: false, reach: appleReach, icon: assetKeys, distribution: stamp, tv: false }));
+    const stamp = { ...rosterKeys, ...(stamped ? distributionKeys(SDK_NAME) : {}), ...buildInfo(app, { root, archive: archivedBase(basePlist), production, ...stampSdk }) };
+    writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, made.device, { development: null, distributed: production, reach: appleReach, icon: assetKeys, distribution: stamp, tv: false }));
     // What assembleIOS adds after it for an app with widgets, in its order (plutil -insert, as it writes them).
     const infoPath = resolve(bundle, 'Info.plist');
     if (widgets) tool('plutil', ['-insert', 'ExactWidgetGeneration', '-string', createHash('sha256').update(JSON.stringify([compat.id, graph.artifacts])).digest('hex'), infoPath]);
@@ -379,7 +409,7 @@ export async function repack(args) {
       const widgetFonts = copyWidgetFonts(bundle, extension);
       writeFileSync(resolve(extension, 'Info.plist'), widgetExtensionInfo(app, appInfo, 'ios', widgetFonts));
       const extensionEnt = resolve(work, 'widget-entitlements.plist');
-      writeFileSync(extensionEnt, entitlements({ ...app, id: widgetId(app), widgetAppId: app.id }, undefined, false, null, { simulator: false, prefix: undefined }));
+      writeFileSync(extensionEnt, entitlements({ ...app, id: widgetId(app), widgetAppId: app.id }, undefined, false, null, { simulator: false, prefix: undefined, distributed: production }));
       tool('codesign', ['--force', '--sign', '-', '--timestamp=none', '--entitlements', extensionEnt, extension], { stdio: 'ignore' });
       // ExactCore's signature covers the sections just refitted.
       tool('codesign', ['--force', '--sign', '-', '--timestamp=none', resolve(bundle, 'Frameworks/ExactCore.framework')], { stdio: 'ignore' });
@@ -394,6 +424,22 @@ export async function repack(args) {
     mark('receipt');
     tool('codesign', ['--force', '--sign', '-', '--timestamp=none', ...(made.device ? ['--entitlements', ent] : []), bundle], { stdio: 'ignore' });
     mark('sign');
+    if (production) {
+      mkdirSync(dirname(ipa), { recursive: true });
+      stagedSymbols = mkdtempSync(resolve(dirname(ipa), '.repack-symbols-'));
+      const [appDsym, frameworkDsyms] = symbolsFor(resolve(baseIpa));
+      copyMatchingSymbols(appDsym, resolve(stagedSymbols, basename(outputSymbols[0])), baseExecutable, resolve(bundle, executable));
+      const frameworks = resolve(bundle, 'Frameworks');
+      const binaries = existsSync(frameworks) ? readdirSync(frameworks).filter(name => name.endsWith('.framework'))
+        .map(name => [`Frameworks/${name}/${basename(name, '.framework')}`, `${name}.dSYM`]) : [];
+      if (widgets) binaries.push([`${WIDGET_EXTENSION}/ExactWidgets`, 'ExactWidgets.appex.dSYM']);
+      if (binaries.length) {
+        const symbols = resolve(stagedSymbols, basename(outputSymbols[1]));
+        mkdirSync(symbols);
+        for (const [binary, dsym] of binaries)
+          copyMatchingSymbols(resolve(frameworkDsyms, dsym), resolve(symbols, dsym), resolve(base, binary), resolve(bundle, binary));
+      }
+    }
     const payload = resolve(work, 'out', 'Payload');
     mkdirSync(payload, { recursive: true }); renameSync(bundle, resolve(payload, name));
     // Written beside the archive and renamed into place once whole: the base may be the archive itself (a template
@@ -416,14 +462,24 @@ export async function repack(args) {
     mark('zip-delete');
     if (process.env.EXACT_REPACK_DEBUG) console.log(`changed: ${changed.join(' ')}`);
     if (changed.length) tool('zip', ['-q', '-1', '-X', '-y', staged, '-@'], { cwd: resolve(work, 'out'), input: changed.map(rel => prefix + rel).join('\n') + '\n' });
+    for (const dest of outputSymbols) {
+      const source = resolve(stagedSymbols, basename(dest));
+      if (!existsSync(source)) continue;
+      renameSync(source, dest);
+      placedSymbols.push(dest);
+    }
     renameSync(staged, ipa); staged = null;
     mark('archive');
     console.log(`host/apple: ${ipa} (repacked from the base's native build: ${Object.entries(times).map(([step, s], i, all) => `${step} ${(s - (all[i - 1]?.[1] ?? 0)).toFixed(2)}`).join(', ')})`);
     return { times, compat: compat.id };
+  } catch (error) {
+    for (const dest of placedSymbols) rmSync(dest, { recursive: true, force: true });
+    throw error;
   } finally {
     // An unzip still running on an early failure stops before its destination goes.
     if (unzipping) { unzipping.kill(); await unzipping.exited; }
     if (work) rmSync(work, { recursive: true, force: true });
+    if (stagedSymbols) rmSync(stagedSymbols, { recursive: true, force: true });
     if (staged) rmSync(staged, { force: true });
     release();
   }

@@ -2403,6 +2403,20 @@ bun exact.mjs ios --no-install                            # a development simula
 bun exact.mjs ios --no-install --json                     # the same, its path in one JSON object on stdout
 ```
 
+To opt an unsigned production iPhone archive into later repacks, add
+`--repack-base` to its build. Keep the IPA and its dSYM bundles together.
+After editing the app's plan, use the same Exact checkout and SDK to rebake
+the same app without compiling its native code.
+
+```sh
+bun exact.mjs ios --device --archive base.ipa --unsigned --repack-base
+EXACT_EXPERIMENTAL=1 bun /path/to/exact/host/apple/repack.mjs --production --base base.ipa --archive next.ipa .
+```
+
+Use `--extensions` with the same selection on both commands when you limit
+what the archive embeds. The repack writes a new IPA with matching dSYMs beside
+it. Sign the result for distribution as you would a full production archive.
+
 With `--json`, `ios`, `mac`, `web-build`, `linux`, `android` and `windows`
 print one JSON object on stdout, its last and only line, however they end, and
 send the build's own output to stderr. The object names the artifact's

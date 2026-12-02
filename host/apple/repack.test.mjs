@@ -3,10 +3,83 @@ import { createHash } from 'node:crypto';
 import { bindingChanges, copyBakedEntryTrees, packagedKinds, purposeOf, repack, repackedBuild, unrebuiltEntry, versionsOf } from './repack.mjs';
 import { frameworkInfo, plistFile } from './assets.mjs';
 import { EXTENSION_KINDS } from './extensions.mjs';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { nativeExtras, repackBase, reservedPlan } from './native-extras.mjs';
+
+test.skipIf(process.platform !== 'darwin')('a production archive with a Live Activity repacks its plan and matching dSYMs', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { copyFileSync } = await import('node:fs');
+  const { createApp } = await import('../../game/new.mjs');
+  const { ensureShells } = await import('../../scripts/app-shells.mjs');
+  const { readLinkedSections } = await import('./sections.mjs');
+  const root = resolve(import.meta.dir, '../..');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-production-'));
+  try {
+    const app = resolve(dir, 'activity-repack');
+    createApp(app, { with: ['ios'] });
+    const manifestPath = resolve(app, 'app.json');
+    const manifest = JSON.parse(readFileSync(manifestPath));
+    const fixture = resolve(root, 'apps/activity-fixture');
+    manifest.live_activities = JSON.parse(readFileSync(resolve(fixture, 'app.json'))).live_activities;
+    manifest.deploy = { store: { ios: '0' } };
+    manifest.icons = [{ src: 'assets/icon.png', sizes: '1024x1024', type: 'image/png' }];
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    mkdirSync(resolve(app, 'assets'), { recursive: true });
+    copyFileSync(resolve(root, 'apps/ui-gallery/assets/icon.png'), resolve(app, 'assets/icon.png'));
+    const contract = resolve(app, 'app.contract'), activity = resolve(app, 'activities.contract');
+    writeFileSync(contract, 'use FixtureActivity, FixtureState from "./activities.contract"\n\n' + readFileSync(contract, 'utf8'));
+    copyFileSync(resolve(fixture, 'activities.contract'), activity);
+    ensureShells(app);
+
+    const run = (command, args, build = '1') => {
+      const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout: 1_800_000, maxBuffer: 8 * 1024 * 1024,
+        env: { ...process.env, EXACT_EXPERIMENTAL: '1', EXACT_FEEDBACK: '0', EXACT_UPDATE_TRUST: 'production', EXACT_BUILD_NUMBER: build, EXACT_VERSION: '0.1.0' } });
+      expect(result.status, result.error?.message ?? result.stderr.slice(-5000)).toBe(0);
+      return result.stdout.trim();
+    };
+    const base = resolve(dir, 'base.ipa'), output = resolve(dir, 'repacked.ipa');
+    run(process.execPath, ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', app]);
+    const previous = readFileSync(activity, 'utf8');
+    writeFileSync(activity, previous.replace('text label', 'text "Updated departure"'));
+    expect(run(process.execPath, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, app], '2')).toContain('repacked from the base');
+    const unpack = (ipa, dest) => {
+      run('unzip', ['-q', ipa, '-d', dest]);
+      const payload = resolve(dest, 'Payload');
+      return resolve(payload, readdirSync(payload)[0]);
+    };
+    const before = unpack(base, resolve(dir, 'before')), after = unpack(output, resolve(dir, 'after'));
+    const plist = bundle => JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', resolve(bundle, 'Info.plist')]));
+    const info = plist(after), widget = 'PlugIns/ExactWidgets.appex', extension = plist(resolve(after, widget));
+    expect(info).toMatchObject({ ExactBuildKind: 'archive', CFBundleVersion: '2', NSSupportsLiveActivities: true });
+    expect(extension).toMatchObject({ CFBundleVersion: '2', CFBundleIdentifier: info.CFBundleIdentifier + '.widgets',
+      ExactAppGroup: info.ExactAppGroup, ExactWidgetGeneration: info.ExactWidgetGeneration });
+    const core = 'Frameworks/ExactCore.framework/ExactCore';
+    const compat = JSON.parse(readLinkedSections(resolve(after, core)).compat);
+    expect(compat.embedded.trust).toBe('production');
+    expect(JSON.parse(readFileSync(resolve(after, 'receipt.json')))).toMatchObject({
+      compatibilityId: compat.id, build: { trust: 'production', productionRepack: true },
+    });
+    const departure = 'plans/departure.plan';
+    const plan = readFileSync(resolve(after, departure));
+    expect(plan.equals(readFileSync(resolve(before, departure)))).toBe(false);
+    expect(plan.equals(readFileSync(resolve(after, widget, departure)))).toBe(true);
+    expect(compat.embedded.plans.departure.sha256).toBe(createHash('sha256').update(plan).digest('hex'));
+    const uuid = binary => /^UUID: ([^ ]+)/.exec(run('dwarfdump', ['--uuid', binary]))?.[1];
+    expect(uuid(resolve(after, core))).not.toBe(uuid(resolve(before, core)));
+    for (const [binary, dSYM] of [
+      [info.CFBundleExecutable, 'repacked.dSYM'],
+      [core, 'repacked.dSYMs/ExactCore.framework.dSYM'],
+      [widget + '/ExactWidgets', 'repacked.dSYMs/ExactWidgets.appex.dSYM'],
+    ]) {
+      const imageUuid = uuid(resolve(after, binary));
+      expect(imageUuid).toMatch(/^[\dA-F-]{36}$/i);
+      expect(uuid(resolve(dir, dSYM))).toBe(imageUuid);
+    }
+    run('codesign', ['--verify', '--deep', '--strict', after]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 3_600_000);
 
 // A template base's compat.json (`exact new`, the placeholder icon) and an app's bake from it.
 const compat = (inputs, rest = {}) => ({ id: 'c', target: 'aarch64-apple-ios', inputs: { platform: 'ios', executors: ['hermes'], trust: 'development', minimumOS: '17.0', ...inputs }, embedded: { trust: 'development', plan: 'p1', assets: 'a1' }, ...rest });
@@ -110,13 +183,24 @@ test('a development archive is a repack base, and repack runs, only with EXACT_E
     // A caller reads that it may ask before running this checkout's code (repack-capabilities.json).
     expect(JSON.parse(readFileSync(new URL('./repack-capabilities.json', import.meta.url), 'utf8')).simulator).toBe(1);
     expect(JSON.parse(readFileSync(new URL('./repack-capabilities.json', import.meta.url), 'utf8')).simulatorTemplate).toBe(1);
-    // A distributed build, or one that bakes production trust, is never a base.
+    // Development archives cannot opt into production trust or distribution.
     expect(repackBase({ ...archive, distribution: true })).toBe(false);
     expect(repackBase(archive, { EXACT_EXPERIMENTAL: '1', EXACT_UPDATE_TRUST: 'production' })).toBe(false);
     expect(repackBase(archive, { EXACT_EXPERIMENTAL: '1', EXACT_UPDATE_TRUST: 'development' })).toBe(true);
   } finally {
     if (was === undefined) delete process.env.EXACT_EXPERIMENTAL; else process.env.EXACT_EXPERIMENTAL = was;
   }
+});
+
+test('only opted-in production iPhone archives reserve a repack base', () => {
+  const archive = { ios: true, tv: false, device: true, ipa: 'a.ipa', developmentArchive: false, distribution: true };
+  const env = { EXACT_EXPERIMENTAL: '1', EXACT_UPDATE_TRUST: 'production' };
+  expect(repackBase(archive, env)).toBe(false);
+  const optedIn = { ...archive, productionBase: true };
+  expect(repackBase(optedIn, env)).toBe(true);
+  for (const change of [{ tv: true }, { device: false }, { ipa: null }, { developmentArchive: true }, { distribution: false }])
+    expect(repackBase({ ...optedIn, ...change }, env)).toBe(false);
+  expect(JSON.parse(readFileSync(new URL('./repack-capabilities.json', import.meta.url), 'utf8')).production).toBe(1);
 });
 
 // An installed Apple implementation's record names its package root, a directory: the digest a repack base records
@@ -159,7 +243,9 @@ test("a repack's receipt names what its own bake read and selected, not its base
     const base = { ...native, backendOrigin: 'https://a.example', settings: settings('a'), typescriptSources: sources('x'), compat: { id: 'base' } };
     writeFileSync(resolve(baked, 'app.module.json'), JSON.stringify({ backendOrigin: 'https://b.example', env: settings('b').env }));
     writeFileSync(resolve(baked, 'app.sources.json'), JSON.stringify(sources('y')));
-    expect(repackedBuild(base, baked, app, { compat: { id: 'new' } })).toEqual({ ...native, backendOrigin: 'https://b.example', settings: settings('b'), typescriptSources: sources('y'), compat: { id: 'new' } });
+    expect(repackedBuild(base, baked, app, { compat: { id: 'new' } })).toEqual({ ...native, backendOrigin: 'https://b.example',
+      settings: { dir: app.dir, env: { API_URL: { source: 'default', length: 1, sha256: createHash('sha256').update('b').digest('hex') } } },
+      typescriptSources: sources('y'), compat: { id: 'new' } });
     // A whole receipt's linked plan and what its bake read are this bake's.
     const inputs = paths => ({ paths, missing: [], watchedDirectories: [] });
     writeFileSync(resolve(baked, 'inputs.json'), JSON.stringify(inputs(['app.ts', 'lib.ts'])));
