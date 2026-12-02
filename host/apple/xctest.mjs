@@ -76,6 +76,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     contract([resolve(root, 'host/apple/tests/fixtures/media-cover.contract'), '-o', env[`${prefix}_MEDIA_COVER_PLAN`] = resolve(dir, 'media-cover.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/header-family.contract'), '-o', env[`${prefix}_HEADER_FAMILY_PLAN`] = resolve(dir, 'header-family.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/header-family-hatch.contract'), '-o', env[`${prefix}_HEADER_FAMILY_HATCH_PLAN`] = resolve(dir, 'header-family-hatch.plan')]);
+    contract([resolve(root, 'host/apple/tests/fixtures/sidebar-footer-scroll.contract'), '-o', env[`${prefix}_SIDEBAR_FOOTER_SCROLL_PLAN`] = resolve(dir, 'sidebar-footer-scroll.plan')]);
     // LaunchColorIOSTests reads the build's XML and compiled catalogue as an app bundle.
     const fixtures = env[`${prefix}_LAUNCH_COLOR_FIXTURES`] = resolve(dir, 'launch-colors');
     for (const [name, manifest] of [
@@ -186,6 +187,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['pushed-title', 'PUSHED_TITLE'],
     ['inline-frame', 'INLINE_FRAME'],
     ['fieldless', 'FIELDLESS'],
+    ['control-font-family', 'CONTROL_FONT_FAMILY'],
     ['web-documents', 'WEB_DOCUMENTS'],
     ['iframe-post-messages', 'IFRAME_POST_MESSAGES'],
     ['iframe-partition', 'IFRAME_PARTITION'],
@@ -248,6 +250,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   }
   // NamedWindowsTests' links that name a window (LLP 1030.004).
   contract([resolve(root, 'host/apple/tests/fixtures/named-windows.contract'), '-o', env[`${prefix}_NAMED_WINDOWS_PLAN`] = resolve(dir, 'named-windows.plan')]);
+  // GroupedRowMarginsIOSTests' custom rows at three list appearances.
+  contract([resolve(root, 'host/apple/tests/fixtures/grouped-row-margins.contract'), '-o', env[`${prefix}_GROUPED_ROW_MARGINS_PLAN`] = resolve(dir, 'grouped-row-margins.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/sticky-transition.contract'), '-o', env[`${prefix}_STICKY_TRANSITION_PLAN`] = resolve(dir, 'sticky-transition.plan')]);
   // KeyboardDismissIOSTests' bar field: a route's search over a scroller a finger drags (LLP 1123 D7).
   contract([resolve(root, 'host/apple/tests/fixtures/bar-field-drag.contract'), '-o', env[`${prefix}_BAR_FIELD_DRAG_PLAN`] = resolve(dir, 'bar-field-drag.plan')]);
