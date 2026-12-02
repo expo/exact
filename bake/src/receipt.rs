@@ -622,11 +622,34 @@ pub fn plan_graph(
     app: &Path,
 ) -> Result<Value, String> {
     let plan = exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"))?;
+    graph_for_plan(&plan, plan_bytes, inputs, target, app)
+}
+
+/// The requirement graph of a widget or live activity plan with the named entry.
+pub fn snapshot_plan_graph(
+    plan_bytes: &[u8],
+    inputs: &Value,
+    target: &str,
+    app: &Path,
+    kind: &str,
+) -> Result<Value, String> {
+    let plan = exact_plan::Plan::decode_snapshot(plan_bytes, kind)
+        .map_err(|e| format!("the plan: {e:?}"))?;
+    graph_for_plan(&plan, plan_bytes, inputs, target, app)
+}
+
+fn graph_for_plan(
+    plan: &exact_plan::Plan,
+    plan_bytes: &[u8],
+    inputs: &Value,
+    target: &str,
+    app: &Path,
+) -> Result<Value, String> {
     let mut inputs = inputs.clone();
     if !target.contains("watchos") {
-        crate::icon_rules::raster_inputs(app, &mut inputs, [&plan])?;
+        crate::icon_rules::raster_inputs(app, &mut inputs, [plan])?;
     }
-    let mut graph = artifact_graph(&plan, &inputs, &[], false, target)?;
+    let mut graph = artifact_graph(plan, &inputs, &[], false, target)?;
     let node = &mut graph["artifacts"][0];
     node["sha256"] = json!(hash(plan_bytes));
     node["bytes"] = json!(plan_bytes.len());
@@ -640,18 +663,18 @@ pub fn plan_graph(
     requires["kernelSchema"] = json!(format!("{:016x}", plan.kernel_schema_digest));
     requires["commands"] = json!(crate::compat::commands_digest());
     if let Some(platform) = inputs["platform"].as_str() {
-        requires["faces"] = crate::compat::faces_of(&plan, platform, target).unwrap_or(Value::Null);
+        requires["faces"] = crate::compat::faces_of(plan, platform, target).unwrap_or(Value::Null);
     }
     // What it needs the cohort to link, from the manifest and the grants
     // `inputs` name as a bake composes it. A plan pushed alone brings no Rust
     // source (that is native code, a binary change), so no declared host work.
     let manifest = contract::Manifest::read(app)?;
     if let Some(required) =
-        crate::link::apple_requirement(app, &plan, std::iter::empty(), &inputs, &manifest, false)?
+        crate::link::apple_requirement(app, plan, std::iter::empty(), &inputs, &manifest, false)?
     {
         requires["appleUses"] = required;
     }
-    apply_android_permissions(&mut graph, app, &plan, &inputs, false)?;
+    apply_android_permissions(&mut graph, app, plan, &inputs, false)?;
     Ok(graph)
 }
 
