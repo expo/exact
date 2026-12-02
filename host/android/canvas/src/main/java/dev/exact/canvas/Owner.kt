@@ -151,18 +151,15 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
 
     /** On the main thread, before a cold reader's [view] draws: whether it draws now. Its first traversal waits for the
      * boot's handoff (its chrome, requests and start), up to most of a vsync's period, and runs it, so that traversal
-     * draws the first frame: drawing nothing, the next is a period on. The page's place the chrome tells is laid out a
+     * draws the first frame: drawing nothing, the next is a period on. A layout the chrome requests is done a
      * traversal later, and until then the frame waits too. */
-    fun coldDraw(view: android.view.View, booting: Boolean): Boolean {
-        if (!coldWaited && (booting || waitingForColdWindow)) {
+    fun coldDraw(view: ExactView): Boolean {
+        if (!coldWaited && (view.booting || waitingForColdWindow)) {
             coldWaited = true
             val ms = (1000f / (view.display?.refreshRate ?: 60f) - 3f).toLong().coerceIn(4L, 14L)
             if (handedOff.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS)) runHandoff()
         }
-        val p = view.layoutParams as? android.widget.FrameLayout.LayoutParams
-        val placed = p == null || p.width < 0 || p.height < 0 ||
-            (view.left == p.leftMargin && view.top == p.topMargin && view.width == p.width && view.height == p.height)
-        return !booting && !waitingForColdWindow && placed
+        return !view.booting && !waitingForColdWindow && !view.isLayoutRequested
     }
 
     fun timerReader(view: Any) {

@@ -658,8 +658,8 @@ open class ExactActivity : Activity() {
             WindowSdkExtensions.getInstance().extensionVersion >= 6 && foldTracker.supportedPostures.isNotEmpty()
         } catch (_: UnsupportedOperationException) { false }
     }
-    /** Whether the folds are tracked. Window Extensions take milliseconds to start, so a device that declares no
-     * hinge starts them after its first frame; a foldable that declares none learns its fold a frame late. */
+    /** Whether the folds' updates are subscribed to. That takes milliseconds, so a device that declares no hinge
+     * subscribes after its first frame, which still has the fold as it is then. */
     private var foldsOn = false
     /** Made and not yet resumed: what [configure] reads, [read] read moments ago. */
     private var fresh = true
@@ -673,7 +673,7 @@ open class ExactActivity : Activity() {
         val current = insets ?: if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.windowInsets else null
         // Before API 30 a layout can arrive between inset dispatches, with no metrics fallback.
         val edges = current?.let(::edges) ?: toldWindow?.third?.take(16)?.toIntArray() ?: IntArray(16)
-        val fold = (if (foldsOn) folds.report(placement, hasHinge) else null) ?: return edges
+        val fold = folds.report(placement, hasHinge) ?: return edges
         return edges + fold
     }
 
@@ -817,13 +817,20 @@ open class ExactActivity : Activity() {
                 stopContrastUpdates = { mode.removeContrastChangeListener(listener) }
             }
         }
+        // Outline text ([Device.read]) has its own listener.
+        if (Build.VERSION.SDK_INT >= 36) getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.let { a ->
+            val outline = android.view.accessibility.AccessibilityManager.HighContrastTextStateChangeListener { configure() }
+            a.addHighContrastTextStateChangeListener(mainExecutor, outline)
+            val ui = stopContrastUpdates
+            stopContrastUpdates = { ui?.invoke(); a.removeHighContrastTextStateChangeListener(outline) }
+        }
         contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, settings)
         contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(android.provider.Settings.System.TIME_12_24), false, settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.registerDisplayListener(displayChanges, null)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.addTouchExplorationStateChangeListener(screenReaderChanged)
         // What changed while the activity was stopped and is no configuration change. Made just now, read() told it,
         // and the folds start: both after the first traversal (a message behind it).
-        if (fresh && !foldsOn) root.post { if (nativeStarted) { foldsOn = true; folds.start(); configure(); window() } }
+        if (fresh && !foldsOn) root.post { if (nativeStarted) { foldsOn = true; folds.start(); configure() } }
         else { foldsOn = true; folds.start(); configure() }
         natives?.lifecycle?.event(ViewLifecycle.START)
         // Retire stale HTTP pools and unhide before `view.running(true)` pumps the first resumed frame.
