@@ -382,6 +382,14 @@ impl NodeArena {
     /// most rows a fling mounts; this is how they come back once it settles.
     /// Below that, a trim changes nothing, so a steady tree never churns.
     pub(crate) fn trim(&mut self) {
+        // A style written in place goes back into the table, so equal ones
+        // share one allocation again and the table marks their colours.
+        let unshared = std::mem::take(&mut self.shared.unshared);
+        for slot in unshared.iter() {
+            let initial = self.shared.default_style();
+            let own = std::mem::replace(&mut self.styles[slot as usize], initial);
+            self.styles[slot as usize] = self.shared.intern(Rc::unwrap_or_clone(own));
+        }
         self.shared.trim();
         if self.live.capacity() <= 2 * self.live_count.max(64) {
             return;

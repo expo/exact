@@ -14,6 +14,7 @@ fn in_place_rows() -> crate::StyleMask {
         StyleId::TranslateZ,
         StyleId::Opacity,
         StyleId::Rotate,
+        StyleId::RotateAxis,
         StyleId::Scale,
     ]
     .into_iter()
@@ -235,6 +236,25 @@ mod tests {
 
         arena.patch_style(a, &scaled(3.));
         assert!(arena.shared.unshared.contains(a));
+
+        // A trim shares equal styles written in place again.
+        let c = arena.alloc(3, NodeType::View).unwrap();
+        let d = arena.alloc(4, NodeType::View).unwrap();
+        for slot in [c, d] {
+            arena.set_style(slot, moved(1.));
+            arena.patch_style(slot, &moved(5.));
+        }
+        assert!(!Rc::ptr_eq(
+            &arena.styles[c as usize],
+            &arena.styles[d as usize]
+        ));
+        arena.trim();
+        assert!(Rc::ptr_eq(
+            &arena.styles[c as usize],
+            &arena.styles[d as usize]
+        ));
+        assert_eq!(arena.style(c).translate.x, 5.);
+        assert!(!arena.shared.unshared.contains(c) && !arena.shared.unshared.contains(d));
         arena.reset();
         assert!(!arena.shared.unshared.contains(a));
     }

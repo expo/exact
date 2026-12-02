@@ -571,9 +571,14 @@ mod tests {
         .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
-        for i in 0..20_000 {
-            tokens.push(format!("{}px", (i as f64 * 7.919 - 50_000.) / 1000.));
+        // Thousandths, which the fast parse takes, each compared below.
+        let generated = (0..20_000)
+            .map(|i| format!("{}px", (i * 7_919 - 50_000_000) as f64 / 1000.))
+            .collect::<Vec<_>>();
+        for t in &generated {
+            assert!(parse_px_fast(t).is_some(), "{t}");
         }
+        tokens.extend(generated);
         for t in &tokens {
             if let Some(fast) = parse_px_fast(t) {
                 assert_eq!(
