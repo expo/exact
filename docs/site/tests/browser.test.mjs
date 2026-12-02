@@ -36,6 +36,7 @@ async function visit(page, path, interactive = true) {
 async function withPage(options, run) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options });
   context.setDefaultTimeout(15000);
+  await context.route(/^https:\/\/(api\.consentjs\.datagrail\.io|www\.googletagmanager\.com)\//, route => route.abort());
   try { await run(await context.newPage()); } finally { await context.close(); }
 }
 
@@ -658,3 +659,50 @@ for (const path of ['/', '/recipes/website', '/learn/website-recipe', '/_compone
     expect(textLinks).toEqual([]);
   }));
 }
+
+async function withConsent(page, granted) {
+  const gtagLoads = [];
+  await page.route('https://api.consentjs.datagrail.io/**', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `window.DG_BANNER_API = { config: () => ({ showBanner: true }), showConsentBanner: () => { window.bannerShown = true; } };
+      for (const entry of window.dgEvent) if (entry.event === 'initial_preference_callback') entry.params({
+        action: 'page_load',
+        consentPreferences: { isCustomised: true, cookieOptions: [{ gtm_key: 'dg-category-performance', isEnabled: ${granted} }] },
+      });`,
+  }));
+  await page.route('https://www.googletagmanager.com/gtag/js**', route => {
+    gtagLoads.push(route.request().url());
+    return route.fulfill({ contentType: 'text/javascript', body: '' });
+  });
+  return gtagLoads;
+}
+
+const sentEvents = page => page.evaluate(() => (window.dataLayer ?? []).map(entry => Array.from(entry)).filter(([kind]) => kind === 'event').map(([, name, params]) => ({ name, ...params })));
+
+test('analytics loads after consent and reports home page clicks and section views, and page votes', () => withPage({}, async page => {
+  const gtagLoads = await withConsent(page, true);
+  await visit(page, '/');
+  await page.waitForFunction(() => window.dataLayer?.some(entry => entry[0] === 'config' && entry[1] === 'G-L6GVXZ5W6J'));
+  expect(gtagLoads).toEqual(['https://www.googletagmanager.com/gtag/js?id=G-L6GVXZ5W6J']);
+  await page.getByTestId('for-agents').scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => window.dataLayer.some(entry => entry[0] === 'event' && entry[2]?.section === 'for-ai-agents'));
+  await page.getByTestId('card-startHere').click();
+  await page.waitForURL(/\/start$/);
+  await page.getByTestId('helpful-yes').click();
+  const events = await sentEvents(page);
+  expect(events.filter(e => e.name === 'home_section_view').map(e => e.section)).toContain('for-ai-agents');
+  expect(events.find(e => e.name === 'home_click')).toEqual({ name: 'home_click', section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${origin}/start` });
+  expect(events.find(e => e.name === 'page_vote_up')).toEqual({ name: 'page_vote_up', event_category: 'Page vote', value: '/start', non_interaction: true, anonymize_ip: true });
+}));
+
+test('analytics sends nothing when consent is refused, and Your Privacy Choices opens the banner', () => withPage({}, async page => {
+  const gtagLoads = await withConsent(page, false);
+  await visit(page, '/start');
+  await page.waitForFunction(() => window.DG_BANNER_API);
+  await page.getByTestId('helpful-no').click();
+  await page.getByTestId('privacy-choices').click();
+  await page.waitForFunction(() => window.bannerShown);
+  expect(new URL(page.url()).pathname).toBe('/start');
+  expect(gtagLoads).toEqual([]);
+  expect(await sentEvents(page)).toEqual([]);
+}));
