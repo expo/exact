@@ -659,7 +659,7 @@ export const classifications = [
     ["painted:host/painted/src/surfaces/window.rs", "Presenter::collect_painter_retirement Presenter::reset_painter_present_deadline"],
     ["web-js:host/web-js/motion/src/abi.rs", "m_gesture m_in m_out m_scale m_scratch m_translate"],
     ["painted:host/painted/src/presenter/zoom.rs", "Presenter::move_zoom Presenter::port_point Presenter::reported_zoom Presenter::zoom_layout Presenter::zoom_now"],
-    ["painted:host/painted/src/snapshot.rs", "error_json note_widget_store_write note_widget_store_write_in read_confined render Session::tree"],
+    ["painted:host/painted/src/snapshot.rs", "error_json read_confined render Session::tree"],
     ["painted:host/painted/src/snapshot/jni.rs", "Java_dev_exact_widgets_Native_readConfined Java_dev_exact_widgets_Native_render"],
   ]),
   group("raster decodes", ["one-shot"], "raster session, decode request and retained lease", "UI-owned",
@@ -890,7 +890,7 @@ export const classifications = [
   group("storage", ["durable operation"], "committed app store/secret values and write queue", "durable",
     "host/painted/src/store_writer.rs drains already committed writes and reports write warnings; runner/src/store.rs and store/presence.rs revisions version durable store contents, not UI continuations. host/apple/webarm/WebArm.swift exactWebClearSiteData clears the named browser partition and calls its completion context.", [
     ["apple:host/apple/webarm/WebArm.swift", "exact_web_clear_site_data"],
-    ["painted:host/painted/src/store_writer.rs", "drain take_warnings"],
+    ["painted:host/painted/src/store_writer.rs", "drain drain_clean take_warnings"],
     ["runner:runner/src/store.rs", "Store::forget#revision:1 Store::refresh_snapshot#revision:1 Store::set#revision:1"],
     ["runner:runner/src/store/presence.rs", "Store::adopt_occupancy#revision:1 Store::set_locked#revision:1"],
   ]),
