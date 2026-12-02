@@ -105,6 +105,8 @@ for (const p of pages) {
   if (ORIGIN && !html.includes(`<meta property="og:url" content="${ORIGIN + p.path}">`)) fail(p.path, 'no og:url for its canonical URL');
   if (!html.includes(`<meta name="twitter:site" content="${site.twitterSite}">`)) fail(p.path, 'no twitter:site');
   if (!html.includes('<link rel="llms-txt" href="/llms.txt">')) fail(p.path, 'no llms-txt link');
+  const unnamed = [...html.matchAll(/<img\b[^>]*>/g)].filter(m => !/\salt="[^"]+"/.test(m[0])).length;
+  if (unnamed) fail(p.path, `${unnamed} <img> with no alt text`);
   if (ORIGIN) for (const tag of ['property="og:image"', 'property="og:image:url"', 'property="og:image:secure_url"', 'name="twitter:image"']) if (!html.includes(`<meta ${tag} content="${ORIGIN}${SHARE_IMAGE}"`)) fail(p.path, `no ${tag} for ${SHARE_IMAGE}`);
   const canonical = html.match(/<link rel="canonical" href="([^"]*)">/)?.[1];
   if (ORIGIN && canonical !== ORIGIN + p.path) fail(p.path, `canonical is ${JSON.stringify(canonical)}, not ${ORIGIN + p.path}`);
