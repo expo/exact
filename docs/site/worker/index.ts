@@ -9,6 +9,8 @@ export type Env = { ASSETS: { fetch(request: Request): Promise<Response> } };
 
 const HOST = site.origin && new URL(site.origin).host;
 const MARKDOWN = 'text/markdown; charset=utf-8';
+const JSON_TYPE = 'application/json; charset=utf-8';
+const PLAIN = 'text/plain; charset=utf-8';
 const UTF8 = 'charset=utf-8';
 // Product names and versions are HTTP tokens (RFC 9110 §§5.6.2, 10.1.5).
 const AI_USER_AGENTS = /(?<![\w!#$%&'*+.^`|~/-])(?:ChatGPT-User|Claude-User|Perplexity-User)(?![\w!#$%&'*+.^`|~-])/i;
@@ -43,6 +45,7 @@ function preferences(accept: string) {
     markdown: markdown > 0 && markdown >= html,
     // HTML wins a tie when the client accepts JSON through */* alone.
     json: json > 0 && json > markdown && (jsonRange === undefined ? json > html : json >= html),
+    servable: html > 0 || markdown > 0,
   };
 }
 
@@ -54,7 +57,19 @@ function withHeaders(response: Response, status: number, headers: Record<string,
   return out;
 }
 
-async function answer(request: Request, env: Env, url: URL, canonical: boolean): Promise<Response> {
+// Keep what Pages and _headers add to every answer (CORS, caching, discovery); only the body is new.
+async function withBody(page: Response, request: Request, status: number, type: string, body: string, vary: string): Promise<Response> {
+  const headers = new Headers(page.headers);
+  for (const name of ['Content-Length', 'Content-Encoding', 'ETag', 'Last-Modified']) headers.delete(name);
+  headers.set('Content-Type', type);
+  headers.append('Vary', vary);
+  // A body that already failed has nothing left to release.
+  await page.body?.cancel().catch(() => {});
+  return new Response(request.method === 'HEAD' ? null : body, { status, headers });
+}
+
+async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<string>): Promise<Response> {
+  const canonical = paths.has(url.pathname);
   const asset = (pathname: string) => env.ASSETS.fetch(new Request(new URL(pathname, url), request));
   // 404.md is asked for without the request's headers: its conditions are about the path it named.
   const missing = async (headers: Record<string, string>) =>
@@ -64,34 +79,41 @@ async function answer(request: Request, env: Env, url: URL, canonical: boolean):
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   if (url.pathname.endsWith('.md')) {
     const file = await env.ASSETS.fetch(request);
-    return file.status === 404 ? missing({}) : file;
+    if (file.status === 404) return missing({});
+    const page = url.pathname === '/index.md' ? '/' : url.pathname.slice(0, -'.md'.length);
+    if (!file.ok || !site.origin || !paths.has(page)) return file;
+    const copy = new Response(file.body, file);
+    copy.headers.append('Link', `<${site.origin}${page}>; rel="canonical"`);
+    return copy;
   }
   // A page's path has no extension; a file's answer does not depend on Accept.
   if (/\.[^/]+$/.test(url.pathname)) return env.ASSETS.fetch(request);
 
   const vary = { Vary: canonical ? 'Accept, User-Agent' : 'Accept' };
-  const { markdown: asked, json: wantsJson } = preferences(request.headers.get('Accept') ?? '');
+  const accept = request.headers.get('Accept') ?? '';
+  const { markdown: asked, json: wantsJson, servable } = preferences(accept);
   const offered = canonical && !asked && AI_USER_AGENTS.test(request.headers.get('User-Agent') ?? '');
+  const markdownPath = `${url.pathname.replace(/\/+$/, '') || '/index'}.md`;
   if (asked || offered) {
-    const markdown = await asset(`${url.pathname.replace(/\/+$/, '') || '/index'}.md`);
+    const markdown = await asset(markdownPath);
     // 304 answers a conditional request for the Markdown.
     if (markdown.ok || markdown.status === 304) return withHeaders(markdown, markdown.status, vary);
   }
   const page = await env.ASSETS.fetch(request);
+  if (canonical && page.status !== 404 && !offered && !servable && accept.trim()) {
+    const links = { html: `${url.origin}${url.pathname}`, markdown: `${url.origin}${markdownPath}` };
+    const message = 'This page is available as text/html and text/markdown only. Send an Accept header that includes one of them.';
+    return wantsJson
+      ? withBody(page, request, 406, JSON_TYPE, JSON.stringify({ error: { status: 406, code: 'not_acceptable', message }, links }), vary.Vary)
+      : withBody(page, request, 406, PLAIN, `${message}\n\ntext/html: ${links.html}\ntext/markdown: ${links.markdown}\n`, vary.Vary);
+  }
   if (page.status === 404) {
     if (wantsJson) {
-      // Keep what Pages and _headers add to every answer (CORS, caching, discovery); only the body is new.
-      const headers = new Headers(page.headers);
-      for (const name of ['Content-Length', 'Content-Encoding', 'ETag', 'Last-Modified']) headers.delete(name);
-      headers.set('Content-Type', 'application/json; charset=utf-8');
-      headers.append('Vary', vary.Vary);
-      // A body that already failed has nothing left to release.
-      await page.body?.cancel().catch(() => {});
       const body = {
         error: { status: 404, code: 'not_found', message: 'No documentation page exists at this path. Find a valid path in the documentation index or the sitemap.' },
         links: { index: `${url.origin}/llms.txt`, sitemap: `${url.origin}/sitemap.md`, home: `${url.origin}/` },
       };
-      return new Response(request.method === 'HEAD' ? null : JSON.stringify(body), { status: 404, headers });
+      return withBody(page, request, 404, JSON_TYPE, JSON.stringify(body), vary.Vary);
     }
     if (asked) return missing(vary);
   }
@@ -103,7 +125,7 @@ export default function createWorker(pagePaths: readonly string[]) {
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
       const url = new URL(request.url);
-      const response = await answer(request, env, url, paths.has(url.pathname));
+      const response = await answer(request, env, url, paths);
       // Preview deployments and the project's pages.dev address stay out of search indexes.
       return url.host === HOST ? response : withHeaders(response, response.status, { 'X-Robots-Tag': 'noindex' });
     },

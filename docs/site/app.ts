@@ -124,10 +124,12 @@ const none = { title: '', href: '' };
 const missing: Page = {
   slug: 'notfound',
   path: '',
+  canonical: '',
   movedFrom: [],
   section: '',
   crumbs: [],
   title: 'Page Not Found',
+  headTitle: 'Page Not Found',
   description: 'No page of the Exact docs is at this address.',
   subtitle: '',
   updated: '',
