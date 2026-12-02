@@ -81,8 +81,9 @@ async function call(base, path, { token, body, type, say, encoding } = {}) {
       // answer. A POST's answer is read by its caller and never retried.
       if (read && response.ok) response = new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
     } catch (error) {
-      // Bun puts the system error's code on the error, Node's fetch on its cause.
-      const code = error.code ?? error.cause?.code;
+      // Bun puts the system error's code on the error, Node's fetch on its cause. Bun on macOS names a refused
+      // connection ConnectionRefused.
+      const raw = error.code ?? error.cause?.code, code = raw === 'ConnectionRefused' ? 'ECONNREFUSED' : raw;
       if ((code === 'ECONNREFUSED' || (read && code === 'ECONNRESET')) && await restarting(code)) continue;
       throw error;
     }
