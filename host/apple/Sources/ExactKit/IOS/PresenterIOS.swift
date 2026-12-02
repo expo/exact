@@ -221,7 +221,7 @@ package final class Presenter {
     /// (LLP 1014 D4 d), and what the keyboard reveals.
     weak package var editing: NodeView?
     #if os(iOS)
-    /// The focus a batch carries across a move (CarriedFocusIOS.swift).
+    /// The focus carried across a batch's move or UIKit's move of a tab (CarriedFocusIOS.swift).
     var carriedFocus: CarriedFocus?
     #endif
     /// The first root's `viewportFit` prop (`"cover"` or nothing), as of the
@@ -599,6 +599,7 @@ package final class Presenter {
             guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
             let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
             #if os(iOS)
+            cancelFocusForTabMove(of: target)
             if let search = target.headerSearch, responder.isFirstResponder || search.presenting { search.resign(); return }
             #endif
             if responder.isFirstResponder { _ = responder.resignFirstResponder() }
@@ -699,9 +700,9 @@ package final class Presenter {
             if input { fieldSelections.input(id, value) }
         }
     }
-    package func commitEdit(_ id: UInt32, _ value: String, change: Bool) {
+    package func commitEdit(_ id: UInt32, _ value: String, change: Bool, endingEditing: Bool = false) {
         #if os(iOS)
-        if carriesFocus(id) { carriedFocus?.commit = (value, change); return }
+        if endingEditing, carriesFocus(id) { carriedFocus?.commit = (value, change); return }
         #endif
         guard edited == id, !menus.preservesFocus(id) else { return }
         edited = nil
@@ -871,11 +872,13 @@ package final class Presenter {
         collections.beginBatch(batch)
         let rowsOnly = onlyListRows(batch)
         var rowFill = rowsOnly && onlyRowFill(batch)
+        let skipRowsPasses = rowsOnly && !batch.ops.isEmpty
+        var menusNeedSync = !skipRowsPasses || menus.needsBatchSync || rowBatchTouchesMenus(batch, dependencies: listRowDependencies)
         #if os(iOS)
         let statusBarOwed = !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty
         #endif
-        if !rowFill { listRowDependencies = nil }
-        defer { if !rowFill { listRowDependencies = nil } }
+        if !rowFill || (skipRowsPasses && menusNeedSync) { listRowDependencies = nil }
+        defer { if !rowFill || (skipRowsPasses && menusNeedSync) { listRowDependencies = nil } }
         if !applying { flats.begin(batch) }
         pool.begin(batch)
         swipeActions.prepare(batch)
@@ -1170,6 +1173,7 @@ package final class Presenter {
         #if os(iOS)
         // A reference changes default corners and shadow even when the material stays the same.
         if contextReferencesChanged {
+            menusNeedSync = true
             for popover in carrying("popover") where popover.props["defaultSurface"] == "true" {
                 popover.updateMaterial()
                 popover.setNeedsDisplay()
@@ -1218,7 +1222,7 @@ package final class Presenter {
         menuKey.sync()
         playPauseKey.sync()
         #endif
-        ApplyProfile.time("pass.segments") { segments.sync() }
+        if !skipRowsPasses { ApplyProfile.time("pass.segments") { segments.sync() } }
         // A batch that changes a control's contents (a select's options, a
         // button's face) reads every control again. At or above a control,
         // only props and style reach it (a disabled box, a closing one), and
@@ -1234,7 +1238,7 @@ package final class Presenter {
         focusGuides.sync()
         #endif
         attachRegionPopovers()
-        ApplyProfile.time("pass.menus") { menus.sync(); menus.updateKeptMenu() }
+        if menusNeedSync { ApplyProfile.time("pass.menus") { menus.sync(); menus.updateKeptMenu() } }
         #if os(iOS)
         ApplyProfile.time("pass.dragOut") { dragOut?.sync() }
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
