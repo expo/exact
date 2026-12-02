@@ -50,7 +50,9 @@ Pages' 100 rules, and the worker. It sets `SITE_PUBLISH=1`, so `tools/gen.ts` le
 `constants/navigation.ts` marks `hidden`: `/_components`, which only the tests open. `bun run build`
 keeps them: run it, not `build:pages`, before `bun exact.mjs test web`. The worker (`worker/index.ts`) answers a request that prefers
 `text/markdown` as `bun start` does, sends the Markdown to `ChatGPT-User`, `Claude-User` and
-`Perplexity-User` when they do not ask for it, and marks every host but the site's origin `noindex`. `bun
+`Perplexity-User` when they do not ask for it, and marks every host but the site's origin `noindex`. At a
+page's path, an `Accept` header that gives HTML and Markdown a quality of 0 gets a 406 that lists both
+URLs (RFC 9110 §15.5.7). A request with no `Accept` header gets the HTML. `bun
 run test:worker` tests the worker, and `bun run test:pages` the tree under `wrangler pages dev`.
 
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a
@@ -108,6 +110,12 @@ them for readers.
 - A tool's parameters are all required, each a string, a number or a bool, so an empty string
   stands for one left out.
 - `tests/browser.test.mjs` gives the page a stand-in `document.modelContext` and calls each tool.
+- Chrome gives a page `document.modelContext` only with its WebMCP flag, or with an origin trial
+  token for the page's origin. `webmcpOriginTrialToken` in `constants/site.ts` is the token for
+  `https://exact.expo.dev`, and the `/*` rule in `_headers` sends it as `Origin-Trial`. It expires
+  on 30 March 2027, and `tests/pages.test.ts` fails from then on: register a new one in the
+  [Chrome Origin Trials console](https://developer.chrome.com/origintrials/#/register_trial/4163014905550602241).
+  Previews, `exact-docs.pages.dev` and `localhost` do not match the token and still need the flag.
 
 ## Descriptions
 
@@ -119,6 +127,16 @@ section with no such sentence takes the first sentence of each item of its list,
 180 characters. A sentence over 180 characters ends at its last full stop that fits, or is cut.
 `bun run build` stops when two pages share a description, or when one is under 40 characters or
 ends with a colon. It names each page whose description is cut and carries on.
+
+## Titles
+
+A page's `<title>` is its heading and " - Exact Docs", and its `og:title` and `twitter:title` are
+its heading. SEO audits measure a `<title>` at 20 px Arial and rate one wider than 600 px as too
+long, so `bun run build` stops when a `<title>` is wider. Write a shorter title for that page in `headTitles` in
+`constants/navigation.ts`, keyed by the page's path: the head and the share tags use it, and the
+heading, the path and the JSON-LD headline keep the heading. The build also stops when a key names
+no page, and when two pages share a `<title>`, as two guides' sections with one heading do: give one
+of them its own title in `headTitles`, and its own description in its guide's `sectionDescriptions`.
 
 ## Markdown parity
 
