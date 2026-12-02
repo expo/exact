@@ -201,7 +201,9 @@ selects another address. Production bakes ignore both variables.
 `font-family` accepts a CSS family-list string from state or data on web,
 macOS, iOS and Linux. A change resolves the new installed or generic family
 and remeasures affected text. Bundled faces are declared at compile time on
-every host; a runtime string does not load a font file.
+every host; a runtime string does not load a font file. An unquoted
+`-apple-system`, literal or in such a string, reaches the web as written and is
+the system face on a native host, as `system-ui` is.
 
 Contract carries `aria-disabled` on controls and elements with a role, including
 groups and inline links. It is a boolean accessibility state: focusable elements
@@ -899,6 +901,15 @@ mounted field with `testId="open-file"` and a `change` handler, once per file
 in argument order. Relative filenames resolve in the launching process's
 working directory. An app that reads filenames in its Rust startup code can
 move that logic into the handler to receive cold and warm opens once each.
+
+On Linux, a local `file:` URL passed to the executable opens as a document,
+which is how the desktop's recent files reopen one. A path opens as a
+document when it names a file whose name ends, whatever its case, in a suffix
+`file_handlers` declare, or a folder when they declare `inode/directory`; any
+other argument is a location. Relative paths resolve in the launching
+process's working directory. Each document is delivered to the `open-file`
+field once the app's data is active, and a later launch of a `keepRunning` app
+hands its location and documents to the running one.
 
 Widget entries are top-level `app.json` `widgets` rows. For example:
 
@@ -1958,6 +1969,7 @@ app's appearance choice to the embedding window or scene).
 | `ExactWidgetPublication` | Widgets and Live Activities: the app's publication of its entries to the App Group and its observation of the store they write | `ExactWidgetPublication.install()` |
 | `ExactDialogs` | iOS and tvOS: a `dialog` shown by `showModal()` as UIKit's sheet, or as the author's box when it paints its surface; any `dialog` in the plan links it. On the Mac the core presents a `dialog` | `ExactDialogs.install()` |
 | `ExactSharing` | `share(…)`'s sheet, a link's context-menu Share item, and a received share's claim | `ExactSharing.install()` |
+| `ExactShowFile` | `showFile(path, title=)`'s Quick Look preview (`QuickLook` / `QuickLookUI`) | `ExactShowFile.install()` |
 
 Development builds log a missing Markdown or drag installation once per session,
 with the product and installation call. Without it, Markdown remains literal
@@ -3402,7 +3414,8 @@ The globals beyond the language are the browser's on the web and these on Hermes
 | `structuredClone` | No transfer list |
 | `ReadableStream`, `WritableStream`, `TransformStream`, their readers, writers and controllers, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | WHATWG Streams, with `pipeTo`, `pipeThrough`, `tee`, `for await` and `ReadableStream.from`. No byte streams: `type: "bytes"` and a BYOB reader are a `TypeError` |
 | `DecompressionStream`, `CompressionStream` | WHATWG Compression's `"deflate"`, `"deflate-raw"` and `"gzip"`, worked by native code in the turn that writes each chunk: 8 MB of JSON inflates from 1.4 MB in about 25 ms of that turn's budget, and writing it in slices with `await scheduler.yield()` between spreads it over turns of their own. Its errors are the standard's `TypeError`s: corrupt data, data after the end, input that ends before its end at `close()`, a chunk that is not an `ArrayBuffer` or view. One stream may span many writes: Discord's `zlib-stream` (one zlib stream across a socket's messages, each ending in a sync flush) inflates message by message, each write's output queued once it settles; keep a `read()` pending, as a write waits for one |
-| `TextEncoder`, `TextDecoder` | `TextEncoder` emits UTF-8. Hermes 0.4's built-in WHATWG decoder keeps the browser-style encoding labels, including UTF-8 and UTF-16LE/BE, plus `fatal`, streaming and `ignoreBOM` behavior |
+| `TextEncoder`, `TextDecoder`, `TextEncoderStream`, `TextDecoderStream` | `TextEncoder` and `TextEncoderStream` emit UTF-8 (pairing split UTF-16 surrogates across stream chunks and emitting U+FFFD for trailing unpaired surrogates on flush). Hermes 0.4's built-in WHATWG decoder keeps the browser-style encoding labels, including UTF-8 and UTF-16LE/BE, plus `fatal`, streaming and `ignoreBOM` behavior (`typescriptRuntime` 23 for `TextEncoderStream` and `TextDecoderStream`) |
+| `Symbol.dispose`, `Symbol.asyncDispose` | Defined as non-writable well-known symbols before hardening freezes `Symbol` (`typescriptRuntime` 23), so libraries using compiled `using` / `await using` helpers work identically across web and native hosts |
 | `URL`, `URLSearchParams`, `atob`, `btoa` | |
 | `Blob`, `File`, `FormData`, `Request`, `Event`, `EventTarget`, `CustomEvent` | Available on every executor (LLP 1195.000 D5 P0a, `typescriptRuntime` 19). `File.lastModified` reads the virtualized clock. `Blob`, `File`, and `FormData` (RFC 7578 multipart) are accepted as `fetch` and `Response` bodies, and `Response` provides `blob()` and `bytes()`. `Request` wraps URL, method, headers, body, redirect, cache, and signal for `fetch()` |
 | `process` | Minimal frozen shim `{ env: { NODE_ENV }, versions: {}, release: {} }` for isomorphic packages (LLP 1195.000 D1.3) |

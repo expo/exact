@@ -10,10 +10,10 @@ import { withLook } from '../look.mjs';
 import { localImports } from '../../web-js/glue.mjs';
 
 const engineTest = await engineTests(['chromium', 'webkit']);
-// symbols.js beside stand-ins for the runtime and the picker glue it loads.
+// symbols.js and the pass it draws in, beside stand-ins for the runtime and the picker glue it loads.
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-symbols-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-writeFileSync(resolve(dir, 'symbols.js'), localImports(readFileSync(resolve(import.meta.dir, '../../web-js/symbols.js'), 'utf8')));
+for (const file of ['symbols.js', 'image-pass.js']) writeFileSync(resolve(dir, file), localImports(readFileSync(resolve(import.meta.dir, '../../web-js', file), 'utf8')));
 copyFileSync(resolve(import.meta.dir, '../symbol-geometry.js'), resolve(dir, 'symbol-geometry.js'));
 copyFileSync(resolve(import.meta.dir, '../load-once.js'), resolve(dir, 'load-once.js'));
 writeFileSync(resolve(dir, 'rt.js'), 'export const { After, PropHooks, Hooks, inflight, journal, clock, data, onEnd, onMount } = globalThis.rtStandIn;\n');
@@ -144,6 +144,38 @@ test('a bound raster writes its tint mask during rendering without reading brows
   }
 });
 
+// The entry replaces a served page's sheet with the plan's (build.mjs): the document then holds as many sheets as
+// before, and another could come to hold more rules than it did.
+test('a class that tints is found in a sheet that replaced another, and in a rule a sheet gained', async () => {
+  const { symbols } = await import(resolve(dir, 'symbols.js'));
+  const rule = name => ({ selectorText: `.${name}`, style: { getPropertyValue: k => (k === '--exact-tint' ? 'red' : '') } });
+  const templated = name => {
+    const image = new Img();
+    image.classList = [name];
+    try {
+      PropHooks.src(image, 'assets/a.png');
+      return image.hasAttribute('data-exact-tinted');
+    } finally { PropHooks.src(image, null); }
+  };
+  const sheets = document.styleSheets;
+  globalThis.__exactRender = true;
+  try {
+    symbols({});
+    const grown = { cssRules: [rule('page')] };
+    document.styleSheets = [grown];
+    expect([templated('page'), templated('plan')]).toEqual([true, false]);
+    document.styleSheets = [{ cssRules: [rule('plan')] }];
+    expect([templated('page'), templated('plan')]).toEqual([false, true]);
+    document.styleSheets = [grown];
+    expect(templated('late')).toBe(false);
+    grown.cssRules.push(rule('late'));
+    expect(templated('late')).toBe(true);
+  } finally {
+    document.styleSheets = sheets;
+    delete globalThis.__exactRender;
+  }
+});
+
 // LLP 1011 §4: under `fill`, CSS's initial `object-fit`, a symbol keeps its
 // aspect in a box of another shape, as on the Apple hosts; `none` draws it at
 // its size.
@@ -201,7 +233,7 @@ test('symbol axes follow the current projected title and root font without anoth
     const observed = [], expected = [];
     stage = 'navigation'; report('stage', stage);
     const errors = await symbolReady(page, server.url.href, report);
-    // Read in a frame's callbacks, where a press's symbols are redrawn (symbols.js `framed`).
+    // Read in a frame's callbacks, where a press's symbols are redrawn (image-pass.js `framed`).
     async function sample(name, titleSize, titleWeight, sidebar) {
       const value = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done({
         sidebar: document.getElementById('nav').hasAttribute('data-exact-sidebar'),
@@ -282,7 +314,7 @@ test('a symbol under a bound colour follows whether it has a value', async () =>
   }
 }, 30000);
 
-// GitHub #2647: where a commit's symbols are read and redrawn (symbols.js `framed`). A reader's input waits for the
+// GitHub #2647: where a commit's symbols are read and redrawn (image-pass.js `framed`). A reader's input waits for the
 // frame's callbacks in Chromium, so its task reads no symbol's computed style; a commit made in a frame callback, and
 // one in a hidden document, are redrawn before their task ends, and every commit is in WebKit, where a placeholder
 // written in a frame callback sizes its symbol a frame late.

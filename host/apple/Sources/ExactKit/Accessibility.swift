@@ -95,7 +95,7 @@ extension NodeView {
         }.joined(separator: " ")
     }
     /// Not rendered (`display: none`) or left out of the accessibility tree (`aria-hidden`).
-    private var leftOut: Bool { style["display"]?.string == "none" || props["accessibilityElementsHidden"] == "true" }
+    var leftOut: Bool { style["display"]?.string == "none" || props["accessibilityElementsHidden"] == "true" }
     /// HTML ID references split at the five ASCII whitespace bytes, even before a combining mark.
     package static func idRefs(_ names: String) -> [String] {
         names.utf8.split { $0 == 0x20 || $0 == 0x09 || $0 == 0x0a || $0 == 0x0c || $0 == 0x0d }
@@ -278,7 +278,7 @@ extension NodeView {
         // `aria-hidden` in the authored tree, which a node UIKit holds in
         // another container (a bar's hosted item, LLP 1141.004 D3; a painted
         // popover) still has above it.
-        return accessibilityVisible && !authoredLine.contains { $0.props["accessibilityElementsHidden"] == "true" }
+        return accessibilityVisible && !authoredAriaHidden
         #endif
     }
     #if os(macOS)
