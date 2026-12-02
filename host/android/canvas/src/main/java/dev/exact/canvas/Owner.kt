@@ -159,7 +159,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             val ms = (1000f / (view.display?.refreshRate ?: 60f) - 3f).toLong().coerceIn(4L, 14L)
             if (handedOff.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS)) runHandoff()
         }
-        return !view.booting && !waitingForColdWindow && !view.isLayoutRequested
+        // A reader its parent does not lay out (gone) keeps its request, and would hold every sibling's draw.
+        return !view.booting && !waitingForColdWindow && (!view.isLayoutRequested || view.visibility == android.view.View.GONE)
     }
 
     fun timerReader(view: Any) {

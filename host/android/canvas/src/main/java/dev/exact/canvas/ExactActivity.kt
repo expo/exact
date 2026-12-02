@@ -829,8 +829,9 @@ open class ExactActivity : Activity() {
         getSystemService(android.hardware.display.DisplayManager::class.java)?.registerDisplayListener(displayChanges, null)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.addTouchExplorationStateChangeListener(screenReaderChanged)
         // What changed while the activity was stopped and is no configuration change. Made just now, read() told it,
-        // and the folds start: both after the first traversal (a message behind it).
-        if (fresh && !foldsOn) root.post { if (nativeStarted) { foldsOn = true; folds.start(); configure() } }
+        // and the folds start: both after the first traversal (a message behind it), with the window read again for
+        // a fold that changed by then. Where only the subscription tells the fold, it starts now.
+        if (fresh && !foldsOn && folds.synchronous) root.post { if (nativeStarted) { foldsOn = true; folds.start(); configure(); window() } }
         else { foldsOn = true; folds.start(); configure() }
         natives?.lifecycle?.event(ViewLifecycle.START)
         // Retire stale HTTP pools and unhide before `view.running(true)` pumps the first resumed frame.
