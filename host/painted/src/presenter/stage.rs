@@ -191,9 +191,8 @@ struct Sheet {
     /// ancestors it is lifted out of, and keeps as it slides out; `None`
     /// follows the session's.
     scheme: Option<bool>,
-    /// The sheet route's projected top app bar picture, kept for `Closing`, and the route it pictures.
-    bar: Option<Rc<Tape>>,
-    bar_route: Option<NodeKey>,
+    /// The route the sheet's projected top app bar pictures and the picture, kept for `Closing`.
+    bar: Option<(NodeKey, Rc<Tape>)>,
     /// Corner radii `[tl, tr, 0, 0]`, kept for `Closing`.
     corners: [f32; 4],
 }
@@ -336,6 +335,15 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// The border box an authored part poses the route `key` about: as it is laid out now while it is live, else as
+    /// its kept drawing recorded it, which a layout after the part was read may have resized.
+    fn posed_size(&self, key: NodeKey) -> Option<(f32, f32)> {
+        match self.host.kernel().node_by_key(key) {
+            Some(n) => Some((n.frame.width, n.frame.height)),
+            None => self.brush.kept_size(key),
+        }
+    }
+
     /// The bar the leaving route `old` showed, kept for its crossing: the page's, where `old` was the page's route, or
     /// the last picture of the bar of the sheet `sheet`, which a pop leaves in place.
     pub(super) fn leaving_bar(
@@ -348,9 +356,10 @@ impl<D: DataSource> Presenter<D> {
                 .filter(|(route, ..)| *route == old)
                 .map(|(_, tape, frame)| (tape.clone(), *frame)),
             Some(modal) => (self.stage.sheets.iter())
-                .find(|s| s.modal == modal && s.bar_route == Some(old))
+                .find(|s| s.modal == modal)
                 .and_then(|s| s.bar.clone())
-                .map(|tape| (tape, (0.0, 0.0, 0.0, 0.0))),
+                .filter(|(route, _)| *route == old)
+                .map(|(_, tape)| (tape, (0.0, 0.0, 0.0, 0.0))),
         }
     }
 
@@ -433,7 +442,10 @@ impl<D: DataSource> Presenter<D> {
                     from,
                     scale,
                     scheme: sheet.scheme,
-                    bar: sheet.bar,
+                    // Its bar where the sheet's last picture is of the route it closes with
+                    bar: (sheet.bar)
+                        .filter(|(route, _)| *route == sheet.shown)
+                        .map(|(_, tape)| tape),
                     corners: sheet.corners,
                 });
             }
@@ -586,7 +598,6 @@ impl<D: DataSource> Presenter<D> {
                         covered,
                         scheme,
                         bar: None,
-                        bar_route: None,
                         corners,
                     });
                 }
@@ -828,8 +839,7 @@ impl<D: DataSource> Presenter<D> {
     /// The sheet `modal`'s bar picture, of the route `route`.
     pub(super) fn set_sheet_bar(&mut self, modal: NodeKey, route: NodeKey, bar: Option<Rc<Tape>>) {
         if let Some(sheet) = self.stage.sheets.iter_mut().find(|s| s.modal == modal) {
-            sheet.bar = bar;
-            sheet.bar_route = Some(route);
+            sheet.bar = bar.map(|tape| (route, tape));
         }
     }
 
@@ -1265,7 +1275,9 @@ impl<D: DataSource> Presenter<D> {
                         },
                         tape,
                     });
-                    if let Some(tape) = &sheet.bar {
+                    if let Some((_, tape)) =
+                        (sheet.bar.as_ref()).filter(|(route, _)| *route == sheet.shown)
+                    {
                         items.push(Item::Picture(
                             tape.clone(),
                             ts.pre_translate(0.0, sheet.handle),
@@ -1337,9 +1349,7 @@ impl<D: DataSource> Presenter<D> {
                 } else {
                     shift.outgoing
                 };
-                let live = (self.host.kernel().node_by_key(moving))
-                    .map(|n| (n.frame.width, n.frame.height));
-                let pose = part.pose_at(now - shift.progress.start, live);
+                let pose = part.pose_at(now - shift.progress.start, self.posed_size(moving));
                 return match shift.forward {
                     true => (Pose::REST, pose),
                     false => (pose, Pose::REST),

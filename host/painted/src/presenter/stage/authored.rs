@@ -73,10 +73,10 @@ impl Authored {
         self.animations.end_time() * 1000.0
     }
 
-    /// The owner's pose `ms` into the part, its picture about the centre of the border box `live`, a live route's as it
-    /// is laid out now, else of the one the route had as its part began.
-    pub(super) fn pose_at(&self, ms: f64, live: Option<(f32, f32)>) -> Pose {
-        let (w, h) = live.unwrap_or(self.size);
+    /// The owner's pose `ms` into the part, its picture about the centre of the border box `size`, else of the one the
+    /// part was read with.
+    pub(super) fn pose_at(&self, ms: f64, size: Option<(f32, f32)>) -> Pose {
+        let (w, h) = size.unwrap_or(self.size);
         let picture = (self.animations).picture(ms.max(0.0) / 1000.0, (f64::from(w), f64::from(h)));
         Pose {
             dx: picture.translate.0 as f32,

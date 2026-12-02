@@ -363,6 +363,11 @@ impl Painter {
         self.kept.routes.get(&key).map(|route| route.placement)
     }
 
+    /// A kept route's border box's size, as its drawing recorded it.
+    pub(crate) fn kept_size(&self, key: NodeKey) -> Option<(f32, f32)> {
+        self.kept.routes.get(&key).map(|route| route.size)
+    }
+
     /// Where a kept route's border box lay in its block (`Place::Block`).
     pub(crate) fn kept_in_block(&self, key: NodeKey) -> Option<(f32, f32)> {
         self.kept.routes.get(&key).map(|route| route.in_block)
