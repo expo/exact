@@ -1418,10 +1418,13 @@ impl<D: DataSource> Presenter<D> {
         }
         match &self.stage.preview {
             Some(p) => match self.previewed_exit(p) {
-                Some(exit) => (
-                    exit.pose_at(self.play_ms(p.shown(now), exit.ms()), None),
-                    Pose::REST,
-                ),
+                Some(exit) => {
+                    let size = (self.stage.top.as_ref()).and_then(|top| self.posed_size(top.key));
+                    (
+                        exit.pose_at(self.play_ms(p.shown(now), exit.ms()), size),
+                        Pose::REST,
+                    )
+                }
                 None => (p.page_pose(now, width, self.viewport.1), Pose::REST),
             },
             None => (Pose::REST, Pose::REST),

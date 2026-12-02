@@ -241,7 +241,8 @@ fn under_the_owner_layout_a_sheet_closing_after_a_pop_takes_no_other_routes_bar(
 }
 
 /// A predictive Back previews an authored exit about the route's border box
-/// as it is laid out now, after a layout its part was not read with.
+/// as it is laid out now: begun before the first frame at a new detent, which
+/// reads the part before it lays the route out taller.
 #[test]
 fn under_the_owner_layout_a_previewed_exit_in_a_sheet_turns_about_the_route_as_laid_out() {
     let mut p = phone_source(&scales_source());
@@ -256,14 +257,13 @@ fn under_the_owner_layout_a_previewed_exit_in_a_sheet_turns_about_the_route_as_l
     let (half, now) = ((top + highest) / 2.0, p.host().now());
     p.reader_sheet_drag(modal, half, None, now);
     p.reader_sheet_drag(modal, half, Some(-1000.0), now);
-    let rest = p.stage_settles_at().unwrap() - p.host().now();
-    after(&mut p, rest);
+    let rest = p.stage_settles_at().unwrap();
+    p.tick(rest);
+    assert!(p.back_progress(0, 0.0, 0, rest));
+    assert!(p.back_progress(1, 0.5, 0, rest));
+    p.frame();
     let frame = p.host().kernel().node(view).unwrap().frame;
     assert!(frame.height > before + 1.0, "{before} to {frame:?}");
-    let now = p.host().now();
-    assert!(p.back_progress(0, 0.0, 0, now));
-    assert!(p.back_progress(1, 0.5, 0, now + 50.));
-    after(&mut p, 0.0);
     let items = &p.brush.stage.sheets;
     let place = (items.iter())
         .find_map(|item| match item {
