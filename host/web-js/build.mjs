@@ -325,7 +325,7 @@ if (!servedFrame) for (const tree of ['assets', 'deck']) copyStaticTreeIfPresent
 if (ts) for (const { name, path, file } of (await import(resolve(root, 'js/bake/src/typescript.mjs'))).capturedAssets(tsStage)) copyBytes(file, resolve(out, 'assets', name, path));
 const assets = servedFrame ? noopAssetHasher() : createAssetHasher(out, contentFiles);
 writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(rewriteManifestAssets(webManifest, assets, siteBase), null, 2) + '\n');
-const runtime = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'request-send.js', 'presence-bindings.js', 'rows.js', 'resource-inspection.js', 'rt-link.js', 'generation-reload.js', 'elements.js', 'editor.js', 'live-time.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'each.js', 'timer-waits.js', 'timer-observations.js', 'budget.js', 'shape.js', 'pointer.js', 'document.js', 'theme-color.js', 'media.js', 'links.js', 'commands.js', 'focus.js', 'backdrop.js', 'persist.js', 'chosen.js', 'modes.js', 'follow.js', 'zoom.js', 'portal.js', 'beat.js', 'regions.js', 'declarations.js', 'said.js', 'held.js', 'uploads.js', 'lower.js'];
+const runtime = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'request-send.js', 'presence-bindings.js', 'rows.js', 'resource-inspection.js', 'rt-link.js', 'generation-reload.js', 'elements.js', 'editor.js', 'live-time.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'each.js', 'timer-waits.js', 'timer-observations.js', 'budget.js', 'shape.js', 'pointer.js', 'document.js', 'head-tags.js', 'theme-color.js', 'media.js', 'links.js', 'commands.js', 'focus.js', 'backdrop.js', 'persist.js', 'chosen.js', 'modes.js', 'follow.js', 'zoom.js', 'portal.js', 'beat.js', 'regions.js', 'declarations.js', 'said.js', 'held.js', 'uploads.js', 'lower.js'];
 if (languages) runtime.push('language-assets.js', 'chosen-language.js', 'fetch-table.js', 'sha256.js');
 const stageJs = (from, to = from) => writeFileSync(resolve(gen, to), localImports(readFileSync(resolve(here, from), 'utf8')));
 for (const f of runtime) stageJs((f === 'timer-observations.js' || f === 'sha256.js') ? '../web/' + f : f, f);
@@ -351,7 +351,7 @@ export { canonical, locationOf };`],
     ['router.js', 'm = matchRoute(canonical(to))', 'm = matchRoute(canonical(appLocation(to)))'],
     ['router.js', 'canonical(to) === shown?.[2]', 'canonical(appLocation(to)) === shown?.[2]'],
     ['router.js', 'const target = to + url.hash;', 'const target = appLocation(to + url.hash);'],
-    ['elements.js', readFileSync(resolve(here, 'elements.js'), 'utf8').match(/let Release;[\s\S]*? : v;/)[0], `export { siteAsset as releaseAsset } from './site.js';`],
+    ['elements.js', readFileSync(resolve(here, 'elements.js'), 'utf8').match(/let Release;[\s\S]*? : v;/)[0], `export { siteAsset as releaseAsset } from './site.js';`], ['document.js', 'const MOUNTED = null;', `import { siteHref as MOUNTED } from './site.js';`],
   ];
   for (const [file, from, to] of edits) {
     const path = resolve(gen, file), source = readFileSync(path, 'utf8');
@@ -359,8 +359,8 @@ export { canonical, locationOf };`],
     writeFileSync(path, source.replace(from, to));
   }
 }
-const mediaHashes = collectMediaAssetHashes(plan, assets);
-if (mediaHashes) writeFileSync(resolve(gen, 'elements.js'), readFileSync(resolve(gen, 'elements.js'), 'utf8').replace('const ASSET_HASHES = null;', () => `const ASSET_HASHES = ${JSON.stringify(mediaHashes)};`));
+const mediaHashes = collectMediaAssetHashes(plan, assets); // written into the runtime, as the manifest's origin is: a head's URLs are absolute against it, as a render's (head-tags.js)
+for (const [file, name, value] of [['document.js', 'ORIGIN', manifest.app?.origin], ['elements.js', 'ASSET_HASHES', mediaHashes]]) if (value) writeFileSync(resolve(gen, file), readFileSync(resolve(gen, file), 'utf8').replace(`const ${name} = null;`, () => `const ${name} = ${JSON.stringify(value)};`));
 // The live table's runtime is the dev loop's build's alone.
 if (!devReload) writeFileSync(resolve(gen, 'modes.js'), withoutDev(readFileSync(resolve(here, 'modes.js'), 'utf8')));
 // Inspect mode's hooks in the runtime are the dev loop's build's alone (module.mjs `withInspectHooks`).
@@ -713,10 +713,10 @@ writeFileSync(resolve(gen, 'main.js'), [
   languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (globalThis.exact?.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null, () => null)).then(t => { named.textContent = t ?? JSON.stringify({ location: location.pathname, time: 0, answers: [] }); });"] : ['const sheet = null, answers = null;']),
   // Agent random streams initialize synchronously in ts-seed.js before app.ts evaluates (LLP 1195.000 D2.5).
   `const seeded = ${production ? 'null' : "agentMode() && new URL(location.href).searchParams.has('failFetch') ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null"};`,
-  `const prepared = ${once.length ? `ahead([${once}], [fonts, sheet, answers, seeded])` : 'null'};`,
-  ...(!languages ? ["const waits = [fonts, sheet, answers, seeded, prepared].filter(Boolean);"] : []),
+  // The language deadline bounds the waits, not the one-time work, which then has its own task with the sheets there are.
+  `const aheadOf = ${once.length ? `waits => ahead([${once}], waits)` : '() => null'}, prepared = ${languages ? 'null' : 'aheadOf([fonts, sheet, answers, seeded])'};`,
   `if ((sheet || answers || seeded || prepared${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise(r => { booted = r; });${production ? '' : ' clock.agent = agentMode();'} }`,
-  languages ? "const go = (f, module) => Promise.all([answers, Promise.race([Promise.all([fonts, sheet, seeded, module, prepared]), globalThis.exact.languageLaunch.deadline])]).then(() => inLanguage(f)).catch(e => { const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; });" : "const go = f => waits.length ? Promise.all(waits).then(f) : f();",
+  languages ? "const go = (f, module) => { const waits = Promise.all([answers, Promise.race([Promise.all([fonts, sheet, seeded, module]), globalThis.exact.languageLaunch.deadline])]); return (aheadOf([waits]) ?? waits).then(() => inLanguage(f)).catch(e => { const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; }); };" : "const waits = [fonts, sheet, answers, seeded, prepared].filter(Boolean), go = f => waits.length ? Promise.all(waits).then(f) : f();",
   // Under the agent, an animation the first renders start (an indeterminate progress's turn) is held at the clock it
   // began at after each commit, before a frame shows it, until agent.js, which loads after the first render, takes it
   // (its `register`): never left on the browser's clock, nor turned on the compositor first (LLP 1069.001: a spinner
@@ -745,7 +745,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   // `prepareChunks`, below, writes their names here as Rolldown renders the entry.
   `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, ${args.includes('--inline') ? 'document.baseURI' : 'import.meta.url'}).href }));`,
 ].join('\n'));
-for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'canvas-capture.js', 'list.js', 'list-text.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'symbols.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
+for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'canvas-capture.js', 'list.js', 'list-text.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'symbols.js', 'image-source.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
 const checkpointSource = readFileSync(resolve(here, 'page-checkpoint.js'), 'utf8'), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';";
 if (!checkpointSource.includes(checkpointFaultImport)) throw new Error('page-checkpoint.js no longer imports checkpointFaults');
 writeFileSync(resolve(gen, 'page-checkpoint.js'), localImports(production ? checkpointSource.replace(checkpointFaultImport, 'const checkpointFaults = () => [];') : checkpointSource));

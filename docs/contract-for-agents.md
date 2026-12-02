@@ -6381,11 +6381,16 @@ See the [native module recipe](recipes/native-module.md).
 On the web the page module, `modules/web/index.js`, answers. It exports `later(request)` for
 `native.later` (the web has no `call`) and may export `connect({ changed, agent, now })`.
 `connect` runs once for each page load, when the browser is idle after first paint. A page
-rendered ahead connects it without loading the runtime, whatever the route's `activate=`,
+rendered ahead connects it without waiting for the runtime, whatever the route's `activate=`,
 so it is where to record a page view or web vitals. `changed(topic)` refreshes
-`native.watch(topic)`; a topic announced before the runtime loads is kept for it. Under
-the agent, `connect` runs once the runtime has loaded, with `agent` true and `now()` the
-driver's clock. A press or an edit the reader makes before the runtime loads is replayed
+`native.watch(topic)`. A topic announced before the runtime loads is told to the runtime
+when it has loaded: the answers watching then are asked again, and an answer asked later
+reads the module as it is. `now()` is the page's clock, which starts with the runtime.
+Until then it is the time since navigation
+([`performance.now()`](https://developer.mozilla.org/en-US/docs/Web/API/Performance/now)),
+so it steps back once, when the runtime loads. Under the agent, `connect` runs once the
+runtime has loaded, with `agent` true and `now()` the driver's clock. A press or an edit
+the reader makes before the runtime loads is replayed
 when it has. A listener the module added hears both, and the replay is a synthetic event:
 its [`isTrusted`](https://developer.mozilla.org/en-US/docs/Web/API/Event/isTrusted) is false.
 
@@ -9225,3 +9230,17 @@ reason, rather than being silently treated as local family names.
 CSS escapes and literal double quote characters at the start or end of a family
 name are not implemented. Apostrophes and interior double quotes are supported
 inside a name quoted with the other quote character.
+
+On the web a list reaches the page as written, and the browser resolves it: each
+family stays in its place, a one-word name bare (`Arial`, `BlinkMacSystemFont`)
+and any other quoted. Only Safari knows the `ui-*` generics. A list that names
+one and no CSS generic (`serif`, `sans-serif`, `monospace`, `system-ui`; in a
+string from state or data also `cursive`, `fantasy`, `math`, `emoji`,
+`fangsong`) ends with what its first `ui-*` generic means: `monospace` for
+`ui-monospace`, `serif` for `ui-serif`, and `system-ui, sans-serif` for
+`ui-sans-serif` and `ui-rounded`. So `ui-sans-serif, Inter, ui-rounded` is
+served as `ui-sans-serif, Inter, ui-rounded, system-ui, sans-serif`, and a
+browser that knows no `ui-*` generic tries Inter before the fallback. A literal
+`-apple-system` is `system-ui` on every host, the web included; a string from
+state or data keeps it on the web, where a browser that does not know it tries
+the next family.

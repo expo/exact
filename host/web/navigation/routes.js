@@ -588,21 +588,25 @@ const titleOf = (route) => {
   }
   return "";
 };
-let saidTitle = null, appName = null;
+let saidTitle = null, appName = null, title = null;
+// The first navigation root is found by a selector, which the server renderer's DOM answers too (web-js/dom.js): the
+// page's title is settled after every commit, and a walk in script is a millisecond for each 2,500 elements on a phone.
 export function routeTitle(root) {
-  for (const nav of root?.getElementsByTagName("*") ?? []) {
-    if (nav.hasAttribute("navigationBack")) return titleOf(selectedRoute(nav)) || null;
-  }
-  return null;
+  const nav = root?.querySelector("[navigationBack]");
+  return nav ? titleOf(selectedRoute(nav)) || null : null;
 }
 export function pageTitle(said = saidTitle) {
   saidTitle = said;
   appName ??= document.querySelector("meta[property=\"og:site_name\"]")?.content ?? document.title;
-  const title = said ?? routeTitle(root) ?? appName;
+  title = said ?? routeTitle(root) ?? appName;
   if (document.title !== title) {
     document.title = title;
   }
 }
+// What a view's head tags say beside its head's fields (head-tags.js): the page's title as `pageTitle` last set it
+// (`document.title` collapses its spaces), the app's name, and the page's address: the top visit's, which the
+// browser's own lags while it makes a traversal, and with no router the document's.
+export const pageSaid = () => (title ?? pageTitle(), [title, appName, (last?.url ?? location.pathname + location.search).split("#")[0]]);
 const clearInset = new WeakMap(), clearBars = new WeakMap(), pendingBars = new Set();
 let barResized, barFrame = 0;
 function restoreBarInset(route) {
