@@ -12,6 +12,34 @@ const ORIGIN = site.origin;
 const SHARE_IMAGE = site.shareImage;
 const ICONS = ['favicon.svg', 'favicon-48x48.png', 'favicon-32x32.png', 'favicon-16x16.png', 'apple-touch-icon.png'].map(f => `/assets/favicons/${f}`);
 type Page = { path: string; title: string; description: string; updated: string };
+const SEARCH_TITLE_MAX_PX = 600;
+const ARIAL_20PX_WIDTHS: [number, string][] = [
+  [3.818, "'"],
+  [4.443, 'ijl‘’'],
+  [5.195, '|'],
+  [5.557, ' !,./:;I[\\]ft'],
+  [6.66, '()-`r“”'],
+  [6.68, '{}'],
+  [7.1, '"'],
+  [7.783, '*'],
+  [9.385, '^'],
+  [10, 'Jcksvxyz'],
+  [11.123, '#$0123456789?L_abdeghnopqu–'],
+  [11.68, '+<=>~'],
+  [12.217, 'FTZ'],
+  [13.34, '&ABEKPSVXY'],
+  [14.443, 'CDHNRUw'],
+  [15.557, 'GOQ'],
+  [16.66, 'Mm'],
+  [17.783, '%'],
+  [18.877, 'W'],
+  [20, '—…'],
+  [20.303, '@'],
+];
+const arialWidth = new Map(ARIAL_20PX_WIDTHS.flatMap(([width, chars]) => [...chars].map(char => [char, width] as const)));
+const searchTitleWidth = (title: string) => Math.round([...title].reduce((sum, char) => sum + (arialWidth.get(char) ?? arialWidth.get('W')!), 0));
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+const unescapeHtml = (text: string) => text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name: string) => ENTITIES[name]);
 const pages: Page[] = JSON.parse(readFileSync(join(SITE, 'content/pages.json'), 'utf8'));
 
 const problems: string[] = [];
@@ -80,6 +108,7 @@ const vagueLinks = (html: string) =>
     return LIGHTHOUSE_VAGUE_LINK_TEXTS.has(text) ? [`"${text}" to ${href}`] : [];
   });
 
+const pathsByTitle = new Map<string, string[]>();
 for (const p of pages) {
   const file = join(DIST, p.path === '/' ? 'index.html' : `${p.path.slice(1)}/index.html`);
   if (!existsSync(file)) { fail(p.path, 'no prerendered page'); continue; }
@@ -111,6 +140,10 @@ for (const p of pages) {
   for (const href of ICONS) if (!html.includes(` href="${href}"`)) fail(p.path, `no link to ${href}`);
   if (!html.includes(`<meta property="og:locale" content="${site.locale}">`)) fail(p.path, 'no og:locale');
   if (ORIGIN && !html.includes(`<meta property="og:url" content="${ORIGIN + p.path}">`)) fail(p.path, 'no og:url for its canonical URL');
+  const title = unescapeHtml(html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1] ?? '');
+  pathsByTitle.set(title, [...(pathsByTitle.get(title) ?? []), p.path]);
+  const titleWidth = searchTitleWidth(title);
+  if (titleWidth > SEARCH_TITLE_MAX_PX) fail(p.path, `title ${JSON.stringify(title)} is ${titleWidth} px wide at 20 px Arial, over ${SEARCH_TITLE_MAX_PX}; write a shorter one in headTitles in constants/navigation.ts`);
   if (!html.includes(`<meta name="twitter:site" content="${site.twitterSite}">`)) fail(p.path, 'no twitter:site');
   if (!html.includes('<link rel="llms-txt" href="/llms.txt">')) fail(p.path, 'no llms-txt link');
   if (ORIGIN) for (const tag of ['property="og:image"', 'property="og:image:url"', 'property="og:image:secure_url"', 'name="twitter:image"']) if (!html.includes(`<meta ${tag} content="${ORIGIN}${SHARE_IMAGE}"`)) fail(p.path, `no ${tag} for ${SHARE_IMAGE}`);
@@ -119,6 +152,7 @@ for (const p of pages) {
   if (ORIGIN && canonical !== ORIGIN + p.path) fail(p.path, `canonical is ${JSON.stringify(canonical)}, not ${ORIGIN + p.path}`);
   if (!ORIGIN && canonical) fail(p.path, 'a canonical link without an origin');
 }
+for (const [title, paths] of pathsByTitle) if (paths.length > 1) fail(paths.join(', '), `${paths.length} pages share the title ${JSON.stringify(title)}; write one for each in headTitles in constants/navigation.ts`);
 
 const DESCRIPTION_MIN = 40;
 const WRITE_ONE = 'write one in constants/navigation.ts';
