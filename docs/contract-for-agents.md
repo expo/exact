@@ -5387,6 +5387,13 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   iOS draws one on a sheet with several detents, which it resizes, and none on a
   sheet of one height; `"visible"` or `"hidden"` says otherwise (UIKit's
   `prefersGrabberVisible`). Draw no grabber of your own.
+- On Android, `navigationFullSizeContent="true"` on a `navigationPresentation="modal"`
+  route lets a full-height sheet extend to the top of the screen behind the status bar
+  (flushing unauthored top corners on full-width phones, offsetting the grabber and
+  projected top bar by the status-bar overlap, supplying 1× safe-area clearance, and
+  tracking status-bar icon polarity from the sheet's surface; LLP 1115.001 D10). Unset
+  or `"false"` keeps the sheet below the status bar. UIKit sheets on iOS and modal
+  sheets on the web ignore it.
 - Without tabs, the routes are the root's own children, laid out the same way.
 - Tests reach a tab by `tap`, or deliver a location as `type <root> "/saved"` (LLP
   1038 D11), which calls the root's `navigate`. `back`, an operation and a test
@@ -7040,8 +7047,9 @@ alerts move to the trailing side when the phone is folded like a book and can mo
 the top when it is folded like a laptop, and that action sheets, menus and popovers move
 clear too, which was not measured.
 
-A route moved off a window edge is still padded as if it reached it: its top when the
-phone is folded like a laptop, and its right on segment 0 when it is folded like a book.
+A route moved off a window edge is padded there only for the part of the inset its box
+does not clear. Folded like a laptop, a route on the bottom segment still reads the whole
+top inset as `var(--exact-safe-area-inset-top)`.
 
 ## Inspection and testing
 
