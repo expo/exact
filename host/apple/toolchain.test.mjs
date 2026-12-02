@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { appleCommand, crossSdk, experimental, spawn as appleSpawn, spawnSync as appleSpawnSync, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
+import { appleCommand, crossSdk, experimental, spawn as appleSpawn, spawnSync as appleSpawnSync, swiftDebugInfo, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
 import { widgetReload } from './widgets.mjs';
 import { appleComposition } from './link.mjs';
 import { createHash } from 'node:crypto';
@@ -813,5 +813,16 @@ test('EXACT_EXPERIMENTAL=1 links every Swift capability into a development archi
     expect(appleComposition(graph, true, [], baked)).toEqual({ link: 'markdown', products: ['ExactMarkdown'] });
   } finally {
     if (was === undefined) delete process.env.EXACT_EXPERIMENTAL; else process.env.EXACT_EXPERIMENTAL = was;
+  }
+});
+
+test('swift build writes no debug info for a development archive or a simulator build installed on nothing, whatever EXACT_EXPERIMENTAL is', () => {
+  const none = ['-debug-info-format', 'none'];
+  for (const env of [{}, { EXACT_EXPERIMENTAL: '0' }, { EXACT_EXPERIMENTAL: '1' }]) {
+    for (const args of [['--device', '--archive', 'a.ipa', '--unsigned', '--development', '--no-install'], ['--ios', '--no-install', '--json'], ['--tvos', '--no-install']])
+      expect(swiftDebugInfo(env, args)).toEqual(none);
+    // A simulator build installed here may be debugged; a device release archive ships a dSYM; the Mac app runs here.
+    for (const args of [['--ios'], ['--tvos'], ['--ios', '--sim', 'iPhone 17'], ['--device', '--archive', 'a.ipa', '--unsigned', '--no-install'], ['--device', '--no-install'], ['--bundle', '--no-install']])
+      expect(swiftDebugInfo(env, args)).toEqual([]);
   }
 });
