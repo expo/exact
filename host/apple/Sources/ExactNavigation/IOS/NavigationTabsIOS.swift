@@ -889,7 +889,7 @@ extension NavigationHost {
         // What the press left decides: it may have shown another tab or route, or answered the tap itself.
         let selected = tabController.map { tabs in sequence(first: c as UIViewController, next: \.parent).contains { $0 === tabs.selectedViewController } } ?? true
         guard selected, presentedNavigations.isEmpty, c.navigationController.map({ $0.topViewController === c }) ?? true,
-              let sv = contentScrollView(of: c) else { return }
+              let sv = contentScrollView(of: c), sv.allowsVerticalScroll else { return }
         let node = contentScroller(of: c)
         if let node, presenter.collections.owns(node.id), let requests, presenter.collections.lastRequest(node.id) != requests[node.id] ?? 0 { return }
         if let node, let asks, node.lastScrollAsk > asks { return }
@@ -1047,7 +1047,7 @@ extension NavigationHost {
         presenter.modalHost.inheritFromAncestors()
         followAuthoredTablist()
         #if os(iOS)
-        barHosted.refreshOverflow()
+        barHosted.refreshNames()
         // A batch that projects nothing (a scroller's rows, a pane given back) can change the accessory's authored
         // ancestors or free a named element another host held, and no picture drawn for a batch outlives it: while
         // an accessory is claimed or named, unless the covers already owe a pass, one runs once the batch ends
