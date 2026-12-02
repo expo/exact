@@ -483,7 +483,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/stage.rs", "Presenter::motion_off"],
     ["painted:host/painted/src/presenter/status_bar.rs", "Presenter::resolve_status_bar Presenter::status_bar"],
     ["painted:host/painted/src/presenter/swipe.rs", "Presenter::swipe_candidate Presenter::swipe_ways"],
-    ["painted:host/painted/src/presenter/top.rs", "Presenter::serve_windows Presenter::surface Presenter::surface_plan"],
+    ["painted:host/painted/src/presenter/top.rs", "Presenter::serve_windows Presenter::surface Presenter::surface_plan Presenter::surface_plan_with"],
     ["painted:host/painted/src/presenter/top/inspect.rs", "Presenter::surface_json"],
     ["painted:host/painted/src/presenter/top/overlay.rs", "Presenter::serve_overlays"],
     ["painted:host/painted/src/presenter/transform.rs", "Presenter::transform_candidate"],
@@ -1285,7 +1285,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/top/overlay.rs", "Presenter::prepare_overlay"],
     ["painted:host/painted/src/presenter/top/select.rs", "Presenter::choose_option Presenter::is_select Presenter::present_select Presenter::select_plan Presenter::select_surface_key"],
     ["painted:host/painted/src/presenter/transform.rs", "Presenter::begin_transform_drag"],
-    ["painted:host/painted/src/presenter/typing.rs", "Presenter::bound_text Presenter::field_text_ref Presenter::focus_stop Presenter::key_pressed Presenter::key_shows_ring Presenter::shown_boxes Presenter::step_focus"],
+    ["painted:host/painted/src/presenter/typing.rs", "Presenter::bound_text Presenter::canvas_key Presenter::field_text_ref Presenter::focus_stop Presenter::key_pressed Presenter::key_shows_ring Presenter::shown_boxes Presenter::step_focus"],
     ["painted:host/painted/src/presenter/wheel.rs", "Presenter::desktop_scroll_focus Presenter::desktop_scroll_key Presenter::scroll_container_by"],
     ["painted:host/painted/src/surface_controls.rs",
       "Presenter::cancel_removed_controls Presenter::canvas_contact_target Presenter::control_input Presenter::control_press_focus Presenter::control_target " +
@@ -1464,7 +1464,7 @@ export const classifications = [
     ["runner:runner/src/commands.rs", "request"],
     ["runner:runner/src/page.rs", "Platform::name"],
     ["runner:runner/src/process.rs", "declared_name ProcessOp::declared ProcessOp::name ProcessOp::size Request::is_process Request::process summary"],
-    ["runner:runner/src/request_http.rs", "CacheMode::name CacheMode::parse Redirect::name Redirect::parse Request::prefetch Request::prefetch_refusal Request::preload Request::preload_refusal"],
+    ["runner:runner/src/request_http.rs", "CacheMode::name CacheMode::parse Redirect::name Redirect::parse Request::independent Request::independent_continuation_refusal Request::is_independent_continuation Request::prefetch Request::prefetch_refusal Request::preload Request::preload_refusal"],
     ["runner:runner/src/request_preload.rs", "Launch::new LaunchRequest::new Preload::fill"],
     ["runner:runner/src/request.rs",
       "Dispatch::again_outcome io_grants LongPoll::refusal Outcome::summary Placement::name Placement::parse Request::auth Request::body_from " +

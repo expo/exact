@@ -51,7 +51,7 @@ export const sections: NavSection[] = [
         path: '/',
         source: 'site/pages/home.md',
         landing: true,
-        description: 'Write an app once. It runs natively on the web, iOS, macOS, Android, Linux, and more.',
+        description: 'Exact is an all-platform app framework from Expo. Write an app once, and it runs natively on the web, iOS, macOS, Android, Linux, and more.',
       },
     ],
   },
@@ -242,6 +242,9 @@ export const sections: NavSection[] = [
         source: 'agent-pitfalls.md',
         split: true,
         description: 'Verified footguns in writing Exact apps, each as symptom, cause and what to do.',
+        sectionDescriptions: {
+          'access-hatches': 'Access hatch pitfalls: diagnostics that stop gaining keys, frame tickets and layers that cost CPU and memory, clicks on macOS and native accessibility.',
+        },
       },
       {
         route: 'gamePitfalls',
@@ -271,6 +274,18 @@ export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Recipes', routes: ['recipeWebsite', 'recipeNavigationStack', 'recipeFetchLoadingError', 'recipeTests'] },
   { title: 'Learn', routes: ['contractForHumans', 'contractForAgents'] },
 ];
+
+export const headTitles: Record<string, string> = {
+  '/recipes/declared-source': 'Recipe: a read declared in Contract',
+  '/recipes/keep-a-playing-video': 'Recipe: a video that keeps playing into its detail',
+  '/recipes/porting-and-release': 'Recipe: porting an app and its release build',
+  '/recipes/socket-ticket': 'Recipe: a WebSocket with a single-use ticket',
+  '/recipes/supabase': 'Recipe: a Supabase backend',
+  '/recipes/suspending-feed': 'Recipe: release a desktop feed before suspension',
+  '/reference/developer/controls-control-center-the-lock-screen-the-action-button-quick-settings': 'Controls outside the app',
+  '/reference/developer/install-a-development-build-beside-the-release-one-variants': 'Install a development build beside the release one',
+  '/reference/pitfalls/access-hatches': 'Access hatch pitfalls',
+};
 
 export const tabs: { id: NavTab; title: string; icon: string }[] = [
   { id: 'home', title: 'Home', icon: 'symbol:home' },

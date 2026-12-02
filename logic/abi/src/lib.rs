@@ -688,7 +688,7 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
         Ok(Answer::Later(r)) if r.continuation.is_some() => encode_result(
             w,
             Err(DataError::Unavailable(
-                "executor-local continuations cannot cross the Rust module seam".into(),
+                "executor-local continuations cannot cross the Rust module seam (LLP 1029.000 §3): chain host requests (Request::get/post, Request::stream, Request::auth, Request::storage) across answer/parse and commit shared state through Store, or gate native-only continuations with #[cfg(not(target_arch = \"wasm32\"))] (see docs/recipes/web-rust-data.md)".into(),
             )),
         ),
         Ok(Answer::Later(_)) => encode_result(
@@ -885,6 +885,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
             HttpScheduling::Ordered
         },
         continuation: None,
+        independent_continuation: None,
         local: false,
         storage: None,
         surface: None,
