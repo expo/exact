@@ -73,13 +73,8 @@ impl Authored {
         self.animations.end_time() * 1000.0
     }
 
-    /// The owner's pose `ms` into the part, its picture about its centre.
-    pub(super) fn pose(&self, ms: f64) -> Pose {
-        self.pose_at(ms, None)
-    }
-
-    /// [`Authored::pose`] about the border box `live`, a live route's as it is laid out now, else about the one the
-    /// route had as its part began.
+    /// The owner's pose `ms` into the part, its picture about the centre of the border box `live`, a live route's as it
+    /// is laid out now, else of the one the route had as its part began.
     pub(super) fn pose_at(&self, ms: f64, live: Option<(f32, f32)>) -> Pose {
         let (w, h) = live.unwrap_or(self.size);
         let picture = (self.animations).picture(ms.max(0.0) / 1000.0, (f64::from(w), f64::from(h)));
@@ -321,10 +316,10 @@ mod tests {
             animations,
             size: (100., 80.),
         };
-        let pose = route.pose(500.);
+        let pose = route.pose_at(500., None);
         let bounds = crate::paint::bbox(pose.transform((0., 0.)), (0., 0., 100., 80.));
         assert_eq!(bounds, (50., 20., 0., 40.));
         assert!(crate::paint::space::inverse_affine(pose.transform((0., 0.))).is_none());
-        assert_eq!(route.pose(1000.).scale_axes, (-1., 0.));
+        assert_eq!(route.pose_at(1000., None).scale_axes, (-1., 0.));
     }
 }

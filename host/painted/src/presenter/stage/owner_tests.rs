@@ -73,14 +73,23 @@ fn bar_in_route(
 #[test]
 fn under_the_owner_layout_a_scaled_route_in_a_sheet_keeps_its_bar() {
     let parts = "keyframes grow\n  from scale=0.5\nkeyframes shrink\n  to scale=0.5\nstyle Scales\n  ::view-transition-new\n    animation=\"grow 400ms linear both\"\n  ::view-transition-old\n    animation=\"shrink 400ms linear both\"\ncomponent App";
-    let source = APP.replace("component App", parts).replace(
-        r#"testId="route-settings" position="absolute" inset=0
+    let source = (APP.replace("component App", parts))
+        .replace(
+            "  action back",
+            "  state tall = false\n  action grow\n    tall = true\n  action back",
+        )
+        .replace(
+            r#"navigationDetent="medium large" testId="route-info""#,
+            r#"navigationDetent=(tall ? "large" : "medium") testId="route-info""#,
+        )
+        .replace(
+            r#"testId="route-settings" position="absolute" inset=0
             text "Settings, inside the sheet""#,
-        r#"class=Scales testId="route-settings" position="absolute" inset=0
+            r#"class=Scales testId="route-settings" position="absolute" inset=0
             header
               text "Settings" role="heading"
             text "Settings, inside the sheet""#,
-    );
+        );
     let mut p = phone_source(&source);
     p.host.runner_mut().kernel_mut().set_owner_layout(true);
     tap(&mut p, "open-info");
@@ -125,8 +134,9 @@ fn under_the_owner_layout_a_scaled_route_in_a_sheet_keeps_its_bar() {
             && near(own.ty, dy)
     };
     assert!(placed(bar), "arriving: {bar:?} against {dx} {dy}");
-    // Its exit, played from its kept drawing, keeps its bar too
+    // Its exit, played from its kept drawing, keeps its bar too and is posed about the border box it was drawn with
     after(&mut p, 1000.0);
+    let drawn = p.host().kernel().node(view).unwrap().frame;
     let key = p.host().kernel().node(view).unwrap().key;
     assert!(p.system_back(p.host().now()));
     p.run_commands(|| ());
@@ -139,4 +149,51 @@ fn under_the_owner_layout_a_scaled_route_in_a_sheet_keeps_its_bar() {
     let (posed, bar) = bar_in_route(&p.brush.stage.sheets, kept, inset);
     assert!(posed.sx < 0.99, "the part scales it: {posed:?}");
     assert!(placed(bar), "leaving: {bar:?} against {dx} {dy}");
+    let (w, h) = (drawn.width, drawn.height);
+    let Some(Place::Block { origin, .. }) = p.brush.stage.sheets.iter().find_map(kept) else {
+        unreachable!()
+    };
+    let (at, rest) = (
+        map(posed, (w / 2.0, h / 2.0)),
+        map(origin, (inset.0 + w / 2.0, inset.1 + h / 2.0)),
+    );
+    assert!(near(at.0, rest.0) && near(at.1, rest.1), "{at:?} {rest:?}");
+}
+
+/// A route pushed into a sheet and popped before it is drawn has no bar of
+/// its own to leave with, and takes none of the route beneath it.
+#[test]
+fn under_the_owner_layout_a_route_popped_before_it_is_drawn_takes_no_other_routes_bar() {
+    let parts = "keyframes shrink\n  to scale=0.5\nstyle Shrinks\n  ::view-transition-old\n    animation=\"shrink 400ms linear both\"\ncomponent App";
+    let source = APP
+        .replace("component App", parts)
+        .replace(
+            r#"testId="route-info" position="absolute" inset=0
+            text "About" testId="info-body""#,
+            r#"testId="route-info" position="absolute" inset=0
+            header
+              text "About" role="heading"
+            text "About" testId="info-body""#,
+        )
+        .replace(
+            r#"testId="route-settings" position="absolute" inset=0
+            text "Settings, inside the sheet""#,
+            r#"class=Shrinks testId="route-settings" position="absolute" inset=0
+            header
+              text "Settings" role="heading"
+            text "Settings, inside the sheet""#,
+        );
+    let mut p = phone_source(&source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.0);
+    assert!(
+        p.stage.sheets[0].bar.is_some(),
+        "the sheet's own route's bar"
+    );
+    tap(&mut p, "open-settings");
+    assert!(p.system_back(p.host().now()));
+    p.run_commands(|| ());
+    let shift = p.stage.shift.as_ref().expect("its exit plays");
+    assert!(shift.bar.is_none());
 }

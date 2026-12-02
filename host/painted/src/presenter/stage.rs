@@ -191,8 +191,9 @@ struct Sheet {
     /// ancestors it is lifted out of, and keeps as it slides out; `None`
     /// follows the session's.
     scheme: Option<bool>,
-    /// The sheet route's projected top app bar picture, kept for `Closing`.
+    /// The sheet route's projected top app bar picture, kept for `Closing`, and the route it pictures.
     bar: Option<Rc<Tape>>,
+    bar_route: Option<NodeKey>,
     /// Corner radii `[tl, tr, 0, 0]`, kept for `Closing`.
     corners: [f32; 4],
 }
@@ -347,7 +348,7 @@ impl<D: DataSource> Presenter<D> {
                 .filter(|(route, ..)| *route == old)
                 .map(|(_, tape, frame)| (tape.clone(), *frame)),
             Some(modal) => (self.stage.sheets.iter())
-                .find(|s| s.modal == modal)
+                .find(|s| s.modal == modal && s.bar_route == Some(old))
                 .and_then(|s| s.bar.clone())
                 .map(|tape| (tape, (0.0, 0.0, 0.0, 0.0))),
         }
@@ -585,6 +586,7 @@ impl<D: DataSource> Presenter<D> {
                         covered,
                         scheme,
                         bar: None,
+                        bar_route: None,
                         corners,
                     });
                 }
@@ -823,9 +825,11 @@ impl<D: DataSource> Presenter<D> {
         (width, top_modal, sheets, crossing)
     }
 
-    pub(super) fn set_sheet_bar(&mut self, modal: NodeKey, bar: Option<Rc<Tape>>) {
+    /// The sheet `modal`'s bar picture, of the route `route`.
+    pub(super) fn set_sheet_bar(&mut self, modal: NodeKey, route: NodeKey, bar: Option<Rc<Tape>>) {
         if let Some(sheet) = self.stage.sheets.iter_mut().find(|s| s.modal == modal) {
             sheet.bar = bar;
+            sheet.bar_route = Some(route);
         }
     }
 
@@ -1404,7 +1408,10 @@ impl<D: DataSource> Presenter<D> {
         }
         match &self.stage.preview {
             Some(p) => match self.previewed_exit(p) {
-                Some(exit) => (exit.pose(self.play_ms(p.shown(now), exit.ms())), Pose::REST),
+                Some(exit) => (
+                    exit.pose_at(self.play_ms(p.shown(now), exit.ms()), None),
+                    Pose::REST,
+                ),
                 None => (p.page_pose(now, width, self.viewport.1), Pose::REST),
             },
             None => (Pose::REST, Pose::REST),
