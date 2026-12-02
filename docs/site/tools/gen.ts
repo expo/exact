@@ -46,7 +46,7 @@ type Doc = { nav: NavPage; title: string; description: string; intro: Token[]; s
 type SitePage = { route: string; path: string; title: string; description: string; source: string; tokens: Token[]; part: boolean; hidden: boolean; landing: boolean };
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
-const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800' } };
+const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800' }, [THEMES.dark]: { '#6a737d': '#8b949e' } };
 const contractGrammar = JSON.parse(readFileSync(join(REPO, 'editors/vscode/syntaxes/exact-contract.tmLanguage.json'), 'utf8'));
 const highlighter = await createHighlighter({
   themes: [THEMES.light, THEMES.dark],
