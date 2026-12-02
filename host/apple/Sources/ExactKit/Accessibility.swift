@@ -17,7 +17,7 @@ extension NodeView {
         get {
             let said = super.accessibilityLabel
             if said?.isEmpty ?? true, isTableCellElement { return accessibleText }
-            guard said?.isEmpty ?? true, actsAsButton, !isNativeButton, authoredLabel == nil else { return said }
+            guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
             return onlySymbol?.image?.accessibilityLabel ?? said
         }
         set { super.accessibilityLabel = newValue }
@@ -61,14 +61,16 @@ extension NodeView {
 
     /// Its words: the text it shows, its descendants' joined.
     package var accessibleText: String { contentText(naming: false) }
-    package var exposedText: String { contentText(naming: false, exposedOnly: true) }
-    package var exposedContentName: String { contentText(naming: true, exposedOnly: true) }
+    /// Its words as VoiceOver finds them: none `visibility` hides, no `aria-hidden` run, nothing under a node or run `excluding` names.
+    package func exposedContent(naming: Bool, excluding: Set<UInt32> = []) -> String {
+        contentText(naming: naming, exposedOnly: true, excluding: excluding)
+    }
     /// `naming`: accname's name from content (step 2F), in which a
     /// descendant's own label stands for its content, so a labelled image
     /// inside a link counts in the link's name, as on the web.
     /// `unshown`: the words of a subtree CSS or `aria-hidden` hides are read
     /// too, which only an explicit reference to it asks for (`labelledBy`).
-    private func contentText(naming: Bool, unshown: Bool = false, exposedOnly: Bool = false) -> String {
+    private func contentText(naming: Bool, unshown: Bool = false, exposedOnly: Bool = false, excluding: Set<UInt32> = []) -> String {
         if !exposedOnly || accessibilityExposed {
             // A Markdown text reads as the words it draws, its syntax hidden (LLP 1045,
             // "Accessibility"), each inline atom its accessible name (LLP 1045.000 D8).
@@ -77,19 +79,19 @@ extension NodeView {
             // A native button's children are its face, not views (LLP 1069.011 D5),
             // read from the kernel, current on its first batch (LLP 1069.011.000 D1).
             if isNativeButton { return face?.title ?? "" }
-            if isParagraph { return visibleParagraphText }
+            if isParagraph { return exposedOnly ? exposedParagraphText(excluding: excluding) : visibleParagraphText }
         }
         // accname step 2A: a child that is not rendered, or is `aria-hidden`, names
         // nothing (habits F16: a tab's icon glyph). One the host hides still
         // names: a native control draws its words (a grouped list's sections,
         // a segmented control's tabs).
-        let children = childNodes.filter { unshown || !$0.leftOut }
+        let children = childNodes.filter { (unshown || !$0.leftOut) && !excluding.contains($0.id) }
         return children.compactMap { child in
             let words: String
             if naming, !exposedOnly || child.accessibilityExposed, let label = child.authoredLabel {
                 words = label
             } else {
-                words = child.contentText(naming: naming, unshown: unshown, exposedOnly: exposedOnly)
+                words = child.contentText(naming: naming, unshown: unshown, exposedOnly: exposedOnly, excluding: excluding)
             }
             return words.isEmpty ? nil : words
         }.joined(separator: " ")
@@ -173,6 +175,12 @@ extension NodeView {
         let menuItem = false
         #endif
         return kind == "button" || (kind == "view" || kind == "native") && (["button", "link", "checkbox", "radio", "switch"].contains(props["accessibilityRole"] ?? "") || menuItem)
+    }
+    /// Named as a button is, by its label or else its content. A plain grip is
+    /// named whether or not its list takes its keys; a native button's control
+    /// is its accessibility element (LLP 1069.011 D4).
+    var usesButtonName: Bool {
+        (actsAsButton || props["accessibilityRole"] == "button" || isPlainReorderGrip) && !isNativeButton
     }
     /// ARIA's menu item roles, each AppKit's `AXMenuItem` (Core-AAM).
     static let menuItemRoles: Set<String> = ["menuitem", "menuitemcheckbox", "menuitemradio"]
@@ -577,7 +585,8 @@ extension NodeView {
                   declaresActions,
                   hasReferencedAction() || lastAccessibilityWrite.actionGroup {
             setAccessibilityElement(true)
-            if accessibilityRole() != .group { setAccessibilityRole(.group) }
+            // The stored role: both of this view's own getters answer button for a grip.
+            if super.accessibilityAttributeValue(.role) as? String != NSAccessibility.Role.group.rawValue { setAccessibilityRole(.group) }
             lastAccessibilityWrite.actionGroup = true
             let name = accessibleName
             if accessibilityLabel() != name { setAccessibilityLabel(name) }
@@ -841,7 +850,7 @@ extension Presenter {
     /// name is read from content.
     func prepareAccessibility(_ node: NodeView) -> Bool {
         guard node.livePoliteness == nil, node.props["autofocus"] != "true" else { return false }
-        guard !(node.actsAsButton || node.props["accessibilityRole"] == "button") || node.isNativeButton else { return false }
+        guard !node.usesButtonName else { return false }
         node.applyFormAccessibility()
         return true
     }
@@ -922,13 +931,14 @@ extension Presenter {
         }
         for node in nodes {
             node.applyFormAccessibility()
-            // A native button's control is its accessibility element (LLP 1069.011 D4).
-            if (node.actsAsButton || node.props["accessibilityRole"] == "button") && !node.isNativeButton {
+            if node.usesButtonName {
                 #if os(macOS)
                 let name = node.accessibleName
                 if node.accessibilityLabel() != name { node.setAccessibilityLabel(name) }
+                node.lastAccessibilityWrite.hasButtonName = true
                 #else
                 node.accessibilityLabel = node.accessibleName
+                node.a11yTouched = true
                 #endif
             }
             if let live = node.livePoliteness {
