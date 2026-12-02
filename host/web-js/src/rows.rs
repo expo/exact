@@ -9,6 +9,31 @@ use std::fmt::Write as _;
 
 #[path = "text_style.rs"]
 mod text_style;
+
+/// A node's bindings with their indices, a tinted image's source last:
+/// symbols.js `template` reads the tint when the source arrives, and a source
+/// written before its tint would be no template. Its style rows stay together
+/// (lower.rs `Interleaved`).
+pub(super) fn source_after_tint(
+    plan: &exact_plan::Plan,
+    node_type: NodeType,
+    bindings: impl Iterator<Item = exact_plan::BindingsId>,
+) -> Vec<(usize, exact_plan::BindingsId)> {
+    let mut order: Vec<_> = bindings.enumerate().collect();
+    let is = |b, kind, id| {
+        let b = plan.binding(b);
+        b.kind == kind && b.id == id
+    };
+    if node_type == NodeType::Image
+        && order
+            .iter()
+            .any(|&(_, b)| is(b, BindingKind::Style, StyleId::TintColor as u16))
+    {
+        order.sort_by_key(|&(_, b)| is(b, BindingKind::Prop, PropId::ImageSource as u16));
+    }
+    order
+}
+
 impl Em<'_> {
     /// Clock ticks format cached instants without evaluating app code.
     pub(super) fn live_time(
@@ -63,20 +88,27 @@ impl Em<'_> {
     }
 
     /// Whether image `i` needs symbols.js for a symbol, tint, bound source or
-    /// `app:/` file (`data-app-src`, LLP 1069.002 D7), and whether its source is bound.
-    pub(super) fn image_piece(&self, i: u32, parts: &Parts) -> Option<bool> {
+    /// `app:/` file (`data-app-src`, LLP 1069.002 D7): whether its source is
+    /// bound, and whether it needs the module from the start. A bound source
+    /// alone does not: symbols.js can come when the source first names a
+    /// symbol or a file. One on a picture with a tint does, since its first
+    /// raster is a template (symbols.js `template`).
+    pub(super) fn image_piece(&self, i: u32, parts: &Parts) -> Option<(bool, bool)> {
         let plan = self.plan;
         let row = plan.node(NodesId(i));
-        let bound = row.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+        let rows = || row.bindings.iter().map(|b| plan.binding(b));
+        let bound = rows().any(|b| {
             b.kind == BindingKind::Prop
                 && b.id == PropId::ImageSource as u16
                 && style::literal(plan, plan.code(b.expr)).is_none()
         });
+        let tinted = parts.css.contains("--exact-tint:")
+            || rows().any(|b| b.kind == BindingKind::Style && b.id == StyleId::TintColor as u16);
         let src = parts.props.get("src");
         let app = src.is_some_and(|s| s.starts_with("app:/"));
         let symbol = parts.props.contains_key("data-symbol-path");
-        let tint = parts.css.contains("--exact-tint-offset:");
-        (bound || app || symbol || tint).then_some(bound)
+        let tint = parts.props.contains_key("data-exact-tinted");
+        (bound || app || symbol || tint).then_some((bound, app || symbol || tint || tinted))
     }
 
     /// @ref LLP 1055.002 — a synced animation: the web host's clocks

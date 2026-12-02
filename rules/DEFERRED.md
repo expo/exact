@@ -619,6 +619,14 @@ clone's Carbon registration. Still refused: helper daemons, jump lists
 can fade its window on a chord and restore it on `globalshortcutup`.
 The ruling admits release from Carbon and the desktop Linux GlobalShortcuts portal.
 Windows registers presses only.
+**Expanded (Charlie, 2026-12-02, "recs all good"; 5-model panel 5–0; LLP 1133.025 D4, D6, D7, D14; #2660).**
+The *"Linux cells until a desktop host"* condition is met by the Wayland host (`host/linux/src/window.rs`).
+Admits Wayland status items (`-exact-menu="status"` via `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`
+over `zbus`), `host.linux.window` (`width`, `height`, `minWidth`, `minHeight`, `keepRunning`), `hideWindow()`
+and close-to-tray via destroy-and-recreate (keeping `Presenter` alive), bare `focus()` activation via
+`xdg_activation_v1` (consuming and unsetting startup `XDG_ACTIVATION_TOKEN`), and single-instance
+`org.freedesktop.Application` handoff. Still refused on Linux: `@exact/login-item`, `@exact/dock` attention,
+launch-hidden, X11/XEmbed, helper daemons, window position restoration, and kiosk/DRM status items.
 **Expanded (Daehyeon Mun, 2026-10-28, waived; LLP 1021 §5.3.3; built
 2026-10-28):** File ▸ Close Window's chord, `-exact-menu-keys="close-window=…"`
 on the root, for the T3 Code clone, whose original leaves Close Window without
@@ -1785,6 +1793,13 @@ reading. Nothing that isn't HTML is added by it.
   development trust and take development-only app config (AA3, panel 3–1,
   LLP 1133.001 D5 and 1133.021 §9 item 7). SwiftPM dependencies build in
   release configuration and the APK stays non-debuggable.
+  **Expanded (Charlie, 2026-12-02, "recs all good"; 5-model panel 5–0; LLP
+  1133.021; #2576):** structured text-pill marker badges (`MapMarker.badge`
+  with required `label` and optional CSS `backgroundColor`/`color`/
+  `borderColor`/`selected` supporting `light-dark()`) and marker stacking
+  (`MapMarker.zIndex`) across Web, Apple (iOS/macOS/tvOS), and Android.
+  Arbitrary Contract-subtree marker views (LLP 1133.021 §11) and
+  `MapMarker.image` + `anchor` stay refused/deferred.
 - **Expanded (Charlie, 2026-10-26, "Accept r5, services first
   (Recommended)", waived; LLP 1133.033 §13 question 9):** a foreground
   service the host keeps on Android, claimed by a package for a capture

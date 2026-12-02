@@ -1,0 +1,134 @@
+// A served document is the runtime's own form, so adopting it writes nothing to it (LLP 1048.000 D6), as
+// `host/web/tests/document.test.mjs` checks for the wasm host. `LEFT` lists what each renderer still leaves.
+import { beforeAll, expect } from 'bun:test';
+import { resolve } from 'node:path';
+import { need } from '../../scripts/coverage.mjs';
+import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
+
+const chromeTest = need('chrome', chromium().unavailable);
+beforeAll(warmRustRenderer, 1_800_000);
+
+// Every kind of write the renderers once left for adoption: region and row anchors, a static class
+// beside bound rows, a paint summary, a bound `autofocus`, state looks and an authored `opacity`.
+const SOURCE = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state shown = true
+  state picked = some("a")
+  state rows = ["a", "b"]
+  state focus = "input"
+  state warm = false
+  action press
+    warm = not warm
+  view
+    column testId="page" padding=8 gap=4
+      if shown
+        text "Home"
+      match picked
+        case some(p)
+          text \`picked \${p}\`
+        case none
+          text "nothing picked"
+      for r in rows key=r
+        text r
+        text "after"
+      column position="relative" height=40
+        column position="absolute" z-index=2 inset=0 background-color="#eeeeee"
+          text "above"
+        text "below"
+      input type="text" value="" autofocus=(focus == "input") testId="field"
+      button autofocus=(focus == "submit")
+        text "Go"
+      column press=press background-color="#ffffff"
+        :hover
+          border-color = "#0066ff"
+        text "look"
+      text "dim" opacity=0.5
+      column padding=8 border-width=1 color=(warm ? "#aa0000" : "#0000aa")
+        text "bound"
+      column padding=8 border-width=1 color="#0000aa"
+        text "static"
+`;
+
+// Installed before the page's scripts: watches the served document from the end of parsing, which is before the
+// runtime starts, and counts each write by its kind (an attribute's name, a node put in or taken out, a text).
+// `#exact-root` itself is the shell's, and the runtime marks its boot there. A write of `<html>`'s pointer mark
+// restyles every element (input-glue.js), so those are counted too, and the mark the head gave is kept.
+function watch() {
+  const name = n => n.nodeType === 8 ? '<!---->' : n.nodeType === 3 ? '#text' : `<${n.localName}>`;
+  const writes = globalThis.__writes = {}, count = kind => { writes[kind] = (writes[kind] ?? 0) + 1; };
+  document.addEventListener('readystatechange', () => {
+    if (document.readyState !== 'interactive') return;
+    const root = document.getElementById('exact-root');
+    globalThis.__startedBefore = !!globalThis.exact?.ready;
+    globalThis.__input = { served: document.documentElement.dataset.exactInput ?? null, writes: 0 };
+    new MutationObserver(records => { __input.writes += records.length; }).observe(document.documentElement, { attributeFilter: ['data-exact-input'] });
+    new MutationObserver(records => {
+      for (const m of records) {
+        if (m.type === 'attributes') { if (m.target !== root && m.target.getAttribute(m.attributeName) !== m.oldValue) count(m.attributeName); }
+        else if (m.type === 'characterData') count('text');
+        else {
+          for (const n of m.addedNodes) count(`+${name(n)}`);
+          for (const n of m.removedNodes) count(`-${name(n)}`);
+        }
+      }
+    }).observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+  });
+}
+
+// What each renderer's page gives without the runtime and still leaves for it (expo/exact#2645): the field the
+// served page focuses, and adoption's writes.
+const LEFT = {
+  js: ['field', { '+<!---->': 10 }],
+  rust: ['field', { '+<!---->': 10 }],
+};
+
+for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes only what is listed`, async () => {
+  await renderedPages(SOURCE, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const focused = () => document.activeElement?.dataset?.testid ?? null;
+      // The served field takes the focus with no runtime to give it.
+      const still = await browser.newPage({ viewport: { width: 390, height: 600 }, javaScriptEnabled: false });
+      await still.goto(server.url.href);
+      expect([how, await still.evaluate(focused)]).toEqual([how, LEFT[how][0]]);
+      await still.close();
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      // Two frames: the commit's paint decisions and after-updates have run.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const seen = await page.evaluate(() => ({ startedBefore: __startedBefore, writes: __writes }));
+      expect([how, seen, await page.evaluate(focused)]).toEqual([how, { startedBefore: false, writes: LEFT[how][1] }, 'field']);
+      // The pointer mark is on the page before its first element, and only a change between a finger and any other
+      // pointer writes it: a finger's lift, which also shows the input piece has loaded, then a mouse, and no pen.
+      const cdp = await page.context().newCDPSession(page), at = { x: 380, y: 590 };
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+      const mark = () => page.evaluate(() => document.documentElement.dataset.exactInput);
+      for (const until = Date.now() + 10000; await mark() !== 'touch' && Date.now() < until;) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      }
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, x: 370, pointerType: 'pen' });
+      expect([how, await page.evaluate(() => __input), await mark()]).toEqual([how, { served: 'mouse', writes: 2 }, 'mouse']);
+      // A commit collects no whole tree in script, which on a long page costs each commit its length: this page
+      // has no navigation root, so a walk for one (navigation.js `routeTitle`) would visit every element.
+      await page.evaluate(() => {
+        const collect = Element.prototype.getElementsByTagName;
+        globalThis.__scans = 0;
+        Element.prototype.getElementsByTagName = function (tag) { if (tag === '*') __scans++; return collect.call(this, tag); };
+      });
+      await page.getByText('look').click();
+      await page.waitForFunction(() => getComputedStyle(document.evaluate('//*[text()="bound"]/..', document).iterateNext()).color === 'rgb(170, 0, 0)', null, { timeout: 10000 });
+      expect([how, await page.evaluate(() => __scans)]).toEqual([how, 0]);
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
+}, 240000);

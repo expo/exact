@@ -149,6 +149,7 @@ struct Em<'a> {
     looks: Vec<Vec<(u8, String)>>,
     /// Deduplicated width media rule sets (LLP 1048.003 D3), `data-exact-media` index plus one.
     media_rules: crate::media::Table,
+    nodes: crate::node_table::Table,
     /// Whether a node's own style holds a pressed paint (`input::unused`).
     press_paint: bool,
     /// Where each class and each set of looks is in `classes` and `looks`.
@@ -178,9 +179,8 @@ struct Em<'a> {
     portals: bool,
     /// Whether a route declares its own entrance or exit (shared.js plays it).
     route_parts: bool,
-    /// Whether an image draws a symbol (`symbols.js`), and whether a
-    /// binding names one (its roles are then the plan's strings).
-    symbols: (bool, bool),
+    /// What the plan's images ask of symbols.js.
+    symbols: crate::symbols::Use,
     /// Possible height and transform owners whose motion values must be observed.
     heights: std::collections::BTreeSet<u32>,
     transforms: std::collections::BTreeSet<u32>,
@@ -279,6 +279,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         classes: Vec::new(),
         looks: Vec::new(),
         media_rules: Default::default(),
+        nodes: Default::default(),
         press_paint: false,
         class_at: HashMap::new(),
         looks_at: HashMap::new(),
@@ -298,7 +299,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         media: false,
         portals: exact_runner::uses::portals(plan),
         route_parts: false,
-        symbols: (false, false),
+        symbols: Default::default(),
         heights: Default::default(),
         transforms: Default::default(),
         drag_timelines: crate::timelines::drag_timelines(plan),
@@ -472,13 +473,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     }
     // Symbols (symbols.js): a bound source picks its role, or an icon token
     // (LLP 1121 D10), from the plan's own table.
-    if em.symbols.0 {
-        let _ = write!(
-            body,
-            "$symbols({});",
-            crate::symbols::table(plan, em.symbols.1)
-        );
-    }
+    let symbols = em.symbols.link(plan);
+    body.push_str(symbols.as_ref().map_or("", |s| &s.1));
     if paint {
         let painting = em.uses.rt("usePaint");
         let _ = write!(body, "{painting}($paint());");
@@ -747,7 +743,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (midi, "import{midi as $midi}from\"./midi.js\";"),
             (transport, "import{sequence as $sequence,transport as $transport}from\"./transport.js\";"),
             (!facts.is_empty(), facts.as_str()),
-            (em.symbols.0, "import{symbols as $symbols}from\"./symbols.js\";"),
+            (symbols.is_some(), symbols.as_ref().map_or("", |s| s.0)),
             (modes.is_some() && crate::modes::runtime(plan), "import{modes as $modes,Sx}from\"./modes.js\";"),
             (plan.slots.iter().any(|s| s.is_persisted()), "import{stored as $stored,keep as $keep}from\"./persist.js\";"),
             (exact_runner::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),
@@ -819,7 +815,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         js,
         paint: crate::paint::runtime(plan),
         css,
-        nodes: em.media_rules.nodes_json(),
+        nodes: em
+            .nodes
+            .json(plan, em.media_rules.node_ids(), em.site_attrs),
         names: names_js,
         pages: pages::build_pages(plan),
         markdown: em.markdown,
@@ -896,12 +894,8 @@ impl Em<'_> {
         } else {
             parts.tag.as_str()
         };
-        if let Some(bound) = (element == "img")
-            .then(|| self.image_piece(i, &parts))
-            .flatten()
-        {
-            self.symbols.0 = true;
-            self.symbols.1 |= bound;
+        if element == "img" {
+            self.symbols.image(self.image_piece(i, &parts));
         }
         let (mut attrs, content, extra) = rows::attributes(element, &parts.props);
         attrs.retain(|(k, _)| k != "data-portal");
@@ -1016,6 +1010,7 @@ impl Em<'_> {
             }
             format!("{}", at + 1)
         };
+        self.nodes.record(i, &class, &attrs);
         let attrs_js = self.attrs_js(i, &attrs, scope);
         let text = content
             .map(|t| scope.operand(serde_json::to_string(&t).unwrap()))
@@ -1133,7 +1128,7 @@ impl Em<'_> {
             self.lower_candidate(i, &parts, element, !kinds.is_empty(), markdown),
             Vec::new(),
         );
-        for (k, b) in row.bindings.iter().enumerate() {
+        for (k, b) in rows::source_after_tint(plan, node_type, row.bindings.iter()) {
             let b = plan.binding(b);
             if self.named_record(i, &b, &e, scope)? {
                 continue;

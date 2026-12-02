@@ -972,13 +972,13 @@ test('retired pictures skip adapters, image switches clear template tint and ref
     switchImg.style.setProperty('--exact-tint', 'red');
     const sSw = scope(() => {
       PropHooks.src(switchImg, 'https://example.com/a.png');
-      expect(switchImg.styles.get('--exact-tint-offset')).toBe('-100000px 0');
+      expect([switchImg.attrs.has('data-exact-tinted'), switchImg.styles.get('mask-image')]).toEqual([true, 'url("https://example.com/a.png")']);
       admitResult = 'denied';
       PropHooks.src(switchImg, 'swatch:blocked');
     }, null, true);
     mounted(sSw);
     expect(switchImg.styles.has('mask-image')).toBe(false);
-    expect(switchImg.styles.has('--exact-tint-offset')).toBe(false);
+    expect(switchImg.attrs.has('data-exact-tinted')).toBe(false);
     expect(switchImg.$why).toBe('denied');
     PropHooks.src(switchImg, 'https://example.com/b.png');
     expect(switchImg.$why).toBeNull();
@@ -1021,11 +1021,11 @@ test('retired pictures skip adapters, image switches clear template tint and ref
     expect(F.followedScrolls.has(scroller)).toBe(false);
 
     // Stale CORS verdict from a previous raster must not cross an authored source switch
-    // even while `currentSrc` still reports the previous URL.
+    // even while `currentSrc` still reports the previous URL. The picture is one loaded outside CORS mode, which
+    // is probed in it.
     const prevImg = globalThis.Image, prevLoc = globalThis.location;
     let probeResolve;
     globalThis.location = { origin: 'https://app.example', href: 'https://app.example/' };
-    globalThis.getComputedStyle = () => ({ objectFit: 'contain', maskImage: 'url("https://other.example/a.png")' });
     globalThis.Image = class {
       set src(_) { probeResolve = this; }
     };
@@ -1035,6 +1035,7 @@ test('retired pictures skip adapters, image switches clear template tint and ref
       corsImg.addEventListener = (k, fn) => { listeners[k] = fn; };
       corsImg.currentSrc = 'https://other.example/a.png';
       corsImg.setAttribute('src', 'https://other.example/a.png');
+      corsImg.setAttribute('data-exact-tinted', '');
       const corsEvents = [];
       const sCors = scope(() => {
         imageEvent(corsImg, 'error', msg => corsEvents.push(msg), inflight, onMount, onEnd);

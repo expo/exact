@@ -1,4 +1,4 @@
-import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFit } from "../web/symbol-geometry.js";
+import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits } from "../web/symbol-geometry.js";
 // Symbol images on the JS target (`image "symbol:<role>"`, LLP 1011): the
 // web host's rendering (`glue.js` `refreshSymbols`) — the role's path as a
 // mask in the node's `color` (LLP 1081 stage 2, as the Apple hosts draw a
@@ -7,8 +7,10 @@ import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbo
 // dynamic source names a role from `table`, the plan's own strings that are
 // roles, or, for one its data names (ledger diary F10), from every role,
 // loaded once (`symbol-roles.js`, the build's). Imported by an app's module
-// only when its plan draws a symbol or a tinted raster, binds an image's
-// source, or names an `app:/` file (below).
+// only when its plan draws a symbol or a tinted raster or names an `app:/`
+// file (below), or binds an image's source and can name a symbol or a file
+// itself; a plan that only binds sources loads it when data first names one
+// (image-source.js).
 import { After, PropHooks, Hooks, inflight, journal, clock, data, onEnd, onMount } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 
@@ -35,7 +37,7 @@ Hooks.image = e => {
   const s = e.getAttribute("data-symbol-source");
   if (s?.startsWith("symbol:icon|")) draw(e, s.slice(7));
   else if (s || e.hasAttribute("data-app-src")) image(e);
-  else template(e, e.getAttribute("src"));
+  else template(e, e.getAttribute("src"), true);
 };
 
 let Table = {}, rolesReady = false;
@@ -209,13 +211,18 @@ function everyRole() {
 // https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop
 const STYLE = '@property --exact-tint{syntax:"<color>";inherits:false;initial-value:#000}:where(img[data-symbol-path]){--exact-tint:currentcolor}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"],[data-symbol-sized],[data-exact-width],[data-exact-height])){width:calc(1em * var(--exact-symbol-scale,1));height:calc(1em * var(--exact-symbol-scale,1))}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"])){aspect-ratio:1}:where(img[data-symbol-file]){width:1em;height:1em;object-fit:contain}img[data-symbol-path]{background-color:var(--exact-tint)!important;mask-image:var(--exact-symbol-mask);mask-repeat:no-repeat;mask-position:var(--exact-symbol-position,center);mask-size:var(--exact-symbol-fit,contain);mask-origin:content-box;mask-clip:content-box}' +
   '@media (forced-colors:active){img[data-symbol-path]{color:inherit!important;forced-color-adjust:preserve-parent-color;background-color:currentColor!important}}';
-/** `table`: role → [path, filled], for sources a binding names. */
+let Styled = false;
+const sheet = () => { if (!Styled) { Styled = true; document.head.append(Object.assign(document.createElement("style"), { textContent: STYLE })); } };
+/** What this module does once for a page whatever its state, its sheet and the tint-rule scan: the entry runs it in a
+ * task before the first render's (build.mjs). */
+export const prepare = () => { sheet(); tints(); };
+/** `table`: role → [path, filled], for sources a binding names. Answers the refresh of every image it keeps. */
 export function symbols(table) {
   Table = table;
   AppURLs.clear();
   RefreshAll = true;
   if (typeof document === "undefined") return;
-  document.head.append(Object.assign(document.createElement("style"), { textContent: STYLE }));
+  sheet();
   // A hook before this one (pictures.js: a package's scheme) takes its sources first.
   const prior = PropHooks.src;
   PropHooks.src = (e, v) => {
@@ -229,9 +236,13 @@ export function symbols(table) {
     if (e.localName === "img" && v?.startsWith("data:") && v.length > DATA_LIMIT) { journal.push(`t=${clock.now} image refused: a data: source is over ${DATA_LIMIT} bytes`); e.removeAttribute("src"); return true; }
     if (e.localName !== "img" || !v?.startsWith("symbol:")) { template(e, v); return false; }
     template(e, null);
-    if (!Object.hasOwn(Table, v.slice(7)) && !loads.All && !v.startsWith("symbol:icon|")) everyRole();
+    const known = Object.hasOwn(Table, v.slice(7)) || v.startsWith("symbol:icon|");
+    if (!known && !loads.All) everyRole();
     e.$unsymbol = () => unsymbol(e);
-    e.setAttribute("data-symbol-source", v); draw(e, v.slice(7));
+    // Until every role is here, a role the table has not got keeps the marks it has for this source: a renderer's,
+    // which drew it from every role.
+    if (!known && !rolesReady && e.getAttribute("data-symbol-source") === v) image(e);
+    else { e.setAttribute("data-symbol-source", v); draw(e, v.slice(7)); }
     // Decorative unless its author named it (`alt`, `aria-label`), as the template writes it.
     if (!e.getAttribute("alt")) e.alt = "";
     return true;
@@ -259,6 +270,7 @@ export function symbols(table) {
       childList: true, subtree: true, characterData: true,
     });
   }
+  return schedule;
 }
 function unsymbol(e) {
   if (!e.hasAttribute?.("data-symbol-source") && !e.hasAttribute?.("data-symbol-path")) return;
@@ -317,10 +329,10 @@ function appSource(e, v) {
       .finally(() => inflight.n--);
   }, (e.$appMountKey ??= {}));
 }
-// A raster with a `-exact-tint-color` is a template (element.rs `host_css`, LLP
-// 1011 §3): its alpha masks the tint. A source that becomes a raster takes
-// the mask; one that becomes a symbol (or no tint) drops it.
-const TEMPLATE = ["mask-image", "mask-size", "mask-repeat", "mask-position", "mask-origin", "mask-clip", "--exact-tint-offset"];
+// A raster with a `-exact-tint-color` is a template (element_symbol.rs `tinted_raster`, LLP 1011 §3): its alpha masks
+// the tint, by the page's rule for `data-exact-tinted` (index.html). A source that becomes a raster takes the mark and
+// its file as the mask; one that becomes a symbol (or no tint) drops them, and what `tintFit` wrote.
+const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"];
 // The selectors whose rules declare `--exact-tint` (the class rules nest under the root's selector, as `& .c1`), read
 // from the sheets once, and again when a sheet is added (this module's own, a loaded piece's): the scan per image
 // built was 6% of a scrolling feed's task time (LLP 1071.001 A5).
@@ -328,29 +340,31 @@ let Tints = null, Sheets = 0;
 const collect = (rules, into) => { for (const r of rules) { if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) into.add(r.selectorText.replace(/^&\s*/, "")); if (r.cssRules) collect(r.cssRules, into); } };
 const tints = () => { const n = document.styleSheets.length; if (!Tints || n !== Sheets) { Sheets = n; Tints = new Set(); for (const sh of document.styleSheets) { try { collect(sh.cssRules, Tints); } catch {} } } return Tints; };
 const tinted = e => !!e.style.getPropertyValue("--exact-tint") || (e.classList.length > 0 && [...e.classList].some(c => tints().has("." + c)));
-function template(e, v) {
+function template(e, v, literal) {
   if (e.localName !== "img" || !v || !tinted(e)) {
     if (e.$template) {
       for (const p of TEMPLATE) e.style.removeProperty(p);
-      e.style.removeProperty("background-color");
-      e.style.setProperty("object-position", "var(--exact-object-position,50% 50%)");
-      e.$template = false;
+      e.removeAttribute("data-exact-tinted");
+      if (e.$cors) e.removeAttribute("crossorigin");
+      e.$template = e.$cors = false;
     }
     return;
   }
   image(e);
-  e.style.setProperty("background-color", "var(--exact-tint)");
-  e.style.setProperty("mask-image", `url(${JSON.stringify(v)})`);
-  e.style.setProperty("mask-size", "var(--exact-tint-size,100% 100%)");
-  e.style.setProperty("mask-repeat", "no-repeat");
-  e.style.setProperty("mask-position", "var(--exact-object-position,50% 50%)");
-  e.style.setProperty("mask-origin", "content-box");
-  e.style.setProperty("mask-clip", "content-box");
-  e.style.setProperty("--exact-tint-offset", "-100000px 0");
-  e.style.setProperty("object-position", "var(--exact-tint-offset,var(--exact-object-position,50% 50%))");
   e.$template = true;
   e.$untemplate = () => template(e, null);
-  if (!globalThis.__exactRender) tintFit(e);
+  // A literal source's mark is the build's or the server's and its class holds its mask: nothing is written here,
+  // and the commit's refresh checks the mask and fits it with the rest.
+  if (literal && e.hasAttribute("data-exact-tinted") && !e.style.getPropertyValue("mask-image")) return;
+  const mask = `url(${JSON.stringify(v)})`;
+  if (e.style.getPropertyValue("mask-image") !== mask) e.style.setProperty("mask-image", mask);
+  if (!e.hasAttribute("data-exact-tinted")) e.setAttribute("data-exact-tinted", "");
+  // The mask's fetch is a CORS one, and so is the picture's, for one response to answer both (element_symbol.rs
+  // `image_marks`). The source is written after this, so its fetch starts in that mode.
+  if (!e.hasAttribute("crossorigin")) { e.setAttribute("crossorigin", ""); e.$cors = true; }
+  // Its fit is read with the rest's once the tree is whole (`refresh`): read here, between one picture's writes and
+  // the next's, it would bring style up to date for each. A source that arrives outside a commit asks for that pass.
+  schedule();
 }
 function refresh(targets) {
   if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document answers no query and computes no style; the page's glue sizes its symbols
@@ -397,9 +411,16 @@ function refresh(targets) {
   });
   for (const [el, fit, position] of fits) { el.style.setProperty("--exact-symbol-fit", fit); el.style.setProperty("--exact-symbol-position", position); }
   // A symbol's new intrinsic size can change the space its raster siblings have.
-  for (const el of rasters) {
-    tintFit(el);
-    if (typeof ScaleDown !== "undefined") { if (getComputedStyle(el).objectFit === "scale-down") ScaleDown.add(el); else ScaleDown.delete(el); }
+  const tints = rasters.map(el => {
+    const [fit, writes] = tintFits(el);
+    // A class's mask is the build's URL for the file, which is not the picture's where the page's release moves its
+    // `src` (elements.js `releaseAsset`).
+    if (!el.style.getPropertyValue("mask-image") && getComputedStyle(el).maskImage !== `url("${el.src}")`) writes.push(["mask-image", `url(${JSON.stringify(el.getAttribute("src"))})`]);
+    return [el, fit, writes];
+  });
+  for (const [el, fit, writes] of tints) {
+    for (const [name, value] of writes) el.style.setProperty(name, value);
+    if (typeof ScaleDown !== "undefined") { if (fit === "scale-down") ScaleDown.add(el); else ScaleDown.delete(el); }
   }
   // Discard style writes made by refresh() itself so syncSymbolPlaceholder refits do not self-trigger.
   if (typeof Observer !== "undefined") Observer?.takeRecords?.();

@@ -182,6 +182,8 @@ pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
         NodeType::TextInput => &["data-exact-textfield", "data-native"],
         NodeType::Image => &[
             "alt",
+            "crossorigin",
+            "data-exact-tinted",
             "data-symbol-evenodd",
             "data-symbol-file",
             "data-symbol-fill",
