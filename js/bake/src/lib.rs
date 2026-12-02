@@ -397,9 +397,13 @@ fn build_sources(
         let mut entry = linked::embedded_entry(
             mode,
             &compat.inputs,
-            (android_image == Some(AndroidImage::Production))
-                .then_some("&APP")
-                .or((outside && platform != "web").then_some(linked::LINKED_APP)),
+            if android_image == Some(AndroidImage::Production) {
+                linked::EntryIdentity::AndroidImage
+            } else if outside && platform != "web" {
+                linked::EntryIdentity::AppleLink
+            } else {
+                linked::EntryIdentity::Embedded
+            },
             unreached,
         )?;
         // The web entry links what the plan uses (LLP 1047 D3).

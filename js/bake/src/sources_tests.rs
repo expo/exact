@@ -825,19 +825,44 @@ fn android_image_module_uses_symbols_accepted_by_rust_2018() {
 /// same entry; an embedded bake names it by the manifest's id.
 #[test]
 fn a_linked_entry_names_its_source_from_the_link() {
+    use crate::linked::{embedded_entry, EntryIdentity};
     let inputs = |app: &str| serde_json::json!({"app": app, "linked": []});
     for mode in ["off", "native", "tiered", "wasm"] {
-        for app in [crate::linked::LINKED_APP, "&APP"] {
-            let a = crate::linked::embedded_entry(mode, &inputs("com.example.a"), Some(app), false)
-                .unwrap();
-            let b = crate::linked::embedded_entry(mode, &inputs("com.example.b"), Some(app), false)
-                .unwrap();
-            assert_eq!(a, b);
-            assert!(!a.contains("com.example.a"), "{a}");
-            assert!(a.contains(&format!(".named({app})")), "{a}");
+        let apple = embedded_entry(
+            mode,
+            &inputs("com.example.a"),
+            EntryIdentity::AppleLink,
+            false,
+        )
+        .unwrap();
+        assert!(
+            apple.contains(&format!(".named({})", crate::linked::LINKED_APP)),
+            "{apple}"
+        );
+        for unreached in [true, false] {
+            let android = |app| {
+                embedded_entry(mode, &inputs(app), EntryIdentity::AndroidImage, unreached).unwrap()
+            };
+            let entry = android("com.example.a");
+            assert_eq!(entry, android("com.example.b"));
+            assert!(
+                entry.contains(".named(::exact_painted::android::baked_app("),
+                "{entry}"
+            );
+            if unreached {
+                assert!(
+                    entry.contains("grants: ::exact_painted::android::baked_grants("),
+                    "{entry}"
+                );
+            }
         }
-        let embedded =
-            crate::linked::embedded_entry(mode, &inputs("com.example.a"), None, false).unwrap();
+        let embedded = embedded_entry(
+            mode,
+            &inputs("com.example.a"),
+            EntryIdentity::Embedded,
+            false,
+        )
+        .unwrap();
         assert!(embedded.contains(".named(\"com.example.a\")"), "{embedded}");
     }
 }

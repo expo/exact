@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { appSourceKey, bakeTarget } from './app.mjs';
+import { bakeTarget } from './app.mjs';
 import { pinned } from './test-workspace.mjs';
 
 const inheritedTarget = process.env.CARGO_TARGET_DIR;
@@ -290,35 +290,30 @@ test.skipIf(process.platform === 'win32')('a linked bake reuses an absent packag
 
 test.skipIf(process.platform === 'win32').each([
   'environment', 'deleted launch module', 'native object', 'legacy cdylib object',
-  'failed bake', 'verbatim archive', 'Cargo clean', 'production rebrand',
+  'failed bake', 'verbatim archive', 'Cargo clean', 'stale widget plan',
 ])('a separate Android bake follows the Cargo unit (%s)', async change => {
   const {buildAndroidBake, linkedBakeDir} = await import('./linked-plan.mjs');
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/android-linked-env-'));
   try {
-    const app = {dir, name:'fixture', id:'com.example.first', target:dir, generated:true, manifest:{}};
-    const production = change === 'production rebrand', profile = 'balanced';
-    const env = {EXACT_BAKE_OUTPUT:resolve(dir, 'bakes'), CARGO_HOME:resolve(dir, 'cargo-home'), THEME:'light',
-      ...(production ? {EXACT_UPDATE_TRUST:'production'} : {})};
-    const root = production ? resolve(dir, 'android-release-bake', appSourceKey(app), profile, 'target') : linkedBakeDir(env, 'android', 'target');
+    const env = {EXACT_BAKE_OUTPUT:resolve(dir, 'bakes'), CARGO_HOME:resolve(dir, 'cargo-home'), THEME:'light'};
+    const root = linkedBakeDir(env, 'android', 'target');
     const workspace = resolve(dir, 'workspace'), executable = resolve(dir, 'baker');
     const source = resolve(dir, 'app.contract'), config = resolve(workspace, '.cargo/config.toml');
-    const manifest = resolve(dir, 'app.json');
     const launch = resolve(dir, 'launch.rs'), object = resolve(dir, 'native object.o'), archive = resolve(dir, 'helper.a');
     const objectDirective = {'native object':'rustc-link-arg', 'failed bake':'rustc-link-arg',
       'legacy cdylib object':'rustc-cdylib-link-arg'}[change];
     mkdirSync(dirname(config), {recursive:true});
     writeFileSync(config, '[env]\nEXACT_TYPESCRIPT_PLACEMENT = "worker"\n');
     writeFileSync(source, 'original');
-    if (production) writeFileSync(manifest, JSON.stringify({id:app.id}));
     if (change === 'deleted launch module') writeFileSync(launch, 'fn launch() {}');
     writeFileSync(executable, `#!/bin/sh
 test -n "$CARGO_PKG_VERSION" || exit 1
 printf '%s %s: ' "$CARGO_PKG_VERSION" "$EXACT_TYPESCRIPT_PLACEMENT" > "$OUT_DIR/app.plan"
 /bin/cat '${source}' >> "$OUT_DIR/app.plan"
-${production ? `brand=$(/usr/bin/cut -d '"' -f4 '${manifest}')
-printf ' [%s]' "$brand" >> "$OUT_DIR/app.plan"
-printf '{"inputs":{"app":"%s"}}' "$brand" > "$OUT_DIR/compat.json"
-echo 'cargo:rerun-if-changed=${manifest}'` : `printf '{"inputs":{}}' > "$OUT_DIR/compat.json"`}
+printf '{"inputs":{}}' > "$OUT_DIR/compat.json"
+${change === 'stale widget plan' ? `mkdir -p "$OUT_DIR/plans"
+printf current > "$OUT_DIR/plans/trains.plan"
+printf '%s' '${JSON.stringify({inputs:{}, embedded:{assets:[{name:'plans/trains.plan', bytes:7, sha256:createHash('sha256').update('current').digest('hex')}]}})}' > "$OUT_DIR/compat.json"` : ''}
 printf '%s' "$EXACT_TYPESCRIPT_PLACEMENT" > "$OUT_DIR/module.rs"
 if test -f '${launch}'; then
   printf '\n%s' '${launch}' >> "$OUT_DIR/module.rs"
@@ -343,6 +338,7 @@ echo 'cargo:rerun-if-env-changed=EXACT_TYPESCRIPT_PLACEMENT'
 echo 'cargo:rerun-if-env-changed=THEME'
 echo "cargo::rustc-env=THEME=$THEME"
 `, {mode:0o755});
+    const app = {dir, name:'fixture', generated:true, manifest:{}};
     const pkg = {id:'fixture', targets:[{kind:['custom-build']}]};
     let cargoRuns = 0, bootstraps = 0, compiled;
     const bake = (slot, version, placement) => {
@@ -352,8 +348,7 @@ echo "cargo::rustc-env=THEME=$THEME"
         cargoRuns++;
         expect(cargoEnv.EXACT_BAKED).toBe(root);
         expect(existsSync(watch)).toBe(true);
-        const fresh = existsSync(registry);
-        if (!fresh) {
+        if (!existsSync(registry)) {
           bootstraps++;
           for (const directory of [baked, out]) mkdirSync(directory, {recursive:true});
           const registration = {executable, cwd:dir, env:{CARGO_PKG_VERSION:version}, out, files:['module.rs'], started:Date.now()};
@@ -368,38 +363,25 @@ echo "cargo::rustc-env=THEME=$THEME"
           writeFileSync(module, readFileSync(resolve(baked, 'module.rs')));
         }
         compiled = readFileSync(module, 'utf8');
-        const messages = [{reason:'build-script-executed', package_id:pkg.id, out_dir:out}];
-        if (production) messages.push({reason:'compiler-artifact', package_id:pkg.id, target:{crate_types:['cdylib']}, fresh});
-        const result = {status:0, stdout:messages.map(message => JSON.stringify(message)).join('\n')};
+        const result = {status:0, stdout:JSON.stringify({reason:'build-script-executed', package_id:pkg.id, out_dir:out})};
         if (compiled.includes(launch) && !existsSync(launch)) {
           result.status = 1;
           if (!recover?.(result)) throw new Error('rustc could not read the removed launch module');
         }
         return result;
       };
-      const selected = buildAndroidBake(app, pkg, 'target', env, workspace, [], 'libexactbaked.so', build, profile);
+      const selected = buildAndroidBake(app, pkg, 'target', env, workspace, [], 'libexactbaked.so', build);
       expect(selected.dir).toBe(baked);
-      if (production) {
-        const compat = JSON.parse(readFileSync(resolve(selected.dir, 'compat.json'), 'utf8'));
-        expect(compat.inputs.app).toBe(app.id);
-      }
       return readFileSync(resolve(selected.dir, 'app.plan'), 'utf8');
     };
-    if (production) {
-      expect(bake('A', '1.0.0', 'worker')).toBe('1.0.0 worker: original [com.example.first]');
-      const module = resolve(dir, 'A/out/module.rs'), watch = resolve(root, '.cargo-watch'), old = new Date(10_000);
-      for (const file of [module, watch]) utimesSync(file, old, old);
-      app.id = 'com.example.second';
-      env.EXACT_BAKE_OUTPUT = resolve(dir, 'different-brand-bakes');
-      writeFileSync(manifest, JSON.stringify({id:app.id}));
-      expect(bake('A', '1.0.0', 'worker')).toBe('1.0.0 worker: original [com.example.second]');
-      expect(readFileSync(module, 'utf8')).toBe('worker');
-      for (const file of [module, watch]) expect(statSync(file).mtimeMs).toBe(old.getTime());
-      expect(cargoRuns).toBe(2);
-      expect(bootstraps).toBe(1);
+    expect(bake('A', '1.0.0', 'worker')).toBe('1.0.0 worker: original');
+    if (change === 'stale widget plan') {
+      const widget = resolve(root, createHash('sha256').update(resolve(dir, 'A/out')).digest('hex'), 'plans/trains.plan');
+      writeFileSync(widget, 'earlier');
+      expect(bake('A', '1.0.0', 'worker')).toBe('1.0.0 worker: original');
+      expect(readFileSync(widget, 'utf8')).toBe('current');
       return;
     }
-    expect(bake('A', '1.0.0', 'worker')).toBe('1.0.0 worker: original');
     if (objectDirective || change === 'verbatim archive') {
       const watch = resolve(root, '.cargo-watch'), old = new Date(10_000);
       utimesSync(watch, old, old);

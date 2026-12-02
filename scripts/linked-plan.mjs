@@ -190,21 +190,23 @@ function inputDigests(paths, dir, env, {since = Infinity, known = new Set(), out
 const digestOf = inputs => [...inputs.values()].includes(null) ? null : createHash('sha256').update(JSON.stringify([...inputs])).digest('hex');
 const inputDigest = (paths, dir, env, options) => digestOf(inputDigests(paths, dir, env, options));
 
-/** The payload files required by the Android bake's compatibility and module receipts. */
-export function androidBakeBlobs(dir) {
-  const compat = JSON.parse(readFileSync(resolve(dir, 'compat.json'), 'utf8'));
-  const blobs = ['app.plan', 'compat.json'];
-  if (compat.inputs.hermesBytecode != null) {
-    const {module} = JSON.parse(readFileSync(resolve(dir, 'app.module.json'), 'utf8'));
+/** The linked plan and its compatibility receipt, plus the Android image's module pair when present. */
+export function linkedBakeBlobs(dir, {android}) {
+  const document = readFileSync(resolve(dir, 'compat.json')), compat = JSON.parse(document);
+  const blobs = new Map([['app.plan', readFileSync(resolve(dir, 'app.plan'))], ['compat.json', document]]);
+  if (android && compat.inputs.hermesBytecode != null) {
+    const receipt = readFileSync(resolve(dir, 'app.module.json')), {module} = JSON.parse(receipt);
     const hbc = readFileSync(resolve(dir, 'app.hbc'));
-    if (module?.file !== 'app.hbc' || module.bytes !== hbc.length ||
-        module.sha256 !== createHash('sha256').update(hbc).digest('hex')) {
+    if (module?.file !== 'app.hbc' || !matchesBakeCard(hbc, module)) {
       throw new Error(`${dir}: app.hbc differs from its module receipt`);
     }
-    blobs.push('app.hbc', 'app.module.json');
+    blobs.set('app.hbc', hbc);
+    blobs.set('app.module.json', receipt);
   }
-  return blobs;
+  return {compat, blobs};
 }
+
+export const matchesBakeCard = (bytes, card) => bytes.length === card?.bytes && createHash('sha256').update(bytes).digest('hex') === card.sha256;
 
 const ENTRY_TREE_PREFIX = /^(?:plans|typescript|activities)\//;
 
@@ -216,17 +218,14 @@ export function bakedEntryAssets(compat) {
 /** The digest of the bake's linked files and entry-tree assets, or null for incomplete output. */
 function pairOf(dir, android) {
   try {
-    const files = android ? androidBakeBlobs(dir) : ['app.plan', 'compat.json'];
+    const {compat, blobs} = linkedBakeBlobs(dir, {android});
     const hash = createHash('sha256');
-    for (const file of files) hash.update(readFileSync(resolve(dir, file)));
-    if (!android) {
-      const compat = JSON.parse(readFileSync(resolve(dir, 'compat.json'), 'utf8'));
-      for (const card of bakedEntryAssets(compat)) {
-        if (card.name.startsWith('/') || card.name.split('/').includes('..')) return null;
-        const bytes = readFileSync(resolve(dir, card.name));
-        if (bytes.length !== card.bytes || createHash('sha256').update(bytes).digest('hex') !== card.sha256) return null;
-        hash.update(card.name).update('\0').update(bytes);
-      }
+    for (const bytes of blobs.values()) hash.update(bytes);
+    for (const card of bakedEntryAssets(compat)) {
+      if (card.name.startsWith('/') || card.name.split('/').includes('..')) return null;
+      const bytes = readFileSync(resolve(dir, card.name));
+      if (!matchesBakeCard(bytes, card)) return null;
+      hash.update(card.name).update('\0').update(bytes);
     }
     return hash.digest('hex');
   } catch { return null; }

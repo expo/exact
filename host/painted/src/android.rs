@@ -50,10 +50,24 @@ pub unsafe fn baked(library: &'static str, symbol: &CStr) -> &'static [u8] {
     }
 }
 
-/// The TypeScript app id from the APK's module receipt.
+/// The app id from the signed image's compatibility receipt.
 #[doc(hidden)]
-pub fn baked_app(receipt: &'static [u8]) -> &'static str {
-    &baked_module(receipt).app_id
+pub fn baked_app(compat: &[u8]) -> &'static str {
+    #[derive(serde::Deserialize)]
+    struct Receipt {
+        inputs: Inputs,
+    }
+    #[derive(serde::Deserialize)]
+    struct Inputs {
+        app: String,
+    }
+    static APP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    APP.get_or_init(|| {
+        serde_json::from_slice::<Receipt>(compat)
+            .expect("invalid baked compatibility receipt")
+            .inputs
+            .app
+    })
 }
 
 /// The TypeScript grants from the APK's module receipt.
@@ -77,8 +91,6 @@ pub fn baked_canvas_surfaces(receipt: &'static [u8]) -> &'static [(&'static str,
 
 #[derive(serde::Deserialize)]
 struct BakedModule {
-    #[serde(rename = "appId")]
-    app_id: String,
     grants: String,
     surfaces: std::collections::BTreeMap<String, usize>,
 }

@@ -218,7 +218,15 @@ pub fn bake<D: DataSource>(
         "web" => contract::web_rust_mode(&compat.inputs),
         _ => mode,
     };
-    let source = runtime_entry(data_type, constructor, mode, &compat.inputs).unwrap();
+    let split = contract::native::android_payload() && compat.embedded["trust"] == "production";
+    let source = runtime_entry_named(
+        data_type,
+        constructor,
+        mode,
+        &compat.inputs,
+        split.then_some(ANDROID_MANIFEST_APP),
+    )
+    .unwrap();
     let linked = if platform == "web" {
         contract::web_linked(&baked, &compat.inputs)
     } else {
@@ -416,14 +424,31 @@ pub fn runtime_entry(
     mode: &str,
     inputs: &serde_json::Value,
 ) -> Result<String, String> {
+    runtime_entry_named(data_type, constructor, mode, inputs, None)
+}
+
+/// The Rust expression that names a data source from the separate Android image.
+pub const ANDROID_MANIFEST_APP: &str =
+    r#"::exact_painted::android::baked_app(::exact_painted::android_baked!("exact_compat_json"))"#;
+
+fn runtime_entry_named(
+    data_type: &str,
+    constructor: &str,
+    mode: &str,
+    inputs: &serde_json::Value,
+    app: Option<&str>,
+) -> Result<String, String> {
+    let manifest = inputs["app"].as_str().map(|app| format!("{app:?}"));
+    let app = app.or(manifest.as_deref());
     if data_type != "()" {
-        return contract::rust_entry(data_type, constructor, mode, inputs);
+        return contract::rust_entry_naming(data_type, constructor, mode, inputs, app);
     }
     // Native storage asks the source's identity before the runner binds the plan.
-    let app = inputs["app"]
-        .as_str()
-        .ok_or("game runtime needs an app id")?;
-    empty_entry(constructor, inputs, &format!("{app:?}"))
+    empty_entry(
+        constructor,
+        inputs,
+        app.ok_or("game runtime needs an app id")?,
+    )
 }
 
 /// The entry over an empty data source, which names the app by `app`, a Rust expression of type `&str`.
@@ -467,6 +492,32 @@ mod tests {
                 updates,
                 "{entry}"
             );
+        }
+    }
+
+    #[test]
+    fn split_android_sources_take_their_name_from_the_signed_receipt() {
+        for source in ["()", "Data"] {
+            let entry = |app| {
+                let inputs = serde_json::json!({"app": app, "linked": []});
+                super::runtime_entry_named(
+                    source,
+                    "Default::default()",
+                    "off",
+                    &inputs,
+                    Some(super::ANDROID_MANIFEST_APP),
+                )
+                .unwrap()
+            };
+            let first = entry("com.example.one");
+            assert_eq!(first, entry("com.example.two"));
+            assert!(first.contains(&format!(".named({})", super::ANDROID_MANIFEST_APP)));
+            if source == "()" {
+                assert!(first.contains(&format!(
+                    "fn app_id(&self) -> &str {{ {} }}",
+                    super::ANDROID_MANIFEST_APP
+                )));
+            }
         }
     }
 

@@ -73,23 +73,38 @@ pub(crate) fn ts_unreached(
             .is_none_or(|env| env.values().all(|v| v["launch"] != true))
 }
 
+pub(crate) enum EntryIdentity {
+    Embedded,
+    AppleLink,
+    AndroidImage,
+}
+
 /// `logic.rs`'s entry over `embedded_data()`, or `GrantsData` when the build
 /// reaches no TypeScript code so the linker strips Hermes.
 pub(crate) fn embedded_entry(
     mode: &str,
     inputs: &serde_json::Value,
-    app: Option<&str>,
+    identity: EntryIdentity,
     unreached: bool,
 ) -> Result<String, String> {
-    let (ty, ctor) = if unreached {
-        (
-            "exact_logic::exact_runner::GrantsData",
-            "exact_logic::exact_runner::GrantsData { app: APP.into(), grants: GRANTS.into() }",
-        )
-    } else {
-        ("ExactEmbeddedData", "embedded_data()")
+    let (app, grants) = match identity {
+        EntryIdentity::Embedded => (None, "GRANTS"),
+        EntryIdentity::AppleLink => (Some(LINKED_APP), "GRANTS"),
+        EntryIdentity::AndroidImage => (
+            Some(exact_bake::host::ANDROID_MANIFEST_APP),
+            r#"::exact_painted::android::baked_grants(::exact_painted::android_baked!("exact_app_module_json"))"#,
+        ),
     };
-    contract::rust_entry_composed(ty, ctor, mode, inputs, app)
+    if unreached {
+        let data = "exact_logic::exact_runner::GrantsData";
+        let ctor = format!(
+            "{data} {{ app: {}.into(), grants: {grants}.into() }}",
+            app.unwrap_or("APP")
+        );
+        contract::rust_entry_composed(data, &ctor, mode, inputs, app)
+    } else {
+        contract::rust_entry_composed("ExactEmbeddedData", "embedded_data()", mode, inputs, app)
+    }
 }
 
 /// The files of a bake the archive compiles: all but the plan, the module's
@@ -128,7 +143,7 @@ pub struct ExactAndroidApp;
 impl std::ops::Deref for ExactAndroidApp {
     type Target = str;
     fn deref(&self) -> &str {
-        ::exact_painted::android::baked_app(::exact_painted::android_baked!("exact_app_module_json"))
+        ::exact_painted::android::baked_app(::exact_painted::android_baked!("exact_compat_json"))
     }
 }
 impl From<ExactAndroidApp> for String {
