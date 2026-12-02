@@ -300,6 +300,11 @@ impl Rows {
         self.active
     }
 
+    /// Whether the walk is currently inside a recorded scroller row.
+    pub(super) fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// The potentials of the kept row at `key` while nothing in it changed.
     pub(super) fn order(&self, key: NodeKey) -> Option<exact_kernel::paint_order::Potentials> {
         let row = self.kept.get(&key)?;

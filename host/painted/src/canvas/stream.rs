@@ -132,7 +132,7 @@ pub(super) fn needs_world(b: &[u32]) -> bool {
 }
 
 /// Whether op `op` defines something the reader keeps (rather than draws).
-fn defines(op: u32) -> bool {
+pub(super) fn defines(op: u32) -> bool {
     matches!(
         op,
         FONT | FONT_AXES
@@ -255,7 +255,8 @@ impl Recorder {
                 self.ops[at + 2] |= 1 << 8;
             }
         }
-        let mut ops = std::mem::take(&mut self.ops);
+        let cap = self.ops.len();
+        let mut ops = std::mem::replace(&mut self.ops, Vec::with_capacity(cap));
         FINISHED.with(|f| {
             let mut pending = f.borrow_mut();
             let old = pending.take();
