@@ -590,6 +590,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     /// The view is gone: no load in flight may report for it.
     package func forget() {
+        resetScrollSnap()
         layoutHits = nil
         if let outer = pageScroller { KeyboardDrag.bind(outer, to: nil) } // the scroller that scrolled for it is no longer its
         ControlBars.detach(self)
@@ -1214,7 +1215,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // Neither axis scrolls any more: the children come back out.
             GlassGroups.moving(in: self) {
                 for child in sv.content?.subviews ?? [] where child is NodeView { addSubview(child) }
-                scroll = nil
+                scroll = nil; sv.snap = ScrollSnap.State()
                 if presenter?.navigation.container === self { presenter?.navigation.fitOwner() }
                 sv.removeFromSuperview()
             }
@@ -1270,7 +1271,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             x: sv.scrollsX && contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0,
             y: sv.scrollsY && contentOrigin.y < 0 ? max(0, -PixelGrid.length(contentOrigin.y, from: o, vertical: true, scale: s)) : 0)
         let size = CGSize(width: sv.scrollsX ? max(PixelGrid.length(content.width, from: o, vertical: false, scale: s), box.width + shift.x) : box.width,
-                          height: sv.scrollsY ? max(PixelGrid.length(content.height, from: o, vertical: true, scale: s), max(scrollFloor(sv), box.height + shift.y)) : box.height)
+                          height: sv.scrollsY ? max(PixelGrid.length(content.height, from: o, vertical: true, scale: s), scrollFloor(sv) + shift.y) : box.height)
         applyContentSize(sv, size: size, shift: shift)
         // Forced bounce on a carousel's computed y traps Mac wheel input; one travels a quarter of its width or lays a
         // row (itself, or a child wider than the port), and a page a few points too wide keeps its bounce.
