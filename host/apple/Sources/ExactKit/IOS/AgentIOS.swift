@@ -448,7 +448,7 @@ extension Agent {
     func back() -> [String: Any] {
         if presenter.navigation.holdsAgentTargets { return ["error": "Back is held by a UIKit transition. Run clock settle first."] }
         #if os(iOS)
-        if session.shareHost.agentBack(session) || session.picker.agentBackDocument() { return backReply(("sheet", "")) }
+        if session.shareHost.agentBack(session) || session.showFileHost.agentBack(session) || session.picker.agentBackDocument() { return backReply(("sheet", "")) }
         #endif
         if let cancelled = presenter.menus.agentCancel() { return backReply(("dialog", cancelled ? "" : "the alert is still moving: `clock settle` first")) }
         if let refused = presenter.dialogs.agentCancel() { return backReply(("dialog", refused)) }
@@ -533,7 +533,14 @@ extension Agent {
             switch drawnPlace(node) {
             case .failure(let refusal)?: return ["error": "tap #\(node.id): \(refusal.why)"]
             case .success(let place)?: drawn = box(place.view, region: place.region)
-            case nil: break
+            case nil:
+                // A tablist drawn as a tab bar: the bar places its items in its own room, so a tab is judged at its
+                // item, wherever its hidden box is laid out. What covers the item is not judged.
+                switch tablistBarItem(node) {
+                case .failure(let refusal)?: return ["error": "tap #\(node.id): \(refusal.why)"]
+                case .success(let item)?: drawn = box(item)
+                case nil: break
+                }
             }
             guard let point = tapPoint(req, node: node, drawn: drawn) else {
                 return ["error": "tap #\(req["id"] ?? node.id): no visible text fragment; scroll it into view first"]
