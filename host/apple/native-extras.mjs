@@ -38,6 +38,8 @@ export function repackFrameworkInputs(app) {
 }
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+/** An absent app privacy manifest and a supplied one are distinct inputs to bundle assembly. */
+export const privacyDigest = ({ bytes }) => bytes === null ? null : sha(Buffer.from(bytes, 'base64'));
 const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value ?? null);
 
 export function nativeExtras(app, platform = 'ios', extensions, contractSources = []) {

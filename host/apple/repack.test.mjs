@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { bindingChanges, copyBakedEntryTrees, packagedKinds, purposeOf, repack, repackedBuild, unrebuiltEntry, versionsOf } from './repack.mjs';
 import { frameworkInfo, plistFile } from './assets.mjs';
 import { EXTENSION_KINDS } from './extensions.mjs';
@@ -23,7 +23,9 @@ test.skipIf(process.platform !== 'darwin')('production archives repack Live Acti
     const manifest = JSON.parse(readFileSync(manifestPath));
     const fixture = resolve(root, 'apps/activity-fixture');
     manifest.live_activities = JSON.parse(readFileSync(resolve(fixture, 'app.json'))).live_activities;
-    manifest.deploy = { store: { ios: '0' } };
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const key = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
+    manifest.deploy = { store: { ios: 'A' }, signing: { key: 'fixture', keys: { fixture: key } } };
     manifest.icons = [{ src: 'assets/icon.png', sizes: '1024x1024', type: 'image/png' }];
     const originalId = manifest.app.id, targetId = 'com.example.repacked-activity';
     manifest.host.ios.associatedDomains = ['applinks:before.example.invalid'];
@@ -36,9 +38,10 @@ test.skipIf(process.platform !== 'darwin')('production archives repack Live Acti
     copyFileSync(resolve(fixture, 'activities.contract'), activity);
     ensureShells(app);
 
+    let updateEnv = { EXACT_UPDATE_GENESIS: '1', EXACT_UPDATE_RECEIPT: undefined };
     const command = (program, args, build = '1') =>
       spawnSync(program, args, { cwd: root, encoding: 'utf8', timeout: 1_800_000, maxBuffer: 8 * 1024 * 1024,
-        env: { ...process.env, EXACT_EXPERIMENTAL: '1', EXACT_FEEDBACK: '0', EXACT_UPDATE_TRUST: 'production', EXACT_BUILD_NUMBER: build, EXACT_VERSION: '0.1.0' } });
+        env: { ...process.env, EXACT_EXPERIMENTAL: '1', EXACT_FEEDBACK: '0', EXACT_UPDATE_TRUST: 'production', ...updateEnv, EXACT_BUILD_NUMBER: build, EXACT_VERSION: '0.1.0' } });
     const run = (program, args, build) => {
       const result = command(program, args, build);
       expect(result.status, result.error?.message ?? result.stderr.slice(-5000)).toBe(0);
@@ -75,6 +78,7 @@ let exactModule: ExactModule.Type = FixtureModule.self
     writeFileSync(activity, previous.replace('text label', 'text "Updated departure"'));
     expect(run(process.execPath, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', resolve(dir, 'same-app.ipa'), ...extensions, app], '2')).toContain('repacked from the base');
     manifest.id = manifest.app.id = targetId;
+    manifest.name = manifest.app.name = 'Second Activity';
     manifest.host.ios.associatedDomains = ['applinks:after.example.invalid'];
     manifest.protocol_handlers[0].protocol = targetId + '.callback';
     writeFileSync(manifestPath, JSON.stringify(manifest));
@@ -108,7 +112,9 @@ let exactModule: ExactModule.Type = FixtureModule.self
     }
     const core = 'Frameworks/ExactCore.framework/ExactCore';
     expect(plist(resolve(after, 'Frameworks/ExactCore.framework')).CFBundleIdentifier).toBe(targetId + '.runtime');
-    const compat = JSON.parse(readLinkedSections(resolve(after, core)).compat);
+    expect(info.CFBundleExecutable).not.toBe(plist(before).CFBundleExecutable);
+    expect(readdirSync(resolve(dir, 'repacked.dSYM/Contents/Resources/DWARF'))).toEqual([info.CFBundleExecutable]);
+    const sections = readLinkedSections(resolve(after, core)), compat = JSON.parse(sections.compat);
     expect(compat.embedded.trust).toBe('production');
     expect(compat.inputs.app).toBe(targetId);
     expect(JSON.parse(readFileSync(resolve(after, 'receipt.json')))).toMatchObject({
@@ -139,10 +145,33 @@ let exactModule: ExactModule.Type = FixtureModule.self
     }
     run('codesign', ['--verify', '--deep', '--strict', after]);
 
+    // The second app advances its own signed stream, independently of the base's genesis.
+    const { streamHead, streamIndex } = await import('../../scripts/publisher.mjs');
+    const { canonicalBytes } = await import('../../scripts/deploy-signing.mjs');
+    const bundle = { plan: { ...compat.inputs, sha256: compat.embedded.plan.sha256, bytes: sections.plan },
+      assets: compat.embedded.assets.map(card => ({ ...card, bytes: readFileSync(resolve(after, card.name)) })) };
+    const envelope = streamHead({ app: { id: targetId, displayName: manifest.name }, bundle,
+      stream: { compatibilityId: compat.id, channel: 'prod' }, seq: 7, release: 'fixture' });
+    envelope.signature = { keyId: 'fixture', ed25519: sign(null, canonicalBytes(envelope), privateKey).toString('base64') };
+    const record = resolve(dir, 'publisher.json');
+    writeFileSync(record, JSON.stringify({ envelope, assets: JSON.parse(streamIndex(bundle).bytes) }));
+    updateEnv = { EXACT_UPDATE_RECEIPT: record, EXACT_UPDATE_GENESIS: undefined, EXACT_BAKE_ANALYSIS: '1' };
+    const release = resolve(dir, 'release.ipa');
+    const withOutput = path => repackArgs.map(arg => arg === output ? path : arg);
+    run(process.execPath, withOutput(release), '4');
+    const published = unpack(release, resolve(dir, 'release'));
+    expect(JSON.parse(readLinkedSections(resolve(published, core)).compat).embedded).toMatchObject({
+      genesis: false, seq: 7, entryDigest: createHash('sha256').update(canonicalBytes(envelope)).digest('hex'),
+    });
+    const privacy = resolve(app, 'PrivacyInfo.xcprivacy'), rejected = resolve(dir, 'refused.ipa');
+    writeFileSync(privacy, plistFile({ NSPrivacyTracking: true }));
+    const disclosure = command(process.execPath, withOutput(rejected), '4');
+    expect(disclosure.status).toBe(3);
+    expect(disclosure.stderr).toContain("the app's privacy manifest changed");
+    rmSync(privacy);
     const slice = readdirSync(vendorInput).find(entry => entry.startsWith('ios-'));
     writeFileSync(resolve(vendorInput, slice, 'FixtureVendor.framework/fixture.txt'), 'changed vendor resource\n');
-    repackArgs[repackArgs.indexOf(output)] = resolve(dir, 'changed-vendor.ipa');
-    const changed = command(process.execPath, repackArgs, '4');
+    const changed = command(process.execPath, withOutput(rejected), '4');
     expect(changed.status).toBe(3);
     expect(changed.stderr).toContain("the app's prebuilt framework inputs changed");
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -157,6 +186,15 @@ test('an app with its own icons repacks onto a base drawn with others', () => {
   expect(bindingChanges(template, compat({ app: 'com.example.photos' }))).toEqual([]);
   // The plan's and assets' digests are the bundle's own.
   expect(bindingChanges(template, compat({ app: 'dev.exact.template', icons: ['icon.png'] }, { embedded: { trust: 'development', plan: 'p2', assets: 'a2' } }))).toEqual([]);
+});
+
+test('a published archive can advance its stream while preserving the embedded rollback floor', () => {
+  const archived = (seq, entryDigest, id = 'same') => ({ ...template, id, embedded: { trust: 'production', seq, entryDigest, genesis: seq === 0 } });
+  const base = archived(3, 'a');
+  expect(bindingChanges(base, archived(4, 'b'))).toEqual([]);
+  expect(bindingChanges(base, archived(0, null))).toContain('embedded update sequence');
+  expect(bindingChanges(base, archived(3, 'b'))).toContain('embedded update sequence');
+  expect(bindingChanges(base, archived(0, null, 'other'))).toEqual([]);
 });
 
 test('a new version or build number repacks, and frameworks take the one they are given', () => {

@@ -25,21 +25,15 @@
 // base's (the Contract changed what the binary must provide: grants, executors, App Intents faces), and changed Swift
 // module inputs (native-extras.mjs).
 //
-// An app with widgets or Live Activities links its plan into its own copy of ExactCore, not its executable
-// (widgets.mjs placeCoreFramework). It repacks only while what its extension's
-// binary is generated from is the base's (receipt `build.widgets`, widgets.mjs widgetsDigest): ExactCore's sections are
+// An app with widgets or Live Activities links its plan into its own copy of ExactCore (widgets.mjs placeCoreFramework).
+// The extension's compiled inputs must match the base (receipt `build.widgets`, widgets.mjs widgetsDigest): ExactCore's sections are
 // refitted; the bake's entry trees (plans/, typescript/, activities/) are written into the extension, as into every
 // app's bundle; the app's widget keys (ExactWidgetGeneration, ExactKeychainAccessGroup, ExactWidgetTypeScript) and the
 // extension's Info.plist are written as a full build writes them; and ExactCore and the extension are signed again.
 //
-// The base may be another app's (for example a template built once from `exact new`): the app's identity
-// (its id and name) reaches no compiled code, only the bundle, executable and framework names and Info.plists,
-// entitlements, the receipt, the signatures and compat.json's `inputs.app`, all of which this writes again. Nor do its
-// grants: what they link is `inputs.linked` (a development archive links every capability), they are enforced at run
-// time from the fitted compat.json, and what they reach (usage keys, entitlements) is written again here. Nor do its
-// icons: `inputs.icons` names the manifest's icon files only so that a new icon is a new binary cohort (an update
-// cannot redraw one); no compiled code reads it, and the icons themselves (Assets.car, AppIcon*.png, CFBundleIcons)
-// are drawn again here, as a full build draws them. compat.json's other inputs must still be the base's.
+// Cross-app production repacks validate both apps' linked TypeScript, compare the generated Rust Cargo compiles,
+// and rewrite the target app's bytecode, compatibility receipt, icons, bundle identity and entitlements. A change to
+// native grants or a reference to the base app ID outside the replaced sections requires a full production build.
 import { experimental, spawnSync } from './toolchain.mjs';
 import { appleCargo } from '../../scripts/cargo-check.mjs';
 import { createHash } from 'node:crypto';
@@ -52,21 +46,22 @@ import { modulePlist } from './plist.mjs';
 import { awaitBuildOutput, bakedBackendOrigin, bakeOutput, bakeWatchEnv, developmentBuildEnv, appleExecutableName, gpuModules, HOST_DEV, resolveApp, verifyBakeFiles } from '../../scripts/app.mjs';
 import { HOST_MACOS, withHostDeployment } from '../../scripts/filesystem.mjs';
 import { prepareRustBundle, nativeSource } from '../../scripts/rust.mjs';
-import { bakeOutside, bakedEntryAssets, linkedInputs } from '../../scripts/linked-plan.mjs';
+import { bakeOutside, bakedEntryAssets, compiledBakeInputs, linkedInputs } from '../../scripts/linked-plan.mjs';
 import { bakedSettings } from '../../js/bake/src/__exact_env.mjs';
 import { copyWidgetFonts, hasEntries, platformWidgetEntries, widgetExtensionInfo, widgetId, widgetsDigest } from './widgets.mjs';
 import { EXTENSION_KINDS, extensionKinds, notificationService, withoutExtensions } from './extensions.mjs';
-import { appleAssetsKey, bakedAssetInputs, frameworkInfo, frameworkVersions, iosAssets, plistFile } from './assets.mjs';
+import { appleAssetsKey, bakedAssetInputs, iosExecutableRefusal, frameworkInfo, frameworkVersions, iosAssets, plistFile } from './assets.mjs';
 import { buildInfo } from './buildinfo.mjs';
 import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, machoUuid, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
-import { nativeExtras, repackFrameworkInputs } from './native-extras.mjs';
+import { capturePrivacyManifest } from './privacy.mjs';
+import { nativeExtras, repackFrameworkInputs, privacyDigest } from './native-extras.mjs';
 import { signsGrant } from './presence.mjs';
 import { renameZipPrefix } from './zip-rename.mjs';
 import { listAssets } from '../web/serve.mjs';
 import { thinTextures } from '../../scripts/texture-families.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-/** What a repack makes: an iPhone development archive, or (--simulator) an iOS simulator development build. */
+/** The device archive and simulator build destinations accepted by repack. */
 const DEVICE = { device: true, target: 'aarch64-apple-ios', sdk: 'iphoneos', platform: 'iPhoneOS', destination: 'ios' };
 const SIMULATOR = { device: false, target: iosTarget, sdk: 'iphonesimulator', platform: 'iPhoneSimulator', destination: 'ios-simulator' };
 export class RepackRefused extends Error { constructor(why) { super(`repack refused: ${why}`); } }
@@ -110,10 +105,14 @@ export function copyBakedEntryTrees(baked, compat, destination) {
 /** compat.json's parts the binary acts on: what it was built to provide (`inputs`, but for the app's identity and
  * grants), its target and trust. A plan-only change leaves all of them as they were. */
 const BINDING = ['inputs', 'target', 'embedded'];
-/** `embedded`'s digests of the plan, each entry's plan and the bundle's assets are the bundle's own: they move with every
- * plan edit, and repack writes the plans again. So are its version and build number: no compiled code reads them (the
- * app reads Info.plist's), and repack writes them again in compat.json, Info.plist and each framework's Info.plist. */
-const bindingOf = (compat, key) => key === 'embedded' && compat.embedded && typeof compat.embedded === 'object' ? (({ plan: _p, plans: _ps, assets: _a, version: _v, buildNumber: _b, ...rest }) => rest)(compat.embedded) : key === 'inputs' && compat.inputs && typeof compat.inputs === 'object' ? withoutApp(compat.inputs) : compat[key] ?? null;
+/** The target bake supplies the plans, assets, version and signed stream position. The retained binary supplies
+ * the remaining embedded capabilities and the compatible native inputs. */
+const bindingOf = (compat, key) => {
+  if (key === 'inputs' && compat.inputs) return withoutApp(compat.inputs);
+  if (key !== 'embedded' || !compat.embedded) return compat[key] ?? null;
+  const { plan, plans, assets, version, buildNumber, seq, entryDigest, genesis, ...native } = compat.embedded;
+  return native;
+};
 /** compat.json's inputs but for the app's identity, its icons and its grants, which reach no compiled code
  * (`inputs.linked` says what the grants link; the icons are bundle resources repack draws again): the base may be
  * another app's, such as a template built with the placeholder icon. */
@@ -122,18 +121,27 @@ export const withoutApp = ({ app: _app, icons: _icons, grantCeiling: _c, rustGra
 export const bindingChanges = (baseCompat, compat) => {
   const differs = BINDING.filter(key => canonical(bindingOf(baseCompat, key)) !== canonical(bindingOf(compat, key)));
   const fields = differs.includes('inputs') ? Object.keys(withoutApp({ ...baseCompat.inputs, ...compat.inputs })).filter(key => canonical(baseCompat.inputs?.[key] ?? null) !== canonical(compat.inputs?.[key] ?? null)).map(key => `inputs.${key}`) : [];
-  return [...fields, ...differs.filter(key => key !== 'inputs')];
+  const changes = [...fields, ...differs.filter(key => key !== 'inputs')];
+  const from = baseCompat.embedded, to = compat.embedded;
+  if (from?.trust === 'production' && baseCompat.inputs?.app === compat.inputs?.app && baseCompat.id === compat.id
+      && (baseCompat.delivery?.channel ?? 'prod') === (compat.delivery?.channel ?? 'prod')
+      && (to?.seq < from.seq || (to?.seq === from.seq && to?.entryDigest !== from.entryDigest)))
+    changes.push('embedded update sequence');
+  return changes;
 };
 
 /** These claims are written into the target bundle's metadata and entitlements. App-relative protocols still
  * have to use the same route and suffix for both app IDs. */
-function crossAppBindings(compat) {
-  const { app, capabilities, protocolHandlers, ...inputs } = compat.inputs;
+function crossAppBindings(compat, bytecode) {
+  const { app, capabilities, protocolHandlers, typescriptModule, ...inputs } = compat.inputs;
+  // The linked bytecode carries the app ID. Both bakes must still compile the same Rust.
+  if (typescriptModule !== undefined && typescriptModule !== createHash('sha256').update(bytecode).digest('hex'))
+    refuse("the linked TypeScript does not match its compatibility input");
   const { associatedDomains: _domains, ...linked } = capabilities ?? {};
   const handlers = protocolHandlers?.map(({ protocol, ...handler }) => ({
     ...handler, protocol: protocol.startsWith(app + '.') ? { appSuffix: protocol.slice(app.length) } : protocol,
   }));
-  return { ...compat, inputs: { ...inputs, app, capabilities: linked, ...(handlers ? { protocolHandlers: handlers } : {}) } };
+  return { ...compat, inputs: { ...inputs, app, capabilities: linked, ...(typescriptModule !== undefined ? { typescriptModule: true } : {}), ...(handlers ? { protocolHandlers: handlers } : {}) } };
 }
 
 /** A base's version and build number, from its Info.plist (XML as plistFile writes it), as frameworkInfo takes them. */
@@ -186,13 +194,16 @@ function rejectCompiledIdentity(binary, baseId, allowLinked = false) {
 }
 
 function copyMatchingSymbols(from, to, base, binary) {
-  cpSync(from, to, { recursive: true });
-  const dwarf = resolve(to, 'Contents/Resources/DWARF');
-  const files = readdirSync(dwarf);
+  const dwarf = 'Contents/Resources/DWARF';
+  if (!existsSync(resolve(from, dwarf))) refuse(`missing dSYM for ${basename(base)}: ${basename(from)}`);
+  const files = readdirSync(resolve(from, dwarf));
   if (files.length !== 1) refuse(`${basename(from)} must contain one DWARF image`);
-  const before = machoUuid(base), after = machoUuid(binary);
+  cpSync(from, to, { recursive: true });
+  const image = resolve(to, dwarf, files[0]);
   // Fitting replaces data at reserved offsets. The original DWARF still describes the same instructions.
-  machoUuid(resolve(dwarf, files[0]), before, after);
+  try { machoUuid(image, machoUuid(base), machoUuid(binary)); }
+  catch (error) { if (error.code) throw error; refuse(error.message); }
+  if (basename(base) !== basename(binary)) renameSync(image, resolve(to, dwarf, basename(binary)));
 }
 
 export async function repack(args) {
@@ -220,6 +231,7 @@ export async function repack(args) {
   if (app.manifest.share_target) refuse('a share extension is a second bundle');
   if (app.hasGpu || gpuModules(app.manifest).length) refuse('a GPU crate is part of the bundle\'s native build');
   if (existsSync(resolve(app.dir, 'data/Cargo.toml'))) refuse('an app with a Rust data crate bakes with its own compiled code');
+  if (production && app.manifest.host?.ios?.resources?.length) refuse('an app with native resource trees builds in full');
   if (existsSync(resolve(app.dir, 'library')) || app.manifest.library) refuse('a package framework builds in full');
   if (!made.device && widgets) refuse('a simulator build with widgets or Live Activities builds in full');
 
@@ -233,7 +245,10 @@ export async function repack(args) {
   const sdk = tool('xcrun', ['--sdk', SDK_NAME, '--show-sdk-path']).stdout.trim();
   let env = withHostDeployment({ ...process.env, ...developmentBuildEnv(), EXACT_WIDGET_GALLERY: '0', SDKROOT: sdk, MACOSX_DEPLOYMENT_TARGET: process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS,
     IPHONEOS_DEPLOYMENT_TARGET: compiledTargets(app, trust).ios, EXACT_APPLE_LINK: production ? 'plan' : 'all', EXACT_APPLE_EXTENSIONS: [...packaged].join(',') });
-  if (production) env.EXACT_UPDATE_TRUST = 'production';
+  if (production) {
+    env.EXACT_UPDATE_TRUST = 'production';
+    delete env.EXACT_BAKE_ANALYSIS;
+  }
   else if (env.EXACT_UPDATE_TRUST !== 'development') refuse('a production archive needs --production');
   env.CARGO_TARGET_DIR = app.target; env.EXACT_BAKE_OUTPUT = bakeOutput(app, env);
   mkdirSync(env.EXACT_BAKE_OUTPUT, { recursive: true });
@@ -249,6 +264,8 @@ export async function repack(args) {
   const plan = readFileSync(resolve(baked, 'app.plan')), compatText = readFileSync(resolve(baked, 'compat.json')), compat = JSON.parse(compatText);
   const bytecode = existsSync(resolve(baked, 'app.hbc')) ? readFileSync(resolve(baked, 'app.hbc')) : refuse('the bake made no module bytecode');
   if (compat.target !== TARGET || compat.inputs?.platform !== 'ios' || compat.inputs?.app !== app.id) throw new Error('the bake names another target, platform or app');
+  if (production && (compat.embedded?.analysis || !Number.isSafeInteger(compat.embedded?.seq) || compat.embedded.seq < 0))
+    refuse('a production repack needs a release bake with an embedded update sequence');
   const graph = JSON.parse(readFileSync(resolve(baked, 'artifacts.json'), 'utf8'));
   mark('bake');
 
@@ -262,6 +279,7 @@ export async function repack(args) {
     // appleExecutableName(app, true), expo/exact#467: " App" after a name the bundle root reserves): an
     // app named with an accent ("Caf\u00e9") otherwise looks up and writes an NFC name the base bundle never had.
     const name = basename(paths.bundle), executable = appleExecutableName(app, true);
+    iosExecutableRefusal(app.manifest, executable);
     // The bundle and executable are named after the app: a base of another app's (or one renamed since) is renamed.
     const base = resolve(work, 'Payload', apps[0]);
     const baseName = apps[0] === name ? executable : (/<key>CFBundleExecutable<\/key>\s*<string>([^<]+)<\/string>/.exec(readFileSync(resolve(base, 'Info.plist'), 'utf8'))?.[1] ?? refuse('the base bundle names no executable')).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
@@ -279,7 +297,7 @@ export async function repack(args) {
     const baseId = baseCompat.inputs?.app;
     const crossApp = production && baseId !== app.id && args.includes('--cross-app');
     if (production && baseId !== app.id && !crossApp) refuse('a production repack needs --cross-app to change the app ID');
-    const changes = crossApp ? bindingChanges(crossAppBindings(baseCompat), crossAppBindings(compat)) : bindingChanges(baseCompat, compat);
+    const changes = crossApp ? bindingChanges(crossAppBindings(baseCompat, was.bytecode), crossAppBindings(compat, bytecode)) : bindingChanges(baseCompat, compat);
     if (production) for (const key of ['grantCeiling', 'rustGrants', 'javascriptGrants']) {
       if (canonical(baseCompat.inputs[key]) !== canonical(compat.inputs[key])) changes.push(`inputs.${key}`);
     }
@@ -293,7 +311,11 @@ export async function repack(args) {
           || baseCompat.embedded?.trust !== trust || compat.embedded?.trust !== trust)
         refuse('the production base receipt must match its native image and retain production trust');
       tool('codesign', ['--verify', '--deep', '--strict', base]);
-      if ((crossApp || prebuilt) && canonical(repackFrameworkInputs(app)) !== canonical(prebuilt?.inputs ?? []))
+      if (!baseReceipt.build.compiledBake || baseReceipt.build.compiledBake !== compiledBakeInputs(baked)?.key)
+        refuse("the bake's compiled Rust inputs changed or were not recorded by the base");
+      if (baseReceipt.build.privacyManifest !== privacyDigest(capturePrivacyManifest(resolve(app.dir, 'PrivacyInfo.xcprivacy'))))
+        refuse("the app's privacy manifest changed");
+      if (!prebuilt || canonical(repackFrameworkInputs(app)) !== canonical(prebuilt.inputs))
         refuse("the app's prebuilt framework inputs changed");
     }
     if (!baseReceipt.build?.nativeExtras) refuse('the base build recorded no Swift module digest (built before repacks)');
@@ -306,7 +328,8 @@ export async function repack(args) {
     if (baseBundleId !== baseCompat.inputs?.app) refuse(`the base bundle is ${baseBundleId ?? 'unnamed'}, not the app its plan names (${baseCompat.inputs?.app})`);
     const differs = widgets && widgetBaseRefusal({ app: app.id, digest: widgetsDigest(app, [...packaged]) }, { app: baseId, digest: baseReceipt.build.widgets, alarm: basePlist.includes('<key>ExactAlarmCountdown</key>') }, { crossApp });
     if (differs) refuse(differs);
-    if (crossApp && existsSync(resolve(base, 'Metadata.appintents'))) refuse('an archive with native App Intents metadata builds in full across app IDs');
+    if (crossApp && [base, resolve(base, WIDGET_EXTENSION)].some(owner => existsSync(resolve(owner, 'Metadata.appintents'))))
+      refuse('an archive with native App Intents metadata builds in full across app IDs');
     if (crossApp && widgets) {
       if (readPlist(resolve(base, WIDGET_EXTENSION, 'Info.plist')).CFBundleIdentifier !== widgetId({ id: baseId })
           || readPlist(resolve(base, dirname(CORE), 'Info.plist')).CFBundleIdentifier !== `${baseId}.runtime`)
