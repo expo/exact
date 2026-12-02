@@ -119,3 +119,11 @@ section with no such sentence takes the first sentence of each item of its list,
 180 characters. A sentence over 180 characters ends at its last full stop that fits, or is cut.
 `bun run build` stops when two pages share a description, or when one is under 40 characters or
 ends with a colon. It names each page whose description is cut and carries on.
+
+## Markdown parity
+
+A page's Markdown carries everything that its HTML says. HTML that only a reader in a browser needs
+carries `data-markdown-ignore`: the hidden agent note, the prompt card's title and subtitle, and the
+previous and next links. `app.json` declares the word under `data`, as the build requires for each
+`data-*` word. afdocs' `markdown-content-parity` skips an element with the attribute, so it compares
+the content alone. Give new HTML-only text of this kind the same attribute.
