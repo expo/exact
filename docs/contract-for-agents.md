@@ -2942,14 +2942,16 @@ has no bounce: `contract vocab -exact-max-zoom` says what each host lacks.
 
 A vertical `list virtualized=true` takes `reorderdrop`. A grouped settings list
 (`appearance="auto"` or `listStyle="inset-grouped"`) also takes it when all
-its rows are mounted. Each handle names the list with `reorderFor`. A settings
-row moves within its own section. Its action gets the next keyed row in that
-section, or `none` at the end. Both event IDs name the settings list.
-Virtualized lists that share a `reorderGroup`
-(each with a `reorderdrop`, an `id` and string keys) exchange rows: the drop
-fires once, on the list the row lands in, with the dragged row's key, then the
-key it lands before (`none` at the end) and, for an action taking one more
-parameter, `ReorderEvent { from, to }`. The action decides where the row goes: a board whose cards join the bottom
+its rows are mounted. Key the rows by strings: the action receives their keys
+as strings, and the compiler refuses a reorder row's `for` keyed by another
+type. Each handle names the list with `reorderFor`. A settings row moves within
+its own section. Its action gets the next keyed row in that section, or `none`
+at the end. Both event IDs name the settings list.
+Virtualized lists that share a `reorderGroup` (each with a `reorderdrop` and an
+`id`) exchange rows. The drop fires once on the list the row lands in, with
+the dragged row's key, then the key it lands before (`none` at the end) and,
+for an action taking one more parameter, `ReorderEvent { from, to }`.
+The action decides where the row goes: a board whose cards join the bottom
 of the column they are dropped on ignores that key when `from != to`. A board
 has columns in a horizontal `scroll`, each with a header, a grouped list and
 a quick-add. Give the list `flex=1 min-height=…` so its scroll box fills the
@@ -6167,9 +6169,14 @@ On iOS and Android, a native menu button's second `text` is its subtitle.
 In a custom `button`, two block texts in a block button or two texts in a flex
 column supply the title and subtitle. The second may sit inside an `if`.
 Side-by-side texts or an absolutely positioned count form one title.
+In a custom `button` on iOS and macOS, a text that is `display="none"` or
+`aria-hidden` is in neither, and a button left with no words is titled by its
+`aria-label`.
 On Android a checked item keeps its symbol leading and shows the check trailing.
-Without a symbol, the check is leading. An Android menu button’s `aria-label` names
-the action for accessibility. Otherwise the reader uses its exposed text, falling
+Without a symbol, the check is leading. A menu button’s `aria-label` names its
+item for accessibility on iOS and Android, except an iOS row that opens a
+submenu, which UIKit reads from the title and subtitle it shows. Without an
+`aria-label`, Android’s reader uses the exposed text, falling
 back to the painted title and subtitle when all the text is decorative.
 Windows window and status menu flyouts draw only the title line. When a checked
 item has a symbol, the flyout shows the symbol alone.
@@ -6637,8 +6644,11 @@ it, so the shortfall is what the zoomed visual viewport leaves of that height,
 itself (its `height` is the shorter one) and nothing covers it: 0. Safari's keys
 shrink only the visual viewport, so there `keyboardHeight` is that shortfall, and
 a root that says `resizes-content` takes the visual viewport's height while the
-page is unzoomed and the document does not scroll. It is 0 with no
-keyboard, and on macOS, desktop Linux and Windows. On a native host it changes in
+page is unzoomed and the document does not scroll. While Safari's keys are up over
+such a root, its tab bar along the bottom is hidden, as the keys cover a tab bar on
+iOS, and the box above it ends at the keys; Chromium's resized page keeps the bar
+above them. `keyboardHeight` is 0 with no keyboard, and
+on macOS, desktop Linux and Windows. On a native host it changes in
 the commit that shrinks the viewport, so `height + keyboardHeight` holds still
 while the keys move; on the web the sum moves with the keys.
 With a hardware keyboard iOS still shows a short bar of its own, and this is
@@ -9256,7 +9266,10 @@ string from state or data also `cursive`, `fantasy`, `math`, `emoji`,
 `ui-monospace`, `serif` for `ui-serif`, and `system-ui, sans-serif` for
 `ui-sans-serif` and `ui-rounded`. So `ui-sans-serif, Inter, ui-rounded` is
 served as `ui-sans-serif, Inter, ui-rounded, system-ui, sans-serif`, and a
-browser that knows no `ui-*` generic tries Inter before the fallback. A literal
-`-apple-system` is `system-ui` on every host, the web included; a string from
-state or data keeps it on the web, where a browser that does not know it tries
-the next family.
+browser that knows no `ui-*` generic tries Inter before the fallback.
+
+An unquoted `-apple-system` is WebKit's name for the system face. It reaches the
+web as written, literal or from state or data, and a browser that does not know
+it tries the next family: `-apple-system, Arial, sans-serif` draws Arial in
+Chrome on Windows. On a native host it is the system face, as `system-ui` is.
+Quoted, it is a family's name, and no `font` declaration may take it.
