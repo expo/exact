@@ -56,7 +56,7 @@ impl<D: DataSource> Presenter<D> {
         };
         let poses = self.shift_poses(self.host.now(), shift.sheet);
         // A route in a sheet lies at its frame in its block, at the sheet's origin
-        let block = (shift.sheet.and_then(|m| self.sheet_origin(m))).unwrap_or_default();
+        let block = (shift.sheet.and_then(|m| self.sheet_block_origin(m))).unwrap_or_default();
         let kernel = self.host.kernel();
         for f in &mut self.brush.shared.frames {
             let mut route = kernel.node_by_key(f.to);

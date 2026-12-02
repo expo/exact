@@ -185,9 +185,6 @@ pub(crate) struct Pane {
 #[derive(Default)]
 pub(crate) struct Kept {
     routes: HashMap<NodeKey, KeptRoute>,
-    /// The stage's route in a block and its block, around its border box: the route paints its colour over all of it
-    /// (`stage_route`).
-    canvas: Option<(ViewId, Rect4)>,
     /// The live walk's ancestors and their children's spaces. Recording a
     /// drawing leaves these alone: its placement is the live walk's.
     spaces: Vec<(ViewId, Transform)>,
@@ -364,24 +361,6 @@ impl Painter {
     /// Where a kept route's border box sits in the page.
     pub(crate) fn kept_placement(&self, key: NodeKey) -> Option<Transform> {
         self.kept.routes.get(&key).map(|route| route.placement)
-    }
-
-    /// A controller view's canvas (LLP 1123 D3): the stage's route in a block paints its colour `background` over its
-    /// whole block, once, and none in its box.
-    pub(super) fn canvas(
-        &mut self,
-        id: ViewId,
-        paints: bool,
-        background: &mut [u8; 4],
-        ts: Transform,
-    ) {
-        let Some((_, canvas)) = self.kept.canvas.filter(|(at, _)| *at == id && paints) else {
-            return;
-        };
-        if background[3] > 0 {
-            self.backend.fill(&Shape::rect(canvas), *background, ts);
-        }
-        *background = [0; 4];
     }
 
     /// Where a kept route's border box lay in its block (`Place::Block`).
@@ -924,9 +903,6 @@ impl Painter {
             Place::Block { .. } => snapped,
         };
         let ts = place.at(in_block);
-        let size = walk.scene.kernel.host_block_size(id);
-        let canvas = size.filter(|_| matches!(place, Place::Block { .. }));
-        self.kept.canvas = canvas.map(|(w, h)| (id, (-in_block.0, -in_block.1, w, h)));
         self.without_grid(suspend(ts), |painter| {
             let at = painter.drawn_offset(frame);
             painter.node_at(walk, id, ts, at, None);
@@ -934,7 +910,6 @@ impl Painter {
                 painter.keep_route(walk, id, ts, at, None, in_block);
             }
         });
-        self.kept.canvas = None;
     }
 
     /// Whether `id` stands on a sheet's ground, with no background unless
