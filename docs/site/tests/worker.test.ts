@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { prefersMarkdown as serverPrefersMarkdown } from '../../../scripts/origin.mjs';
+import { site as siteConfig } from '../constants/site.ts';
 import createWorker, { prefersMarkdown } from '../worker/index.ts';
 
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
@@ -167,6 +168,16 @@ test('a request that is not a GET or a HEAD is not negotiated', async () => {
   expect([response.status, response.headers.get('Vary'), await response.text()]).toEqual([200, null, 'start page']);
   const missing = await worker.fetch(new Request('https://docs.example.com/nope', { method: 'POST', headers: asksJson }), env);
   expect([missing.status, missing.headers.get('Content-Type'), missing.headers.get('Vary'), await missing.text()]).toEqual([404, HTML['Content-Type'], null, 'not found page']);
+});
+
+test('a page\'s Markdown copy names the page as its canonical URL, and other Markdown files name none', async () => {
+  const link = async (path: string, method = 'GET') => (await worker.fetch(new Request(`https://docs.example.com${path}`, { method }), env)).headers.get('Link');
+  const canonical = (path: string) => (siteConfig.origin ? `<${siteConfig.origin}${path}>; rel="canonical"` : null);
+  for (const method of ['GET', 'HEAD']) {
+    expect(await link('/start.md', method)).toBe(canonical('/start'));
+    expect(await link('/index.md', method)).toBe(canonical('/'));
+  }
+  for (const path of ['/sitemap.md', '/404.md', '/nope.md']) expect([path, await link(path)]).toEqual([path, null]);
 });
 
 test('the worker and the server read Accept alike', () => {

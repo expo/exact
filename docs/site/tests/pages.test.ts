@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { site as siteConfig } from '../constants/site.ts';
 import pages from '../content/pages.json';
 import { bySection } from '../tools/page-lists.ts';
 import { promptOf } from '../tools/prompts.ts';
@@ -153,6 +154,8 @@ test('Markdown, the worker and the files it does not see', async () => {
     .toEqual([200, 'text/markdown; charset=utf-8', 'Accept, User-Agent', link, '/llms.txt', 'noindex']);
   expect((await response.text()).startsWith('---\ntitle: ')).toBe(true);
   expect(await get('/start.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  const copy = await fetch(`${origin}/start.md`);
+  expect(copy.headers.get('Link')).toBe(siteConfig.origin ? `${link}, <${siteConfig.origin}/start>; rel="canonical"` : link);
   expect(await get('/nope.md')).toEqual({ status: 404, type: 'text/markdown', location: null });
 
   const file = await fetch(`${origin}/app.plan`);
