@@ -143,6 +143,43 @@ impl<D: DataSource> Runner<D> {
         self.commit_router(change);
         self.retire_holds();
         self.note_receipt(&receipt);
+        // Recycle pure scalar paint/transform patch boxes so per-frame updates
+        // avoid allocating fresh `Box<StyleProps>` values.
+        const MAX_PATCH_POOL: usize = 512;
+        if self.patch_pool.len() < MAX_PATCH_POOL {
+            let mut scalar = exact_kernel::StyleMask::EMPTY;
+            scalar.set(exact_kernel::StyleId::Translate);
+            scalar.set(exact_kernel::StyleId::TranslatePercent);
+            scalar.set(exact_kernel::StyleId::TranslateZ);
+            scalar.set(exact_kernel::StyleId::Opacity);
+            scalar.set(exact_kernel::StyleId::Rotate);
+            scalar.set(exact_kernel::StyleId::RotateAxis);
+            scalar.set(exact_kernel::StyleId::Scale);
+            for op in ops {
+                if self.patch_pool.len() >= MAX_PATCH_POOL {
+                    break;
+                }
+                if let exact_kernel::Op::SetStyle { mut patch, .. } = op {
+                    let affected = patch.mask.union(patch.written);
+                    if !affected.is_empty()
+                        && affected.minus(scalar).is_empty()
+                        && patch.relative.is_empty()
+                    {
+                        patch.translate = exact_kernel::style::Vec2::default();
+                        patch.translate_percent = exact_kernel::style::Vec2::default();
+                        patch.translate_z = 0.0;
+                        patch.opacity = 1.0;
+                        patch.rotate = 0.0;
+                        patch.rotate_axis = Default::default();
+                        patch.scale = exact_kernel::style::Vec2 { x: 1.0, y: 1.0 };
+                        patch.mask = exact_kernel::StyleMask::EMPTY;
+                        patch.written = exact_kernel::StyleMask::EMPTY;
+                        debug_assert_eq!(*patch, exact_kernel::StyleProps::default());
+                        self.patch_pool.push(patch);
+                    }
+                }
+            }
+        }
         Ok(receipt)
     }
 }

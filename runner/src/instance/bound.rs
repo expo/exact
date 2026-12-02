@@ -8,12 +8,12 @@ impl NodeInst {
     /// for the plan's life in [`SiteIndex::constants`], not per instance.
     #[inline]
     pub(super) fn slot(sites: &SiteIndex, row: &exact_plan::NodesRow, i: usize) -> usize {
-        let start = row.bindings.start as usize;
-        (sites.data.nonconst_prefix[start + i] - sites.data.nonconst_prefix[start]) as usize
+        sites.data.binding_slots[(row.bindings.start + i as u32) as usize] as usize
     }
 
+    #[inline]
     pub(super) fn constant(sites: &SiteIndex, row: &exact_plan::NodesRow, i: usize) -> bool {
-        sites.data.deps.bindings[(row.bindings.start + i as u32) as usize].is_constant()
+        sites.data.binding_slots[(row.bindings.start + i as u32) as usize] == u32::MAX
     }
 
     /// Record what a nonconstant binding last emitted.
@@ -77,29 +77,6 @@ impl NodeInst {
         fallback
     }
 
-    /// Style rows that have more than one binding on `row` (an implied
-    /// fallback under an authored conditional binding).
-    pub(super) fn layered_styles(
-        plan: &Plan,
-        row: &exact_plan::NodesRow,
-    ) -> exact_kernel::StyleMask {
-        let mut seen = exact_kernel::StyleMask::default();
-        let mut layered = exact_kernel::StyleMask::default();
-        for b in row.bindings.iter() {
-            let b = plan.binding(b);
-            if b.kind == BindingKind::Style {
-                if let Some(style) = exact_kernel::StyleId::from_bit(b.id as u32) {
-                    if seen.has(style) {
-                        layered.set(style);
-                    } else {
-                        seen.set(style);
-                    }
-                }
-            }
-        }
-        layered
-    }
-
     /// Emit one evaluated style binding (`i`) onto `patch` or `u.ops`.
     pub(super) fn apply_style_binding(
         &mut self,
@@ -138,7 +115,7 @@ impl NodeInst {
             self.unthemed(u, i, style);
             return Ok(());
         }
-        let p = patch.get_or_insert_with(Box::default);
+        let p = patch.get_or_insert_with(|| u.patch_pool.pop().unwrap_or_default());
         let (family_value, family_id) =
             bridge::family_binding(plan, u.fonts.as_deref(), binding, value);
         // A row a runtime family or a refusal sets reads no token:
@@ -303,6 +280,70 @@ impl NodeInst {
     }
 }
 
+impl NodeInst {
+    /// True when a `TranslatePercent`/`TranslateZ` row shares its bytecode with
+    /// this node's `Translate` row (`dup_translate`), `Translate` already
+    /// validated the value on this pass, and both the prior and new raw strings
+    /// are plain 2D pixel translates (so percent and z stay 0).
+    ///
+    /// Relies on length tokens (`theme::measured` / `metrics::of`) never
+    /// expanding to percentages (`forma/src/measure.rs`). If the prior value
+    /// was invalid (leaving the row cleared) yet matched `is_plain_2d_translate`,
+    /// skipping leaves the row cleared instead of setting `(0, 0)`, which has
+    /// the same computed value.
+    pub(super) fn skip_zero_translate(
+        &self,
+        fresh: bool,
+        forced: bool,
+        dup_translate: bool,
+        patch: Option<&StyleProps>,
+        value: &Value,
+        slot: Option<usize>,
+    ) -> bool {
+        let skip = !fresh
+            && !forced
+            && dup_translate
+            && patch.is_some_and(|p| p.mask.has(exact_kernel::StyleId::Translate))
+            && value.as_str().is_some_and(is_plain_2d_translate)
+            && slot.is_some_and(|s| {
+                self.last.as_ref().expect("binding slots")[s]
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .is_some_and(is_plain_2d_translate)
+            });
+        #[cfg(debug_assertions)]
+        if skip {
+            if let Some(text) = value.as_str() {
+                if let Some((_, pct)) = exact_kernel::style::space::translate(text) {
+                    debug_assert_eq!(pct, exact_kernel::style::Vec2::default());
+                }
+            }
+        }
+        skip
+    }
+}
+
+/// True when `s` is a plain 2D pixel translate (no `%`, no `calc(...)`, 1 or 2 tokens).
+pub(super) fn is_plain_2d_translate(s: &str) -> bool {
+    let mut tokens = 0u32;
+    let mut in_ws = true;
+    for &b in s.as_bytes() {
+        if b == b'%' || b == b'(' {
+            return false;
+        }
+        if b.is_ascii_whitespace() {
+            in_ws = true;
+        } else if in_ws {
+            tokens += 1;
+            if tokens > 2 {
+                return false;
+            }
+            in_ws = false;
+        }
+    }
+    tokens >= 1
+}
+
 /// The string node `n`'s `prop` is bound to, when that binding is a literal.
 pub(super) fn literal_str(plan: &Plan, n: NodesId, prop: exact_kernel::PropId) -> Option<&str> {
     plan.node(n).bindings.iter().find_map(|b| {
@@ -312,4 +353,111 @@ pub(super) fn literal_str(plan: &Plan, n: NodesId, prop: exact_kernel::PropId) -
         }
         crate::uses::constant_str(plan, plan.code(b.expr))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_2d_translate_classifier_rejects_empty_percent_calc_and_3d() {
+        assert!(is_plain_2d_translate("10px"));
+        assert!(is_plain_2d_translate("10px 20px"));
+        assert!(is_plain_2d_translate("  -12.5px\t4.0px "));
+        assert!(!is_plain_2d_translate(""));
+        assert!(!is_plain_2d_translate("   "));
+        assert!(!is_plain_2d_translate("10px 20px 30px"));
+        assert!(!is_plain_2d_translate("50% 0px"));
+        assert!(!is_plain_2d_translate("calc(10px + 2px) 0px"));
+    }
+
+    #[test]
+    fn dynamic_translate_deduplicates_skips_zero_percent_z_and_recycles_patch() {
+        use crate::{DataError, DataSource, Event, Runner};
+        use exact_kernel::style::Vec2;
+        use exact_kernel::Kernel;
+
+        struct NoData;
+        impl DataSource for NoData {
+            fn query(&mut self, s: &str, _: &[Value]) -> Result<Value, DataError> {
+                Err(DataError::UnknownSource(s.into()))
+            }
+        }
+
+        let src = r#"
+component App
+  state step = 0
+  derive tx = step == 0 ? "10px 20px" : step == 1 ? "30px 40px" : step == 2 ? "50% 0px" : step == 3 ? "5px 6px" : step == 4 ? "bad-value" : "12px 14px"
+
+  action next
+    step = step + 1
+
+  view
+    column
+      view testId="box" translate=tx
+      button testId="go" press=next
+        text "go"
+"#;
+        let plan = contract::compile(src).unwrap();
+        let mut r = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let box_id = {
+            let k = r.kernel().find_first_by_test_id("box").unwrap();
+            r.kernel().node_by_key(k).unwrap().id
+        };
+        let go_id = {
+            let k = r.kernel().find_first_by_test_id("go").unwrap();
+            r.kernel().node_by_key(k).unwrap().id
+        };
+        let press = |r: &mut Runner<NoData>| {
+            r.dispatch(go_id, Event::Press).unwrap();
+            r.last_instance_work()
+        };
+
+        // 0 -> 1: px -> px: 1 evaluation (Translate/TranslatePercent/TranslateZ deduped),
+        // TranslatePercent/TranslateZ skipped, scalar patch box recycled into patch_pool.
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        let s = r.kernel().node(box_id).unwrap().style;
+        assert_eq!(s.translate, Vec2 { x: 30.0, y: 40.0 });
+        assert_eq!(s.translate_percent, Vec2 { x: 0.0, y: 0.0 });
+        assert_eq!(s.translate_z, 0.0);
+        assert!(!r.patch_pool.is_empty());
+
+        // 1 -> 2: px -> 50% 0px: translate_percent updates to 50.
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        let s = r.kernel().node(box_id).unwrap().style;
+        assert_eq!(s.translate, Vec2 { x: 0.0, y: 0.0 });
+        assert_eq!(s.translate_percent, Vec2 { x: 50.0, y: 0.0 });
+
+        // 2 -> 3: 50% 0px -> 5px 6px: translate_percent resets to 0.
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        let s = r.kernel().node(box_id).unwrap().style;
+        assert_eq!(s.translate, Vec2 { x: 5.0, y: 6.0 });
+        assert_eq!(s.translate_percent, Vec2 { x: 0.0, y: 0.0 });
+
+        // 3 -> 4: trap clears rows; 4 -> 5: recovery restores translate cleanly.
+        let _ = press(&mut r);
+        assert!(!r
+            .kernel()
+            .node(box_id)
+            .unwrap()
+            .style
+            .mask
+            .has(exact_kernel::StyleId::Translate));
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        let s = r.kernel().node(box_id).unwrap().style;
+        assert_eq!(s.translate, Vec2 { x: 12.0, y: 14.0 });
+        assert_eq!(s.translate_percent, Vec2 { x: 0.0, y: 0.0 });
+        assert_eq!(s.translate_z, 0.0);
+    }
 }

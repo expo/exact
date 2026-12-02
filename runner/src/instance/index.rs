@@ -21,9 +21,26 @@ pub(crate) struct SiteData {
     pub(super) may_be_list: Vec<bool>,
     pub(super) contains_collections: Vec<bool>,
     pub(super) region_contains_collections: Vec<bool>,
-    pub(super) nonconst_prefix: Vec<u32>,
     pub(super) deps: Deps,
     pub(super) projections: Vec<vm::Prepared>,
+    /// Per node: style rows that have more than one binding on the node.
+    pub(super) layered_styles: Vec<exact_kernel::StyleMask>,
+    /// Per binding: dense index in `NodeInst::last`, or `u32::MAX` if constant.
+    pub(super) binding_slots: Vec<u32>,
+    /// Non-constant local binding indices per node, concatenated.
+    pub(super) dynamic_bindings: Vec<u32>,
+    /// Range in `dynamic_bindings` for each node.
+    pub(super) node_dynamic: Vec<std::ops::Range<usize>>,
+    /// Per binding: if `!= u32::MAX`, local index on the same node of an
+    /// earlier non-opaque binding with identical bytecode whose evaluated
+    /// value can be reused within the same `emit_bindings` pass.
+    pub(super) binding_dup_of: Vec<u32>,
+    /// Per binding: `true` if a later binding on the same node reuses this
+    /// binding's evaluated value.
+    pub(super) binding_dup_source: Vec<bool>,
+    /// Per binding: `true` when this is a `TranslatePercent` or `TranslateZ`
+    /// row whose `binding_dup_of` source is this node's `Translate` row.
+    pub(super) binding_dup_translate: Vec<bool>,
     /// The type and family tokens that vary by an app axis, sorted.
     varying_type: Vec<Box<str>>,
 }
@@ -153,13 +170,19 @@ impl SiteIndex {
                 may_be_list,
                 contains_collections,
                 region_contains_collections,
-                nonconst_prefix: Vec::new(),
                 deps: Deps::default(),
                 projections: plan
                     .bindings
                     .iter()
                     .map(|b| vm::Prepared::new(plan.code(b.expr)))
                     .collect(),
+                layered_styles: Vec::new(),
+                binding_slots: Vec::new(),
+                dynamic_bindings: Vec::new(),
+                node_dynamic: Vec::new(),
+                binding_dup_of: Vec::new(),
+                binding_dup_source: Vec::new(),
+                binding_dup_translate: Vec::new(),
                 varying_type,
             }),
             keyframes: bridge::keyframes(plan),
@@ -167,18 +190,75 @@ impl SiteIndex {
             constants: RefCell::default(),
         };
         let deps = Deps::new(plan, &index);
-        let mut nonconst_prefix = Vec::with_capacity(plan.bindings.len() + 1);
-        let mut acc = 0u32;
-        nonconst_prefix.push(0);
-        for b in 0..plan.bindings.len() {
-            if !deps.bindings[b].is_constant() {
-                acc += 1;
+        let mut layered_styles = Vec::with_capacity(plan.nodes.len());
+        let mut binding_slots = vec![u32::MAX; plan.bindings.len()];
+        let mut dynamic_bindings = Vec::new();
+        let mut node_dynamic = Vec::with_capacity(plan.nodes.len());
+        let mut binding_dup_of = vec![u32::MAX; plan.bindings.len()];
+        let mut binding_dup_source = vec![false; plan.bindings.len()];
+        let mut binding_dup_translate = vec![false; plan.bindings.len()];
+        for row in plan.nodes.iter() {
+            let mut seen = exact_kernel::StyleMask::default();
+            let mut layered = exact_kernel::StyleMask::default();
+            let mut slot = 0u32;
+            let dyn_start = dynamic_bindings.len();
+            let len = row.bindings.len as usize;
+            for i in 0..len {
+                let bi = (row.bindings.start + i as u32) as usize;
+                let b = plan.binding(exact_plan::BindingsId(bi as u32));
+                let is_mode =
+                    b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::Mode as u16;
+                if b.kind == BindingKind::Style {
+                    if let Some(style) = exact_kernel::StyleId::from_bit(b.id as u32) {
+                        if seen.has(style) {
+                            layered.set(style);
+                        } else {
+                            seen.set(style);
+                        }
+                    }
+                }
+                let reads = &deps.bindings[bi];
+                if !reads.is_constant() {
+                    binding_slots[bi] = slot;
+                    slot += 1;
+                    dynamic_bindings.push(i as u32);
+                    if b.kind == BindingKind::Style && !reads.opaque && !is_mode {
+                        let code_i = plan.code(b.expr);
+                        for j in 0..i {
+                            let bj = (row.bindings.start + j as u32) as usize;
+                            let prev = plan.binding(exact_plan::BindingsId(bj as u32));
+                            let prev_mode = prev.kind == BindingKind::Style
+                                && prev.id == exact_kernel::StyleId::Mode as u16;
+                            if prev.kind == BindingKind::Style
+                                && !prev_mode
+                                && plan.code(prev.expr) == code_i
+                            {
+                                binding_dup_of[bi] = j as u32;
+                                binding_dup_source[bj] = true;
+                                if prev.id == exact_kernel::StyleId::Translate as u16
+                                    && (b.id == exact_kernel::StyleId::TranslatePercent as u16
+                                        || b.id == exact_kernel::StyleId::TranslateZ as u16)
+                                {
+                                    binding_dup_translate[bi] = true;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
             }
-            nonconst_prefix.push(acc);
+            layered_styles.push(layered);
+            node_dynamic.push(dyn_start..dynamic_bindings.len());
         }
         let data = std::sync::Arc::get_mut(&mut index.data).unwrap();
         data.deps = deps;
-        data.nonconst_prefix = nonconst_prefix;
+        data.layered_styles = layered_styles;
+        data.binding_slots = binding_slots;
+        data.dynamic_bindings = dynamic_bindings;
+        data.node_dynamic = node_dynamic;
+        data.binding_dup_of = binding_dup_of;
+        data.binding_dup_source = binding_dup_source;
+        data.binding_dup_translate = binding_dup_translate;
         index
     }
 

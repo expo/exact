@@ -453,6 +453,8 @@ pub struct Update<'a> {
     pub ids: &'a mut Ids,
     /// Ops accumulated for one atomic `Kernel::apply`.
     pub ops: Vec<Op>,
+    /// Reusable scalar `StyleProps` patch boxes returned by `Runner::apply`.
+    pub patch_pool: Vec<Box<StyleProps>>,
     /// Surface inputs that changed, in tree order.
     pub surfaces: Vec<SurfaceUpdate>,
     /// Work performed during instance evaluation.
@@ -544,6 +546,7 @@ impl<'a> Update<'a> {
             sites,
             ids,
             ops: Vec::new(),
+            patch_pool: Vec::new(),
             surfaces: Vec::new(),
             work: InstanceWork::default(),
             full: false,
@@ -853,7 +856,7 @@ impl NodeInst {
             id: view,
             node_type,
         });
-        let slots = Self::slot(u.sites, &row, row.bindings.len as usize);
+        let slots = u.sites.data.node_dynamic[node.0 as usize].len();
         let mut inst = NodeInst {
             node,
             view,
@@ -917,12 +920,26 @@ impl NodeInst {
             bridge::set_tuple(around);
             force = !fresh && (u.theme.retheme || around != before);
         }
-        let layered = Self::layered_styles(plan, &row);
+        let layered = u.sites.data.layered_styles[self.node.0 as usize];
         let mut dirty_layered = exact_kernel::StyleMask::default();
         let mut changed_layered = Vec::new();
+        let mut dup_last: Option<(u32, Value)> = None;
+        let dyn_only = !fresh && !force && !u.full && mode.is_none();
+        let dyn_slice = if dyn_only {
+            let range = u.sites.data.node_dynamic[self.node.0 as usize].clone();
+            &u.sites.data.dynamic_bindings[range]
+        } else {
+            &[]
+        };
+        let all = if dyn_only {
+            0..0
+        } else {
+            0..row.bindings.len as usize
+        };
         let order = mode
             .into_iter()
-            .chain((0..row.bindings.len as usize).filter(|i| Some(*i) != mode));
+            .chain(dyn_slice.iter().map(|i| *i as usize))
+            .chain(all.filter(|i| Some(*i) != mode));
         for i in order {
             let b = exact_plan::BindingsId(row.bindings.start + i as u32);
             if !tuned && Some(i) != mode {
@@ -936,7 +953,8 @@ impl NodeInst {
                 true => around_moved,
                 false => force && self.themed.get(i),
             };
-            if !fresh && !forced && !u.stale(&deps.bindings[b.0 as usize]) {
+            let bi = b.0 as usize;
+            if !fresh && !forced && !u.stale(&deps.bindings[bi]) {
                 continue;
             }
             let binding = plan.binding(b);
@@ -944,11 +962,11 @@ impl NodeInst {
                 .then(|| exact_kernel::StyleId::from_bit(binding.id as u32))
                 .flatten()
                 .filter(|s| layered.has(*s));
-            let reads = &deps.bindings[b.0 as usize];
             let evaluated = u.work.bindings_evaluated;
             // A constant's value is the one it was created with.
-            let slot = (!reads.is_constant()).then(|| Self::slot(u.sites, &row, i));
-            let value = if reads.is_constant() {
+            let raw_slot = u.sites.data.binding_slots[bi];
+            let slot = (raw_slot != u32::MAX).then_some(raw_slot as usize);
+            let value = if slot.is_none() {
                 let known = u.sites.constants.borrow().get(&b.0).cloned();
                 match known {
                     Some(value) => Evaluated::Value(value),
@@ -962,8 +980,30 @@ impl NodeInst {
                     }
                 }
             } else {
-                u.work.bindings_evaluated += 1;
-                self.eval_row(u, b, frames)?
+                let dup_of = u.sites.data.binding_dup_of[bi];
+                let cached = (dup_of != u32::MAX)
+                    .then(|| {
+                        dup_last
+                            .as_ref()
+                            .filter(|(k, _)| *k == dup_of)
+                            .map(|(_, v)| v.clone())
+                    })
+                    .flatten();
+                if let Some(value) = cached {
+                    if let Some(rare) = self.rare.as_mut() {
+                        rare.trapped.retain(|t| *t != b.0);
+                    }
+                    Evaluated::Value(value)
+                } else {
+                    u.work.bindings_evaluated += 1;
+                    let res = self.eval_row(u, b, frames)?;
+                    if u.sites.data.binding_dup_source[bi] {
+                        if let Evaluated::Value(ref val) = res {
+                            dup_last = Some((i as u32, val.clone()));
+                        }
+                    }
+                    res
+                }
             };
             // A trap unsets the row (`trapped`); the next value is new.
             let value = match value {
@@ -1054,7 +1094,16 @@ impl NodeInst {
                     Err(e) => return Err(InstanceError::Bridge(e)),
                 },
                 BindingKind::Style => {
-                    self.apply_style_binding(u, i, &binding, &value, themed_plan, &mut patch)?;
+                    if !self.skip_zero_translate(
+                        fresh,
+                        forced,
+                        u.sites.data.binding_dup_translate[bi],
+                        patch.as_deref(),
+                        &value,
+                        slot,
+                    ) {
+                        self.apply_style_binding(u, i, &binding, &value, themed_plan, &mut patch)?;
+                    }
                 }
             }
             if let Some(slot) = slot {
