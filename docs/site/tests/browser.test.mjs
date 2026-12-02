@@ -709,6 +709,7 @@ for (const path of ['/', '/recipes/website', '/learn/website-recipe', '/_compone
 }
 
 const PRODUCTION = 'https://exact.expo.dev';
+const FETCH_ATTEMPTS = 5;
 
 async function withTag(page) {
   const tagLoads = [];
@@ -718,11 +719,14 @@ async function withTag(page) {
   });
   await page.route(`${PRODUCTION}/**`, async route => {
     const { pathname, search } = new URL(route.request().url());
-    try {
-      await route.fulfill({ response: await route.fetch({ url: origin + pathname + search }) });
-    } catch {
-      await route.abort().catch(() => {});
+    for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++) {
+      try {
+        return await route.fulfill({ response: await route.fetch({ url: origin + pathname + search }) });
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 20 * attempt));
+      }
     }
+    await route.abort().catch(() => {});
   });
   return tagLoads;
 }
