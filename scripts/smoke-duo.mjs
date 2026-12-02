@@ -39,6 +39,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const said = (e) => { try { const m = e?.message; return typeof m === 'string' ? m : String(e); } catch { return 'a value that cannot be shown'; } };
 const byTestId = (t, id) => t.nodes.find((n) => n.props.testId === id);
 const box = (l, id) => l.nodes.find((n) => n.testId === id);
 /** The native bar standing for the authored tablist, independent of accessibility grouping. */
@@ -149,10 +150,10 @@ async function suite({ open: openSession, check: record }, reset) {
     }
     check(now === want, `the device turned ${turn} and CoreDevice reports ${now}`);
   };
-  /** Settle the app's clock; a settle that gives up is a failure naming why. */
+  /** Settle the app's clock; a settle that gives up is a failure naming why. Returns whether it settled. */
   const settle = async (s) => {
     const r = await s.clock('settle');
-    check(r?.settled !== false, `${where}: clock settle did not settle: ${r?.diagnostic ?? JSON.stringify(r)}`);
+    return check(r?.settled !== false, `${where}: clock settle did not settle: ${r?.diagnostic ?? JSON.stringify(r)}`);
   };
   /** One app screenshot when a check failed since the last call, named for the phase it failed in. A session's
    * `tap`, `type` and `close`, a pose and a turn call it first, so the picture is of the failing state. An error taking
@@ -162,7 +163,7 @@ async function suite({ open: openSession, check: record }, reset) {
     const at = failedAt;
     failedAt = null;
     const p = resolve(out, `${String(++shots).padStart(2, '0')}-${at.replace(/[^A-Za-z0-9-]+/g, '_')}.png`);
-    try { await s.screenshot(p); console.log(`  screenshot ${p}`); } catch (e) { console.log(`  no screenshot at ${at}: ${e.message}`); }
+    try { await s.screenshot(p); console.log(`  screenshot ${p}`); } catch (e) { console.log(`  no screenshot at ${at}: ${said(e)}`); }
   };
   /** A session as a person sees and touches the app: UIKit's bars (`--chrome platform`), and its taps real touches
    * (`--touch platform`; its scrolls stay the agent's wheel, its typing the agent's `type`). Its state-changing
@@ -326,9 +327,9 @@ async function suite({ open: openSession, check: record }, reset) {
    * its route starts at the viewport's top and ends at the keyboard's top while one shows, else at the viewport's bottom;
    * under the agent's chrome it ends at the viewport's bottom. iOS's layout lists only views in the window, so its sheet
    * is listed only while it shows. Under UIKit's bars the authored
-   * tablist's box is UIKit's tab bar's. Beside UIKit's tab bar along the bottom a tab's route ends below the bar's top by the home
-   * indicator's inset (34 points on the whole panel), which the panes' padding takes; beside its rail, at the viewport's
-   * bottom. Under the agent's own chrome (the web leg) the tablist is laid out below the routes, as the web does,
+   * tablist's box is UIKit's tab bar's, a rail at the side or a bar along the bottom. That bar covers the tablist whole,
+   * so the kernel lays the tablist out as `display: none` and a tab's route ends at the viewport's bottom, under a bar
+   * that runs along it. Under the agent's own chrome (the web leg) the tablist is laid out below the routes, as the web does,
    * ending at the viewport's bottom, and they end at its top. */
   const routesEnd = async (s, l, tag, native) => {
     const bar = box(l, 'tab-bar'), laid = bar?.w > 0 && bar?.h > 0, uikit = s.chrome !== 'agent';
@@ -345,9 +346,8 @@ async function suite({ open: openSession, check: record }, reset) {
       const f = await tabBarFrame(s);
       if (!check(f, `${tag}: UIKit's tab bar is visible`)) return l.viewport.h;
       check(['x', 'y', 'w', 'h'].every((k) => near(bar?.[k], f[k])), `${tag}: the authored tablist's box is UIKit's tab bar's ${JSON.stringify(f)}: ${JSON.stringify(bar)}`);
-      if (f.h > f.w) return l.viewport.h; // a rail at the side
-      check(near(f.x, 0) && near(f.w, l.viewport.w) && near(f.y + f.h, l.viewport.h), `${tag}: UIKit's tab bar runs along the viewport's bottom: ${JSON.stringify(f)} in ${JSON.stringify(l.viewport)}`);
-      return f.y + l.env['safe-area-inset-bottom'];
+      check(f.h > f.w ? near(f.x, 0) || near(f.x + f.w, l.viewport.w) : near(f.x, 0) && near(f.w, l.viewport.w) && near(f.y + f.h, l.viewport.h), `${tag}: UIKit's tab bar is a rail at a side or runs along the viewport's bottom: ${JSON.stringify(f)} in ${JSON.stringify(l.viewport)}`);
+      return l.viewport.h;
     }
     check(laid && onGrid(bar.y + bar.h, l.viewport.h), `${tag}: the agent's chrome lays the tablist out at the viewport's bottom: ${JSON.stringify(bar)} in ${JSON.stringify(l.viewport)}`);
     return laid ? bar.y : l.viewport.h;
@@ -819,8 +819,9 @@ async function suite({ open: openSession, check: record }, reset) {
     // Duo Lab's authored cases across folds, each from the device opened flat; then upright and open for the drive below
     try {
       const authored = await runTests({ host: 'ios', app: 'duo-lab', chrome: 'platform', file: resolve(ROOT, 'scripts/duo/fold.test.contract') });
-      check(authored.passed === authored.results.length, `Duo Lab's fold cases: ${authored.results.flatMap(t => t.failures).join(', ')}`);
-    } catch (e) { check(false, `Duo Lab's fold cases: ${e.message}`); } finally { reset.hinge(); }
+      record(authored.passed === authored.results.length, `Duo Lab's fold cases: ${authored.results.flatMap(t => t.failures).join(', ')}`);
+    } catch (e) { record(false, `Duo Lab's fold cases: ${said(e)}`); } finally { for (const [c, v] of [['orient', 'portrait'], ['set', 180]]) try { helper(c, v); } catch (e) { record(false, `the fold cases' reset, ${c} ${v}: ${said(e)}`); } } // their sessions are gone: no screenshot
+    await (await import('./duo/lists.mjs')).listsLeg({ open, poses: POSES, settle, check, record, shot, said, phase: (name) => { where = name; }, turn: (command, value) => helper(command, value) });
     const s = await open({ host: 'ios', app: 'duo-lab' });
     try {
       where = 'lab';
