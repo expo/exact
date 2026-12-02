@@ -5749,7 +5749,10 @@ shorthand, including each animation's play state or duration.
 On iOS and iPadOS, a touch pinch reports its scale and viewport midpoint
 alongside a scroll. Use `pinchrelease` to [change a grid’s columns](#changing-a-grids-columns)
 when either finger lifts; keep buttons (and `wheel` with `ctrlKey` on desktop)
-for hosts where `pinchrelease` is silent.
+for hosts where `pinchrelease` is silent. A test's `tap "grid" pinch 0.5`
+pinches about the grid's middle, or with `at x y` about that point from the
+grid's top-left: the binding hears `pinch` on the way to 0.5, then one
+`pinchrelease` at it, each with that midpoint in the viewport.
 
 For drawing and pointer-tracking, `pointerdown`, `pointermove` and `pointerup`
 hand an action that takes it a `PointerEvent` (`offsetX`/`offsetY` from the
@@ -6168,11 +6171,15 @@ one field at a time: with it, a cancel and at most three buttons, no `for`
 (`lower-alertdialog` says which row breaks it).
 
 On iOS and Android, a native menu button's second `text` is its subtitle.
+A menu item leaves out a child of its `button` that is `display="none"`: a
+text, an image, or a box, which then does not keep the menu from being the
+platform's.
 In a custom `button`, two block texts in a block button or two texts in a flex
 column supply the title and subtitle. The second may sit inside an `if`.
 Side-by-side texts or an absolutely positioned count form one title.
 In a custom `button` on iOS and macOS, a text that is `display="none"` or
-`aria-hidden` is in neither, and a button left with no words is titled by its
+`aria-hidden` is in neither. There a menu button left with no words, custom or
+native, is titled by the text its `aria-labelledby` names, else by its
 `aria-label`.
 On Android a checked item keeps its symbol leading and shows the check trailing.
 Without a symbol, the check is leading. A menu button’s `aria-label` names its
@@ -7912,7 +7919,9 @@ before, so the app's dates agree with the server's but differ run to run. The st
 `tap "id" modifiers "Shift+Meta"` (a press with keys held),
 `tap "list" into "key"` (a virtualized list's row brought into view by its key,
 so the next step can tap a row outside the rendered window),
-`tap "id" pinch <scale> [at x y]` (two fingers; `scale` greater than 0),
+`tap "id" pinch <scale> [at x y]` (two fingers about the target's middle or `at`, `scale` greater than 0: a
+zoomable `scroll` zooms, a `transformDragFor` handle scales its photo, and on iOS and iPadOS the innermost `pinch` or
+`pinchrelease` binding that holds both fingers, 40 points to either side, hears it),
 `tap "id" swipe <left|right|up|down> [at x y]` (the platform's swipe as a real flick, a fast
 drag of 120 points from the target's middle or `at`; iOS, where a test file takes real
 touches for it),
