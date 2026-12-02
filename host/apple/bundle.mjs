@@ -6,7 +6,7 @@ import { packageWidgets, packageAlarmExtension, widgetId, entryProfiles, activit
 import { packageNotificationService, packageShareExtension, notificationServiceEntitlements, notificationServiceProfile, shareInfo, shareId, macShareEntitlements } from './extensions.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from './toolchain.mjs';
-import { repackBase } from './native-extras.mjs';
+import { repackBase, repackFrameworkInputs } from './native-extras.mjs';
 import { resolve, basename, dirname } from 'node:path';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { verifyBakeFiles } from '../../scripts/app.mjs';
@@ -265,6 +265,9 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
   // Experimental: a development archive records what its icons were made from and the keys they gave Info.plist, so a
   // repack (repack.mjs) whose icon inputs are the same takes the base's icons instead of drawing them again.
   if (repackBase({ ios: true, tv, device, ipa, developmentArchive: args.includes('--development'), distribution: distribution || production, productionBase: args.includes('--repack-base') })) buildReceipt.assets = { key: appleAssetsKey(app, { platform: 'ios', device, catalog: production, stamp: swiftc, ...bakedAssetInputs(buildReceipt.graph) }), keys: assetKeys, stamp: swiftc };
+  if (buildReceipt.productionRepack) buildReceipt.prebuiltFrameworks = {
+    inputs: repackFrameworkInputs(app), embedded: moduleLibraries.map(lib => basename(lib.placed)).sort(),
+  };
   const stamp = { ...rosterKeys, ...(production ? distributionKeys(sdkName) : {}), ...buildInfo(app, { root, archive: !!ipa && distribution, production: production || distribution, ...stampSdk }) };
   writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, device, { development, distributed: distribution, reach: appleReach, icon: { ...assetKeys, ...(!tv ? watchSyncKeys(app, bakedCompat.inputs?.grantCeiling) : {}) }, distribution: stamp, tv }));
   if (!tv && watchSyncSelected(app)) writeFileSync(resolve(bundle, 'watch-sync.plan'), bakedPlan);

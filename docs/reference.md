@@ -2417,6 +2417,15 @@ Use `--extensions` with the same selection on both commands when you limit
 what the archive embeds. The repack writes a new IPA with matching dSYMs beside
 it. Sign the result for distribution as you would a full production archive.
 
+Add `--cross-app` to the production repack command to use the archive for a
+different app ID. It uses the target app and widget extension IDs, App Group,
+Keychain group and baked data. Use the target app's provisioning profiles when
+signing. Widget and Live Activity declarations and other native inputs have
+to match the base. Prebuilt device frameworks from the app's native-module
+XCFrameworks keep their vendor identifiers and versions when their input
+slices match. A native binary that still references the base app ID requires
+a full build.
+
 With `--json`, `ios`, `mac`, `web-build`, `linux`, `android` and `windows`
 print one JSON object on stdout, its last and only line, however they end, and
 send the build's own output to stderr. The object names the artifact's

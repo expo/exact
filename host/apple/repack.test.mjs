@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { nativeExtras, repackBase, reservedPlan } from './native-extras.mjs';
 
-test.skipIf(process.platform !== 'darwin')('a production archive with a Live Activity repacks its plan and matching dSYMs', async () => {
+test.skipIf(process.platform !== 'darwin')('production archives repack Live Activities and prebuilt frameworks across app IDs', async () => {
   const { spawnSync } = await import('node:child_process');
   const { copyFileSync } = await import('node:fs');
   const { createApp } = await import('../../game/new.mjs');
@@ -25,6 +25,9 @@ test.skipIf(process.platform !== 'darwin')('a production archive with a Live Act
     manifest.live_activities = JSON.parse(readFileSync(resolve(fixture, 'app.json'))).live_activities;
     manifest.deploy = { store: { ios: '0' } };
     manifest.icons = [{ src: 'assets/icon.png', sizes: '1024x1024', type: 'image/png' }];
+    const originalId = manifest.app.id, targetId = 'com.example.repacked-activity';
+    manifest.host.ios.associatedDomains = ['applinks:before.example.invalid'];
+    manifest.protocol_handlers = [{ protocol: originalId + '.callback', url: '/?callback=%s' }];
     writeFileSync(manifestPath, JSON.stringify(manifest));
     mkdirSync(resolve(app, 'assets'), { recursive: true });
     copyFileSync(resolve(root, 'apps/ui-gallery/assets/icon.png'), resolve(app, 'assets/icon.png'));
@@ -33,17 +36,54 @@ test.skipIf(process.platform !== 'darwin')('a production archive with a Live Act
     copyFileSync(resolve(fixture, 'activities.contract'), activity);
     ensureShells(app);
 
-    const run = (command, args, build = '1') => {
-      const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout: 1_800_000, maxBuffer: 8 * 1024 * 1024,
+    const command = (program, args, build = '1') =>
+      spawnSync(program, args, { cwd: root, encoding: 'utf8', timeout: 1_800_000, maxBuffer: 8 * 1024 * 1024,
         env: { ...process.env, EXACT_EXPERIMENTAL: '1', EXACT_FEEDBACK: '0', EXACT_UPDATE_TRUST: 'production', EXACT_BUILD_NUMBER: build, EXACT_VERSION: '0.1.0' } });
+    const run = (program, args, build) => {
+      const result = command(program, args, build);
       expect(result.status, result.error?.message ?? result.stderr.slice(-5000)).toBe(0);
       return result.stdout.trim();
     };
+    const vendor = resolve(dir, 'FixtureVendor.framework');
+    const moduleDir = resolve(app, 'modules/apple');
+    const vendorInput = resolve(moduleDir, 'FixtureVendor.xcframework');
+    const vendorId = 'org.example.vendor.fixture';
+    mkdirSync(vendor);
+    mkdirSync(moduleDir, { recursive: true });
+    writeFileSync(resolve(vendor, 'Info.plist'), plistFile({
+      CFBundleIdentifier: vendorId, CFBundleName: 'FixtureVendor', CFBundleExecutable: 'FixtureVendor',
+      CFBundlePackageType: 'FMWK', CFBundleVersion: '47', CFBundleShortVersionString: '4.7.0',
+      CFBundleSupportedPlatforms: ['iPhoneOS'], MinimumOSVersion: '17.0',
+    }));
+    const vendorSource = resolve(dir, 'vendor.c');
+    writeFileSync(vendorSource, 'int exact_repack_fixture_vendor(void) { return 47; }\n');
+    writeFileSync(resolve(vendor, 'fixture.txt'), 'vendor resource\n');
+    run('xcrun', ['--sdk', 'iphoneos', 'clang', '-target', 'arm64-apple-ios17.0', '-isysroot',
+      run('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path']), '-g', '-dynamiclib', vendorSource, '-install_name',
+      '@rpath/FixtureVendor.framework/FixtureVendor', '-o', resolve(vendor, 'FixtureVendor')]);
+    run('xcrun', ['xcodebuild', '-create-xcframework', '-framework', vendor, '-output', vendorInput]);
+    writeFileSync(resolve(moduleDir, 'FixtureBridge.swift'), `final class FixtureModule: ExactModule {}
+let exactModule: ExactModule.Type = FixtureModule.self
+@_silgen_name("exact_repack_fixture_vendor") func fixtureVendor() -> Int32
+@_cdecl("exact_repack_fixture_bridge") public func fixtureBridge() -> Int32 { fixtureVendor() }
+`);
+
     const base = resolve(dir, 'base.ipa'), output = resolve(dir, 'repacked.ipa');
-    run(process.execPath, ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', app]);
+    const extensions = ['--extensions', 'activities'];
+    run(process.execPath, ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', ...extensions, app]);
     const previous = readFileSync(activity, 'utf8');
     writeFileSync(activity, previous.replace('text label', 'text "Updated departure"'));
-    expect(run(process.execPath, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, app], '2')).toContain('repacked from the base');
+    expect(run(process.execPath, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', resolve(dir, 'same-app.ipa'), ...extensions, app], '2')).toContain('repacked from the base');
+    manifest.id = manifest.app.id = targetId;
+    manifest.host.ios.associatedDomains = ['applinks:after.example.invalid'];
+    manifest.protocol_handlers[0].protocol = targetId + '.callback';
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const repackArgs = ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, ...extensions, app];
+    const denied = command(process.execPath, repackArgs, '3');
+    expect(denied.status).toBe(3);
+    expect(denied.stderr).toContain('needs --cross-app to change the app ID');
+    repackArgs.push('--cross-app');
+    expect(run(process.execPath, repackArgs, '3')).toContain('repacked from the base');
     const unpack = (ipa, dest) => {
       run('unzip', ['-q', ipa, '-d', dest]);
       const payload = resolve(dest, 'Payload');
@@ -52,12 +92,25 @@ test.skipIf(process.platform !== 'darwin')('a production archive with a Live Act
     const before = unpack(base, resolve(dir, 'before')), after = unpack(output, resolve(dir, 'after'));
     const plist = bundle => JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', resolve(bundle, 'Info.plist')]));
     const info = plist(after), widget = 'PlugIns/ExactWidgets.appex', extension = plist(resolve(after, widget));
-    expect(info).toMatchObject({ ExactBuildKind: 'archive', CFBundleVersion: '2', NSSupportsLiveActivities: true });
-    expect(extension).toMatchObject({ CFBundleVersion: '2', CFBundleIdentifier: info.CFBundleIdentifier + '.widgets',
-      ExactAppGroup: info.ExactAppGroup, ExactWidgetGeneration: info.ExactWidgetGeneration });
+    const group = 'group.' + targetId, keychain = 'SIMULATORX.' + targetId;
+    expect(info).toMatchObject({ ExactBuildKind: 'archive', CFBundleVersion: '3', NSSupportsLiveActivities: true,
+      CFBundleIdentifier: targetId, ExactAppIdentifier: targetId, ExactAppGroup: group, ExactKeychainAccessGroup: keychain });
+    expect(info.CFBundleURLTypes.flatMap(type => type.CFBundleURLSchemes)).toContain(targetId + '.callback');
+    expect(extension).toMatchObject({ CFBundleVersion: '3', CFBundleIdentifier: targetId + '.widgets',
+      ExactAppIdentifier: targetId, ExactAppGroup: group, ExactKeychainAccessGroup: keychain, ExactWidgetGeneration: info.ExactWidgetGeneration });
+    const entitlements = bundle => run('codesign', ['--display', '--entitlements', '-', '--xml', bundle]);
+    const appEntitlements = entitlements(after), extensionEntitlements = entitlements(resolve(after, widget));
+    expect(appEntitlements).toContain('applinks:after.example.invalid');
+    for (const signed of [appEntitlements, extensionEntitlements]) {
+      expect(signed).toContain(group);
+      expect(signed).toContain(keychain);
+      expect(signed).not.toContain(originalId);
+    }
     const core = 'Frameworks/ExactCore.framework/ExactCore';
+    expect(plist(resolve(after, 'Frameworks/ExactCore.framework')).CFBundleIdentifier).toBe(targetId + '.runtime');
     const compat = JSON.parse(readLinkedSections(resolve(after, core)).compat);
     expect(compat.embedded.trust).toBe('production');
+    expect(compat.inputs.app).toBe(targetId);
     expect(JSON.parse(readFileSync(resolve(after, 'receipt.json')))).toMatchObject({
       compatibilityId: compat.id, build: { trust: 'production', productionRepack: true },
     });
@@ -68,16 +121,30 @@ test.skipIf(process.platform !== 'darwin')('a production archive with a Live Act
     expect(compat.embedded.plans.departure.sha256).toBe(createHash('sha256').update(plan).digest('hex'));
     const uuid = binary => /^UUID: ([^ ]+)/.exec(run('dwarfdump', ['--uuid', binary]))?.[1];
     expect(uuid(resolve(after, core))).not.toBe(uuid(resolve(before, core)));
+    const vendorBundle = 'Frameworks/FixtureVendor.framework';
+    const vendorBinary = vendorBundle + '/FixtureVendor';
+    expect(plist(resolve(after, vendorBundle))).toEqual(plist(resolve(before, vendorBundle)));
+    expect(plist(resolve(after, vendorBundle))).toMatchObject({ CFBundleIdentifier: vendorId, CFBundleVersion: '47' });
+    expect(readFileSync(resolve(after, vendorBinary)).equals(readFileSync(resolve(before, vendorBinary)))).toBe(true);
+    expect(readFileSync(resolve(after, vendorBundle, 'fixture.txt'), 'utf8')).toBe('vendor resource\n');
     for (const [binary, dSYM] of [
       [info.CFBundleExecutable, 'repacked.dSYM'],
       [core, 'repacked.dSYMs/ExactCore.framework.dSYM'],
       [widget + '/ExactWidgets', 'repacked.dSYMs/ExactWidgets.appex.dSYM'],
+      [vendorBinary, 'repacked.dSYMs/FixtureVendor.framework.dSYM'],
     ]) {
       const imageUuid = uuid(resolve(after, binary));
       expect(imageUuid).toMatch(/^[\dA-F-]{36}$/i);
       expect(uuid(resolve(dir, dSYM))).toBe(imageUuid);
     }
     run('codesign', ['--verify', '--deep', '--strict', after]);
+
+    const slice = readdirSync(vendorInput).find(entry => entry.startsWith('ios-'));
+    writeFileSync(resolve(vendorInput, slice, 'FixtureVendor.framework/fixture.txt'), 'changed vendor resource\n');
+    repackArgs[repackArgs.indexOf(output)] = resolve(dir, 'changed-vendor.ipa');
+    const changed = command(process.execPath, repackArgs, '4');
+    expect(changed.status).toBe(3);
+    expect(changed.stderr).toContain("the app's prebuilt framework inputs changed");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 3_600_000);
 

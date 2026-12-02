@@ -2,8 +2,9 @@
 // build, which a development archive made with the same switch can be:
 //
 //   EXACT_EXPERIMENTAL=1 bun host/apple/repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions <kinds>] [--simulator] <app>
-// With --production, use the same app's unsigned production archive made with --repack-base. Its dSYMs
-// must be beside the base IPA. The result keeps production trust and writes matching dSYMs for distribution signing.
+// With --production, use an unsigned production archive made with --repack-base. Its dSYMs must be beside the
+// base IPA. --cross-app permits a different app ID. The result keeps production trust and writes matching
+// dSYMs for distribution signing.
 //
 // With --simulator, an iOS simulator development build instead, from a previous one's (`build.mjs --ios`), each as an
 // archive of the bundle in an IPA's layout (Payload/<App>.app). The simulator reads its entitlements from the
@@ -25,7 +26,7 @@
 // module inputs (native-extras.mjs).
 //
 // An app with widgets or Live Activities links its plan into its own copy of ExactCore, not its executable
-// (widgets.mjs placeCoreFramework). It repacks only on its own previous build, and only while what its extension's
+// (widgets.mjs placeCoreFramework). It repacks only while what its extension's
 // binary is generated from is the base's (receipt `build.widgets`, widgets.mjs widgetsDigest): ExactCore's sections are
 // refitted; the bake's entry trees (plans/, typescript/, activities/) are written into the extension, as into every
 // app's bundle; the app's widget keys (ExactWidgetGeneration, ExactKeychainAccessGroup, ExactWidgetTypeScript) and the
@@ -58,7 +59,7 @@ import { EXTENSION_KINDS, extensionKinds, notificationService, withoutExtensions
 import { appleAssetsKey, bakedAssetInputs, frameworkInfo, frameworkVersions, iosAssets, plistFile } from './assets.mjs';
 import { buildInfo } from './buildinfo.mjs';
 import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, machoUuid, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
-import { nativeExtras } from './native-extras.mjs';
+import { nativeExtras, repackFrameworkInputs } from './native-extras.mjs';
 import { signsGrant } from './presence.mjs';
 import { renameZipPrefix } from './zip-rename.mjs';
 import { listAssets } from '../web/serve.mjs';
@@ -124,6 +125,17 @@ export const bindingChanges = (baseCompat, compat) => {
   return [...fields, ...differs.filter(key => key !== 'inputs')];
 };
 
+/** These claims are written into the target bundle's metadata and entitlements. App-relative protocols still
+ * have to use the same route and suffix for both app IDs. */
+function crossAppBindings(compat) {
+  const { app, capabilities, protocolHandlers, ...inputs } = compat.inputs;
+  const { associatedDomains: _domains, ...linked } = capabilities ?? {};
+  const handlers = protocolHandlers?.map(({ protocol, ...handler }) => ({
+    ...handler, protocol: protocol.startsWith(app + '.') ? { appSuffix: protocol.slice(app.length) } : protocol,
+  }));
+  return { ...compat, inputs: { ...inputs, app, capabilities: linked, ...(handlers ? { protocolHandlers: handlers } : {}) } };
+}
+
 /** A base's version and build number, from its Info.plist (XML as plistFile writes it), as frameworkInfo takes them. */
 export const versionsOf = (plist) => Object.fromEntries(['CFBundleVersion', 'CFBundleShortVersionString'].map(key => [key, new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1] ?? null]));
 
@@ -139,11 +151,10 @@ export const archivedBase = (plist) => /<key>ExactBuildKind<\/key>\s*<string>arc
 export const widgetLayoutRefusal = (widgets, base) =>
   !widgets && base.plugIns ? 'the base bundle holds PlugIns, which repack does not rebuild (a base with widgets or Live Activities this upload does not have)'
   : widgets && !(base.extension && base.core) ? 'the base was built without widgets or Live Activities (it has no widget extension or ExactCore)' : null;
-/** Why an app with widgets cannot take a base (null when it can): ExactCore and the extension are its own build's, the
- * extension's binary is kept only while what generates it is unchanged (widgets.mjs widgetsDigest), and an alarm
- * countdown in the extension builds in full. */
-export const widgetBaseRefusal = (upload, base) =>
-  base.app !== upload.app ? `an app with widgets or Live Activities repacks only on its own previous build (the base is ${base.app ?? 'an unnamed app'}'s)`
+/** Why an app with widgets cannot reuse a base: the extension's generated inputs must match, and an alarm countdown
+ * requires a full build. A production caller can opt into changing the app's identity. */
+export const widgetBaseRefusal = (upload, base, { crossApp = false } = {}) =>
+  base.app !== upload.app && !crossApp ? `an app with widgets or Live Activities repacks only on its own previous build (the base is ${base.app ?? 'an unnamed app'}'s)`
   : !base.digest ? 'the base build recorded no widget digest (built before widget repacks)'
   : base.digest !== upload.digest ? 'the widget or Live Activity declarations changed (a kind, family, configuration or title), or the extensions packaged'
   : base.alarm ? 'an alarm countdown in the widget extension builds in full' : null;
@@ -167,6 +178,12 @@ export const repackedBuild = (base, baked, app, own) => {
 };
 
 const symbolsFor = ipa => [`${ipa.replace(/\.ipa$/, '')}.dSYM`, `${ipa.replace(/\.ipa$/, '')}.dSYMs`];
+const readPlist = path => JSON.parse(tool('plutil', ['-convert', 'json', '-o', '-', path]).stdout);
+
+function rejectCompiledIdentity(binary, baseId, allowLinked = false) {
+  if (occurrencesOutsideLinked(binary, baseId, { allowLinked }))
+    refuse(`the base's ${basename(binary)} names its app id ${baseId} in compiled code`);
+}
 
 function copyMatchingSymbols(from, to, base, binary) {
   cpSync(from, to, { recursive: true });
@@ -183,9 +200,10 @@ export async function repack(args) {
   const at = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : null;
   const baseIpa = at('--base'), ipa = at('--archive') && resolve(process.cwd(), at('--archive'));
   const appArg = args.find((a, i) => !a.startsWith('--') && !['--base', '--archive', '--extensions'].includes(args[i - 1]));
-  if (!baseIpa || !ipa || !appArg) throw new Error('usage: repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions kinds] [--simulator | --production] <app>');
+  if (!baseIpa || !ipa || !appArg) throw new Error('usage: repack.mjs --base <base.ipa> --archive <out.ipa> [--extensions kinds] [--simulator | --production [--cross-app]] <app>');
   const made = args.includes('--simulator') ? SIMULATOR : DEVICE, TARGET = made.target, SDK_NAME = made.sdk;
   const production = args.includes('--production'), trust = production ? 'production' : 'development';
+  if (args.includes('--cross-app') && !production) refuse('--cross-app needs --production');
   if (production && !made.device) refuse('--production needs a device archive');
   const outputSymbols = production ? symbolsFor(ipa) : [];
   const started = Date.now(), times = {}, mark = (name) => { times[name] = (Date.now() - started) / 1000; };
@@ -258,20 +276,25 @@ export async function repack(args) {
     try { was = readLinkedSections(resolve(base, holder)); }
     catch (error) { refuse(`the base's ${holder} has no linked plan sections (${error.message})`); }
     const baseCompat = JSON.parse(was.compat.toString('utf8'));
-    if (production && baseCompat.inputs?.app !== app.id) refuse('a production repack needs a base from the same app');
-    const changes = bindingChanges(baseCompat, compat);
+    const baseId = baseCompat.inputs?.app;
+    const crossApp = production && baseId !== app.id && args.includes('--cross-app');
+    if (production && baseId !== app.id && !crossApp) refuse('a production repack needs --cross-app to change the app ID');
+    const changes = crossApp ? bindingChanges(crossAppBindings(baseCompat), crossAppBindings(compat)) : bindingChanges(baseCompat, compat);
     if (production) for (const key of ['grantCeiling', 'rustGrants', 'javascriptGrants']) {
       if (canonical(baseCompat.inputs[key]) !== canonical(compat.inputs[key])) changes.push(`inputs.${key}`);
     }
     if (changes.length) refuse(`the Contract changed what the binary provides (compat.json ${changes.join(', ')})`);
     // The Swift module's generated inputs, which compat.json does not carry (a package `use`, data words, the theme).
     const baseReceipt = JSON.parse(readFileSync(resolve(base, 'receipt.json'), 'utf8'));
+    const prebuilt = production ? baseReceipt.build?.prebuiltFrameworks : null;
     if (production) {
       if (baseReceipt.build?.productionRepack !== true) refuse('the production base must have been built with --repack-base');
       if (baseReceipt.compatibilityId !== baseCompat.id || baseReceipt.build.trust !== trust
           || baseCompat.embedded?.trust !== trust || compat.embedded?.trust !== trust)
         refuse('the production base receipt must match its native image and retain production trust');
       tool('codesign', ['--verify', '--deep', '--strict', base]);
+      if ((crossApp || prebuilt) && canonical(repackFrameworkInputs(app)) !== canonical(prebuilt?.inputs ?? []))
+        refuse("the app's prebuilt framework inputs changed");
     }
     if (!baseReceipt.build?.nativeExtras) refuse('the base build recorded no Swift module digest (built before repacks)');
     const extras = nativeExtras(app, 'ios', graph.extensions, graph.contractSources); mark('extras');
@@ -281,8 +304,16 @@ export async function repack(args) {
     // own identity (its id, a simulator's entitlements) this writes over.
     const baseBundleId = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(basePlist)?.[1].replace(/&amp;/g, '&');
     if (baseBundleId !== baseCompat.inputs?.app) refuse(`the base bundle is ${baseBundleId ?? 'unnamed'}, not the app its plan names (${baseCompat.inputs?.app})`);
-    const differs = widgets && widgetBaseRefusal({ app: app.id, digest: widgetsDigest(app, [...packaged]) }, { app: baseCompat.inputs?.app, digest: baseReceipt.build.widgets, alarm: basePlist.includes('<key>ExactAlarmCountdown</key>') });
+    const differs = widgets && widgetBaseRefusal({ app: app.id, digest: widgetsDigest(app, [...packaged]) }, { app: baseId, digest: baseReceipt.build.widgets, alarm: basePlist.includes('<key>ExactAlarmCountdown</key>') }, { crossApp });
     if (differs) refuse(differs);
+    if (crossApp && existsSync(resolve(base, 'Metadata.appintents'))) refuse('an archive with native App Intents metadata builds in full across app IDs');
+    if (crossApp && widgets) {
+      if (readPlist(resolve(base, WIDGET_EXTENSION, 'Info.plist')).CFBundleIdentifier !== widgetId({ id: baseId })
+          || readPlist(resolve(base, dirname(CORE), 'Info.plist')).CFBundleIdentifier !== `${baseId}.runtime`)
+        refuse('the base extension and ExactCore must belong to the base app');
+      rejectCompiledIdentity(resolve(base, CORE), baseId, true);
+      rejectCompiledIdentity(resolve(base, WIDGET_EXTENSION, 'ExactWidgets'), baseId);
+    }
     // The host events its signed grants let packages take, as the full build gives them (CKSharingSupported, ExactHostEvents).
     const appleReach = modulePlist(app, compat.reach, 'ios', graph.extensions, graph.contractSources, (line) => signsGrant(line, compat));
     mark('reach');
@@ -300,25 +331,38 @@ export async function repack(args) {
     if (unknown) refuse(`the base bundle holds ${unknown}, which repack does not rebuild`);
     if (widgets) for (const entry of readdirSync(resolve(base, 'PlugIns'))) if (entry !== 'ExactWidgets.appex') refuse(`the base bundle holds PlugIns/${entry}, which repack does not rebuild`);
 
-    // A new bundle: the base's native entries, then what assembleIOS writes for an unsigned development archive.
+    // Assemble the target bundle around the base's native code.
     const bundle = resolve(work, 'new', name);
     mkdirSync(bundle, { recursive: true });
     cpSync(baseExecutable, resolve(bundle, executable));
     for (const entry of kept) if (existsSync(resolve(base, entry))) cpSync(resolve(base, entry), resolve(bundle, entry), { recursive: true, verbatimSymlinks: true });
-    // Another app's base: each framework's Info.plist names the app (frameworkInfo), and its signature covers it.
-    // Each is written for this app, as wrapFramework does, and signed again as assembleIOS signs it.
-    const baseId = baseCompat.inputs?.app;
-    // And a base of another version or build number: each framework's Info.plist carries them too.
+    // Exact-generated frameworks carry the app identity and version. Prebuilt frameworks keep their vendor metadata.
     const baseVersions = versionsOf(basePlist), versions = frameworkVersions();
     const restamped = baseId !== app.id || canonical(baseVersions) !== canonical(versions);
     // The base's code is kept as it is: if its own app id is compiled in (outside the sections this rewrites), this app
     // would run with another app's id (its storage keyed under it). A full build compiles its own.
-    if (baseId && baseId !== app.id && occurrencesOutsideLinked(baseExecutable, baseId)) refuse(`the base's executable names its app id ${baseId} in compiled code`);
+    if (baseId && baseId !== app.id) rejectCompiledIdentity(baseExecutable, baseId, !crossApp || !widgets);
+    const vendors = new Set(prebuilt?.embedded ?? []);
+    for (const entry of vendors) {
+      if (entry !== basename(entry) || !entry.endsWith('.framework') || !existsSync(resolve(base, 'Frameworks', entry)))
+        refuse(`the base is missing a declared prebuilt framework (${entry})`);
+    }
     if (restamped && existsSync(resolve(bundle, 'Frameworks'))) for (const entry of readdirSync(resolve(bundle, 'Frameworks'))) {
       // A loose dylib (an arm an SDK ships unwrapped, such as libexact_web.dylib) has no Info.plist, and its signature
       // names the file: it is every app's, and is kept as it is. An app with widgets' ExactCore is written below.
-      if (entry.endsWith('.dylib') || (widgets && entry === 'ExactCore.framework')) continue;
+      if (entry.endsWith('.dylib')) {
+        if (crossApp) rejectCompiledIdentity(resolve(bundle, 'Frameworks', entry), baseId);
+        continue;
+      }
+      if (widgets && entry === 'ExactCore.framework') continue;
       const framework = resolve(bundle, 'Frameworks', entry), name = basename(entry, '.framework'), plist = resolve(framework, 'Info.plist');
+      if (crossApp && entry.endsWith('.framework')) rejectCompiledIdentity(resolve(framework, name), baseId);
+      if (vendors.has(entry)) {
+        const info = readPlist(plist);
+        if (info.CFBundlePackageType !== 'FMWK' || info.CFBundleExecutable !== name || !info.CFBundleIdentifier
+            || (crossApp && canonical(info).includes(baseId))) refuse(`the base's ${entry} has incompatible vendor metadata`);
+        continue;
+      }
       if (!entry.endsWith('.framework') || !existsSync(plist) || readFileSync(plist, 'utf8') !== plistFile(frameworkInfo(name, { ...app, id: baseId }, made.platform, baseVersions))) refuse(`the base's ${entry} is not one repack can rename`);
       writeFileSync(plist, plistFile(frameworkInfo(name, app, made.platform, versions)));
       tool('codesign', ['--force', '--sign', '-', '--timestamp=none', framework], { stdio: 'ignore' });
@@ -396,12 +440,12 @@ export async function repack(args) {
       tool('plutil', ['-insert', 'ExactWidgetTypeScript', '-bool', String(existsSync(resolve(app.dir, 'app.ts'))), infoPath]);
       // ExactCore's Info.plist takes the app's versions and device capabilities (packageWidgets): the base's stands
       // only while its minimum OS and capabilities are the base app's, and takes this app's versions.
-      const json = (path) => JSON.parse(tool('plutil', ['-convert', 'json', '-o', '-', path]).stdout);
-      const appInfo = json(infoPath), baseApp = json(resolve(base, 'Info.plist'));
+      const appInfo = readPlist(infoPath), baseApp = readPlist(resolve(base, 'Info.plist'));
       const inherited = (info) => canonical(['MinimumOSVersion', 'UIRequiredDeviceCapabilities'].map(key => info[key] ?? null));
       if (inherited(appInfo) !== inherited(baseApp)) refuse('the app\'s minimum OS or device capabilities changed, which ExactCore\'s Info.plist carries');
       const coreInfo = resolve(bundle, 'Frameworks/ExactCore.framework/Info.plist');
-      writeFileSync(coreInfo, plistFile({ ...json(coreInfo), CFBundleVersion: appInfo.CFBundleVersion, CFBundleShortVersionString: appInfo.CFBundleShortVersionString }));
+      writeFileSync(coreInfo, plistFile({ ...readPlist(coreInfo), ...(crossApp ? { CFBundleIdentifier: `${app.id}.runtime` } : {}),
+        CFBundleVersion: appInfo.CFBundleVersion, CFBundleShortVersionString: appInfo.CFBundleShortVersionString }));
       // Refresh the extension's fonts and Info.plist from this app's, then sign it with its own entitlements, as
       // packageWidgets does for an unsigned device archive.
       const extension = resolve(bundle, WIDGET_EXTENSION);

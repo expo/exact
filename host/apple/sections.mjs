@@ -170,13 +170,13 @@ export function fitLinkedSections(executable, contents, { renewUuid = false, uui
  * there is compiled in, and would ship in another app's repack. A simulator build's debug map names its object paths
  * (N_OSO: target/clients/<key>/<app id>/...), which nothing the app runs reads; any other symbol's name is counted
  * (dladdr returns a local symbol's), and so is a debug string another symbol's name shares. */
-export function occurrencesOutsideLinked(executable, text) {
+export function occurrencesOutsideLinked(executable, text, { allowLinked = true } = {}) {
   const bytes = readFileSync(executable), needle = Buffer.from(text, 'utf8');
   if (!needle.length) return 0;
   if (bytes.length < 32 || bytes.readUInt32LE(0) !== MH_MAGIC_64) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
   const commands = bytes.subarray(0, 32 + bytes.readUInt32LE(20));
   // The entitlements too: a simulator repack writes them again (repack.mjs --simulator).
-  const skip = textSections(commands).filter(s => [...Object.values(LINKED_SECTIONS), ...Object.values(ENTITLEMENTS_SECTION)].includes(s.name)).map(s => [s.offset, s.offset + s.room]);
+  const skip = allowLinked ? textSections(commands).filter(s => [...Object.values(LINKED_SECTIONS), ...Object.values(ENTITLEMENTS_SECTION)].includes(s.name)).map(s => [s.offset, s.offset + s.room]) : [];
   const signature = loadCommand(commands, LC_CODE_SIGNATURE);
   if (signature !== null) { const off = commands.readUInt32LE(signature + 8); skip.push([off, off + commands.readUInt32LE(signature + 12)]); }
   const { debug, named } = symbolStrings(bytes, commands);
