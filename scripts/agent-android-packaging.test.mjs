@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {basename, resolve} from 'node:path';
 import {androidJavaEnv, androidSdk, androidSdkPackages, extensionArgs, composeArgs, loadAlignment} from './agent-android.mjs';
 import {manifestFragment} from './android-manifest.mjs';
-import {ANDROID_TARGET, androidBakeLibraryName, androidLocaleFilterArgs, androidLocaleFilters, androidToolchainEnv, stageAndroidBake} from './android-abi.mjs';
+import {ANDROID_TARGET, androidBakeLibraryName, androidLocaleFilterArgs, androidLocaleFilters, androidReleaseSplit, androidToolchainEnv, stageAndroidBake} from './android-abi.mjs';
 
 test('Gradle receives one permission across the app, a grant and a bound package', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-apk-permission-'));
@@ -80,6 +80,16 @@ test('only development-trust APKs at the dev profile request shrink-only packagi
   expect(() => androidProduction({manifest: {game: {entry: 'game.rs'}}}, 'balanced')).toThrow(/games cannot optimize for balanced/);
   expect(() => androidProduction({manifest: {game: {entry: 'game.rs'}, host: {android: {optimize: 'size'}}}})).toThrow(/games cannot optimize for size/);
   expect(() => androidProduction({manifest: {}}, 'fast')).toThrow(/--optimize is speed, size or balanced/);
+});
+
+test('a separate Android release bake requires production trust, a release profile and signing', () => {
+  const release = { EXACT_UPDATE_TRUST: 'production', EXACT_KEYSTORE: 'upload.jks' };
+  expect(androidReleaseSplit(release, 'balanced')).toBe(false);
+  const enabled = { ...release, EXACT_ANDROID_RELEASE_SPLIT: '1' };
+  expect(androidReleaseSplit(enabled, 'balanced')).toBe(true);
+  expect(() => androidReleaseSplit({ ...enabled, EXACT_KEYSTORE: undefined }, 'balanced')).toThrow(/signing/);
+  expect(() => androidReleaseSplit({ ...enabled, EXACT_UPDATE_TRUST: 'development' }, 'balanced')).toThrow(/production/);
+  expect(() => androidReleaseSplit(enabled, 'host-dev')).toThrow(/release profile/);
 });
 
 test('an APK carries each GPU library the bake built, by the name Cargo gave it, unstripped (#306)', async () => {

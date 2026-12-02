@@ -30,7 +30,7 @@ impl Shape {
     };
 }
 
-/// Take the generated Rust for a development APK whose bake runs before Cargo.
+/// Take the generated Rust for an APK whose bake runs before Cargo.
 /// `files` names extra Rust sources the app's entry includes.
 pub fn take_android_linked(files: &[&str]) -> Result<bool, String> {
     let mut sources = vec![

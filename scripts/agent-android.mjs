@@ -30,7 +30,7 @@ import { missingDependencies } from './package-libraries.mjs';
 import { withSeedTempFile } from './agent-secrets.mjs';
 import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, claimLive, developmentBuildEnv, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
 import { ANDROID_MIN_API } from './hermes-android.mjs';
-import { ANDROID_TARGET, ANDROID_ABIS, ANDROID_RELEASE_PROFILES, androidAbis, androidLocaleFilterArgs, androidProduction, androidSdk, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageOptionalSoundLibrary } from './android-abi.mjs';
+import { ANDROID_TARGET, ANDROID_ABIS, ANDROID_RELEASE_PROFILES, androidAbis, androidLocaleFilterArgs, androidProduction, androidReleaseSplit, androidSdk, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageOptionalSoundLibrary } from './android-abi.mjs';
 export { ANDROID_TARGET, ANDROID_RELEASE_PROFILES, androidLocaleFilterArgs, androidProduction, androidSdk, androidToolchainEnv, androidHermesDir } from './android-abi.mjs';
 import { ANDROID_PAGE_SIZE, androidCargo } from './cargo-check.mjs';
 import { guardFlags, reportBuilt } from './help.mjs';
@@ -1096,7 +1096,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
   const androidWidgets = systemWidgets(app.manifest);
   if (app.manifest.widgets?.length && !androidWidgets.length) console.warn(`${app.name}: app.json's widgets declare only accessory families, which Android has no counterpart for, so this APK has no widget`);
   const target = ANDROID_ABIS[abis[0]], bakeStarted = new Date().toISOString();
-  const androidPayload = profile === HOST_DEV && !bundle && env.EXACT_UPDATE_TRUST !== 'production';
+  const releaseSplit = androidReleaseSplit(env, profile), androidPayload = releaseSplit || (profile === HOST_DEV && !bundle && env.EXACT_UPDATE_TRUST !== 'production');
   const staged = resolve(dirs.app, 'rust'), out = resolve(staged, 'bake');
   rmSync(staged, { recursive: true, force: true });
   const built = triple => resolve(app.target, triple, profile, `lib${crate.replaceAll('-', '_')}.so`);
@@ -1106,6 +1106,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
     const triple = ANDROID_ABIS[abi], toolchain = androidToolchainEnv(env, process.platform, API, triple);
     return bakeGpuLibraries(app, {profile, target:triple, env:{...toolchain, EXACT_ANDROID_MANIFEST_PERMISSIONS:names}, androidPayload, record:false, analysis,
       capture: (receipt, image, modules) => {
+        if (releaseSplit && (!receipt.linkedPlan || receipt.compat.embedded?.trust !== 'production')) throw new Error('expected a separate production Android bake');
         bakes.push(receipt);
         // Snapshot the inputs to Gradle while buildBake still owns the Cargo products.
         const jniLibs = resolve(staged, 'jniLibs', abi), canvas = resolve(jniLibs, 'libexactcanvas.so');

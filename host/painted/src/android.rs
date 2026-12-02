@@ -22,7 +22,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// The development APK's baked bytes, mapped by Android's linker.
+/// The APK's baked bytes, mapped by Android's linker.
 ///
 /// # Safety
 /// The library must be the data image built for this APK and export only
@@ -32,8 +32,8 @@ pub unsafe fn baked(library: &'static str, symbol: &CStr) -> &'static [u8] {
     static IMAGE: std::sync::OnceLock<libloading::Library> = std::sync::OnceLock::new();
     let image = IMAGE.get_or_init(|| {
         // SAFETY: The APK build links this read-only image without code or constructors.
-        let image = unsafe { libloading::Library::new(library) }
-            .expect("the development APK carries its bake image");
+        let image =
+            unsafe { libloading::Library::new(library) }.expect("the APK carries its bake image");
         // SAFETY: The requested symbol names data inside the image, which stays loaded.
         let at = unsafe { image.get::<*const c_void>(symbol.to_bytes_with_nul()) }
             .expect("the baked image carries the requested blob");
@@ -50,13 +50,19 @@ pub unsafe fn baked(library: &'static str, symbol: &CStr) -> &'static [u8] {
     }
 }
 
-/// The TypeScript grants from the development APK's module receipt.
+/// The TypeScript app id from the APK's module receipt.
+#[doc(hidden)]
+pub fn baked_app(receipt: &'static [u8]) -> &'static str {
+    &baked_module(receipt).app_id
+}
+
+/// The TypeScript grants from the APK's module receipt.
 #[doc(hidden)]
 pub fn baked_grants(receipt: &'static [u8]) -> &'static str {
     &baked_module(receipt).grants
 }
 
-/// The TypeScript Canvas 2D roster from the development APK's module receipt.
+/// The TypeScript Canvas 2D roster from the APK's module receipt.
 #[doc(hidden)]
 pub fn baked_canvas_surfaces(receipt: &'static [u8]) -> &'static [(&'static str, usize)] {
     static SURFACES: std::sync::OnceLock<Vec<(&'static str, usize)>> = std::sync::OnceLock::new();
@@ -71,6 +77,8 @@ pub fn baked_canvas_surfaces(receipt: &'static [u8]) -> &'static [(&'static str,
 
 #[derive(serde::Deserialize)]
 struct BakedModule {
+    #[serde(rename = "appId")]
+    app_id: String,
     grants: String,
     surfaces: std::collections::BTreeMap<String, usize>,
 }
@@ -80,7 +88,7 @@ fn baked_module(receipt: &[u8]) -> &'static BakedModule {
     MODULE.get_or_init(|| serde_json::from_slice(receipt).expect("invalid baked module receipt"))
 }
 
-/// Read a blob from the development APK's data image.
+/// Read a blob from the APK's data image.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! android_baked {

@@ -99,6 +99,13 @@ supplies Android arm64 only. Until an x86_64 bundle is published, set
 The resolver validates its receipt, ICU archives and filters, and bytecode version
 against the pinned host compiler. An arm64 or host bundle cannot substitute for it.
 
+Set `EXACT_ANDROID_RELEASE_SPLIT=1` on a signed `--bundle` build to package the app's bake
+beside the native host. A signed APK can use the same option with `--release` and
+`EXACT_UPDATE_TRUST=production`. Build each brand from the same app directory and Cargo
+target with the same ABI and release profile. Cargo can keep the compiled host when
+its Rust and link inputs still match. Each build writes its own app identity and
+compatibility receipt, merges its own manifest, and signs its own package.
+
 The build:
 
 1. writes the app's launcher icon and TV banner, from its manifest's `icons` (LLP 1163 D6), as resources under

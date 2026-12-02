@@ -4,7 +4,7 @@
  * archive untouched. TypeScript apps use exact-js-bake; Rust apps register
  * their own compiled build-script executable through exact_bake::take_linked.
  *
- * Android development APKs reuse the registered baker and link the data
+ * Split Android APKs reuse the registered baker and link the data
  * into a separate ELF image. A bake runs again when a watched path,
  * variable or tool changes.
  */
@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bakeTarget, cargoEnvironment, developmentBuildEnv } from './app.mjs';
+import { appSourceKey, bakeTarget, cargoEnvironment, developmentBuildEnv } from './app.mjs';
 import { oneScheme, webOnly } from './app-cli.mjs';
 import { copiedAndroidEntries, copiedBuildScripts } from './app-shells.mjs';
 import { appleCargo, cargoBuildEnv } from './cargo-check.mjs';
@@ -384,11 +384,17 @@ function refreshAndroidUnit(app, dir, target, env, workspace, outputs, watch) {
 
 /** Only the unit Cargo reports may supply the APK's bake. With one cached
  * unit, prepare it before Cargo so changed Rust needs just one invocation. */
-export function buildAndroidBake(app, pkg, target, env, workspace, outputs, library, build) {
+export function buildAndroidBake(app, pkg, target, env, workspace, outputs, library, build, profile) {
   const effective = cargoBuildEnv(workspace, cargoEnvironment(env));
-  if (effective.EXACT_RUST_BUNDLE || effective.EXACT_UPDATE_TRUST === 'production' ||
-      !androidLinkable(pkg, app.generated || !!app.manifest.game)) return {result:build(env)};
-  const root = linkedBakeDir(env, 'android', target), watch = resolve(root, '.cargo-watch');
+  const releaseSplit = env.EXACT_ANDROID_RELEASE_SPLIT === '1';
+  const linkable = !effective.EXACT_RUST_BUNDLE && androidLinkable(pkg, app.generated || !!app.manifest.game);
+  if (releaseSplit && (!linkable || effective.EXACT_UPDATE_TRUST !== 'production')) {
+    throw new Error('EXACT_ANDROID_RELEASE_SPLIT requires a linkable Android host with production trust and no supplemental Rust bundle');
+  }
+  if (!releaseSplit && (!linkable || effective.EXACT_UPDATE_TRUST === 'production')) return {result:build(env)};
+  // Keep the Cargo handoff stable across app IDs; app receipts still use EXACT_BAKE_OUTPUT.
+  const root = releaseSplit ? resolve(app.target, 'android-release-bake', appSourceKey(app), profile, target) : linkedBakeDir(env, 'android', target);
+  const watch = resolve(root, '.cargo-watch');
   mkdirSync(root, {recursive:true});
   // Cargo watches a file created before its run, so deleting the bake invalidates
   // the script without making a bake's own writes trigger another compile.
@@ -408,9 +414,9 @@ export function buildAndroidBake(app, pkg, target, env, workspace, outputs, libr
     // Cargo can replace a baker after its Rust inputs change.
     rejected = error;
   }
+  const messages = result => (result.stdout ?? '').split('\n').filter(line => line.startsWith('{')).map(JSON.parse);
   const unitDir = result => {
-    const unit = (result.stdout ?? '').split('\n').filter(line => line.startsWith('{')).map(JSON.parse)
-      .find(message => message.reason === 'build-script-executed' && message.package_id === pkg.id);
+    const unit = messages(result).find(message => message.reason === 'build-script-executed' && message.package_id === pkg.id);
     return unit && androidUnitDir(root, unit.out_dir);
   };
   const run = recover => {
@@ -444,6 +450,12 @@ export function buildAndroidBake(app, pkg, target, env, workspace, outputs, libr
   // A changed registration identifies a bake Cargo ran with this build's environment.
   if (registration !== cached.get(built.dir)) {
     recordRustBake({...cargoEnv, EXACT_BAKED:built.dir}, outputs, workspace);
+  }
+  if (releaseSplit) {
+    const host = messages(built.result).find(message => message.reason === 'compiler-artifact' &&
+      message.package_id === pkg.id && message.target.crate_types.includes('cdylib'));
+    if (!host) throw new Error('Cargo did not report the split Android host artifact');
+    console.error(`exact android ${target}: production native host ${host.fresh ? 'reused' : 'compiled'}`);
   }
   return built;
 }
