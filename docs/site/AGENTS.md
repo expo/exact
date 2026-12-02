@@ -93,23 +93,18 @@ lists the pages that `searchSuggestions` in `constants/navigation.ts` names.
 
 `assets/analytics.js`, which `host.web.head` in `app.json` loads on every page, reports to the GA4
 property "https://exact.expo.dev - GA4" (Measurement ID `G-L6GVXZ5W6J`) with the events that
-docs.expo.dev's `providers/Analytics.tsx` sends.
+docs.expo.dev's `providers/Analytics.tsx` sends. It shows no consent banner. A browser that sends
+Global Privacy Control or Do Not Track loads no tag and sends nothing.
 
-- It loads Expo's DataGrail consent: on `exact.expo.dev` docs.expo.dev's production container, on
-  any other host the staging one. It loads `gtag.js` only when the performance category is
-  granted. Global Privacy Control and Do Not Track keep it off. Votes, clicks and section views
-  wait while consent is pending and are dropped when it is refused.
-- `config` counts the page that is open when consent is granted. After that, when a route changes
-  the path or the query, the script sends a `page_view` once the title changes. The stream's "Page changes based on browser
+- `config` counts the page that loads. When a route changes the path or the query, the script
+  sends a `page_view` once the title changes. The stream's "Page changes based on browser
   history events" is off, so GA4 does not count a page twice.
 - The vote buttons (`helpful-yes`, `helpful-no`) send `page_vote_up` and `page_vote_down`.
 - On the home page, a click sends `home_click` (section, link text, link URL), and a section
   that scrolls into view sends `home_section_view`. The section is the nearest
   `data-home-section`, a word that `app.json` declares under `data`.
-- The footer's "Your Privacy Choices" (`privacy-choices`) opens DataGrail's banner. Before
-  DataGrail loads, it links to https://expo.dev/privacy/cookies.
-- `withPage` in `tests/browser.test.mjs` blocks DataGrail and Google's tag, and `withConsent`
-  stubs both.
+- `withPage` in `tests/browser.test.mjs` blocks Google's tag, and `withTag` answers it with an
+  empty script.
 
 ## WebMCP tools
 

@@ -36,7 +36,7 @@ async function visit(page, path, interactive = true) {
 async function withPage(options, run) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options });
   context.setDefaultTimeout(15000);
-  await context.route(/^https:\/\/(api\.consentjs\.datagrail\.io|www\.googletagmanager\.com)\//, route => route.abort());
+  await context.route('https://www.googletagmanager.com/**', route => route.abort());
   try { await run(await context.newPage()); } finally { await context.close(); }
 }
 
@@ -660,30 +660,22 @@ for (const path of ['/', '/recipes/website', '/learn/website-recipe', '/_compone
   }));
 }
 
-async function withConsent(page, granted) {
-  const gtagLoads = [];
-  await page.route('https://api.consentjs.datagrail.io/**', route => route.fulfill({
-    contentType: 'text/javascript',
-    body: `window.DG_BANNER_API = { config: () => ({ showBanner: true }), showConsentBanner: () => { window.bannerShown = true; } };
-      for (const entry of window.dgEvent) if (entry.event === 'initial_preference_callback') entry.params({
-        action: 'page_load',
-        consentPreferences: { isCustomised: true, cookieOptions: [{ gtm_key: 'dg-category-performance', isEnabled: ${granted} }] },
-      });`,
-  }));
+async function withTag(page) {
+  const tagLoads = [];
   await page.route('https://www.googletagmanager.com/gtag/js**', route => {
-    gtagLoads.push(route.request().url());
+    tagLoads.push(route.request().url());
     return route.fulfill({ contentType: 'text/javascript', body: '' });
   });
-  return gtagLoads;
+  return tagLoads;
 }
 
 const sentEvents = page => page.evaluate(() => (window.dataLayer ?? []).map(entry => Array.from(entry)).filter(([kind]) => kind === 'event').map(([, name, params]) => ({ name, ...params })));
 
-test('analytics loads after consent and reports home page clicks and section views, and page votes', () => withPage({}, async page => {
-  const gtagLoads = await withConsent(page, true);
+test('analytics reports home page clicks and section views, and page votes', () => withPage({}, async page => {
+  const tagLoads = await withTag(page);
   await visit(page, '/');
   await page.waitForFunction(() => window.dataLayer?.some(entry => entry[0] === 'config' && entry[1] === 'G-L6GVXZ5W6J'));
-  expect(gtagLoads).toEqual(['https://www.googletagmanager.com/gtag/js?id=G-L6GVXZ5W6J']);
+  expect(tagLoads).toEqual(['https://www.googletagmanager.com/gtag/js?id=G-L6GVXZ5W6J']);
   await page.getByTestId('for-agents').scrollIntoViewIfNeeded();
   await page.waitForFunction(() => window.dataLayer.some(entry => entry[0] === 'event' && entry[2]?.section === 'for-ai-agents'));
   await page.getByTestId('card-startHere').click();
@@ -695,14 +687,12 @@ test('analytics loads after consent and reports home page clicks and section vie
   expect(events.find(e => e.name === 'page_vote_up')).toEqual({ name: 'page_vote_up', event_category: 'Page vote', value: '/start', non_interaction: true, anonymize_ip: true });
 }));
 
-test('analytics sends nothing when consent is refused, and Your Privacy Choices opens the banner', () => withPage({}, async page => {
-  const gtagLoads = await withConsent(page, false);
+test('analytics loads no tag and sends nothing under Global Privacy Control', () => withPage({}, async page => {
+  const tagLoads = await withTag(page);
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true }));
   await visit(page, '/start');
-  await page.waitForFunction(() => window.DG_BANNER_API);
   await page.getByTestId('helpful-no').click();
-  await page.getByTestId('privacy-choices').click();
-  await page.waitForFunction(() => window.bannerShown);
-  expect(new URL(page.url()).pathname).toBe('/start');
-  expect(gtagLoads).toEqual([]);
-  expect(await sentEvents(page)).toEqual([]);
+  await page.waitForFunction(() => document.querySelector('script[src="/assets/analytics.js"]'));
+  expect(tagLoads).toEqual([]);
+  expect(await page.evaluate(() => window.dataLayer)).toBeUndefined();
 }));
