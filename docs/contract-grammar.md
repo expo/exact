@@ -3022,7 +3022,7 @@ Windows and Linux keyboards, the Edit menu, an iPad's hardware keyboard) with
 the focus at a node or inside it are heard by the nearest node with the
 handler, itself or an ancestor — so a node with one takes the focus, as a
 `key` node does. With nothing focused they go to the first root, as the
-DOM's go to `<body>` (web, macOS and iOS; the Edit menu's item is enabled
+DOM's go to `<body>` (web, macOS and iOS, and the chord on Windows; the Edit menu's item is enabled
 while the root has the handler; a Mac sheet's own window holds none). On the web and macOS Paste and Match Style
 (⌥⇧⌘V on the Mac) is a `paste` too, as Chrome's is: an app that treats it
 apart tells by the key before it, as a page does. In a field whose node or
@@ -3258,10 +3258,13 @@ A `select`, an `input type="range"` and a `date`, `time` or `datetime-local`
 input follow the same rule for their `input` and `change` actions, on every
 host: the control shows its bound `value` after its own action assigns state
 that expression read, the old value included, so `level = min(v, 40)` stops a
-range at 40 and `pick = pick` refuses a choice. An action that writes
-nothing, or only `send`s a mutation whose reply will write the value, leaves
-the person's choice showing until the binding changes. A checkbox, a switch
-and a radio show their bound `checked` after every action.
+range at 40 and `pick = pick` refuses a choice. With both handlers, `change`
+carries the value the control shows after its `input` action, as the DOM's
+`change` reads the element: a cap in `input` holds though `change` assigns
+what it is given. An action that writes nothing, or only `send`s a mutation
+whose reply will write the value, leaves the person's choice showing until
+the binding changes. A checkbox, a switch and a radio show their bound
+`checked` after every action.
 
 While an input method composes in a text field or a textarea (Japanese kana
 before its kanji, pinyin, a Korean syllable), `input` fires at every change
