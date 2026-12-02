@@ -2565,14 +2565,13 @@ lacks: `bun <exact2>/scripts/exact.mjs setup --check` names what is missing,
 and `--platform <p>`, repeated, publishes only the platforms named.
 
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
-when the files it reads differ from that commit. `--dirty` publishes the
-working tree instead, uncommitted edits and files git ignores included; the
-table is marked `(DIRTY)` and lists them. An app outside the Exact checkout
-is refused without `--dirty` even when committed, because ignored files count
-as source: the `.exact/` its builds write, and generated files in the Exact
-checkout. So commit, pass `--dirty`, and read the list. An app's first build
-for a platform edits `app.json`: commit after it. `push` always publishes the
-working tree.
+when the files it reads differ from that commit. Files git ignores count as
+source too, with two exceptions: the workspace Exact generates for the app
+under `.exact/`, which the snapshot builds again, and what Exact records of
+its own runs (`app.contract.d.ts`, its logs under `.exact/`). `--dirty`
+publishes the working tree instead; the table is marked `(DIRTY)` and lists
+what differs. An app's first build for a platform edits `app.json`: commit
+after it. `push` always publishes the working tree.
 
 When the non-base language tables together reach 4 KiB gzipped, the JS web root
 includes a content-named file for each of them. A static host serves
@@ -3147,7 +3146,7 @@ name a display they are not using. A name no display has, or two have, is refuse
 back when it exits, however it exits (LLP 1121 stage 9 F2).
 A data module's `crypto.getRandomValues()` and `crypto.randomUUID()` draw from the seed too, so every drive with the same seed
 repeats the same identifiers: against a live backend that deduplicates on one, give each drive a seed of its own.
-A Rust data crate asks whether its draws are seeded with `exact_data::crypto::seeded(&store)`; code that makes a key refuses while they are. The hosts keep a
+A Rust data crate asks whether its draws are seeded with `exact_data::crypto::seeded(&store)`; code that makes a key refuses while they are. Portable Rust data modules on `wasm32` (web JS, web `--wasm`, SSR, and `wasmi`) receive a closed 4-import deterministic host table: `exact_data.{random, agent_seed}` and `exact_clock.{now, epoch}` (LLP 1069.005 D5). Non-game `wasm32` builds pass `--cfg getrandom_backend="custom"` so `getrandom` 0.3/0.4 links without `wasm-bindgen` (drawing from an isolated `"rust-ambient"` substream under `--seed`), and `exact_data::time::{monotonic_ms, unix_ms}` reads the runner's clock with host-side tainting; all other Wasm imports (`__wbindgen_*`, WASI) are refused at build and load time. The hosts keep a
 production bake out of agent mode; a development build, a release build under another trust, a terminal entry and an embedded session honour `EXACT_AGENT=1`.
 Seeds are whole numbers from 0 through 2^32 − 1, the range every host draws (LLP 1116.005 D5); an epoch is an ISO date, Unix milliseconds, or `now`: the machine's clock,
 read once by the driver at launch, for a drive against a live backend on real time (`snapback4 dev`). Native carriers pass
@@ -3578,10 +3577,15 @@ not independent by default: ordinary resource reads already overlap and settle
 on arrival, while still respecting earlier sends and mutations. Use
 `exactIndependentHttp` when a read must bypass send barriers or use the
 independent lane's budget. Leave writes in the ordered sequence. Storage steps
-cannot opt out of it; native `Request::continuation` work is linked-native only
-and is refused across the Rust Wasm module seam (see
-`docs/recipes/web-rust-data.md` for portable `answer`/`parse` chains, streams,
-and `Store` invalidation on the web).
+cannot opt out of it. Linked-native Rust continuations stay ordered on lane 0 by
+default, or can opt out with `Request::continuation::<Self>(token).independent(max_response_bytes)`
+(`1..=64 MiB`, up to 16 concurrent per executor, LLP 1162 D1) when
+`DataSource::dispatch` returns `Dispatch::Run(Work::Later(..))` so author code
+never blocks an executor worker; work inside that continuation's own runtime is
+opaque to Exact's `net.fetch` grants, `fail fetch`, and transport cancellation.
+Continuations are linked-native only and are refused across the Rust Wasm module
+seam (see `docs/recipes/web-rust-data.md` for portable `answer`/`parse` chains,
+streams, and `Store` invalidation on the web).
 
 A Hermes data module has a 64 MiB heap limit by default. Terminal heap exhaustion
 fails its outstanding requests and tool invocations with
@@ -5513,8 +5517,9 @@ and timed sequence haptics on Android remain unavailable.
 On Android, `"audio_session": "playback"` lets an audible `audio` element
 keep playing when the user goes Home or locks the device. Android's foreground
 media service shows the playback notification and supplies a system pause
-control. An audio element with empty bounds can play, including inside
-a closed dialog or a canvas that composites its children. `exactPage().frozen`
+control. A mounted audio element can play with empty bounds, including in
+a covered route, a closed popover or dialog, a canvas that composites its
+children, or a canvas child without a visible placement. `exactPage().frozen`
 stays false while the playback service is in the foreground. After audio has started, pausing releases audio focus and keeps the
 system card available for Play for ten minutes of uptime. Deep sleep suspends
 that timer. Replacing a paused source, removing the element, or reaching the

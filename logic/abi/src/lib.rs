@@ -13,6 +13,8 @@ use exact_runner::{
 };
 
 pub mod draw;
+#[cfg(all(target_arch = "wasm32", getrandom_backend = "custom"))]
+mod random;
 pub mod sources;
 
 /// Seam version, independent of the plan format version.
@@ -885,6 +887,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
             HttpScheduling::Ordered
         },
         continuation: None,
+        independent_continuation: None,
         local: false,
         storage: None,
         surface: None,
