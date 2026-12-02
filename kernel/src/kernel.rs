@@ -63,7 +63,7 @@ mod trim;
 mod wide;
 
 pub(crate) use block::{apply as apply_block, publication_start, Blocks};
-pub use block::{BlockAxis, BlockMeasure, BlockShown, HostBlock};
+pub use block::{BlockAxis, BlockMeasure, BlockShown, BlockSpace, HostBlock};
 pub(crate) use cover::{
     apply as apply_cover, chain_changed as cover_chain_changed,
     children_changed as cover_children_changed, contributed_padding as cover_padding, is_room,
@@ -74,7 +74,8 @@ pub use edge_bar::BarEdgeEffect;
 pub use keyboard::{Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, PairedSearch};
 pub use margins::OwnerMargins;
 pub use owner_update::{
-    decode_registration, encode_registration, BarRegion, OwnerChrome, OwnerUpdate, VerticalBarEdge,
+    decode_registration, encode_registration, BarRegion, Overscan, OwnerChrome, OwnerUpdate,
+    VerticalBarEdge,
 };
 pub use provenance::{Contribution, Operation};
 pub use regions::{RegionKind, ReservedRegion};

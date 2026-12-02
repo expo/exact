@@ -325,6 +325,16 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   model every host shares. When a port must match its original to the pixel, compare
   glyph positions on both (a screenshot's rows of ink) and add the difference under the
   title, as the React Native entry below does with `-exact-hairline`.
+- **A line drawn as a filled box `-exact-hairline` thick can vanish.** In Duo Lab a box
+  `-exact-hairline` wide with a `background-color`, placed at 475.5 points on the iPhone
+  Duo (3x), drew nothing. Cause: a box is drawn between its two edges, each taken to 1/64
+  of a point and rounded to a device pixel on its own (`PixelGridIOS.swift`, as WebKit
+  does), and 475.5 and 475.83 both round to pixel 1427. Safari draws the same box at the
+  same place as nothing; Chromium draws any box that is not empty at least a pixel wide.
+  Elsewhere such a box can be two pixels thick. A border is drawn in whole device pixels,
+  at least one, wherever its box starts. Fix: draw a line as a border
+  (`border-left="-exact-hairline solid -exact-separator"`; a line standing alone is a box
+  `1px` wide with `box-sizing="border-box"` and that border) or an `hr`.
 
 ## Lists and scrolling
 
@@ -338,7 +348,10 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   Safari's buttons and pictures in standard range: a box below the scroller (a composer, a toolbar), a box placed
   absolutely in the route (place a floating control `position="fixed"` instead), a tab bar along the bottom, a
   written `scrollTop`, `scrollFollowEnd`, or a virtualized list. A `scroll` handler is fine: it hears the page's
-  scrolls. (UI Gallery, 2026-11-30.)
+  scrolls. None of the scroller styles tried brings HDR back: in Safari 27.3 on an iPhone Duo, `overflow-y: auto`,
+  `dynamic-range-limit`, `isolation`, `contain: paint` and `will-change: scroll-position` on the scroller each left
+  its pictures in standard range. Only a picture on a compositing layer of its own (`will-change: transform`, which
+  Exact does not write) showed HDR. (UI Gallery and its `hdr-probe3.html`, 2026-11-30 and 2026-12-01.)
 - **On the web, Safari colors its toolbar from the route's bar, not from `theme-color`.** Safari 26 and later ignore
   `theme-color`, and fill the strip under the toolbar with the background color of the one bar fixed across the
   window's top; nothing the page draws above the window's top shows there. A route that scrolls the page holds its

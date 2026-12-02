@@ -348,6 +348,13 @@ pub fn project(
             bound_press,
         )
         .ok_or("a view the kernel lost")?;
+        let positioned = |n: exact_kernel::NodeRef<'_>| n.style.written.has(StyleId::PositionType);
+        bound::popover_position(
+            plan,
+            &node,
+            kernel.node(view(i)).is_some_and(positioned),
+            &mut parts.css,
+        );
         crate::media::populate(plan, i, &mut parts)?;
         if kernel
             .node(view(i))
@@ -381,6 +388,7 @@ pub fn project(
                 }
             }
         }
+        crate::emit::commands::authored_link(plan, &node, kernel.node(view(i)), &mut parts);
         // @ref LLP 1084 D7 — a grouped row (a native button's too) its
         // author hid is no row the page's sheet counts (index.html); a bound
         // `display` says so as it runs (rows.rs).

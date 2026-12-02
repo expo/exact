@@ -185,8 +185,8 @@ fn project_for<D: DataSource>(
 /// renders with a kernel. A plan says neither which source streams nor which
 /// elements of a list share their arguments, so what follows from either is
 /// not looked for (LLP 1048.000 D6). A view that reads `pending(x)` of an open
-/// stream reads false here and true in a boot whose source can answer at
-/// once, which asks the stream again. An element that the render left
+/// stream reads false here and true in a boot that asks the stream again,
+/// as the runtime's does. An element that the render left
 /// pending, beside one with equal arguments that answered, shows as pending
 /// here and as answered in a boot, since the two make the same request. The
 /// JavaScript runtime adopts such a page by tag: its boot commit writes over a
@@ -350,24 +350,9 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
                 .map_err(|e| e.to_string())?;
                 Some((document, tree.handlers(plan)))
             }
-            // What the kernel-free fold doesn't cover, or a tree a kernel
-            // would have refused: the page renders again, with a kernel,
-            // which writes it or reports the refusal as ever.
             Err(why) if projection == Projection::Auto => {
-                crate::log(format_args!("render {location}: with a kernel ({why})"));
-                retire(page, data);
-                return render_with_faults_at(
-                    plan,
-                    data,
-                    viewport,
-                    location,
-                    site,
-                    deadline,
-                    ids,
-                    Projection::Kernel,
-                    now_ms,
-                    delivery,
-                    faults,
+                return with_kernel(
+                    plan, data, page, &why, viewport, location, site, deadline, delivery, faults,
                     tables,
                 );
             }
@@ -384,6 +369,86 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
     } else {
         None
     };
+    written(
+        plan,
+        data,
+        page,
+        settled_tree,
+        viewport,
+        location,
+        site,
+        ids,
+        delivery,
+        tables,
+    )
+}
+
+/// A settled page whose tree has no kernel-free document (`why`), written
+/// with a kernel. What the fold doesn't cover is projected from the page's
+/// checkpoint, so no source is asked a second time. A tree a kernel would
+/// refuse is rendered again with one, which reports the refusal.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn with_kernel<D: DataSource + 'static, F: Fn() -> D>(
+    plan: &exact_runner::Program,
+    data: &F,
+    page: Settling<D>,
+    why: &exact_runner::DocTreeError,
+    viewport: exact_runner::Viewport,
+    location: &str,
+    site: &Site,
+    deadline: Duration,
+    delivery: &exact_runner::delivery::Delivery,
+    faults: Option<&exact_runner::runner::faults::Faults>,
+    tables: Option<&exact_web::document::NodeTables>,
+) -> Result<Rendered, String> {
+    crate::log(format_args!("render {location}: with a kernel ({why})"));
+    if matches!(why, exact_runner::DocTreeError::Unsupported(_)) {
+        return written(
+            plan,
+            data,
+            page,
+            None,
+            viewport,
+            location,
+            site,
+            Ids::Any,
+            delivery,
+            tables,
+        );
+    }
+    let now_ms = page.runner.now_ms();
+    retire(page, data);
+    render_with_faults_at(
+        plan,
+        data,
+        viewport,
+        location,
+        site,
+        deadline,
+        Ids::Any,
+        Projection::Kernel,
+        now_ms,
+        delivery,
+        faults,
+        tables,
+    )
+}
+
+/// A settled page's [`Rendered`]: its document is `settled_tree` (with its
+/// handlers), the settled runner's own projection, or else the checkpoint's.
+#[allow(clippy::too_many_arguments)]
+fn written<D: DataSource + 'static, F: Fn() -> D>(
+    plan: &exact_runner::Program,
+    data: &F,
+    mut page: Settling<D>,
+    settled_tree: Option<(Document, Handlers)>,
+    viewport: exact_runner::Viewport,
+    location: &str,
+    site: &Site,
+    ids: Ids,
+    delivery: &exact_runner::delivery::Delivery,
+    tables: Option<&exact_web::document::NodeTables>,
+) -> Result<Rendered, String> {
     let (checkpoint, settled, clocked) = (page.checkpoint.clone(), page.settled, page.clocked);
     let mut drew = ambient_tainted(&mut page.runner);
     retire(page, data);
@@ -391,15 +456,22 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
     // from a runner booted from the page's checkpoint with a fresh source,
     // as the runtime boots: its first tree is built in one pass, so its view
     // ids are the runtime's, a pending answer's placeholder included. The
-    // runner that settled built its tree as answers arrived. The boot may
-    // ask a source again (an open stream's answer, `ask_at_launch`), which a
-    // ready source answers. A document whose ids nobody keeps is the settled
-    // tree's projection where that is the same ([`Ids::Any`]).
+    // runner that settled built its tree as answers arrived. The boot asks
+    // an open stream again (`ask_at_launch`), which a ready source answers,
+    // so a view that reads `pending` of it shows its placeholder. A document
+    // whose ids nobody keeps is the settled tree's projection where that is
+    // the same ([`Ids::Any`]); where it is booted, its boot asks no stream
+    // again, and it shows the answer the render waited for.
     let state = read_checkpoint(&checkpoint).map_err(|e| format!("the checkpoint: {e}"))?;
     let (document, handlers) = match settled_tree {
         Some(settled) => settled,
         None => {
             let defer = route_at(plan, location).is_some_and(|r| r.render == RenderPolicy::Build);
+            let defer_media = ids == Ids::Any && tables.is_some_and(|t| !t.media.is_empty());
+            let mut seed = state.clone();
+            if ids == Ids::Any {
+                seed.open.clear();
+            }
             let mut booted = exact_runner::page::Platform::Web
                 .boot(|| {
                     exact_runner::page::defer_media(defer_media, || {
@@ -408,7 +480,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
                                 plan.clone(),
                                 Anonymous::new(data()),
                                 Kernel::with_monospace_on_demand(),
-                                &state,
+                                &seed,
                                 Vec::new(),
                                 delivery.clone(),
                                 viewport,
@@ -421,7 +493,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
             booted
                 .build_every_tab()
                 .map_err(|e| format!("boot from the checkpoint: {e:?}"))?;
-            // An open stream is asked again at boot, and its source may draw or read the ambient clock
+            // An open stream asked again at boot may draw or read the ambient clock
             drew |= ambient_tainted(&mut booted);
             (
                 project_for(ids, &booted, tables).map_err(|e| e.to_string())?,
@@ -645,6 +717,9 @@ pub(crate) fn retire<D: DataSource + 'static, F: Fn() -> D>(page: Settling<D>, d
     RETIRED.with(|r| r.borrow_mut().push(Box::new(runner)));
 }
 
+/// The events each view of a document hears.
+type Handlers = exact_kernel::SortedMap<exact_kernel::ViewId, Vec<exact_plan::EventKind>>;
+
 /// The rendered page's head, digest and activation around its document.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish(
@@ -652,7 +727,7 @@ pub(crate) fn finish(
     site: &Site,
     location: &str,
     document: Document,
-    handlers: exact_kernel::SortedMap<exact_kernel::ViewId, Vec<exact_plan::EventKind>>,
+    handlers: Handlers,
     checkpoint: String,
     state: exact_runner::Checkpoint,
     settled: Settled,

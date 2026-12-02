@@ -330,6 +330,7 @@ test('the render context reports UTC independently of the machine zone', async (
   const dir = mkdtempSync(resolve(import.meta.dir, '../../target/place-render-test-'));
   try {
     mkdirSync(resolve(dir, '.gen'));
+    writeFileSync(resolve(dir, '.gen/page-style.json'), '[]');
     writeFileSync(resolve(dir, 'shell.html'), '<html><head><title>Place</title><meta name="viewport" content="width=device-width">\n</head><body><div id="exact-root"></div><script type="module" data-entry src="./app.js"></script></body></html>');
     const entry = resolve(dir, 'probe.js');
     writeFileSync(entry, `import { placeReporter } from ${JSON.stringify(resolve(import.meta.dir, '../web/navigation/environment.js'))};
@@ -1234,7 +1235,8 @@ component Pages
   }, {}, {}, how);
 }, 180000);
 
-// A render's realm made ahead, while the server was idle, renders the page a fresh one does (LLP 1048.000 D10).
+// A render's realm made ahead, while the server was idle, renders the page a fresh one does, byte for byte: a render's
+// clock is its driver's and stays at zero, so the checkpoint's time is the same in both (LLP 1048.000 D5, D10).
 test('a realm made ahead renders the page a fresh one does', async () => {
   await renderedPages(`routes nav
   home "/" render=request
@@ -1250,12 +1252,13 @@ component App
     const { renderer } = await import('./render.mjs');
     const fresh = renderer(dist), ahead = renderer(dist);
     fresh.ahead = false;
-    const page = async (r, at) => (await r(at)).html.replace(/"time":[\d.]+/, '"time":0');
+    const page = async (r, at) => (await r(at)).html;
     await page(ahead, '/');
     // Leave the realm made ahead idle 1.5 s, as it may wait between requests (LLP 1048.007 D7), so that a timer its
     // bundle's loading set for up to that long has fired before it renders
     await new Promise(r => setTimeout(r, 1500));
     for (const at of ['/items/b', '/']) expect([at, await page(ahead, at)]).toEqual([at, await page(fresh, at)]);
+    expect(await page(fresh, '/')).toContain('"time":0,');
   });
 }, 60000);
 
@@ -1455,10 +1458,13 @@ component App
 }, 60000);
 
 // LLP 1048.006 under Bun: a page laid out by the viewport is rendered at the reader's, as its request tells it, and asks for
-// the hints that tell it; a desktop browser's first visit gets the desktop layout, not the phone's it would shift from.
+// the hints that tell it; a desktop browser's first visit gets the desktop layout, not the phone's it would shift from,
+// and a phone's is drawn for its touch screen.
 test('serve lays a page out for the viewport its request tells', async () => {
   await renderedPages(`shape Viewport
   width: number
+  pointer: string
+  hover: string
 
 routes nav
   home "/" render=request
@@ -1468,16 +1474,16 @@ component App
   derive wide = viewport.width >= 640
   view
     main
-      text (wide ? "wide" : "narrow")
+      text \`\${wide ? "wide" : "narrow"} \${viewport.pointer} \${viewport.hover}\`
 `, async (_, html, dist) => {
     const { pageServer } = await import('./render.mjs');
     const page = pageServer(dist, undefined, () => {});
-    const at = async headers => { const r = await page('/', name => headers[name]); return [/>(wide|narrow)</.exec(Buffer.from(r.body).toString())?.[1], r.headers['accept-ch']?.includes('Sec-CH-Viewport-Width')]; };
+    const at = async headers => { const r = await page('/', name => headers[name]); return [/>(\w+ (?:fine|coarse) \w+)</.exec(Buffer.from(r.body).toString())?.[1], r.headers['accept-ch']?.includes('Sec-CH-Viewport-Width')]; };
     const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15';
     const phone = 'Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36';
-    expect(await at({ 'user-agent': mac })).toEqual(['wide', true]);
-    expect(await at({ 'user-agent': phone, 'sec-ch-ua-mobile': '?1' })).toEqual(['narrow', true]);
-    expect(await at({ 'user-agent': mac, 'sec-ch-viewport-width': '500' })).toEqual(['narrow', true]);
-    expect(await at({})).toEqual(['narrow', true]);
+    expect(await at({ 'user-agent': mac })).toEqual(['wide fine hover', true]);
+    expect(await at({ 'user-agent': phone, 'sec-ch-ua-mobile': '?1' })).toEqual(['narrow coarse none', true]);
+    expect(await at({ 'user-agent': mac, 'sec-ch-viewport-width': '500' })).toEqual(['narrow fine hover', true]);
+    expect(await at({})).toEqual(['narrow fine hover', true]);
   });
 }, 60000);

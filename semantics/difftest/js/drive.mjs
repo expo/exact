@@ -14,12 +14,12 @@
 // case: {lines} (the observation), {outside} (exact-web-js refused the
 // program: outside the JS target) or {error} (the driver failed).
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { createCSS, createDocument } from '../../../host/web-js/dom.js';
-import { bundleHostModule, driverRuntime, localImports } from '../../../host/web-js/glue.mjs';
+import { bundleHostModule, copyBytes, driverRuntime, localImports } from '../../../host/web-js/glue.mjs';
 import { stageHostHelpers } from '../../../host/web/tests/stand-ins.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -171,7 +171,8 @@ function fireKey(target, type, key) {
     }
   }
 }
-const fire = (e, type) => { for (const f of [...(e.$listeners?.[type] ?? [])]) f({ type, target: e, currentTarget: e, composedPath() { const path = []; for (let n = e; n; n = n.parentNode) path.push(n); return path; }, stopPropagation() {}, preventDefault() {}, key: '' }); };
+// A click, an input or a change at `e` alone: its capture listeners, then its others, as a browser runs them at a target.
+export const fire = (e, type) => { for (const f of [...(e.$captures?.[type] ?? []), ...(e.$listeners?.[type] ?? [])]) f({ type, target: e, currentTarget: e, composedPath() { const path = []; for (let n = e; n; n = n.parentNode) path.push(n); return path; }, stopPropagation() {}, preventDefault() {}, key: '' }); };
 
 // ---------------------------------------------------------------- the runtime
 // Every file the bundle may reach, as host/web-js/build.mjs lays them out.
@@ -181,7 +182,7 @@ async function runtime(dir) {
   for (const f of driverRuntime(root)) {
     if (f.startsWith('host/web/navigation/') || ['host/web/navigation.js', 'host/web/grant-admission.js'].includes(f)) continue;
     if (f.startsWith('host/web-js/')) writeFileSync(resolve(dir, basename(f)), localImports(readFileSync(resolve(root, f), 'utf8')));
-    else cpSync(resolve(root, f), resolve(dir, basename(f)));
+    else copyBytes(resolve(root, f), resolve(dir, basename(f)));
   }
   stageHostHelpers(dir);
   writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true }));
@@ -506,17 +507,19 @@ async function drive(code, c, hostSources, css = '') {
   return { lines: [...out, ...notes], asked: [...asked] };
 }
 
-// A loaded piece the drive does not carry (the Markdown wasm, a fetch)
-// fails after its case: never the process.
-process.on('unhandledRejection', () => {});
 const quiet = process.env.DIFFTEST_JS_DEBUG ? console : { ...console, error() {}, warn() {} };
-const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-await runtime(batch.work);
-for (const c of batch.cases) {
-  let result;
-  try {
-    const b = await build(batch.compiler, batch.work, c.file);
-    result = b.outside !== undefined ? b : await drive(b.code, c, c.hostSources, b.css);
-  } catch (e) { result = { error: String(e?.stack ?? e) }; }
-  process.stdout.write(JSON.stringify(result) + '\n');
+if (import.meta.main) {
+  // A loaded piece the drive does not carry (the Markdown wasm, a fetch)
+  // fails after its case: never the process.
+  process.on('unhandledRejection', () => {});
+  const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  await runtime(batch.work);
+  for (const c of batch.cases) {
+    let result;
+    try {
+      const b = await build(batch.compiler, batch.work, c.file);
+      result = b.outside !== undefined ? b : await drive(b.code, c, c.hostSources, b.css);
+    } catch (e) { result = { error: String(e?.stack ?? e) }; }
+    process.stdout.write(JSON.stringify(result) + '\n');
+  }
 }

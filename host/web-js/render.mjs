@@ -19,6 +19,7 @@ import { createCSS, createDocument, esc } from './dom.js';
 import { cachingFetch, directives, FRESH } from './http-cache.mjs';
 import { canonical, matchPattern, mountedHref, withBase } from './route-pattern.js';
 import { select, tokens } from './page-style.mjs';
+import { lightDarkHalves } from './theme-color.js';
 import { buildPageFiles, pageRoute, writeCrawlerFiles } from '../web/crawl.mjs';
 import { buildBase, generationOf, treeAt, withGenerationBase } from '../web/generations.mjs';
 import { lockHeld } from '../web/build-lock.mjs';
@@ -210,11 +211,6 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation'))
     : cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
   const name = unesc(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
-  const lightDarkHalves = raw => {
-    const m = /^\s*light-dark\((.*)\)\s*$/i.exec(raw); if (!m) return null;
-    let depth = 0; for (let i = 0; i < m[1].length; i++) { const c = m[1][i]; if (c === '(') depth++; else if (c === ')') depth--; else if (c === ',' && !depth) return [m[1].slice(0, i).trim(), m[1].slice(i + 1).trim()]; }
-    return null;
-  };
   const themeColorTags = (raw, kind) => {
     const t = String(raw ?? '').trim();
     if (!t || /var\(|-exact-/i.test(t)) return [];
@@ -262,11 +258,13 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const htmlTag = language => language ? `<html lang="${esc(language[0], true)}" dir="${language[1]}">` : `<html lang="${shellLang}" dir="ltr">`;
   // A fixed `userInterfaceStyle` (the shell's `<meta name="color-scheme">`, look.mjs) is the system scheme a page renders in.
   const fixedScheme = /<meta name="color-scheme" content="(light|dark)">/.exec(seen)?.[1];
-  // The shell's sheet as rules, when the build analyzed it: a page then carries only those its document can match, after
-  // its render, and the head sent before the render carries none (page-style.mjs, LLP 1048.007 D4).
-  let rules = null;
-  try { rules = JSON.parse(read('.gen/page-style.json').toString('utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const sheet = rules ? /<style>[\s\S]*?<\/style>\n?/ : /(?!)/;
+  // The shell's sheet as rules, as the build analyzed it: a page carries only those its document can match, after its
+  // render, and the head sent before the render carries none (page-style.mjs, LLP 1048.007 D4). A site that lacks the
+  // file, or holds one that does not parse, is incomplete: its pages would carry the whole sheet, so none renders.
+  const analyzed = read('.gen/page-style.json').toString('utf8');
+  let rules;
+  try { rules = JSON.parse(analyzed); } catch (error) { throw new Error(`.gen/page-style.json: ${error.message}`); }
+  const sheet = /<style>[\s\S]*?<\/style>\n?/;
   const rebase = head => generation ? withGenerationBase(head, generation, base) : head;
   // A rendered page paints without the runtime, which only adopts it, so its preloads are low priority (page.rs `push_low`).
   const headOf = (preload, language) => rebase(shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language)) + `<script>${capture}</script>\n`
@@ -481,7 +479,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     Object.assign(made.ctx, { innerWidth: viewport.width, innerHeight: viewport.height });
     made.prefers.clear();
     made.missingOrigin.clear();
-    for (const [on, query] of [[fixedScheme ? fixedScheme === 'dark' : viewport.dark, '(prefers-color-scheme:dark)'], [viewport.reducedMotion, '(prefers-reduced-motion:reduce)'], [viewport.reducedTransparency, '(prefers-reduced-transparency:reduce)']]) if (on) made.prefers.add(query);
+    for (const [on, query] of [[fixedScheme ? fixedScheme === 'dark' : viewport.dark, '(prefers-color-scheme:dark)'], [viewport.reducedMotion, '(prefers-reduced-motion:reduce)'], [viewport.reducedTransparency, '(prefers-reduced-transparency:reduce)'], [viewport.touch, '(pointer:coarse)'], [viewport.touch, '(hover:none)']]) if (on) made.prefers.add(query);
     // The capture script imports the entry by the policy; an interaction
     // page drops the head's modulepreloads, and an undeclared one adds them
     // after its head once its render chose `eager` (page.rs `head_js`).
@@ -505,7 +503,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const revalidate = info.activate !== 'never' && (out.outstanding || out.continuing);
         const checkpoint = `{"location":${JSON.stringify(url.pathname + url.search)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
-        const style = rules ? `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n` : '';
+        const style = `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n`;
         // A page made per request that waits for the reader names its answers past 1 KB rather than holding them: they
         // are needed only once the reader acts, and the capture script fetches them with the runtime (LLP 1048.007 D10).
         const deferred = faults === undefined && activate === 'interaction' && (info.policy === 'request' || info.policy === 'cached') && checkpoint.length > 1024;
@@ -589,7 +587,7 @@ const refusedLine = ([name, api]) => `resource ${name} is pending: ${api} needs 
 const PAGE = { width: 390, height: 844 }, DESKTOP = { width: 1280, height: 800 };
 /** The viewport a request is rendered at, as the render host chooses it (LLP 1048.006 D2, viewport.rs `Hints`): its client
  * hints, else the class its user agent names — a desktop browser's 1280×800, a phone's or a client that says nothing the
- * page viewport. */
+ * page viewport. A phone's primary input is its touch screen (`touch`): a coarse pointer that cannot hover. */
 export function viewportOf(header) {
   const get = name => header(name)?.trim().replace(/^"|"$/g, '');
   const size = v => { const n = Number(v); return v && n >= 100 && n <= 10000 ? n : null; };
@@ -597,7 +595,7 @@ export function viewportOf(header) {
   const mobile = said === '?1' || phoneUA === true ? true : said === '?0' || phoneUA === false ? false : null;
   const at = mobile === false ? DESKTOP : PAGE;
   return { width: size(get('sec-ch-viewport-width') ?? get('viewport-width')) ?? at.width, height: size(get('sec-ch-viewport-height')) ?? at.height,
-    dark: get('sec-ch-prefers-color-scheme') === 'dark', reducedMotion: get('sec-ch-prefers-reduced-motion') === 'reduce', reducedTransparency: get('sec-ch-prefers-reduced-transparency') === 'reduce' };
+    dark: get('sec-ch-prefers-color-scheme') === 'dark', reducedMotion: get('sec-ch-prefers-reduced-motion') === 'reduce', reducedTransparency: get('sec-ch-prefers-reduced-transparency') === 'reduce', touch: mobile === true };
 }
 // What a page laid out by the viewport asks for and varies by (LLP 1048.006 D3).
 const HINTS = 'Sec-CH-Viewport-Width, Sec-CH-Viewport-Height, Sec-CH-Prefers-Color-Scheme, Sec-CH-Prefers-Reduced-Motion, Sec-CH-Prefers-Reduced-Transparency';
@@ -605,7 +603,8 @@ const HINTS = 'Sec-CH-Viewport-Width, Sec-CH-Viewport-Height, Sec-CH-Prefers-Col
 export function pageServer(dist, render = renderer(dist), log = console.log) {
   const cache = new Map();
   // Whether the plan reads the viewport, from its first render: then a page asks for the hints and varies by them.
-  let reads = false;
+  // And whether it reads the primary input (`pointer`, `hover`): only then is a phone's page kept apart for it.
+  let reads = false, input = false;
   const brotli = header => /\bbr\b/.test(header('accept-encoding') ?? '');
   const varies = extra => ({ vary: `Accept-Encoding${reads ? `, ${HINTS}, Sec-CH-UA-Mobile, User-Agent` : ''}`, ...(reads ? { 'accept-ch': HINTS } : {}), ...extra });
   const send = (header, html, status, cacheControl) => {
@@ -617,7 +616,7 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   const shared = page => page.policy === 'cached' && !page.drew && !page.clocked;
   return async function page(location, header) {
     // Laid out for the reader's viewport (LLP 1048.006), and kept per viewport.
-    const viewport = viewportOf(header), key = `${location} ${JSON.stringify(viewport)}`;
+    const viewport = viewportOf(header), key = () => `${location} ${JSON.stringify({ ...viewport, touch: input && viewport.touch })}`;
     const query = new URL(location, 'http://render.invalid').searchParams;
     const driven = render.production === false && ['', '1'].includes(query.get('agent')) && query.get('failFetch') === '1';
     let faults;
@@ -629,18 +628,19 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
         parseFaults(faults);
       } catch { return send(header, 'Invalid fetch fixtures.\n', 400, 'no-store'); }
     }
-    const t = performance.now(), hit = !driven && cache.get(key);
+    const t = performance.now(), hit = !driven && cache.get(key());
     const asked = directives(header('cache-control')), revalidate = asked.has('no-cache') || asked.has('no-store') || Number(asked.get('max-age')) === 0;
     if (hit && hit.until > Date.now() && !revalidate) return send(header, hit.html, hit.status, hit.cacheControl);
     const begun = await render.begin(location, viewport, faults);
     reads = !!begun.readsViewport;
+    input = !!begun.readsInput;
     const keep = page => {
       // Keep a `cached` route's page 60 s and share it, unless its render drew randomness: a draw is the device's (LLP
       // 1069.005 D2), and a shared page gives every reader the same one. Keep a `request` route's page as long as what
       // it was made of (`keep`). Keep nothing for a request that asks no cache to store its response (RFC 9111
       // §5.2.1.5), as the render host does.
       const ms = driven || page.status !== 200 || asked.has('no-store') ? 0 : shared(page) ? 60000 : page.policy === 'request' ? page.keep : 0;
-      if (ms > 0) { if (cache.size >= 64) cache.delete(cache.keys().next().value); cache.set(key, { html: page.html, status: page.status, until: Date.now() + ms, cacheControl: shared(page) ? 'public, max-age=0, s-maxage=60' : 'no-store' }); }
+      if (ms > 0) { if (cache.size >= 64) cache.delete(cache.keys().next().value); cache.set(key(), { html: page.html, status: page.status, until: Date.now() + ms, cacheControl: shared(page) ? 'public, max-age=0, s-maxage=60' : 'no-store' }); }
       log(`render ${page.location} ${page.status} ${(performance.now() - t).toFixed(1)}ms bytes=${page.html.length}${page.flushed ? ' flushed' : ''}`);
       for (const failure of page.failed) log(`  ${page.location}: resource ${failure}`);
       for (const refused of page.refused) log(`  ${page.location}: ${refusedLine(refused)}`);

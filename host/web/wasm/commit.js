@@ -2,7 +2,7 @@ import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, m
 import { prepareContexts, positionContexts } from "./context.js";
 import { carry, pageTitle, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
 import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists } from "./views.js";
-import { attach } from "./input.js";
+import { attach, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
 
@@ -157,13 +157,14 @@ function apply(batch) {
           root.style.setProperty("--exact-large-title-size", `${op.size}px`);
           break;
         // LLP 1055 D7: the page's @keyframes; LLP 1121 D8: a view's state looks (src/host/looks.rs); LLP 1095 D4: the theme's :root rule
-        case "language":
-          if (op.lang) {
-            document.documentElement.lang = op.lang;
-          }
-          document.documentElement.dir = op.dir;
+        // A plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6). A rendered
+        // page already carries both attributes (host/render/src/page.rs), and assigning an equal value is still a DOM write.
+        case "language": {
+          const html = document.documentElement;
+          if (op.lang && html.lang !== op.lang) html.lang = op.lang;
+          if (html.dir !== op.dir) html.dir = op.dir;
           break;
-        // a plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6) // a plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6)
+        }
         case "head":
           pageTitle(op.title ?? null);
           (loadOnce(host, "headGlue", () => loadAfterPaint("./document-glue.js", "documentHead"))).then((head) => head(op));
@@ -970,6 +971,7 @@ function apply(batch) {
           if (roots.length !== root.children.length || roots.some((el, i) => root.children[i] !== el)) {
             root.replaceChildren(...roots);
           }
+          roots.forEach((el, i) => rootStop(el, i === 0));
           syncViewportFit();
           break;
         }

@@ -21,7 +21,7 @@ mod actions;
 #[path = "answers.rs"]
 mod answers;
 #[path = "commands.rs"]
-mod commands;
+pub(crate) mod commands;
 #[path = "each.rs"]
 mod each;
 #[path = "input.rs"]
@@ -109,7 +109,7 @@ pub struct Output {
     /// The declared faces' preloads, for the page's head.
     pub preloads: String,
     pub css: String,
-    pub nodes: Option<String>,
+    pub nodes: String,
     pub viewport: Option<String>,
     pub warnings: Vec<String>,
 }
@@ -536,14 +536,14 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
                 .any(|b| b.kind == BindingKind::Prop && b.id == PropId::NavigationBack as u16)
         });
     // @ref LLP 1013.001 D2 — a route's own entrance or exit plays through
-    // shared.js, which loads after first paint when a node asks for it: a
-    // plan with one asks at boot, since the route that declares it is
-    // seldom mounted then, and its first push would otherwise cut.
+    // shared.js, which loads with the presence piece after first paint: a
+    // plan with one links it and asks at boot, since the route that declares
+    // it is seldom mounted then, and its first push would otherwise cut.
     // `startViewTransition()` plays through shared.js too, so an action that
-    // names it loads it at boot.
+    // names it does the same.
     if em.route_parts || commands.iter().any(|c| c == "startViewTransition") {
-        let load = em.uses.rt("pr");
-        let _ = write!(body, "{load}();");
+        let (shared, load) = (em.uses.rt("useShared"), em.uses.rt("pr"));
+        let _ = write!(body, "{shared}();{load}();");
     }
     if let Some(slot) = plan.router {
         let router = em.uses.rt("router");
@@ -989,18 +989,9 @@ impl Em<'_> {
                 kinds.iter().map(|k| k.name()).collect::<Vec<_>>().join(" "),
             ));
         }
-        // A pressable is focusable too, as natively (chat F14; input-glue.js),
-        // and so is a clipboard listener: the clipboard's events go to the focus.
-        let on = kinds.iter().any(|k| {
-            matches!(
-                k.name(),
-                "focus" | "blur" | "key" | "keyup" | "press" | "copy" | "cut" | "paste"
-            )
-        });
         // An authored `tabindex` is explicit and wins, a negative one
         // included (LLP 1088 D7.3); a bound one `P` sets over this.
-        if on
-            && !["input", "button", "select", "textarea", "a", "summary"].contains(&element)
+        if exact_web::host::template::tab_stop(element, i == self.sites.root, &kinds)
             && !attrs.iter().any(|(k, _)| k == "tabindex")
         {
             attrs.push(("tabindex".into(), "0".into()));

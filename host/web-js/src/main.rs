@@ -57,13 +57,13 @@ mod presence_tests;
 #[cfg(test)]
 mod reader_tests;
 mod reads;
-mod safe_area;
 mod sized;
 mod style;
 mod svg_lengths;
 mod symbols;
 mod timelines;
 
+use exact_web::document::safe_area;
 use std::process::ExitCode;
 
 /// An empty directory `<name>-<pid>` under the temp dir, removed when dropped.
@@ -679,17 +679,10 @@ fn main() -> ExitCode {
                 ("app.css", &out_files.css),
                 ("names.js", &out_files.names),
                 ("pages.json", &out_files.pages),
+                ("nodes.json", &out_files.nodes),
             ] {
                 if let Err(e) = std::fs::write(dir.join(name), text) {
                     eprintln!("{name}: {e}");
-                    return ExitCode::from(1);
-                }
-            }
-            let nodes_path = dir.join("nodes.json");
-            let _ = std::fs::remove_file(&nodes_path);
-            if let Some(nodes) = &out_files.nodes {
-                if let Err(e) = std::fs::write(&nodes_path, nodes) {
-                    eprintln!("nodes.json: {e}");
                     return ExitCode::from(1);
                 }
             }
