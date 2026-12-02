@@ -20,6 +20,7 @@ pub(crate) struct SiteData {
     pub(super) contains_regions: Vec<bool>,
     pub(super) deps: Deps,
     pub(super) projections: Vec<vm::Prepared>,
+    pub(super) fast_progs: Vec<Option<vm::FastProg>>,
     /// The type and family tokens that vary by an app axis, sorted.
     varying_type: Vec<Box<str>>,
 }
@@ -86,17 +87,29 @@ impl SiteIndex {
             .map(|r| plan.str(r.name).into())
             .collect();
         varying_type.sort_unstable();
+        let projections: Vec<vm::Prepared> = plan
+            .bindings
+            .iter()
+            .map(|b| vm::Prepared::new(plan.code(b.expr)))
+            .collect();
+        let fast_progs: Vec<Option<vm::FastProg>> = plan
+            .bindings
+            .iter()
+            .zip(&projections)
+            .map(|(b, p)| {
+                matches!(p, vm::Prepared::General)
+                    .then(|| vm::FastProg::compile(plan.code(b.expr), plan))
+                    .flatten()
+            })
+            .collect();
         let mut index = Self {
             data: std::sync::Arc::new(SiteData {
                 groups,
                 sites,
                 contains_regions,
                 deps: Deps::default(),
-                projections: plan
-                    .bindings
-                    .iter()
-                    .map(|b| vm::Prepared::new(plan.code(b.expr)))
-                    .collect(),
+                projections,
+                fast_progs,
                 varying_type,
             }),
             keyframes: bridge::keyframes(plan),

@@ -611,7 +611,13 @@ impl<'a> Update<'a> {
         code: exact_plan::Code,
         frames: &[Frame],
     ) -> Result<Value, Trap> {
-        self.sites.data.projections[binding.0 as usize].eval(
+        let idx = binding.0 as usize;
+        if let Some(prog) = &self.sites.data.fast_progs[idx] {
+            if let Some(v) = prog.eval(&Env { frames, ..self.env }, &mut self.scratch) {
+                return Ok(v);
+            }
+        }
+        self.sites.data.projections[idx].eval(
             self.env.plan.code(code),
             &self.env,
             frames,
