@@ -235,7 +235,12 @@ impl<D: DataSource> Presenter<D> {
             Some((id, _, _)) => {
                 stage.skip.push(id);
                 let tape = !self.motion_off();
-                stage.sheets.push(Item::Route { id, ts, tape });
+                stage.sheets.push(Item::Route {
+                    id,
+                    ts,
+                    tape,
+                    in_block: false,
+                });
             }
             None => stage.sheets.push(Item::Taped(key, ts)),
         }

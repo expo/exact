@@ -1147,7 +1147,12 @@ impl<D: DataSource> Presenter<D> {
             Some(n) => {
                 stage.skip.push(n.id);
                 let tape = !self.motion_off();
-                stage.items.push(Item::Route { id: n.id, ts, tape });
+                stage.items.push(Item::Route {
+                    id: n.id,
+                    ts,
+                    tape,
+                    in_block: false,
+                });
             }
             None => stage.items.push(Item::Taped(key, ts)),
         }
@@ -1268,6 +1273,7 @@ impl<D: DataSource> Presenter<D> {
                                     id: n.id,
                                     ts,
                                     tape: true,
+                                    in_block: true,
                                 });
                             }
                             None => items.push(Item::Taped(key, ts)),
@@ -1286,6 +1292,7 @@ impl<D: DataSource> Presenter<D> {
                         id: shown.id,
                         ts,
                         tape,
+                        in_block: true,
                     });
                     if let Some(tape) = &sheet.bar {
                         items.push(Item::Picture(
@@ -1466,6 +1473,7 @@ impl<D: DataSource> Presenter<D> {
             id: shown.id,
             ts: Transform::from_translate(at.0, at.1),
             tape: exits,
+            in_block: true,
         });
     }
 }

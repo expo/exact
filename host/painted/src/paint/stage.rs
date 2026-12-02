@@ -40,14 +40,18 @@ pub(crate) enum Item {
     Opacity(f32),
     PopOpacity,
     Fill(Shape, [u8; 4], Transform),
-    /// A live route, its border box at the origin of `ts`'s space; `tape`
-    /// keeps its drawing.
+    /// A live route through `ts`: its border box at the origin, or, where
+    /// `in_block`, at its frame in the block whose origin `ts` places (a
+    /// sheet's route, which its band places below the handle); `tape` keeps
+    /// its drawing.
     Route {
         id: ViewId,
         ts: Transform,
         tape: bool,
+        in_block: bool,
     },
-    /// A route's kept drawing, through `ts`.
+    /// A route's kept drawing, through `ts`, which places what its `Route`'s
+    /// `ts` did.
     Taped(NodeKey, Transform),
     /// A picture of the presenter's own (a bar), through `ts`.
     Picture(Rc<Tape>, Transform),
@@ -187,6 +191,9 @@ struct KeptRoute {
     placement: Transform,
     /// Its border box's size.
     size: (f32, f32),
+    /// Where its border box lay in its block, for a route drawn at its frame in one (`Item::Route`'s `in_block`),
+    /// which a replay through the block's origin adds; zero otherwise.
+    in_block: (f32, f32),
     /// The page offset when recorded, for a replay among the roots.
     page: PaintOffset,
     /// Its place in paint order and each ancestor's, from the route up.
@@ -388,7 +395,7 @@ impl Painter {
             self.backend.pop_clip();
         }
         if self.keeps(walk, id) {
-            self.keep_route(walk, id, ts, offset, pane);
+            self.keep_route(walk, id, ts, offset, pane, (0.0, 0.0));
         }
     }
 
@@ -804,15 +811,21 @@ impl Painter {
                 Item::Opacity(a) => self.backend.push_opacity(a.clamp(0.0, 1.0)),
                 Item::PopOpacity => self.backend.pop_opacity(),
                 Item::Fill(shape, color, ts) => self.backend.fill(shape, *color, *ts),
-                Item::Route { id, ts, tape } => self.stage_route(walk, *id, *ts, *tape),
+                Item::Route {
+                    id,
+                    ts,
+                    tape,
+                    in_block,
+                } => self.stage_route(walk, *id, *ts, *tape, *in_block),
                 Item::Taped(key, ts) => {
                     let flies = self.shared.frames.iter().any(|f| f.from == *key);
                     if let Some(route) = self.kept.routes.get(key).filter(|_| !flies) {
                         let tape = route.tape.clone();
+                        let (x, y) = route.in_block;
                         tape.replay_live(
                             self.backend.as_mut(),
                             &mut self.text.borrow_mut(),
-                            *ts,
+                            ts.pre_translate(x, y),
                             Some(tape::Live {
                                 scene: walk.scene,
                                 scroll_grids: &walk.scroll_grids,
@@ -859,8 +872,16 @@ impl Painter {
         grid::rect_on_grid(node.frame, offset, grid)
     }
 
-    /// A live route at the origin of `ts`, and its drawing kept.
-    fn stage_route(&mut self, walk: &mut Walk<'_, '_>, id: ViewId, ts: Transform, tape: bool) {
+    /// A live route at the origin of `ts`, or at its frame in the block whose origin `ts` places where `in_block`
+    /// (`Item::Route`), and its drawing kept.
+    fn stage_route(
+        &mut self,
+        walk: &mut Walk<'_, '_>,
+        id: ViewId,
+        ts: Transform,
+        tape: bool,
+        in_block: bool,
+    ) {
         let Some(node) = walk.scene.kernel.node(id) else {
             return;
         };
@@ -868,9 +889,14 @@ impl Painter {
             grid::changes_axes(ts) || grid::leaves_grid(&node, &(walk.scene.presented)(id));
         self.without_grid(suspend, |painter| {
             let at = painter.drawn_offset((node.frame.x, node.frame.y));
+            let shift = match in_block {
+                true => (at.0 as f32, at.1 as f32),
+                false => (0.0, 0.0),
+            };
+            let ts = ts.pre_translate(shift.0, shift.1);
             painter.node_at(walk, id, ts, at, None);
             if tape && painter.kept.recording.is_none() {
-                painter.keep_route(walk, id, ts, at, None);
+                painter.keep_route(walk, id, ts, at, None, shift);
             }
         });
     }
@@ -991,7 +1017,8 @@ impl Painter {
     /// Record the complete branch from `id` down: each node's own paint
     /// and compositing, including portable commands for retained rows.
     /// Normalize its border box to the origin and retain the ancestor
-    /// spaces that remove page, row-local and scroll placement at replay.
+    /// spaces that remove page, row-local and scroll placement at replay,
+    /// and `in_block`, where its border box lies in a block a replay places.
     /// Surviving ancestors supply their live placement and compositing;
     /// sticky commands read surviving scrollers' current offsets.
     fn keep_route(
@@ -1001,6 +1028,7 @@ impl Painter {
         ts: Transform,
         offset: PaintOffset,
         pane: Option<Pane>,
+        in_block: (f32, f32),
     ) {
         let Some(node) = walk.scene.kernel.node(id) else {
             return;
@@ -1029,6 +1057,7 @@ impl Painter {
                 tape: Rc::new(normalized.tape()),
                 placement,
                 size,
+                in_block,
                 page: self.drawn_scroll(walk.scene.page),
                 path,
                 pane: pane.map(|pane| Pane {
@@ -1212,6 +1241,7 @@ mod tests {
                     id,
                     ts: Transform::from_scale(0.5, 0.5),
                     tape: true,
+                    in_block: false,
                 }],
                 ..Stage::default()
             };
@@ -1243,6 +1273,7 @@ mod tests {
                     id,
                     ts: Transform::identity(),
                     tape: true,
+                    in_block: false,
                 }],
                 ..Stage::default()
             };
