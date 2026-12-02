@@ -1162,8 +1162,9 @@ list keeps what WidgetKit listed then until the next read:
 
 A read holds the configuration of the timeline it was started for, even when
 WidgetKit's list lacks it, and leaves out a placement whose settings do not
-decode. Other hosts have no implementation, and the resource keeps its
-`else`.
+decode. Other hosts have no implementation and answer the declared default,
+an empty list with `readAt` `none`. Under the agent iOS and macOS answer it
+too, unless the drive binds the package (`--bind widgets`).
 
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value
@@ -1703,9 +1704,10 @@ A colour is `#RGB`, `#RRGGBB`, `#RRGGBBAA`, or Display P3 as
 `color(display-p3 r g b)` (`/ a` for alpha), which iOS and the web's first paint
 show in Display P3 and Android takes clipped to sRGB. A fixed
 `userInterfaceStyle` shows its side in both on iOS and the web; Android follows
-the device. The web page has the colour until the first frame, the iOS launch
-screen centres `host.ios.launchImage` on it, and the Android launch window is
-it, with the bars' icons dark over a light colour. `theme_color` takes the same
+the device. The web page has the colour until the first frame, `host.web.launchImage`
+centres a PNG on it (`{ "src": "<png>", "width": <px>, "color_scheme_dark"?: { "src": "<png>" } }`,
+stripped from pre-rendered pages), the iOS launch screen centres `host.ios.launchImage`
+on it, and the Android launch window is it, with the bars' icons dark over a light colour. `theme_color` takes the same
 three places for the browser's toolbar. The `manifest.json` a browser reads has
 only the W3C members, so a colour named for light alone is not in it.
 
@@ -5897,6 +5899,14 @@ the bitmap and draws again with `frame.cause` `"size"`, as assigning
 `canvas.width` does on the web. A size is a whole number of pixels: a negative
 one is 0, and a fraction leaves it unset.
 
+On painted hosts (Android, Linux and Windows), 2D canvases rasterize on the CPU
+with `tiny-skia`, so per-frame cost scales with the backing pixel count. Use
+`bitmap-width` and `bitmap-height` when an animated 2D canvas does not need full
+device-pixel density, and prefer CSS `filter="drop-shadow(…)"` on the `canvas`
+element over `ctx.shadowBlur` when shadowing the whole artwork (`ctx.shadowBlur`
+runs a per-pixel alpha blur on the CPU every frame). For GPU-rendered procedural
+artwork, use a GPU module (`canvas surface=…` backed by `gpu/`).
+
 ### A 2D canvas's pixels as an image file (`captureCanvas`)
 
 `captureCanvas(surface, path, type, quality)` writes what the host has drawn and
@@ -7986,7 +7996,8 @@ keep `speed` on every platform. `host.ios.optimize` (also used by tvOS),
 `"size"` or `"balanced"`; `--optimize speed|size|balanced` overrides it. Size
 uses Cargo's `size` profile (and Swift `-Osize -internalize-at-link` on Apple);
 speed uses `release` (and `-O`); balanced uses the `balanced` profile (size,
-with the engine's hot crates at opt-level 3; `-O` on Apple). Games refuse
+with the engine's hot crates and `tiny-skia` at opt-level 3; `-O` on Apple).
+Apps with heavy per-pixel CPU work outside `tiny-skia` can choose `speed`. Games refuse
 `size` and `balanced` because their generated Cargo workspace has neither
 profile.
 Development builds keep `host-dev` (LLP 1047.001 D9).
