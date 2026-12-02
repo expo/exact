@@ -50,7 +50,9 @@ Pages' 100 rules, and the worker. It sets `SITE_PUBLISH=1`, so `tools/gen.ts` le
 `constants/navigation.ts` marks `hidden`: `/_components`, which only the tests open. `bun run build`
 keeps them: run it, not `build:pages`, before `bun exact.mjs test web`. The worker (`worker/index.ts`) answers a request that prefers
 `text/markdown` as `bun start` does, sends the Markdown to `ChatGPT-User`, `Claude-User` and
-`Perplexity-User` when they do not ask for it, and marks every host but the site's origin `noindex`. `bun
+`Perplexity-User` when they do not ask for it, and marks every host but the site's origin `noindex`. At a
+page's path, an `Accept` header that gives HTML and Markdown a quality of 0 gets a 406 that lists both
+URLs (RFC 9110 §15.5.7). A request with no `Accept` header gets the HTML. `bun
 run test:worker` tests the worker, and `bun run test:pages` the tree under `wrangler pages dev`.
 
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a
@@ -125,3 +127,13 @@ section with no such sentence takes the first sentence of each item of its list,
 180 characters. A sentence over 180 characters ends at its last full stop that fits, or is cut.
 `bun run build` stops when two pages share a description, or when one is under 40 characters or
 ends with a colon. It names each page whose description is cut and carries on.
+
+## Titles
+
+A page's `<title>` is its heading and " - Exact Docs", and its `og:title` and `twitter:title` are
+its heading. SEO audits measure a `<title>` at 20 px Arial and rate one wider than 600 px as too
+long, so `bun run build` stops when a `<title>` is wider. Write a shorter title for that page in `headTitles` in
+`constants/navigation.ts`, keyed by the page's path: the head and the share tags use it, and the
+heading, the path and the JSON-LD headline keep the heading. The build also stops when a key names
+no page, and when two pages share a `<title>`, as two guides' sections with one heading do: give one
+of them its own title in `headTitles`, and its own description in its guide's `sectionDescriptions`.
