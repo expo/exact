@@ -75,7 +75,13 @@ impl Authored {
 
     /// The owner's pose `ms` into the part, its picture about its centre.
     pub(super) fn pose(&self, ms: f64) -> Pose {
-        let (w, h) = self.size;
+        self.pose_at(ms, None)
+    }
+
+    /// [`Authored::pose`] about the border box `live`, a live route's as it is laid out now, else about the one the
+    /// route had as its part began.
+    pub(super) fn pose_at(&self, ms: f64, live: Option<(f32, f32)>) -> Pose {
+        let (w, h) = live.unwrap_or(self.size);
         let picture = (self.animations).picture(ms.max(0.0) / 1000.0, (f64::from(w), f64::from(h)));
         Pose {
             dx: picture.translate.0 as f32,
@@ -178,9 +184,7 @@ impl<D: DataSource> Presenter<D> {
         // spring, as Compose's fly beside NavHost's own (LLP 1013.004 D2).
         self.fly_routes(forward, (old, new), &flights::bounds_spring());
         let start = now - seek.map_or(0.0, |p| self.play_ms(p, ms).min(ms));
-        let bar = (self.stage.bar.as_ref())
-            .filter(|(route, ..)| *route == old && sheet.is_none())
-            .map(|(_, tape, frame)| (tape.clone(), *frame));
+        let bar = self.leaving_bar(old, sheet);
         self.stage.shift = Some(Shift {
             forward,
             // Authored crossings read `authored` directly in `shift_poses` before shared-X `rtl`.

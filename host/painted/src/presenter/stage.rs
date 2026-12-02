@@ -335,6 +335,24 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// The bar the leaving route `old` showed, kept for its crossing: the page's, where `old` was the page's route, or
+    /// the last picture of the bar of the sheet `sheet`, which a pop leaves in place.
+    pub(super) fn leaving_bar(
+        &self,
+        old: NodeKey,
+        sheet: Option<NodeKey>,
+    ) -> Option<(Rc<Tape>, Rect4)> {
+        match sheet {
+            None => (self.stage.bar.as_ref())
+                .filter(|(route, ..)| *route == old)
+                .map(|(_, tape, frame)| (tape.clone(), *frame)),
+            Some(modal) => (self.stage.sheets.iter())
+                .find(|s| s.modal == modal)
+                .and_then(|s| s.bar.clone())
+                .map(|tape| (tape, (0.0, 0.0, 0.0, 0.0))),
+        }
+    }
+
     fn sheet_top_now(&self, sheet: &Sheet) -> f32 {
         let now = self.host.now();
         match &self.stage.gesture {
@@ -687,18 +705,7 @@ impl<D: DataSource> Presenter<D> {
         if still {
             return;
         }
-        let bar = match sheet {
-            None => (self.stage.bar.as_ref())
-                .filter(|(route, ..)| route == old)
-                .map(|(_, tape, frame)| (tape.clone(), *frame)),
-            Some(modal) => self
-                .stage
-                .sheets
-                .iter()
-                .find(|s| s.modal == modal)
-                .and_then(|s| s.bar.clone())
-                .map(|tape| (tape, (0.0, 0.0, 0.0, 0.0))),
-        };
+        let bar = self.leaving_bar(*old, sheet);
         let rtl = authored::shift_rtl(self.host.kernel(), stack, within);
         self.stage.shift = Some(Shift {
             forward,
@@ -1319,7 +1326,16 @@ impl<D: DataSource> Presenter<D> {
         };
         if let Some(shift) = self.stage.shift.as_ref().filter(|s| s.sheet == sheet) {
             if let Some(part) = &shift.authored {
-                let pose = part.pose(now - shift.progress.start);
+                // About the moving route's settled border box while it is live, its block installed and its band
+                // cleared; a removed route keeps the size it left with
+                let moving = if shift.forward {
+                    shift.incoming
+                } else {
+                    shift.outgoing
+                };
+                let live = (self.host.kernel().node_by_key(moving))
+                    .map(|n| (n.frame.width, n.frame.height));
+                let pose = part.pose_at(now - shift.progress.start, live);
                 return match shift.forward {
                     true => (Pose::REST, pose),
                     false => (pose, Pose::REST),

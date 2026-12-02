@@ -45,15 +45,38 @@ fn under_the_owner_layout_a_sheets_route_lies_below_its_handle_shown_and_leaving
     assert_ne!(color(&leaving, top + below - SHEET_HANDLE), GREEN, "{top}");
 }
 
-/// While an authored part scales a route into a sheet, its bar keeps its
-/// place against the route's border box, posed with it.
+/// The bar a stage item draws after `route`'s drawing, in the route's own
+/// space, with the route's own transform: an unscaled offset to where the bar
+/// lies above its border box when the bar is posed with it.
+fn bar_in_route(
+    items: &[Item],
+    route: impl Fn(&Item) -> Option<Place>,
+    inset: (f32, f32),
+) -> (Transform, Transform) {
+    let at = items
+        .iter()
+        .position(|item| route(item).is_some())
+        .expect("the route");
+    let posed = route(&items[at]).unwrap().at(inset);
+    let bar = (items[at..].iter())
+        .find_map(|item| match item {
+            Item::Picture(_, ts) => Some(*ts),
+            _ => None,
+        })
+        .expect("its bar");
+    (posed, posed.invert().unwrap().pre_concat(bar))
+}
+
+/// While an authored part scales a route into and out of a sheet, it is posed
+/// about its settled border box's centre, and its bar keeps its place above
+/// that border box, posed with it.
 #[test]
 fn under_the_owner_layout_a_scaled_route_in_a_sheet_keeps_its_bar() {
-    let grows = "keyframes grow\n  from scale=0.5\nstyle Grows\n  ::view-transition-new\n    animation=\"grow 400ms linear both\"\ncomponent App";
-    let source = APP.replace("component App", grows).replace(
+    let parts = "keyframes grow\n  from scale=0.5\nkeyframes shrink\n  to scale=0.5\nstyle Scales\n  ::view-transition-new\n    animation=\"grow 400ms linear both\"\n  ::view-transition-old\n    animation=\"shrink 400ms linear both\"\ncomponent App";
+    let source = APP.replace("component App", parts).replace(
         r#"testId="route-settings" position="absolute" inset=0
             text "Settings, inside the sheet""#,
-        r#"class=Grows testId="route-settings" position="absolute" inset=0
+        r#"class=Scales testId="route-settings" position="absolute" inset=0
             header
               text "Settings" role="heading"
             text "Settings, inside the sheet""#,
@@ -64,30 +87,56 @@ fn under_the_owner_layout_a_scaled_route_in_a_sheet_keeps_its_bar() {
     after(&mut p, 1000.0);
     tap(&mut p, "open-settings");
     after(&mut p, 200.0);
-    let route = id(&p, "route-settings");
-    let items = &p.brush.stage.sheets;
-    let at = (items.iter())
-        .position(|item| matches!(item, Item::Route { id, .. } if *id == route))
-        .expect("the arriving route");
-    let Item::Route { place, .. } = items[at] else {
+    let view = id(&p, "route-settings");
+    let frame = p.host().kernel().node(view).unwrap().frame;
+    let inset = (frame.x, frame.y);
+    let live = |item: &Item| match item {
+        Item::Route { id, place, .. } if *id == view => Some(*place),
+        _ => None,
+    };
+    let (posed, bar) = bar_in_route(&p.brush.stage.sheets, live, inset);
+    assert!(posed.sx < 0.99, "the part scales it: {posed:?}");
+    // Its centre stays where it rests
+    let Place::Block { origin, .. } = live(
+        &p.brush
+            .stage
+            .sheets
+            .iter()
+            .find(|i| live(i).is_some())
+            .unwrap(),
+    )
+    .unwrap() else {
         unreachable!()
     };
-    let bar = (items[at..].iter())
-        .find_map(|item| match item {
-            Item::Picture(_, ts) => Some(*ts),
-            _ => None,
-        })
-        .expect("its bar");
-    let frame = p.host().kernel().node(route).unwrap().frame;
-    let inset = (frame.x, frame.y);
-    let posed = place.at(inset);
-    assert!(posed.sx < 0.99, "the part scales it: {posed:?}");
-    // The bar in the route's own space: where it lies above the border box, unscaled
-    let own = posed.invert().unwrap().pre_concat(bar);
-    let (dx, dy) = (-inset.0, SHEET_HANDLE - inset.1);
-    let unscaled = (own.sx - 1.0).abs() < 1e-3 && (own.sy - 1.0).abs() < 1e-3;
-    assert!(
-        unscaled && near(own.tx, dx) && near(own.ty, dy),
-        "{own:?} against {dx} {dy}"
+    let (cx, cy) = (frame.width / 2.0, frame.height / 2.0);
+    let map = |ts: Transform, (x, y): (f32, f32)| {
+        (ts.sx * x + ts.kx * y + ts.tx, ts.ky * x + ts.sy * y + ts.ty)
+    };
+    let (at, rest) = (
+        map(posed, (cx, cy)),
+        map(origin, (inset.0 + cx, inset.1 + cy)),
     );
+    assert!(near(at.0, rest.0) && near(at.1, rest.1), "{at:?} {rest:?}");
+    let (dx, dy) = (-inset.0, SHEET_HANDLE - inset.1);
+    let placed = |own: Transform| {
+        (own.sx - 1.0).abs() < 1e-3
+            && (own.sy - 1.0).abs() < 1e-3
+            && near(own.tx, dx)
+            && near(own.ty, dy)
+    };
+    assert!(placed(bar), "arriving: {bar:?} against {dx} {dy}");
+    // Its exit, played from its kept drawing, keeps its bar too
+    after(&mut p, 1000.0);
+    let key = p.host().kernel().node(view).unwrap().key;
+    assert!(p.system_back(p.host().now()));
+    p.run_commands(|| ());
+    after(&mut p, 200.0);
+    let kept = |item: &Item| match item {
+        Item::Taped(k, place) if *k == key => Some(*place),
+        _ => None,
+    };
+    let inset = p.brush.kept_in_block(key).unwrap();
+    let (posed, bar) = bar_in_route(&p.brush.stage.sheets, kept, inset);
+    assert!(posed.sx < 0.99, "the part scales it: {posed:?}");
+    assert!(placed(bar), "leaving: {bar:?} against {dx} {dy}");
 }
