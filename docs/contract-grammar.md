@@ -2009,7 +2009,7 @@ literal arm; `gap` takes its row and column gaps, and `overflow` and
 `overflow="hidden auto"`). A template is split the same way at its own text's white space,
 each interpolation part of one value that also holds text, outside parentheses
 (`` border-radius=`${r}px ${r}px 0 0` ``: the top corners `r`). Another list (`` `${a} ${b}` ``,
-a concatenation, a `fn` that returns one) is refused
+a concatenation, a `fn` or a `derive` that returns one) is refused
 (`lower-css-shorthand`): write the longhands, each of which may be computed. A computed
 single value (`padding=pad`) is every side's.
 An empty or whitespace-only string explicitly clears a style row: it keeps the
