@@ -5896,7 +5896,12 @@ answers again when the displays or the window's display change;
 `getPointerPosition()`, a send, answers `screenX`, `screenY`, `clientX`,
 `clientY` and the display holding the pointer with its `clientRect` in the
 viewport (LLP 1178). The line is `device.window-management`; only the web
-asks, from a press. [Recipe](recipes/displays.md).
+asks, from a press. `getWindowBounds()`, a send, answers a `WindowBounds`:
+the outer frame's `screenX` and `screenY` in the display list's coordinates and
+its `outerWidth` and `outerHeight`, title bar included. macOS and the web answer
+it (on the web from the browser window, else `NotSupportedError`); Linux, Windows,
+iOS, Android and the terminal do not support it. [Recipe](recipes/displays.md);
+[docking a window](recipes/window-bounds.md).
 
 | host | read through |
 | --- | --- |
