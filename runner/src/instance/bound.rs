@@ -281,23 +281,82 @@ impl NodeInst {
 }
 
 impl NodeInst {
-    /// True when a `TranslatePercent`/`TranslateZ` row shares its bytecode with
-    /// this node's `Translate` row (`dup_translate`), `Translate` already set
+    /// The order `emit_bindings` visits node `node`'s bindings in: a `mode`
+    /// binding first, then every other one, or only the dynamic ones when
+    /// nothing forces the constants again (`redo`).
+    pub(super) fn binding_order<'s>(
+        sites: &'s SiteIndex,
+        node: NodesId,
+        row: &exact_plan::NodesRow,
+        mode: Option<usize>,
+        redo: bool,
+    ) -> impl Iterator<Item = usize> + 's {
+        let dyn_only = !redo && mode.is_none();
+        let dynamic: &'s [u32] = if dyn_only {
+            &sites.data.dynamic_bindings[sites.data.node_dynamic[node.0 as usize].clone()]
+        } else {
+            &[]
+        };
+        let all = if dyn_only {
+            0..0
+        } else {
+            0..row.bindings.len as usize
+        };
+        mode.into_iter()
+            .chain(dynamic.iter().map(|i| *i as usize))
+            .chain(all.filter(move |i| Some(*i) != mode))
+    }
+
+    /// A dynamic binding's value on this pass: the value an earlier binding
+    /// of the node with the same bytecode evaluated to (`dup_last`), or its
+    /// own evaluation, kept in `dup_last` when a later binding reuses it.
+    pub(super) fn eval_shared(
+        &mut self,
+        u: &mut Update<'_>,
+        b: exact_plan::BindingsId,
+        i: usize,
+        meta: super::index::NodeBindingMeta,
+        frames: &[Frame],
+        dup_last: &mut Option<(u32, Value)>,
+    ) -> Result<Evaluated, InstanceError> {
+        let cached = dup_last
+            .as_ref()
+            .filter(|(k, _)| meta.dup_of != u32::MAX && *k == meta.dup_of)
+            .map(|(_, v)| v.clone());
+        if let Some(value) = cached {
+            if let Some(rare) = self.rare.as_mut() {
+                rare.trapped.retain(|t| *t != b.0);
+            }
+            return Ok(Evaluated::Value(value));
+        }
+        u.work.bindings_evaluated += 1;
+        let res = self.eval_row(u, b, frames)?;
+        if meta.dup_source {
+            if let Evaluated::Value(val) = &res {
+                *dup_last = Some((i as u32, val.clone()));
+            }
+        }
+        Ok(res)
+    }
+}
+
+impl NodeInst {
+    /// True when nothing forces the row again (`redo`), a `TranslatePercent`
+    /// or `TranslateZ` row shares its bytecode with this node's `Translate`
+    /// row (`dup_translate`), `Translate` already set
     /// its patch on this pass, and both the prior and new raw strings are 2D
     /// pixel translates, so percent and z stay `(0, 0)` / `0` with their mask
     /// bits already set and no theme tokens to unregister.
     pub(super) fn skip_zero_translate(
         &self,
-        fresh: bool,
-        forced: bool,
-        dup_translate: bool,
+        redo: bool,
+        meta: super::index::NodeBindingMeta,
         patch: Option<&StyleProps>,
         value: &Value,
         slot: Option<usize>,
     ) -> bool {
-        let skip = !fresh
-            && !forced
-            && dup_translate
+        let skip = !redo
+            && meta.dup_translate
             && patch.is_some_and(|p| p.mask.has(exact_kernel::StyleId::Translate))
             && value.as_str().is_some_and(is_plain_2d_translate)
             && slot.is_some_and(|s| {

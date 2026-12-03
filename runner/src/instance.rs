@@ -973,22 +973,7 @@ impl NodeInst {
         let mut dirty_layered = exact_kernel::StyleMask::default();
         let mut changed_layered = Vec::new();
         let mut dup_last: Option<(u32, Value)> = None;
-        let dyn_only = !fresh && !force && !u.full && mode.is_none();
-        let dyn_slice = if dyn_only {
-            let range = u.sites.data.node_dynamic[self.node.0 as usize].clone();
-            &u.sites.data.dynamic_bindings[range]
-        } else {
-            &[]
-        };
-        let all = if dyn_only {
-            0..0
-        } else {
-            0..row.bindings.len as usize
-        };
-        let order = mode
-            .into_iter()
-            .chain(dyn_slice.iter().map(|i| *i as usize))
-            .chain(all.filter(|i| Some(*i) != mode));
+        let order = Self::binding_order(u.sites, self.node, &row, mode, fresh || force || u.full);
         for i in order {
             let b = exact_plan::BindingsId(row.bindings.start + i as u32);
             if !tuned && Some(i) != mode {
@@ -1002,8 +987,7 @@ impl NodeInst {
                 true => around_moved,
                 false => force && self.themed.get(i),
             };
-            let bi = b.0 as usize;
-            if !fresh && !forced && !u.stale(&deps.bindings[bi]) {
+            if !fresh && !forced && !u.stale(&deps.bindings[b.0 as usize]) {
                 continue;
             }
             let binding = plan.binding(b);
@@ -1029,30 +1013,7 @@ impl NodeInst {
                     }
                 }
             } else {
-                let dup_of = meta.dup_of;
-                let cached = (dup_of != u32::MAX)
-                    .then(|| {
-                        dup_last
-                            .as_ref()
-                            .filter(|(k, _)| *k == dup_of)
-                            .map(|(_, v)| v.clone())
-                    })
-                    .flatten();
-                if let Some(value) = cached {
-                    if let Some(rare) = self.rare.as_mut() {
-                        rare.trapped.retain(|t| *t != b.0);
-                    }
-                    Evaluated::Value(value)
-                } else {
-                    u.work.bindings_evaluated += 1;
-                    let res = self.eval_row(u, b, frames)?;
-                    if meta.dup_source {
-                        if let Evaluated::Value(ref val) = res {
-                            dup_last = Some((i as u32, val.clone()));
-                        }
-                    }
-                    res
-                }
+                self.eval_shared(u, b, i, meta, frames, &mut dup_last)?
             };
             // A trap unsets the row (`trapped`); the next value is new.
             let value = match value {
@@ -1143,14 +1104,8 @@ impl NodeInst {
                     Err(e) => return Err(InstanceError::Bridge(e)),
                 },
                 BindingKind::Style => {
-                    if !self.skip_zero_translate(
-                        fresh,
-                        forced,
-                        meta.dup_translate,
-                        patch.as_deref(),
-                        &value,
-                        slot,
-                    ) {
+                    let redo = fresh || forced;
+                    if !self.skip_zero_translate(redo, meta, patch.as_deref(), &value, slot) {
                         self.apply_style_binding(u, i, &binding, &value, themed_plan, &mut patch)?;
                     }
                 }
