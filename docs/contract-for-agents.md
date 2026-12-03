@@ -230,9 +230,10 @@ bun exact.mjs agent web --size 390x844 "screenshot phone.png"   # a phone-sized 
 ```
 
 `bun exact.mjs verify` also checks the app's own Rust crates, such as `data/` and
-`gpu/` (exact2's crates are skipped, and an app with none skips this). It runs
-`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test
---no-fail-fast`, offline and with the locked dependencies. A failed unit test
+`gpu/` (its host crates, such as `ios/` and `web/`, are skipped, and an app with none
+skips this). It runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
+and `cargo test --no-fail-fast`, offline and with the locked dependencies, fetching the
+locked sources once if some are missing. A failed unit test
 always fails `verify`. Formatting and clippy findings are reported, and they fail
 `verify` only under `--strict`. `verify --json` adds a `rust` section.
 `bun exact.mjs test rust [-- <cargo test args>]` runs the same three checks alone.
@@ -1792,8 +1793,8 @@ web, the page's `localStorage`, readable by any script on that origin; on Linux,
 unencrypted files in the app's data directory, retained across launches (an app
 without an ID keeps them in memory). A drive keeps it, by default,
 only in a named `--storage` store (`EXACT_STORE=real` gives an Apple drive, on a Mac, a simulator or a phone, the Keychain a normal launch reads).
-When the platform cannot read a secret (the iOS Keychain before the device's first
-unlock), `store.get` and `store.has` throw `NotReadableError` and do not answer `null`
+When an Apple host cannot read a secret the session does not already hold (the iOS
+Keychain before the device's first unlock), `store.get` and `store.has` throw `NotReadableError` and do not answer `null`
 or `false`. They read the secret again after the device unlocks, and a `store.set` of
 the name replaces the unreadable state.
 
@@ -4918,9 +4919,10 @@ page serves `shell.html` for every page it lacks, and the client draws the `notf
 a route declared `render=request` or `cached`, the home route's too, `serve` renders the page for
 the request under Bun from the build it serves (a `cached` page kept 60 s), so it arrives with
 its data; so is a miss, with 404, when the `notfound` route is declared so. A static host serves
-their shell. `serve` renders these pages in one worker thread. A promise rejection that a
-page's code leaves unhandled ends that thread, not the server: each page the thread held answers
-500, files are still served, and the next request starts another thread. `npm start` runs
+their shell. `serve` renders these pages in one worker thread. A promise rejection that cannot be
+traced to its page, or a thread that holds a request and says nothing for 10 s, ends that thread,
+not the server: each page the thread held answers 500, or, where its head was already sent, ends as
+a failed render does. Files are still served, and another thread starts. `npm start` runs
 `bun exact.mjs serve`, which with no directory serves the last
 `web-build` without `--out`.
 
@@ -5138,7 +5140,7 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   badge sits in a glass capsule of its own. A picture (`image url`, an avatar's photo)
   fills the box by its `object-fit`, clipped to its corners; until it loads the face is
   the box's fill. Leave the font unsaid for an ordinary Edit or Done.
-  A header `button` or `link` that `visibility` hides whole is no bar item and keeps no room
+  On iOS, macOS and Android, a header `button` or `link` that `visibility` hides whole is no bar item and keeps no room
   in the bar, though its box stays in the page. A descendant that computes `visible` still
   shows it. The platform's own Back is not affected, and a readout keeps its room.
 - A readout (`role="status"`) of words, symbols, dots and one `progress` is an item
@@ -7951,10 +7953,11 @@ it), or let the pending one settle (`clock data`) first. The app's own `catch`, 
 retry run, so this checks the real error handling (LLP 1103). A drive takes
 `--fail-fetch <prefix>` at open and the ops `"fail fetch <prefix> [times N]"`
 and `"pass fetch <prefix>"`; `state.faults` shows each prefix's hits.
-On the web, an app with a `net.fetch self` grant can write the prefix as `self`,
-`self/<path>` or `/<path>` for its own page origin. `/<path>` is refused as
-ambiguous when the app also grants another origin: write `self/<path>` then.
-Native hosts have no page origin and refuse these prefixes.
+On the web, with a `net.fetch self` grant, the ops and a test's steps can write the
+prefix as `self`, `self/<path>` or `/<path>` for the page's own origin; `--fail-fetch`
+takes only `/<path>`. `/<path>` is refused as ambiguous when the app also grants an
+`http` or `https` origin: write `self/<path>` then. Native hosts have no page origin
+and refuse `self` prefixes.
 
 Each HTTP attempt of a long poll can take a matching fault, including an
 attempt with its updated cursor. It retries as after a network failure;
@@ -8778,7 +8781,7 @@ not truncated. It does not apply to `input type="number"`.
 An `input` of type text (the default), search, tel, url, email or password shows,
 measures and edits its bound `value` without U+000A and U+000D, as a browser does
 ([HTML's value sanitization algorithm](https://html.spec.whatwg.org/multipage/input.html#value-sanitization-algorithm)),
-so `field-sizing="content"` keeps one line. A `textarea` and an `input type="number"` keep the value as written.
+so `field-sizing="content"` keeps one line. A `textarea` keeps its line breaks, each CRLF or lone CR as one LF, and an `input type="number"` keeps its value as written.
 
 `intersect=seen` observes geometric intersection with the nearest ancestor
 scroll container (or viewport). `action seen(e: IntersectionObserverEntry)`

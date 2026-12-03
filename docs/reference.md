@@ -2361,7 +2361,7 @@ the app directly with `EXACT_IDENTITY` and `EXACT_PROFILE`.
 From the app's directory, `bun exact.mjs android --release --no-install --json` builds an APK without querying adb. `bun exact.mjs android --bundle --json` builds a production App Bundle (`.aab`) without installing. Both report the
 artifact's absolute path. An outside app's outputs are `target/android/app/outputs/apk/release/app-release.apk` and `target/android/app/outputs/bundle/release/app-release.aab`.
 
-An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity on Android 14 and later. Declare its install-time permission in `host.android` with `"permissions": ["android.permission.DETECT_SCREEN_CAPTURE"]`. The APK merges the app’s and packages’ allow-listed install-time permissions with grant-derived names, writing each permission once. A runtime permission comes from its grant line. The bake records every install-time permission the app needs, from its modules, its bound packages' manifests and `host.android.permissions`. `push` refuses an update to a cohort whose installed APK lacks one of them: the message names the permission and says it needs a new APK. This holds for an app with no native package too. Only a package declaring a POI car service may request `androidx.car.app.MAP_TEMPLATES`.
+An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity on Android 14 and later. Declare its install-time permission in `host.android` with `"permissions": ["android.permission.DETECT_SCREEN_CAPTURE"]`. The APK merges the app’s and packages’ allow-listed install-time permissions with grant-derived names, writing each permission once. A runtime permission comes from its grant line. The bake records every Android permission the app needs beyond its grant lines: those its module names derive, those its bound packages' manifests declare, and `host.android.permissions`. `push` refuses an update to a cohort whose installed APK lacks one of them: the message names the permission and says it needs a new APK. This holds for an app with no TypeScript data module too. Only a package declaring a POI car service may request `androidx.car.app.MAP_TEMPLATES`.
 
 For Android package visibility, put `"queries": [{"action": "android.intent.action.TTS_SERVICE"}]` in `host.android`. Entries take `{package}`, `{action}` or `{action, scheme}` under the same allow-list as a bound package's `manifest.queries`. The APK merges matching entries once. A package with a Kotlin POI car service declares `manifest.carAppService` in its Android implementation. [Android module implementations](../host/android/README.md#module-implementations-llp-1133001-d5)
 
@@ -3138,9 +3138,9 @@ Use `tap live {"x":20,"y":40}` for guest viewport CSS pixels, or
 `delivery: "synthetic"`. Guest listeners see `event.isTrusted === false`.
 
 `--stdin` reads the drive's operations from standard input, one per line, over one live connection
-(`bun scripts/agent.mjs macos --attach --stdin --json`). Give it no positional operations, and do not use it with
+(for example `bun scripts/agent.mjs macos --attach --stdin --json`). Give it no positional operations, and do not use it with
 `trace`. An operation that fails is reported (as `{"error": …}` with `--json`) and the drive goes on with the next
-line; the drive ends only when the connection closes or stdin ends.
+line; the drive ends when stdin ends, and fails if the connection closes.
 
 A drive can fail fetches by URL prefix (LLP 1103): `--fail-fetch <prefix>` (repeatable) arms one before the
 first data load, `fail fetch <prefix> [times <n>]` and `pass fetch <prefix>` arm and clear one mid-drive (a form of `prefer`:
@@ -3742,9 +3742,10 @@ Ambient clock and randomness in a data module (LLP 1195.000 D2): `Date.now()`,
 and an isolated `--seed` substream (`ts-random` / `ts-init`, separate from
 `crypto.randomUUID()`) under the driver or platform CSPRNG in production.
 Code that a let-go answer left running (a synchronous step after its fetch, for example)
-cannot draw: `crypto.getRandomValues()`, `crypto.randomUUID()` and `crypto.subtle` calls
-throw `<call> is unavailable outside an answer; call it inside an answer`, as do
-`exactHost()`, `exactProcess()` and `authCallback()`. An `async` step of that answer still
+cannot draw: `crypto.getRandomValues()` and `crypto.randomUUID()` throw `<call> is
+unavailable outside an answer; call it inside an answer`, and a `crypto.subtle` call that
+draws (`generateKey`, and `sign` with a randomized algorithm) rejects with it.
+`exactHost()`, `exactProcess()` and, natively, `authCallback()` throw it too. An `async` step of that answer still
 draws, and the store counts its draws.
 Resources that read the ambient clock or draw ambient randomness are excluded
 from launch bake, excluded from SSR response caching (`keep = 0`), refused in
@@ -6913,7 +6914,7 @@ column dragenter=entered dragleave=left drop=took
 | macOS | yes: file URLs, promised files (Photos', an Exact app's), strings and links, a field forwarding a file drag to its `drop` node | file URLs, else PNG or TIFF data written as `image.png` |
 | iOS | yes: files, text and links from another app or this one, each file a copy, no folders; a field keeps text, links, text files and the text of a drag that also carries files, as UIKit's text views do, unless the field declares `drop` | file URLs, else the pasteboard's image as `image.png` |
 | tvOS | none | empty: tvOS has no pasteboard |
-| Windows | yes, files and folders in Explorer selection order, `CF_UNICODETEXT` and the shell's URL, including over an editable field | the clipboard's PNG, else its bitmap, as `image.png`, only for a field with a `paste` listener; a window keeps at most 128 such images and 256 MiB; otherwise empty (text only) |
+| Windows | yes, files and folders in Explorer selection order, `CF_UNICODETEXT` and the shell's URL, including over an editable field | the clipboard's PNG, else its bitmap, as `image.png` (at most 64 MiB), only when a `paste` listener on the field, an element around it or, with nothing focused, the root hears the paste; a window keeps at most 128 such images and 256 MiB; otherwise empty (text only) |
 | Android | yes: files, text and links from another app or this one, each file a copy of a `content:` item, no folders and no `file:` paths. Another app's files are copied under the read permission Android grants for the drop; without one, that drop brings its text and link alone. While a drop has no `url`, a text item whose whole last line is an `http://` or `https://` link gives that link as the `url`, and its lines before it, such as the title Chrome sends, as the `text`; a field keeps text, links and text files, as Android's text views do, unless it declares `drop`, and gives a file to the `drop` above it | empty (text only) |
 | Linux | yes, in the Wayland window, from another app or this one, taken as a copy: files and folders in the source's order, plain text, and a link from the URI list or a browser's titled link (`text/x-moz-url`); image data is not taken, so a browser's picture arrives as the link or file it offers beside the data, as on Windows; fields take no drag, so a text drag over one goes to the nearest `drop`; Wayland tells the window no keys, so the modifiers are those it holds; in a Flatpak sandbox the files come from the document portal's file transfer key, else only those the sandbox shares with the host | empty (text only) |
 | terminal | none | empty (text only) |
@@ -7249,8 +7250,8 @@ host answers a launch's value only for a name its grants carry, so nothing else 
 environment is read; app.ts may not write the line, and an update that marks a new name changes
 the grants, which takes a new binary. A name that begins with `EXACT_` is the host's and cannot
 be marked. The build's record (`.exact-build.json`'s and the receipt's `env`) says `"launch":
-true` beside the setting's SHA-256 digest, byte length and source, never its value; the build's
-and the agent's logs print `import.meta.env.NAME (<source>)` without the value. A module that
+true` beside the setting's SHA-256 digest, byte length and source, never its value; the web build's
+and the web drive's logs print `import.meta.env.NAME (<source>)` without the value. A module that
 reads one needs `typescriptRuntime` 14: an
 older binary's prelude cannot give it the launch's value, so a signed update of it goes to no
 such binary. A drive judges a build by the environment it starts the app with, where a marked

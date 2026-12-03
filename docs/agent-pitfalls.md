@@ -364,7 +364,7 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
 - **On the web, a route scrolls the page only when it is its bar, its scroller and nothing else.** A route the
   window shows alone, or a split's detail beside its list, scrolls the document with the scroller its bar follows
-  (the list stays pinned to the window and keeps its scrolls), so the browser draws its scroll bar at
+  (the list stays pinned to the window and keeps its own scrolling), so the browser draws its scroll bar at
   the window's edge (on an iPhone Duo, outside the buttons Safari puts beside the page when closed or in Split
   View's right pane), Safari collapses its toolbars as the reader scrolls, and it shows HDR pictures, which it
   shows in standard range inside an inner scroller (LLP 1048.003 D4). That needs a route that fills the window
