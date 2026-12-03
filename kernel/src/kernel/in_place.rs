@@ -89,10 +89,10 @@ impl Kernel {
     /// with a block of its own waits for that block (`set_pending`) unless it has one: a route `navigationPresentation`
     /// presents, and each route above it in its column, which the platform shows only as a pop does. The host gives the
     /// block in the presentation's setup. The wait ends with the block or the route's removal; a presentation the
-    /// platform declines leaves its route waiting, never in flow. A sheet with a `fit-content` detent is laid out as
-    /// before: its host sizes it by its route's laid-out content until a trial measures that (LLP 1123, "A fitted detent
-    /// is measured in a trial"). The routes that now wait.
-    pub fn hold_presented(&mut self, created: &[NodeKey]) -> Vec<ViewId> {
+    /// platform declines leaves its route waiting, never in flow. A sheet with a `fit-content` detent waits too where
+    /// its host measures it in a trial (`trial_fits`, `measure_owner_fit`, LLP 1123 D7); elsewhere it is laid out as
+    /// before, its host sizing it by its route's laid-out content. The routes that now wait.
+    pub fn hold_presented(&mut self, created: &[NodeKey], trial_fits: bool) -> Vec<ViewId> {
         if !self.owner_layout() {
             return Vec::new();
         }
@@ -104,7 +104,9 @@ impl Kernel {
             let props = self.arena.props(slot);
             let fits = (props.str(PropId::NavigationDetent))
                 .is_some_and(|d| d.split_whitespace().any(|w| w == "fit-content"));
-            if props.presentation().is_none() || props.str(PropId::NavigationKey).is_none() || fits
+            if props.presentation().is_none()
+                || props.str(PropId::NavigationKey).is_none()
+                || (fits && !trial_fits)
             {
                 continue;
             }

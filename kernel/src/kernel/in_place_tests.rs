@@ -217,13 +217,13 @@ fn a_presented_route_waits_for_its_block_and_never_lies_in_flow() {
         children(1, &[2, 3, 5, 7]),
     ]);
     let receipt = k.apply(1, 1, &ops).unwrap();
-    assert_eq!(k.hold_presented(&receipt.created), vec![5, 7]);
+    assert_eq!(k.hold_presented(&receipt.created, false), vec![5, 7]);
     assert!(k.inside_pending(6) && k.inside_pending(7));
     k.compute_layout(1, Offer::definite(800.0, 700.0)).unwrap();
     assert!(k.laid_out_frame(k.node(6).unwrap().key).is_none());
     let unrelated = k.apply(1, 2, &[children(1, &[2, 3, 5, 7])]).unwrap();
     hold(&mut k, &unrelated);
-    assert!(k.hold_presented(&unrelated.created).is_empty());
+    assert!(k.hold_presented(&unrelated.created, false).is_empty());
     assert!(
         k.inside_pending(6),
         "a commit that changes the stack keeps the wait"
@@ -246,17 +246,17 @@ fn only_a_presented_route_a_commit_makes_waits_under_the_owner_layout() {
     let mut ops = create([5]);
     ops.extend([route(5), presented(5), children(1, &[2, 3, 5])]);
     let receipt = off.apply(1, 1, &ops).unwrap();
-    assert!(off.hold_presented(&receipt.created).is_empty());
+    assert!(off.hold_presented(&receipt.created, false).is_empty());
 
     let mut k = stack(true);
     let receipt = commit(&mut k, &[2, 3, 5], 5, 6);
     assert!(
-        k.hold_presented(&receipt.created).is_empty(),
+        k.hold_presented(&receipt.created, false).is_empty(),
         "a pushed route is laid out in flow"
     );
     let receipt = k.apply(1, 2, &[presented(5)]).unwrap();
     assert!(
-        k.hold_presented(&receipt.created).is_empty(),
+        k.hold_presented(&receipt.created, false).is_empty(),
         "5 was made by an earlier commit"
     );
 
@@ -270,8 +270,13 @@ fn only_a_presented_route_a_commit_makes_waits_under_the_owner_layout() {
     ops.extend([route(5), presented(5), detent, children(1, &[2, 3, 5])]);
     let receipt = fitted.apply(1, 1, &ops).unwrap();
     assert!(
-        fitted.hold_presented(&receipt.created).is_empty(),
+        fitted.hold_presented(&receipt.created, false).is_empty(),
         "a `fit-content` sheet is sized by its laid-out content"
+    );
+    assert_eq!(
+        fitted.hold_presented(&receipt.created, true),
+        vec![5],
+        "or waits where its host measures it in a trial"
     );
 }
 

@@ -1,7 +1,7 @@
 //! An owner's segments (LLP 1123 D16), read by `--exact-viewport-segment-*`,
 //! driven through the kernel's leaf as lowering produces it.
 use super::*;
-use crate::kernel::OwnerUpdate;
+use crate::kernel::{FitCandidate, FitLimits, OwnerUpdate};
 use crate::style::{env::SegmentGrid, Rect};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -309,35 +309,72 @@ fn a_host_that_starts_or_stops_placing_a_top_layer_box_moves_its_readers() {
     assert_eq!(top(&k, 4), 200.0);
 }
 
+/// A fitted route at the foot of a 900-point window with a hinge at 300 to 312: each candidate's allocation is its
+/// value tall, its update the hinge's two rows clipped to it.
+fn at_the_foot(value: f32) -> FitCandidate {
+    let top = 900.0 - value;
+    let upper = (300.0 - top).max(0.0);
+    let segments = (upper > 0.0).then(|| SegmentGrid {
+        cols: 1,
+        rows: 2,
+        rects: vec![
+            rect(0.0, 0.0, 390.0, upper),
+            rect(0.0, upper + 12.0, 390.0, value - upper - 12.0),
+        ],
+    });
+    FitCandidate {
+        block: block(BlockAxis::Is(390.0), BlockAxis::Is(value)),
+        update: OwnerUpdate {
+            segments,
+            ..OwnerUpdate::default()
+        },
+        covers: Vec::new(),
+        below: 0.0,
+    }
+}
+
 #[test]
-fn a_waiting_route_is_weighed_for_its_fitted_demand_under_each_candidate() {
+fn a_waiting_route_settles_its_fitted_value_in_a_private_copy() {
     // 3, a route in 2 that waits for its block, holds 4, `calc(660px + var(--exact-viewport-segment-height-0-0)
-    // * 0.5)` tall. Weighed in a 390 × 900 block whose update puts a hinge 300 points down, its demand is 810; with
-    // the hinge 120 down, 720, whatever the block's own height. The kernel keeps it waiting, with no block or frame
+    // * 0.5)` tall: from the window's 900 points, its value settles where the upper segment it reads leaves it as tall
+    // as its allocation, 720 (660 plus half of 120). The kernel keeps it waiting, with no block or frame
     let mut ops = create(3..=4);
     let height = "calc(660px + var(--exact-viewport-segment-height-0-0, 0px) * 0.5)";
     ops.push(style(4, vec![], &[(StyleId::Height, height)]));
     ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
-    let mut k = owner(390.0, 844.0, ops);
+    let mut k = owner(390.0, 900.0, ops);
     assert!(k.set_pending(3, true).unwrap());
     lay_out(&mut k);
-    let hinge = |upper: f32| OwnerUpdate {
-        segments: Some(SegmentGrid {
-            cols: 1,
-            rows: 2,
-            rects: vec![
-                rect(0.0, 0.0, 390.0, upper),
-                rect(0.0, upper + 12.0, 390.0, 888.0 - upper),
-            ],
-        }),
-        ..OwnerUpdate::default()
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0 / 3.0,
+        invariant: true,
     };
-    let candidate = block(BlockAxis::Is(390.0), BlockAxis::Is(900.0));
-    let (_, demand) = k.measure_owner_fit(3, candidate, hinge(300.0), &[]).unwrap();
-    assert_eq!(demand, Some(810.0));
-    let (_, demand) = k.measure_owner_fit(3, candidate, hinge(120.0), &[]).unwrap();
-    assert_eq!(demand, Some(720.0));
+    let fit = k.solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v))).unwrap();
+    assert!(fit.settled, "{fit:?}");
+    assert!((fit.value - 720.0).abs() <= 1.0 / 6.0, "{fit:?}");
+    assert!(fit.rounds > 2 && fit.rounds <= 24, "{fit:?}");
     assert_eq!(k.host_block(3), None);
     lay_out(&mut k);
     assert!(k.laid_out_frame(k.node(3).unwrap().key).is_none(), "it still waits");
+}
+
+#[test]
+fn a_fitted_route_that_reads_nothing_of_its_owner_takes_its_first_measurement() {
+    // 4 is 500 points tall whatever its allocation: one candidate decides it
+    let mut ops = create(3..=4);
+    ops.push(style(4, vec![], &[(StyleId::Height, "500")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0 / 3.0,
+        invariant: true,
+    };
+    let fit = k.solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v))).unwrap();
+    assert_eq!((fit.value, fit.settled, fit.rounds), (500.0, true, 1), "{fit:?}");
 }

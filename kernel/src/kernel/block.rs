@@ -48,7 +48,7 @@ mod space;
 pub use space::BlockSpace;
 #[path = "reservation.rs"]
 pub(crate) mod reservation;
-pub use measure::BlockMeasure;
+pub use measure::{BlockMeasure, FitCandidate, FitLimits, FitResult};
 pub(crate) use placement::{own_offset, root_offset};
 
 /// One axis of a host's containing block.
@@ -327,6 +327,8 @@ pub(crate) struct Blocks {
     /// wait in `pending` for their first block (`in_place.rs`).
     pub(super) in_place: crate::sorted::SlotSet,
     pub(super) arriving: crate::sorted::SlotSet,
+    /// The fitted owners whose host's last transaction ended unsettled (LLP 1123 D7, `set_fit_unsettled`).
+    pub(super) fit_unsettled: crate::sorted::SlotSet,
 }
 
 /// One node's block: the one in force, the host's or else the one the
@@ -479,6 +481,7 @@ impl Blocks {
         self.pending.remove(slot);
         self.in_place.remove(slot);
         self.arriving.remove(slot);
+        self.fit_unsettled.remove(slot);
     }
 
     /// Whether `slot` waits for the block its host will present it in (`Kernel::set_pending`).
@@ -513,6 +516,12 @@ impl Blocks {
 
     pub(crate) fn held(&self, slot: u32) -> Option<&Held> {
         self.list.iter().find(|b| b.slot == slot)
+    }
+
+    /// What `slot`'s host cleared of its block for its content root when it was last laid out, top, right, bottom
+    /// and left; none for a box that holds no block.
+    pub(crate) fn cleared(&self, slot: u32) -> [f32; 4] {
+        self.held(slot).map_or([0.0; 4], |b| b.cleared)
     }
 
     /// Where `slot`'s block lay in its parent's space when its root was last published, which
@@ -844,6 +853,20 @@ impl Kernel {
             }
         }
         Ok(changed)
+    }
+
+    /// Say that `view`, a fitted owner, ended its host's last fitted transaction unsettled, or settled it (LLP 1123 D7,
+    /// "The start and the end"): `exactSafeAreaUnsettled()` lists it until a transaction settles it or it goes.
+    pub fn set_fit_unsettled(&mut self, view: ViewId, unsettled: bool) -> Result<(), KernelError> {
+        let slot = self
+            .arena
+            .slot_of(view)
+            .ok_or(LayoutError::UnknownView(view))?;
+        match unsettled {
+            true => self.arena.blocks.fit_unsettled.insert(slot),
+            false => self.arena.blocks.fit_unsettled.remove(slot),
+        };
+        Ok(())
     }
 
     /// Why [`Kernel::set_host_block`] would refuse `block` for the box `slot`: nonfinite or

@@ -454,7 +454,7 @@ impl<D: DataSource> Presenter<D> {
             .enumerate()
             .map(|(idx, sheet)| {
                 let top = self.sheet_top_now(sheet);
-                let layout_top = h - sheet_layout_height(h, top, &sheet.heights);
+                let layout_top = h - self.sheet_allocation_height(sheet);
                 let overlap = self.sheet_top_overlap(sheet.full_size, layout_top);
                 if overlap > 0.0 {
                     insets.insert(sheet.modal, overlap);
@@ -556,6 +556,19 @@ impl<D: DataSource> Presenter<D> {
         crate::paint::look::ink_on(surface)[0] == 255
     }
 
+    /// The height of a sheet's allocation, the block its routes are laid out in (LLP 1123 D16): while it enters, the
+    /// stop it lands at, so the entrance moves only its drawing; else what shows of it within its stops, which a
+    /// detent's drag or glide moves step by step.
+    pub(super) fn sheet_allocation_height(&self, sheet: &Sheet) -> f32 {
+        let now = self.host.now();
+        let dragged = matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, moving, .. }) if *modal == sheet.modal && *moving);
+        let entering = sheet.top.moving(now) && sheet.top.from >= self.sheet_room().0 - 0.5;
+        match entering && !dragged {
+            true => sheet.heights[sheet.at],
+            false => sheet_layout_height(self.viewport.1, self.sheet_top_at(sheet, now), &sheet.heights),
+        }
+    }
+
     /// The routes in each sheet laid out in its block: the sheet's width
     /// and visible detent height (on a shell with no bars, the box its own
     /// route was laid out in); the rest given back theirs.
@@ -575,11 +588,7 @@ impl<D: DataSource> Presenter<D> {
                 }) else {
                     continue;
                 };
-                let h = detents::sheet_layout_height(
-                    self.viewport.1,
-                    self.sheet_top_now(sheet),
-                    &sheet.heights,
-                );
+                let h = self.sheet_allocation_height(sheet);
                 HostBlock {
                     tactic: Default::default(),
                     width: BlockAxis::Is(width),
@@ -626,6 +635,11 @@ impl<D: DataSource> Presenter<D> {
                 .unwrap_or(false);
         }
         self.stage.blocks = blocks.into_iter().map(|(id, _)| id).collect();
+        // Each sheet's update with its block, before the layout that lays its routes out there, a drag's step with no
+        // commit included (LLP 1123 D2, D16)
+        if !self.stage.sheets.is_empty() {
+            changed |= self.stage_owners();
+        }
         if changed {
             if let Err(e) = self.host.layout_unauthored() {
                 self.host.log(e);

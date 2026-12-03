@@ -287,3 +287,70 @@ fn under_the_owner_layout_a_previewed_exit_in_a_sheet_turns_about_the_route_as_l
     );
     assert!(near(at.0, rest.0) && near(at.1, rest.1), "{at:?} {rest:?}");
 }
+
+/// A sheet that fits its content, a box `height` tall, over a horizontal fold at 300 to 312 points down the window.
+fn folded(height: &str) -> Presenter<()> {
+    let source = format!(
+        r##"routes nav
+  home "/"
+    fitted "/fitted"
+component App
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${{e.id}}` position="absolute" inset=0
+            button press=open("/fitted") testId="open" height=40
+              text "Open"
+        if e.name == "fitted"
+          column navigationKey=`${{e.id}}` navigationPresentation="modal" navigationDetent="fit-content" testId="route-fitted" position="absolute" inset=0
+            column testId="fitted-body" flex-shrink=0 height="{height}"
+"##
+    );
+    let mut p = phone_source(&source);
+    let kernel = p.host.runner_mut().kernel_mut();
+    kernel.set_owner_layout(true);
+    let (w, h) = (WINDOW.size.0, WINDOW.size.1);
+    let rows = vec![
+        exact_kernel::Rect { x: 0., y: 0., width: w, height: 300. },
+        exact_kernel::Rect { x: 0., y: 312., width: w, height: h - 312. },
+    ];
+    kernel.set_segments(1, 2, rows).unwrap();
+    p.frame();
+    p
+}
+
+/// The sheet's route's laid-out frame and the height of the upper segment its update reports, if any.
+fn fitted(p: &Presenter<()>) -> (exact_kernel::Frame, f32, Option<f32>) {
+    let kernel = p.host().kernel();
+    let body = kernel.node(id(p, "fitted-body")).unwrap().frame;
+    let route = id(p, "route-fitted");
+    let upper = (p.owner_updates().into_iter())
+        .find(|(v, _)| *v == route)
+        .and_then(|(_, u)| u.segments)
+        .map(|g| g.rects[0].height);
+    (kernel.node(route).unwrap().frame, body.height, upper)
+}
+
+/// @ref LLP 1123 D7, V7 — a fitted sheet whose content reads its own upper segment settles where the content and the
+/// allocation agree, from its first frame: its body is 660 points plus half the segment it reports
+#[test]
+fn a_fitted_sheet_over_a_fold_settles_where_its_content_and_allocation_agree() {
+    let mut p = folded("calc(660px + var(--exact-viewport-segment-height-0-0, 0px) * 0.5)");
+    tap(&mut p, "open");
+    p.frame();
+    let (first, body, upper) = fitted(&p);
+    let upper = upper.expect("the sheet lies across the fold");
+    assert!(near(body, 660.0 + upper * 0.5), "{body} {upper}");
+    assert!(near(first.height, body), "the route holds its body: {first:?} {body}");
+    assert!(p.host().kernel().safe_area_unsettled().is_empty());
+    let rest = p.stage_settles_at().unwrap() - p.host().now();
+    after(&mut p, rest);
+    let (rested, body_rested, upper_rested) = fitted(&p);
+    assert_eq!((first.height, body), (rested.height, body_rested));
+    assert_eq!(Some(upper), upper_rested);
+}

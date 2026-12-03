@@ -80,6 +80,30 @@ impl<D: DataSource> Presenter<D> {
         split: Option<&super::split::Split>,
         shown: Option<(exact_kernel::NodeKey, (f32, f32))>,
     ) -> Option<OwnerUpdate> {
+        self.update_in(route, split, shown, None)
+    }
+
+    /// The update a route in a sheet would have in the allocation `candidate` (its origin in the page, its width and
+    /// height), drawn there, which a fitted transaction weighs (LLP 1123 D7).
+    pub(super) fn sheet_candidate_update(
+        &self,
+        route: ViewId,
+        modal: exact_kernel::NodeKey,
+        candidate: (f32, f32, f32, f32),
+    ) -> Option<OwnerUpdate> {
+        self.update_in(route, None, Some((modal, (candidate.0, candidate.1))), Some(candidate))
+    }
+
+    /// [`Self::route_update`], or a sheet's in the allocation `candidate`. A sheet's segments are its allocation's,
+    /// the block it is laid out in with its foot on the page's, and its window map and keyboard where it is drawn: an
+    /// entrance or a detent's glide moves the drawing, not the allocation (LLP 1123 D16).
+    fn update_in(
+        &self,
+        route: ViewId,
+        split: Option<&super::split::Split>,
+        shown: Option<(exact_kernel::NodeKey, (f32, f32))>,
+        candidate: Option<(f32, f32, f32, f32)>,
+    ) -> Option<OwnerUpdate> {
         let kernel = self.host.kernel();
         let node = kernel.node(route)?;
         let env = kernel.arena().env();
@@ -87,6 +111,7 @@ impl<D: DataSource> Presenter<D> {
         let column = split.and_then(|s| s.column(route));
         // The allocation where the window shows it: in the page, less what the boxes it lies in scroll (`shown_scroll`)
         let (x, y, w, h) = match (shown, column) {
+            (Some(_), _) if candidate.is_some() => candidate.expect("a candidate"),
             (Some((_, at)), _) => {
                 let (w, h) = kernel
                     .host_block_size(route)
@@ -116,6 +141,11 @@ impl<D: DataSource> Presenter<D> {
                     parent.height,
                 )
             }
+        };
+        // A sheet's block has its foot on the page's
+        let laid = match shown.is_some() && candidate.is_none() {
+            true => self.viewport.1 - h,
+            false => y,
         };
         let page = self.page_origin();
         let (ox, oy) = (page.0 + x, page.1 + y);
@@ -169,7 +199,7 @@ impl<D: DataSource> Presenter<D> {
         Some(OwnerUpdate {
             band: Some(band),
             keyboard: self.owner_keyboard((ox, oy)),
-            segments: owner_segments(&env, (x, y, w, h)),
+            segments: owner_segments(&env, (x, laid, w, h)),
             window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, ox, oy])),
             configuration: Some(self.configuration(barred, subtitled, placed)),
             ..Default::default()

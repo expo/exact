@@ -26,7 +26,7 @@ impl Kernel {
         view: ViewId,
         block: HostBlock,
     ) -> Result<BlockMeasure, KernelError> {
-        self.measure_in(view, block, None, false).map(|(m, _)| m)
+        self.measure_in(view, block, None)
     }
 
     /// [`Kernel::measure_block`] for the owner `view` would root in `block`, with what its host
@@ -45,36 +45,100 @@ impl Kernel {
         covers: &[(ViewId, Option<HostCover>)],
     ) -> Result<BlockMeasure, KernelError> {
         self.check_owner_update(view, &update)?;
-        self.measure_in(view, block, Some((update, covers)), false)
-            .map(|(m, _)| m)
+        self.measure_in(view, block, Some((update, covers)))
     }
 
-    /// [`Kernel::measure_owner`] with the content's demand in that allocation (LLP 1123 D7, "The fitted value"):
-    /// the height a `fit-content` detent asks of the route ([`Kernel::fit_content_height`]) less the room its covers
-    /// take at its foot, as the candidate's block, update and covers give its readers their inputs, apart from the
-    /// used height of the candidate's block. `view` may wait for its block (`set_pending`): the copy lays it out in
-    /// the block it gives, so a presented route is measured before its first layout. The demand is `None` where the
-    /// copy has no frame for it.
-    pub fn measure_owner_fit(
+    /// A fitted owner's value (LLP 1123 D7): the detent value `view`'s content needs, found by laying candidates out
+    /// in one private copy of the arena and engine tree, as [`Kernel::measure_owner`] lays one out. `candidate` gives
+    /// each candidate value's allocation as its host would give it: its block, owner update, covers, and the room the
+    /// platform keeps below the detent. The value a candidate measures is the content root's clearance at its top and
+    /// bottom, the root's margins there and the content's intrinsic height at the content root's width
+    /// ([`Kernel::fit_content_height`]), less that room, rounded to `limits.pixel`. The candidates and the readers'
+    /// rounds inside each share D9's rounds and take its step; the fit ends where a candidate measures itself within
+    /// half a pixel with every reader under `view` settled, where the next candidate repeats one laid out, or where the
+    /// rounds run out. The readers' inputs of the last candidate laid out become the kernel's, so its publication goes
+    /// on from them. `view` may wait for its block (`set_pending`). Refuses as `measure_owner` does, and where
+    /// `candidate` gives none.
+    pub fn solve_owner_fit(
         &mut self,
         view: ViewId,
-        block: HostBlock,
-        update: OwnerUpdate,
-        covers: &[(ViewId, Option<HostCover>)],
-    ) -> Result<(BlockMeasure, Option<f32>), KernelError> {
-        self.check_owner_update(view, &update)?;
-        self.measure_in(view, block, Some((update, covers)), true)
+        limits: FitLimits,
+        candidate: &mut dyn FnMut(f32) -> Option<FitCandidate>,
+    ) -> Result<FitResult, KernelError> {
+        let slot = (self.arena.slot_of(view)).ok_or(LayoutError::UnknownView(view))?;
+        let refused = || -> KernelError { LayoutError::HostBlock("the host gave no candidate").into() };
+        let snap = |v: f32| ((v / limits.pixel).round() * limits.pixel).clamp(0.0, limits.most);
+        let first = candidate(snap(limits.seed)).ok_or_else(refused)?;
+        self.check_host_block(slot, first.block)?;
+        self.check_owner_update(view, &first.update)?;
+        let (result, inputs) = self.in_trial(view, None, |k, slot, node, placing| {
+            let (mut x, mut next, mut placing) = (snap(limits.seed), Some(first), placing);
+            let (mut spent, mut tried, mut last, mut arranged) = (0, Vec::new(), None, None);
+            let mut result = FitResult::default();
+            while let Some(c) = next.take() {
+                let lengths = [c.block.width.length(), c.block.height.length()];
+                if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
+                    return Err(LayoutError::InvalidOffer.into());
+                }
+                k.give(view, slot, c.block, c.update.clone(), &c.covers, placing)?;
+                placing = false;
+                k.arena.observations.start = spent;
+                let measure = k.measure_trial(slot, node, c.block)?;
+                spent += 1 + k.arena.observations.rounds;
+                let key = k.arena.key(slot);
+                let content = k.fit_content_height(key).ok_or_else(refused)?;
+                let clear = k.arena.blocks.cleared(slot);
+                let need = clear[0] + measure.margin[0] + content + measure.margin[2] + clear[2];
+                let natural = ((need - c.below) / limits.pixel).round() * limits.pixel;
+                let m = natural.clamp(0.0, limits.most);
+                let settled = (m - x).abs() <= limits.pixel / 2.0
+                    && !k.arena.observations.unsettled_under(&k.arena, slot);
+                tried.push(x);
+                result = FitResult {
+                    value: x,
+                    natural,
+                    settled,
+                    rounds: spent,
+                };
+                // What nothing reads, under a clearance its height does not move, measures its value at once
+                if !settled && limits.invariant && !k.reads_under(slot) {
+                    result.value = m;
+                    result.settled = true;
+                    break;
+                }
+                if settled || spent >= crate::kernel::observe::MAX_ROUNDS {
+                    break;
+                }
+                // The step's history starts again where the segments' arrangement changed
+                let grid = c.update.segments.as_ref().map(|g| (g.cols, g.rows));
+                if arranged.is_some_and(|a| a != grid) {
+                    last = None;
+                }
+                arranged = Some(grid);
+                let stepped = crate::kernel::observe::step(x, m, last, limits.most, limits.pixel / 2.0, spent);
+                last = Some((x, m - x));
+                let stepped = snap(stepped);
+                if tried.iter().any(|t| (t - stepped).abs() <= limits.pixel / 2.0) {
+                    break;
+                }
+                x = stepped;
+                next = Some(candidate(x).ok_or_else(refused)?);
+            }
+            Ok((result, k.arena.observations.inputs_under(&k.arena, slot)))
+        })?;
+        let readers: Vec<u32> = inputs.iter().map(|(s, _)| *s).collect();
+        self.arena.observations.carry(inputs);
+        self.restyle_readers(&readers);
+        Ok(result)
     }
 
-    /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy, and with `fit` the
-    /// content's demand there.
+    /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy.
     fn measure_in(
         &mut self,
         view: ViewId,
         block: HostBlock,
         candidate: Option<(OwnerUpdate, &[(ViewId, Option<HostCover>)])>,
-        fit: bool,
-    ) -> Result<(BlockMeasure, Option<f32>), KernelError> {
+    ) -> Result<BlockMeasure, KernelError> {
         let slot = self
             .arena
             .slot_of(view)
@@ -83,8 +147,58 @@ impl Kernel {
         if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
             return Err(LayoutError::InvalidOffer.into());
         }
+        // A candidate's block is refused where its host's would be, before the copy, which holds no content region
+        if candidate.is_some() {
+            self.check_host_block(slot, block)?;
+        }
+        let direct = candidate.is_none().then_some(block);
+        self.in_trial(view, direct, |k, slot, node, placing| {
+            if let Some((update, covers)) = candidate {
+                k.give(view, slot, block, update, covers, placing)?;
+            }
+            k.measure_trial(slot, node, block)
+        })
+    }
+
+    /// The candidate `block`, `update` and `covers` given to the copy's `view` (root `slot`) as its host gives them,
+    /// deriving below a box the trial starts `placing` what giving the block derives: the readers of native targets
+    /// and owner segments where it becomes an owner, else those of owner segments alone.
+    fn give(
+        &mut self,
+        view: ViewId,
+        slot: u32,
+        block: HostBlock,
+        update: OwnerUpdate,
+        covers: &[(ViewId, Option<HostCover>)],
+        placing: bool,
+    ) -> Result<(), KernelError> {
+        self.set_host_block(view, Some(block))?;
+        if placing {
+            match owns(&self.arena, slot) {
+                true => self.targets_moved(slot),
+                false => self.segments_moved(slot),
+            }
+        }
+        (covers.iter()).try_for_each(|(id, cover)| self.set_host_cover(*id, *cover))?;
+        self.apply_owner_update(view, update).map(|_| ())
+    }
+
+    /// `f` run on copies of the arena and engine tree in place of the kernel's own, which are dropped after, once
+    /// the checks a trial makes pass. `direct` is a block the copy's root holds before `f` runs (`measure_block`'s);
+    /// otherwise `f` gives the copy what its host would. `f` takes the root's slot and engine node, and whether the
+    /// copy starts placing it.
+    fn in_trial<R>(
+        &mut self,
+        view: ViewId,
+        direct: Option<HostBlock>,
+        f: impl FnOnce(&mut Kernel, u32, taffy::NodeId, bool) -> Result<R, KernelError>,
+    ) -> Result<R, KernelError> {
+        let slot = self
+            .arena
+            .slot_of(view)
+            .ok_or(LayoutError::UnknownView(view))?;
         // An owner is weighed from no block too: its first is the copy's
-        if candidate.is_none() && !self.arena.blocks.holds(slot) {
+        if direct.is_some() && !self.arena.blocks.holds(slot) {
             return Err(
                 LayoutError::HostBlock("only a block's root is measured in a block").into(),
             );
@@ -114,12 +228,8 @@ impl Kernel {
             return Err(LayoutError::HostBlock("a layout is due first").into());
         }
         let placing = self.arena.blocks.given(slot).is_none();
-        // A candidate's block is refused where its host's would be, before the copy, which holds no content region
-        if candidate.is_some() {
-            self.check_host_block(slot, block)?;
-        }
         let (mut arena, mut trial) = (self.arena.trial_copy(), tree.clone());
-        if candidate.is_none() {
+        if let Some(block) = direct {
             arena.blocks.set(slot, Some(block));
             trial.restyle(&arena, slot, node);
             trial.mark_dirty(node);
@@ -133,45 +243,13 @@ impl Kernel {
             self.layout.replace(Box::new(trial)),
             self.region.take(),
         );
-        // A candidate's block is given in the copy as its host gives it (`set_host_block`), the
-        // readers a holder it changes moves measured again
-        let given = match &candidate {
-            Some(_) => self.set_host_block(view, Some(block)),
-            None => Ok(()),
-        };
-        // Derive in the copies what giving the block derives below a box the trial starts
-        // placing: the readers of native targets and owner segments where it becomes an owner,
-        // else those of owner segments alone
-        if placing && given.is_ok() {
-            match owns(&self.arena, slot) {
-                true => self.targets_moved(slot),
-                false => self.segments_moved(slot),
-            }
-        }
-        let measured = match candidate {
-            Some((update, covers)) => given
-                .and_then(|_| {
-                    (covers.iter()).try_for_each(|(id, cover)| self.set_host_cover(*id, *cover))
-                })
-                .and_then(|_| self.apply_owner_update(view, update))
-                .and_then(|_| self.measure_trial(slot, node, block)),
-            None => self.measure_trial(slot, node, block),
-        };
-        // The demand is the copy's, its readers solved in the candidate's block
-        let measured = measured.map(|m| {
-            let key = self.arena.key(slot);
-            let demand = fit
-                .then(|| self.fit_content_height(key))
-                .flatten()
-                .map(|h| (h - self.cover_bottom(key)).max(0.0));
-            (m, demand)
-        });
+        let out = f(self, slot, node, placing);
         let trial = std::mem::replace(&mut self.arena, kept.0);
         (self.layout, self.region) = (kept.1, kept.2);
         // A measurer may hold what the trial measured under the text
         // revisions it gave, so no later revision may give one again
         self.arena.spend_text_revisions(&trial);
-        measured
+        out
     }
 
     /// `measure_block`'s trial, on the copies in place of the kernel's own:
@@ -215,6 +293,46 @@ impl Kernel {
             margin: [l.margin.top, l.margin.right, l.margin.bottom, l.margin.left],
         })
     }
+}
+
+/// One candidate of a fitted owner's value, as its host would give its allocation (LLP 1123 D7, "The candidates").
+#[derive(Debug, Clone)]
+pub struct FitCandidate {
+    /// The allocation's block.
+    pub block: HostBlock,
+    /// The owner update the host would send for it.
+    pub update: OwnerUpdate,
+    /// The covers it would set or clear.
+    pub covers: Vec<(ViewId, Option<HostCover>)>,
+    /// The room the platform keeps below the detent, which the value leaves out.
+    pub below: f32,
+}
+
+/// Where a fitted owner's value starts and the range it keeps to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FitLimits {
+    /// The first candidate: the native maximum for a new presentation, else the last accepted value.
+    pub seed: f32,
+    /// The platform's maximum, which caps every candidate.
+    pub most: f32,
+    /// A device pixel in points, which values round to and which half of settles a fit.
+    pub pixel: f32,
+    /// Whether the candidates' clearance is the same whatever their height, so a content that reads nothing of its
+    /// owner measures its value from the first candidate.
+    pub invariant: bool,
+}
+
+/// What [`Kernel::solve_owner_fit`] answers.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FitResult {
+    /// The last candidate laid out, which the host publishes.
+    pub value: f32,
+    /// The value it measured, uncapped, which decides the stops a terminal `fit-content` drops.
+    pub natural: f32,
+    /// Whether it measured itself within half a pixel with every reader under the owner settled.
+    pub settled: bool,
+    /// The rounds of D9's twenty-four the fit spent.
+    pub rounds: usize,
 }
 
 /// What `Kernel::measure_block` answers: the used size, the border box, and

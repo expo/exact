@@ -269,8 +269,12 @@ impl Kernel {
             Some((p, _)) => taffy_style(&self.arena, p),
             None => taffy::style::Style::default(),
         };
+        // A block's content root is its block less the clearance at its sides (LLP 1123 D7)
         let width = match block {
-            Some(b) => b.width.length(),
+            Some(b) => {
+                let cleared = self.arena.blocks.cleared(slot);
+                b.width.length() - cleared[1] - cleared[3]
+            }
             None => holder.map_or(frame.width, |(p, _)| self.arena.frame(p).width),
         };
         if let Some((_, Some(laid))) = holder {
