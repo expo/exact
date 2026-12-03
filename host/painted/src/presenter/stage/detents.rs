@@ -742,7 +742,7 @@ impl<D: DataSource> Presenter<D> {
                 // container unit for height looks further out (D2, D7, D16)
                 // The sheet's own route at rest at its fitted stop: a route pushed inside it, and a drag, take the
                 // allocation's height (LLP 1123 D7)
-                let dragged = matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, .. }) if *modal == sheet.modal)
+                let dragged = matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, moving, .. }) if *modal == sheet.modal && *moving)
                     || sheet.reader_dragging;
                 let fitted = index == sheet_at
                     && !dragged

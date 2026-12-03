@@ -87,7 +87,7 @@ impl Kernel {
                 let (mut spent, mut tried, mut last, mut arranged) = (0, Vec::new(), None, None);
                 let mut result = FitResult::default();
                 while let Some(c) = next.take() {
-                    let lengths = [c.block.width.length(), c.block.height.length()];
+                    let lengths = [c.block.width.length(), c.block.height.length(), c.below];
                     if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
                         return Err(LayoutError::InvalidOffer.into());
                     }

@@ -310,6 +310,7 @@ impl Observations {
         self.window_maps.remove(&slot);
         self.max_bands.remove(&slot);
         self.regions.remove(&slot);
+        self.starts.remove(&slot);
         self.stopped_reading(slot);
     }
 
@@ -520,6 +521,7 @@ impl Kernel {
             || readers.targets.keys().any(|s| under(*s))
             || (arena.ignoring.iter()).any(under)
             || super::bar::slotted(arena)
+            || (arena.blocks.roots()).any(|s| s != slot && under(s))
     }
 
     /// Solve the readers under `slot` (D9), a root or a block's root, adding
@@ -537,7 +539,22 @@ impl Kernel {
         receipt: &mut LayoutReceipt,
     ) -> Result<(), KernelError> {
         self.arena.observations.rounds = 0;
-        let start = (self.arena.observations.starts.remove(&slot)).map_or(0, |s| s.min(MAX_ROUNDS));
+        // The owners under `slot` whose solve a fit began (LLP 1123 D7, "The rounds"): what lies under one counts its
+        // rounds from where the fit ended, what lies under none from 0
+        let starts: Vec<(u32, usize)> = (self.arena.observations.starts.iter())
+            .filter(|(o, _)| within(&self.arena, **o, slot))
+            .map(|(o, r)| (*o, (*r).min(MAX_ROUNDS)))
+            .collect();
+        for (o, _) in &starts {
+            self.arena.observations.starts.remove(o);
+        }
+        let begun = |arena: &NodeArena, s: u32| {
+            (starts.iter())
+                .filter(|(o, _)| within(arena, s, *o))
+                .map(|(_, r)| *r)
+                .max()
+                .unwrap_or(0)
+        };
         let arena = &self.arena;
         let quiet = arena.readers.observers.is_empty() && arena.ignoring.is_empty();
         if quiet && !super::bar::slotted(arena) {
@@ -579,7 +596,8 @@ impl Kernel {
         let mut takers = self.takers_due(slot, receipt);
         let mut solving: IdMap<u32, Samples> = IdMap::default();
         let mut off = Vec::new();
-        for round in start..=MAX_ROUNDS {
+        for round in 0..=MAX_ROUNDS {
+            let at = |arena: &NodeArena, s: u32| round + begun(arena, s);
             let mut moved = Vec::new();
             off.clear();
             for &s in &candidates {
@@ -610,7 +628,8 @@ impl Kernel {
                     continue;
                 }
                 off.push(s);
-                if round == MAX_ROUNDS {
+                let round = at(&self.arena, s);
+                if round >= MAX_ROUNDS {
                     continue;
                 }
                 let samples = solving.entry(s).or_default();
@@ -622,9 +641,18 @@ impl Kernel {
             }
             // The boxes that took more or less lay out again with it (D4),
             // and at the bound are left as they are, unsettled
-            let taking = self.check_taken(&takers, round < MAX_ROUNDS);
+            let (spent, live): (Vec<u32>, Vec<u32>) =
+                (takers.iter()).partition(|&&t| at(&self.arena, t) >= MAX_ROUNDS);
+            off.extend(self.check_taken(&spent, false));
+            let taking = self.check_taken(&live, true);
             // And so do the parents whose bars' slots moved (D12)
-            let slotting = self.check_slots(slot, round < MAX_ROUNDS);
+            let bound: Vec<u32> = (super::bar::parents(&self.arena).into_iter())
+                .filter(|&p| at(&self.arena, p) >= MAX_ROUNDS)
+                .collect();
+            let slotting = self.check_slots(slot, &|p| !bound.contains(&p));
+            let (spent, slotting): (Vec<u32>, Vec<u32>) =
+                (slotting.into_iter()).partition(|p| bound.contains(p));
+            off.extend(spent);
             if round == MAX_ROUNDS {
                 off.extend(taking);
                 off.extend(slotting);

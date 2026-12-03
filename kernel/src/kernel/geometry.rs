@@ -249,11 +249,6 @@ impl Kernel {
             slot,
             crate::style::style_in_block(&self.arena, slot, intrinsic),
         );
-        // A length the root's author gives its height stands, as in its layout; a percentage is cyclic in a block
-        // whose height its content decides (CSS Sizing 3 §5.2.1, LLP 1123 D7), as is any other height
-        if style.size.height.into_raw().tag() != taffy::CompactLength::LENGTH_TAG {
-            style.size.height = Dimension::auto();
-        }
         style.inset.top = LengthPercentageAuto::auto();
         style.inset.bottom = LengthPercentageAuto::auto();
         // The siblings set its width alone: aligned to the start of the
@@ -299,8 +294,8 @@ impl Kernel {
         let width = width.max(0.0);
         outer.box_sizing = taffy::style::BoxSizing::BorderBox;
         // A block at most a maximum tall (a fitted sheet's, D2) holds its root in that maximum less its clearance, as
-        // its layout does, so the root's own percentage minimum and maximum resolve against it; the root keeps its
-        // content's height (LLP 1123 D7)
+        // its layout does: the root's own height stands as written, a percentage of that maximum (LLP 1115.002 D8.2,
+        // LLP 1123 D7)
         let ceiling = block
             .filter(|b| matches!(b.height, crate::BlockAxis::AtMost(_)))
             .map(|b| {
@@ -311,8 +306,9 @@ impl Kernel {
             width: Dimension::length(width),
             height: ceiling.map_or(Dimension::auto(), Dimension::length),
         };
-        if ceiling.is_some() {
-            outer.align_items = taffy::style::AlignItems::START;
+        // A block's root is block-level in it, filling its width, as in its layout (LLP 1115.002 D8.2)
+        if holder.is_none() {
+            outer.display = taffy::style::Display::Block;
         }
         outer.min_size = taffy::geometry::Size {
             width: Dimension::auto(),

@@ -107,12 +107,10 @@ impl Kernel {
             {
                 continue;
             }
-            // The route and each route its column holds above it that the page held, which the presentation shows,
-            // as a pop does
+            // The route and each route its column holds above it but one in a container of its own: those the page
+            // held, and one the same commit made, which the presentation shows
             for route in std::iter::once(slot).chain(self.column(slot)) {
-                if route != slot
-                    && self.arena.blocks.space(route) != Some(crate::BlockSpace::Document)
-                {
+                if route != slot && self.arena.blocks.space(route) == Some(crate::BlockSpace::Own) {
                     continue;
                 }
                 let view = self.arena.local_id(route);

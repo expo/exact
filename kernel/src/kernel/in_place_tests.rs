@@ -316,6 +316,19 @@ fn a_route_presented_over_its_page_block_gives_it_back_and_waits() {
     }
     let receipt = column.apply(1, 2, &[presented(5)]).unwrap();
     assert_eq!(column.hold_newly_presented(&receipt.touched), vec![5, 6]);
+    // And so does one the same commit makes above it, which has no block yet
+    let mut made = stack(true);
+    let mut ops = create([5]);
+    ops.extend([route(5), children(1, &[2, 3, 5])]);
+    made.apply(1, 1, &ops).unwrap();
+    made.set_host_block(5, block()).unwrap();
+    made.set_block_space(5, crate::BlockSpace::Document)
+        .unwrap();
+    let mut ops = vec![presented(5)];
+    ops.extend(create([6]));
+    ops.extend([route(6), children(1, &[2, 3, 5, 6])]);
+    let receipt = made.apply(1, 2, &ops).unwrap();
+    assert_eq!(made.hold_newly_presented(&receipt.touched), vec![5, 6]);
     let mut own = stack(true);
     let mut ops = create([5]);
     ops.extend([route(5), children(1, &[2, 3, 5])]);

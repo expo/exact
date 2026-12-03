@@ -512,3 +512,20 @@ component App
         "{height}"
     );
 }
+
+/// @ref LLP 1123 D7 — a press inside a fitted sheet that has not moved past the drag's slop leaves it at its fitted
+/// stop: its block stays at most its maximum, so a `50cqh` body still looks past it
+#[test]
+fn a_press_inside_a_fitted_sheet_keeps_its_block() {
+    let mut p = folded("50cqh");
+    tap(&mut p, "open");
+    let rest = p.stage_settles_at().unwrap() - p.host().now();
+    after(&mut p, rest);
+    let (_, (_, top, _, _)) = p.top_sheet().unwrap();
+    let t = p.host().now() + 10.0;
+    p.pointer_down(206.0, top + 100.0, t).unwrap();
+    p.frame();
+    let (_, body, _) = fitted(&p);
+    assert!(near(body, WINDOW.size.1 * 0.5), "{body}");
+    p.pointer_up(206.0, top + 100.0, t + 50.0).unwrap();
+}

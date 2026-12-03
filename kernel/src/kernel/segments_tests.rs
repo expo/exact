@@ -392,9 +392,10 @@ fn a_fitted_route_that_reads_nothing_of_its_owner_takes_its_first_measurement() 
 
 #[test]
 fn a_fitted_route_whose_author_gives_its_height_a_length_keeps_it() {
-    // 3's author makes it 400 points tall around a 100-point child, and 100% tall in the second fixture: a length
-    // stands, as its layout keeps it, and a percentage is its content's height
-    for (height, value) in [("400", 400.0), ("100%", 100.0)] {
+    // 3's author makes it 400 points tall around a 100-point child, then 50% tall: a length stands, and a percentage
+    // is of the sheet's 900-point maximum, in the measure and in the layout of the block a sheet at its fitted stop
+    // publishes, at most that maximum tall (LLP 1115.002 D8.2)
+    for (height, value) in [("400", 400.0), ("50%", 450.0)] {
         let mut ops = create(3..=4);
         ops.push(style(3, vec![], &[(StyleId::Height, height)]));
         ops.push(style(4, vec![], &[(StyleId::Height, "100")]));
@@ -408,10 +409,20 @@ fn a_fitted_route_whose_author_gives_its_height_a_length_keeps_it() {
             pixel: 1.0,
             invariant: true,
         };
+        // Each candidate's block is at most the maximum, as a sheet at its fitted stop is
+        let published = block(BlockAxis::Is(390.0), BlockAxis::AtMost(900.0));
         let fit = k
-            .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+            .solve_owner_fit(3, limits, &mut |v| {
+                Some(FitCandidate {
+                    block: published,
+                    ..at_the_foot(v)
+                })
+            })
             .unwrap();
         assert_eq!(fit.value, value, "{height}: {fit:?}");
+        k.set_host_block(3, Some(published)).unwrap();
+        lay_out(&mut k);
+        assert_eq!(k.node(3).unwrap().frame.height, value, "{height}");
     }
 }
 
@@ -436,4 +447,138 @@ fn a_fitted_value_rounds_up_and_its_uncapped_value_does_not() {
         .unwrap();
     assert_eq!(fit.value, 201.0, "{fit:?}");
     assert!((fit.natural - 200.4).abs() < 1e-3, "{fit:?}");
+}
+
+#[test]
+fn a_fitted_routes_root_fills_its_width_when_measured() {
+    // 3 is in flow with an automatic width, and 4 is as wide as it and half as tall: 3 fills the sheet's 390 points
+    // when measured, as in its layout, so 4 is 195 tall (LLP 1115.002 D8.2)
+    let mut ops = create(3..=4);
+    ops.push(style(
+        4,
+        vec![],
+        &[(StyleId::Width, "100%"), (StyleId::AspectRatio, "2")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0,
+        invariant: true,
+    };
+    let published = block(BlockAxis::Is(390.0), BlockAxis::AtMost(900.0));
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| {
+            Some(FitCandidate {
+                block: published,
+                ..at_the_foot(v)
+            })
+        })
+        .unwrap();
+    assert_eq!(fit.value, 195.0, "{fit:?}");
+}
+
+#[test]
+fn a_fit_that_ends_at_the_bound_spends_no_more_rounds_on_its_publication() {
+    // Under the route 3, 6 sits beside a 60-point box in a 100-point wrapping row pulled up into the route's band, as
+    // wide as 30 points plus twice its top overlap: past 5 it wraps below the 20-point band and back on the first line it overlaps 20, so it has no
+    // fixed point (`a_reader_with_no_fixed_point_is_left_unsettled`). The fit spends D9's rounds on it, and the
+    // publication's layout, going on from the round the fit ended at, spends none and leaves it unsettled (LLP 1123 D7)
+    let width = Node::Sum(vec![
+        px(30.0),
+        Node::Product(vec![number(2.0), observed(Edge::Top, None)]),
+    ]);
+    let mut ops = create(3..=6);
+    ops.push(style(
+        4,
+        vec![],
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::FlexWrap, "wrap"),
+            (StyleId::Width, "100"),
+            (StyleId::MarginTop, "-20"),
+        ],
+    ));
+    ops.push(style(
+        5,
+        vec![],
+        &[
+            (StyleId::Width, "60"),
+            (StyleId::Height, "50"),
+            (StyleId::FlexShrink, "0"),
+        ],
+    ));
+    ops.push(style(
+        6,
+        vec![(StyleId::Width, width)],
+        &[(StyleId::Height, "50"), (StyleId::FlexShrink, "0")],
+    ));
+    ops.extend([
+        children(1, &[2]),
+        children(2, &[3]),
+        children(3, &[4]),
+        children(4, &[5, 6]),
+    ]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let published = block(BlockAxis::Is(390.0), BlockAxis::AtMost(900.0));
+    let candidate = |v: f32| {
+        Some(FitCandidate {
+            block: published,
+            update: OwnerUpdate {
+                band: Some([20.0, 0.0, 0.0, 0.0]),
+                ..OwnerUpdate::default()
+            },
+            ..at_the_foot(v)
+        })
+    };
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0,
+        invariant: true,
+    };
+    let fit = k.solve_owner_fit(3, limits, &mut |v| candidate(v)).unwrap();
+    assert!(!fit.settled && fit.rounds >= MAX_ROUNDS, "{fit:?}");
+    k.update_owner(3, candidate(fit.value).unwrap().update)
+        .unwrap();
+    k.set_host_block(3, Some(published)).unwrap();
+    k.adopt_fit(fit.carry);
+    lay_out(&mut k);
+    assert_eq!(k.arena.observations.rounds, 0);
+    assert_eq!(k.safe_area_unsettled(), vec![6]);
+}
+
+#[test]
+fn a_fit_refuses_limits_and_candidates_it_cannot_measure() {
+    let mut ops = create(3..=4);
+    ops.push(style(4, vec![], &[(StyleId::Height, "100")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0,
+        invariant: true,
+    };
+    let nan = FitLimits {
+        most: f32::NAN,
+        ..limits
+    };
+    assert!(k
+        .solve_owner_fit(3, nan, &mut |v| Some(at_the_foot(v)))
+        .is_err());
+    let below = |v: f32| {
+        Some(FitCandidate {
+            below: f32::NAN,
+            ..at_the_foot(v)
+        })
+    };
+    assert!(k.solve_owner_fit(3, limits, &mut |v| below(v)).is_err());
 }
