@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
-import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { pollUntil, suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { serveBuildTree } from '../../../host/web/serve.mjs';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
@@ -62,6 +62,76 @@ test('a fragment survives initial page activation', () => withPage({}, async pag
   await headingInView(page);
 }));
 
+// The article is the document's scroller, so the browser's scroll bar and toolbars follow it. The browser restores a
+// Back's place before the page returned to has its article, which would cut a deep place on a long page, returned to
+// from a short one, to the short one's end: the runtime puts it back once the article is in.
+test('the document scrolls the article under the fixed sidebar, a page opened from it starts at its top, and Back and Forward return to their places', () => withPage({}, async page => {
+  await visit(page, '/recipes/combobox');
+  const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
+  await page.mouse.move(700, 500);
+  await page.mouse.wheel(0, 1500);
+  await page.waitForFunction(() => scrollY === 1500);
+  expect(await page.getByTestId('sidebar-shown').boundingBox()).toEqual(sidebar);
+  await page.getByTestId('nav-recipeFloatingWindow').click();
+  await page.waitForURL('**/recipes/floating-window');
+  await page.getByTestId('crumb-current').filter({ hasText: 'floating Mac window' }).waitFor();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await page.evaluate(() => scrollTo(0, 60));
+  await page.waitForFunction(() => scrollY === 60);
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === '/recipes/combobox' && scrollY === 1500);
+  await page.goForward();
+  await page.waitForFunction(() => location.pathname === '/recipes/floating-window' && scrollY === 60);
+}));
+
+// A page opened at a fragment and left in the task that scrolled it: Back returns to where it was left, not to the
+// place fragment.js last heard from a scroll event.
+test('Back to a page opened at a fragment returns to where it was left', () => withPage({}, async page => {
+  await visit(page, '/recipes/website#a-deep-link');
+  await page.waitForFunction(() => !!globalThis.exact?.fragment);
+  // Scrolled to 300 and its scroll event heard, which comes with the next frame
+  await page.evaluate(async () => {
+    scrollTo(0, 300);
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+  });
+  await page.evaluate(() => { scrollTo(0, 650); document.querySelector('[data-testid="nav-recipeWebsiteHosting"]').click(); });
+  await page.waitForURL('**/recipes/website-hosting');
+  await page.getByTestId('crumb-current').filter({ hasText: 'serving and hosting' }).waitFor();
+  await page.goBack();
+  await page.waitForFunction(() => location.hash === '#a-deep-link' && scrollY === 650);
+  // Still there once fragment.js, which puts its own places back two frames after a traversal, has had its turn
+  expect(await page.evaluate(async () => {
+    for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame);
+    return scrollY;
+  })).toBe(650);
+}));
+
+for (const interactive of [true, false]) test(`at a phone's width a fragment opens its heading below the top bar ${interactive ? 'after activation' : 'without JavaScript'}`, () => withPage({ viewport: { width: 390, height: 844 }, javaScriptEnabled: interactive }, async page => {
+  await visit(page, '/recipes/website#a-deep-link', interactive);
+  // Boxes read through the protocol, which needs no script in the page; with JavaScript the runtime scrolls once the
+  // page's data has arrived
+  const below = async () => {
+    const bar = await page.locator('header').boundingBox(), heading = await page.getByTestId('h-a-deep-link').boundingBox();
+    return [Math.round(heading.y - (bar.y + bar.height)) >= 0, heading.y < bar.y + bar.height + 8];
+  };
+  expect(await pollUntil(below, ([clear, close]) => clear && close, { bound: 5000 })).toEqual([true, true]);
+}));
+
+// An iPhone in landscape, its sensor housing on the left (insets emulated through the Chrome DevTools Protocol): the
+// sidebar's links and the rail's Show control lie clear of the left inset, and the article beside them does not add it.
+test('in landscape the sidebar and its rail keep their controls clear of the left safe area', () => withPage({ viewport: { width: 874, height: 390 } }, async page => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 60, right: 60, top: 0, bottom: 21 } });
+  await visit(page, '/recipes/combobox');
+  const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
+  const link = await page.locator('[data-testid="sidebar-shown"] a[href="/recipes/combobox"]').boundingBox();
+  const heading = await page.locator('h1').boundingBox();
+  expect([link.x >= 60, Math.round(sidebar.width), heading.x - (sidebar.x + sidebar.width) < 60]).toEqual([true, 266 + 60, true]);
+  await page.getByTestId('sidebar-hide').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="sidebar-rail-shown"]')?.getBoundingClientRect().width >= 48 + 60);
+  expect((await page.getByTestId('sidebar-show').boundingBox()).x >= 60).toBe(true);
+}));
+
 test('the sidebar can be shown after a full reload with it hidden', () => withPage({}, async page => {
   await visit(page, '/start');
   await page.getByTestId('sidebar-hide').click();
@@ -86,20 +156,23 @@ test("a sidebar group's chevron sits at the right end of its row, after a one-li
   expect(rows).toEqual(rows.map(([title]) => [title, 0]));
 }));
 
+// The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
+const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');
+const [WIDE, ROOMY] = ['wideFrom', 'roomyFrom'].map(name => Number(new RegExp(`^fn ${name}\\(\\): number = (\\d+)$`, 'm').exec(widths)?.[1]));
 for (const interactive of [false, true]) {
-  for (const width of [959, 960, 961, 1279, 1280, 1281]) {
+  for (const width of [WIDE - 1, WIDE, WIDE + 1, ROOMY - 1, ROOMY, ROOMY + 1]) {
     test(`navigation and page actions are visible at ${width}px ${interactive ? 'after activation' : 'before JavaScript'}`, () =>
       withPage({ viewport: { width, height: 900 }, javaScriptEnabled: interactive }, async page => {
         await visit(page, '/recipes/website', interactive);
-        const nav = page.getByTestId(width >= 960 ? 'sidebar-shown' : 'menu');
-        const actions = page.getByTestId(width >= 1280 ? 'toc' : 'page-actions');
+        const nav = page.getByTestId(width >= WIDE ? 'sidebar-shown' : 'menu');
+        const actions = page.getByTestId(width >= ROOMY ? 'toc' : 'page-actions');
         for (const control of [nav, actions]) {
           const box = await control.boundingBox();
           expect(box?.width).toBeGreaterThan(30);
           expect(box?.height).toBeGreaterThan(20);
           if (interactive) expect(await control.evaluate(e => !!e.closest('[inert]'))).toBe(false);
         }
-        if (interactive && width < 960) {
+        if (interactive && width < WIDE) {
           await nav.click();
           await page.getByTestId('menu-nav-startHere').click();
           expect(new URL(page.url()).pathname).toBe('/start');
@@ -159,7 +232,7 @@ test('the canonical link and og:url name the page a link opens, and the page Bac
 test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)', async () => {
   for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
     await visit(page, '/recipes/website');
-    const ratios = await page.evaluate(() => {
+    const ratios = labels => page.evaluate(labels => {
       const channel = value => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
       const luminance = css => { const [r, g, b] = css.match(/[\d.]+/g).map(Number); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
       const backdrop = node => {
@@ -174,12 +247,24 @@ test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)',
         return Math.round(((high + 0.05) / (low + 0.05)) * 100) / 100;
       };
       const leaf = (scope, text) => [...document.querySelectorAll(`${scope} *`)].find(node => !node.childElementCount && node.textContent.trim() === text);
-      return [['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]
-        .map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
-    });
-    expect([colorScheme, ratios.filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
+      return labels.map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
+    }, labels);
+    const onPage = await ratios([['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]);
+    await page.getByTestId('search-open').click();
+    await page.getByTestId('search-section-Get started').waitFor();
+    const inDialog = await ratios(['Home › Get started', 'to select', 'to navigate', 'to close', 'Search by'].map(text => ['dialog', text]));
+    expect([colorScheme, [...onPage, ...inDialog].filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
   });
 });
+
+test('the theme buttons are at least 24 by 24 px before the footer scrolls into view (WCAG 2.5.8)', () => withPage({}, async page => {
+  await visit(page, '/start-site');
+  const small = await page.locator('[data-testid^="theme-"]').evaluateAll(buttons => buttons
+    .map(button => [button.dataset.testid, button.getBoundingClientRect()])
+    .filter(([, box]) => box.width < 24 || box.height < 24)
+    .map(([id, box]) => `${id} ${box.width}x${box.height}`));
+  expect(small).toEqual([]);
+}));
 
 test('a late Copy markdown answer copies nothing after a later copy or a page change', () => withPage({}, async page => {
   await page.addInitScript(() => {
@@ -195,6 +280,8 @@ test('a late Copy markdown answer copies nothing after a later copy or a page ch
     held = Promise.withResolvers();
     await page.getByTestId('actions').click();
     await page.getByTestId('copy-markdown').click();
+    // The menu stays open to show its tick, over the prompt's Copy button: a reader closes it first
+    await page.keyboard.press('Escape');
     return held.promise;
   };
   const release = async route => {
@@ -257,17 +344,39 @@ test('published Markdown feedback follows the app policy', async () => {
   expect(instructions).not.toContain('curl');
 });
 
-test('the home page copies the required repository guide', () => withPage({}, async page => {
+function readSetupPrompt() {
+  const markdown = readFileSync(resolve(import.meta.dir, '../pages/home.md'), 'utf8');
+  return markdown.match(/^```prompt [^\n]*\n([\s\S]*?)\n```$/m)[1];
+}
+
+test('the home page copies the instruction to read the repository guide, and the whole setup prompt from its collapsed frame', () => withPage({}, async page => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText: text => { window.copiedGuide = text; return Promise.resolve(); } },
+      value: { writeText: text => { window.copiedText = text; return Promise.resolve(); } },
     });
   });
   await visit(page, '/');
   await page.getByTestId('agent-pill').getByRole('button').click();
-  await page.waitForFunction(() => typeof window.copiedGuide === 'string');
-  expect(await page.evaluate(() => window.copiedGuide)).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
+  await page.waitForFunction(() => typeof window.copiedText === 'string');
+  const guide = await page.evaluate(() => window.copiedText);
+  expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
+
+  const setup = page.getByTestId('setup');
+  expect(await setup.getByTestId('setup-prompt').count()).toBe(1);
+  expect(await setup.getByTestId('setup-prompt-full').count()).toBe(0);
+  await setup.getByTestId('copy').click();
+  await page.waitForFunction(previous => window.copiedText !== previous, guide);
+  expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
+}));
+
+test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
+  await visit(page, '/', false);
+  const opened = page.context().waitForEvent('page');
+  await page.getByTestId('setup').getByRole('link', { name: 'View markdown' }).click();
+  const markdown = await opened;
+  await markdown.waitForURL(origin + '/index.md');
+  expect(await markdown.locator('body').innerText()).toContain(readSetupPrompt());
 }));
 
 test('the prompt follows every introductory paragraph', () => withPage({}, async page => {
@@ -367,6 +476,25 @@ test('search puts the reader\'s section first, then the others by name, each pag
   expect(await page.getByTestId('search-hit-1').getAttribute('href')).toBe('/recipes/game#the-loop');
   expect(await page.getByTestId('search-hit-2-page').innerText()).toContain('a game loop');
   expect(await page.getByTestId('search-hit-3-page').innerText()).toContain('run new <path> --game');
+}));
+
+// Closing the dialog returns the focus to the button that opened it, where the browser finishes an Enter the app did
+// not claim and opens the dialog again. The keyboard opens Search first, so that the button has the focus.
+test('Enter on a search hit, and a click on one, open its page and leave Search closed', () => withPage({}, async page => {
+  await visit(page, '/recipes/combobox');
+  const searchOpen = () => page.evaluate(() => document.getElementById('search').open);
+  await page.getByTestId('search-open').focus();
+  await page.keyboard.press('Enter');
+  const chosen = await page.locator('#search-hits [aria-selected="true"]').getAttribute('href');
+  await page.keyboard.press('Enter');
+  await page.waitForURL(`**${chosen}`);
+  expect(await searchOpen()).toBe(false);
+  await page.getByTestId('search-open').click();
+  const other = page.locator(`#search-hits [role="option"]:not([href="${chosen}"])`).first();
+  const clicked = await other.getAttribute('href');
+  await other.click();
+  await page.waitForURL(`**${clicked}`);
+  expect(await searchOpen()).toBe(false);
 }));
 
 test('a page offers its tools to a browser\'s agent, and each tool answers a call', () => withPage({}, async page => {

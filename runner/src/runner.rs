@@ -88,9 +88,10 @@ mod snapshot;
 mod source;
 mod tabs;
 pub use source::{
-    Announce, BackgroundState, DataError, DataSource, DataSourceWrapper, GrantsData, InFlight,
-    Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake, QueuedSendReplacer,
-    Report, Reporter, ResourceChange, SnapshotModule, Target, Write, BACKGROUND,
+    Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper, GrantsData,
+    InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
+    QueuedSendReplacer, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
+    BACKGROUND,
 };
 mod delivery;
 mod links;
@@ -146,13 +147,13 @@ mod revalidation;
 mod settlement;
 pub(crate) use settlement::zero;
 mod sockets;
-pub use sockets::{SocketReader, SocketState};
+pub use sockets::{SocketBuffer, SocketPublished, SocketReader, SocketState};
 mod activities;
 mod apply;
 mod live_time;
 pub mod midi;
 mod modules;
-pub use modules::{check_arrival_field, check_source_substitute, AppState};
+pub use modules::{check_arrival_field, check_source_substitute, source_answer_readers, AppState};
 mod calls;
 pub use calls::CallHow;
 mod module_seam;
@@ -522,13 +523,14 @@ pub struct Runner<D: DataSource> {
     requests: Vec<RequestOut>,
     /// Socket operations of commits that stood, since the last take (D7).
     sockets: Vec<crate::SocketSend>,
+    /// Open sockets whose accepted data frames were discarded (#3003); survives rollback.
+    failed_sockets: Vec<(u64, crate::FailureKind, String)>,
     /// The host's live views of its sockets (D7) and listeners (LLP 1133.005).
     socket_reader: sockets::Readers,
     /// The host's live view of its long polls' backoff waits (D8), if it has one.
     retry_reader: Option<crate::RetryReader>,
     sent_log: queue::SentLog,
-    /// Resources an action asked to re-request; consumed by the next settle
-    /// that can ask them (LLP 1054.000.000 D2).
+    /// Resources an action asked to re-request (LLP 1054.000.000 D2).
     refresh_next: Vec<usize>,
     /// The `late` slots are initialized: a `late` resource settles from now
     /// on (LLP 1035.005.004 D2).
@@ -555,9 +557,9 @@ pub struct Runner<D: DataSource> {
     /// writes since for the host to persist.
     store: Store,
     persist_oversized: std::collections::BTreeMap<usize, String>,
-    /// Topics the source's native module announced since the host last
+    /// Topics the source or its native module announced since the host last
     /// applied them, from any thread ([`Runner::listen`]).
-    announced: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    announced: time::AnnouncedQueue,
     /// The native slot for a source that has none of its own (a Rust source):
     /// the host installs the app module here too (LLP 1067.000 Q9).
     native: Native,
@@ -656,6 +658,7 @@ pub struct Runner<D: DataSource> {
     /// The view whose event is being dispatched, stamped on the commands
     /// its action issues (LLP 1069.003 D3).
     input_source: Option<ViewId>,
+    own_input: Option<ViewId>, // the control whose `input` the last event was (`control_payload`)
     journal_start: usize,
     journal_echoed: std::cell::Cell<usize>,
     flow_warned: exact_kernel::SortedSet<exact_kernel::NodeKey>,
@@ -975,6 +978,7 @@ impl<D: DataSource> Runner<D> {
             held_edges: Vec::new(),
             requests: Vec::new(),
             sockets: Vec::new(),
+            failed_sockets: Vec::new(),
             socket_reader: Default::default(),
             retry_reader: None,
             sent_log: Default::default(),
@@ -1044,6 +1048,7 @@ impl<D: DataSource> Runner<D> {
             share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,
+            own_input: None,
             journal_start: 0,
             journal_echoed: Default::default(),
             flow_warned: Default::default(),
@@ -1173,11 +1178,8 @@ impl<D: DataSource> Runner<D> {
     /// Append a line to the journal and nowhere else: an alert, which its
     /// own queue carries to the platform's log.
     pub(crate) fn journal_only(&mut self, line: String) {
-        self.journal.push_back(lines::stamped(self.now_ms, &line));
-        if self.journal.len() > JOURNAL_RING {
-            self.journal.pop_front();
-            self.journal_start += 1;
-        }
+        let (journal, start, now) = (&mut self.journal, &mut self.journal_start, self.now_ms);
+        lines::push_stamped(journal, start, JOURNAL_RING, now, &line);
     }
 
     /// Report unsupported auto-height flow once per leaf per boot.

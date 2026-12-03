@@ -9,7 +9,7 @@
 
 use crate::controls::{guard_survives, ruled_out};
 use crate::tags::AttrTarget;
-use crate::LowerError;
+use crate::{var_tokens::FileTokens, LowerError};
 use contract_checking::{Checking, Structure, Visit};
 use contract_syntax::{
     Attr, BinOp, Binding, Binds, Expr, FnDecl, Span, Stmt, StyleDecl, TemplatePart, UnOp,
@@ -95,9 +95,18 @@ impl WarningSelection {
 
 /// Warnings from a checked file when analysis refused it.
 pub fn warnings(checked: &Checked<'_>, selection: &WarningSelection) -> Vec<LowerError> {
+    let lifted = crate::panels::lift_checked(checked, None);
+    let checked = lifted.as_ref().unwrap_or(checked);
     crate::control_roles::unlowered();
     crate::icons::clear(None);
-    with_text_styles(checked, &TextStyles::new(), true, Vec::new(), selection)
+    with_text_styles(
+        checked,
+        &FileTokens::new(checked.file),
+        &TextStyles::new(),
+        true,
+        Vec::new(),
+        selection,
+    )
 }
 
 pub(crate) use text_styles::{TextStyle, TextStyles};
@@ -160,6 +169,7 @@ fn warning_regions<'a>(
 
 pub(crate) fn with_text_styles(
     checked: &Checked<'_>,
+    var_tokens: &FileTokens<'_>,
     lowered: &TextStyles,
     refused: bool,
     mut out: Vec<LowerError>,
@@ -190,12 +200,11 @@ pub(crate) fn with_text_styles(
     let mut owned = BTreeSet::new();
     let mut seen_alert_font = BTreeSet::new();
     let mut role_cache = crate::alert_role::RoleCache::default();
-    let (var_tokens, mut undeclared) =
-        (crate::var_tokens::FileTokens::new(checked.file), Vec::new());
+    let mut undeclared = Vec::new();
     for (visit, (in_root, back, guards, view_bindings)) in visits {
         if let Some((tag, positional, attrs)) = visit.element() {
             // @ref LLP 1123 D5 — an argument's `var()` that only its fallback answers, where a row reads it.
-            crate::var_tokens::carried_undeclared(attrs, &var_tokens, &mut undeclared);
+            crate::var_tokens::carried_undeclared(attrs, var_tokens, &mut undeclared);
             // A component used twice is inlined twice: one line for its source.
             let span = visit.span();
             let at = (span.source_id, span.line, span.col, span.end_col);
@@ -288,7 +297,13 @@ pub(crate) fn with_text_styles(
             // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
             let no_bar = literal(attrs, "navigationBar") == Some("none");
             if route && !no_bar {
-                header_bar::route_header(visit.regions()[0], &checked.file.styles, back, &mut out);
+                header_bar::route_header(
+                    visit.regions()[0],
+                    &checked.file.styles,
+                    back,
+                    lowered,
+                    &mut out,
+                );
                 route_untitled::head_before_header(visit.regions()[0], &mut out);
                 nested_header::nested_header(visit.regions()[0], &mut out);
                 fixed_beside::fixed_beside(visit, &mut out);
@@ -306,7 +321,7 @@ pub(crate) fn with_text_styles(
                         unnamed.push(route_untitled::warning(span));
                     }
                 }
-                owner_env::env_in_owner(visit, &checked.file.styles, &mut owned, &mut out);
+                owner_env::env_in_owner(visit, no_bar, &checked.file.styles, &mut owned, &mut out);
             }
             // @ref LLP 1123 D4 — a side's clearance turned off, and its inset read nowhere.
             if fresh && has(attrs, "-exact-safe-area") {

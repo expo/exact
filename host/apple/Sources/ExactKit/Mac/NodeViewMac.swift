@@ -33,7 +33,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var paintGhosts = 0
     weak var paintParent: PaintView?
     weak var ghostParent: NodeView?
-    let firstDraw: DrawReceipt?
+    var firstDraw: DrawReceipt?
     package let kind: String
     var inlineText: [InlineText] = [] { didSet { inlineAccessibility = nil } }
     /// Its runs' elements, kept until the runs change, and what else made
@@ -835,6 +835,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         for k in clear { next.removeValue(forKey: k) }
         for (k, v) in set { next[k] = v }
         props = next
+        let value = fieldValueWrite(set: set, clear: clear)
         if popoverTouched { popoverFlowChanged(wasOutOfFlow: wasOutOfFlow) }
         if set["fixedHidden"] != nil || clear.contains("fixedHidden") { isHidden = hostHidden }
         if set["fixedHost"] != nil || clear.contains("fixedHost") { presenter?.fixedOverlay.noteHost(id) }
@@ -843,10 +844,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if set["groupedSeparator"] != nil || clear.contains("groupedSeparator") { applyGroupedSeparator() }
         if set["symbolEffectValue"] != nil || clear.contains("symbolEffectValue") || set["symbolColorWritten"] != nil || clear.contains("symbolColorWritten")
             || set["symbolFillRule"] != nil || clear.contains("symbolFillRule") { updateSymbol() }
-        applyTextArea()
+        applyTextArea(value: value)
         remakeFieldIfNeeded()
         if let f = field {
-            if let v = props["value"] {
+            if let v = value {
                 // While the field is being edited its field editor holds the
                 // caret; write there so the caret survives, as in a text view.
                 if let editor = editingEditor { writeValue(v, into: editor) } else if f.stringValue != v { f.stringValue = v; toldText = nil; pendingValue = nil }

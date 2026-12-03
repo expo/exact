@@ -27,6 +27,10 @@ package protocol BarSearch: AnyObject {
     func keepEditing()
     /// Exact's own end of the field's editing.
     func resign()
+    /// A batch wrote the field's `value`, including the text it already had, which its own `input` action can assign.
+    func valueWritten()
+    /// A script's replacement drops the value the bar owed, with or without a native undo step.
+    func dropHeldValue()
 }
 #endif
 
@@ -401,6 +405,7 @@ package protocol NavigationHosting: AnyObject {
     func unmounted()
     func replayHatches()
     func presentationCleared()
+    func presentOpacity(_ id: UInt32, _ value: CGFloat)
 
     // Routes and containment.
     var container: NodeView? { get }
@@ -585,6 +590,8 @@ package protocol NavigationHosting: AnyObject {
     #endif
     #if EXACT_AGENT
     var syncScheduled: Bool { get }
+    /// Whether UIKit is still showing a tab it selected (`NavigationHost.tabSelectionInFlight`).
+    var tabSelectionInFlight: Bool { get }
     /// Every stack Exact built: the tabs' in tab order (or the one), then the sheets'.
     var allNavigations: [UINavigationController] { get }
     /// Whether UIKit's tab bar draws the tablist (not authored chrome, not `appearance: none`).
@@ -787,6 +794,7 @@ package final class NoNavigation: NavigationHosting {
     package func appearanceChanged() {}
     package func replayHatches() {}
     package func presentationCleared() {}
+    package func presentOpacity(_ id: UInt32, _ value: CGFloat) {}
 
     package var container: NodeView? { nil }
     package var routeSurfaces: [UInt32: any RouteSurface] { [:] }
@@ -919,6 +927,7 @@ package final class NoNavigation: NavigationHosting {
     #endif
     #if EXACT_AGENT
     package var syncScheduled: Bool { false }
+    package var tabSelectionInFlight: Bool { false }
     package var allNavigations: [UINavigationController] { [] }
     package var tabBarShows: Bool { false }
     package var retiringRoots: [NodeView] { [] }

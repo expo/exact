@@ -16,23 +16,26 @@ const engineTest = await engineTests();
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const shell = read('../index.html'), neutral = read('../neutral.css');
-// How both runtimes draw a symbol: its mask in its tint, `--exact-tint`.
-const symbolStyle = JSON.parse(read('../glue.js').match(/symbolStyle\.textContent = ("(?:[^"\\]|\\.)*")/)[1]);
 // The neutral look alone, its roles the neutral column's: the Apple colours a build lays over it, in every
 // browser, are apple-colors.test.mjs's
 const sheet = () => withLook(shell).match(/<style>([\s\S]*?)<\/style>/)[1].replace(appleColors(), '');
+// A fixture's script sets `window.ready` as it ends. One that throws, or does not parse, fails the test with its error.
+// The promise resolves to the errors the page reports after that, for a test to find empty at its end.
+const ready = (page, html, errors = []) => Promise.race([page.setContent(html).then(() => page.waitForFunction('window.ready === true')).then(() => errors),
+  new Promise((_, reject) => page.on('pageerror', (error) => { errors.push(String(error)); reject(error); }))]);
 
 test('a build composes the neutral sheet, then Apple\'s colours, after the browser resets', () => {
   expect(withLook(shell)).toBe(shell.replace('</style>', () => neutral + appleColors() + '</style>'));
 });
 
-test('route header geometry is the schema\'s neutral default', () => {
+test('route header geometry is the schema\'s neutral default, its top padded by the route\'s inset', () => {
   const rows = JSON.parse(read('../../../kernel/tables/schema.json')).metrics;
   const value = (name) => rows.find(([n]) => n === `header-${name}`).at(-1);
   const px = (name) => value(name) === 0 ? '0' : `${value(name)}px`;
   const rule = shell.match(/:where\(#exact-root [^\n{]+ > header:where\(:not\(\[data-exact-site\], \[data-exact-said~="appearance"\]\)\)\) \{([^}]+)\}/)[1];
   const declarations = Object.fromEntries([...rule.matchAll(/([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
-  expect(declarations).toEqual({ position: value('position'), top: px('top'), 'min-height': px('min-height'), padding: `${px('padding-block')} ${px('padding-inline')}` });
+  expect(declarations).toEqual({ position: value('position'), top: px('top'), 'min-height': px('min-height'), padding: `calc(${px('padding-block')} + var(--exact-safe-area-inset-top)) ${px('padding-inline')} ${px('padding-block')}` });
+  expect([...shell.matchAll(/ > header:where\(:not\(\[data-exact-site\], \[data-exact-said~="appearance"\]\)\)\) \{ padding-top: ([^;]+); \}/g)].map((m) => m[1])).toEqual([px('padding-block'), px('padding-block')]); // the bars that pad by no band: a `navigationBar="none"` route's, a browser popover's
 });
 
 test('the neutral sheet\'s colours are the role table\'s neutral column', () => {
@@ -78,7 +81,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
     'file-padding-block': ['padding'], 'file-gap': ['margin-inline-end'],
     'segmented-padding': ['padding'], 'segment-padding-block': ['padding'], 'segment-padding-inline': ['padding'], 'segment-height-coarse': ['min-height'],
     'segment-shadow-y': ['box-shadow'], 'segment-shadow-blur': ['box-shadow'],
-    'tabbar-height': ['min-height'], 'tabbar-padding-block': ['padding', 'padding-block', 'min-height'], 'tabbar-padding-inline': ['padding'], 'tabbar-font': ['font-size'],
+    'tabbar-height': ['min-height'], 'tabbar-padding-block': ['padding', 'padding-block', 'padding-top', 'min-height'], 'tabbar-padding-inline': ['padding'], 'tabbar-clearance': ['--exact-tab-bar-lift'], 'tabbar-font': ['font-size'],
     'tabbar-badge-height': ['min-width', 'height'], 'tabbar-badge-padding': ['padding-inline', 'margin-inline-start'], 'tabbar-badge-font': ['font-size'],
     'button-image-gap': ['--exact-button-column-gap', '--exact-button-row-gap'],
     'tabbar-symbol': ['width', 'height'], 'tabbar-gap': ['--exact-button-space-height'],
@@ -100,6 +103,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
   // The large title's size at the web's 16 px root, from the text style table.
   const largeTitle = schema.textStyles.find(([name]) => name === 'large-title')[5][schema.textStyleBodies.indexOf(16)];
   const DERIVED = {
+    '@media': [`${2 * value.get('sheet-wide')}px`], // two wide widths: a folded window under them has a segment that is not wide
     'min-height': [`${2 * value.get('segmented-padding')}px`], // a segment is the control's height less the track's padding either side
     'border-radius': ['1em', half('range-track', 'px'), `${parseFloat(value.get('tabbar-badge-height')) / 2}rem`.replace(/^0\./, '.')], // the switch and a tab's badge are pills (any radius of half its height or more); the track's ends are round
     'margin-top': [half('range-track', 'px'), '.625em'], // a range's thumb is centred on its track: half the track less half the thumb
@@ -117,7 +121,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
   const lengths = (text) => [...text.matchAll(/(?<![\w.#])(\d*\.?\d+)(px|rem|em)\b/g)].map((m) => m[0]).filter((token) => parseFloat(token) !== 0);
   const declarations = (css) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\("[^"]*"\)/g, '').matchAll(/\{([^{}]*)\}/g)]
     .flatMap((body) => [...body[1].matchAll(/(?:^|;)\s*([-\w]+)\s*:\s*([^;]+)/g)].map((m) => [m[1], m[2]]))
-    .concat([...css.matchAll(/@media \(([^)]*)\)/g)].map((m) => ['@media', m[1]]));
+    .concat([...css.matchAll(/@media\s+([^{}]+)\{/g)].map((m) => ['@media', m[1]]));
   const census = (css, where) => {
     const allowed = new Map(), written = new Set(), stray = [];
     for (const [name, properties] of Object.entries(where)) for (const p of properties) allowed.set(p, [...(allowed.get(p) ?? []), [name, length(name)]]);
@@ -273,8 +277,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
   try {
     for (const scheme of ['light', 'dark']) {
       const page = await (await browser.newContext({ viewport: { width: 700, height: 500 }, colorScheme: scheme })).newPage();
-      await page.setContent(`<style>${sheet()}</style>${checkMenus}<script>${helpers}</script><script>for (const id of ['checks', 'outer', 'inner', 'outer2', 'inner2']) document.getElementById(id).showPopover(); window.ready = true;</script>`);
-      await page.waitForFunction('window.ready === true');
+      await ready(page, `<style>${sheet()}</style>${checkMenus}<script>${helpers}</script><script>for (const id of ['checks', 'outer', 'inner', 'outer2', 'inner2']) document.getElementById(id).showPopover(); window.ready = true;</script>`);
       const at = (name) => [engine, scheme, name];
       // The rows are a radio's and a checkbox's, each with one role.
       expect([at('roles'), await page.evaluate(() => ['on', 'box'].map((id) => [document.getElementById(id).getAttribute('role'), document.getElementById(id).outerHTML.split(' role=').length - 1]))])
@@ -303,8 +306,7 @@ engineTest.chromium('chromium: a checked menu row keeps its mark under forced co
   const browser = await launch('chromium');
   try {
     const page = await (await browser.newContext({ viewport: { width: 700, height: 500 }, forcedColors: 'active' })).newPage();
-    await page.setContent(`<style>${sheet()}</style>${checkMenus}<script>${helpers}</script><script>document.getElementById('checks').showPopover(); window.ready = true;</script>`);
-    await page.waitForFunction('window.ready === true');
+    await ready(page, `<style>${sheet()}</style>${checkMenus}<script>${helpers}</script><script>document.getElementById('checks').showPopover(); window.ready = true;</script>`);
     const look = await checkLook(page, ['on', 'off', 'dim']);
     expect([look.on.painted, look.off.painted, look.dim.painted]).toEqual([true, false, true]);
     expect([look.on.ink, look.dim.ink]).toEqual(await page.evaluate(() => [rgba('ButtonText'), rgba('GrayText')]));
@@ -473,8 +475,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
       const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, colorScheme: scheme });
       const page = await context.newPage();
       // The navigation glue's `contextAt`, which both runtimes open a context menu through.
-      await page.setContent(`<style>${sheet()}</style>${fixture}<script>${helpers}</script><script type="module">${read('../navigation.js')}\nwindow.contextAt = contextAt; window.ready = true;</script>`);
-      await page.waitForFunction('window.ready === true');
+      await ready(page, `<style>${sheet()}</style>${fixture}<script>${helpers}</script><script type="module">${read('../navigation.js')}\nwindow.contextAt = contextAt; window.ready = true;</script>`);
       const at = (name) => [engine, scheme, name];
       const got = await page.evaluate(() => ({
         page: [color('exact-root'), rgba(getComputedStyle(document.documentElement).backgroundColor)],
@@ -587,13 +588,13 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
       // one, with no wash, hovered or not; glass takes a white wash. An authored press (a paint, a scale) adds to the
       // highlight, as on iOS (NativeButtonsIOS.swift highlights whatever press is written); a disabled button takes
       // none, and a menu's or a chooser's row keeps its own look.
-      await page.evaluate((symbols) => {
-        document.head.insertAdjacentHTML('beforeend', `<style>${symbols} #exact-root#exact-root .own-tint { --exact-tint: rgb(52, 199, 89); }</style>`);
+      await page.evaluate(() => {
+        document.head.insertAdjacentHTML('beforeend', `<style>#exact-root#exact-root .own-tint { --exact-tint: rgb(52, 199, 89); }</style>`);
         const symbol = (id, own = '') => `<img data-symbol-path="M0 0h1v1H0z" alt="" id="${id}" ${own}>`;
         document.getElementById('item').insertAdjacentHTML('afterend', '<button type="button" data-native data-button-style="plain" id="item-plain" style="display:grid"><span data-exact-text>Plain</span></button><button type="button" data-native data-button-style="filled" id="item-filled" style="display:grid"><span data-exact-text>Filled</span></button>');
         document.getElementById('said').insertAdjacentHTML('beforeend', `<div data-exact-chooser id="choices"><button type="button" data-native data-button-style="plain" data-exact-on="press" id="choice-plain" style="display:grid"><span data-exact-text>Plain</span></button></div><div id="held-looks"><button type="button" data-native data-button-style="filled" id="opaque" style="display:grid;--exact-accent:var(--exact-secondary-grouped-background)"><span data-exact-text>Lock</span></button><button type="button" data-native data-button-style="filled" id="translucent" style="display:grid;--exact-accent:var(--exact-quaternary-fill)"><span data-exact-text>Lock Trunk</span>${symbol('unsaid')}${symbol('own-inline', 'style="--exact-tint:rgb(52, 199, 89)"')}${symbol('own-class', 'class="own-tint"')}</button><button type="button" data-native data-button-style="glass" id="glass" style="display:grid"><span data-exact-text>Last Parked</span></button><button type="button" data-native data-button-style="filled" id="filled-own" style="display:grid;--exact-accent:var(--exact-secondary-grouped-background);--exact-press-opacity:.5"><span data-exact-text>Own</span></button><button type="button" data-native data-button-style="tinted" id="tinted" style="display:grid"><span data-exact-text>Tinted</span></button></div>`);
         document.querySelector('#sheet > header').insertAdjacentHTML('beforeend', '<button type="button" data-native data-button-style="plain" aria-label="Cancel" id="sheet-cancel"><img data-symbol-source="symbol:sf/xmark" alt=""></button>');
-      }, symbolStyle);
+      });
       // A button's fill, its image's colour ('none' for none), its opacity and its face's (its first child's, or the
       // name its `::after` draws), and its symbols' ink, at rest and held.
       const highlight = (id, pseudo) => page.evaluate(([id, pseudo]) => {
@@ -893,7 +894,7 @@ const glueApply = `(() => {
   const views = window.glueViews = new Map(), retiredViews = new WeakSet(), root = document.getElementById('exact-root'), log = () => {};
   const presence = { live: null }, listSelection = null, page = null, agentMode = false, agentKeepsStore = false, inputReady = false, inputHandlers = null;
   const motion = { destroy() {} }, arrange = { destroy() {} }, collections = { commit() {}, restyled() {}, jump() {} };
-  const pieces = { canvas2d() {} }; let headOp = null, headTitle, headAddress; const pageSaid = () => [];
+  const pieces = { canvas2d() {} }, pageSaid = () => [];
   const followedScrolls = new Map(), pendingScrolls = new Map(), lists = new WeakSet(), messageFrames = new WeakMap(), messageViews = new Map();
   const viewFor = (_, id) => views.get(id), prepareContexts = () => {}, forgetList = () => {}, followScroll = () => {}, settleFollow = () => {}, settleValue = () => {};
   const refreshSymbols = () => {}, syncLists = () => {}, focusAutofocus = () => {}, positionContexts = () => {}, markScrollDocument = () => {}, rememberScroll = () => {};
@@ -911,7 +912,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
     for (const reducedMotion of ['no-preference', 'reduce']) {
       const context = await browser.newContext({ viewport: { width: 400, height: 700 }, reducedMotion });
       const page = await context.newPage();
-      await page.setContent(`<style>${sheet()}</style>${closing}<script type="module">${read('../navigation.js')}
+      const errors = await ready(page, `<style>${sheet()}</style>${closing}<script type="module">${read('../navigation.js')}
         const host = document.getElementById('exact-root');
         navigation.connect(host, () => false, () => {});
         window.select = (key) => { document.getElementById('nav').setAttribute('navigationKey', key); navigation.project(host, () => {}); };
@@ -922,7 +923,6 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
         window.finish = (...routes) => { for (const r of routes) for (const a of r.getAnimations()) a.finish(); };
         window.tick = () => new Promise((r) => setTimeout(r));
         select('2'); window.ready = true;</script>`);
-      await page.waitForFunction('window.ready === true');
       // The commit removes the sheet once it has risen, asking first, as a runtime does, and names the route beneath.
       await page.evaluate(() => { const route = document.getElementById('leaving'); for (const a of document.getAnimations()) a.finish(); leave(route); select('1'); });
       // It stays where it was, whole (its ids, so its gradient and `use` still resolve), and moves from where it stood
@@ -1114,6 +1114,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
         return r.isConnected;
       });
       expect([engine, reducedMotion, clocked]).toEqual([engine, reducedMotion, false]);
+      expect([engine, reducedMotion, errors]).toEqual([engine, reducedMotion, []]);
       await context.close();
     }
   } finally {

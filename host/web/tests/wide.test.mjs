@@ -42,6 +42,8 @@ const page = (body, routePaths = [], waitForActivation = false) => style + `<div
   import { navigation, unselected } from './navigation.js';
   const root = document.getElementById('exact-root');
   window.calls = [];
+  window.errors = [];
+  addEventListener('error', event => errors.push(event.message));
   navigation.connect(root, () => false, line => calls.push(line), id => calls.push('host back ' + id), null, href => ${JSON.stringify(routePaths)}.includes(href), ${waitForActivation});
   window.activate = () => navigation.activate(root, line => calls.push(line));
   window.select = key => { document.getElementById('nav').setAttribute('navigationKey', key); navigation.project(root, () => {}); };
@@ -123,40 +125,142 @@ check('the root bar along the bottom clears the home indicator for the box above
   const overlay = '<div id="overlay" style="position:fixed;inset:0;pointer-events:none"></div>';
   return inChrome(page(tabs(overlay + BAR)), async (evaluate, size, click, call) => {
     await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } });
-    await evaluate(`window.bottoms = ids => ids.map(id => getComputedStyle(document.getElementById(id))).map((style, i) => i ? style.getPropertyValue('--exact-safe-area-inset-bottom').trim() : style.paddingBottom); select(document.getElementById('nav').getAttribute('navigationKey'))`);
-    expect(await evaluate(`bottoms(['bar', 'panels', 'overlay'])`)).toEqual(['34px', '0px', '34px']);
+    await evaluate(`window.bottoms = ids => ids.map(id => getComputedStyle(document.getElementById(id))).map((style, i) => i ? style.getPropertyValue('--exact-safe-area-inset-bottom').trim() : style.paddingTop + ' ' + style.paddingBottom); select(document.getElementById('nav').getAttribute('navigationKey'))`);
+    expect(await evaluate(`bottoms(['bar', 'panels', 'overlay'])`)).toEqual(['7px 27px', '0px', '34px']);
+    // The bar is 85 tall, its line, 7 above its 50-point tabs and 27 below, and the panels end at its top
+    expect(await evaluate(`{ const bar = document.getElementById('bar').getBoundingClientRect(); [Math.round(bar.height), Math.round(bar.bottom), box('panels')[1] + box('panels')[3] === Math.round(bar.top)] }`)).toEqual([85, 800, true]);
     // A sheet, fixed to the window, reaches its bottom; a full-screen route stays in the panels' box
-    expect(await evaluate(`{ const route = document.getElementById('r2'); route.setAttribute('navigationPresentation', 'fullscreen'); const seen = bottoms(['bar', 'r2', 'r3']); route.removeAttribute('navigationPresentation'); seen }`)).toEqual(['34px', '0px', '34px']);
+    expect(await evaluate(`{ const route = document.getElementById('r2'); route.setAttribute('navigationPresentation', 'fullscreen'); const seen = bottoms(['bar', 'r2', 'r3']); route.removeAttribute('navigationPresentation'); seen }`)).toEqual(['7px 27px', '0px', '34px']);
     // A box in the flow that takes the overlay's place ends at the bar instead of the panels
-    expect(await evaluate(`document.getElementById('overlay').replaceWith(Object.assign(document.createElement('div'), { id: 'strip', textContent: 'Strip' })); select(2); bottoms(['bar', 'panels', 'strip'])`)).toEqual(['34px', '34px', '0px']);
+    expect(await evaluate(`document.getElementById('overlay').replaceWith(Object.assign(document.createElement('div'), { id: 'strip', textContent: 'Strip' })); select(2); bottoms(['bar', 'panels', 'strip'])`)).toEqual(['7px 27px', '34px', '0px']);
     // A box after the bar laid over the window leaves the bar the bottom, until it joins the flow
-    expect(await evaluate(`document.getElementById('nav').append(Object.assign(document.createElement('footer'), { id: 'after', textContent: 'After', style: 'position:fixed' })); select(2); bottoms(['bar', 'strip', 'after'])`)).toEqual(['34px', '0px', '34px']);
-    expect(await evaluate(`document.getElementById('after').style.position = 'static'; select(2); bottoms(['bar', 'strip', 'after'])`)).toEqual(['0px', '34px', '34px']);
+    expect(await evaluate(`document.getElementById('nav').append(Object.assign(document.createElement('footer'), { id: 'after', textContent: 'After', style: 'position:fixed' })); select(2); bottoms(['bar', 'strip', 'after'])`)).toEqual(['7px 27px', '0px', '34px']);
+    expect(await evaluate(`document.getElementById('after').style.position = 'static'; select(2); bottoms(['bar', 'strip', 'after'])`)).toEqual(['0px 0px', '34px', '34px']);
     // A box laid out nowhere neither takes the bottom after the bar nor ends at it
-    expect(await evaluate(`document.getElementById('after').style.display = 'none'; document.getElementById('bar').before(Object.assign(document.createElement('div'), { id: 'gone', style: 'display:none' })); select(2); bottoms(['bar', 'strip', 'gone'])`)).toEqual(['34px', '0px', '34px']);
+    expect(await evaluate(`document.getElementById('after').style.display = 'none'; document.getElementById('bar').before(Object.assign(document.createElement('div'), { id: 'gone', style: 'display:none' })); select(2); bottoms(['bar', 'strip', 'gone'])`)).toEqual(['7px 27px', '0px', '34px']);
     // Nor is a bar an `order` moves off the bottom
-    expect(await evaluate(`{ const strip = document.getElementById('strip'); strip.style.order = '1'; select(2); const seen = bottoms(['bar', 'strip', 'panels']); strip.style.order = ''; select(2); seen }`)).toEqual(['0px', '34px', '34px']);
+    expect(await evaluate(`{ const strip = document.getElementById('strip'); strip.style.order = '1'; select(2); const seen = bottoms(['bar', 'strip', 'panels']); strip.style.order = ''; select(2); seen }`)).toEqual(['0px 0px', '34px', '34px']);
     // A bar already clear of the bottom inset takes no more, and a bar an `order` keeps last is still along the bottom
-    expect(await evaluate(`{ const nav = document.getElementById('nav'); nav.style.boxSizing = 'border-box'; nav.style.paddingBottom = '34px'; select(2); const seen = bottoms(['bar', 'strip']); nav.style.boxSizing = nav.style.paddingBottom = ''; select(2); seen }`)).toEqual(['0px', '34px']);
-    expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.style.order = '1'; select(2); const seen = bottoms(['bar', 'strip']); bar.style.order = ''; select(2); seen }`)).toEqual(['34px', '0px']);
+    expect(await evaluate(`{ const nav = document.getElementById('nav'); nav.style.boxSizing = 'border-box'; nav.style.paddingBottom = '34px'; select(2); const seen = bottoms(['bar', 'strip']); nav.style.boxSizing = nav.style.paddingBottom = ''; select(2); seen }`)).toEqual(['0px 0px', '34px']);
+    expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.style.order = '1'; select(2); const seen = bottoms(['bar', 'strip']); bar.style.order = ''; select(2); seen }`)).toEqual(['7px 27px', '0px']);
     // A bar whose nav lies out of the root's flow is no bar along its bottom
-    expect(await evaluate(`{ const bar = document.getElementById('bar'), nav = Object.assign(document.createElement('nav'), { id: 'rail', style: 'position:absolute;left:0;right:0;bottom:0' }); bar.before(nav); nav.append(bar, Object.assign(document.createElement('footer'), { id: 'foot' })); select(2); bottoms(['bar', 'strip', 'panels']) }`)).toEqual(['0px', '34px', '34px']);
+    expect(await evaluate(`{ const bar = document.getElementById('bar'), nav = Object.assign(document.createElement('nav'), { id: 'rail', style: 'position:absolute;left:0;right:0;bottom:0' }); bar.before(nav); nav.append(bar, Object.assign(document.createElement('footer'), { id: 'foot' })); select(2); bottoms(['bar', 'strip', 'panels']) }`)).toEqual(['0px 0px', '34px', '34px']);
   }, 390);
 }, 60000);
 
-// LLP 1123 D9: the marks follow the edges they read, and a box in the top layer reads the window's inset
+// LLP 1123 D9: the marks follow the edges they read, and a box in the top layer reads the window's inset. A change of
+// size inside the root with no commit reaches the observer through the root's children alone, and the bar is placed in
+// the frame after: placed inside that delivery, it would be a resize loop error on the window. The page keeps the
+// window's errors from before its first projection
 check('the root bar along the bottom follows its edges and leaves the window its inset over the panel', () => {
   return inChrome(page(tabs(BAR + '<footer id="strip"><div id="grow" style="height:0"></div></footer>')), async (evaluate, size, click, call) => {
     await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } });
-    await evaluate(`window.bottoms = ids => ids.map(id => getComputedStyle(document.getElementById(id))).map((style, i) => i ? style.getPropertyValue('--exact-safe-area-inset-bottom').trim() : style.paddingBottom); window.frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); select(document.getElementById('nav').getAttribute('navigationKey'))`);
-    expect(await evaluate(`bottoms(['bar', 'panels'])`)).toEqual(['34px', '0px']);
+    await evaluate(`window.bottoms = ids => ids.map(id => getComputedStyle(document.getElementById(id))).map((style, i) => i ? style.getPropertyValue('--exact-safe-area-inset-bottom').trim() : style.paddingTop + ' ' + style.paddingBottom); window.frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))); select(document.getElementById('nav').getAttribute('navigationKey'))`);
+    expect(await evaluate(`bottoms(['bar', 'panels'])`)).toEqual(['7px 27px', '0px']);
     // A box after the bar that grows with no commit lifts the bar off the bottom, and the panel has its inset back
-    expect(await evaluate(`document.getElementById('grow').style.height = '64px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['0px', '34px']);
-    expect(await evaluate(`document.getElementById('grow').style.height = '0px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['34px', '0px']);
+    expect(await evaluate(`document.getElementById('grow').style.height = '64px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['0px 0px', '34px']);
+    expect(await evaluate(`document.getElementById('grow').style.height = '0px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['7px 27px', '0px']);
+    // A commit places the bar by edges it does not keep, so the next delivery places again though the edges it reads are
+    // those of the placement before the commit: a bar of a fixed height is as tall marked or not
+    expect(await evaluate(`{ const bar = document.getElementById('bar'), grow = document.getElementById('grow'); bar.style.height = '85px'; bar.style.boxSizing = 'border-box';
+      frames().then(() => { grow.style.height = '64px'; document.getElementById('nav').className = 'committed'; select(2); const off = bottoms(['bar', 'panels']); grow.style.height = '0px'; return frames().then(() => [off, bottoms(['bar', 'panels'])]); })
+        .then(seen => { bar.style.height = bar.style.boxSizing = ''; return seen; }) }`)).toEqual([['0px 0px', '34px'], ['7px 27px', '0px']]);
+    // A window resize is delivered to the host's root, so the bar is placed in the frame that lays the new height out:
+    // the resize's own frame callback reads the bar unplaced, and the next frame's reads it before a placement that
+    // waited would run
+    await evaluate(`document.getElementById('grow').style.height = 'max(0px, 100vh - 800px)'; window.resized = new Promise(done => addEventListener('resize', () => requestAnimationFrame(() => { const before = bottoms(['bar', 'panels']); requestAnimationFrame(() => done([before, bottoms(['bar', 'panels'])])); }), { once: true })); 0`);
+    await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 864, deviceScaleFactor: 1, mobile: false });
+    expect(await evaluate(`resized`)).toEqual([['7px 27px', '0px'], ['0px 0px', '34px']]);
+    await size(390);
+    expect(await evaluate(`document.getElementById('grow').style.height = '0px'; bottoms(['bar', 'panels'])`)).toEqual(['7px 27px', '0px']);
     // A dialog in the top layer from within the panel reads the window's inset
-    expect(await evaluate(`{ const d = Object.assign(document.createElement('dialog'), { id: 'dialog' }); document.getElementById('panels').append(d); d.showModal(); const seen = bottoms(['bar', 'dialog']); d.close(); d.remove(); seen }`)).toEqual(['34px', '34px']);
+    expect(await evaluate(`{ const d = Object.assign(document.createElement('dialog'), { id: 'dialog' }); document.getElementById('panels').append(d); d.showModal(); const seen = bottoms(['bar', 'dialog']); d.close(); d.remove(); seen }`)).toEqual(['7px 27px', '34px']);
     // A bar laid out wholly below the window takes nothing from the panel before it
-    expect(await evaluate(`document.getElementById('panels').style.flex = '0 0 800px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['0px', '34px']);
+    expect(await evaluate(`document.getElementById('panels').style.flex = '0 0 800px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['0px 0px', '34px']);
+    // A root that left the document for a frame and returned follows its edges again from its next projection
+    expect(await evaluate(`{ const nav = document.getElementById('nav'), host = nav.parentNode; nav.remove(); frames().then(() => { host.append(nav); select(2); return frames(); }).then(() => { document.getElementById('panels').style.flex = '1 1 0%'; return frames(); }).then(() => bottoms(['bar', 'panels'])) }`)).toEqual(['7px 27px', '0px']);
+    // A placement whose frame finds the root out of the document is made by the root's next projection: here the root
+    // leaves before the waiting placement's callback and returns after it, in the one frame
+    expect(await evaluate(`{ const nav = document.getElementById('nav'), host = nav.parentNode, grow = document.getElementById('grow');
+      new ResizeObserver((entries, observer) => { observer.disconnect(); requestAnimationFrame(() => { host.append(nav); select(2); }); }).observe(document.getElementById('strip'));
+      grow.style.height = '64px'; requestAnimationFrame(() => requestAnimationFrame(() => nav.remove()));
+      frames().then(() => { const off = bottoms(['bar', 'panels']); grow.style.height = '0px'; return frames().then(() => [nav.isConnected, off, bottoms(['bar', 'panels'])]); }) }`)).toEqual([true, ['0px 0px', '34px'], ['7px 27px', '0px']]);
+    // Two deliveries in one frame, the second for what another observer changed in the first, wait for one placement:
+    // a box before the bar leaves it along the bottom, so a placement takes its mark and gives it again
+    expect(await evaluate(`{ const top = Object.assign(document.createElement('div'), { id: 'top' }), marks = []; document.getElementById('nav').prepend(top); select(2);
+      frames().then(() => {
+        new MutationObserver(records => marks.push(...records)).observe(document.getElementById('bar'), { attributeFilter: ['data-exact-tab-bar'] });
+        top.style.height = '5px';
+        new ResizeObserver(() => { top.style.height = '10px'; }).observe(document.body);
+        return frames();
+      }).then(() => [marks.length, box('top')[3], bottoms(['bar', 'panels'])]) }`)).toEqual([2, 10, ['7px 27px', '0px']]);
+    expect(await evaluate(`errors`)).toEqual([]);
+  }, 390);
+}, 60000);
+
+check('the unplaced root tab bar clears the bottom inset on narrow and folded windows and keeps its layout at activation', () => {
+  return inChrome(page(tabs(BAR), [], true), async (evaluate, size, click, call, reopen) => {
+    await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } });
+    const styles = await evaluate(`{
+      const flatten = rules => [...rules].flatMap(rule => [rule, ...(rule.cssRules ? flatten(rule.cssRules) : [])]);
+      const rules = flatten(document.styleSheets[0].cssRules);
+      const staticBar = rules.find(rule => rule.conditionText?.includes('horizontal-viewport-segments') && rule.conditionText.includes('1680px'));
+      const unplaced = flatten(staticBar.cssRules);
+      const marked = rules.filter(rule => !unplaced.includes(rule) && /\\[data-exact-(above-)?tab-bar\\]/.test(rule.selectorText));
+      const declarations = rules => rules.flatMap(rule => rule.style?.cssText ? [rule.style.cssText] : []).sort();
+      [declarations(marked), declarations(unplaced)];
+    }`);
+    expect(styles[0]).toHaveLength(6);
+    expect(styles[1]).toEqual(styles[0]);
+    const layout = `(() => {
+      const nav = document.getElementById('nav'), bar = document.getElementById('bar'), panels = document.getElementById('panels');
+      const { paddingTop, paddingBottom } = getComputedStyle(bar);
+      return {
+        placed: nav.hasAttribute('data-exact-tab-bar-placed'), bottomBar: bar.hasAttribute('data-exact-tab-bar'),
+        padding: paddingTop + ' ' + paddingBottom,
+        inset: getComputedStyle(panels).getPropertyValue('--exact-safe-area-inset-bottom').trim(),
+        boxes: [bar, panels].map(el => el.getBoundingClientRect().toJSON()),
+      };
+    })()`;
+    const excluded = await evaluate(`[
+      ['vertical', bar => bar.setAttribute('aria-orientation', 'vertical')],
+      ['authored appearance', bar => bar.setAttribute('data-exact-said', 'appearance')],
+      ['authored position', bar => bar.setAttribute('data-exact-said', 'position')],
+      ['a column of tabs', bar => bar.setAttribute('data-exact-said', 'flex-direction')],
+      ['hidden', bar => bar.setAttribute('style', 'display:none;flex-direction:row')],
+      ['hidden by a class', bar => bar.setAttribute('data-exact-hidden', '')],
+      ['after another tablist', bar => { const first = bar.cloneNode(true); first.removeAttribute('id'); bar.before(first); }],
+      ['followed by a footer', bar => bar.after(Object.assign(document.createElement('footer'), { textContent: 'After' }))],
+      ['no panel tab', bar => bar.querySelectorAll('[role="tab"]').forEach(tab => tab.removeAttribute('role'))],
+      ['nested', bar => { const wrapper = document.createElement('div'); bar.before(wrapper); wrapper.append(bar); }],
+    ].map(([name, edit]) => {
+      const nav = document.getElementById('nav'), fixture = nav.cloneNode(true);
+      edit(fixture.querySelector('#bar'));
+      nav.replaceWith(fixture);
+      const { placed, padding, inset } = ${layout};
+      fixture.replaceWith(nav);
+      return { name, placed, padding, inset };
+    })`);
+    for (const { name, ...layout } of excluded) expect(layout, name).toEqual({ placed: false, padding: '0px 0px', inset: '34px' });
+    // A root inside a tab panel ends above the bar of that panel's root
+    expect(await evaluate(`{ const root = document.getElementById('exact-root'); root.setAttribute('role', 'tabpanel'); const seen = ${layout}; root.removeAttribute('role'); [seen.padding, seen.inset] }`)).toEqual(['0px 0px', '34px']);
+
+    const activationKeepsLayout = async () => {
+      const before = await evaluate(layout);
+      expect(before).toMatchObject({ placed: false, bottomBar: false, padding: '7px 27px', inset: '0px' });
+      await evaluate('activate()');
+      expect(await evaluate(layout)).toEqual({ ...before, placed: true, bottomBar: true });
+    };
+    // What has no box in the root, before the bar or after it, leaves it the bar and the panels the box above it
+    await evaluate(`{ const bar = document.getElementById('bar'); bar.before(document.createElement('dialog')); bar.after(document.createElement('dialog'), Object.assign(document.createElement('div'), { popover: 'auto' }), document.createElement('template')); }`);
+    await activationKeepsLayout();
+    await size(1280);
+    await reopen();
+    expect(await evaluate(layout)).toMatchObject({ placed: false, bottomBar: false, padding: '0px 0px', inset: '34px' });
+    await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false,
+      displayFeature: { orientation: 'vertical', offset: 640, maskLength: 0 } });
+    await reopen();
+    await activationKeepsLayout();
   }, 390);
 }, 60000);
 
@@ -188,7 +292,7 @@ check('keys that shorten the fitted root cover the bar along its bottom, and eac
       }));
       window.tabState = () => {
         const bar = el('bar'), panels = el('panels'), rect = bar.getBoundingClientRect();
-        return { bar: bar.getClientRects().length ? rect.bottom : null, padding: getComputedStyle(bar).paddingBottom,
+        return { bar: bar.getClientRects().length ? rect.bottom : null, top: bar.getClientRects().length ? rect.top : null, padding: getComputedStyle(bar).paddingTop + ' ' + getComputedStyle(bar).paddingBottom,
           marked: bar.hasAttribute('data-exact-tab-bar'), panels: panels.getBoundingClientRect().bottom,
           inset: getComputedStyle(panels).getPropertyValue('--exact-safe-area-inset-bottom').trim() };
       };
@@ -202,13 +306,15 @@ check('keys that shorten the fitted root cover the bar along its bottom, and eac
       for (const animation of el('r3').getAnimations()) animation.finish();
     })`);
     const frame = height => evaluate(`setKeys(${height}).then(tabState)`);
-    const shownAt = bottom => ({ bar: bottom, padding: '34px', marked: true, inset: '0px' });
-    const hidden = { bar: null, padding: '34px', marked: true, panels: 500, inset: '0px' };
-    const riding = { bar: 500, padding: '0px', marked: false, panels: 443, inset: '34px' };
+    const shownAt = bottom => ({ bar: bottom, top: bottom - 85, padding: '7px 27px', marked: true, inset: '0px' });
+    const hidden = { bar: null, top: null, padding: '7px 27px', marked: true, panels: 500, inset: '0px' };
+    const riding = { bar: 500, top: 443, padding: '0px 0px', marked: false, panels: 443, inset: '34px' };
     const surfaces = () => evaluate(`['overlay','r3','dialog'].map(surface)`);
     const full = await frame(0);
     expect(full).toMatchObject(shownAt(800));
-    expect(full.panels).toBeLessThan(800);
+    // The bar is 85 tall, its line, 7 above its 50-point tabs and 27 below, and the panels end at its top; the keys'
+    // dismissal below restores both
+    expect([full.top, full.panels]).toEqual([715, 715]);
     expect(await surfaces()).toEqual([[800, '34px'], [800, '34px'], [800, '34px']]);
     const firstFrame = await frame(300);
     expect(await surfaces()).toEqual([[800, '34px'], [800, '34px'], [800, '34px']]);
@@ -244,12 +350,12 @@ check('keys that shorten the fitted root cover the bar along its bottom, and eac
     await evaluate(`{ const bar = document.getElementById('bar'); bar.style.position = bar.style.bottom = ''; select(2) }`);
 
     // A navigation root that keeps its height hears the fitted root's, and one that ends below the fitted root, as a
-    // sheet's does, keeps the window's bottom
+    // sheet's does, keeps the window's bottom. A change to its own height with no commit is placed in the frame after
     await frame(0);
-    await evaluate(`document.getElementById('nav').style.height = '500px'`);
-    const shorter = await frame(0), shorterCovered = await frame(300), shorterBack = await frame(0);
-    await evaluate(`document.getElementById('nav').style.height = '100vh'`);
-    const taller = await frame(0), tallerUnderKeys = await frame(300);
+    const shorter = await evaluate(`document.getElementById('nav').style.height = '500px'; ${settled}`);
+    const shorterCovered = await frame(300), shorterBack = await frame(0);
+    const taller = await evaluate(`document.getElementById('nav').style.height = '100vh'; ${settled}`);
+    const tallerUnderKeys = await frame(300);
     await evaluate(`document.getElementById('nav').style.height = '100%'`);
 
     const wrap = async () => evaluate(`{ const bar = document.getElementById('bar'), wrapper = document.getElementById('rail');
@@ -286,8 +392,8 @@ check('keys that shorten the fitted root cover the bar along its bottom, and eac
         firstFrame: hidden, panned: hidden, zoomed: full, otherPolicy: full,
         authoredHidden: [0, false], newlyShown: hidden, replacement: hidden,
         sidebar: [[0, 0, 240, 500], 240], backToBottom: hidden,
-        offBottom: { bar: 464, padding: '0px', marked: false, panels: 407, inset: '34px' }, onBottomAgain: hidden,
-        offset: { bar: 480, padding: '0px', marked: false, panels: 443, inset: '34px' },
+        offBottom: { bar: 464, top: 407, padding: '0px 0px', marked: false, panels: 407, inset: '34px' }, onBottomAgain: hidden,
+        offset: { bar: 480, top: 423, padding: '0px 0px', marked: false, panels: 443, inset: '34px' },
         shorter: riding, shorterCovered: hidden, shorterBack: riding, taller: full, tallerUnderKeys: full,
         wrapped: ['bar', 1, 1, 0], wrappedHidden: hidden, hiddenWrapper: ['bar', 0, 0, 0],
         dismissed: full, restoredWrapper: wrapped, overlaying: full, overlaidShorter: full,
@@ -298,61 +404,114 @@ check('keys that shorten the fitted root cover the bar along its bottom, and eac
 }, 60000);
 
 // In the root's bar along the bottom the look's tab is as much shorter as the inset covers of its bottom padding and
-// keeps the rest of its padding even above and below, its face centred, so its label ends half that much nearer the
-// inset. A face that fits a tab held at a height fits it as on main, the height the tab's or the bar's, and a tab whose
-// author wrote a padding edge keeps the look's padding. A tab that ends at the bar's content edge clips its face there,
-// short of the padding: a label on two lines, one that a height or a cap on the tab or the bar holds in a 50-point tab,
-// and one over the author's own padding on the bar, which the bound writer sets, removes or blanks (`cssText`,
-// web-js/tree.js). A bar shorter than the tab leaves it overflowing over the padding; an offset moves a tab's label. The tabs are grids, as the hosts write
-// a button's face, and the labels' lines are 15 px. The fixture uses sticky positioning to keep the bar at the bottom
-// on a wide window, as Duo Lab does.
-check('the root bar\'s tabs give up the bottom padding the inset covers, and one that ends at the bar draws nothing over it', () => {
+// keeps the rest of its padding even above and below, its face centred, so its label is laid out half that much nearer
+// the bottom of the bar's content box, before any clip. The bar's top and bottom padding add up to the inset; past 20
+// points of it, half the excess pads above the tabs, so at 34 they sit centred between the inside edge of the bar's top
+// border and 20 points above the window's edge; an author's padding on one edge of the bar replaces the look's on that
+// edge alone. A face that fits a tab held at a height fits it as in any tab of that height, the height the tab's or the
+// bar's, and a tab whose author wrote a padding edge keeps the look's padding. A tab that ends at the bar's content
+// edge keeps the default `overflow: clip`, a computed style checked here, so it clips its face there, short of the
+// padding: a label on two lines, one that a height or a cap on the tab or the bar holds in a 50-point tab, and one over
+// the author's own padding on the bar, which the check writes as the bound writer does, setting, removing and blanking
+// it (`cssText`, web-js/tree.js). A bar its author makes shorter than the tab leaves it overflowing over the padding,
+// the lift with it; an offset moves a tab's label. The tabs are grids, as the hosts write a button's face, and the
+// labels' lines are 15 px. The fixture uses sticky positioning to keep the bar at the bottom on a wide window, as Duo
+// Lab does.
+check('the root bar splits a bottom inset past 20 points around its tabs, and they give up the bottom padding the inset covers and keep a clip at its content edge', () => {
   const bar = BAR.replace('style="display:flex;flex-direction:row"', 'style="display:flex;flex-direction:row;position:sticky;bottom:0"').replaceAll('style="flex:1 1 0%"', 'style="flex:1 1 0%;display:grid"').replaceAll('<span data-exact-text>', '<span data-exact-text style="line-height:15px">');
   return inChrome(page(tabs(bar) + '<style>#exact-root .pad { padding-bottom: 30px } #exact-root .tall { height: 50px } #exact-root .capped { max-height: 50px } #exact-root .held { height: 56px } #exact-root .short { height: 40px } #exact-root .short-box { box-sizing: border-box; height: 40px }</style>'), async (evaluate, size, click, call) => {
     const inset = bottom => call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom } });
     // The bar's bottom padding, each tab's bottom padding and height, and whether every tab clips and ends at the bar's
     // content edge or above it; how far the second label ends above that edge, and how many lines it takes
-    await evaluate(`window.label = id => document.querySelector('#' + id + ' [data-exact-text]'); window.edge = () => { const bar = document.getElementById('bar'); return bar.getBoundingClientRect().bottom - parseFloat(getComputedStyle(bar).paddingBottom); }; window.tabsAt = () => [getComputedStyle(document.getElementById('bar')).paddingBottom, ...['tab1', 'tab2'].map(id => { const tab = document.getElementById(id); return [getComputedStyle(tab).paddingBottom, Math.round(tab.getBoundingClientRect().height * 100) / 100]; }), ['tab1', 'tab2'].every(id => { const tab = document.getElementById(id); return getComputedStyle(tab).overflowY === 'clip' && tab.getBoundingClientRect().bottom <= edge() + .01; })]; window.above = () => Math.round((edge() - label('tab2').getBoundingClientRect().bottom) * 100) / 100; window.lines = id => { const range = document.createRange(); range.selectNodeContents(label(id)); return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size; }; window.face = () => { const tab = document.getElementById('tab2'), box = tab.getBoundingClientRect(), end = label('tab2').getBoundingClientRect().bottom; return [Math.round(box.height), Math.round((end - box.top) * 100) / 100, end <= box.bottom + .01]; }`);
+    await evaluate(`window.label = id => document.querySelector('#' + id + ' [data-exact-text]'); window.edge = () => { const bar = document.getElementById('bar'); return bar.getBoundingClientRect().bottom - parseFloat(getComputedStyle(bar).paddingBottom); }; window.tabsAt = () => [getComputedStyle(document.getElementById('bar')).paddingBottom, ...['tab1', 'tab2'].map(id => { const tab = document.getElementById(id); return [getComputedStyle(tab).paddingBottom, Math.round(tab.getBoundingClientRect().height * 100) / 100]; }), ['tab1', 'tab2'].every(id => { const tab = document.getElementById(id); return getComputedStyle(tab).overflowY === 'clip' && tab.getBoundingClientRect().bottom <= edge() + .01; })]; window.bar = () => getComputedStyle(document.getElementById('bar')); window.spans = () => [document.getElementById('bar').getBoundingClientRect().top, ...['tab1', 'tab2'].flatMap(id => { const box = document.getElementById(id).getBoundingClientRect(); return [box.top, box.bottom]; })].map(y => Math.round(innerHeight - y)); window.low = () => Math.round((innerHeight - label('tab2').getBoundingClientRect().bottom) * 100) / 100; window.above = () => Math.round((edge() - label('tab2').getBoundingClientRect().bottom) * 100) / 100; window.lines = id => { const range = document.createRange(); range.selectNodeContents(label(id)); return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size; }; window.face = () => { const tab = document.getElementById('tab2'), box = tab.getBoundingClientRect(), end = label('tab2').getBoundingClientRect().bottom; return [Math.round(box.height), Math.round((end - box.top) * 100) / 100, end <= box.bottom + .01]; }`);
     await inset(0);
-    expect(await evaluate(`tabsAt()`)).toEqual(['0px', ['6px', 56], ['6px', 56], true]);
+    expect(await evaluate(`[bar().paddingTop, ...tabsAt()]`)).toEqual(['0px', '0px', ['6px', 56], ['6px', 56], true]);
     const atZero = await evaluate(`above()`);
     await inset(3);
-    expect(await evaluate(`tabsAt()`)).toEqual(['3px', ['4.5px', 53], ['4.5px', 53], true]);
+    expect(await evaluate(`[bar().paddingTop, ...tabsAt()]`)).toEqual(['0px', '3px', ['4.5px', 53], ['4.5px', 53], true]);
+    // Past 20, half the inset's excess pads the bar above its tabs: none at 20, half a point at 21
+    await inset(20);
+    expect(await evaluate(`[bar().paddingTop, ...tabsAt()]`)).toEqual(['0px', '20px', ['3px', 50], ['3px', 50], true]);
+    await inset(21);
+    expect(await evaluate(`[bar().paddingTop, ...tabsAt()]`)).toEqual(['0.5px', '20.5px', ['3px', 50], ['3px', 50], true]);
+    // At 34, 7 above and 27 below: the bar's top line stands 85 points above the window's edge, as with all 34 below,
+    // and each tab spans 77 to 27 above it, centred between the inside edge of its top border and 20 above the edge;
+    // its label ends 32.5 above
     await inset(34);
-    expect(await evaluate(`tabsAt()`)).toEqual(['34px', ['3px', 50], ['3px', 50], true]);
-    // The face stays centred in a tab 6 points shorter, so the label ends 3 points nearer
+    expect(await evaluate(`[bar().paddingTop, ...tabsAt(), ...spans(), low()]`)).toEqual(['7px', '27px', ['3px', 50], ['3px', 50], true, 85, 77, 27, 77, 27, 32.5]);
+    // The face stays centred in a tab 6 points shorter, so the label ends 3 points nearer the bar's content edge
     expect(atZero - await evaluate(`above()`)).toBe(3);
-    // A tab in a list's item is such a tab
-    expect(await evaluate(`{ const tab = document.getElementById('tab2'), item = Object.assign(document.createElement('div'), { style: 'display:contents' }); item.setAttribute('data-exact-list-item', ''); tab.replaceWith(item); item.append(tab); tabsAt() }`)).toEqual(['34px', ['3px', 50], ['3px', 50], true]);
+    // A tab in a list's item is such a tab, both tabs so wrapped, and sits as one directly in the bar
+    expect(await evaluate(`for (const id of ['tab1', 'tab2']) { const tab = document.getElementById(id), item = Object.assign(document.createElement('div'), { style: 'display:contents' }); item.setAttribute('data-exact-list-item', ''); tab.replaceWith(item); item.append(tab); } [...tabsAt(), ...spans()]`)).toEqual(['27px', ['3px', 50], ['3px', 50], true, 85, 77, 27, 77, 27]);
     // A label on two lines grows its tab to 60. Each of a height of 40 on the tab, which the 50-point minimum outweighs,
     // a cap of 50 on the tab, a height of 50 on the bar and a cap of 50 on the bar holds it to 50, where the 54-point face
     // overflows its 44 points of room by 5 at each end: its symbol starts 2 points above the tab and its label ends 2
-    // below, both clipped at the tab's edges. (On main the tab's 56-point minimum outweighs those, and the face fits.)
-    expect(await evaluate(`label('tab2').innerHTML = 'A label on<br>two lines'; [lines('tab2'), ...tabsAt()]`)).toEqual([2, '34px', ['3px', 60], ['3px', 60], true]);
+    // below, both clipped at the tab's edges, and the tabs span 77 to 27 points above the window's edge.
+    // The bar grows with it, from 7 points above its tabs: its line 95 above the window's edge, the tabs from 87 to 27
+    expect(await evaluate(`label('tab2').innerHTML = 'A label on<br>two lines'; [lines('tab2'), ...tabsAt(), ...spans()]`)).toEqual([2, '27px', ['3px', 60], ['3px', 60], true, 95, 87, 27, 87, 27]);
     for (const [id, how] of [['tab2', 'style.height = "40px"'], ['tab2', 'style.maxHeight = "50px"'], ['bar', 'classList.add("tall")'], ['bar', 'classList.add("capped")']]) {
-      expect(await evaluate(`{ const el = document.getElementById('${id}'), was = [el.style.cssText, el.className]; el.${how}; const tab = document.getElementById('tab2').getBoundingClientRect(), seen = [lines('tab2'), Math.round(tab.height), Math.round(document.querySelector('#tab2 img').getBoundingClientRect().top - tab.top), Math.round(label('tab2').getBoundingClientRect().bottom - tab.bottom), tabsAt()[3]]; [el.style.cssText, el.className] = was; seen }`)).toEqual([2, 50, -2, 2, true]);
+      expect(await evaluate(`{ const el = document.getElementById('${id}'), was = [el.style.cssText, el.className]; el.${how}; const tab = document.getElementById('tab2').getBoundingClientRect(), seen = [lines('tab2'), Math.round(tab.height), Math.round(document.querySelector('#tab2 img').getBoundingClientRect().top - tab.top), Math.round(label('tab2').getBoundingClientRect().bottom - tab.bottom), tabsAt()[3], ...spans()]; [el.style.cssText, el.className] = was; seen }`)).toEqual([2, 50, -2, 2, true, 85, 77, 27, 77, 27]);
     }
-    // Held at 56, by the tab or the bar, the 54-point face fits as on main: it ends 55 down. So it does in a tab whose
-    // author wrote a block padding edge, by either writer's mark, which keeps the look's padding and 56-point minimum
+    // Held at 56, by the tab or the bar, the 54-point face fits: it ends 55 down, and the tabs span 83 to 27 points
+    // above the window's edge. A tab whose author wrote a block padding edge, by either writer's mark, keeps the look's
+    // 56-point minimum and its 6-point padding on the other edge, and sits as low; its 54-point face, centred in the 46
+    // points of room, ends 54 or 56 down, within the tab
     for (const [id, how] of [['tab2', 'style.height = "56px"'], ['bar', 'classList.add("held")']]) {
-      expect(await evaluate(`{ const el = document.getElementById('${id}'), was = [el.style.cssText, el.className]; el.${how}; const seen = face(); [el.style.cssText, el.className] = was; seen }`)).toEqual([56, 55, true]);
+      expect(await evaluate(`{ const el = document.getElementById('${id}'), was = [el.style.cssText, el.className]; el.${how}; const seen = [...face(), ...spans()]; [el.style.cssText, el.className] = was; seen }`)).toEqual([56, 55, true, 91, 83, 27, 83, 27]);
     }
-    for (const [name, value, edge] of [['data-exact-said', 'padding-block', 'paddingTop'], ['data-exact-padding-top', '', 'paddingTop'], ['data-exact-padding-bottom', '', 'paddingBottom']]) {
-      expect(await evaluate(`{ const tab = document.getElementById('tab2'); tab.setAttribute('${name}', '${value}'); tab.style.height = '56px'; tab.style.${edge} = '6px'; const style = getComputedStyle(tab), seen = [style.minHeight, style.paddingTop, style.paddingBottom, ...face()]; tab.removeAttribute('${name}'); tab.style.height = tab.style.${edge} = ''; seen }`)).toEqual(['56px', '6px', '6px', 56, 55, true]);
+    for (const [name, value, edge, padding, end] of [['data-exact-said', 'padding-block', 'paddingTop', ['4px', '6px'], 54], ['data-exact-padding-top', '', 'paddingTop', ['4px', '6px'], 54], ['data-exact-padding-bottom', '', 'paddingBottom', ['6px', '4px'], 56]]) {
+      expect(await evaluate(`{ const tab = document.getElementById('tab2'); tab.setAttribute('${name}', '${value}'); tab.style.height = '56px'; tab.style.${edge} = '4px'; const style = getComputedStyle(tab), seen = [style.minHeight, style.paddingTop, style.paddingBottom, ...face(), ...spans()]; tab.removeAttribute('${name}'); tab.style.height = tab.style.${edge} = ''; seen }`)).toEqual(['56px', ...padding, 56, end, true, 91, 83, 27, 83, 27]);
     }
-    // A bar shorter than the tab, its height its content's or its whole box's, leaves the tab overflowing its content edge
-    // at its 50-point minimum, by 10 and by 45 here
-    for (const [name, past] of [['short', 10], ['short-box', 45]]) {
-      expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.classList.add('${name}'); const tab = document.getElementById('tab1').getBoundingClientRect(), seen = [Math.round(tab.height), Math.round(tab.bottom - edge())]; bar.classList.remove('${name}'); seen }`)).toEqual([50, past]);
+    // A bar its author makes shorter than the tab, its height its content's or its whole box's, leaves the tab
+    // overflowing its content edge at its 50-point minimum, by 10 and by 45 here, ending 17 points above the window's
+    // edge and 18 below it: 7 lower than with the whole inset below, as the look cannot tell the author's height
+    for (const [name, past, above] of [['short', 10, 17], ['short-box', 45, -18]]) {
+      expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.classList.add('${name}'); const tab = document.getElementById('tab1').getBoundingClientRect(), seen = [Math.round(tab.height), Math.round(tab.bottom - edge()), Math.round(innerHeight - tab.bottom), window.bar().paddingTop]; bar.classList.remove('${name}'); seen }`)).toEqual([50, past, above, '7px']);
     }
-    // The author's padding on the bar: a class, then the bound writer's three writes, 30, none and a blank
+    // The author's padding on the bar replaces the look's on its edge alone: a bottom padding as a class, then the bound
+    // writer's three writes, 30, none and a blank, as the check makes them, each leaving the look's 7 above; then a top
+    // padding, leaving the look's 27 below
     const unmoved = await evaluate(`above()`);
-    for (const [how, padding] of [['classList.add("pad")', '30px'], ['style.setProperty("padding-bottom", "30px")', '30px'], ['style.removeProperty("padding-bottom")', '34px'], ['style.setProperty("padding-bottom", "unset")', '0px']]) {
-      expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.${how}; const seen = [...tabsAt(), above()]; bar.classList.remove('pad'); seen }`)).toEqual([padding, ['3px', 60], ['3px', 60], true, unmoved]);
+    for (const [how, padding] of [['classList.add("pad")', '30px'], ['style.setProperty("padding-bottom", "30px")', '30px'], ['style.removeProperty("padding-bottom")', '27px'], ['style.setProperty("padding-bottom", "unset")', '0px']]) {
+      expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.${how}; const seen = [window.bar().paddingTop, ...tabsAt(), above()]; bar.classList.remove('pad'); seen }`)).toEqual(['7px', padding, ['3px', 60], ['3px', 60], true, unmoved]);
     }
     await evaluate(`document.getElementById('bar').style.removeProperty('padding-bottom')`);
+    expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.style.paddingTop = '0px'; const seen = [window.bar().paddingTop, window.bar().paddingBottom]; bar.style.paddingTop = ''; seen }`)).toEqual(['0px', '27px']);
     expect(await evaluate(`{ const tab = document.getElementById('tab2'), at = () => label('tab2').getBoundingClientRect().bottom, from = at(); tab.style.position = 'relative'; tab.style.top = '4px'; const moved = at() - from; tab.style.position = tab.style.top = ''; moved }`)).toBe(4);
   });
+}, 60000);
+
+// On a touch screen the look's tab in the root's bar along the bottom keeps none of its padding below its face and
+// twice it above, so its face moves down by the padding it had below: 12 points above it and none below with no inset,
+// as under Safari's bottom address bar, a move of 6, and 6 above at an inset of 34, a move of 3, where the tab still
+// spans 77 to 27 points above the window's edge and its label ends 29.5 above it. With no coarse pointer the padding is
+// even, 6 and 6 at zero inset. A tab whose author wrote a block padding edge keeps that edge and the look's padding on
+// the other, and one whose author wrote its height or a cap, by either writer's mark, keeps the even split: measured
+// from the tab's top, a 54-point face on two lines held at 56 starts 1 point down and ends 55 down, and held at 50
+// starts 2 points above the top and ends 52 down, as with no coarse pointer. The fixture is the geometry check's above.
+check('on a touch screen the root bar\'s tabs keep their padding above their face, unless their height is held', () => {
+  const bar = BAR.replace('style="display:flex;flex-direction:row"', 'style="display:flex;flex-direction:row;position:sticky;bottom:0"').replaceAll('style="flex:1 1 0%"', 'style="flex:1 1 0%;display:grid"').replaceAll('<span data-exact-text>', '<span data-exact-text style="line-height:15px">');
+  return inChrome(page(tabs(bar)), async (evaluate, size, click, call) => {
+    const inset = bottom => call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom } });
+    // Each tab's padding, top and bottom, and height; where the second tab spans above the window's edge, and where its
+    // label ends; and where its symbol starts and its label ends, both measured from its top
+    await evaluate(`window.seen = () => { const tab = id => document.getElementById(id), label = tab('tab2').querySelector('[data-exact-text]').getBoundingClientRect(), box = tab('tab2').getBoundingClientRect(); return [...['tab1', 'tab2'].map(id => { const style = getComputedStyle(tab(id)); return [style.paddingTop, style.paddingBottom, Math.round(tab(id).getBoundingClientRect().height)]; }), Math.round(innerHeight - box.top), Math.round(innerHeight - box.bottom), Math.round((innerHeight - label.bottom) * 100) / 100]; }; window.held = () => { const tab = document.getElementById('tab2'), box = tab.getBoundingClientRect(), style = getComputedStyle(tab); return [style.paddingTop, style.paddingBottom, Math.round(box.height), Math.round(tab.querySelector('img').getBoundingClientRect().top - box.top), Math.round(tab.querySelector('[data-exact-text]').getBoundingClientRect().bottom - box.top)]; }`);
+    await inset(0);
+    expect(await evaluate(`[matchMedia('(any-pointer: coarse)').matches, seen()[0]]`)).toEqual([false, ['6px', '6px', 56]]);
+    await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    expect(await evaluate(`matchMedia('(any-pointer: coarse)').matches`)).toBe(true);
+    expect(await evaluate(`seen()`)).toEqual([['12px', '0px', 56], ['12px', '0px', 56], 56, 0, 2.5]);
+    await inset(34);
+    expect(await evaluate(`seen()`)).toEqual([['6px', '0px', 50], ['6px', '0px', 50], 77, 27, 29.5]);
+    expect(await evaluate(`{ const tab = document.getElementById('tab2'); tab.setAttribute('data-exact-padding-top', ''); tab.style.paddingTop = '4px'; const style = getComputedStyle(tab), seen = [style.paddingTop, style.paddingBottom]; tab.removeAttribute('data-exact-padding-top'); tab.style.paddingTop = ''; seen }`)).toEqual(['4px', '6px']);
+    await evaluate(`document.querySelector('#tab2 [data-exact-text]').innerHTML = 'A label on<br>two lines'`);
+    for (const [name, value, how, expected] of [
+      ['data-exact-said', 'height', 'height = "56px"', ['3px', '3px', 56, 1, 55]], ['data-exact-height', '', 'height = "56px"', ['3px', '3px', 56, 1, 55]],
+      ['data-exact-said', 'max-height', 'maxHeight = "50px"', ['3px', '3px', 50, -2, 52]], ['data-exact-max-height', '', 'maxHeight = "50px"', ['3px', '3px', 50, -2, 52]],
+    ]) {
+      expect(await evaluate(`{ const tab = document.getElementById('tab2'); tab.setAttribute('${name}', '${value}'); tab.style.${how}; const seen = held(); tab.removeAttribute('${name}'); tab.style.height = tab.style.maxHeight = ''; seen }`)).toEqual(expected);
+    }
+  }, 390);
 }, 60000);
 
 check('a root nav keeps its footer below the scrolling sidebar and hides it in the bottom bar', () => {
@@ -586,7 +745,7 @@ check('a list and its detail split at the fold, whatever the window\'s width or 
     expect(await evaluate(`[${split}, box('r1'), placeholder('nav')?.[1]]`)).toEqual(['list', [0, 0, 456, 800], 496]);
     await evaluate(pick);
     expect(await evaluate(`[shown('r1'), shown('r2'), box('r2'), back('r2')]`)).toEqual([true, true, [496, 0, 455, 800], false]);
-    // Narrower than the wide rule's 900, a window across a fold still splits there
+    // Narrower than the wide rule's 840, a window across a fold still splits there
     await folded(call, 700, 330, 40);
     expect(await evaluate(`[box('r1'), box('r2')]`)).toEqual([[0, 0, 330, 800], [370, 0, 330, 800]]);
     // A horizontal fold keeps the wide rule, as UIKit's detail spans the Duo's tall inner display
@@ -1178,7 +1337,7 @@ check('a popover anchored on a Back control opens by the marks of the projection
       await evaluate(`push(2, '/people/ada', [[1, '/'], [2, '/people/ada']])`);
       expect(await evaluate(markOf('r2'))).toBe(null);
       await evaluate(`document.querySelector('#r2 > header > span').remove(); push(3, '/people/ada/pick', ${JSON.stringify(popoverAt)})`);
-      expect(await evaluate(`[${markOf('r2')}, ${opened}, shown('r3'), document.getElementById('nav').getAttribute('data-exact-scrim')]`)).toEqual([width > 900 ? 'suppressed' : '', false, true, 'on']);
+      expect(await evaluate(`[${markOf('r2')}, ${opened}, shown('r3'), document.getElementById('nav').getAttribute('data-exact-scrim')]`)).toEqual([width >= 840 ? 'suppressed' : '', false, true, 'on']);
       await evaluate(`document.querySelector('#r2 > header').insertAdjacentHTML('afterbegin', '${heading('first')}')`);
     }
   }).then(() => inChrome(page(foreign), async (evaluate, size) => {

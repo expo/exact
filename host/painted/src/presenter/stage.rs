@@ -214,8 +214,11 @@ struct Closing {
     x: f32,
     width: f32,
     top: Glide,
-    /// The top edge it started from: the scrim fades from there.
+    /// The top edge it started from.
     from: f32,
+    /// The height its scrim fades over: what showed of the sheet at `from`, or its shortest
+    /// detent where less did, so the scrim starts as dark as the open sheet's was.
+    fade: f32,
     /// What a predictive Back had shrunk it to.
     scale: f32,
     scheme: Option<bool>,
@@ -294,6 +297,7 @@ pub(super) struct State {
 /// page's height and the tallest, whether the keyboard is up, and its
 /// natural and IME-lifted `fit-content` heights.
 type Said = (Option<String>, (f32, f32), bool, bool, Option<(f32, f32)>);
+type SheetBarSlots = (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>);
 
 impl<D: DataSource> Presenter<D> {
     /// Whether this presenter places sheets and moves routes itself: its
@@ -777,9 +781,7 @@ impl<D: DataSource> Presenter<D> {
         self.stage_presents() && self.front_sheets().next().is_some()
     }
 
-    pub(super) fn sheet_bar_slots(
-        &self,
-    ) -> (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>) {
+    pub(super) fn sheet_bar_slots(&self) -> SheetBarSlots {
         let (_, width) = self.sheet_span();
         let top_modal = self.front_sheets().last().map(|s| s.modal);
         let sheets = self
@@ -854,20 +856,30 @@ impl<D: DataSource> Presenter<D> {
         out
     }
 
+    /// The bounds of each zoom's route, as the stage last drew it, and those the crossing under way started from.
+    #[cfg(test)]
+    pub(in crate::presenter) fn zoom_bounds(&self) -> (Vec<Rect4>, Option<Rect4>) {
+        let crossing =
+            (self.stage.shift.as_ref()).and_then(|s| s.container.as_ref().map(|c| c.route));
+        (
+            self.stage.zooms.iter().map(|z| z.bounds).collect(),
+            crossing,
+        )
+    }
+
     /// What the painter's stage draws this frame.
     pub(super) fn stage_paint(&mut self) -> Stage {
         let mut stage = Stage::default();
-        let kernel = self.host.kernel();
-        for source in &mut self.stage.zooms {
-            if let Some(n) = kernel.node_by_key(source.route) {
-                source.bounds = (
-                    n.frame.x - self.page.0,
-                    n.frame.y - self.page.1,
-                    n.frame.width,
-                    n.frame.height,
-                );
+        // Each zoom's route where it lies in the page, through a split's column where it lies in one
+        let frames: Vec<_> = (self.stage.zooms.iter())
+            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_frame(n.id)))
+            .collect();
+        for (source, frame) in self.stage.zooms.iter_mut().zip(frames) {
+            if let Some(f) = frame {
+                source.bounds = (f.x - self.page.0, f.y - self.page.1, f.width, f.height);
             }
         }
+        let kernel = self.host.kernel();
         let stack: Vec<ViewId> = self
             .host
             .shown_stack()
@@ -1275,7 +1287,7 @@ impl<D: DataSource> Presenter<D> {
         }
         for closing in &self.stage.closing {
             let top = closing.top.at(now);
-            let left = ((h - top) / (h - closing.from).max(1.0)).clamp(0.0, 1.0) * SCRIM;
+            let left = ((closing.top.to - top) / closing.fade).clamp(0.0, 1.0) * SCRIM;
             stage.sheets.push(Item::Fill(
                 Shape::rect(whole),
                 [0, 0, 0, (left * 255.0).round() as u8],

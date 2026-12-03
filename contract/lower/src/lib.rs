@@ -68,6 +68,7 @@ mod native_typed;
 mod nodes;
 mod overflow;
 mod overscan;
+mod panels;
 pub mod params;
 mod popover_surface;
 mod prose;
@@ -103,6 +104,7 @@ mod timers;
 mod tips;
 mod tools;
 mod transfer;
+mod transform_drag;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
@@ -148,7 +150,7 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, RegionKind, StacksId,
     TypeKind, TypesId, Value,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 /// A test's file or directory, removed when dropped (on a panic too).
@@ -197,7 +199,7 @@ pub(crate) struct Lowerer<'a> {
     source_places: Option<&'a contract_syntax::Expanded>,
     /// The app's theme, resolved (LLP 1095 D4).
     pub theme: Vec<theme::ThemeEntry>,
-    var_tokens: var_tokens::FileTokens<'a>,
+    var_tokens: &'a var_tokens::FileTokens<'a>,
     sites: Option<Sites>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
@@ -236,6 +238,8 @@ pub(crate) struct Lowerer<'a> {
     /// index, with the scope in force inside it: what a lifted child state
     /// owned by that arm is initialized in (LLP 1017 P4c).
     pub arm_scopes: BTreeMap<(u32, u8), (exact_plan::ArmsId, Scope)>,
+    /// The arms that own a lifted declaration (`prune::declaration_arms`).
+    declaration_arms: HashSet<(u32, u8)>,
     /// Every generic and declared family name to its stack id.
     pub font_stacks: BTreeMap<String, StacksId>,
     /// Declared families, for the literal weight/style synthesis diagnostic.
@@ -341,7 +345,7 @@ pub fn lower(
 /// appearance decisions. Every row's grammar is linked (LLP 1053.000 §2).
 pub fn lower_all(
     checked: &Checked<'_>,
-    analysis: &Analysis,
+    _analysis: &Analysis,
     asset_root: Option<&Path>,
     output: impl Into<SourceOutput>,
     profile: Profile,
@@ -356,8 +360,12 @@ pub fn lower_all(
             span: checked.expanded.root.span,
         }]);
     }
+    let mut var_tokens = var_tokens::FileTokens::new(checked.file);
+    let (carried, fallbacks) = var_tokens::carry(checked, &mut var_tokens);
+    let checked = carried.as_ref().unwrap_or(checked);
     let pruned = prune::prune_checked(checked);
-    let checked = pruned.as_ref().unwrap_or(checked);
+    let lifted = panels::lift_checked(checked, pruned);
+    let checked = lifted.as_ref().unwrap_or(checked);
     let (mut asset_errors, mut notes) = asset_root
         .filter(|_| !theme::retained::stops_at_retention())
         .map(|root| {
@@ -369,7 +377,7 @@ pub fn lower_all(
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked,
-        analysis,
+        &var_tokens,
         asset_root,
         output,
         profile,
@@ -377,9 +385,11 @@ pub fn lower_all(
     );
     asset_errors.extend(routes::placed(checked, &mut notes));
     if let Some((selection, out)) = warned {
+        notes.extend(var_tokens::fallback_warning(&fallbacks));
         // Lowering's refusals hold the placement warning (`warnings::with_text_styles`)
         out.extend(warnings::with_text_styles(
             checked,
+            &var_tokens,
             &text_styles,
             result.is_err(),
             notes,
@@ -404,7 +414,7 @@ pub fn lower_all(
 
 fn lower_with_sites(
     checked: &Checked<'_>,
-    _analysis: &Analysis,
+    var_tokens: &var_tokens::FileTokens<'_>,
     asset_root: Option<&Path>,
     output: SourceOutput,
     profile: Profile,
@@ -429,7 +439,7 @@ fn lower_with_sites(
         b: nodes::builder(source_places),
         source_places,
         theme: Vec::new(),
-        var_tokens: var_tokens::FileTokens::new(file),
+        var_tokens,
         sites: (output == SourceOutput::Mapped).then(|| Sites::declared(ex)),
         text_styles,
         types,
@@ -482,6 +492,7 @@ fn lower_with_sites(
         bar_context: false,
         host_transforms: Default::default(),
         arm_scopes: BTreeMap::new(),
+        declaration_arms: prune::declaration_arms(ex),
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),
         font_files: Vec::new(),
@@ -638,6 +649,7 @@ fn lower_body(
         }
     }
     lint::action_targets(checked, &mut l.errors);
+    transform_drag::check_view(checked, &mut l.errors);
     l.check_anatomy(file);
     l.errors.extend(provenance::check(checked));
     let refused = l.declare_keyframes(file);
@@ -992,55 +1004,18 @@ impl<'a> Lowerer<'a> {
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
         match n {
-            Node::Element { .. } => {
+            Node::Element { panel, span, .. } => {
                 let step = self
                     .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
                     .map_err(|e| native::name_the_fix(n, e))?;
-                self.svg_depth += step.enters as u32;
-                let parent_positioned =
-                    std::mem::replace(&mut self.parent_positioned, step.positioned);
-                let new_button_context = step.button_context.or(self.button_context);
-                let button_context =
-                    std::mem::replace(&mut self.button_context, new_button_context);
-                let menu_parent = std::mem::replace(&mut self.menu_parent, step.menu_parent);
-                let bounded = std::mem::replace(&mut self.parent_bounded_column, step.bounded);
-                let stacks = std::mem::replace(&mut self.parent_stacks, step.stacks);
-                let nav_place = std::mem::replace(&mut self.nav_place, step.nav_place);
-                let bar_context = std::mem::replace(&mut self.bar_context, step.bar_context);
-                let parent_axis =
-                    std::mem::replace(&mut self.parent_horizontal_flex, step.horizontal_flex);
-                // A grouped list's rows are its sections' group's (a
-                // `column`), not a header's or footer's text.
-                let below = match step.rows {
-                    0 if self.row_depth == 2 && step.tag != "column" => 0,
-                    0 => self.row_depth.saturating_sub(1),
-                    n => n,
-                };
-                let row_depth = std::mem::replace(&mut self.row_depth, below);
-                let site_parent = self.site_parent.replace(step.id.0);
-                let group = parent_tag == Some("dl") && tables::is_div(step.tag);
-                let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
-                let lowered = self.nodes(
-                    step.children.as_ref(),
-                    Some(step.id),
+                self.lower_element_children(
+                    step,
+                    panel.map(|tag| (tag, *span)),
                     arm,
                     scope,
                     locals,
-                    Some(step.tag),
-                );
-                self.site_parent = site_parent;
-                self.in_dl_group = in_dl_group;
-                self.parent_horizontal_flex = parent_axis;
-                self.bar_context = bar_context;
-                self.nav_place = nav_place;
-                self.row_depth = row_depth;
-                self.parent_bounded_column = bounded;
-                self.parent_stacks = stacks;
-                self.button_context = button_context;
-                self.menu_parent = menu_parent;
-                self.parent_positioned = parent_positioned;
-                self.svg_depth -= step.enters as u32;
-                lowered
+                    parent_tag,
+                )
             }
             Node::Use { name, span, .. } => err(
                 "lower-uninlined-use",
@@ -1058,24 +1033,19 @@ impl<'a> Lowerer<'a> {
                 then,
                 otherwise,
                 ..
-            } => {
-                let subject = self.expr_code(cond, scope, locals)?;
-                let unit = self.b.constant(&Value::Unit);
-                let (_r, arms) =
-                    self.b
-                        .region(RegionKind::When, parent, arm, order, subject, unit, 2);
-                if let Some(sites) = &mut self.sites {
-                    sites.region(*tag);
-                }
-                let mut inner = scope.clone();
-                inner.push_none();
-                self.arm_scopes.insert((*tag, 0), (arms[0], inner.clone()));
-                self.arm_scopes.insert((*tag, 1), (arms[1], inner.clone()));
-                self.under_guard(cond, |l| {
-                    l.nodes(then, None, Some(arms[0]), &inner, locals, parent_tag)
-                })?;
-                self.nodes(otherwise, None, Some(arms[1]), &inner, locals, parent_tag)
-            }
+            } => self.lower_when(
+                *tag,
+                cond,
+                parent,
+                arm,
+                order,
+                scope,
+                locals,
+                |l, arm, inner, index| {
+                    let children = [then, otherwise][index];
+                    l.nodes(children, None, Some(arm), inner, locals, parent_tag)
+                },
+            ),
             Node::Each {
                 tag,
                 var,
@@ -1171,7 +1141,7 @@ impl<'a> Lowerer<'a> {
         if matches!(target, tags::AttrTarget::Styles([])) {
             return Ok(());
         }
-        crate::var_tokens::carried(a, &self.var_tokens)?;
+        crate::var_tokens::carried(a, self.var_tokens)?;
         // @ref LLP 1021 §5.3, LLP 1133.025 D11 item 4 — stable menu ids,
         // never localized titles.
         if a.name == "-exact-menu" {

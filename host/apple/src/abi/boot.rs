@@ -40,7 +40,14 @@ impl<D: DataSource> Bridge<D> {
         }
     }
 
-    pub(super) fn replace_host(&mut self, host: crate::host::Host<D>, batch: String) -> String {
+    pub(super) fn replace_host(&mut self, mut host: crate::host::Host<D>, batch: String) -> String {
+        // As the session stands now: the app's module may have been prepared
+        // while this candidate waited to commit.
+        if self.should_hold_modules() {
+            host.runner_mut().hold_modules();
+        } else {
+            host.runner_mut().release_modules();
+        }
         self.clear_view_bindings();
         let batch = crate::host::Host::ending(self.host.replace(host), batch);
         self.rebind();
@@ -202,19 +209,7 @@ impl<D: DataSource> Bridge<D> {
         if let Some(compat) = self.compat {
             exact_runner::delivery::refuse_analysis(compat).map_err(str::to_string)?;
         }
-        let measurer: Box<dyn TextMeasurer> = match hooks.measure {
-            Some(f) => Box::new(
-                CallbackMeasurer::of(f, &hooks)
-                    .with_field_chrome(self.field_chrome)
-                    .with_button_measure(self.button_measure)
-                    .with_measure_revision(
-                        self.measure_revision
-                            .get_or_insert_with(|| Rc::new(std::cell::Cell::new(0)))
-                            .clone(),
-                    ),
-            ),
-            None => Box::new(MonospaceMeasurer::default()),
-        };
+        let measurer = self.measurer(&hooks);
         // The app's bindings, once (LLP 1016 D6; LLP 1018 D6): the secrets it
         // kept are read into a snapshot before the runner boots, so the first
         // frame is a returning user's; the executor thread takes the same
@@ -314,6 +309,9 @@ impl<D: DataSource> Bridge<D> {
                         executor.set_app_roots(roots);
                     }
                     host.listen_io(&**executor, self.document_owner);
+                    self.no_io_waker = None;
+                } else {
+                    self.listen_without_io(&mut host, &hooks);
                 }
                 self.presenter_hooks(&mut host, &hooks);
                 self.wake = hooks.wake.map(|w| (w, hooks.wake_ctx));

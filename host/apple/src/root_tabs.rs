@@ -99,6 +99,30 @@ impl<D: DataSource> Host<D> {
         Ok(())
     }
 
+    /// Send each group whose Apple control changed with the tree that produced it: `{"id", "kind", "members",
+    /// "reports"}`, with no kind for a group whose members are drawn as authored.
+    pub(super) fn segment_groups(&mut self, batch: &mut Batch) {
+        let groups = self.runner.kernel_mut().take_apple_groups();
+        if groups.is_empty() {
+            return;
+        }
+        let said: Vec<serde_json::Value> = (groups.into_iter())
+            .map(|(id, group)| match group {
+                Some(draw) => serde_json::json!({
+                    "id": id,
+                    "kind": match draw.kind {
+                        exact_kernel::segmented::AppleKind::Segmented => "segmented",
+                        exact_kernel::segmented::AppleKind::TabBar => "tabBar",
+                    },
+                    "members": draw.members,
+                    "reports": draw.reports,
+                }),
+                None => serde_json::json!({ "id": id }),
+            })
+            .collect();
+        batch.segment_groups = Some(serde_json::Value::Array(said).to_string());
+    }
+
     /// Send changed navigation shapes with the tree that produced them. A layout
     /// can change an inspector's eligibility without adding or removing a node.
     pub(super) fn navigation_shapes(&mut self, batch: &mut Batch) {
@@ -153,7 +177,7 @@ impl<D: DataSource> Host<D> {
     /// bar's accessory, and an optional `accessoryNote` says why it names
     /// none, for a development build's journal (LLP 1075.003 §9.17).
     /// `rowsAbove` names the rows the author wrote between the panels and the
-    /// tablist that the tab bar's room moves above the bar (LLP 1083.000 D4).
+    /// tablist that the tablist's room moves above the tab bar or its accessory (LLP 1083.000 D4).
     fn root_tabs_json(&self, root: ViewId, tabs: &exact_kernel::RootTabs) -> String {
         let list = |ids: &[ViewId]| ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         let kernel = self.runner.kernel();

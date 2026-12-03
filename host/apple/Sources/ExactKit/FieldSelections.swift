@@ -140,7 +140,7 @@ package final class FieldSelections {
         #endif
     }
 
-    func quietly<T>(_ work: () -> T) -> T {
+    package func quietly<T>(_ work: () -> T) -> T {
         quiet += 1
         defer { quiet -= 1 }
         return work()
@@ -487,6 +487,9 @@ extension NodeView {
     /// describe this buffer; discard only this field's history.
     func replaceFieldValue(_ value: String) {
         pendingValue = nil
+        #if os(iOS)
+        headerSearch?.dropHeldValue()
+        #endif
         guard !fieldText.utf16.elementsEqual(value.utf16) else { return }
         toldText = nil
         #if os(macOS)
@@ -584,6 +587,7 @@ extension NodeView {
                                       editor: editor, manager: manager, fields: fields)
         }
         pendingValue = nil
+        headerSearch?.dropHeldValue()
         toldText = value
         fields.replacing.insert(id)
         manager.disableUndoRegistration()
@@ -653,7 +657,11 @@ extension NodeView {
         #endif
     }
 
-    /// The field's value as its editor holds it; nil where no editor stands for the node.
+    /// Whether the node is an `input type="password"`, by the runner's rule
+    /// (`agent::shown_value`): a `textarea` has no password type.
+    var isPasswordField: Bool { props["type"] == "password" && kind != "textarea" }
+
+    /// The field's value as its editor holds it. Nil when the node has no editor.
     var editorText: String? {
         #if os(macOS)
         textArea?.string ?? field?.stringValue
@@ -700,4 +708,15 @@ extension NodeView {
         return true
     }
     #endif
+}
+
+extension Presenter {
+    /// The text in each live password field's editor, empty ones left out. A
+    /// field no binding holds has its typed text nowhere else.
+    var passwordEditorTexts: [String] {
+        views.values.compactMap { node in
+            guard node.isPasswordField, let text = node.editorText, !text.isEmpty else { return nil }
+            return text
+        }
+    }
 }

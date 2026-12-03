@@ -148,6 +148,13 @@ macro_rules! host {
         pub extern "C" fn exact_set_button_measure(rt: u32, measure: Option<$crate::control_text::ButtonMeasureFn>) {
             $crate::abi::with_entry(&EXACT_RUNTIMES, rt, |e| e.bridge.set_button_measure(measure));
         }
+        /// The size of the segmented control the host draws for a tablist or
+        /// radio group, measured before the layout that places it
+        /// (`TextMeasurer::segmented_size`), with the registered text context.
+        #[no_mangle]
+        pub extern "C" fn exact_set_segmented_measure(rt: u32, measure: Option<$crate::control_text::SegmentedMeasureFn>) {
+            $crate::abi::with_entry(&EXACT_RUNTIMES, rt, |e| e.bridge.set_segmented_measure(measure));
+        }
         /// Remeasure the controls after a trait change, through set_env.
         #[no_mangle]
         pub extern "C" fn exact_control_text_changed(rt: u32) -> u32 {
@@ -553,7 +560,7 @@ macro_rules! host {
         }
 
         /// Prepare an admitted module generation, optionally carrying a delivery token;
-        /// `let_go`: the dev loop's, with requests in flight too (LLP 1007 §6).
+        /// `let_go`: the dev loop's, with requests in flight or sends waiting too (LLP 1007 §6).
         #[no_mangle]
         pub extern "C" fn exact_prepare_module(rt: u32, token: u64, plan: usize, receipt: usize, module: usize, width: f32, height: f32, let_go: u32) -> u32 {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, hooks| {
@@ -752,7 +759,8 @@ macro_rules! host {
         /// A route's header as its bar shows it (LLP 1115.001 D11): the
         /// kernel's rule (`exact_kernel::bars`) over the host's own mirror
         /// of the route, `count` words at `words`. Writes the answer to
-        /// `out` and returns its length; 0 for a route that is not
+        /// `out`: ten fixed words, then the leading items, trailing items,
+        /// buttons and unseen buttons. Returns its length; 0 for a route that is not
         /// header-shaped, or an answer longer than `cap`. No runtime: the
         /// rule reads only what it is handed.
         ///

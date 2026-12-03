@@ -153,7 +153,7 @@ pub use request::{
 pub use runner::{
     canvas_engine, launch_matches, press_writes_router, routing, virtual_frame, Advanced, Announce,
     AuthLinks, BackgroundState, BlockPlacement, CallOrigin, CanvasEngine, CanvasLink, CanvasList,
-    Carried, Checkpoint, Command, Completion, CompletionCapability, CompletionReply,
+    Carried, Changed, Checkpoint, Command, Completion, CompletionCapability, CompletionReply,
     CompletionSubscription, Console, ControlValue, DataError, DataSource, DataSourceWrapper,
     DeviceLinks, DrawReply, DrawRequest, Drawn, DropEffect, DropEvent, DueMode, Event,
     FieldSelection, FormatLink, Geometry, GeometryLink, Hold, HoldAnswer, InFlight, InputCommit,
@@ -161,10 +161,10 @@ pub use runner::{
     ListTextPosition, MouseEvent, Native, NativeCall, NativeHandler, Overlaid, Picked, PickerLinks,
     PickerRequest, PointerEvent, PreloadWake, Report, Reporter, ResizeRect, ResourceChange,
     RouteInspector, RouterChange, RouterLink, Routing, Runner, RunnerError, RunnerLinks,
-    ScrollEvent, SelectionDirection, SnapshotModule, SocketReader, SocketState, StackSplit,
-    StreamCount, SurfaceAnswer, Target, Timed, UploadEnd, UploadMark, WheelEvent, Write,
-    BACKGROUND, JOURNAL_RING, MAX_CLOCK_MS, PICKED, QUEUE_BOUND, RESIZE_UNDELIVERED,
-    TIMER_FIRE_LIMIT, VIRTUAL_FRAME_MS,
+    ScrollEvent, SelectionDirection, SnapshotModule, SocketBuffer, SocketPublished, SocketReader,
+    SocketState, StackSplit, StreamCount, SurfaceAnswer, Target, Timed, UploadEnd, UploadMark,
+    WheelEvent, Write, BACKGROUND, JOURNAL_RING, MAX_CLOCK_MS, PICKED, QUEUE_BOUND,
+    RESIZE_UNDELIVERED, TIMER_FIRE_LIMIT, VIRTUAL_FRAME_MS,
 };
 pub use runner::{AppState, Forma, GrantsData, LiveApplied, LiveRefusal, Place};
 pub use runner::{

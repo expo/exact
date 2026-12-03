@@ -30,7 +30,7 @@ impl Shape {
     };
 }
 
-/// Take the generated Rust for a development APK whose bake runs before Cargo.
+/// Take the generated Rust for an APK whose bake runs before Cargo.
 /// `files` names extra Rust sources the app's entry includes.
 pub fn take_android_linked(files: &[&str]) -> Result<bool, String> {
     let mut sources = vec![
@@ -114,38 +114,42 @@ pub fn bake<D: DataSource>(
             println!("cargo:rerun-if-changed={}", path.display());
         }
     }
-    // The plan reads the whole Contract source graph, not just its root. Keep
-    // Cargo's build-script fingerprint aligned with the compiler's imports so
-    // an edit to a component file reruns this bake.
-    let graph = contract::watch_sources(&app.join("app.contract"));
-    let manifest = contract::Manifest::read(&app).unwrap_or_else(|e| panic!("app.json: {e}"));
     let source = app.join("app.contract");
-    let development = matches!(
-        env::var("EXACT_UPDATE_TRUST").as_deref(),
-        Ok("development") | Err(env::VarError::NotPresent)
-    );
-    // Use the map's canonical filename only if it still names the same entry
-    // in the same app. A symlinked entry can point into another app.
-    let canonical = if development {
-        source.canonicalize().ok().filter(|path| {
-            path.file_name() == source.file_name()
-                && app.canonicalize().ok().as_deref() == path.parent()
-        })
-    } else {
-        None
-    };
-    let path = canonical.as_deref().unwrap_or(&source);
-    let mapped = canonical.is_some();
-    let project_swift = matches!(platform, "ios" | "macos") && {
-        println!("cargo:rerun-if-env-changed=EXACT_FORMA_SWIFT");
-        env::var("EXACT_FORMA_SWIFT").as_deref() == Ok("1")
-    };
-    let (plan, map, swift) = if project_swift {
-        contract::forma_gen::compile_path_swift(path, mapped)
-    } else {
-        contract::compile_path_all(path, mapped).map(|(plan, map)| (plan, map, None))
-    }
-    .unwrap_or_else(|errors| panic!("app.contract: {}", errors[0]));
+    let parallel = cfg!(windows)
+        && platform == "windows"
+        && env::var_os("CARGO").is_some()
+        && env::var("NUM_JOBS").as_deref() != Ok("1");
+    let (graph, (manifest, compiled)) = contract::watch_native_build(&source, parallel, || {
+        let manifest = contract::Manifest::read(&app).unwrap_or_else(|e| panic!("app.json: {e}"));
+        let development = matches!(
+            env::var("EXACT_UPDATE_TRUST").as_deref(),
+            Ok("development") | Err(env::VarError::NotPresent)
+        );
+        // Use the map's canonical filename only if it still names the same entry
+        // in the same app. A symlinked entry can point into another app.
+        let canonical = if development {
+            source.canonicalize().ok().filter(|path| {
+                path.file_name() == source.file_name()
+                    && app.canonicalize().ok().as_deref() == path.parent()
+            })
+        } else {
+            None
+        };
+        let path = canonical.as_deref().unwrap_or(&source);
+        let mapped = canonical.is_some();
+        let project_swift = matches!(platform, "ios" | "macos") && {
+            println!("cargo:rerun-if-env-changed=EXACT_FORMA_SWIFT");
+            env::var("EXACT_FORMA_SWIFT").as_deref() == Ok("1")
+        };
+        let compiled = if project_swift {
+            contract::forma_gen::compile_path_swift(path, mapped)
+        } else {
+            contract::compile_path_all(path, mapped).map(|(plan, map)| (plan, map, None))
+        };
+        (manifest, compiled)
+    });
+    let (plan, map, swift) =
+        compiled.unwrap_or_else(|errors| panic!("app.contract: {}", errors[0]));
     if shape.shortcuts {
         for warning in contract::shortcut_findings(&app.join("app.contract")).unwrap_or_default() {
             println!("cargo:warning={}", warning.to_string().replace('\n', " "));
@@ -218,7 +222,15 @@ pub fn bake<D: DataSource>(
         "web" => contract::web_rust_mode(&compat.inputs),
         _ => mode,
     };
-    let source = runtime_entry(data_type, constructor, mode, &compat.inputs).unwrap();
+    let split = contract::native::android_payload() && compat.embedded["trust"] == "production";
+    let source = runtime_entry_named(
+        data_type,
+        constructor,
+        mode,
+        &compat.inputs,
+        split.then_some(ANDROID_MANIFEST_APP),
+    )
+    .unwrap();
     let linked = if platform == "web" {
         contract::web_linked(&baked, &compat.inputs)
     } else {
@@ -416,14 +428,31 @@ pub fn runtime_entry(
     mode: &str,
     inputs: &serde_json::Value,
 ) -> Result<String, String> {
+    runtime_entry_named(data_type, constructor, mode, inputs, None)
+}
+
+/// The Rust expression that names a data source from the separate Android image.
+pub const ANDROID_MANIFEST_APP: &str =
+    r#"::exact_painted::android::baked_app(::exact_painted::android_baked!("exact_compat_json"))"#;
+
+fn runtime_entry_named(
+    data_type: &str,
+    constructor: &str,
+    mode: &str,
+    inputs: &serde_json::Value,
+    app: Option<&str>,
+) -> Result<String, String> {
+    let manifest = inputs["app"].as_str().map(|app| format!("{app:?}"));
+    let app = app.or(manifest.as_deref());
     if data_type != "()" {
-        return contract::rust_entry(data_type, constructor, mode, inputs);
+        return contract::rust_entry_naming(data_type, constructor, mode, inputs, app);
     }
     // Native storage asks the source's identity before the runner binds the plan.
-    let app = inputs["app"]
-        .as_str()
-        .ok_or("game runtime needs an app id")?;
-    empty_entry(constructor, inputs, &format!("{app:?}"))
+    empty_entry(
+        constructor,
+        inputs,
+        app.ok_or("game runtime needs an app id")?,
+    )
 }
 
 /// The entry over an empty data source, which names the app by `app`, a Rust expression of type `&str`.
@@ -467,6 +496,32 @@ mod tests {
                 updates,
                 "{entry}"
             );
+        }
+    }
+
+    #[test]
+    fn split_android_sources_take_their_name_from_the_signed_receipt() {
+        for source in ["()", "Data"] {
+            let entry = |app| {
+                let inputs = serde_json::json!({"app": app, "linked": []});
+                super::runtime_entry_named(
+                    source,
+                    "Default::default()",
+                    "off",
+                    &inputs,
+                    Some(super::ANDROID_MANIFEST_APP),
+                )
+                .unwrap()
+            };
+            let first = entry("com.example.one");
+            assert_eq!(first, entry("com.example.two"));
+            assert!(first.contains(&format!(".named({})", super::ANDROID_MANIFEST_APP)));
+            if source == "()" {
+                assert!(first.contains(&format!(
+                    "fn app_id(&self) -> &str {{ {} }}",
+                    super::ANDROID_MANIFEST_APP
+                )));
+            }
         }
     }
 

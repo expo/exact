@@ -33,9 +33,9 @@ sides, as Exact's root does. A twin may build fewer layers; that difference is w
 launch gets its case from the bench: Exact reads
 `app:/data/case.json`, which the bench writes into its container, and the twin reads `SCROLL_RENDER_CASE` from its
 environment. The twins compare the same screen only where they lay it out alike, so a run fails where a row's text at
-the top of a case has another x or width in one app than in the other. Heights are not compared: Exact sets a wrapped
-paragraph's lines closer together than UIKit does (QUEUE.md), which is Exact's difference to show, not the twin's to
-copy.
+the top of a case has another x or width in one app than in the other. Heights are not compared: Exact gives every
+line of a row that says no size UIKit's body pitch, and a `UILabel` leaves that leading off its first line, so
+Exact's row is 1.67 pt the taller.
 
 ## The cases
 
@@ -99,6 +99,14 @@ update, as a median and range, and Exact's medians over UIKit's. It writes `serv
 takes with `--against` to print its medians beside these, as a change. `--trace` adds one launch in each app under a
 System Trace (Instruments), which counts the frames the display threads drew over the fling, by Core Animation's own
 trace events, beside the recorder's updates; the trace's work inflates that launch's counts, so they are not used.
+Each launch whose fling qualifies then reads which kinds of layer the screen draws (the inventory's `kinds`: materials,
+text, borders, gradients and the rest), settled, after its counts are taken, and a case keeps the read of the first
+launch its medians count. The ratio line is printed only where both twins have that read and, if UIKit's shows a
+material, Exact's shows one too; otherwise the line says why, `server.json` keeps both medians, and the job exits 1.
+A material is only ever a layer of its own, so one missing from the read is missing from the screen. Text, borders,
+gradients and shapes can be painted into another layer's pixels, so a kind UIKit's read shows and Exact's does not is
+noted beside the ratio. `--against` names each kind one build's read shows and the other's does not, and says when
+either read is missing.
 
 ## Qualifying a case
 

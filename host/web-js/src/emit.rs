@@ -323,7 +323,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     em.transforms = em.drag_targets(PropId::TransformDragFor);
     let top = Scope::default();
     let mut body = String::new();
-    viewport::fit(&mut em, sites.root as usize, &mut body);
+    let viewport_ahead = viewport::fit(&mut em, sites.root as usize, &mut body);
     // The route table, and the router slot filled from the location before
     // any initializer (LLP 1038 D5).
     if let Some(slot) = plan.router {
@@ -412,7 +412,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     body.push_str(&em.declare_derives(&top, site_attrs)?);
     // The reserved sources facts.js, midi.js and transport.js answer, their declared fields filled by name:
     // installed before any resource, since the boot's settlement asks them (the runner answers them itself).
-    let facts = crate::facts::reserved(plan, &mut body)?;
+    let facts = crate::facts::reserved(plan, &mut body, viewport_ahead)?;
     let midi = timers::midi(&mut em, &mut body)?;
     let transport = timers::transport(&mut em, &mut body)?;
     for (i, r) in plan.resources.iter().enumerate() {
@@ -589,6 +589,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     }
     let root = em.parts[sites.root as usize].as_ref();
     let viewport = root.and_then(viewport::meta);
+    viewport::bound(plan, sites.root)?;
     // The sources' parameter types, then `|` and the answer's type, for a
     // data module that needs values encoded by type (records and lists are
     // both arrays here).
@@ -832,7 +833,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         flow: em.flow,
         preloads: fonts.preloads,
         viewport,
-        warnings: em.warnings,
+        warnings: crate::style::owner_rows::collapse(em.warnings),
     })
 }
 
@@ -1005,7 +1006,6 @@ impl Em<'_> {
         if parts.tag == "canvas" {
             attrs.extend(style::canvas_bitmap(plan, row)?);
         }
-        attrs.extend(crate::safe_area::attribute(&parts.css)); // LLP 1123 D17
         let class = if css.is_empty() {
             "0".to_string()
         } else {
@@ -1474,11 +1474,11 @@ impl Em<'_> {
             status_owner,
             (panel || route) && self.dev_reload,
             scope,
-            |em, sc| {
+            |em, sc, same_scope| {
                 if virtualized {
                     em.collection_children(i, &e, sc, &edges)
                 } else {
-                    slot = em.mount_children(i, &parent_of_children, sc, !status_owner)?;
+                    slot = em.mount_children(i, &parent_of_children, sc, same_scope)?;
                     Ok(())
                 }
             },

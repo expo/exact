@@ -23,6 +23,10 @@ fn a_web_boot_uses_neutral_roles_and_marks_without_a_look_fact() {
     column border-color="-exact-separator"
       input type="checkbox" testId="check"
       input type="checkbox" appearance="none" testId="own"
+      row role="tablist" position="fixed" testId="fixed-tabs"
+      row role="tablist" position="absolute" appearance="none" testId="absolute-tabs"
+      row role="tablist" position="relative" testId="relative-tabs"
+      column role="tablist" testId="column-tabs"
       input type="radio" testId="radio"
       input type="range" testId="range"
       input type="file" testId="file"
@@ -35,6 +39,8 @@ fn a_web_boot_uses_neutral_roles_and_marks_without_a_look_fact() {
       button width=84 height=24 testId="sized"
         text "Go"
       button height=28 testId="short"
+        text "Go"
+      button max-height=40 testId="capped"
         text "Go"
       button padding-top=0 padding-bottom=0 testId="padded"
         text "Go"
@@ -117,6 +123,12 @@ fn a_web_boot_uses_neutral_roles_and_marks_without_a_look_fact() {
         "{}",
         created(&neutral, "own")
     );
+    assert!(created(&neutral, "fixed-tabs").contains("\"data-exact-said\":\"position\""));
+    assert!(
+        created(&neutral, "absolute-tabs").contains("\"data-exact-said\":\"position appearance\"")
+    );
+    assert!(!created(&neutral, "relative-tabs").contains("data-exact-said"));
+    assert!(created(&neutral, "column-tabs").contains("\"data-exact-said\":\"flex-direction\""));
     // The rows the author wrote where the sheet would draw over them.
     assert!(!created(&neutral, "spinner").contains("data-exact-said"));
     assert!(
@@ -140,6 +152,11 @@ fn a_web_boot_uses_neutral_roles_and_marks_without_a_look_fact() {
         created(&neutral, "short").contains("\"data-exact-said\":\"height\""),
         "{}",
         created(&neutral, "short")
+    );
+    assert!(
+        created(&neutral, "capped").contains("\"data-exact-said\":\"max-height\""),
+        "{}",
+        created(&neutral, "capped")
     );
     assert!(
         created(&neutral, "padded").contains("\"data-exact-said\":\"padding-block\""),

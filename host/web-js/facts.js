@@ -29,14 +29,18 @@ const byName = (readers, name, v) => readers[name][0].map(n => v[n]);
 
 const CONTRAST = ["no-preference", "more", "less", "custom"];
 const GAMUT = ["srgb", "p3", "rec2020", "rec2020"];
-/** Every viewport fact, by the runner's names, as the page reads them now. */
-export function viewportFacts(geometry = false) {
+/** What `viewportFacts` reads of the page's layout: the window's size, what the keys cover (LLP 1039 D9) and, with
+ * `geometry`, the safe-area insets. Reading one brings style and layout up to date with the writes before it. */
+const layoutFacts = geometry => ({ width: innerWidth, height: innerHeight, keyboardHeight: keyboardInset(), env: geometry && globalThis.document?.body ? environment() : {} });
+const safeArea = name => name.startsWith("safeArea");
+/** Every viewport fact, by the runner's names, as the page reads them now, its layout as `layout` read it. */
+export function viewportFacts(geometry = false, layout = layoutFacts(geometry)) {
   const p = preferences(), f = fold(), orientation = screenOrientation();
-  const env = geometry && globalThis.document?.body ? environment() : {};
+  const { width, height, keyboardHeight, env } = layout;
   const [safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft] = ["top", "right", "bottom", "left"].map(edge => env[`safe-area-inset-${edge}`] ?? 0);
-  const segments = (f.cols === 1 && f.rows === 1 ? [[0, 0, innerWidth, innerHeight]] : f.rects ?? [])
+  const segments = (f.cols === 1 && f.rows === 1 ? [[0, 0, width, height]] : f.rects ?? [])
     .map(([x, y, width, height]) => ({ x, y, width, height }));
-  return { width: innerWidth, height: innerHeight, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, devicePixelRatio: Number.isFinite(globalThis.devicePixelRatio) && globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : null, prefersReducedMotion: !!(p & 1), prefersReducedTransparency: !!(p & 2),
+  return { width, height, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, devicePixelRatio: Number.isFinite(globalThis.devicePixelRatio) && globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : null, prefersReducedMotion: !!(p & 1), prefersReducedTransparency: !!(p & 2),
     orientationType: orientation.type, orientationAngle: orientation.angle,
     displayMode: displayMode(),
     update: UPDATES[updateCode()], // @ref LLP 1101.003 D6
@@ -44,25 +48,34 @@ export function viewportFacts(geometry = false) {
     devicePosture: f.posture, horizontalViewportSegments: f.cols, verticalViewportSegments: f.rows, // @ref LLP 1078 D2, D6
     colorGamut: GAMUT[(p >>> 26) & 3], dynamicRange: p & (1 << 28) ? "high" : "standard", // @ref LLP 1100 D9
     pointer: p & 64 ? "none" : p & 32 ? "coarse" : "fine", hover: p & 128 ? "none" : "hover",
-    screenReader: reporter()?.read()["screen-reader"] ?? "unknown",
+    screenReader: reporter()?.fields()["screen-reader"] ?? "unknown",
     accessibilityTextSize: false, // a browser has no accessibility text sizes (runner/src/runner/root_font.rs)
-    keyboardHeight: keyboardInset(), // @ref LLP 1039 D9: `env(keyboard-inset-height)`
-    gpuTier: reporter()?.read()["gpu-tier"] ?? "high" }; // @ref LLP 1139.003 D2: the page facts' tier; this target has no GPU module, so the screen's class, or the agent's
+    keyboardHeight,
+    gpuTier: reporter()?.fields()["gpu-tier"] ?? "high" }; // @ref LLP 1139.003 D2: the page facts' tier; this target has no GPU module, so the screen's class, or the agent's
 }
+let Ahead;
+/** Takes the reading `viewport` answers the boot from, with the insets for `insets`. The plan calls it where its next
+ * statement writes: `fitViewport`, which gives a root that says `resizes-content` its height. */
+export const viewportAhead = insets => { Ahead = layoutFacts(insets); };
 export function viewport(readers) {
+  // The boot answers every reader from this one reading. The plan calls `viewport` in the task that boots, before
+  // `mount` writes anything, and the browser delivers no resize or keyboard change inside a task; a reader asked
+  // between the boot's writes would bring style and layout up to date with them. What those writes themselves
+  // change, the listeners below hear after the boot, and from then on each answer reads the page.
+  const atBoot = Ahead ?? layoutFacts(Object.values(readers).some(([names]) => names.some(safeArea)));
   (data.reserved ??= {}).exactViewport = (_, a, name) => {
     const [names, shape] = readers[name];
-    const facts = viewportFacts(names.some(n => n.startsWith("safeArea")));
+    const facts = viewportFacts(names.some(safeArea), rt.booting?.() ? atBoot : undefined);
     return shape ? shaped(shape, facts, "viewport", name) : byName(readers, name, facts);
   };
   if (typeof addEventListener !== "function") return;
   // @ref LLP 1063 D6 — a resize takes new boxes without animating, what the app commits to answer it included
   const size = () => `${innerWidth}x${innerHeight}`;
-  let told = size();
+  let told = `${atBoot.width}x${atBoot.height}`;
   const changed = again("exactViewport", "viewport", () => told !== (told = size()));
   addEventListener("resize", changed);
   globalThis.visualViewport?.addEventListener("resize", changed);
-  onKeyboard(changed); // LLP 1039 D9
+  onKeyboard(changed, globalThis, atBoot.keyboardHeight); // LLP 1039 D9
   onPreferences(changed);
   onFold(changed);
   viewportChanged = changed;
@@ -96,7 +109,7 @@ export function page(readers) {
   const facts = reporter();
   (data.reserved ??= {}).exactPage = (_, a, name) => {
     // A render has no page: the bake's answer (runner/src/page.rs `Page::default`).
-    const f = facts ? facts.read() : { "visibility-state": "visible", online: true, "can-share": false, "can-share-files": false, "can-share-pictures": false, "can-open-files": false, "has-focus": true, "navigation-type": "", frozen: false, persisted: false, restores: 0, "iframe-partition": false, presented: false };
+    const f = facts ? facts.fields() : { "visibility-state": "visible", online: true, "can-share": false, "can-share-files": false, "can-share-pictures": false, "can-open-files": false, "has-focus": true, "navigation-type": "", frozen: false, persisted: false, restores: 0, "iframe-partition": false, presented: false };
     return byName(readers, name, pageFields(f));
   };
   if (!facts) return;
@@ -118,11 +131,11 @@ export function watchPage(freezes = false) {
   const facts = reporter();
   if (!facts || pageWatching) return;
   pageWatching = true;
-  let previous = facts.read();
+  let previous = facts.fields();
   Sounds.frozen = previous.frozen;
   pageChanged = () => {
     if (rt.deferForReplacement(pageChanged)) return;
-    const next = facts.read();
+    const next = facts.fields();
     const before = pageFields(previous), after = pageFields(next);
     const readers = Resources.filter(r => r.source === "exactPage" && pageReaders[r.name]?.[0].some(k => before[k] !== after[k]));
     if (!readers.length && !(pageFreezes && previous.frozen !== next.frozen)) { previous = next; return; }
@@ -156,7 +169,7 @@ const geometryAbsent = { available: false, generation: 0, size: null, frame: nul
  * draws it, the document's outside every owner, the viewport's for `"window"` and a node's border box's for `"node"`,
  * `none` there where that node or an ancestor of it is transformed, since a bounding rectangle does not recover its
  * own coordinates; unavailable where the element is gone or has no box. The quantities only a native host has, and the observations and
- * margins until the web's owners report them (D17), are `none`. An answer the layout moves is answered again in a
+ * margins, which reach the web's boxes through CSS (D17), are `none`. An answer the layout moves is answered again in a
  * commit of its own, its `generation` the number of the layout it reads, and so is one a scroll moves, compared once a
  * frame after it. At D6's bound of eight such commits in a row the answers hold until a layout with another cause: a
  * commit, a resize of the window, a scroll or the person's input. What continues a correction's chain instead is

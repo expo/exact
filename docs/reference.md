@@ -142,7 +142,8 @@ the native device, the web's wasm, and the
 TypeScript driver an app mounts with `typescript.sources`. The client is its
 own Cargo workspace, `snapback4/`, with its own lock. Direct Cargo commands use
 `--manifest-path snapback4/Cargo.toml`; apps depend on `snapback4/` by path.
-Harmony's crates (`apps/harmony/app/`) link it, so they are a workspace of their
+Harmony, which is also kept outside this repository, links it. Where a checkout
+has Harmony's crates at `apps/harmony/app/`, they are a workspace of their
 own (`apps/harmony/app/Cargo.toml`), which the root `exclude`s: the root lock
 carries no private source, and root Cargo commands need no Snapback access (LLP
 1153 D2.4). Building Harmony or Snapback on a machine without it, a local clone
@@ -181,8 +182,9 @@ Settings portal. A change updates the window decorations and the app’s
 On Linux KMS, `EXACT_ROTATE=0|90|180|270` turns the completed image clockwise.
 Without it, the connector's `panel orientation` property chooses the angle; an
 absent property means 0. At 90 or 270 degrees layout uses the swapped mode size.
-The GPU rotates the image before display. Absolute evdev and VNC coordinates use
-the inverse transform; relative mouse movement and scrolling keep the user's axes.
+Ink turns the image on its GPU device; another painter's finished pixels are turned
+on the CPU, so rotation needs no GPU. Absolute evdev and VNC coordinates use the
+inverse transform; relative mouse movement and scrolling keep the user's axes.
 Agent screenshots show the rotated framebuffer, at the panel mode's size. Their
 replies give that image's point dimensions and clockwise `rotation` in degrees;
 comparison maps layout boxes onto those axes. Agent layout and target coordinates
@@ -1164,7 +1166,10 @@ A read holds the configuration of the timeline it was started for, even when
 WidgetKit's list lacks it, and leaves out a placement whose settings do not
 decode. Other hosts have no implementation and answer the declared default,
 an empty list with `readAt` `none`. Under the agent iOS and macOS answer it
-too, unless the drive binds the package (`--bind widgets`).
+too, unless the drive binds the package (`--bind widgets`). A drive's
+`prefer extension widgets.placedWidgets=…` answers every kind's resource with
+the one value, so each of their shapes must take it; the refusal names the
+resource whose shape does not.
 
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value
@@ -1780,10 +1785,10 @@ beside the app's Rust; the host's two Rust modules build in
 it from the same bytes. A target directory that has compiled nothing starts
 with the registry crates this machine has compiled, and an app's also with the
 checkout's own crates (runner, kernel, hosts) another app naming that checkout
-compiled, when the app builds in its own `target/` (`~/.cache/exact/apple-crates`; Cargo decides which it can use, and a
-crate edited, pulled or switched since compiles again). An app's own crates are
-never kept; a checkout unused for 14 days, or gone, is forgotten, and
-`EXACT_APPLE_KEEP_CHECKOUT=0` keeps registry crates only. Delete either
+compiled, when the app builds in its own `target/` (`~/.cache/exact/kept-crates`; Cargo decides which it can use, and a
+crate edited, pulled or switched since compiles again, across Apple, Android, Linux and Windows development-trust builds). An app's own crates are
+never kept; a checkout unused for 14 days, or gone, is forgotten,
+`EXACT_KEEP_CHECKOUT=0` (`EXACT_APPLE_KEEP_CHECKOUT=0`) keeps registry crates only, and `EXACT_KEPT_CRATES=0` disables the store. Delete either
 directory to compile everything here. Every production Apple build (`--release`,
 `--archive`, `exact release`, or `EXACT_UPDATE_TRUST=production`) uses the whole-module
 Swift build and strips its executable, writing `<executable>.dSYM` beside the staged
@@ -4402,9 +4407,12 @@ What a mapper call stages is sent once the commit that settles that frame's
 snapshot stands, in arrival order and ahead of later mutations' frames. A
 throw, a wrong-shaped snapshot or a refused commit sends none of it, and
 `logs` say `mapper <resource> failed: …; socket frames were refused`. Each
-call has a mutation's bounds below; overload throws `QuotaExceededError` and
-fails that frame's snapshot even if the mapper catches it. On `close` and
-`error` the handle is already closed and refuses; so do another socket's
+call has a mutation's bounds below; overload throws `QuotaExceededError` before
+staging the overflowing frame, so earlier staged frames remain staged and a
+mapper that catches `QuotaExceededError` commits its snapshot normally (an
+uncaught throw still rolls back the frame). `close()` and `notifyWhenLow()` do
+not count against the 256 data-frame or 1 MiB data-buffer limits. On `close`
+and `error` the handle is already closed and refuses; so do another socket's
 handle and a `fetch` in the call. A continuation the mapper schedules is not
 the call's: it runs in a later turn (below).
 
@@ -4474,15 +4482,29 @@ answer's own `close` of that socket. A batch the host refuses is said in
 `bufferedAmount` counts the transport's bytes as the turn began, what
 this turn has sent, and what earlier turns sent that has not left yet.
 
-A mutation or mapper call stages at most 256 operations and 1 MiB, including
-bytes already buffered by the browser. Overflow throws `QuotaExceededError`; a stale or
+A mutation or mapper call stages at most 256 data frames and 1 MiB, including
+bytes (and natively frames) already buffered or staged earlier in the same
+commit. Overflow throws `QuotaExceededError` before staging; a stale or
 not-yet-open handle throws `InvalidStateError` (also after close, a deliberate
-difference from the browser's silent discard). A change before publication
-can still refuse transport admission, reported in `logs`: acceptance is not
-server acknowledgement. The receive queue is bounded by 256 frames and
-1 MiB plus the per-message response ceiling; overflow maps accepted queued
-frames in order before ending with a `Refused` error.
-`state.streams` adds `readyState`, `bufferedAmount` and `sent` for these sockets.
+difference from the browser's silent discard). `close()` and
+`notifyWhenLow(threshold = 0)` are exempt from the data-frame and data-buffer
+limits. Multi-socket batches validate and publish per socket. Whenever accepted
+data frames (`send()` returned normally) are nonetheless discarded — by a
+publish-time refusal, a mid-batch transport error, a refused commit, or an
+uncaught post-send failure — the host synchronously latches that socket closed
+(`readyState === 3`), closes its transport, and delivers one terminal `error`
+event to the mapper (preserving a real peer `close` if already closing), so no
+later frame can overtake a dropped one. To wait for backpressure to clear
+without an app timer, call `socket.notifyWhenLow(threshold = 0)` (integer
+`0..=1_048_576`, Rust `socket.notify_when_low(store, threshold)`): once
+`bufferedBytes <= threshold` and (natively) queued frames `< 256`, the host
+disarms and delivers one `{ type: "bufferedamountlow", bufferedAmount }` event
+to the mapper with send permission on its own socket, without resetting
+`exactIdleTimeout` or counting against the 256-frame receive queue. The receive
+queue is bounded by 256 frames and 1 MiB plus the per-message response ceiling;
+overflow maps accepted queued frames in order before ending with a `Refused`
+error. `state.streams` adds `readyState`, `bufferedAmount` and `sent` for these
+sockets.
 
 Natively `readyState` follows the events the mapper has seen, and
 publication also bounds the transport's buffer at 256 frames; LLP 1016.000
@@ -4896,7 +4918,7 @@ any thread.
 
 **On Android** the app links Firebase's messaging client
 (`com.google.firebase:firebase-messaging`) only by importing the package, so
-its first Android build writes the Gradle locks (`bun exact.mjs build android
+its first Android build writes the Gradle locks (`bun exact.mjs android
 --write-locks`). Firebase's configuration is its `google-services.json`, with a
 client whose `package_name` is the app's id: beside `app.json`, or at the path
 `"packages": {"@exact/push": {"android": {"googleServices": "<path>"}}}`
@@ -5517,9 +5539,10 @@ and timed sequence haptics on Android remain unavailable.
 On Android, `"audio_session": "playback"` lets an audible `audio` element
 keep playing when the user goes Home or locks the device. Android's foreground
 media service shows the playback notification and supplies a system pause
-control. A mounted audio element can play with empty bounds, including in
-a covered route, a closed popover or dialog, a canvas that composites its
-children, or a canvas child without a visible placement. `exactPage().frozen`
+control. A mounted audio element can play with empty bounds, under
+`visibility: hidden`, in a covered route, in a closed popover or dialog,
+in a canvas that composites its children, or in a canvas child without a
+visible placement. `exactPage().frozen`
 stays false while the playback service is in the foreground. After audio has started, pausing releases audio focus and keeps the
 system card available for Play for ten minutes of uptime. Deep sleep suspends
 that timer. Replacing a paused source, removing the element, or reaching the
@@ -7602,6 +7625,7 @@ A data crate answers the view's sources in Rust instead of `app.ts`: an app's
 | `query(source, args)` | Synchronous default for `answer`: no I/O, no `Store`. `answer` delegates here unless overridden; a source that overrides `answer` bypasses `query` at bake, `render=build` and run time. `Err(DataError::Unavailable(…))` leaves the resource unbaked; every host asks again at launch. |
 | `answer(store, source, args)` | Asked at bake, `render=build` and run time: `Answer::Now(value)` to answer immediately (baked into the plan at build), or `Answer::Later(request)` for the host to run (storage, `fetch`). The default calls `query`. At bake, `Answer::Later` leaves the resource unbaked; during `render=build`, the build runs `Answer::Later` requests (resolving relative URLs against `app.origin`; without `app.origin`, a relative request fails and reaches `parse`). To bake compiled data and refresh it from the network once open, answer with the compiled value initially (or fall back to it in `parse` when a request fails) and refresh the resource from a task. A resource left unbaked is asked at boot, before the host has started storage. There `Err(DataError::Unavailable(…))`, `UnknownSource`, `BadArguments` or `Interface` refuses the boot: the app does not start (the agent says `the app booted with an error`; a release build shows no view). On a resource with something to show (its type's zero, or a declared placeholder), `Failed(code, …)` boots with the resource failed (`failure(x)`); `DeferredAtBake` and `Answer::Later` boot with it pending; `Overrun` boots with it pending and asks again twice, at 250 ms and 1 s, and a third fails the resource while the app runs on. A row that is another resource's `else source()` has nothing to show and must answer now: there each of these refuses the boot too. A source that needs storage answers `Answer::Later` and finishes in `parse`. |
 | `parse(store, source, args, outcome)` | What the host brought back for that request: answer, or hand back one more request. |
+| `changes(changed)` | Receives an `exact_runner::Changed` handle once the host installs a wake on the runner (LLP 1016.002). Keep the handle and call `changed.topic("...")` from any thread when background data changes; every resource whose last `answer` or `parse` called `store.observe_topic("...")` with that topic is asked again on the host's next pump, coalescing bursts and deferring an in-flight request's re-ask until its reply lands. Announcements after the runner closes or replaces its listener are silent no-ops. Leave `native()` as `None`; `native()` is reserved for TypeScript/host native modules. |
 | `app_id()` | The app's identity, which names its storage: `com.example.my-app-3f9a2c` (`exact new` writes the name and six random hex digits), or for a game `com.exact.<Game::ID>` unless its app.json names one. A source that names none takes app.json's `app.id` in the app's build, so its storage (`app:/data`, kept answers, `persist` states, an agent drive's `--storage`) is the app's; one that names its own keeps it, so write the same id as app.json or leave it out. |
 | `grants()` | One grant per line, the lines `app.ts`'s `grants` takes (`net.fetch …`, `sqlite.open …`, `fs.read …`). |
 
@@ -7637,6 +7661,9 @@ the starter's source (the view's shapes are generated into it by `contract rust`
 beside app.json, listed in `.gitignore`, so they use exact2's compiler and the app's `target/`. The
 workspace resolves against exact2's `Cargo.lock` until the crate needs a version that lock lacks; a build
 then stops and says to run `bun exact.mjs lock`, which captures `Cargo.lock` beside app.json. Commit it.
+Run it again when a dependency changes: the lock keeps the versions it holds and takes exact2's for each
+package new to it. Cargo treats both as locked: to use a feature such a version lacks, require a version
+that has it.
 
 An app that `exact new --rust` made with `apple/` and `web/` crates and a root `Cargo.toml`, or one that
 copied the generated workspace up only for a data or GPU crate, moves by hand:

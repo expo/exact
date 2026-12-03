@@ -140,13 +140,15 @@ function before(after, ...fs) {
 }
 /** The view's tags in the document's head (head-tags.js), on a page that has them or whose view has a head (`said`).
  * The document's are those a renderer or this wrote, each `data-exact-head`: any other tag is a server's or the
- * app's (`host.web.head`), and stays. A tag whose value alone differs is rewritten in place, so a head that still
- * says what the page was served with is not written at all. */
+ * app's (`host.web.head`), and stays. Each is found by its name, wherever a server that rewrote the head left it, and
+ * a tag whose value alone differs is rewritten in place, so a head that still says what the page was served with is
+ * not written at all. */
 function writeTags(tags, said) {
   const head = document.head, own = [...head.querySelectorAll("[data-exact-head]")], value = key => key === "rel" ? "href" : "content";
   if (!own.length && !said) return;
-  if (own.length === tags.length && tags.every(([key, name], i) => own[i].getAttribute(key) === name)) {
-    tags.forEach(([key, , v], i) => { if (own[i].getAttribute(value(key)) !== v) own[i].setAttribute(value(key), v); });
+  const at = tags.map(([key, name]) => own.find(e => e.getAttribute(key) === name));
+  if (own.length === tags.length && own.every(e => at.includes(e))) {
+    tags.forEach(([key, , v], i) => { if (at[i].getAttribute(value(key)) !== v) at[i].setAttribute(value(key), v); });
     return;
   }
   const next = own.length ? own.at(-1).nextSibling : head.querySelector('meta[name="viewport"]')?.nextSibling ?? null;
@@ -183,6 +185,7 @@ export function navigationRoots(history, traversal = () => history.traversing?.u
  * modal route presses its back, and `navigate` takes a popstate's location (unheard, `hostBack` and `hostGo` are the
  * router's own). The page's marks follow each projection, which may offer another scroller. */
 export function projectRoots(history, navigate, log, after, hostBack, hostGo, routeMatches, canonical) {
+  Hooks.documentScroll.connect(history);
   const root = document.getElementById("exact-root"), project = () => history.project(root, log);
   history.connect(root, navigate, log, hostBack, hostGo, routeMatches, true, canonical);
   before(after, project, Hooks.documentScroll.mark);
