@@ -483,10 +483,7 @@ component App
     let _ = p.after_commit();
     let probe = id_of(&p, "probe");
     assert!((p.rect_of(probe).unwrap().3 - 20.0).abs() < 0.5);
-    assert_eq!(
-        p.host().kernel().keyboard_facts(probe).unwrap().docked,
-        false
-    );
+    assert!(!p.host().kernel().keyboard_facts(probe).unwrap().docked);
     p.dirty = false;
     p.set_keyboard_progress(Some(120.0));
     assert!(p.dirty, "progress step marks the presenter dirty");
