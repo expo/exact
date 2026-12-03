@@ -56,7 +56,8 @@ package struct ScrollInsetsMac: Equatable {
         let content = (0..<4).map { e in rows.authored[e] + held[e] + occupied[e] - (terms.container[e] ? consumed[e] : 0) }
         let scrollers = (0..<4).map { e in
             let authored = (e == 0 || e == verticalSide ? rows.verticalIndicator : rows.horizontalIndicator)[e]
-            return max(authored + (rows.indicatorsFollow ? occupied[e] : 0), mask[e]) - content[e]
+            let indicator = authored + (rows.indicatorsFollow ? occupied[e] : 0)
+            return (mask[e] > 0 ? max(indicator, mask[e]) : indicator) - content[e]
         }
         return ScrollInsetsMac(content: content, scrollers: scrollers)
     }

@@ -61,7 +61,7 @@ extension Presenter {
                 views[id]?.applyProps(set: op.props, clear: op.clear)
             case .style:
                 guard let v = views[id] else { continue }
-                let color = v.style["text_color"], old = v.style
+                let color = v.style["text_color"]
                 v.applyStyle(v.presented(op.style))
                 v.refreshPressInheritance()
                 if v.surface != nil { v.applySurface() }

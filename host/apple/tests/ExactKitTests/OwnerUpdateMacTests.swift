@@ -156,11 +156,11 @@ final class OwnerUpdateMacTests: XCTestCase {
     /// Under the owner layout a box scroller is held before it enters a window (with no claim yet), writes on window
     /// entry via `viewDidMoveToWindow` alone (without `blocks.show`), keeps bordered `clipInsets` clearance, rewrites
     /// when an ancestor shifts its band or when its block is released back to the session view, skips unchanged
-    /// scrollers so live elastic overscroll is not snapped, clears stale `reach` when `overflow` becomes visible,
-    /// forgets terms on destroy, and leaves `ownerLayout == false` legacy chrome writing untouched (LLP 1123 D14).
+    /// scrollers so a resting offset is not jumped, clears stale `reach` when `overflow` becomes visible,
+    /// forgets active terms on destroy, and leaves `ownerLayout == false` legacy chrome writing untouched (LLP 1123 D14).
     func testUnderTheOwnerLayoutWriterHoldCoversWindowEntryMovesReleaseWithdrawalAndLegacyMode() throws {
         _ = NSApplication.shared
-        // 1. Creation hold before window mount + isolated `viewDidMoveToWindow` + `ExactView.syncInsets` + elastic overscroll.
+        // 1. Creation hold before window mount + isolated `viewDidMoveToWindow` + `ExactView.syncInsets` + unchanged rewrite.
         let src1 = """
             component App
               state pushed = false
@@ -169,7 +169,7 @@ final class OwnerUpdateMacTests: XCTestCase {
               action pushDown
                 pushed = true
               action makePlain
-                plain = true
+                plain = !plain
               action dropList
                 gone = true
               view
@@ -233,7 +233,9 @@ final class OwnerUpdateMacTests: XCTestCase {
         while abs(sv.contentInsets.top) > 0.5, Date() < deadline2 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(sv.contentInsets.top, 0, accuracy: 0.5, "ancestor frame shift rewrites band to 0")
 
-        // Changing overflow to visible withdraws scrollTerms and clears stale reach on the non-scrolling NodeView.
+        // Changing overflow to visible withdraws scrollTerms and clears non-zero stale reach on the non-scrolling NodeView.
+        list.setReach(NSEdgeInsets(top: 12, left: 0, bottom: 0, right: 0))
+        XCTAssertEqual(list.reach.top, 12, accuracy: 0.01, "precondition: non-zero reach before withdrawal")
         let plain = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "plain" })
         s.presenter.press(plain.id)
         let deadline3 = Date().addingTimeInterval(5)
@@ -244,7 +246,13 @@ final class OwnerUpdateMacTests: XCTestCase {
         XCTAssertNil(s.presenter.ownerTerms.terms[list.id])
         XCTAssertTrue(NSEdgeInsetsEqual(list.reach, NSEdgeInsetsZero), "stale reach cleared after overflow: visible")
 
-        // Destroying a node forgets its terms immediately.
+        // Restoring overflow: scroll re-registers active terms, then destroying the node forgets them immediately.
+        s.presenter.press(plain.id)
+        let deadline3b = Date().addingTimeInterval(5)
+        while s.presenter.ownerTerms.terms[list.id] == nil, Date() < deadline3b {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertNotNil(s.presenter.ownerTerms.terms[list.id], "precondition: active terms before destroy")
         let drop = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "drop" })
         s.presenter.press(drop.id)
         let deadline4 = Date().addingTimeInterval(5)
