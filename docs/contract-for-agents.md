@@ -315,6 +315,8 @@ On a simulator a `window` screenshot's pixels are the display's (`pixels="displa
 glass, blur and the keyboard as the device draws them. So are a plain one's where glass
 or a blur lies in the page; where the display cannot be read (the app not in front, an
 overlay) the reply says its materials are approximate, and why.
+On the web a still `screenshot` holds finite animations at their end, and its reply adds
+a `note` that says so. A timed film (`over <ms> every <ms>`) shows motion in flight.
 
 Inside the Exact checkout, for Caltrain:
 
