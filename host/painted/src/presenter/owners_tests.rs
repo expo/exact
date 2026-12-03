@@ -447,3 +447,183 @@ fn under_the_owner_layout_a_routes_scroller_reaches_under_its_bars_and_is_inset_
         "its content starts where it did"
     );
 }
+
+/// Under the owner layout, `set_keyboard_progress` delivers owner updates immediately without
+/// waiting for a commit: readers of `--exact-keyboard-inset-bottom` and scroller keyboard insets
+/// move step by step through the animation and return to the window's inset once it ends (LLP 1123 D7).
+#[test]
+fn under_the_owner_layout_keyboard_progress_updates_owners_immediately() {
+    let source = |policy: &str| {
+        format!(
+            r##"routes nav
+  home "/"
+component App
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" viewport-fit="cover" interactive-widget="{policy}" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${{e.id}}` testId="route-home" position="absolute" inset=0
+            column testId="list" flex-grow=1 overflow-y="scroll"
+              column height=1500 flex-shrink=0
+            column testId="probe" flex-shrink=0 padding-bottom="var(--exact-keyboard-inset-bottom, 5px)"
+              column height=20 flex-shrink=0
+"##
+        )
+    };
+
+    // Under overlays-content: `--exact-keyboard-inset-bottom` and keyboard facts update live at
+    // each progress step without waiting for a commit. `WINDOW` has a 24pt bottom bar, so the
+    // content root ends 24pt above the window's bottom; a keyboard of depth `d` overlaps `probe`
+    // by `d - 24`.
+    let (mut p, _) = barred(&source("overlays-content"));
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+    let probe = id_of(&p, "probe");
+    assert!((p.rect_of(probe).unwrap().3 - 20.0).abs() < 0.5);
+    assert_eq!(
+        p.host().kernel().keyboard_facts(probe).unwrap().docked,
+        false
+    );
+    p.dirty = false;
+    p.set_keyboard_progress(Some(120.0));
+    assert!(p.dirty, "progress step marks the presenter dirty");
+    assert!(
+        (p.rect_of(probe).unwrap().3 - 116.0).abs() < 0.5,
+        "probe height with 120pt keyboard over 24pt bar: {:?}",
+        p.rect_of(probe)
+    );
+    assert_eq!(
+        p.host().kernel().keyboard_facts(probe).unwrap().occupancy[3],
+        120.0
+    );
+    p.set_keyboard_progress(Some(240.0));
+    assert!(
+        (p.rect_of(probe).unwrap().3 - 236.0).abs() < 0.5,
+        "probe height with 240pt keyboard over 24pt bar: {:?}",
+        p.rect_of(probe)
+    );
+    p.set_keyboard_progress(None);
+    assert!(
+        (p.rect_of(probe).unwrap().3 - 20.0).abs() < 0.5,
+        "probe returns once progress ends: {:?}",
+        p.rect_of(probe)
+    );
+
+    // Under resizes-visual: a scroller filling the route takes the keyboard inset live at each
+    // progress step and restores its base inset when progress clears.
+    let scroller_source = r##"routes nav
+  home "/"
+component App
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" interactive-widget="resizes-visual" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` testId="route-home" position="absolute" inset=0
+            column testId="list" flex-grow=1 overflow-y="scroll"
+              column height=1500 flex-shrink=0
+"##;
+    let (mut p, _) = barred(scroller_source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+    let list_key = p.host().kernel().find_by_test_id("list")[0];
+    let base_bottom = p
+        .host()
+        .safe_area
+        .scroll_claim(list_key)
+        .map_or(0.0, |c| c.insets[2]);
+    p.set_keyboard_progress(Some(180.0));
+    let during = p
+        .host()
+        .safe_area
+        .scroll_claim(list_key)
+        .expect("scroller claim during keyboard progress");
+    assert!(
+        (during.insets[2] - 180.0).abs() < 0.5,
+        "scroller bottom inset follows progress: {during:?}"
+    );
+    p.set_keyboard_progress(None);
+    let after = p
+        .host()
+        .safe_area
+        .scroll_claim(list_key)
+        .map_or(0.0, |c| c.insets[2]);
+    assert!(
+        (after - base_bottom).abs() < 0.5,
+        "{after} vs {base_bottom}"
+    );
+}
+
+/// Under the owner layout, a first `set_window` whose size and zero insets leave the page frame
+/// unchanged (so `fit_view` returns early) and a later `overlays-content` keyboard change still
+/// deliver owner updates immediately without waiting for a commit (LLP 1123 D7).
+#[test]
+fn under_the_owner_layout_a_first_window_at_the_same_size_delivers_owner_updates() {
+    let source = r##"routes nav
+  home "/"
+component App
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" interactive-widget="overlays-content" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` testId="route-home" position="absolute" inset=0 justify-content="flex-end"
+            column testId="probe" flex-shrink=0 padding-bottom="var(--exact-keyboard-inset-bottom, 5px)"
+              column height=20 flex-shrink=0
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        Nothing,
+        (412., 840.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    let _ = p.after_commit();
+    let probe = id_of(&p, "probe");
+    // No window told yet: keyboard is unreported so D6 keyboard facts are None.
+    assert_eq!(
+        p.host().kernel().keyboard_facts(probe),
+        None,
+        "before set_window keyboard is unreported"
+    );
+    // First set_window at the exact same size with zero insets leaves fit_view returning early.
+    let mut window = Window {
+        size: (412., 840.),
+        bars: [0.0; 4],
+        cutout: [0.0; 4],
+        keyboard: [0.0; 4],
+        gestures: [0.0; 4],
+    };
+    assert_eq!(p.set_window(window), None);
+    let dismissed = p
+        .host()
+        .kernel()
+        .keyboard_facts(probe)
+        .expect("first set_window transitions keyboard from unreported to dismissed");
+    assert!(!dismissed.docked && dismissed.occupancy[3] == 0.0);
+    assert!((p.rect_of(probe).unwrap().3 - 20.0).abs() < 0.5);
+    // Raising the keyboard under overlays-content changes neither viewport size nor env insets.
+    window.keyboard = [0.0, 0.0, 260.0, 0.0];
+    assert_eq!(p.set_window(window), None);
+    let shown = p
+        .host()
+        .kernel()
+        .keyboard_facts(probe)
+        .expect("overlays-content keyboard facts delivered immediately");
+    assert!(shown.docked && (shown.occupancy[3] - 260.0).abs() < 0.5);
+    assert!(
+        (p.rect_of(probe).unwrap().3 - 280.0).abs() < 0.5,
+        "overlays-content keyboard delivers immediately: {:?}",
+        p.rect_of(probe)
+    );
+}

@@ -101,7 +101,14 @@ impl<D: DataSource> Presenter<D> {
     /// `None` once it ends (LLP 1123 D7): each owner's update follows the keyboard as it moves, which the window's inset
     /// tells only at its ends; the page's layout keeps the window's until activation.
     pub fn set_keyboard_progress(&mut self, depth: Option<f32>) {
-        self.window.keyboard_progress = depth.filter(|d| d.is_finite() && *d >= 0.0);
+        let next = depth.filter(|d| d.is_finite() && *d >= 0.0);
+        if self.window.keyboard_progress == next {
+            return;
+        }
+        self.window.keyboard_progress = next;
+        if self.window.window.is_some() && self.host.kernel().owner_layout() {
+            self.sync_owners();
+        }
     }
 
     /// The activity tells the feature and window together. After a real
@@ -159,6 +166,16 @@ impl<D: DataSource> Presenter<D> {
             _ => Keyboard::ResizesContent,
         };
         (prop(PropId::ViewportFit) == Some("cover"), keyboard)
+    }
+
+    /// The first root's `interactive-widget` policy in the kernel's form (LLP 1123 D7).
+    pub(super) fn window_keyboard_policy(&self) -> Option<exact_kernel::KeyboardPolicy> {
+        let (_, policy) = self.window_policy();
+        Some(match policy {
+            Keyboard::Overlays => exact_kernel::KeyboardPolicy::OverlaysContent,
+            Keyboard::ResizesVisual => exact_kernel::KeyboardPolicy::ResizesVisual,
+            Keyboard::ResizesContent => exact_kernel::KeyboardPolicy::ResizesContent,
+        })
     }
 
     /// A TV's screen may overscan its edges: Android TV keeps content 5% in
@@ -275,6 +292,7 @@ impl<D: DataSource> Presenter<D> {
                 })
                 .unwrap_or_default()
         });
+        let synced = self.host.safe_area.owner_syncs;
         let mut error = self.fit_view(
             size,
             env,
@@ -285,6 +303,11 @@ impl<D: DataSource> Presenter<D> {
         );
         // The shell's bars take their room of the page as it is now placed.
         error = error.or(self.fit_bars());
+        // Deliver owner updates (initial dismissed keyboard, overlays-content keyboard changes)
+        // even when neither fit_view nor fit_bars owed a commit.
+        if error.is_none() && self.host.safe_area.owner_syncs == synced {
+            self.sync_owners();
+        }
         // The field being edited stays above the keyboard, or the frame
         // whose page has the keyboard, as Apple's hosts reveal a frame whose
         // field became first responder. Where a picture is shown, the boxes

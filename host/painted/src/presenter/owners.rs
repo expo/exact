@@ -184,6 +184,7 @@ impl<D: DataSource> Presenter<D> {
         if !self.host.kernel().owner_layout() {
             return false;
         }
+        self.host.safe_area.owner_syncs = self.host.safe_area.owner_syncs.wrapping_add(1);
         let changed = self.stage_owners();
         if changed {
             if let Err(e) = self.host.layout_unauthored() {
@@ -229,8 +230,9 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
+        let policy = self.window_keyboard_policy();
         let kernel = self.host.runner_mut().kernel_mut();
-        let mut changed = false;
+        let mut changed = kernel.set_keyboard_policy(policy);
         // The painted hosts draw one canvas: a route's block shows where the route lies in it
         for (id, block) in blocks {
             if kernel.host_block(id) != Some(block) {
