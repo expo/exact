@@ -799,8 +799,8 @@ and refuses a scheme declared in both `urlSchemes` and `protocol_handlers`.
 On the painted hosts (Android, Linux, Windows), a warm link that the app
 owns but that matches no route goes to the `notfound` route, with its query
 and fragment kept. A link is the app's under its web mount, on a verified
-link origin, in a `protocol_handlers` template or in a declared `urlSchemes`
-scheme. Any other URL is refused, and a cold one opens at the root.
+link origin, in a declared `urlSchemes` scheme or, on Android, in a
+`protocol_handlers` template. Any other URL is refused, and a cold one opens at the root.
 
 For packaged-only Apple registration, add `"distribution_only": true` to an
 entry, for example `{"protocol":"notes","url":"/open?u=%s","distribution_only":true}`.
@@ -1635,7 +1635,11 @@ and an Apple touch icon (the smallest opaque square PNG of at least 180 px, else
 the largest). Android centres a square `maskable` PNG of at least 432 px at 82.5 dp on
 a 108 dp layer. For fully opaque artwork, a low-resolution copy extends the local edge
 colours into the margin. If any pixel has transparency, the background uses the light
-launch colour, or the top-left pixel’s RGB when none is named. A square `monochrome` supplies the themed layer,
+launch colour, or the top-left pixel’s RGB when none is named.
+`host.android.iconBackgroundColor` (an opaque `#RRGGBB`, with no alpha and no dark-scheme
+colour) sets the background plate of the Android adaptive launcher icon. It wins over the
+colour taken from an opaque icon's artwork and over `background_color` behind a translucent
+icon. Another value or format is refused, and changing it requires a new Android build. A square `monochrome` supplies the themed layer,
 a square `any` of at least 192 px the legacy fallback, and a 16:9 `any` of at least
 640×360 px the TV banner. tvOS takes the brand assets in the app's catalogs, else a 5:3 `any` of
 at least 1280×768 px (an 8:3 and a 29:9 one give the Top Shelf images); the
@@ -1748,10 +1752,6 @@ shows no icon in either appearance. Both hosts accept a dark PNG inside `launchI
 Each picture uses the parent's width and its own aspect ratio. Without a dark PNG the
 same picture appears in both schemes. Each `src` must name a PNG file inside the app
 directory: an absolute path, a path or link that leaves the app, and a folder are refused. Changing a colour or picture requires a new native build.
-`host.android.iconBackgroundColor` (an opaque `#RRGGBB`, with no alpha and no dark-scheme
-colour) sets the background plate of the Android adaptive launcher icon. It wins over the
-colour taken from an opaque icon's artwork and over `background_color` behind a translucent
-icon. Another value or format is refused, and changing it requires a new Android build.
 On iOS the picture is in the app's asset catalog, and its light version also lies beside
 the catalog as PNGs at 2x and 3x. The system service that draws launch screens keeps the
 catalog it first read for an app until the service restarts, and finds a picture that
@@ -2417,8 +2417,9 @@ the command that refreshes the locks: `--write-locks`.
 
 `--split-bake` on a signed production build (`--bundle`, or `--release` with an
 upload key and `EXACT_UPDATE_TRUST=production`) links the bake into a separate
-image instead of the Canvas library, so Cargo can reuse the compiled host across
-apps. Any other build refuses the flag.
+image instead of the Canvas library where the host supports it, so Cargo can reuse the
+compiled host across apps. A build with a supplemental Rust bundle keeps the linked
+layout. Any other build refuses the flag.
 
 `--release` selects optimization. For an APK you will distribute, also set
 `EXACT_UPDATE_TRUST=production`; `--bundle` sets it itself. With
@@ -8183,8 +8184,9 @@ Apps with heavy per-pixel CPU work outside `tiny-skia` can choose `speed`. Games
 profile.
 Development builds keep `host-dev` (LLP 1047.001 D9).
 
-A release Android build keeps only the locales of the app's `strings/<locale>.json`
-tables plus `en`, and drops the other translations of AndroidX and libraries.
+Every Android build keeps only the locales of the app's `strings/<locale>.json`
+tables plus `en`, and drops the other translations of AndroidX and libraries. An app
+with no `strings/` keeps them all.
 `host.android.locales` in app.json lists BCP 47 tags to keep instead, and `[]` keeps
 every translation.
 

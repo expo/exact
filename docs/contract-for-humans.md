@@ -163,7 +163,7 @@ A `use` names one of three things:
 A library can supply components, shapes, functions, styles, keyframes and
 timelines. Its components may own resources and mutations using sources declared
 by its own package's module, and may `send` through a send that module
-declares once the component has `use`d that send, with the app supplying
+declares once its file `use`s that send, with the app supplying
 the required grants. They may
 also own tasks at bounded uses, or take data through props, `inject` and slots.
 Fonts it names are the app's to supply.
@@ -1891,11 +1891,12 @@ existing stream and the signing key. It has no dry run and publishes no web root
 To put an iOS app on someone's iPhone, run `bun exact.mjs share`: it
 builds the app and prints an AppDrop link that installs it with their own Apple ID.
 With `EXACT_EXPERIMENTAL=1`, `share` builds on Exact Build when this machine cannot build
-for iOS (no Xcode on a Mac, no Apple cross SDK on Linux), and `EXACT_BUILD=1` asks for
-Exact Build on any machine. The first such share stops with code `exact_build_login`
+for iOS (no Xcode on a Mac, no Apple cross SDK on Linux, or another system), or on any
+machine when `EXACT_BUILD=1` is also set. The first such share stops with code `exact_build_login`
 and names a page where you sign in to Expo; then run
 `bun exact.mjs share --login <the number the page shows>`, which saves the token to
-`~/.exact-build-token`. `EXACT_BUILD_URL` names another instance of the service.
+`~/.exact-build-token`. `EXACT_BUILD_URL` names another instance of the service, whose
+token goes in a file of its own.
 The AppDrop link's label is the app's version: `version` in `app.json`, else a non-empty
 `EXACT_VERSION`, else `0.1.0`. A share that rebuilds nothing leaves the label as it is.
 
