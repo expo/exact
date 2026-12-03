@@ -156,6 +156,28 @@ test("a sidebar group's chevron sits at the right end of its row, after a one-li
   expect(rows).toEqual(rows.map(([title]) => [title, 0]));
 }));
 
+test("a sidebar group's row highlights end to end under the pointer, chevron included", () => withPage({}, async page => {
+  await visit(page, '/learn/contract-for-humans');
+  const pixel = (x, y) => page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+  for (const route of ['contractForHumans', 'contractForAgents']) {
+    const title = await page.getByTestId(`nav-${route}`).boundingBox();
+    const chevron = await page.getByTestId(`nav-toggle-${route}`).boundingBox();
+    const titleGapChevron = () => Promise.all([
+      pixel(title.x + 4, title.y + 3),
+      pixel((title.x + title.width + chevron.x) / 2, title.y + 3),
+      pixel(chevron.x + 3, chevron.y + 3),
+    ]);
+    await page.mouse.move(0, 0);
+    const [rest] = await titleGapChevron();
+    for (const box of [title, chevron]) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      const [first, ...others] = await titleGapChevron();
+      expect(first.equals(rest)).toBe(false);
+      expect(others.map(other => other.equals(first))).toEqual([true, true]);
+    }
+  }
+}));
+
 // The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
 const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');
 const [WIDE, ROOMY] = ['wideFrom', 'roomyFrom'].map(name => Number(new RegExp(`^fn ${name}\\(\\): number = (\\d+)$`, 'm').exec(widths)?.[1]));
