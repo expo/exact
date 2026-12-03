@@ -77,9 +77,8 @@ export function keyboardPolicy(platform = globalThis) {
   const said = /(?:^|,)\s*interactive-widget\s*=\s*([^,\s]*)\s*(?:,|$)/.exec(meta)?.[1];
   return said === "resizes-content" || said === "overlays-content" ? said : "resizes-visual";
 }
-/** `changed` when the keyboard moves without a resize: the VirtualKeyboard API's `geometrychange`, and a pan of the visual viewport that changes what `keyboardInset` reads (from 300 to 200 as an 800-point layout viewport's 500-point visual viewport pans down 100). Each of those and a resize record what they read, so a pan is compared with the geometry the last of them left; a resize's own listeners tell of it. */
-export function onKeyboard(changed, platform = globalThis) {
-  let read = keyboardInset(platform);
+/** `changed` when the keyboard moves without a resize: the VirtualKeyboard API's `geometrychange`, and a pan of the visual viewport that changes what `keyboardInset` reads (from 300 to 200 as an 800-point layout viewport's 500-point visual viewport pans down 100). Each of those and a resize record what they read, so a pan is compared with the geometry the last of them left; a resize's own listeners tell of it. `read`: the inset as the caller has it, where reading it now would follow a write. */
+export function onKeyboard(changed, platform = globalThis, read = keyboardInset(platform)) {
   const record = () => {
     read = keyboardInset(platform);
   };
@@ -549,6 +548,8 @@ export function pageReporter(agent, platform = globalThis) {
   return {
     bits,
     screenReaderCode: () => ["unknown", "off", "on"].indexOf(read()["screen-reader"]),
+    // `read` without the root's font size, a read of computed style, which brings style up to date with the writes before it.
+    fields: read,
     read: () => ({
       ...read(),
       "root-font-size": rootFontSize(),

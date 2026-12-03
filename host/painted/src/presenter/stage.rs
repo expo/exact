@@ -214,8 +214,11 @@ struct Closing {
     x: f32,
     width: f32,
     top: Glide,
-    /// The top edge it started from: the scrim fades from there.
+    /// The top edge it started from.
     from: f32,
+    /// The height its scrim fades over: what showed of the sheet at `from`, or its shortest
+    /// detent where less did, so the scrim starts as dark as the open sheet's was.
+    fade: f32,
     /// What a predictive Back had shrunk it to.
     scale: f32,
     scheme: Option<bool>,
@@ -294,6 +297,7 @@ pub(super) struct State {
 /// page's height and the tallest, whether the keyboard is up, and its
 /// natural and IME-lifted `fit-content` heights.
 type Said = (Option<String>, (f32, f32), bool, bool, Option<(f32, f32)>);
+type SheetBarSlots = (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>);
 
 impl<D: DataSource> Presenter<D> {
     /// Whether this presenter places sheets and moves routes itself: its
@@ -777,9 +781,7 @@ impl<D: DataSource> Presenter<D> {
         self.stage_presents() && self.front_sheets().next().is_some()
     }
 
-    pub(super) fn sheet_bar_slots(
-        &self,
-    ) -> (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>) {
+    pub(super) fn sheet_bar_slots(&self) -> SheetBarSlots {
         let (_, width) = self.sheet_span();
         let top_modal = self.front_sheets().last().map(|s| s.modal);
         let sheets = self
@@ -1285,7 +1287,7 @@ impl<D: DataSource> Presenter<D> {
         }
         for closing in &self.stage.closing {
             let top = closing.top.at(now);
-            let left = ((h - top) / (h - closing.from).max(1.0)).clamp(0.0, 1.0) * SCRIM;
+            let left = ((closing.top.to - top) / closing.fade).clamp(0.0, 1.0) * SCRIM;
             stage.sheets.push(Item::Fill(
                 Shape::rect(whole),
                 [0, 0, 0, (left * 255.0).round() as u8],

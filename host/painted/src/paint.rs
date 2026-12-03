@@ -321,7 +321,7 @@ pub struct PaintedBox {
     /// The scroll offset for a scroll container.
     pub scroll: Option<(f32, f32)>,
     /// A claimed scroller's claim as this picture painted it (LLP 1123 D14).
-    pub(crate) claim: Option<crate::safe_area::ScrollClaim>,
+    pub(crate) claim: Option<Box<crate::safe_area::ScrollClaim>>,
     /// Generic pointer eligibility of this painted scene, including inheritance.
     pub(crate) pointer_hit: bool,
     /// Whether the node showed: by its `visibility` or a ghost's reveal, and
@@ -330,10 +330,10 @@ pub struct PaintedBox {
     /// Rounded box or control face in local space, used for scrollbar coverage.
     rounded_border: Option<Rc<exact_kernel::svg::Path>>,
     shape_clips: Vec<shape::HitClip>,
-    projective: Option<ProjectiveHit>,
+    projective: Option<Box<ProjectiveHit>>,
     affine: Option<(Transform, Rect4)>,
-    unpress: Transform,
-    hit: Option<presented::HitGeometry>,
+    unpress: Option<Box<Transform>>,
+    hit: Option<Box<presented::HitGeometry>>,
 }
 
 mod frame;
@@ -353,6 +353,8 @@ pub struct Painter {
     pub(crate) gpu_canvases: std::collections::BTreeMap<ViewId, bool>,
     pub(crate) media: native::Media,
     boxless_native: Option<Vec<ViewId>>,
+    /// Roots whose players belong to a separate pass of the enclosing painter.
+    apart_pass_roots: Vec<ViewId>,
     pub(crate) alerts: Vec<alert::Picture>,
     markers: HashMap<ViewId, HashMap<ViewId, String>>,
     /// Shared with the kernel measurer.
@@ -394,6 +396,7 @@ pub struct Painter {
     cpu_ms: Option<f64>,
     /// What a reorder lifts: a row in its list, or a ghost over everything.
     pub(crate) lift: Lift,
+    rows_ghost: Option<exact_kernel::NodeKey>,
     pub(crate) shared: SharedState,
     // Accepted owners retain their paragraph leases while a subsequent backend frame fails.
     accepted_text: Rc<BTreeMap<exact_kernel::NodeKey, Rc<Paragraph>>>,
@@ -489,6 +492,8 @@ struct Walk<'a, 'b> {
     dialog: Option<ViewId>,
     fixed: fixed::FixedWalk,
     native_passes: native::Passes,
+    /// In a visit whose audio and module views another walk of the frame names.
+    discard_players: bool,
 }
 
 impl Painter {
@@ -520,6 +525,7 @@ impl Painter {
             gpu_canvases: Default::default(),
             media: Default::default(),
             boxless_native: None,
+            apart_pass_roots: Vec::new(),
             markers: HashMap::new(),
             text,
             scale,
@@ -538,6 +544,7 @@ impl Painter {
             ranks: Rc::default(),
             accepted_text: Rc::default(),
             lift: Lift::default(),
+            rows_ghost: None,
             shared: SharedState::default(),
             region_picture: None,
             region_motion: 0,
@@ -773,10 +780,12 @@ impl Painter {
             dialog: None,
             fixed: Default::default(),
             native_passes: Default::default(),
+            discard_players: false,
         };
         walk.fixed.push_viewport();
         let old_bars = std::mem::take(&mut self.scrollbars.bars);
         self.held_media(scene.kernel);
+        self.invalidate_ghost_rows(scene.kernel);
         self.rows_begin(&walk);
         let kept = self.kept_places(&walk, None, scene.roots);
         let page = self.drawn_scroll(scene.page);
@@ -851,6 +860,24 @@ impl Painter {
     }
 
     fn node_content(
+        &mut self,
+        walk: &mut Walk<'_, '_>,
+        id: ViewId,
+        ts: Transform,
+        offset: PaintOffset,
+        clip_rect: Option<Rect4>,
+    ) {
+        let ghosted = self.ghost_walks_wrapper(walk, id) && walk.reveal != Some(id);
+        let separate = self.apart_pass_roots.contains(&id);
+        if separate {
+            self.note_native_pass(walk, id, false);
+        }
+        self.with_discarded_players(walk, ghosted || separate, |painter, walk| {
+            painter.node_content_inner(walk, id, ts, offset, clip_rect);
+        });
+    }
+
+    fn node_content_inner(
         &mut self,
         walk: &mut Walk<'_, '_>,
         id: ViewId,
@@ -970,29 +997,29 @@ impl Painter {
                     ts,
                     self.scale,
                 ));
-                presented::HitGeometry {
+                Box::new(presented::HitGeometry {
                     shape_clips: Vec::new(),
                     rect: bbox(hit_ts, reached),
                     clip: hit_clip,
                     affine: Some((hit_ts, reached)),
                     projective: None,
-                }
+                })
             }),
-            unpress: if p.press == 1. {
-                Transform::identity()
-            } else {
+            unpress: (p.press != 1.).then(|| {
                 let rect = (x, y, w, h);
                 let mut base = hit_p;
                 base.press = 1.;
                 base.press_translate = [0.; 4];
-                space::inverse_affine(hit_p.transform(rect, origin))
-                    .map(|inverse| inverse.pre_concat(base.transform(rect, origin)))
-                    .unwrap_or_default()
-            },
+                Box::new(
+                    space::inverse_affine(hit_p.transform(rect, origin))
+                        .map(|inverse| inverse.pre_concat(base.transform(rect, origin)))
+                        .unwrap_or_default(),
+                )
+            }),
             rect: bbox(ts, (x, y, w, h)),
             clip: clip_rect,
             scroll: scrolls.then(|| walk.scene.scroll.get(&id).copied().unwrap_or((0.0, 0.0))),
-            claim: p.scroll,
+            claim: p.scroll.map(Box::new),
         });
         let opacity = if layer.opacity() {
             1.0
@@ -1152,7 +1179,10 @@ impl Painter {
         let clip = field::overflow_clip(&port, paint.widths, (ox, oy));
         let mut cover = surface.outer;
         match node.node_type {
-            NodeType::Video if native::is_audio(node) && (content.2 <= 0.0 || content.3 <= 0.0) => {
+            NodeType::Video
+                if native::is_audio(node)
+                    && (!paints_self || content.2 <= 0.0 || content.3 <= 0.0) =>
+            {
                 self.record_boxless_audio(node);
             }
             NodeType::Text => {
@@ -1160,8 +1190,12 @@ impl Painter {
                     self.backend.push_clip(clip, ts);
                 }
                 let clips = (clip.as_ref().map(|c| c.rect), clip_rect);
-                let place = (rect, walk.boxes[owner].text_origin.unwrap());
-                let baseline = self.text_node(walk, node, &paint, &geometry, place, clips, ts);
+                let placement = fragments::TextPlacement {
+                    rect,
+                    origin: walk.boxes[owner].text_origin.unwrap(),
+                    transform: ts,
+                };
+                let baseline = self.text_node(walk, node, &paint, &geometry, placement, clips);
                 walk.boxes[owner].baseline = baseline;
                 if clip.is_some() {
                     self.backend.pop_clip();
