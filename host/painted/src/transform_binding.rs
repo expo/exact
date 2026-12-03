@@ -338,11 +338,7 @@ impl<D: DataSource> Host<D> {
                 )
                 .map_err(|e| format!("transform end: {e:?}"))?;
         }
-        if let Some(active) = self
-            .transform_bindings
-            .active
-            .filter(|a| a.held == held)
-        {
+        if let Some(active) = self.transform_bindings.active.filter(|a| a.held == held) {
             self.transform_bindings.active = None;
             self.retire_transform_drag_layer(active.binding.target);
         }

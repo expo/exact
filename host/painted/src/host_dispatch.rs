@@ -167,10 +167,12 @@ impl<D: DataSource> Host<D> {
             }
             None => self.runner.dispatch_at(view, event, self.now_ms),
         });
+        let prev_pan = self.pan_active;
         if pan {
             self.pan_active = true;
         }
         let error = self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")));
+        self.pan_active = prev_pan;
         if pan_release {
             self.end_drag_layers();
         }

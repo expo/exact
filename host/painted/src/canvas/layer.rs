@@ -61,6 +61,10 @@ pub(super) struct Layers {
     rows: HashMap<u32, Vec<u32>>,
     row: Vec<u32>,
     frame: Vec<u32>,
+    /// Whether the recording row contains a drag-transform layer, and which
+    /// kept rows were recorded with `UNCLIPPED`.
+    row_drag: bool,
+    unclipped_rows: HashSet<u32>,
 }
 
 struct Open {
@@ -84,7 +88,7 @@ impl Layers {
                     if self
                         .sent
                         .get(&ops[1])
-                        .is_some_and(|layer| self.names_native(&layer[HEADER_WORDS..], id)) =>
+                        .is_some_and(|(layer, _)| self.names_native(&layer[9..], id)) =>
                 {
                     return true
                 }
@@ -121,11 +125,33 @@ impl Layers {
         self.sets.clear();
         self.frame.clear();
         self.row.clear();
+        self.row_drag = false;
+    }
+
+    pub(super) fn row_begin(&mut self) {
+        self.row_drag = false;
+    }
+
+    pub(super) fn note_drag_transform(&mut self) {
+        self.row_drag = true;
+    }
+
+    pub(super) fn take_row_drag(&mut self) -> bool {
+        std::mem::take(&mut self.row_drag)
+    }
+
+    pub(super) fn row_unclipped(&self, id: u32) -> bool {
+        self.unclipped_rows.contains(&id)
     }
 
     /// The recording row ended as kept row `id`.
-    pub(super) fn row_end(&mut self, id: u32) {
+    pub(super) fn row_end(&mut self, id: u32, unclipped: bool) {
         self.rows.insert(id, std::mem::take(&mut self.row));
+        if unclipped {
+            self.unclipped_rows.insert(id);
+        } else {
+            self.unclipped_rows.remove(&id);
+        }
     }
 
     /// Row `id` is drawn this frame: its layers are alive while the reader
@@ -143,6 +169,7 @@ impl Layers {
     /// Kept row `id` is gone.
     pub(super) fn row_free(&mut self, id: u32) {
         self.rows.remove(&id);
+        self.unclipped_rows.remove(&id);
     }
 
     /// The innermost open layer is recorded again by its reader in a colour
@@ -876,8 +903,7 @@ component App
     x = x
   view
     column testId="stage" width=300 height=200 pan=drag panrelease=settle
-      column testId="under" width=100 height=100 opacity=alpha background-color="#223344"
-        text "Drawer"
+      box testId="under" width=100 height=100 opacity=alpha background-color="#223344"
       column testId="panel" width=100 height=100 translate=`${x}px 0px` background-color="#ffffff"
         button testId="inside" press=settle(0, 0) width=40 height=40
           text "Hit"
@@ -896,24 +922,48 @@ component App
         p.frame();
         let _ = FINISHED.with(|f| f.borrow_mut().take());
 
-        let stage = p.host().kernel().node_by_key(p.host().kernel().find_by_test_id("stage")[0]).unwrap().id;
+        let stage = p
+            .host()
+            .kernel()
+            .node_by_key(p.host().kernel().find_by_test_id("stage")[0])
+            .unwrap()
+            .id;
         let panel = p.host().kernel().find_by_test_id("panel")[0];
         let under = p.host().kernel().find_by_test_id("under")[0];
 
-        assert!(p.host_mut().dispatch_at(stage, Event::Pan(20., 0.), 16.).is_none());
+        assert!(p
+            .host_mut()
+            .dispatch_at(stage, Event::Pan(20., 0.), 16.)
+            .is_none());
         p.after_commit();
         assert_eq!(p.host().lowered_mask(panel), 0);
-        assert_eq!(p.host().layer_mask(panel), crate::host::lower::LOWER_DRAG_TRANSFORM);
-        assert_eq!(p.host().layer_mask(under), crate::host::lower::LOWER_OPACITY);
+        assert_eq!(
+            p.host().layer_mask(panel),
+            crate::host::lower::LOWER_DRAG_TRANSFORM
+        );
+        assert_eq!(
+            p.host().layer_mask(under),
+            crate::host::lower::LOWER_OPACITY
+        );
         p.frame();
         let first = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
-        assert_eq!(sets(&first).len(), 2, "first pan frame records both layers once");
+        assert_eq!(
+            sets(&first).len(),
+            2,
+            "first pan frame records both layers once"
+        );
 
-        assert!(p.host_mut().dispatch_at(stage, Event::Pan(30., 0.), 32.).is_none());
+        assert!(p
+            .host_mut()
+            .dispatch_at(stage, Event::Pan(30., 0.), 32.)
+            .is_none());
         p.after_commit();
         p.frame();
         let second = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
-        assert!(sets(&second).is_empty(), "second pan frame must not re-emit LAYER_SET");
+        assert!(
+            sets(&second).is_empty(),
+            "second pan frame must not re-emit LAYER_SET"
+        );
         let mut bases = 0;
         let mut at = 0;
         while at < second.len() {
@@ -922,7 +972,10 @@ component App
             }
             at = end(&second, at).unwrap();
         }
-        assert_eq!(bases, 2, "second pan frame updates both layers via LAYER_BASE");
+        assert_eq!(
+            bases, 2,
+            "second pan frame updates both layers via LAYER_BASE"
+        );
         assert!(
             matches!(super::super::stream::drawing(&second), Some((_, true))),
             "LAYER_BASE counts as a definition so StreamDedup delivers it"
@@ -931,9 +984,15 @@ component App
         // Hit-testing still resolves the dragged panel at x=50 (original 0..40 shifted to 50..90).
         let inside = p.host().kernel().find_by_test_id("inside")[0];
         let hit = p.hit(65., 120.);
-        assert_eq!(hit.and_then(|id| p.host().kernel().node(id)).map(|n| n.key), Some(inside));
+        assert_eq!(
+            hit.and_then(|id| p.host().kernel().node(id)).map(|n| n.key),
+            Some(inside)
+        );
 
-        assert!(p.host_mut().dispatch_at(stage, Event::PanRelease(0., 0.), 48.).is_none());
+        assert!(p
+            .host_mut()
+            .dispatch_at(stage, Event::PanRelease(0., 0.), 48.)
+            .is_none());
         p.after_commit();
         assert_eq!(p.host().layer_mask(panel), 0);
         assert_eq!(p.host().layer_mask(under), 0);
@@ -973,17 +1032,35 @@ component App
 
         let handle = p.host().kernel().find_by_test_id("handle")[0];
         let binding = p.host().transform_drag_binding(handle).unwrap();
-        let held = p.host_mut().transform_drag_begin(binding, 16.).unwrap().unwrap();
+        let held = p
+            .host_mut()
+            .transform_drag_begin(binding, 16.)
+            .unwrap()
+            .unwrap();
         assert_eq!(p.host().lowered_mask(binding.target), 0);
-        assert_eq!(p.host().layer_mask(binding.target), crate::host::lower::LOWER_DRAG_TRANSFORM);
+        assert_eq!(
+            p.host().layer_mask(binding.target),
+            crate::host::lower::LOWER_DRAG_TRANSFORM
+        );
         p.frame();
         let first = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
         assert_eq!(sets(&first).len(), 1);
 
-        assert!(p.host_mut().transform_drag_update(held, binding, [Value::new(40., 0.), Value::new(1., 1.)], 32.).unwrap());
+        assert!(p
+            .host_mut()
+            .transform_drag_update(
+                held,
+                binding,
+                [Value::new(40., 0.), Value::new(1., 1.)],
+                32.
+            )
+            .unwrap());
         p.frame();
         let second = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
-        assert!(sets(&second).is_empty(), "transform drag update must emit LAYER_BASE, not LAYER_SET");
+        assert!(
+            sets(&second).is_empty(),
+            "transform drag update must emit LAYER_BASE, not LAYER_SET"
+        );
         let mut bases = 0;
         let mut at = 0;
         while at < second.len() {
@@ -996,5 +1073,362 @@ component App
 
         p.host_mut().transform_drag_end(held, None, 48.).unwrap();
         assert_eq!(p.host().layer_mask(binding.target), 0);
+    }
+
+    /// Regression suite for PR #2593 review findings:
+    /// - Multi-child group opacity is not promoted (preserves group compositing).
+    /// - Nonuniformly scaled ancestor skips drag-transform layering.
+    /// - Descendant or newly added `backdrop-filter` excludes / revokes drag promotion.
+    /// - Newly mounted static content during a `pan` is not promoted.
+    /// - Accessibility tree exports live dragged bounds.
+    /// - A `pan`-only gesture without `panRelease` retires drag layers on pointer lift.
+    #[test]
+    fn pan_drag_eligibility_accessibility_and_lift_retirement() {
+        use crate::presenter::{PainterChoice, Presenter};
+        use exact_runner::Event;
+        let source = r##"component App
+  state x = 0
+  state alpha = 1
+  state rot = 0
+  state open = false
+  state blur = false
+  action drag(dx: number, dy: number)
+    x = x + dx
+    alpha = 0.5
+    rot = rot + 90
+    open = true
+  action toggleBlur()
+    blur = true
+  view
+    column testId="stage" width=300 height=300 pan=drag
+      column testId="groupFade" width=60 height=40 opacity=alpha
+        box width=40 height=40 background-color="#000000"
+        box width=40 height=40 background-color="#000000"
+      box width=100 height=50 scale="2 1" transform-origin="0 0"
+        box testId="nonuniform" width=40 height=20 rotate=`${rot}deg` transform-origin="0 0" background-color="#224466"
+      column testId="blurParent" width=60 height=40 translate=`${x}px 0px`
+        box width=40 height=20 backdrop-filter="blur(4px)"
+      column testId="card" width=80 height=40 translate=`${x}px 0px` backdrop-filter=(blur ? "blur(4px)" : "none") background-color="#ffffff"
+        button testId="btn" press=toggleBlur width=30 height=20
+          text "Go"
+      if open
+        box testId="mounted" width=40 height=20 background-color="#aaaaaa"
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (300., 300.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().lowering = true;
+        p.frame();
+        let _ = FINISHED.with(|f| f.borrow_mut().take());
+
+        let stage = p
+            .host()
+            .kernel()
+            .node_by_key(p.host().kernel().find_by_test_id("stage")[0])
+            .unwrap()
+            .id;
+        let group_fade = p.host().kernel().find_by_test_id("groupFade")[0];
+        let nonuniform = p.host().kernel().find_by_test_id("nonuniform")[0];
+        let blur_parent = p.host().kernel().find_by_test_id("blurParent")[0];
+        let card = p.host().kernel().find_by_test_id("card")[0];
+        let btn = p.host().kernel().find_by_test_id("btn")[0];
+        let btn_id = p.host().kernel().node_by_key(btn).unwrap().id;
+        let (before_nodes, _, _) = p.access_tree();
+        let before_x = before_nodes.iter().find(|n| n.view == btn_id).unwrap().rect[0];
+
+        assert!(p
+            .host_mut()
+            .dispatch_at(stage, Event::Pan(100., 0.), 16.)
+            .is_none());
+        p.after_commit();
+        let mounted = p.host().kernel().find_by_test_id("mounted")[0];
+        assert_eq!(
+            p.host().layer_mask(group_fade),
+            0,
+            "multi-child opacity keeps group compositing"
+        );
+        assert_eq!(
+            p.host().layer_mask(blur_parent),
+            0,
+            "descendant backdrop-filter blocks promotion"
+        );
+        assert_eq!(
+            p.host().layer_mask(mounted),
+            0,
+            "newly mounted box is not promoted"
+        );
+        assert_eq!(
+            p.host().layer_mask(card),
+            crate::host::lower::LOWER_DRAG_TRANSFORM
+        );
+        p.frame();
+        let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        // Only `card` opens a layer (`nonuniform` skips drag-transform layering under scale="2 1").
+        assert_eq!(sets(&ops).len(), 1);
+        assert_eq!(
+            p.host().layer_mask(nonuniform),
+            crate::host::lower::LOWER_DRAG_TRANSFORM
+        );
+
+        // TalkBack / accessibility bounds track the live dragged button position.
+        let (after_nodes, _, _) = p.access_tree();
+        let after_x = after_nodes.iter().find(|n| n.view == btn_id).unwrap().rect[0];
+        assert!(
+            (after_x - (before_x + 100.)).abs() < 1.0,
+            "expected shifted access x, got {before_x} -> {after_x}"
+        );
+
+        // Dynamically gaining backdrop-filter revokes the drag layer mask immediately.
+        assert!(p
+            .host_mut()
+            .dispatch_at(btn_id, Event::Press, 32.)
+            .is_none());
+        p.after_commit();
+        assert_eq!(
+            p.host().layer_mask(card),
+            0,
+            "dynamic backdrop-filter revokes drag mask"
+        );
+
+        // Re-promote via a second pan, simulate early touching(false), then pointer_up on a
+        // pan-only target: drag_layers must still retire cleanly.
+        assert!(p
+            .host_mut()
+            .dispatch_at(stage, Event::Pan(10., 0.), 48.)
+            .is_none());
+        p.after_commit();
+        assert!(p.host().layer_mask(nonuniform) != 0);
+        p.set_touching(false);
+        assert!(p
+            .host_mut()
+            .dispatch_at(stage, Event::Pan(10., 0.), 64.)
+            .is_none());
+        p.after_commit();
+        assert!(p.host().layer_mask(nonuniform) != 0);
+        p.pointer_down(150., 150., 70.).unwrap();
+        p.pointer_up(150., 150., 80.).unwrap();
+        assert_eq!(
+            p.host().layer_mask(nonuniform),
+            0,
+            "pointer lift retires pan-only drag layers"
+        );
+    }
+
+    /// Releasing a `transformDragFor` hold at rest into a waiting spring on a live
+    /// display preserves the layer ID across the waiting picture (no `LAYER_FREE`),
+    /// then hands off to `played` after presentation.
+    #[test]
+    fn release_spring_preserves_layer_id_across_waiting_frame() {
+        use crate::presenter::{PainterChoice, Presenter};
+        use exact_runner::Event;
+        let source = r##"component App
+  state x = 0
+  state settling = false
+  action drag(dx: number, dy: number)
+    settling = false
+    x = x + dx
+  action release(vx: number, vy: number)
+    settling = true
+    x = 0
+  view
+    box testId="stage" width=300 height=200 pan=drag panrelease=release
+      box testId="target" width=100 height=80 translate=`${x}px 0px` transition=(settling ? "translate -exact-spring(1, 100, 10)" : "none") background-color="#336699"
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (300., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().lowering = true;
+        p.host_mut().frame_clock(true);
+        p.frame();
+        let _ = FINISHED.with(|f| f.borrow_mut().take());
+
+        let stage = p
+            .host()
+            .kernel()
+            .node_by_key(p.host().kernel().find_by_test_id("stage")[0])
+            .unwrap()
+            .id;
+        let target = p.host().kernel().find_by_test_id("target")[0];
+        assert!(p
+            .host_mut()
+            .dispatch_at(stage, Event::Pan(50., 0.), 16.)
+            .is_none());
+        p.after_commit();
+        p.frame();
+        let drag_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert_eq!(sets(&drag_ops).len(), 1);
+        let drag_id = ALIVE.with(|a| a.borrow()[0].0);
+
+        // Release at rest into a spring: on a live display the spring waits for present.
+        assert!(p
+            .host_mut()
+            .dispatch_at(stage, Event::PanRelease(0., 0.), 48.)
+            .is_none());
+        p.after_commit();
+        assert_ne!(
+            p.host().layer_mask(target),
+            0,
+            "layer mask stays active while release spring waits for presentation"
+        );
+        let carried = p.picture_carried();
+        p.frame();
+        let waiting_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert!(
+            !waiting_ops
+                .windows(2)
+                .any(|w| w[0] == LAYER_FREE && w[1] == drag_id),
+            "waiting release frame must not emit LAYER_FREE"
+        );
+        assert_eq!(ALIVE.with(|a| a.borrow()[0].0), drag_id);
+
+        // Once presented, the spring starts playing on the reader with the same layer ID.
+        p.picture_presented(carried, 64.);
+        assert_eq!(
+            p.host().lowered_mask(target),
+            crate::host::lower::LOWER_TRANSFORM,
+            "spring handed off to played transitions"
+        );
+        p.frame();
+        let spring_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert!(
+            sets(&spring_ops).is_empty(),
+            "spring hand-off must not re-record LAYER_SET"
+        );
+        assert_eq!(ALIVE.with(|a| a.borrow()[0].0), drag_id);
+    }
+
+    /// A kept row holding a dragged child:
+    /// - sets `UNCLIPPED` so visible overflow is not clipped at the row margin,
+    /// - keeps scrollport hit clipping when the kept row is replayed, and
+    /// - invalidates and emits `LAYER_FREE` on a no-op release.
+    #[test]
+    fn kept_row_drag_unclipped_scrollport_hit_clip_and_noop_release() {
+        use crate::presenter::{PainterChoice, Presenter};
+        use exact_runner::Event;
+        let source = r##"component App
+  state dy = 0
+  state note = "a"
+  action drag(dx: number, d: number)
+    dy = dy + d
+  action noop(vx: number, vy: number)
+    note = note
+  action bump()
+    note = "b"
+  view
+    column width=300 height=300
+      button testId="sibling" press=bump width=60 height=20
+        text note
+      scroll testId="port" width=100 height=100
+        box testId="row" width=100 height=20 pan=drag panrelease=noop
+          box testId="child" width=40 height=20 translate=`0px ${dy}px` background-color="#2266aa"
+        box width=100 height=180 pointer-events="none" background-color="#eeeeee"
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (300., 300.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().lowering = true;
+        p.frame();
+        let _ = FINISHED.with(|f| f.borrow_mut().take());
+
+        let row_id = p
+            .host()
+            .kernel()
+            .node_by_key(p.host().kernel().find_by_test_id("row")[0])
+            .unwrap()
+            .id;
+        let sibling_id = p
+            .host()
+            .kernel()
+            .node_by_key(p.host().kernel().find_by_test_id("sibling")[0])
+            .unwrap()
+            .id;
+        let child = p.host().kernel().find_by_test_id("child")[0];
+
+        // Drag child 90px down: partly beyond the 100px scrollport (y=20..120, child at y=110..130).
+        assert!(p
+            .host_mut()
+            .dispatch_at(row_id, Event::Pan(0., 90.), 16.)
+            .is_none());
+        p.after_commit();
+        p.frame();
+        let drag_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        // Any recorded ROW_BEGIN containing the dragged layer must carry UNCLIPPED (bit 30).
+        let mut at = 0;
+        let mut saw_unclipped = false;
+        while at < drag_ops.len() {
+            if drag_ops[at] == super::super::ROW_BEGIN
+                && drag_ops[at + 2] & super::super::UNCLIPPED != 0
+            {
+                saw_unclipped = true;
+            }
+            at = end(&drag_ops, at).unwrap();
+        }
+        assert!(
+            saw_unclipped,
+            "kept row with dragged transform layer must be UNCLIPPED"
+        );
+
+        // Repaint an unrelated sibling so the kept row replays; the portion clipped
+        // beyond the scrollport (y=125) must still NOT receive a hit.
+        assert!(p
+            .host_mut()
+            .dispatch_at(sibling_id, Event::Press, 32.)
+            .is_none());
+        p.after_commit();
+        p.frame();
+        let _ = FINISHED.with(|f| f.borrow_mut().take());
+        let inside_hit = p
+            .hit(20., 115.)
+            .and_then(|id| p.host().kernel().node(id))
+            .map(|n| n.key);
+        let outside_hit = p
+            .hit(20., 125.)
+            .and_then(|id| p.host().kernel().node(id))
+            .map(|n| n.key);
+        assert_eq!(
+            inside_hit,
+            Some(child),
+            "visible part inside scrollport is hit"
+        );
+        assert_ne!(
+            outside_hit,
+            Some(child),
+            "clipped part past scrollport must not hit after replay"
+        );
+
+        // A no-op release changes no row content, yet must invalidate the kept row
+        // and emit LAYER_FREE on the next frame.
+        assert!(p
+            .host_mut()
+            .dispatch_at(row_id, Event::PanRelease(0., 0.), 48.)
+            .is_none());
+        p.after_commit();
+        p.frame();
+        let release_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert!(
+            release_ops.windows(2).any(|w| w[0] == LAYER_FREE),
+            "no-op release must invalidate kept row and emit LAYER_FREE"
+        );
     }
 }

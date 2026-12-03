@@ -261,7 +261,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         touching(false) // a stopped activity hears no lift
         frames.removeFrameCallback(turn); turnPosted = false
         frames.removeFrameCallback(sampler); samplerPosted = false
-        frames.removeFrameCallback(holder); holdFrom = 0L
+        frames.removeFrameCallback(holder); holdScheduled = false; holdFrom = 0L
         removeCallbacks(timer); removeCallbacks(refiner)
         pendingStream = null
         if (host && owner == null && started) schedule()
@@ -354,14 +354,14 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             // comes with the next frame): no frame is held by the wait, and the release's response finds the GPU
             // awake (warm=0: the press waits, as a release does).
             val press = action == 0 && warm
-            if (action == 2) { o.dragInput(); holdFrom = System.nanoTime() } else o.input()
+            if (action == 2) { o.dragInput(); holdFrom = System.nanoTime(); if (!holdScheduled) hold() } else o.input()
             if (press) {
                 warmer.poke(); holdFrom = System.nanoTime(); holdFrames = 0
-                android.view.Choreographer.getInstance().removeFrameCallback(holder); hold()
+                android.view.Choreographer.getInstance().removeFrameCallback(holder); holdScheduled = false; hold()
                 o.held(true)
             }
-            if (action == 1 || action == 3) holdFrom = 0L
-            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 6L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample))
+            if (action == 1 || action == 3) { holdFrom = 0L; if (holdScheduled) { android.view.Choreographer.getInstance().removeFrameCallback(holder); holdScheduled = false } }
+            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample))
             if (action == 1 || action == 3) o.held(false)
             if (answered) publish()
             return
@@ -506,13 +506,14 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val holdEvery = (context as Activity).intent.getStringExtra("warmhold")?.toIntOrNull() ?: 3
     private var holdFrom = 0L
     private var holdFrames = 0
-    private val holder = android.view.Choreographer.FrameCallback { hold() }
+    private var holdScheduled = false
+    private val holder = android.view.Choreographer.FrameCallback { holdScheduled = false; hold() }
     private fun hold() {
-        if (holdEvery <= 0 || holdFrom == 0L) return
+        if (holdFrom == 0L) return
         if (System.nanoTime() - holdFrom > HOLD_MS * 1_000_000) { owner?.held(false); return }
-        if (holdFrames > 0 && holdFrames % holdEvery == 0) warmer.poke()
+        if (holdEvery > 0 && holdFrames > 0 && holdFrames % holdEvery == 0) warmer.poke()
         holdFrames++
-        android.view.Choreographer.getInstance().postFrameCallback(holder)
+        if (!holdScheduled) { holdScheduled = true; android.view.Choreographer.getInstance().postFrameCallback(holder) }
     }
     private val HOLD_MS = 400L
     private val warmer = Warm()
@@ -541,7 +542,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         scrolling.stopped()
         val frames = android.view.Choreographer.getInstance()
         for (callback in listOf(laterFrame, regroupFrame, turn, sampler, holder)) frames.removeFrameCallback(callback)
-        laterPosted = false; regrouping = false; turnPosted = false; samplerPosted = false; holdFrom = 0L
+        laterPosted = false; regrouping = false; turnPosted = false; samplerPosted = false; holdScheduled = false; holdFrom = 0L
         warmer.destroy()
         worker.shutdown()
         super.onDetachedFromWindow()
@@ -1181,9 +1182,9 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                                 // A row still waiting with an older set of that slot is made first, as below (op 24).
                                 24 -> { val l = b.get(j + 2); laterSlots.put(b.get(j + 1), wait)?.takeIf { it !== wait }?.let { makeOne(it) }
                                     ingest(b, j + 3, j + 3 + l); j += 3 + l }
-                                30 -> { val l = b.get(j + 2); laterLayers[b.get(j + 1)] = wait; layerDefs(b, j, l); j += 3 + l }
-                                31 -> { laterLayers[b.get(j + 1)] = wait; j += 3 + b.get(j + 2) }
-                                33, 34 -> { laterLayers[b.get(j + 1)] = wait; j += if (b.get(j) == 33) 3 else 10 }
+                                30 -> { val l = b.get(j + 2); laterLayers.put(b.get(j + 1), wait)?.takeIf { it !== wait }?.let { makeOne(it) }; layerDefs(b, j, l); j += 3 + l }
+                                31 -> { laterLayers.put(b.get(j + 1), wait)?.takeIf { it !== wait }?.let { makeOne(it) }; j += 3 + b.get(j + 2) }
+                                33, 34 -> { laterLayers.put(b.get(j + 1), wait)?.takeIf { it !== wait }?.let { makeOne(it) }; j += if (b.get(j) == 33) 3 else 10 }
                                 else -> break@sets
                             }
                         }
@@ -1359,17 +1360,17 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         }
     }
 
-    /** A waiting row freed before it was made: its slots' sets, the latest of each slot (a later one makes this row
-     * first), are recorded, as exact2 does not send a slot's drawing again. */
-    private fun keepSlots(l: Structure.Later) {
-        val outer = skipDefs
-        skipDefs = true
-        var j = l.sets
+    /** A waiting row freed before it was made: its slots' and layers' sets, the latest of each (a later one makes this
+     * row first), are recorded, as exact2 does not send a slot's or layer's drawing again. */
+    internal fun keepSlots(l: Structure.Later) {
+        val outer = skipDefs; skipDefs = true; var j = l.sets
         while (j < l.end) {
-            val len = if (l.b.get(j) == 33) 3 else 3 + l.b.get(j + 2)
-            if (l.b.get(j) == 24) ingest(l.b, j, j + len)
+            val op = l.b.get(j)
+            val len = when (op) { 33 -> 3; 34 -> 10; else -> 3 + l.b.get(j + 2) }
+            if (op == 24 || op == 30 || op == 31 || op == 33 || op == 34) ingest(l.b, j, j + len)
             j += len
         }
+        for (a in l.after) ingest(IntBuffer.wrap(a), 0, a.size)
         skipDefs = outer
     }
 

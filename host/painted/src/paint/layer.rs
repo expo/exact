@@ -89,7 +89,124 @@ impl Opened {
     }
 }
 
+/// Whether `ts`'s linear part is a similarity (uniform scale, no skew).
+fn is_similarity(ts: Transform) -> bool {
+    let u2 = ts.sx * ts.sx + ts.ky * ts.ky;
+    let v2 = ts.kx * ts.kx + ts.sy * ts.sy;
+    let dot = ts.sx * ts.kx + ts.ky * ts.sy;
+    let scale = u2.max(v2).max(1.0);
+    dot.abs() <= 1e-4 * scale && (u2 - v2).abs() <= 1e-4 * scale
+}
+
+fn union_rect(a: Option<Rect4>, b: Rect4) -> Rect4 {
+    match a {
+        None => b,
+        Some(a) => {
+            let l = a.0.min(b.0);
+            let t = a.1.min(b.1);
+            let r = (a.0 + a.2).max(b.0 + b.2);
+            let bot = (a.1 + a.3).max(b.1 + b.3);
+            (l, t, r - l, bot - t)
+        }
+    }
+}
+
+/// Static recording coverage for a kept row (`row_end`), and expanded culling
+/// bounds when the row contains a live drag-transform layer.
+pub(super) fn row_drag_bounds(
+    boxes: &[super::PaintedBox],
+    content: (f32, f32),
+    margin: f32,
+    drag_transform: bool,
+) -> (Rect4, Option<Rect4>) {
+    let covered = boxes
+        .iter()
+        .filter_map(|b| {
+            let rect = if drag_transform {
+                b.affine.map_or(b.rect, |(t, r)| super::bbox(t, r))
+            } else {
+                b.rect
+            };
+            let clip = if drag_transform && b.hit.is_some() {
+                None
+            } else {
+                b.clip
+            };
+            match clip {
+                None => Some(rect),
+                Some(c) => Some(super::intersect(rect, c)).filter(|r| r.2 > 0.0 && r.3 > 0.0),
+            }
+        })
+        .fold(None, |u, r| Some(union_rect(u, r)))
+        .unwrap_or((content.0, content.1, 0.0, 0.0));
+    let dragged = drag_transform.then(|| {
+        boxes
+            .iter()
+            .filter(|b| b.hit.is_some())
+            .filter_map(|b| match b.clip {
+                None => Some(b.rect),
+                Some(c) => Some(super::intersect(b.rect, c)).filter(|r| r.2 > 0.0 && r.3 > 0.0),
+            })
+            .fold(None, |u, r| Some(union_rect(u, r)))
+            .map(|r| {
+                (
+                    r.0 - content.0 - margin,
+                    r.1 - content.1 - margin,
+                    r.2 + 2.0 * margin,
+                    r.3 + 2.0 * margin,
+                )
+            })
+    });
+    (covered, dragged.flatten())
+}
+
 impl Painter {
+    /// Open a box's layer and compute its recording (`ts`) and hit (`hit_ts`) spaces.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn enter_box_layer(
+        &mut self,
+        walk: &mut super::Walk<'_, '_>,
+        key: exact_kernel::NodeKey,
+        p: &Presented,
+        hit_p: &Presented,
+        rect: Rect4,
+        origin: (f32, f32),
+        ts: Transform,
+        hit_parent: Transform,
+        flat: bool,
+    ) -> (Opened, Transform, Transform, bool) {
+        let layer = match flat {
+            true => Opened { lowered: 0 },
+            false => self.box_layer(key, p, rect, origin, ts),
+        };
+        self.damage.unsupported |= layer.lowered != 0;
+        let prev_drag = walk.in_drag_transform;
+        if layer.drag_transform() {
+            walk.in_drag_transform = true;
+            if let Some(c) = &mut self.rows.recording {
+                c.drag_transform = true;
+            }
+        }
+        let ts = if layer.transform() {
+            // The layer turns it; a layout transition's offset is drawn.
+            ts.pre_translate(p.layout[0], p.layout[1])
+        } else if p.moves() && !flat {
+            // About `transform-origin`, the centre unless authored (LLP 1061 D6).
+            ts.pre_concat(p.transform(rect, origin))
+        } else {
+            ts
+        };
+        let hit_ts = if flat {
+            hit_parent
+        } else if layer.transform() && !layer.drag_transform() {
+            hit_parent.pre_translate(p.layout[0], p.layout[1])
+        } else if !hit_p.moves() {
+            hit_parent
+        } else {
+            hit_parent.pre_concat(hit_p.transform(rect, origin))
+        };
+        (layer, ts, hit_ts, prev_drag)
+    }
     /// Open a box's layer when its reader animates it: about its
     /// `transform-origin` (`origin`, in its box) after a layout transition's
     /// offset, in `ts` (its parent's space).
@@ -101,13 +218,21 @@ impl Painter {
         origin: (f32, f32),
         ts: Transform,
     ) -> Opened {
-        if p.lowered == 0 || p.lowered & (LOWER_R | LOWER_DASH | LOWER_MOVE) != 0 {
+        let mut lowered = p.lowered;
+        // The reader applies layer rotation/scale after `ts`, which only matches
+        // `ts * own` when `ts` is a similarity (uniform scale, no skew). Under
+        // a nonuniformly scaled or skewed ancestor, keep drag transforms inline
+        // so pixels and hit-testing agree.
+        if lowered & LOWER_DRAG_TRANSFORM != 0 && !is_similarity(ts) {
+            lowered &= !LOWER_DRAG_TRANSFORM;
+        }
+        if lowered == 0 || lowered & (LOWER_R | LOWER_DASH | LOWER_MOVE) != 0 {
             return Opened { lowered: 0 };
         }
         let [dx, dy, ..] = p.layout;
         // Transform base slots only where the reader plays the transform: else
         // the painter already baked `p.transform(...)` into the layer's ops.
-        let (tx, ty, sx, rot, sy) = if p.lowered & (LOWER_TRANSFORM | LOWER_DRAG_TRANSFORM) != 0 {
+        let (tx, ty, sx, rot, sy) = if lowered & (LOWER_TRANSFORM | LOWER_DRAG_TRANSFORM) != 0 {
             let (tx, ty) = p.translate_at(w, h);
             (tx, ty, p.scale.0 * p.press, p.rotate, p.scale.1 * p.press)
         } else {
@@ -120,7 +245,7 @@ impl Painter {
             rot,
             // The layer's alpha only where its reader plays the opacity: else
             // the painter draws it into the layer's content (`Painter::node`).
-            if p.lowered & LOWER_OPACITY != 0 {
+            if lowered & LOWER_OPACITY != 0 {
                 p.opacity
             } else {
                 1.0
@@ -133,11 +258,14 @@ impl Painter {
         let taken = self
             .backend
             .layer_begin(motion_node(key), ts, pivot, (w, h), base);
-        if taken && p.lowered & LOWER_COLOR != 0 {
+        if taken && lowered & LOWER_COLOR != 0 {
             self.backend.layer_recolored();
         }
+        if taken && lowered & LOWER_DRAG_TRANSFORM != 0 {
+            self.backend.layer_drag_transform();
+        }
         Opened {
-            lowered: if taken { p.lowered } else { 0 },
+            lowered: if taken { lowered } else { 0 },
         }
     }
 

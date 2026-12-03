@@ -870,6 +870,7 @@ impl Backend for Recorder {
 
     fn row_begin(&mut self, id: u32, origin: (f32, f32), previous: Option<u32>) {
         self.shared_row_begin();
+        self.layers.row_begin();
         self.row = Some(RowRecording {
             clips: std::mem::take(&mut self.clips),
             matrix: self.matrix.take(),
@@ -902,8 +903,7 @@ impl Backend for Recorder {
             return 0;
         };
         // The reader's node reaches from the origin to the far edge of what
-        // the row covers; a row that recorded nothing (a list's spacer for
-        // the rows it has not mounted, a million px tall) covers nothing.
+        // the row covers; an empty row covers nothing.
         let s = self.scale;
         let (w, h) = if self.ops.len() == at + 6 {
             (1.0, 1.0)
@@ -912,9 +912,9 @@ impl Backend for Recorder {
         };
         self.ops[at + 3] = (w.max(1.0) * s).to_bits();
         self.ops[at + 4] = (h.max(1.0) * s).to_bits();
-        // The node cannot reach further left or up than the pad: a filter that
-        // does is drawn unclipped (LLP 1172.023.001 D1).
-        if filtered && (bounds.0 < -ROW_PAD || bounds.1 < -ROW_PAD) {
+        let unclipped = (filtered && (bounds.0 < -ROW_PAD || bounds.1 < -ROW_PAD))
+            || self.layers.take_row_drag();
+        if unclipped {
             self.ops[at + 2] |= UNCLIPPED;
         }
         self.ops.push(ROW_END);
@@ -927,12 +927,15 @@ impl Backend for Recorder {
         let body = &self.ops[at + 3..];
         let mut sets = std::mem::take(&mut self.slot_sets);
         sets.append(&mut self.layers.sets);
-        if let Some(old) = previous.filter(|p| self.kept.get(p).is_some_and(|k| k.0[..] == *body)) {
+        if let Some(old) = previous.filter(|p| {
+            self.layers.row_unclipped(*p) == unclipped
+                && self.kept.get(p).is_some_and(|k| k.0[..] == *body)
+        }) {
             self.ops.truncate(at);
             self.ops.extend(sets);
             self.kept.get_mut(&old).expect("kept").1 = images;
             self.keep_slots(old, slots);
-            self.layers.row_end(old);
+            self.layers.row_end(old, unclipped);
             self.shared_row_end(old);
             return old;
         }
@@ -944,7 +947,7 @@ impl Backend for Recorder {
         self.keep_slots(id, slots);
         self.recorded = Some((id, at));
         self.ops.extend(sets);
-        self.layers.row_end(id);
+        self.layers.row_end(id, unclipped);
         self.shared_row_end(id);
         id
     }
@@ -992,6 +995,12 @@ impl Backend for Recorder {
 
     fn layer_recolored(&mut self) {
         self.layers.note_recolored();
+    }
+
+    fn layer_drag_transform(&mut self) {
+        if self.row.is_some() {
+            self.layers.note_drag_transform();
+        }
     }
 
     fn layer_end(&mut self) {

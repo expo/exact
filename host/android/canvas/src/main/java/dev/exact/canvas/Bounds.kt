@@ -181,6 +181,7 @@ internal class Bounds {
                 24, 30, 31 -> i += 3 + b.get(i + 2)
                 32 -> i += 2
                 33 -> i += 3
+                34 -> i += 10
                 else -> return false
             }
         }

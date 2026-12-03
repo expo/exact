@@ -524,6 +524,9 @@ pub trait Backend {
     /// colour (a `color` or `background-color` transition): it keeps the
     /// drawing.
     fn layer_recolored(&mut self) {}
+    /// The layer just begun is a live drag-transform layer whose translation
+    /// may extend past its owning kept row's layout bounds.
+    fn layer_drag_transform(&mut self) {}
     /// A node its reader animates (`crate::host::lower`): what follows, to
     /// [`Backend::layer_end`], is its layer `key`, moved and faded about
     /// `pivot` in `ts`'s space. Percentage translations use the width and height

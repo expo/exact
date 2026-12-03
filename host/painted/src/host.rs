@@ -143,6 +143,8 @@ pub struct Host<D: DataSource> {
     pub(super) pan_active: bool,
     /// Retained layers held for active `pan` / `transformDragFor` drags.
     pub(super) drag_layers: std::collections::HashMap<u64, u8>,
+    /// Drag layers retained across a release until a waiting spring/transition starts playing.
+    pub(super) drag_retiring: std::collections::HashMap<u64, u8>,
     /// Whether colour transitions are lowered too (`lower.rs`).
     lower_colors: bool,
     lowered_epoch: u64,
@@ -387,6 +389,7 @@ impl<D: DataSource> Host<D> {
             lowered: Default::default(),
             pan_active: false,
             drag_layers: Default::default(),
+            drag_retiring: Default::default(),
             lower_colors: false,
             lowered_epoch: 0,
             carried: None,
