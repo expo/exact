@@ -6826,6 +6826,10 @@ lifts the toolbar onto them and `resizes-content` ends the page there. Because i
 the authored row without painting a full-width strip of its own, author a floating glass
 capsule directly inside it (for example a transparent toolbar holding a pill with
 `backgroundMaterial="glass"` and `border-radius`).
+On iOS under `resizes-content`, a vertical scroller that fills the root, or rests on a bar
+or padding that rides the keys, reaches under the keys to the window's edge, and its
+content inset clears them. Every other box, a sideways-only scroller included, still ends
+at the keys' top.
 On iOS a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard
