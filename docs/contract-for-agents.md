@@ -5445,6 +5445,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   "Access hatches"). The routes follow the safe area a minimizing bar changes, and an
   accessory goes inline beside the minimized bar. The hatch owns `bottomAccessory`
   while Exact shows no accessory.
+- A row written above the routes in the navigation root (an app's header over its tabs)
+  shows on iOS as on the web: it paints over the native container, its content clears the
+  status bar, and UIKit lays the navigation bar out below the row.
 - A box written beside the routes in the navigation root (a column the routes are offset
   past) shows on iOS as on the web: the native container that stands for the routes
   paints under a child no route's box meets, and UIKit lays the navigation bar's title
