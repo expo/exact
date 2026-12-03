@@ -317,6 +317,39 @@ fn a_fitted_sheet_measures_the_keyboard_on_its_bounds() {
 }
 
 #[test]
+fn a_fitted_sheet_above_a_docked_keyboard_never_grows_past_its_bounds() {
+    // Bounds 334 with a 34-point band and 500-point content: a docked keyboard
+    // reported 50 points below the bounds (as during an Android keyboard rise
+    // where the sheet is already lifted) caps the block at 334 rather than
+    // growing it to the keys' top at 384 (LLP 1123 D3, D7).
+    let mut ops = create(3..=3);
+    ops.push(style(2, vec![], &[(StyleId::SafeAreaIgnore, "none")]));
+    ops.push(style(3, vec![], &[(StyleId::Height, "500")]));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let sheet = block(BlockAxis::Is(390.0), BlockAxis::AtMost(800.0));
+    k.set_host_block(2, Some(sheet)).unwrap();
+    k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
+    let below = Keyboard {
+        frame: [0.0, 384.0, 390.0, 300.0],
+        docked: true,
+    };
+    k.update_owner(
+        2,
+        crate::OwnerUpdate {
+            band: Some([0.0, 0.0, 34.0, 0.0]),
+            keyboard: crate::KeyboardReport::Shown(below),
+            bounds: Some((390.0, 334.0)),
+            ..crate::OwnerUpdate::default()
+        },
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.host_block_size(2), Some((390.0, 334.0)));
+    assert_eq!(frame(&k, 2).3, 300.0);
+}
+
+#[test]
 fn a_fitted_sheets_percentage_root_keeps_its_no_keyboard_basis_and_caps_above_keys() {
     // A 20% root in an AtMost(800) sheet over a 34-point band resolves against
     // the no-keyboard maximum content-root height (800 - 34 = 766 -> 153.2),

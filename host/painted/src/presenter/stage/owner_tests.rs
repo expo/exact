@@ -564,6 +564,106 @@ fn a_fitted_sheet_settles_above_a_keyboard_raised_during_its_entrance() {
     assert!(near(rested + rested_h, H), "{rested} + {rested_h}");
 }
 
+/// @ref LLP 1123 D7, D16 — a fitted sheet's update reports the final keyboard the stage placed
+/// it against, never mid-dismissal progress over a sheet already resting at its no-keyboard stop
+#[test]
+fn a_fitted_sheet_keeps_its_content_height_through_keyboard_dismissal_progress() {
+    let mut p = folded_at("200px", "fit-content");
+    tap(&mut p, "open");
+    let rest = p.stage_settles_at().unwrap() - p.host().now();
+    after(&mut p, rest);
+    assert_eq!(p.set_window(keyboard(300.0)), None);
+    p.frame();
+    // Dismissing the keyboard snaps the sheet back to its no-keyboard rest while Android reports
+    // intermediate keyboard heights through `set_keyboard_progress`; the content root stays 200.
+    assert_eq!(p.set_window(WINDOW), None);
+    for progress in [240.0, 160.0, 80.0, 0.0] {
+        p.set_keyboard_progress(Some(progress));
+        p.frame();
+        let route = id(&p, "route-fitted");
+        let frame = p.host().kernel().node(route).unwrap().frame;
+        assert!(
+            near(frame.height, 200.0),
+            "progress {progress}: route height squeezed to {frame:?}"
+        );
+        assert!(p.host().kernel().safe_area_unsettled().is_empty());
+    }
+}
+
+/// @ref LLP 1123 D7, V7 — a pushed route that becomes a fitted sheet at the same width drops
+/// the page's geometry while it waits and takes the sheet's own block, band and segments from
+/// its first frame as a sheet
+#[test]
+fn a_pushed_route_that_becomes_a_fitted_sheet_takes_the_sheets_own_geometry() {
+    let source = r##"routes nav
+  home "/"
+    item "/item"
+component App
+  state modal = false
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  action promote
+    modal = true
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0
+            button press=open("/item") testId="open" height=40
+              text "Open"
+        if e.name == "item"
+          column navigationKey=`${e.id}` navigationPresentation=(modal ? "modal" : "push") navigationDetent=(modal ? "fit-content" : "large") testId="route-fitted" position="absolute" inset=0
+            button press=promote testId="promote" height=40 flex-shrink=0
+              text "Promote"
+            column testId="fitted-body" flex-shrink=0 height="calc(620px + var(--exact-viewport-segment-height-0-0, 0px) * 0.5)"
+"##;
+    let mut p = phone_source(source);
+    let kernel = p.host.runner_mut().kernel_mut();
+    kernel.set_owner_layout(true);
+    let (w, h) = (WINDOW.size.0, WINDOW.size.1);
+    let rows = vec![
+        exact_kernel::Rect {
+            x: 0.,
+            y: 0.,
+            width: w,
+            height: 300.,
+        },
+        exact_kernel::Rect {
+            x: 0.,
+            y: 312.,
+            width: w,
+            height: h - 312.,
+        },
+    ];
+    kernel.set_segments(1, 2, rows).unwrap();
+    p.frame();
+    tap(&mut p, "open");
+    p.frame();
+    assert!(p.top_sheet().is_none(), "starts as a pushed page route");
+    let (_, page_body, page_upper) = fitted(&p);
+    assert_eq!(page_upper, Some(300.0));
+    assert!(near(page_body, 620.0 + 300.0 * 0.5), "{page_body}");
+    // Promoting the pushed route to a fitted modal sheet at the same width drops the page's
+    // 300-point upper segment and settles in its sheet allocation on the first frame as a sheet.
+    tap(&mut p, "promote");
+    p.frame();
+    assert!(p.top_sheet().is_some());
+    let (first, body, upper) = fitted(&p);
+    let upper = upper.expect("sheet lies across the horizontal fold");
+    assert!(
+        upper < 300.0,
+        "must use the sheet's upper segment, not the page's: {upper}"
+    );
+    assert!(near(body, 620.0 + upper * 0.5), "{body} {upper}");
+    assert!(
+        near(first.height, 40.0 + body),
+        "route holds its button + body: {first:?} {body}"
+    );
+    assert!(p.host().kernel().safe_area_unsettled().is_empty());
+}
+
 /// @ref LLP 1123 D7 — a shell without bars (desktop) presents no fitted bottom sheet: the modal keeps its page box,
 /// leaves `exactSafeAreaUnsettled()` empty, and a route pushed inside it takes a block at that box's origin
 #[test]
@@ -762,21 +862,28 @@ component App
               text "Open"
         if e.name == "fitted"
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="fit-content" testId="route-fitted" position="absolute" inset=0
-            column testId="taker" -exact-safe-area-ignore="container top" padding-top="var(--exact-layout-margins-inset-top)" height=200 flex-shrink=0
+            row align-items="baseline" flex-shrink=0
+              column testId="taker" -exact-safe-area-ignore="container top" padding-top=16 height=10 width=60 flex-shrink=0
+              column height=20 width=60 flex-shrink=0
 "##;
     let mut p = phone_source(source);
     p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
+    p.stage.adopted_rounds = usize::MAX;
+    p.stage.adopted_measured = 0;
     tap(&mut p, "open");
     p.frame();
+    assert!(
+        p.stage.adopted_measured >= 1,
+        "adopted taker measurements must survive stage_owners into publication layout"
+    );
     assert_eq!(
-        p.host().kernel().observation_rounds(),
-        0,
+        p.stage.adopted_rounds, 0,
         "adopted trial inputs settle on publication without re-solving"
     );
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
     let taker = p.host().kernel().node(id(&p, "taker")).unwrap().frame;
-    assert!(near(taker.height, 200.0 + SHEET_HANDLE), "{taker:?}");
+    assert!(near(taker.height, 10.0 + 16.0 + SHEET_HANDLE), "{taker:?}");
 }
 
 /// @ref LLP 1123 D7 — a refit while a `fit-content large` sheet rests at `large` drops its carry on that pass rather

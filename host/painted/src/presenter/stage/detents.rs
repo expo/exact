@@ -269,6 +269,20 @@ pub(super) fn fit_bounds(
     }
 }
 
+/// What `place_sheets` checks to know whether sheet owner updates need re-staging:
+/// keyed on what the update reads (route, modal, span, height, drawn top, `SheetSample`
+/// fingerprint and keyboard policy), not unrelated layout passes (`passes.1`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct StagedSheet {
+    route: ViewId,
+    modal: NodeKey,
+    span: (u32, u32),
+    height: u32,
+    top: u32,
+    sample: u64,
+    policy: Option<exact_kernel::KeyboardPolicy>,
+}
+
 /// Resolved sheet stops plus word tables and `fit-content` index for `sync_stage`.
 pub(super) struct SheetStops {
     pub(super) heights: Vec<f32>,
@@ -769,8 +783,9 @@ impl<D: DataSource> Presenter<D> {
     /// route was laid out in); the rest given back theirs.
     pub(super) fn place_sheets(&mut self, stack: &[ViewId], kinds: &[Presented]) {
         let kernel = self.host.kernel();
-        let (_, width) = self.sheet_span();
+        let (span_x, width) = self.sheet_span();
         let mut blocks: Vec<(ViewId, HostBlock)> = Vec::new();
+        let mut sheet_routes: Vec<(ViewId, NodeKey)> = Vec::new();
         // The sheets placed at their fitted stop, whose last fit's readers' inputs the kernel takes (LLP 1123 D7)
         let mut adopting: Vec<NodeKey> = Vec::new();
         for (index, route) in stack.iter().enumerate() {
@@ -799,6 +814,7 @@ impl<D: DataSource> Presenter<D> {
                 if fitted && sheet.carry.is_some() {
                     adopting.push(sheet.modal);
                 }
+                sheet_routes.push((*route, sheet.modal));
                 HostBlock {
                     tactic: Default::default(),
                     width: BlockAxis::Is(width),
@@ -849,18 +865,23 @@ impl<D: DataSource> Presenter<D> {
         }
         self.stage.blocks = blocks.into_iter().map(|(id, _)| id).collect();
         // Each sheet's update with its block, before the layout that lays its routes out there, a drag's step with no
-        // commit included, whenever a sheet's block or drawn top moved since its updates were last staged (LLP 1123
-        // D2, D16); a shell with no bars presents no sheet
+        // commit included, whenever any sheet route's block, drawn top, update sample or keyboard policy moved since
+        // its updates were last staged (LLP 1123 D2, D16); a shell with no bars presents no sheet
         let now = self.host.now();
-        let staged: Vec<(NodeKey, f32, f32, Option<FitInputs>)> = (self.stage.sheets.iter())
-            .filter(|_| self.stage_presents())
-            .map(|s| {
-                (
-                    s.modal,
-                    self.sheet_allocation_height(s),
-                    self.sheet_top_at(s, now),
-                    s.measured.map(|m| m.inputs),
-                )
+        let policy = self.window_keyboard_policy();
+        let span = (span_x.to_bits(), width.to_bits());
+        let staged: Vec<StagedSheet> = (sheet_routes.into_iter())
+            .filter_map(|(route, modal)| {
+                let s = self.stage.sheets.iter().find(|s| s.modal == modal)?;
+                Some(StagedSheet {
+                    route,
+                    modal,
+                    span,
+                    height: self.sheet_allocation_height(s).to_bits(),
+                    top: self.sheet_top_at(s, now).to_bits(),
+                    sample: self.sheet_sample(route, modal).key(),
+                    policy,
+                })
             })
             .collect();
         if staged != self.stage.staged || changed {
@@ -879,8 +900,16 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         if changed {
+            #[cfg(test)]
+            if !adopting.is_empty() {
+                self.stage.adopted_measured = self.host.kernel().measured_takers();
+            }
             if let Err(e) = self.host.layout_unauthored() {
                 self.host.log(e);
+            }
+            #[cfg(test)]
+            if !adopting.is_empty() {
+                self.stage.adopted_rounds = self.host.kernel().observation_rounds();
             }
             self.stage_laid_out();
             self.sync_reach();

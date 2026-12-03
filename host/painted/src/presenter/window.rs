@@ -142,11 +142,14 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The keyboard policy the first root declares for the window, for the kernel under owner layout (LLP 1123 D7).
+    /// The painted presenter has no separate visual viewport and resizes on `resizes-visual` (`window_policy`),
+    /// so it reports `ResizesContent` there to match what the stage does.
     pub(super) fn window_keyboard_policy(&self) -> Option<exact_kernel::KeyboardPolicy> {
         self.window.window?;
         Some(match self.window_policy().1 {
-            Keyboard::ResizesContent => exact_kernel::KeyboardPolicy::ResizesContent,
-            Keyboard::ResizesVisual => exact_kernel::KeyboardPolicy::ResizesVisual,
+            Keyboard::ResizesContent | Keyboard::ResizesVisual => {
+                exact_kernel::KeyboardPolicy::ResizesContent
+            }
             Keyboard::Overlays => exact_kernel::KeyboardPolicy::OverlaysContent,
         })
     }

@@ -103,12 +103,9 @@ impl<D: DataSource> Presenter<D> {
             page_top: self.page_window_top(),
             page: self.page_origin(),
             viewport: self.viewport.1,
-            keyboard: (self.window()).map(|w| {
-                (
-                    w.size,
-                    self.window.keyboard_progress.unwrap_or(w.keyboard[2]),
-                )
-            }),
+            // A sheet's keyboard is the final keyboard the stage placed it against (LLP 1123 D16),
+            // never mid-dismissal progress over a sheet already resting at its no-keyboard stop.
+            keyboard: (self.window()).map(|w| (w.size, w.keyboard[2])),
             configuration: self.configuration(barred, subtitled, Placed::Sheet),
             owner_layout: kernel.owner_layout(),
             env,
@@ -508,6 +505,37 @@ pub(super) struct SheetSample {
 }
 
 impl SheetSample {
+    /// Fingerprint of every sample field that a sheet route's owner update reads (`place_sheets`).
+    pub(super) fn key(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        for b in self.band {
+            b.to_bits().hash(&mut h);
+        }
+        self.full_size.hash(&mut h);
+        self.status.to_bits().hash(&mut h);
+        self.page_top.to_bits().hash(&mut h);
+        self.page.0.to_bits().hash(&mut h);
+        self.page.1.to_bits().hash(&mut h);
+        self.viewport.to_bits().hash(&mut h);
+        self.keyboard
+            .map(|((w, ht), d)| (w.to_bits(), ht.to_bits(), d.to_bits()))
+            .hash(&mut h);
+        self.configuration.hash(&mut h);
+        self.owner_layout.hash(&mut h);
+        self.env.cols.hash(&mut h);
+        self.env.rows.hash(&mut h);
+        for r in &self.env.segments {
+            (
+                r.x.to_bits(),
+                r.y.to_bits(),
+                r.width.to_bits(),
+                r.height.to_bits(),
+            )
+                .hash(&mut h);
+        }
+        h.finish()
+    }
+
     /// Whether a candidate's clearance is the same whatever its height: only a full-size sheet's top follows it.
     pub(super) fn invariant(&self) -> bool {
         !self.full_size

@@ -56,7 +56,8 @@ pub struct OwnerUpdate {
     /// toolbar placed on the keyboard rides the keys only in the owner that holds it.
     pub holds_editor: bool,
     /// The owner view's bounds `(width, height)` that `keyboard` was converted into, where its host
-    /// reports them (D2, D7): used when the block is a maximum and has no fixed length of its own.
+    /// reports them (D2, D7): the bounds a keyboard's occupancy and an at-most block's cap are
+    /// measured on.
     pub bounds: Option<(f32, f32)>,
 }
 
@@ -319,7 +320,9 @@ impl OwnerUpdate {
     /// auxiliary areas, top left then top right (a rect each), each optional; then the window map after a presence byte, its six terms `f32` each, the
     /// configuration's identity after one, a `u64`, the reserved regions after one, as
     /// `regions_out` writes them, the paired search after one, its field after another (a rect),
-    /// and whether the owner holds the keyboard's editor, a byte, 0 or 1.
+    /// and whether the owner holds the keyboard's editor, a byte, 0 or 1, and finally the owner
+    /// view's bounds after a presence byte, width and height (`f32` each). The host and runtime
+    /// encode and decode this payload in lockstep, so every trailing presence byte is required.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         optional(&mut w, self.band.as_ref(), |w, b| floats(w, b));

@@ -511,13 +511,21 @@ impl Kernel {
     }
 
     /// The number of owners holding a pending fit start round from [`Kernel::adopt_fit`].
+    #[doc(hidden)]
     pub fn pending_fit_starts(&self) -> usize {
         self.arena.observations.starts.len()
     }
 
     /// The observation solve rounds the last layout took.
+    #[doc(hidden)]
     pub fn observation_rounds(&self) -> usize {
         self.arena.observations.rounds
+    }
+
+    /// The number of boxes currently marked measured in `takings` (adopted or solved).
+    #[doc(hidden)]
+    pub fn measured_takers(&self) -> usize {
+        self.arena.observations.takings.measured.len()
     }
 
     /// Whether anything under `slot` reads its owner: a reader of an observation, a native target or an owner

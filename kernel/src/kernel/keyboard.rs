@@ -241,8 +241,8 @@ pub(crate) fn resizes_owner(arena: &NodeArena, slot: u32) -> bool {
         && !ignore::edges(arena, slot, SafeAreaIgnore::Keyboard)[2]
 }
 
-/// Where a docked keyboard limits an at-most block under `resizes-content`, the bounds it was
-/// measured on (or its top where it sits below them) cap the block so the keys never grow it
+/// Where a docked keyboard is reported at or below an at-most block's top under
+/// `resizes-content`, the bounds it was measured on cap the block so the keys never grow it
 /// and never let the content root extend past them (LLP 1123 D7).
 pub(crate) fn key_cap(arena: &NodeArena, slot: u32, block: super::block::HostBlock) -> Option<f32> {
     let BlockAxis::AtMost(most) = block.height else {
@@ -256,7 +256,7 @@ pub(crate) fn key_cap(arena: &NodeArena, slot: u32, block: super::block::HostBlo
     if !keyboard.docked || kx >= w || kx + kw <= 0.0 || ky + kh <= 0.0 {
         return None;
     }
-    let cap = most.min(h.max(ky.max(0.0)));
+    let cap = most.min(h);
     (cap < most).then_some(cap)
 }
 

@@ -366,6 +366,53 @@ fn a_waiting_route_settles_its_fitted_value_in_a_private_copy() {
 }
 
 #[test]
+fn a_fitted_sheet_over_a_fold_with_a_grabber_settles_at_768_in_816() {
+    // V7: 900-point fixture, horizontal hinge 300..312, 48-point top band (grabber),
+    // no foot, content `calc(660px + var(--exact-viewport-segment-height-0-0) * 0.5)`:
+    // at 816 allocation the upper segment is 300 - (900 - 816) = 216, content is
+    // 660 + 108 = 768, and 768 + 48 = 816 (LLP 1123 D7, V7).
+    let mut ops = create(3..=4);
+    let height = "calc(660px + var(--exact-viewport-segment-height-0-0, 0px) * 0.5)";
+    ops.push(style(4, vec![], &[(StyleId::Height, height)]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0 / 3.0,
+        invariant: true,
+    };
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| {
+            let mut c = at_the_foot(v);
+            c.update.band = Some([48.0, 0.0, 0.0, 0.0]);
+            Some(c)
+        })
+        .unwrap();
+    assert!(fit.settled, "{fit:?}");
+    assert!((fit.value - 816.0).abs() <= 1.0 / 6.0, "{fit:?}");
+    let mut c = at_the_foot(fit.value);
+    c.update.band = Some([48.0, 0.0, 0.0, 0.0]);
+    k.set_host_block(3, Some(c.block)).unwrap();
+    k.update_owner(3, c.update).unwrap();
+    k.adopt_fit(fit.carry);
+    lay_out(&mut k);
+    assert!(
+        (frame(&k, 3).3 - 768.0).abs() <= 1.0 / 6.0,
+        "{:?}",
+        frame(&k, 3)
+    );
+    assert!(
+        (frame(&k, 4).3 - 768.0).abs() <= 1.0 / 6.0,
+        "{:?}",
+        frame(&k, 4)
+    );
+    assert_eq!(k.host_block_size(3), Some((390.0, 816.0)));
+}
+
+#[test]
 fn a_fitted_route_that_reads_nothing_of_its_owner_takes_its_first_measurement() {
     // 4 is 500 points tall whatever its allocation: one candidate decides it
     let mut ops = create(3..=4);

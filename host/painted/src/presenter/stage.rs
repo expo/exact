@@ -299,10 +299,14 @@ pub(super) struct State {
     /// The kernel's layout pass after the stage's own last layout, and the last pass of a layout something else
     /// caused, which a fit reads as a change of its content (`fit_inputs`).
     passes: (u64, u64),
-    /// Each sheet's block height, drawn top and fit inputs as their owner updates were last staged (`place_sheets`).
-    staged: Vec<(NodeKey, f32, f32, Option<detents::FitInputs>)>,
+    /// Each sheet route's geometry and update-sample fingerprint as owner updates were last staged (`place_sheets`).
+    staged: Vec<detents::StagedSheet>,
     /// Whether the bars owe a layout, which `place_sheets` makes with the sheets' blocks.
     owed: bool,
+    #[cfg(test)]
+    pub(super) adopted_rounds: usize,
+    #[cfg(test)]
+    pub(super) adopted_measured: usize,
 }
 
 /// What a sheet's heights are computed from: its `navigationDetent`, the
