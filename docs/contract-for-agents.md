@@ -4496,6 +4496,10 @@ group (`dev.exact`, `androidx`, `com.android`, `com.google.android`, `org.jetbra
 `org.jetbrains.kotlinx`, `junit`, `org.robolectric`), a group that two different URLs claim, and
 any `mavenRepositories` when no pinned `maven` coordinate exists.
 
+A package whose library needs an AndroidX `ComponentActivity` declares an entry in
+`activities` in its `android/exact.json`, with `"private": true`: the activity is unexported,
+takes no `actions`, and has an optional `theme` of `"translucent"` (the default) or `"opaque"`.
+
 ### A package's configuration
 
 A package that needs a value from the app, such as a vendor SDK's API key or a
