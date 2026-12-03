@@ -5046,9 +5046,10 @@ journal entry naming the route.
 
 On iPad a tab keeps a pushed stack by default. Write `navigationSplit="split"`
 on the first keyed route in the tabpanel to keep that route beside its detail.
-On a tab’s keyed route the value must be the literal `"split"` or `"none"`, or absent.
+On a tab’s keyed route the value must be the literal `"split"`, `"none"` or a column
+width such as `"280"`, or absent.
 To offer both presentations, declare two tabs or two routes. An untabbed route
-can still bind the value or specify a column width, a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first).
+can also bind the value. A column width is a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first).
 UIKit keeps the tab bar and collapses the columns in a compact window.
 On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
