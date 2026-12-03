@@ -2587,8 +2587,9 @@ and `--platform <p>`, repeated, publishes only the platforms named.
 
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
 when the files it reads differ from that commit. Files git ignores count as
-source too, with two exceptions: the workspace Exact generates for the app
-under `.exact/`, which the snapshot builds again, and what Exact records of
+source too, with two exceptions: the workspaces Exact generates for the app
+under `.exact/` (including `.exact/package-gpu/`, one per package GPU module),
+which the snapshot builds again, and what Exact records of
 its own runs (`app.contract.d.ts`, its logs under `.exact/`). `--dirty`
 publishes the working tree instead; the table is marked `(DIRTY)` and lists
 what differs. An app's first build for a platform edits `app.json`: commit
