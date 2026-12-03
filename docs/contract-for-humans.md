@@ -1890,6 +1890,12 @@ immediately; `--watch` repeats it on save. It needs a production build receipt o
 existing stream and the signing key. It has no dry run and publishes no web root.
 To put an iOS app on someone's iPhone, run `bun exact.mjs share`: it
 builds the app and prints an AppDrop link that installs it with their own Apple ID.
+With `EXACT_EXPERIMENTAL=1`, `share` builds on Exact Build when this machine cannot build
+for iOS (no Xcode on a Mac, no Apple cross SDK on Linux), and `EXACT_BUILD=1` asks for
+Exact Build on any machine. The first such share stops with code `exact_build_login`
+and names a page where you sign in to Expo; then run
+`bun exact.mjs share --login <the number the page shows>`, which saves the token to
+`~/.exact-build-token`. `EXACT_BUILD_URL` names another instance of the service.
 The AppDrop link's label is the app's version: `version` in `app.json`, else a non-empty
 `EXACT_VERSION`, else `0.1.0`. A share that rebuilds nothing leaves the label as it is.
 
