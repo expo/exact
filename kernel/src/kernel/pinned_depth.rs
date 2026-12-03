@@ -136,21 +136,65 @@ pub(super) fn pinned_depth_cached(
         if !area::scroll_axes(arena, enc).1 {
             continue;
         }
+        let fixed_vis: Vec<&SurfaceRect> = surfaces
+            .iter()
+            .filter(|s| s.kind == PaintKind::Visible && s.attachment.fixed_against(enc))
+            .collect();
+        if fixed_vis.is_empty() {
+            continue;
+        }
+        let fixed_for_strip: Vec<bool> = strips
+            .iter()
+            .map(|st| {
+                strip_for_edge(
+                    &fixed_vis,
+                    port_geom.laid_out[0],
+                    port_geom.laid_out[2],
+                    port_geom.reached_top,
+                    st.bottom,
+                    tol,
+                )
+                .is_some_and(|fs| fs.top <= st.top + 1e-3)
+            })
+            .collect();
+        if !fixed_for_strip.iter().any(|&covered| covered) {
+            continue;
+        }
+        let Some(rel_tf) = relative_transform(kernel, slot, enc, space) else {
+            continue;
+        };
         let enc_terms = kernel.scroll_terms_without_pinned(enc, space)?;
         let enc_geom = port_geometry(arena, enc, space, &enc_terms);
+        let enc_max_bottom = enc_geom.native_bottom.max(enc_geom.laid_out[3]);
+        let mapped_candidates: Vec<Option<Rect>> = strips
+            .iter()
+            .zip(&fixed_for_strip)
+            .map(|(st, &fixed_covers)| {
+                if !fixed_covers {
+                    return None;
+                }
+                let mapped = rel_tf.map_rect([
+                    port_geom.laid_out[0],
+                    st.top,
+                    port_geom.laid_out[2],
+                    st.bottom,
+                ])?;
+                let horiz = mapped[0] >= enc_geom.laid_out[0] - tol
+                    && mapped[2] <= enc_geom.laid_out[2] + tol;
+                let vert =
+                    mapped[1] >= enc_geom.reached_top - tol && mapped[3] <= enc_max_bottom + tol;
+                (horiz && vert).then_some(mapped)
+            })
+            .collect();
+        if !mapped_candidates.iter().any(Option::is_some) {
+            continue;
+        }
         let enc_attach = scroll_attachment(arena, enc, space.root);
         let enc_result =
             compute_port_strips_cached(kernel, enc, holder, space, &enc_geom, &enc_attach, cache)?;
         if enc_result.strips.is_empty() {
             continue;
         }
-        let Some(rel_tf) = relative_transform(kernel, slot, enc, space) else {
-            continue;
-        };
-        let fixed_vis: Vec<&SurfaceRect> = surfaces
-            .iter()
-            .filter(|s| s.kind == PaintKind::Visible && s.attachment.fixed_against(enc))
-            .collect();
         let moving_vis: Vec<&SurfaceRect> = surfaces
             .iter()
             .filter(|s| s.kind == PaintKind::Visible && !s.attachment.fixed_against(enc))
@@ -161,36 +205,15 @@ pub(super) fn pinned_depth_cached(
             .collect();
 
         let mut next_strips = Vec::with_capacity(strips.len());
-        for st in strips {
-            let Some(mapped) = rel_tf.map_rect([
-                port_geom.laid_out[0],
-                st.top,
-                port_geom.laid_out[2],
-                st.bottom,
-            ]) else {
+        for (st, mapped_opt) in strips.into_iter().zip(mapped_candidates) {
+            let Some(mapped) = mapped_opt else {
                 next_strips.push(st);
                 continue;
             };
-            let horiz_contained =
-                mapped[0] >= enc_geom.laid_out[0] - tol && mapped[2] <= enc_geom.laid_out[2] + tol;
-            let covered_by_enc = horiz_contained
-                && enc_result.strips.iter().any(|es| {
-                    es.top <= mapped[1] + tol
-                        && es.cleared_bottom(&enc_geom, tol) >= mapped[3] - tol
-                });
+            let covered_by_enc = enc_result.strips.iter().any(|es| {
+                es.top <= mapped[1] + tol && es.cleared_bottom(&enc_geom, tol) >= mapped[3] - tol
+            });
             if !covered_by_enc {
-                next_strips.push(st);
-                continue;
-            }
-            let fixed_strip = strip_for_edge(
-                &fixed_vis,
-                port_geom.laid_out[0],
-                port_geom.laid_out[2],
-                port_geom.reached_top,
-                st.bottom,
-                tol,
-            );
-            if !fixed_strip.is_some_and(|fs| fs.top <= st.top + 1e-3) {
                 next_strips.push(st);
                 continue;
             }
@@ -440,22 +463,28 @@ fn can_affect_full_width(
     if rel.is_empty() {
         return false;
     }
-    let (want_left, want_right) = want_x_span(port.laid_out[0], port.laid_out[2], tol);
-    let need_width = (want_right - want_left).max(0.0);
+    let port_left = port.laid_out[0];
+    let port_right = port.laid_out[2];
+    let need_width = (port_right - port_left - 2.0 * tol).max(0.0);
     let rel_width_sum: f32 = rel.iter().map(|s| (s.rect[2] - s.rect[0]).max(0.0)).sum();
     let test_combo = |base: &[&SurfaceRect]| -> bool {
         let mut base_iv: Vec<(f32, f32)> = base.iter().map(|s| (s.rect[0], s.rect[2])).collect();
-        if covers_span(&mut base_iv, want_left, want_right, tol) {
+        if covers_span(&mut base_iv, port_left, port_right, tol) {
             return false;
         }
         if scrolls_x {
             let base_sum: f32 = base.iter().map(|s| (s.rect[2] - s.rect[0]).max(0.0)).sum();
-            return base_sum + rel_width_sum + tol >= need_width;
+            return if need_width > 0.0 {
+                let seams = (base.len() + rel.len()).saturating_sub(1) as f32 * tol;
+                base_sum + rel_width_sum + seams >= need_width
+            } else {
+                rel_width_sum > 0.0
+            };
         }
         for s in rel {
             base_iv.push((s.rect[0], s.rect[2]));
         }
-        covers_span(&mut base_iv, want_left, want_right, tol)
+        covers_span(&mut base_iv, port_left, port_right, tol)
     };
     if test_combo(&[]) {
         return true;
@@ -521,7 +550,8 @@ fn has_stackable_moving_surface(mov: &[&SurfaceRect], port: &PortGeom, tol: f32)
         .iter()
         .map(|&a| a.min(port.native_bottom))
         .fold(f32::NEG_INFINITY, f32::max);
-    let (want_left, want_right) = want_x_span(port.laid_out[0], port.laid_out[2], tol);
+    let port_left = port.laid_out[0];
+    let port_right = port.laid_out[2];
     let mut ys = Vec::with_capacity(mov.len() * 2);
     for s in mov {
         if s.rect[3] <= port.reached_top || s.rect[1] >= max_anchor {
@@ -550,7 +580,7 @@ fn has_stackable_moving_surface(mov: &[&SurfaceRect], port: &PortGeom, tol: f32)
                 intervals.push((s.rect[0], s.rect[2]));
             }
         }
-        if covers_span(&mut intervals, want_left, want_right, tol) {
+        if covers_span(&mut intervals, port_left, port_right, tol) {
             return true;
         }
     }
@@ -623,11 +653,18 @@ fn relative_surfaces_contained(
         let enc_chain = cb_chain(arena, enc, space.root);
         let enc_port_rect = enc_geom.reached_port_rect();
         for s in &rel_enc {
+            let shared_with_enc: Vec<u32> = s
+                .attachment
+                .scrollers
+                .iter()
+                .copied()
+                .filter(|sc| enc_attach.scrollers.contains(sc))
+                .collect();
             let Some(rect_in_enc) = surface_rect_in_port(
                 kernel,
                 s.slot,
                 &enc_chain,
-                &s.attachment.scrollers,
+                &shared_with_enc,
                 Some(enc_port_rect),
                 space,
                 s.paint_inset,
@@ -828,7 +865,7 @@ fn collect_overlay_surfaces(
         && seen_slots.insert(slot)
         && paints_above(arena, slot, port_slot, cache)
     {
-        let paint = own_paint(arena, slot);
+        let paint = own_paint(arena, slot, space);
         if let Some(paint_inset) = paint.visible {
             if let Some(rect) = surface_rect_in_port(
                 kernel,
@@ -1025,18 +1062,9 @@ fn ancestors_from_root(arena: &NodeArena, slot: u32) -> Vec<u32> {
     path
 }
 
-fn want_x_span(port_left: f32, port_right: f32, tol: f32) -> (f32, f32) {
-    if port_right - port_left > 2.0 * tol {
-        (port_left + tol, port_right - tol)
-    } else {
-        let mid = 0.5 * (port_left + port_right);
-        (mid, mid)
-    }
-}
-
 /// Tallest strip of positive height ending at `edge_y` whose every horizontal slice is covered
-/// across `[port_left + tol, port_right - tol]` (or the midpoint when narrower than `2 * tol`)
-/// by the union of `surfaces`, tolerating fractional seams up to `tol`.
+/// across `[port_left, port_right]` within D9's `tol` at the side edges and internal seams (or
+/// covers the midpoint when narrower than `2 * tol`) by the union of `surfaces`.
 fn strip_for_edge(
     surfaces: &[&SurfaceRect],
     port_left: f32,
@@ -1048,7 +1076,6 @@ fn strip_for_edge(
     if port_right <= port_left || edge_y <= port_top {
         return None;
     }
-    let (want_left, want_right) = want_x_span(port_left, port_right, tol);
     let mut ys = Vec::with_capacity(surfaces.len() * 2 + 1);
     ys.push(edge_y);
     for s in surfaces {
@@ -1084,7 +1111,7 @@ fn strip_for_edge(
                 intervals.push((s.rect[0], s.rect[2]));
             }
         }
-        if !covers_span(&mut intervals, want_left, want_right, tol) {
+        if !covers_span(&mut intervals, port_left, port_right, tol) {
             pending_gap += dy;
             if pending_gap > tol + 1e-4 {
                 break;
@@ -1100,28 +1127,27 @@ fn strip_for_edge(
     })
 }
 
-fn covers_span(intervals: &mut [(f32, f32)], left: f32, right: f32, seam_tol: f32) -> bool {
+fn covers_span(intervals: &mut [(f32, f32)], port_left: f32, port_right: f32, tol: f32) -> bool {
     if intervals.is_empty() {
         return false;
     }
-    if right <= left {
-        return intervals
-            .iter()
-            .any(|&(x0, x1)| x0 <= left + seam_tol && x1 >= right - seam_tol);
+    if port_right - port_left <= 2.0 * tol {
+        let mid = 0.5 * (port_left + port_right);
+        return intervals.iter().any(|&(x0, x1)| x0 <= mid && x1 >= mid);
     }
     intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut covered_to = left;
+    let mut covered_to = port_left;
     for &(x0, x1) in intervals.iter() {
         if x1 <= covered_to {
             continue;
         }
-        if x0 > covered_to + seam_tol {
+        if x0 > covered_to + tol {
             return false;
         }
         covered_to = covered_to.max(x1);
-        if covered_to >= right - seam_tol {
+        if covered_to >= port_right - tol {
             return true;
         }
     }
-    covered_to >= right - seam_tol
+    covered_to >= port_right - tol
 }

@@ -1,8 +1,10 @@
 //! Tri-state own-paint classification for pinned-depth surfaces (LLP 1123 D14).
 
-use super::super::area;
+use super::super::area::{self, Space};
 use crate::arena::NodeArena;
-use crate::generated::{BackgroundClip, BorderStyle, NodeType, PropId, StyleId, Visibility};
+use crate::generated::{
+    BackgroundClip, BorderStyle, NodeType, PositionType, PropId, StyleId, Visibility,
+};
 use crate::style::{BackdropOp, Color, ColorValue};
 
 /// Whether a single surface paints a visible surface across its painted box.
@@ -36,7 +38,7 @@ impl PaintBoxes {
 
 /// Tri-state own-paint predicate for `slot`, returning separate insets for provably visible paint
 /// and any enclosing host-dependent paint (`[0.0; 4]` for a border-box fill).
-pub(super) fn own_paint(arena: &NodeArena, slot: u32) -> PaintBoxes {
+pub(super) fn own_paint(arena: &NodeArena, slot: u32, space: &Space) -> PaintBoxes {
     if arena.computed_source(slot, StyleId::Visibility).visibility != Visibility::Visible {
         return PaintBoxes::EMPTY;
     }
@@ -81,12 +83,18 @@ pub(super) fn own_paint(arena: &NodeArena, slot: u32) -> PaintBoxes {
         BackgroundClip::ContentBox => {
             let b = area::border(arena, slot);
             let [pl, pt, pr, pb] = arena.inset(slot).unwrap_or_default().padding;
-            let env = super::super::owner::env_for(arena, slot, s);
-            let basis = arena.parent(slot).map_or(0.0, |p| arena.frame(p).width);
-            let pt = pt.max(s.padding_top.at_basis(&env, basis).max(0.0));
-            let pr = pr.max(s.padding_right.at_basis(&env, basis).max(0.0));
-            let pb = pb.max(s.padding_bottom.at_basis(&env, basis).max(0.0));
-            let pl = pl.max(s.padding_left.at_basis(&env, basis).max(0.0));
+            let [pt, pr, pb, pl] = if pl == 0.0 && pt == 0.0 && pr == 0.0 && pb == 0.0 {
+                let env = super::super::owner::env_for(arena, slot, s);
+                let basis = containing_block_width(arena, slot, space);
+                [
+                    s.padding_top.at_basis(&env, basis).max(0.0),
+                    s.padding_right.at_basis(&env, basis).max(0.0),
+                    s.padding_bottom.at_basis(&env, basis).max(0.0),
+                    s.padding_left.at_basis(&env, basis).max(0.0),
+                ]
+            } else {
+                [pt, pr, pb, pl]
+            };
             [b[0] + pt, b[1] + pr, b[2] + pb, b[3] + pl]
         }
         BackgroundClip::Text => [0.0; 4],
@@ -185,6 +193,28 @@ pub(super) fn own_paint(arena: &NodeArena, slot: u32) -> PaintBoxes {
     }
 }
 
+fn containing_block_width(arena: &NodeArena, slot: u32, space: &Space) -> f32 {
+    let pos = crate::style::top_layer::layout_position(arena, slot);
+    let chain = super::geometry::cb_chain(arena, slot, space.root);
+    let Some(&cb) = chain.len().checked_sub(2).and_then(|i| chain.get(i)) else {
+        return space.size.0;
+    };
+    if pos == PositionType::Fixed
+        && !crate::style::fixed::establishes_cb(arena, cb)
+        && (space.root == Some(cb) || arena.blocks.holds(cb))
+    {
+        return arena.frame(cb).width.max(0.0);
+    }
+    let bw = area::border(arena, cb);
+    let w = (arena.frame(cb).width - bw[1] - bw[3]).max(0.0);
+    if matches!(pos, PositionType::Absolute | PositionType::Fixed) {
+        w
+    } else {
+        let [pl, _, pr, _] = arena.inset(cb).unwrap_or_default().padding;
+        (w - pl - pr).max(0.0)
+    }
+}
+
 fn combine_paint(a: PaintKind, b: PaintKind) -> PaintKind {
     match (a, b) {
         (PaintKind::Visible, _) | (_, PaintKind::Visible) => PaintKind::Visible,
@@ -194,6 +224,13 @@ fn combine_paint(a: PaintKind, b: PaintKind) -> PaintKind {
 }
 
 fn color_paint(c: ColorValue) -> PaintKind {
+    color_paint_depth(c, 0)
+}
+
+fn color_paint_depth(c: ColorValue, depth: u8) -> PaintKind {
+    if depth >= 8 {
+        return PaintKind::HostDependent;
+    }
     match c {
         ColorValue::Fixed(col) => {
             if col.a() > 0 {
@@ -216,12 +253,8 @@ fn color_paint(c: ColorValue) -> PaintKind {
             None => PaintKind::HostDependent,
         },
         ColorValue::Role(id) => {
-            let themed = c.themed();
-            if themed != c {
-                return color_paint(themed);
-            }
-            if let Some(ov) = crate::style::roles::overridden(id).filter(|o| *o != c) {
-                return color_paint(ov);
+            if let Some(ov) = crate::style::roles::painted_override(c).filter(|o| *o != c) {
+                return color_paint_depth(ov, depth + 1);
             }
             if crate::style::roles::role_of(id).is_none() {
                 return PaintKind::Empty;
@@ -246,7 +279,7 @@ fn color_paint(c: ColorValue) -> PaintKind {
             if p.ios.is_some() || p.macos.is_some() || p.web.is_some() {
                 PaintKind::HostDependent
             } else {
-                color_paint(p.fallback)
+                color_paint_depth(p.fallback, depth + 1)
             }
         }
         ColorValue::Profiled(id) => match crate::style::profiled::profiled(id) {

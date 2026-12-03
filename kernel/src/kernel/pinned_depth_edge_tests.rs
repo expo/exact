@@ -819,3 +819,236 @@ fn bordered_keyboard_anchor_rotations_toolbar_lift_fractional_seam_centered_roun
     assert_eq!(single.pinned_depth, Some(56.0));
     assert_eq!(all, vec![(key3, single)]);
 }
+
+#[test]
+fn unrelated_unavailable_outer_clipped_shared_scroller_tolerance_cb_padding_and_role_cycles() {
+    // Unrelated host-dependent control at the bottom of the outer scroller makes Outer unavailable,
+    // while Inner (whose strip is covered only by paint moving with Outer) still resolves.
+    let wrap = vec![
+        (StyleId::PositionType, "relative"),
+        (StyleId::Width, "390"),
+        (StyleId::Height, "400"),
+        (StyleId::FlexShrink, "0"),
+    ];
+    let inner_scroll = vec![
+        (StyleId::OverflowY, "scroll"),
+        (StyleId::Width, "390"),
+        (StyleId::Height, "400"),
+    ];
+    let outer_ctrl = vec![
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Bottom, "0"),
+        (StyleId::Left, "0"),
+        (StyleId::Right, "0"),
+        (StyleId::Height, "56"),
+    ];
+    let k = scene(
+        [0.0; 4],
+        &[],
+        &[
+            (3, NodeType::View, scroller_rows()),
+            (4, NodeType::View, wrap.clone()),
+            (5, NodeType::View, inner_scroll.clone()),
+            (6, NodeType::View, tall_content()),
+            (7, NodeType::View, bar_rows("absolute", "0", "44")),
+            (8, NodeType::Control, outer_ctrl),
+        ],
+        &[(2, &[3, 8]), (3, &[4]), (4, &[5, 7]), (5, &[6])],
+        None,
+    );
+    assert_eq!(depth_of(&k, 3), None);
+    assert_eq!(depth_of(&k, 5), Some(44.0));
+
+    // Overflow: hidden ancestor above a shared vertical scroller keeps a below-the-fold inner bar.
+    let spacer = vec![(StyleId::Height, "1000"), (StyleId::FlexShrink, "0")];
+    let content = vec![
+        (StyleId::FlexDirection, "column"),
+        (StyleId::Width, "390"),
+        (StyleId::Height, "1400"),
+        (StyleId::FlexShrink, "0"),
+    ];
+    let k = scene(
+        [0.0; 4],
+        &[
+            (StyleId::OverflowX, "hidden"),
+            (StyleId::OverflowY, "hidden"),
+        ],
+        &[
+            (3, NodeType::View, scroller_rows()),
+            (4, NodeType::View, content.clone()),
+            (5, NodeType::View, spacer.clone()),
+            (6, NodeType::View, wrap.clone()),
+            (7, NodeType::View, inner_scroll.clone()),
+            (8, NodeType::View, tall_content()),
+            (9, NodeType::View, bar_rows("absolute", "0", "44")),
+        ],
+        &[(2, &[3]), (3, &[4]), (4, &[5, 6]), (6, &[7, 9]), (7, &[8])],
+        None,
+    );
+    assert_eq!(depth_of(&k, 7), Some(44.0));
+
+    // Position: static shared scroller in `dst_tail` (absent from an absolute bar's `cb_chain`):
+    // the absolute bar at y = 1356..1400 (bottom: -556 from 844-tall OwnerRoot) still covers Inner.
+    let k = scene(
+        [0.0; 4],
+        &[
+            (StyleId::PositionType, "relative"),
+            (StyleId::OverflowX, "hidden"),
+            (StyleId::OverflowY, "hidden"),
+        ],
+        &[
+            (3, NodeType::View, scroller_rows()),
+            (4, NodeType::View, content),
+            (5, NodeType::View, spacer),
+            (6, NodeType::View, inner_scroll),
+            (7, NodeType::View, tall_content()),
+            (8, NodeType::View, bar_rows("absolute", "-556", "44")),
+        ],
+        &[(2, &[3]), (3, &[4]), (4, &[5, 6, 8]), (6, &[7])],
+        None,
+    );
+    assert_eq!(depth_of(&k, 6), Some(44.0));
+
+    // Side-edge tolerance is `tol` (0.5pt at 1x), not `2 * tol`: 1pt inset fails, 0.5pt passes.
+    let mut inset_1 = bar_rows("absolute", "0", "56");
+    inset_1.extend([(StyleId::Left, "1"), (StyleId::Right, "1")]);
+    let mut k = scene(
+        [0.0; 4],
+        &[],
+        &[
+            (3, NodeType::View, scroller_rows()),
+            (4, NodeType::View, tall_content()),
+            (5, NodeType::View, inset_1),
+        ],
+        &[(2, &[3, 5]), (3, &[4])],
+        None,
+    );
+    k.set_display_scale(1.0).unwrap();
+    lay_out(&mut k);
+    assert_eq!(depth_of(&k, 3), Some(0.0));
+
+    let mut inset_half = bar_rows("absolute", "0", "56");
+    inset_half.extend([(StyleId::Left, "0.5"), (StyleId::Right, "0.5")]);
+    let mut k = scene(
+        [0.0; 4],
+        &[],
+        &[
+            (3, NodeType::View, scroller_rows()),
+            (4, NodeType::View, tall_content()),
+            (5, NodeType::View, inset_half),
+        ],
+        &[(2, &[3, 5]), (3, &[4])],
+        None,
+    );
+    k.set_display_scale(1.0).unwrap();
+    lay_out(&mut k);
+    assert_eq!(depth_of(&k, 3), Some(56.0));
+
+    // Narrow port (0.4pt <= 2 * tol at 1x): an off-midpoint sliver [0.39, 10] does not qualify.
+    let mut narrow_port = scroller_rows();
+    narrow_port.push((StyleId::Width, "0.4"));
+    let sliver = vec![
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Bottom, "0"),
+        (StyleId::Left, "0.39"),
+        (StyleId::Width, "10"),
+        (StyleId::Height, "56"),
+        (StyleId::BackgroundColor, "#222222"),
+    ];
+    let mut k = scene(
+        [0.0; 4],
+        &[],
+        &[
+            (3, NodeType::View, narrow_port),
+            (4, NodeType::View, tall_content()),
+            (5, NodeType::View, sliver),
+        ],
+        &[(2, &[3, 5]), (3, &[4])],
+        None,
+    );
+    k.set_display_scale(1.0).unwrap();
+    lay_out(&mut k);
+    assert_eq!(depth_of(&k, 3), Some(0.0));
+
+    // `background-clip: content-box` with `padding-top: 10%` on a `position: fixed` View mounted
+    // inside a 1000px-wide wrapper keeps Taffy's 39pt (10% of 390px CB) rather than 100pt.
+    let wide_parent = vec![
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Top, "0"),
+        (StyleId::Left, "0"),
+        (StyleId::Width, "1000"),
+        (StyleId::Height, "100"),
+    ];
+    let mut pct_bar = bar_rows("fixed", "0", "60");
+    pct_bar.extend([
+        (StyleId::BoxSizing, "border-box"),
+        (StyleId::PaddingTop, "10%"),
+        (StyleId::BackgroundClip, "content-box"),
+    ]);
+    let k = scene(
+        [0.0; 4],
+        &[],
+        &[
+            (3, NodeType::View, scroller_rows()),
+            (4, NodeType::View, tall_content()),
+            (5, NodeType::View, wide_parent),
+            (6, NodeType::View, pct_bar),
+        ],
+        &[(2, &[3, 5]), (3, &[4]), (5, &[6])],
+        None,
+    );
+    let d = depth_of(&k, 3).unwrap();
+    assert!((d - 21.0).abs() < 0.05, "expected ~21.0, got {d}");
+
+    // Cyclic role overrides terminate as HostDependent (`None`) without recursing infinitely, and a
+    // tint role follows an AccentColor override via `painted_override`.
+    struct ClearOverrides;
+    impl Drop for ClearOverrides {
+        fn drop(&mut self) {
+            crate::style::roles::set_overrides(Vec::new());
+        }
+    }
+    let _clear = ClearOverrides;
+    let ra = crate::style::roles::role("Canvas").unwrap();
+    let rb = crate::style::roles::role("CanvasText").unwrap();
+    let rc = crate::style::roles::role("GrayText").unwrap();
+    crate::style::roles::set_overrides(vec![
+        (ra, crate::style::ColorValue::Role(rb)),
+        (rb, crate::style::ColorValue::Role(rc)),
+        (rc, crate::style::ColorValue::Role(ra)),
+    ]);
+    let mut cyclic_bar = bar_rows("absolute", "0", "56");
+    cyclic_bar.push((StyleId::BackgroundColor, "Canvas"));
+    let k = scene(
+        [0.0; 4],
+        &[],
+        &[
+            (3, NodeType::View, scroller_rows()),
+            (4, NodeType::View, tall_content()),
+            (5, NodeType::View, cyclic_bar),
+        ],
+        &[(2, &[3, 5]), (3, &[4])],
+        None,
+    );
+    assert_eq!(depth_of(&k, 3), None);
+
+    let accent = crate::style::roles::accent();
+    crate::style::roles::set_overrides(vec![(
+        accent,
+        crate::style::ColorValue::Fixed(crate::style::Color::TRANSPARENT),
+    )]);
+    let mut tint_bar = bar_rows("absolute", "0", "56");
+    tint_bar.push((StyleId::BackgroundColor, "LinkText"));
+    let k = scene(
+        [0.0; 4],
+        &[],
+        &[
+            (3, NodeType::View, scroller_rows()),
+            (4, NodeType::View, tall_content()),
+            (5, NodeType::View, tint_bar),
+        ],
+        &[(2, &[3, 5]), (3, &[4])],
+        None,
+    );
+    assert_eq!(depth_of(&k, 3), Some(0.0));
+}

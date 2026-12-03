@@ -110,26 +110,59 @@ fn dom_has_non_rect_clip(arena: &NodeArena, slot: u32, root: Option<u32>) -> boo
     false
 }
 
-/// Overflow clip rectangle of `node` in `node`'s own layout coordinates. When `scrolls_both` is
-/// true (`node` is a shared scroll container moving both the surface and the target port), its
-/// scrollable axes stay unclipped because the pair scrolls through `node`'s viewport together.
+/// Whether `anc` is a strict DOM ancestor of `desc` within `root`.
+fn is_dom_ancestor(arena: &NodeArena, anc: u32, desc: u32, root: Option<u32>) -> bool {
+    let mut cur = arena.parent(desc);
+    while let Some(a) = cur {
+        if a == anc {
+            return true;
+        }
+        if root == Some(a) || arena.blocks.holds(a) || arena.is_root(a) {
+            break;
+        }
+        cur = arena.parent(a);
+    }
+    false
+}
+
+/// Axes along which `node`'s overflow clip must stay unclipped because a shared scroll container
+/// moving both the surface and the target port lies at or below `node` in the DOM tree (leaving
+/// scroll-0 content coordinates unshifted along that axis).
+fn unclipped_axes_at(
+    arena: &NodeArena,
+    node: u32,
+    shared_scrollers: &[u32],
+    root: Option<u32>,
+) -> (bool, bool) {
+    let mut mask = (false, false);
+    for &sc in shared_scrollers {
+        if sc == node || is_dom_ancestor(arena, node, sc, root) {
+            let (sx, sy) = area::scroll_axes(arena, sc);
+            mask.0 |= sx;
+            mask.1 |= sy;
+            if mask == (true, true) {
+                break;
+            }
+        }
+    }
+    mask
+}
+
+/// Overflow clip rectangle of `node` in `node`'s own layout coordinates. Axes in `unclipped_axes`
+/// stay unclipped because a shared scroll container at or below `node` scrolls both the surface
+/// and the target port together through `node`'s clip.
 fn overflow_clip_rect(
     arena: &NodeArena,
     node: u32,
     space: &Space,
-    scrolls_both: bool,
+    unclipped_axes: (bool, bool),
 ) -> Option<(Rect, bool)> {
     let (ox, oy) = area::overflow(arena, node);
     if ox == Overflow::Visible && oy == Overflow::Visible {
         return None;
     }
-    let (sx, sy) = if scrolls_both {
-        area::scroll_axes(arena, node)
-    } else {
-        (false, false)
-    };
-    let clip_x = ox != Overflow::Visible && !sx;
-    let clip_y = oy != Overflow::Visible && !sy;
+    let clip_x = ox != Overflow::Visible && !unclipped_axes.0;
+    let clip_y = oy != Overflow::Visible && !unclipped_axes.1;
     if !clip_x && !clip_y {
         return None;
     }
@@ -265,7 +298,8 @@ pub(super) fn surface_rect_in_port(
         src_tf = src_tf.compose(node_axis_transform(kernel, node, &s, space)?);
         drop(s);
         if !is_self {
-            if let Some((c, both)) = overflow_clip_rect(arena, node, space, false) {
+            let unclipped = unclipped_axes_at(arena, node, shared_scrollers, space.root);
+            if let Some((c, both)) = overflow_clip_rect(arena, node, space, unclipped) {
                 src_clips.push((node, src_tf, c, both));
             }
         }
@@ -278,7 +312,8 @@ pub(super) fn surface_rect_in_port(
         dst_tf = dst_tf.compose(node_axis_transform(kernel, node, &s, space)?);
         drop(s);
         if !is_self {
-            if let Some((c, both)) = overflow_clip_rect(arena, node, space, false) {
+            let unclipped = unclipped_axes_at(arena, node, shared_scrollers, space.root);
+            if let Some((c, both)) = overflow_clip_rect(arena, node, space, unclipped) {
                 dst_clips.push((node, dst_tf, c, both));
             }
         }
@@ -311,8 +346,8 @@ pub(super) fn surface_rect_in_port(
     for idx in (0..common).rev() {
         let node = shared[idx];
         if node != src {
-            let scrolls_both = shared_scrollers.contains(&node);
-            if let Some((c, both)) = overflow_clip_rect(arena, node, space, scrolls_both) {
+            let unclipped = unclipped_axes_at(arena, node, shared_scrollers, space.root);
+            if let Some((c, both)) = overflow_clip_rect(arena, node, space, unclipped) {
                 r_cur = intersect(r_cur, c)?;
                 if both {
                     let check = match port_cur {
@@ -328,7 +363,8 @@ pub(super) fn surface_rect_in_port(
             }
         }
         if shared[..idx].iter().any(|&anc| {
-            overflow_clip_rect(arena, anc, space, shared_scrollers.contains(&anc)).is_some()
+            let unclipped = unclipped_axes_at(arena, anc, shared_scrollers, space.root);
+            overflow_clip_rect(arena, anc, space, unclipped).is_some()
         }) {
             let s = arena.effective_style(node);
             let tf = node_axis_transform(kernel, node, &s, space)?;
