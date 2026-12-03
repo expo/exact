@@ -538,6 +538,19 @@ fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
         "column -exact-safe-area-reach=\"top\"\n      column -exact-safe-area-reach=\"bottom\"",
     );
     assert_eq!(two.len(), 1, "{two:?}");
+    // A node that binds a form comes before one that sets it literally, whose use the build collects first
+    let first = |w: &str| {
+        w.split(", node ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .map(str::to_owned)
+    };
+    let alone = warned("column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")");
+    let both = warned(
+        "column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")\n      column -exact-safe-area-ignore=\"top\"",
+    );
+    assert_eq!(both.len(), 1, "{both:?}");
+    assert_eq!(first(&both[0]), first(&alone[0]), "{both:?} {alone:?}");
     assert!(
         two[0].starts_with("`-exact-safe-area-reach` on 2 nodes"),
         "{two:?}"
@@ -559,5 +572,27 @@ fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
     assert_eq!(
         warned("column padding-top=\"var(--exact-safe-area-inset-top)\""),
         Vec::<String>::new()
+    );
+}
+
+/// @ref LLP 1123 D17 — the JS target writes the viewport meta once, from the first root's literal values, so it warns
+/// for a policy the first root binds and not for one it writes
+#[test]
+fn a_viewport_policy_bound_on_the_first_root_is_warned_for() {
+    let warned = |root: &str| {
+        let source = format!("component App\n  state on = false\n  view\n    column {root}\n");
+        let out = emit(&source);
+        (out.warnings.iter())
+            .filter(|w| w.contains("writes the viewport meta once"))
+            .count()
+    };
+    assert_eq!(
+        warned("interactive-widget=(on ? \"overlays-content\" : \"resizes-visual\")"),
+        1
+    );
+    assert_eq!(warned("viewport-fit=(on ? \"cover\" : \"auto\")"), 1);
+    assert_eq!(
+        warned("viewport-fit=\"cover\" interactive-widget=\"resizes-content\""),
+        0
     );
 }

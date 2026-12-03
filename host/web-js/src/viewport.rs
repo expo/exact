@@ -2,6 +2,8 @@
 //! fit to the visual viewport.
 
 use super::Em;
+use exact_kernel::PropId;
+use exact_plan::{BindingKind, NodesId, Plan};
 use exact_web::host::template::Parts;
 use std::fmt::Write as _;
 
@@ -16,6 +18,22 @@ pub(super) fn fit(em: &mut Em<'_>, root: usize, body: &mut String) {
     if widget.is_some_and(|w| w == "resizes-content") {
         let _ = write!(body, "{}();", em.uses.rt("fitViewport"));
     }
+}
+
+/// A warning for each viewport policy the first root, `root`, binds: the JS target writes the meta once, from the
+/// root's literal values (LLP 1123 D17).
+pub(super) fn bound(plan: &Plan, root: u32) -> Vec<String> {
+    let row = plan.node(NodesId(root));
+    let policies = [
+        (PropId::ViewportFit, "viewport-fit"),
+        (PropId::InteractiveWidget, "interactive-widget"),
+    ];
+    (row.bindings.iter().map(|b| plan.binding(b)))
+        .filter(|b| b.kind == BindingKind::Prop)
+        .filter(|b| crate::style::literal(plan, plan.code(b.expr)).is_none())
+        .filter_map(|b| policies.iter().find(|(p, _)| *p as u16 == b.id))
+        .map(|(_, name)| format!("`{name}` is bound on the first root: the JS target writes the viewport meta once, from the root's literal values, so the browser never sees the bound value; write `{name}` as a literal"))
+        .collect()
 }
 
 /// The `<meta name="viewport">` content, where the root says any of it.

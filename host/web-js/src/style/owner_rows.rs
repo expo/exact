@@ -23,7 +23,7 @@ pub(crate) fn is_use(warning: &str) -> bool {
 
 /// `warnings` with each form's uses gathered into one warning, in the order the forms were first used.
 pub(crate) fn collapse(warnings: Vec<String>) -> Vec<String> {
-    // Each form, its nodes in the order they first used it
+    // Each form and the nodes that use it, the first in plan order named
     let mut forms: Vec<(String, Vec<usize>)> = Vec::new();
     let mut out = Vec::new();
     for w in warnings {
@@ -39,7 +39,7 @@ pub(crate) fn collapse(warnings: Vec<String>) -> Vec<String> {
         }
     }
     for (form, nodes) in forms {
-        let (first, n) = (nodes[0], nodes.len());
+        let (first, n) = (*nodes.iter().min().expect("a form has a node"), nodes.len());
         let nodes = if n == 1 {
             "1 node".into()
         } else {
