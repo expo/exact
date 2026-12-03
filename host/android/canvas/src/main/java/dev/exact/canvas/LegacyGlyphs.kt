@@ -15,12 +15,13 @@ import java.nio.ByteBuffer
  * Glyph runs on Android 10 and 11, which have no `Canvas.drawGlyphs` (API 31) and no other public way to draw a glyph
  * by its id. Each glyph's outline is read once by exact2's Rust from the font file the [Font] maps
  * (`host/painted/src/canvas/legacy.rs`), keeping the most recently drawn [OUTLINES] per face while its reader holds
- * the face; a colour glyph (an emoji's bitmap) is drawn as its image. Unblurred runs under an axis-aligned positive
- * scale and translation draw cached immutable `ALPHA_8` glyph masks in recording pixels tinted by the run's paint so
- * HWUI caches the masks as GPU textures instead of re-rasterizing transient [Path]s on RenderThread every frame
- * (translucent glyphs blend per glyph, matching API 31+ `Canvas.drawGlyphs`, and bilinear filtering smooths any outer
- * node transform); rotated, blurred, or oversized glyphs fall back to filling one [Path] with the run's paint. Entered
- * only below API 31.
+ * the face; a colour glyph (an emoji's bitmap) is drawn as its image. An unblurred run under an axis-aligned positive
+ * scale draws each outline from a cached immutable `ALPHA_8` mask in recording pixels, tinted by the run's paint,
+ * which HWUI keeps as a texture instead of rasterizing a new [Path] every frame. As Skia places glyphs without
+ * subpixel positioning (this paint does not ask for it), each mask's origin snaps to a whole pixel and translucent
+ * glyphs blend one at a time; a drawing enlarged after it is recorded (a posed route's rows) shows the mask
+ * magnified. Other runs, and glyphs larger than [MAX_RASTER_PX], fill one [Path] with the run's paint. Entered only
+ * below API 31.
  */
 internal object LegacyGlyphs {
     /** A glyph in ems from the pen, y down: its outline, or a colour image over [box]. */
@@ -74,7 +75,8 @@ internal object LegacyGlyphs {
     private val identity = Matrix()
 
     internal fun rasterCountForTest(): Int = synchronized(rasters) { rasters.size }
-    internal fun clearRastersForTest() = synchronized(rasters) { rasters.clear() }
+    internal var rastersMadeForTest = 0
+    internal fun clearRastersForTest() = synchronized(rasters) { rasters.clear(); rastersMadeForTest = 0 }
     internal fun anyMutableRasterForTest(): Boolean = synchronized(rasters) { rasters.values.any { it.bmp?.isMutable == true } }
 
     private fun known(font: Font, glyphs: Recent<Int, Glyph>, id: Int): Glyph {
@@ -86,14 +88,17 @@ internal object LegacyGlyphs {
         return made
     }
 
-    private fun rasterize(font: Font, id: Int, outline: Path, pxW: Float, pxH: Float, skew: Float): Raster? {
+    private fun rasterize(font: Font, id: Int, outline: Path, size: Float, sx: Float, sy: Float, skew: Float): Raster? {
         // -0f and 0f share a key
         val normSkew = if (skew == 0f) 0f else skew
-        val key = RasterKey(font, id, pxW.toRawBits(), pxH.toRawBits(), normSkew.toRawBits())
+        // The em to recording pixels is [size·sx, skew·size·sx; 0, size·sy], so these three name it.
+        val key = RasterKey(font, id, (size * sx).toRawBits(), (size * sy).toRawBits(), normSkew.toRawBits())
         synchronized(rasters) { rasters[key] }?.let { return it }
+        // As the path is drawn: the paint's skew before the canvas's scale.
         val m = Matrix()
-        m.setScale(pxW, pxH)
+        m.setScale(size, size)
         if (normSkew != 0f) m.postSkew(normSkew, 0f)
+        m.postScale(sx, sy)
         val scaled = Path()
         outline.transform(m, scaled)
         val bounds = RectF()
@@ -119,9 +124,13 @@ internal object LegacyGlyphs {
         cv.drawPath(scaled, p)
         // Store an immutable copy so Android 10–11 HWUI caches the mask in the GPU resource cache instead of
         // tracking it as a mutable bitmap to re-upload every frame.
-        val bmp = mutable.copy(Bitmap.Config.ALPHA_8, false)?.also { mutable.recycle() } ?: mutable
+        val bmp = mutable.copy(Bitmap.Config.ALPHA_8, false)
+        mutable.recycle()
+        bmp ?: return null
+        // A software canvas would otherwise scale a mask whose density differs from its own.
+        bmp.density = Bitmap.DENSITY_NONE
         val entry = Raster(bmp, l.toFloat(), t.toFloat())
-        synchronized(rasters) { rasters[key] = entry }
+        synchronized(rasters) { rasters[key] = entry; rastersMadeForTest++ }
         return entry
     }
 
@@ -146,7 +155,6 @@ internal object LegacyGlyphs {
                 sx.isFinite() && sy.isFinite() && tx.isFinite() && ty.isFinite() &&
                 sx > 0f && sy > 0f && size * sx <= MAX_RASTER_PX && size * sy <= MAX_RASTER_PX
         }
-        val pxW = size * sx; val pxH = size * sy
         var maskPaint: Paint? = null
         var inDevice = false
         var run: Path? = null
@@ -156,7 +164,7 @@ internal object LegacyGlyphs {
             val x = positions[2 * g]; val y = positions[2 * g + 1]
             if (glyph.path != null) {
                 val r = if (eligible && x.isFinite() && y.isFinite()) {
-                    rasterize(font, ids[g], glyph.path, pxW, pxH, skew)
+                    rasterize(font, ids[g], glyph.path, size, sx, sy, skew)
                 } else null
                 if (r != null) {
                     if (r.bmp != null) {
