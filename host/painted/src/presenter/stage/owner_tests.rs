@@ -398,3 +398,57 @@ fn a_fitted_sheet_with_no_fixed_point_ends_unsettled_until_it_goes() {
     p.frame();
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
 }
+
+/// @ref LLP 1123 D7, D16, V7 — a `fit-content large` sheet dragged between its stops with no commit: at every drawn
+/// step its route's block, band and segments are its allocation's, and the window map follows the drawn step; let go
+/// where it started, it keeps its fitted stop
+#[test]
+fn a_fitted_sheet_dragged_with_no_commit_keeps_its_allocation_and_its_stop() {
+    let mut p = folded_at("200px", "fit-content large");
+    tap(&mut p, "open");
+    let rest = p.stage_settles_at().unwrap() - p.host().now();
+    after(&mut p, rest);
+    let route = id(&p, "route-fitted");
+    let (_, (_, rested, _, _)) = p.top_sheet().unwrap();
+    let t = p.host().now() + 10.0;
+    p.pointer_down(206.0, rested + 10.0, t).unwrap();
+    // Past the drag's slop
+    p.pointer_move(206.0, rested - 10.0, t + 10.0).unwrap();
+    // Up, across the fold's top at 300, and back down, each within the stops
+    for (i, finger) in [430.0, 270.0, 530.0].into_iter().enumerate() {
+        p.pointer_move(206.0, finger, t + 20.0 * (i as f64 + 2.0))
+            .unwrap();
+        p.frame();
+        let (_, (_, top, _, height)) = p.top_sheet().unwrap();
+        let update = (p.owner_updates().into_iter())
+            .find(|(v, _)| *v == route)
+            .map(|(_, u)| u)
+            .unwrap();
+        let band = update.band.unwrap();
+        assert_eq!(band, [48.0, 0.0, 24.0, 0.0]);
+        let frame = p.host().kernel().node(route).unwrap().frame;
+        assert!(
+            near(frame.height, height - band[0] - band[2]),
+            "{frame:?} {height}"
+        );
+        let upper = update.segments.map(|g| g.rects[0].height);
+        assert_eq!(upper, (top < 300.0).then_some(300.0 - top), "at {top}");
+        // The body, 48 points below the sheet's top and 200 tall, takes a press where it is drawn
+        let body = id(&p, "fitted-body");
+        let hits: Vec<bool> = [44.0, 52.0, 244.0, 252.0]
+            .map(|y| p.hit(206.0, top + y) == Some(body))
+            .into();
+        assert_eq!(hits, [false, true, true, false], "at {top}");
+    }
+    // Back where it started, held there so the release is no flick: the finger leads the sheet by the slop
+    p.pointer_move(206.0, rested - 10.0, t + 300.0).unwrap();
+    p.pointer_move(206.0, rested - 10.0, t + 600.0).unwrap();
+    p.pointer_up(206.0, rested - 10.0, t + 620.0).unwrap();
+    after(&mut p, 1000.0);
+    let (_, (_, top, _, _)) = p.top_sheet().unwrap();
+    assert!(near(top, rested), "{top} {rested}");
+    assert!(near(
+        p.host().kernel().node(route).unwrap().frame.height,
+        200.0
+    ));
+}
