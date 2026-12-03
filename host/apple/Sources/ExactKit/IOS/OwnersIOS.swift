@@ -188,7 +188,11 @@ extension Presenter {
     /// wrapper: reveal its caret, not that wrapper's far edge. The input keeps
     /// its own internal scrolling.
     func revealFocusedEditor() {
-        guard let editor else { revealOwed = false; return }
+        guard let editor else {
+            revealOwed = false
+            pinnedRoom.releaseWriterHeld()
+            return
+        }
         // Hold the reveal while a finger drags the keyboard, whose offset is the finger's, and run it as the drag ends
         guard !interactiveKeyboardDrag else { holdReveal(); return }
         revealOwed = false

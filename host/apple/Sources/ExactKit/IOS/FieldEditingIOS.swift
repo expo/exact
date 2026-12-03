@@ -106,6 +106,11 @@ extension NodeView {
         if presenter?.editing === self { presenter?.editing = nil }
         presenter?.commitEdit(id, textField.text ?? "", change: handlers.contains("change"), endingEditing: true)
         presenter?.blur(id)
+        if let p = presenter {
+            DispatchQueue.main.async { [weak p] in
+                if let p, p.editor == nil { p.pinnedRoom.releaseWriterHeld() }
+            }
+        }
     }
 }
 #endif

@@ -46,12 +46,14 @@ extension Presenter {
     func reveal(_ node: NodeView?, rect: CGRect? = nil) {
         guard let node, node.window != nil else { return }
         if surface(containing: node)?.kind == .popover { menus.rehostPopovers() }
+        var visited: Set<ObjectIdentifier> = []
         var v: UIView? = node.superview, nearest = true
         while let cur = v {
             // A scroller only: the first check of a class against a protocol searches every conformance loaded
             var target = (cur as? UIScrollView).flatMap { $0 is ScrollView || $0 is GroupedScroller ? $0 : nil }
             if let waiting = cur as? NodeView, waiting.scrollDormant { waiting.needScroll(); target = waiting.scrollView }
             if let sv = target {
+                visited.insert(ObjectIdentifier(sv))
                 // A grouped list's collection view puts back the offset it
                 // had in the layout that follows a change of its size or
                 // insets (`_restoreOrAdjustContentOffset…`), and the bar's
@@ -61,7 +63,13 @@ extension Presenter {
                 // and the rows of the cells it brought in are carried there
                 // (a cell kept from before the keys came up showed empty).
                 for _ in 0..<(sv is GroupedScroller ? 3 : 1) {
-                    guard show(node, rect: rect, in: sv, keep: nearest && rect == nil, covered: pinnedCover(over: sv, field: node)) else { break }
+                    let moved: Bool
+                    if sv.writerHolds, let owner = scrollingNode(of: sv) {
+                        moved = showWriterHeld(node, rect: rect, in: sv, owner: owner, keep: nearest && rect == nil)
+                    } else {
+                        moved = show(node, rect: rect, in: sv, keep: nearest && rect == nil, covered: pinnedCover(over: sv, field: node))
+                    }
+                    guard moved else { break }
                     guard sv is GroupedScroller else { continue }
                     carryRows(laying: sv)
                     sv.window?.layoutIfNeeded()
@@ -71,6 +79,7 @@ extension Presenter {
             }
             v = cur.superview
         }
+        pinnedRoom.releaseWriterHeld(except: visited)
     }
 
     /// Show the caret of the text area being typed into through every
@@ -118,10 +127,10 @@ extension Presenter {
     /// Where a bar rides the keyboard's top over the scroller, the focused
     /// field is shown above the bar, not under it (book-club's Add button over
     /// its Author field). A box the field sits in is not a cover for it.
-    func pinnedCover(over sv: UIScrollView, field node: NodeView) -> CGFloat {
+    func pinnedCover(over sv: UIScrollView, field node: NodeView, portInsets: UIEdgeInsets? = nil) -> CGFloat {
         guard let window = sv.window else { return 0 }
         let owner = scrollingNode(of: sv)
-        let port = sv.convert(sv.pageBounds.inset(by: owner?.scrollPortInsets(sv) ?? sv.adjustedContentInset), to: window)
+        let port = sv.convert(sv.pageBounds.inset(by: portInsets ?? owner?.scrollPortInsets(sv) ?? sv.adjustedContentInset), to: window)
         guard port.height > 1, port.width > 1 else { return 0 }
         var top = port.maxY
         func consider(_ box: NodeView) {
@@ -202,9 +211,82 @@ extension Presenter {
             }
             o = candidates.min { hypot($0.x - o.x, $0.y - o.y) < hypot($1.x - o.x, $1.y - o.y) } ?? o
         }
+        return scrollTo(o, in: sv)
+    }
+
+    /// Writer-held reveal (LLP 1123 D7, D14 "The pinned depth", "The writer"): aligns within the
+    /// scrollport less D14's insets without the previous reveal room, raising its bottom edge to
+    /// the kernel's pinned depth while the keyboard is shown (falling back to a settled frame
+    /// sample when the kernel reports `nil` on a vertical scroller). Replaces the held room from
+    /// the clamped base start and raw base upper bound before scrolling, granting no extra range
+    /// when no placement within those bounds shows the target.
+    private func showWriterHeld(_ node: NodeView, rect: CGRect?, in sv: UIScrollView, owner: NodeView, keep: Bool) -> Bool {
+        let field = node.convert(rect ?? node.bounds, to: sv)
+        let previousRoom = owner.extras?.pinnedRoom ?? 0
+        let basePort = owner.scrollPortInsets(sv)
+        let minY = -sv.adjustedContentInset.top
+        let rawMaxY = sv.contentSize.height + (sv.adjustedContentInset.bottom - previousRoom) - sv.bounds.height
+        let clampedMaxY = max(minY, rawMaxY)
+        let startY = min(max(sv.contentOffset.y, minY), clampedMaxY)
+        var baseBounds = sv.pageBounds
+        baseBounds.origin.y += startY - sv.contentOffset.y
+        var visible = baseBounds.inset(by: basePort)
+
+        let extraCover: CGFloat
+        if keyboardTop != nil {
+            if let depth = owner.extras?.scrollTerms?.pinnedDepth {
+                extraCover = max(0, depth - basePort.bottom)
+            } else if (sv as? ScrollView)?.scrollsY ?? (sv is GroupedScroller || owner.scrollsVertically) {
+                extraCover = pinnedCover(over: sv, field: node, portInsets: basePort)
+            } else {
+                extraCover = 0
+            }
+        } else {
+            extraCover = 0
+        }
+        visible.size.height = max(0, visible.height - extraCover)
+
+        let canFitTarget = visible.height > 0 && field.height <= visible.height + 0.5
+        let air: CGFloat = canFitTarget ? min(8, max(0, (visible.height - field.height) / 2)) : 0
+        var r = field.insetBy(dx: 0, dy: -air)
+        if keep, canFitTarget, let span = Self.kept(node, field: field, in: sv) {
+            if span.height + 16 <= visible.height {
+                r = CGRect(x: field.minX, y: span.minY, width: field.width, height: span.height).insetBy(dx: 0, dy: -8)
+            } else if span.maxY > field.maxY {
+                let end = min(span.maxY, field.minY + visible.height - 16)
+                r = CGRect(x: field.minX, y: field.minY, width: field.width, height: max(field.height, end - field.minY)).insetBy(dx: 0, dy: -air)
+            }
+        }
+
+        var o = CGPoint(x: sv.contentOffset.x, y: startY)
+        if visible.height > 0 {
+            if r.maxY > visible.maxY { o.y += r.maxY - visible.maxY } else if r.minY < visible.minY { o.y -= visible.minY - r.minY }
+        }
+        if r.maxX > visible.maxX { o.x += r.maxX - visible.maxX } else if r.minX < visible.minX { o.x -= visible.minX - r.minX }
+
+        if let floating = navigation.floatingSearchKeyboard(in: sv), floating.intersects(field), visible.intersects(floating) {
+            let above = field.maxY - floating.minY + 8, below = floating.maxY - field.minY + 8
+            let left = field.maxX - floating.minX + 8, right = floating.maxX - field.minX + 8
+            let candidates = [
+                CGPoint(x: o.x, y: o.y + above), CGPoint(x: o.x, y: o.y - below),
+                CGPoint(x: o.x + left, y: o.y), CGPoint(x: o.x - right, y: o.y),
+            ].map { PixelGrid.offset($0, in: sv) }.filter {
+                !floating.intersects(field.offsetBy(dx: sv.contentOffset.x - $0.x, dy: sv.contentOffset.y - $0.y))
+            }
+            o = candidates.min { hypot($0.x - o.x, $0.y - o.y) < hypot($1.x - o.x, $1.y - o.y) } ?? o
+        }
+
+        let neededRoom: CGFloat = (keyboardTop != nil && canFitTarget && extraCover > 0 && o.y > clampedMaxY + 0.5)
+            ? max(0, o.y - rawMaxY)
+            : 0
+        pinnedRoom.set(sv, to: neededRoom)
+        return scrollTo(o, in: sv)
+    }
+
+    private func scrollTo(_ target: CGPoint, in sv: UIScrollView) -> Bool {
         let insets = sv.adjustedContentInset
-        guard abs(o.y - sv.contentOffset.y) > 0.5 || abs(o.x - sv.contentOffset.x) > 0.5 else { return false }
-        o = PixelGrid.offset(o, in: sv)
+        guard abs(target.y - sv.contentOffset.y) > 0.5 || abs(target.x - sv.contentOffset.x) > 0.5 else { return false }
+        let o = PixelGrid.offset(target, in: sv)
         guard o != sv.contentOffset else { return false }
         ScrollView.writingOffset { sv.contentOffset = o }
         // The bar's large title collapsing as the list scrolls changes its
@@ -268,7 +350,7 @@ final class PinnedRoom {
         var room = grown[id] ?? Grown(scroll: sv, added: 0)
         room.added += extra
         grown[id] = room
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if sv.writerHolds {
             guard let node = scrollingNode(of: sv) else { return }
             node.more.pinnedRoom = room.added
@@ -279,12 +361,55 @@ final class PinnedRoom {
         sv.contentInset.bottom += extra
     }
 
+    /// Replaces the writer-held reveal room for `sv` (LLP 1123, "The writer"): writes the exact
+    /// room needed for this reveal, or releases it at 0.
+    func set(_ sv: UIScrollView, to amount: CGFloat) {
+        let room = max(0, amount)
+        let id = ObjectIdentifier(sv)
+        if room <= 0.5 {
+            grown.removeValue(forKey: id)
+            #if os(iOS) || os(tvOS)
+            if let node = scrollingNode(of: sv), node.extras?.pinnedRoom != 0 {
+                node.more.pinnedRoom = 0
+                node.writeTerms()
+            }
+            #endif
+            return
+        }
+        grown[id] = Grown(scroll: sv, added: room)
+        #if os(iOS) || os(tvOS)
+        guard let node = scrollingNode(of: sv) else { return }
+        if abs((node.extras?.pinnedRoom ?? 0) - room) > 0.25 {
+            node.more.pinnedRoom = room
+            node.writeTerms()
+        }
+        #endif
+    }
+
+    /// Releases writer-held reveal rooms on scrollers no longer on the editor's reveal path.
+    func releaseWriterHeld(except keep: Set<ObjectIdentifier> = []) {
+        for (id, room) in grown where !keep.contains(id) {
+            guard let sv = room.scroll else {
+                grown.removeValue(forKey: id)
+                continue
+            }
+            guard sv.writerHolds else { continue }
+            grown.removeValue(forKey: id)
+            #if os(iOS) || os(tvOS)
+            if let node = scrollingNode(of: sv), node.extras?.pinnedRoom != 0 {
+                node.more.pinnedRoom = 0
+                node.writeTerms()
+            }
+            #endif
+        }
+    }
+
     /// The keyboard went: each scroller keeps the inset it had, and an offset
     /// that was past its end goes back to it.
     func release() {
         for room in grown.values {
             guard let sv = room.scroll else { continue }
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
             if sv.writerHolds {
                 // The writer keeps the offset in the range its insets give once the room goes
                 if let node = scrollingNode(of: sv), node.extras?.pinnedRoom != 0 { node.more.pinnedRoom = 0; node.writeTerms() }
