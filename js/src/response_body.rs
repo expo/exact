@@ -1,12 +1,42 @@
 //! A native body read is its own continuation so a waiting socket never blocks the JS thread.
-use crate::{HostState, ModuleTurn};
-use exact_runner::{response_body::ResponseBody, Outcome, Request};
+use crate::HostState;
+use exact_runner::{response_body::ResponseBody, Dispatch, Outcome, Reply, Request, Work};
 use std::collections::HashMap;
+use std::sync::mpsc::{channel, Sender};
+
+struct BodyPull;
+impl exact_runner::HostWork for BodyPull {}
+
+struct Live {
+    reader: ResponseBody,
+    worker: Option<Sender<Reply>>,
+}
+
+impl Live {
+    // One worker per consumed body, reused across pulls. A waiting socket must
+    // not hold the ordered lane behind a later HTTP mutation.
+    fn worker(&mut self) -> std::io::Result<Sender<Reply>> {
+        if let Some(worker) = &self.worker {
+            return Ok(worker.clone());
+        }
+        let (send, receive) = channel::<Reply>();
+        let reader = self.reader.clone();
+        std::thread::Builder::new()
+            .name("exact-fetch-body".into())
+            .spawn(move || {
+                while let Ok(reply) = receive.recv() {
+                    reply.send(reader.read());
+                }
+            })?;
+        self.worker = Some(send.clone());
+        Ok(send)
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Bodies {
     pub opening: Option<ResponseBody>,
-    live: HashMap<u64, ResponseBody>,
+    live: HashMap<u64, Live>,
     pulls: HashMap<u64, Pull>,
 }
 struct Pull {
@@ -16,15 +46,28 @@ struct Pull {
 impl Bodies {
     pub fn close(&mut self, id: u64) {
         if let Some(body) = self.live.remove(&id) {
-            body.cancel();
+            body.reader.cancel();
         }
     }
-    pub fn take(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
+    fn claim(&mut self, token: u64) -> Option<u64> {
         let pull = self.pulls.get_mut(&token)?;
         if std::mem::replace(&mut pull.claimed, true) {
             return None;
         }
-        let body = self.live.get(&pull.id).cloned();
+        Some(pull.id)
+    }
+    pub fn dispatch(&mut self, token: u64) -> Option<Dispatch> {
+        let id = self.claim(token)?;
+        let worker = self.live.get_mut(&id).and_then(|body| body.worker().ok());
+        Some(Dispatch::Run(Work::Later(Box::new(move |reply| {
+            if let Some(worker) = worker {
+                let _ = worker.send(reply);
+            }
+        }))))
+    }
+    pub fn take(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
+        let id = self.claim(token)?;
+        let body = self.live.get(&id).map(|body| body.reader.clone());
         Some(Box::new(move || match body {
             Some(reader) => reader.read(),
             None => Outcome::Failed {
@@ -47,7 +90,7 @@ impl Bodies {
 impl Drop for Bodies {
     fn drop(&mut self) {
         for reader in self.live.values() {
-            reader.cancel();
+            reader.reader.cancel();
         }
     }
 }
@@ -60,7 +103,13 @@ pub(crate) fn door(
         let body = state.bodies.opening.take().ok_or("missing response body")?;
         let id = state.next_key;
         state.next_key += 1;
-        state.bodies.live.insert(id, body);
+        state.bodies.live.insert(
+            id,
+            Live {
+                reader: body,
+                worker: None,
+            },
+        );
         return Ok(Some(id.to_string()));
     }
     let id = arg.parse::<u64>().map_err(|_| "invalid response body")?;
@@ -77,9 +126,10 @@ pub(crate) fn door(
             .bodies
             .pulls
             .insert(ticket, Pull { id, claimed: false });
-        state
-            .requests
-            .push((ticket, Request::continuation::<ModuleTurn>(ticket)));
+        state.requests.push((
+            ticket,
+            Request::continuation::<BodyPull>(ticket).independent(16 * 1024),
+        ));
     }
     Ok(None)
 }

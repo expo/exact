@@ -216,6 +216,9 @@ impl DataSource for Module {
     }
 
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
+        if let Some(dispatch) = self.host.bodies.dispatch(token) {
+            return dispatch;
+        }
         if let Some(dispatch) = self.host.secrets.dispatch(token) {
             return dispatch;
         }
