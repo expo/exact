@@ -188,10 +188,15 @@ package final class BlockHost {
         (container as? BlockView)?.laidOut = { [weak self, weak node, weak container] in
             guard let self, let node, let container, self.entries[node.id]?.node === node, node.superview === container else { return }
             self.sample(node, in: container)
-            // A layout that moved only the band (a toolbar shown at the same size) tells the update alone
-            if self.presenter?.session?.ownerLayout == true, !self.pending.isEmpty { self.tell([]) }
+            // A layout that moved only the band (a toolbar shown at the same size) tells the update alone and rewrites
+            // its scrollers against the container's new safe area.
+            if self.presenter?.session?.ownerLayout == true, !self.pending.isEmpty {
+                self.tell([])
+                self.presenter?.ownerTerms.rewrite(in: container)
+            }
         }
         tell([(node.id, block)], placements: [(node.id, placement)], shows: placeholder ? [(node.id, true)] : [])
+        if presenter.session?.ownerLayout == true { presenter.ownerTerms.rewrite(in: container) }
     }
 
     /// @ref LLP 1123 D3, D9 — an owner's local insets: its container's safe

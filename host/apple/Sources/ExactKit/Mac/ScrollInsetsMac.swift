@@ -62,7 +62,7 @@ package struct ScrollInsetsMac: Equatable {
     /// D14's hold on a scroll view, from the writer's first write to its release: what the view had
     /// before, which the release gives back, and the last write's inputs, which `rewrite` writes again.
     package final class Claim {
-        fileprivate let adjusts: Bool, content: NSEdgeInsets, scrollers: NSEdgeInsets
+        package let adjusts: Bool, content: NSEdgeInsets, scrollers: NSEdgeInsets
         /// Whether a zoom placed the content insets when the writer first wrote: they were its placement, not the view's own.
         fileprivate let zoomed: Bool
         fileprivate weak var owner: NSView?
@@ -215,6 +215,22 @@ package struct ScrollInsetsMac: Equatable {
 
     private static func edgeInsets(_ edges: [CGFloat]) -> NSEdgeInsets {
         NSEdgeInsets(top: edges[0], left: edges[3], bottom: edges[2], right: edges[1])
+    }
+}
+
+extension NSScrollView {
+    /// Whether D14's writer holds the scroll view: from its first write (`ScrollInsetsMac.claim`) the writer alone
+    /// writes its adjustment and insets, and the host's other writers leave it (LLP 1123 D14). Under the owner layout
+    /// the writer holds a box's scroll view (`ChainingScrollView`) from its creation and after it lets it go, so that
+    /// no other writer changes what the writer's claim finds or gives back; the document's viewport (`PageScrollView`)
+    /// only from its first write.
+    package var writerHolds: Bool {
+        ScrollInsetsMac.claim(of: self) != nil || ownerLayoutScroller
+    }
+
+    /// Whether it is a box's scroll view in a session under the owner layout.
+    private var ownerLayoutScroller: Bool {
+        (self as? ChainingScrollView)?.pointerOwner?.presenter?.session?.ownerLayout == true
     }
 }
 #endif

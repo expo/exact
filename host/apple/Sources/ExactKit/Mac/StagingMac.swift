@@ -61,15 +61,18 @@ extension Presenter {
                 views[id]?.applyProps(set: op.props, clear: op.clear)
             case .style:
                 guard let v = views[id] else { continue }
-                let color = v.style["text_color"]
+                let color = v.style["text_color"], old = v.style
                 v.applyStyle(v.presented(op.style))
                 v.refreshPressInheritance()
+                ownerTerms.styleChanged(id, from: old, to: v.style)
                 if v.surface != nil { v.applySurface() }
                 if v.style["text_color"] != color { session?.noteAppearance(v) }
             case .children: placeChildren(op, reparented: &reparented)
             case .frame:
                 guard let v = views[id] else { continue }
+                let old = v.frame
                 applyFrame(v, NSRect(x: op.x, y: op.y, width: op.w, height: op.h))
+                if v.scroll != nil, !NSEqualRects(v.frame, old) { ownerTerms.noteMoved(id) }
             case .flow: views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])
             case .content:
                 guard let v = views[id] else { continue }

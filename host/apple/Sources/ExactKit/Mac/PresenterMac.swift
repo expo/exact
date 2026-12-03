@@ -1178,6 +1178,7 @@ package final class Presenter {
                 v.applyStyle(v.presented(op.style))
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
+                ownerTerms.styleChanged(id, from: old, to: v.style)
                 if v.surface != nil { v.applySurface() }
                 // Paint motion re-sends a style per frame (LLP 1055.000 D6);
                 // a view that paints in an appearance of its own says so
@@ -1217,7 +1218,9 @@ package final class Presenter {
                 placeChildren(children, mounted: mounted, in: root, reparented: &reparented)
             case .frame:
                 guard let v = views[id] else { continue }
+                let old = v.frame
                 applyFrame(v, NSRect(x: op.x, y: op.y, width: op.w, height: op.h))
+                if v.scroll != nil, !NSEqualRects(v.frame, old) { ownerTerms.noteMoved(id) }
             case .fieldContent:
                 views[id]?.applyFieldContent(op)
             case .content:
@@ -1244,7 +1247,7 @@ package final class Presenter {
         if let stage { retirePlainDescendants(stage, retiring: &retired) }
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
-        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone) }
+        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone) }
         fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
         for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })

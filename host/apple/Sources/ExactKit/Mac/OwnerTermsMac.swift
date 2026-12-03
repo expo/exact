@@ -27,12 +27,57 @@ package final class OwnerTermsMac {
         }
     }
 
-    /// Writes the scrollers whose terms the batch changed, ancestors first, since a scroller's band is read in the view
-    /// its ancestors' writes have placed.
+    /// A scroller whose authored inset rows changed without new kernel terms is queued to write again at batch end.
+    func styleChanged(_ id: UInt32, from old: NodeStyle, to next: NodeStyle) {
+        guard terms[id] != nil, ScrollInsetsMac.Rows(style: old) != ScrollInsetsMac.Rows(style: next) else { return }
+        if queuedSet.insert(id).inserted { queued.append(id) }
+    }
+
+    /// A scroller whose frame moved without new kernel terms is queued so its band in its owner is read at its new frame.
+    func noteMoved(_ id: UInt32) {
+        guard terms[id] != nil else { return }
+        if queuedSet.insert(id).inserted { queued.append(id) }
+    }
+
+    /// Writes `id` immediately if the kernel has already given it terms (e.g. when it first enters a window).
+    func writeIfHeld(_ id: UInt32) {
+        guard terms[id] != nil else { return }
+        write(id)
+    }
+
+    /// Writes the scrollers whose terms or authored rows the batch changed, ancestors first, since a scroller's band
+    /// is read in the view its ancestors' writes have placed.
     func writeScrollers() {
         guard !queued.isEmpty else { return }
         let ids = queued
         (queued, queuedSet) = ([], [])
+        write(ids: ids)
+    }
+
+    /// Rewrites every claimed scroller inside `owner` against `owner`'s current safe area, ancestors first.
+    func rewrite(in owner: NSView) {
+        guard !terms.isEmpty else { return }
+        let ids = terms.keys.filter { presenter.views[$0]?.isDescendant(of: owner) == true }
+        if !ids.isEmpty { write(ids: ids) }
+    }
+
+    /// Rewrites every claimed scroller against its owner's current safe area, ancestors first.
+    func rewriteAll() {
+        guard !terms.isEmpty else { return }
+        write(ids: Array(terms.keys))
+    }
+
+    /// Retired nodes drop any stored terms so a reused id starts clean.
+    func forget(all ids: Set<UInt32>) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            terms.removeValue(forKey: id)
+            queuedSet.remove(id)
+        }
+        queued.removeAll { ids.contains($0) }
+    }
+
+    private func write(ids: [UInt32]) {
         let depth = { (id: UInt32) -> Int in
             guard let view = self.presenter.views[id] else { return 0 }
             return sequence(first: view as NSView, next: { $0.superview }).reduce(0) { n, _ in n + 1 }

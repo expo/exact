@@ -86,11 +86,71 @@ final class OwnerUpdateMacTests: XCTestCase {
         XCTAssertGreaterThan(safe, 0, "under the title bar")
         let deadline = Date().addingTimeInterval(5)
         while ScrollInsetsMac.claim(of: sv) == nil, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
-        XCTAssertNotNil(ScrollInsetsMac.claim(of: sv), "the writer holds it")
+        let claim = try XCTUnwrap(ScrollInsetsMac.claim(of: sv), "the writer holds it")
+        XCTAssertTrue(sv.writerHolds)
+        XCTAssertTrue(NSEdgeInsetsEqual(claim.scrollers, NSEdgeInsetsZero),
+                      "the claim finds the zero scroller insets it was made with: no chrome writer changed them first")
         XCTAssertEqual(sv.convert(sv.bounds, to: container).minY, 0, accuracy: 0.5, "it reaches the container's top")
         XCTAssertEqual(list.convert(list.bounds, to: container).minY, safe, accuracy: 0.5, "its box lies below the title bar")
         XCTAssertFalse(sv.automaticallyAdjustsContentInsets)
         XCTAssertEqual(sv.contentInsets.top, safe, accuracy: 0.5, "its content starts below the bar")
+    }
+
+    /// Under the owner layout a box scroller is held by D14's writer from creation and after release, rewrites when
+    /// its authored scroll-inset rows change without new kernel terms, and rewrites against its container's new safe
+    /// area when window chrome (a toolbar) grows at the same window size (LLP 1123 D14).
+    func testUnderTheOwnerLayoutAScrollerIsHeldFromCreationAndRewrittenOnStyleAndChromeChanges() throws {
+        let source = """
+            component App
+              state bumped = false
+              action bump
+                bumped = true
+              view
+                column
+                  column testId="pane" -exact-safe-area-ignore="container" height="100%"
+                    scroll testId="list" -exact-scroll-content-inset=(bumped ? "18 0 0 0" : "0 0 0 0") flex=1 min-height=0
+                      button press=bump testId="bump" height=40
+                        text "Bump"
+                      column height=1000
+            """
+        let (s, _, container, window) = try owner(ownerLayout: true, source: source)
+        let list = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "list" })
+        let sv = try XCTUnwrap(list.scroll)
+        let safe = container.safeAreaInsets.top
+        XCTAssertGreaterThan(safe, 0, "under the title bar")
+        XCTAssertTrue(sv.writerHolds, "held from creation under the owner layout")
+        let deadline = Date().addingTimeInterval(5)
+        while ScrollInsetsMac.claim(of: sv) == nil, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        let claim = try XCTUnwrap(ScrollInsetsMac.claim(of: sv))
+        XCTAssertTrue(NSEdgeInsetsEqual(claim.scrollers, NSEdgeInsetsZero), "creation baseline kept untouched")
+        XCTAssertEqual(sv.contentInsets.top, safe, accuracy: 0.5)
+
+        // Changing an authored scroll-inset row rewrites the scroller without new kernel terms.
+        let bump = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "bump" })
+        s.presenter.press(bump.id)
+        let rowDeadline = Date().addingTimeInterval(5)
+        while abs(sv.contentInsets.top - (safe + 18)) > 0.5, Date() < rowDeadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(sv.contentInsets.top, safe + 18, accuracy: 0.5, "authored row change rewrites the scroller")
+
+        // Showing a toolbar grows the container's safe area while the pane ignores the band (terms stay unchanged).
+        window.toolbar = NSToolbar(identifier: "mac-writer-claim")
+        window.toolbar?.isVisible = true
+        window.contentView?.layoutSubtreeIfNeeded()
+        let taller = container.safeAreaInsets.top
+        XCTAssertGreaterThan(taller, safe, "toolbar deepens the band")
+        let chromeDeadline = Date().addingTimeInterval(5)
+        while abs(sv.contentInsets.top - (taller + 18)) > 0.5, Date() < chromeDeadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(sv.contentInsets.top, taller + 18, accuracy: 0.5, "chrome change rewrites against the new band")
+
+        // Releasing the claim restores the zero creation baseline, and writerHolds keeps legacy chrome writers off.
+        ScrollInsetsMac.release(sv)
+        XCTAssertTrue(sv.writerHolds, "remains held after release under the owner layout")
+        sv.tile()
+        XCTAssertTrue(NSEdgeInsetsEqual(sv.scrollerInsets, NSEdgeInsetsZero), "legacy chrome writer leaves it after release")
     }
 
     /// The session's update on AppKit (LLP 1123 D2): its band is the session view's safe area, the title bar over a

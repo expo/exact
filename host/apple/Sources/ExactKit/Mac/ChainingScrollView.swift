@@ -154,6 +154,11 @@ package final class ChainingScrollView: NSScrollView {
         pointerOwner?.fitScroll()
     }
 
+    package override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, let node = pointerOwner { node.presenter?.ownerTerms.writeIfHeld(node.id) }
+    }
+
     package override func tile() {
         if let owner = pointerOwner, userInterfaceLayoutDirection != owner.userInterfaceLayoutDirection {
             userInterfaceLayoutDirection = owner.userInterfaceLayoutDirection
