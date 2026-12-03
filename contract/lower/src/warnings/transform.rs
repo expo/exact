@@ -12,6 +12,7 @@ use crate::LowerError;
 use contract_syntax::{Attr, BinOp, Expr, Node, Owner, Span, StyleDecl, TemplatePart, UnOp};
 use contract_types::Checked;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 struct Ancestor {
     target: usize,
@@ -123,7 +124,10 @@ impl<'a> Walk<'a> {
         for node in nodes {
             match node {
                 Node::Element {
-                    attrs, children, ..
+                    attrs,
+                    children,
+                    panel,
+                    ..
                 } => {
                     let rows =
                         width::rows(attrs, self.styles).unwrap_or_else(|| attrs.iter().collect());
@@ -140,7 +144,7 @@ impl<'a> Walk<'a> {
                     {
                         continue;
                     }
-                    if has(attrs, "transformgeometry") && has(attrs, "transformrelease") {
+                    if has(attrs, "transformrelease") {
                         if let Some(a) = attr(attrs, "transformDragFor") {
                             if let Some(target) = self.target(&a.value) {
                                 self.bindings.push(Binding {
@@ -171,7 +175,12 @@ impl<'a> Walk<'a> {
                         });
                         self.next += 1;
                     }
-                    self.nodes(children);
+                    // A tab panel's children are an arm, which owns the state
+                    // of the components used in it (LLP 1075.003 §9.14).
+                    match panel {
+                        Some(tag) => self.arm(*tag, false, children, false, None),
+                        None => self.nodes(children),
+                    }
                     if id.is_some() {
                         self.ancestors.pop();
                     }
@@ -374,13 +383,16 @@ impl<'a> Walk<'a> {
                     }
                 }
             }
-            Expr::Member(e, _, _)
-            | Expr::Unary(_, e, _)
+            Expr::Member(e, _, _) => self.collect_dependencies(e, out),
+            Expr::Unary(_, e, _)
             | Expr::Some(e, _)
             | Expr::NamedArg(_, e, _)
             | Expr::Typed(e, _, _) => self.collect_dependencies(e, out),
-            Expr::Binary(_, a, b, _)
-            | Expr::Let {
+            Expr::Binary(_, a, b, _) => {
+                self.collect_dependencies(a, out);
+                self.collect_dependencies(b, out);
+            }
+            Expr::Let {
                 value: a, body: b, ..
             } => {
                 self.collect_dependencies(a, out);
@@ -523,7 +535,7 @@ fn read(value: &Expr, resolve: &impl Fn(&str) -> Option<Expr>) -> Option<Expr> {
         Expr::Some(value, _) => Expr::Some(Box::new(read(value, resolve)?), span),
         Expr::Typed(value, _, _) => return read(value, resolve),
         Expr::Member(base, field, _) => {
-            Expr::Member(Box::new(read(base, resolve)?), field.clone(), span)
+            Expr::Member(Arc::new(read(base, resolve)?), field.clone(), span)
         }
         Expr::Template(parts, _) => {
             let mut result = Vec::new();
@@ -599,7 +611,7 @@ fn read(value: &Expr, resolve: &impl Fn(&str) -> Option<Expr>) -> Option<Expr> {
             };
             match known {
                 Some(value) => Expr::Bool(value, span),
-                None => Expr::Binary(*op, Box::new(a), Box::new(b), span),
+                None => Expr::Binary(*op, a.into(), b.into(), span),
             }
         }
         _ => return None,

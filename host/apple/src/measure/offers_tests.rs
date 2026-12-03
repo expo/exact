@@ -454,6 +454,9 @@ mod storage {
             && actual.atoms_len == expected.atoms_len
             && actual.faces_len == expected.faces_len
             && actual.natural == expected.natural
+            && actual.has_markup_line_height_ratio == expected.has_markup_line_height_ratio
+            && actual.markup_line_height_ratio.to_bits()
+                == expected.markup_line_height_ratio.to_bits()
             && same_run(&actual.strut, &expected.strut)
             && !actual.runs.is_null();
         if probe.exact {
@@ -526,12 +529,14 @@ mod storage {
                 text: source.as_str().into(),
                 style,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             },
             TextRun {
                 text: "".into(),
                 style: strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             },
         ];
@@ -567,6 +572,10 @@ mod storage {
                 box_shift: 0.0,
                 inline_start: 0.0,
                 inline_end: 0.0,
+                clone_start: 0.0,
+                clone_end: 0.0,
+                join_start: 0.0,
+                join_end: 0.0,
             },
             CRun {
                 text: "".as_ptr(),
@@ -595,6 +604,10 @@ mod storage {
                 box_shift: 0.0,
                 inline_start: 0.0,
                 inline_end: 0.0,
+                clone_start: 0.0,
+                clone_end: 0.0,
+                join_start: 0.0,
+                join_end: 0.0,
             },
         ];
         let widths = [
@@ -664,6 +677,8 @@ mod storage {
                 faces: "".as_ptr(),
                 faces_len: 0,
                 natural: 0,
+                has_markup_line_height_ratio: 0,
+                markup_line_height_ratio: 0.0,
             },
             calls: 0,
             exact: true,

@@ -16,8 +16,10 @@ final class NavigationRulesTests: XCTestCase {
         _ = NSApplication.shared
         let p = Presenter()
         defer { p.reset() }
-        func apply(_ ops: [[String: Any]]) {
-            p.apply(batchFixture(ops: ops, timers: false, motion: false, clock: nil, error: nil))
+        func apply(_ ops: [[String: Any]], segments: [SegmentGroup]? = nil) {
+            var batch = batchFixture(ops: ops, timers: false, motion: false, clock: nil, error: nil)
+            batch.segmentGroups = segments
+            p.apply(batch)
         }
         apply([
             ["op": "create", "id": 1, "kind": "view", "props": ["accessibilityRole": "tablist"]],
@@ -29,7 +31,7 @@ final class NavigationRulesTests: XCTestCase {
             ["op": "children", "id": 3, "ids": [5]],
             ["op": "children", "id": 1, "ids": [2, 3]],
             ["op": "roots", "ids": [1]],
-        ])
+        ], segments: [SegmentGroup(id: 1, kind: .segmented, members: [2, 3], reports: true)])
         let owner = try XCTUnwrap(p.views[1]), icon = try XCTUnwrap(p.views[4])
         let segments = try XCTUnwrap(owner.subviews.first { $0 is NSSegmentedControl } as? NSSegmentedControl)
         for name in ["airpodsmax", "exact.nonexistent.symbol", "", "airpodsmax"] {
@@ -711,23 +713,27 @@ final class MacShortcutTests: XCTestCase {
         }
     }
 
-    func testOptionMatchesProducedCharactersAndDoesNotMatchDeadKeys() {
+    func testOptionMatchesUnoptionedOutsideEditorAndPreservesProducedCharacters() {
         let presenter = Presenter(), window = window(presenter)
         defer { window.close() }
-        let node = button(1, "Context", "Alt+c Alt+e", in: presenter)
+        let node = button(1, "Context", "Alt+c Alt+e Meta+Alt+k Shift+1", in: presenter)
         var presses = 0
         presenter.onPress = { _ in presses += 1 }
         let cedilla = event("ç", window: window, modifiers: .option, code: 8, ignoring: "c")
-        XCTAssertFalse(presenter.shortcuts.perform(cedilla))
-        XCTAssertFalse(presenter.shortcuts.perform(event("", window: window, modifiers: .option, code: 14, ignoring: "e")))
-        node.props["accessibilityKeyShortcuts"] = "Alt+ç"
         XCTAssertTrue(presenter.shortcuts.perform(cedilla))
-        XCTAssertEqual(presses, 1)
+        XCTAssertTrue(presenter.shortcuts.perform(event("", window: window, modifiers: .option, code: 14, ignoring: "e")))
+        XCTAssertTrue(presenter.shortcuts.perform(event("!", window: window, modifiers: .shift, code: 18, ignoring: "!")))
+        XCTAssertEqual(presses, 3)
+        node.props["accessibilityKeyShortcuts"] = "Alt+ç Meta+Alt+k"
+        XCTAssertTrue(presenter.shortcuts.perform(cedilla))
+        XCTAssertEqual(presses, 4)
         let editor = NSTextView(frame: .zero)
         presenter.root.addSubview(editor)
         XCTAssertTrue(window.makeFirstResponder(editor))
         XCTAssertFalse(presenter.shortcuts.perform(cedilla), "Option text still belongs to the editor")
-        XCTAssertEqual(presses, 1)
+        XCTAssertTrue(presenter.shortcuts.perform(event("˚", window: window, modifiers: [.command, .option], code: 40, ignoring: "k")),
+                      "Meta+Alt commands still fire inside an editor")
+        XCTAssertEqual(presses, 5)
     }
 
     func testEditorKeepsTypingAndCompositionButPermitsDeclaredCommands() {
