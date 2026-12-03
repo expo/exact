@@ -6932,6 +6932,9 @@ following a finger that drags the scroller in an interactive `keyboardDismissMod
 that far above the keys: give a transcript its composer's height, and the keyboard
 and the composer go down together under the finger. Unsaid it is 0, as in UIKit and
 SwiftUI; Android and the web read no padding.
+Besides `"on-drag"` and `"interactive"`, a scroller's `keyboardDismissMode` takes
+`"on-drag-with-accessory"` and `"interactive-with-accessory"`, UIKit's accessory modes
+on iOS; Android reads them as `"on-drag"` and `"interactive"`.
 
 `exactViewport().pointer` and `.hover` are CSS's `pointer` (`fine`, `coarse`,
 `none`) and `hover` (`hover`, `none`) for the primary input: the web's media
