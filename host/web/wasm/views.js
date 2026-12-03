@@ -5,6 +5,7 @@ import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseUR
 import { send } from "./commit.js";
 import { attach } from "./input.js";
 import { loadOnce } from '../load-once.js';
+import { openPopover } from '../navigation.js';
 
 export function appSource(el, name, value, then) {
   const p = picker().then((m) => m.appURL(value)).then((url) => {
@@ -553,7 +554,7 @@ export function applyProps(el, set, clear, adopting = false) {
               return;
             }
             const p = liveById(el.getAttribute(name) ?? "");
-            if (p && !p.matches(":popover-open")) {
+            if (p && !openPopover(p)) {
               return [p, el];
             }
           });

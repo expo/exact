@@ -1,3 +1,4 @@
+import { withOpenPopovers } from "./facts.js";
 const opening = [];
 // an open dialog's or popover's `exactOpened` is when it opened, so the greatest is on top (input-glue.js's menu)
 let order = 0, stamping = false;
@@ -20,7 +21,7 @@ export function stampOpenings() {
     e.target.exactOpened = ++order;
     for (let i = opening.length - 1; i >= 0; i--) {
       const target = opening[i].target;
-      if (!target.matches("dialog:modal,:popover-open")) {
+      if (!target.matches(withOpenPopovers("dialog:modal"))) {
         target.exactOpened = ++order;
       }
     }
@@ -29,7 +30,7 @@ export function stampOpenings() {
 }
 // Structural reads retain the front modal and presentations opened after it.
 export function modalLayers() {
-  const top = [...document.querySelectorAll("dialog:modal,:popover-open")];
+  const top = [...document.querySelectorAll(withOpenPopovers("dialog:modal"))];
   const modals = top.filter((el) => el.matches("dialog:modal"));
   const front = Math.max(0, ...modals.map((el) => el.exactOpened ?? 0));
   return modals.length ? top.filter((el) => (el.exactOpened ?? 0) >= front) : null;

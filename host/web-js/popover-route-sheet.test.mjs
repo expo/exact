@@ -64,6 +64,8 @@ async function presented(dir, browser, engineLabel, { unsupported = false, back 
       });
     }
     const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
     if (back) {
       await page.goto(server.url.href);
       await page.getByTestId('open').click();
@@ -85,7 +87,10 @@ async function presented(dir, browser, engineLabel, { unsupported = false, back 
     }
     await page.waitForFunction(() => !document.querySelector('[data-testid="route-pick"]:not([data-exiting])'), null, { timeout: 5000 });
     const live = await page.evaluate(() => !document.querySelector('[data-testid="route-home"]')?.closest('[inert]'));
-    return { ...shown, dismissed: true, live };
+    // The page beneath takes a press again: it opens the route anew
+    await page.getByTestId('open').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="route-pick"]:not([data-exiting])')?.getAttribute('role') === 'dialog');
+    return { ...shown, dismissed: true, live, reopened: true, errors };
   } finally {
     server.stop(true);
   }
@@ -109,7 +114,7 @@ for (const engine of ['chromium', 'webkit', 'firefox']) test(`a popover route is
       expect(compiled.status, compiled.stderr).toBe(0);
       seen[kind] = await presented(dir, browser, engine, { unsupported: kind === 'fallback' });
     }
-    expect(seen.modal).toMatchObject({ presentation: 'modal', anchor: null, role: 'dialog', modal: 'true', homeInert: true, open: false, dismissed: true, live: true });
+    expect(seen.modal).toMatchObject({ presentation: 'modal', anchor: null, role: 'dialog', modal: 'true', homeInert: true, open: false, dismissed: true, live: true, reopened: true, errors: [] });
     expect(seen.popover).toEqual({ ...seen.modal, presentation: 'popover', anchor: 'missing' });
     // Where the browser cannot present a popover, the route whose anchor is there is the sheet too, and Escape and the
     // browser's Back each take it away

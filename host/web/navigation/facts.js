@@ -28,6 +28,11 @@ export const knowsPopoverOpen = () => PopoverOpen ??= globalThis.CSS?.supports?.
 let TopLayer;
 /** The boxes in the top layer, which the viewport contains whatever their ancestors (CSS Position 4, "Top layer"), as a
  * selector of the pseudo-classes this browser knows: a list with one it does not know matches nothing and throws. */
+/** Whether `el` is an open popover: none is where the browser does not know `:popover-open`. */
+export const openPopover = (el) => !!el && knowsPopoverOpen() && el.matches(":popover-open");
+/** The selector list `selector` and, where the browser knows `:popover-open`, `popovers` too. */
+export const withOpenPopovers = (selector, popovers = ":popover-open") => (knowsPopoverOpen() ? `${selector},${popovers}` : selector);
+
 export const topLayer = () => TopLayer ??= [":popover-open", ":modal", ":fullscreen"].filter((p) => globalThis.CSS?.supports?.(`selector(${p})`) ?? true).join(", ");
 
 /** Whether a box with the computed style `s` is the containing block of its fixed descendants, and so of its absolute

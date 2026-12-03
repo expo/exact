@@ -29,53 +29,9 @@ pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
         // A clear is unsaid, as `auto` is (selection.rs): no declaration, so the
         // page's sheet decides.
         UserSelect => {}
-        // Their values write nothing (css.rs, LLP 1123 D4, D8, D11 to D14), so neither does a clear.
-        ScrollContentInsetTop
-        | ScrollContentInsetRight
-        | ScrollContentInsetBottom
-        | ScrollContentInsetLeft
-        | ScrollVerticalIndicatorInsetsTop
-        | ScrollVerticalIndicatorInsetsRight
-        | ScrollVerticalIndicatorInsetsBottom
-        | ScrollVerticalIndicatorInsetsLeft
-        | ScrollHorizontalIndicatorInsetsTop
-        | ScrollHorizontalIndicatorInsetsRight
-        | ScrollHorizontalIndicatorInsetsBottom
-        | ScrollHorizontalIndicatorInsetsLeft
-        | SafeAreaExtendBoundsTop
-        | SafeAreaExtendBoundsRight
-        | SafeAreaExtendBoundsBottom
-        | SafeAreaExtendBoundsLeft
-        | ScrollInsetAdjustment
-        | ScrollIndicatorAdjustment
-        | SafeAreaTrack
-        | SafeAreaAspectFit
-        | ScrollEdgeEffectSoft
-        | ScrollEdgeEffectHard
-        | ScrollEdgeEffectHidden
-        | SafeAreaReach
-        | SafeAreaReachEdges
-        | SafeAreaExtend
-        | SafeAreaIgnore
-        | SafeAreaIgnoreAlign
-        | SafeAreaBar
-        | LayoutMarginTop
-        | LayoutMarginRight
-        | LayoutMarginBottom
-        | LayoutMarginLeft
-        | LayoutMarginLeading
-        | LayoutMarginTrailing
-        | LayoutMarginsPreserved
-        | LayoutMarginsFromSafeArea
-        | LayoutMarginsMinimum
-        | AdditionalSafeAreaTop
-        | AdditionalSafeAreaRight
-        | AdditionalSafeAreaBottom
-        | AdditionalSafeAreaLeft
-        | SafeAreaPaddingTop
-        | SafeAreaPaddingRight
-        | SafeAreaPaddingBottom
-        | SafeAreaPaddingLeft => {}
+        // Their values write nothing (css.rs), so neither does a clear: the first root's aspect fit (LLP 1123 D16)
+        // and the route clearance opt-out, which the web, clearing no route, has no use for (D17)
+        SafeAreaAspectFit | SafeArea => {}
         // The absent part uses the shell's platform placeholder fallback.
         PlaceholderColor => out.push_str("--exact-placeholder-color:initial;"),
         // And the platform's dim beneath a dialog.
