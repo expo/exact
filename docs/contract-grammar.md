@@ -2754,7 +2754,8 @@ wherever the router has somewhere to go, and `"back"`, `"forward"` or `"none"`
 withholds the rest. Bind it when the app's own Back and Forward go less far
 than its router's visits (a palette open over the page, a history capped at so
 many visits). On macOS a way withheld is no swipe AppKit tracks, so no
-`historyswipe` either, and no Go ▸ Back or Forward or mouse side button; the
+`historyswipe` either, and no Go ▸ Back or Forward or mouse side button (Command-Left and Command-Right
+run Go ▸ Back and Forward while each item is enabled and the focus is not in an editable text view or field); the
 web's history is the browser's, and the other hosts ignore it. Transform geometry/release
 bindings are required as a pair. See
 [`handler_arity`](../contract/analyze/src/lib.rs) and the corresponding corpus/tests.
