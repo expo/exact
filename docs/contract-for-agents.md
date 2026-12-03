@@ -8948,7 +8948,8 @@ component. A UIKit title-only bar item supports active `color`; image bar items
 and per-item segments do not. Remove the unsupported properties.
 Other native controls refuse state parts.
 A node's own part whose state it never writes (`:disabled` with no
-`disabled`) is warned of (`lower-state-dead`).
+`disabled`) is warned of (`lower-state-dead`). A component's state part is
+warned of only when no use of the component can enter that state.
 
 A native control takes `accent-color` and, a field, the design's `Field`,
 `FieldText` and `placeholder` roles, where its host honours them: the
