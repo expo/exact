@@ -753,6 +753,9 @@ states. This gives the editor three responsibilities:
   "submit on Return": a form submitting on it submits on a tap away from the
   field (an eye, a "Forgot password?"). Submit on Return with `submit`, which
   runs on Return alone, after the commit (and never for an IME's Return).
+  On iOS, Return in a field whose `enterkeyhint` is `next` moves the focus to the next
+  field, unless the submit action already moved the focus (a `focus("id")` on another
+  field or a `blur()`): then the focus stays where the action put it.
 
 For a live filter, assign the accepted text in
 `input`, including when it equals the previous value. For example:
