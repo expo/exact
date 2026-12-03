@@ -1812,7 +1812,9 @@ it from the same bytes. A target directory that has compiled nothing starts
 with the registry crates this machine has compiled, and an app's also with the
 checkout's own crates (runner, kernel, hosts) another app naming that checkout
 compiled, when the app builds in its own `target/` (`~/.cache/exact/kept-crates`; Cargo decides which it can use, and a
-crate edited, pulled or switched since compiles again, across Apple, Android, Linux and Windows development-trust builds). An app's own crates are
+crate edited, pulled or switched since compiles again, across Apple, Android, Linux and Windows development-trust builds).
+A generation copies one target directory's units from
+`<profile>/build/<package>/<hash>/` with their fingerprints, outputs and times. An app's own crates are
 never kept; a build with `CARGO_TARGET_DIR` set keeps no crates, since such a target may be
 shared, and takes only registry crates; a checkout unused for 14 days, or gone, is forgotten,
 `EXACT_KEEP_CHECKOUT=0` (`EXACT_APPLE_KEEP_CHECKOUT=0`) keeps registry crates only, and `EXACT_KEPT_CRATES=0` disables the store. Delete either
@@ -2436,8 +2438,10 @@ iOS simulator, then a macOS library. A route whose xcframework has no slice
 for it, or whose probe does not compile, load or run, falls through to the
 next. The simulator route uses the simulator `--sim` or `EXACT_SIM` names,
 else a booted one, else boots one and shuts it down again, which needs an
-installed iOS runtime. When every route fails, an archive or a `--release`
-build stops; a development build warns and keeps the manifest's
+installed iOS runtime. A tvOS build has one route, an Apple TV simulator
+chosen the same way on an installed tvOS runtime: Swift compiled for a Mac
+leaves out what `#if os(tvOS)` holds. When every route fails, an archive or a
+`--release` build stops; a development build warns and keeps the manifest's
 roster. From the app's directory:
 
 ```sh
