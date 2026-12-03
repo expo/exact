@@ -2169,7 +2169,9 @@ The tools origin is a public bucket that `bun scripts/tools.mjs publish --watch`
 the producer's Mac, which holds the signing key. A checkout reads it at the public https URL
 that `scripts/tools.mjs` pins with the producer's public key; `EXACT_TOOLS_ORIGIN` names a
 mirror of it. Until both are pinned, nothing is downloaded, and a machine without Rust uses a
-set `bun scripts/tools.mjs keep` built. The origin keeps each commit's lookup for 90 days; an
+set `bun scripts/tools.mjs keep` built. A set that `keep` built and verified on this checkout wins over
+the checkout's fresh debug build. A fresh debug build still wins under `RUSTFLAGS`,
+`CARGO_ENCODED_RUSTFLAGS` or `CARGO_PROFILE_DEV_*`, and for `exact contract forma serve`. The origin keeps each commit's lookup for 90 days; an
 older checkout finds a set only among the newest, and only if its inputs are that set's.
 
 For a source build, the scoped setup installs the pinned stable and nightly Rust, the nightly's `rust-src`,
