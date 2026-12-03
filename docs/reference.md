@@ -5951,7 +5951,8 @@ a canvas's pixels go to a file (below).
 registers `board`: `app.ts` exports `surfaces`, each surface's name and its
 number of arguments, and `draw(surface, args, ctx, frame)`, which draws on `ctx`
 with `CanvasRenderingContext2D`'s names and returns `true` to be asked for
-another frame (LLP 1056).
+another frame (LLP 1056). As in Chrome, `ctx.font` holds a size to 10000px, and
+reads the size back with at most six significant digits.
 
 `args` holds the call's values in order, or an object by the argument names
 when the call names them (`surface=pin(at=spot, label=title)`). On every host
