@@ -906,7 +906,7 @@ export const classifications = [
     "The named host/painted source configures or constructs the current host, platform services or render backend. These entries create no independent durable completion owner.", [
     ["painted:host/painted/src/android_hint.rs", "colocate fast_thread input session"],
     ["painted:host/painted/src/android.rs",
-      "background_priority baked baked_canvas_surfaces baked_grants bind_assets console fast_cores fast_set Handle::send Handle::stop log redirect_stdio release_library_pages release_library_pages_after " +
+      "background_priority baked baked_app baked_canvas_surfaces baked_grants bind_assets console fast_cores fast_set Handle::send Handle::stop log redirect_stdio release_library_pages release_library_pages_after " +
       "release_module_pages_too section_begin section_end start trace"],
     ["painted:host/painted/src/app.rs",
       "boot_presenter boot_presenter_with_metal boot_scanout_presenter boot_window_presenter Config::from_bake Config::from_env Config::from_env_static Config::mark_the_persons_acts Config::headless " +
@@ -1284,7 +1284,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/top/overlay.rs", "Presenter::prepare_overlay"],
     ["painted:host/painted/src/presenter/top/select.rs", "Presenter::choose_option Presenter::is_select Presenter::present_select Presenter::select_plan Presenter::select_surface_key"],
     ["painted:host/painted/src/presenter/transform.rs", "Presenter::begin_transform_drag"],
-    ["painted:host/painted/src/presenter/typing.rs", "Presenter::bound_text Presenter::canvas_key Presenter::field_text_ref Presenter::focus_stop Presenter::key_pressed Presenter::key_shows_ring Presenter::root_hears_key Presenter::shown_boxes Presenter::step_focus"],
+    ["painted:host/painted/src/presenter/typing.rs", "Presenter::bound_text Presenter::canvas_key Presenter::field_text_ref Presenter::finish_field_edit Presenter::focus_stop Presenter::key_pressed Presenter::key_shows_ring Presenter::root_hears_key Presenter::shown_boxes Presenter::step_focus"],
     ["painted:host/painted/src/presenter/wheel.rs", "Presenter::desktop_scroll_focus Presenter::desktop_scroll_key Presenter::scroll_container_by"],
     ["painted:host/painted/src/surface_controls.rs",
       "Presenter::cancel_removed_controls Presenter::canvas_contact_target Presenter::control_input Presenter::control_press_focus Presenter::control_target " +
