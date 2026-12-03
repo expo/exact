@@ -5657,6 +5657,10 @@ Computed `url(#id)`, `path()` and `none` remain supported. A computed basic
 shape on native SVG is ignored with a host note. Use a basic shape on a
 surrounding box, or a `url(#id)` clip on the SVG element in `userSpaceOnUse`
 coordinates without percentages instead.
+`transition: clip-path`, and `all`, move a box's `path()` clip. Two clips with the
+same fill rule and the same commands move number by number. Any other pair,
+`none` and basic shapes included, changes at once. An SVG element refuses
+`clip-path` in its `transition`, and `@keyframes` refuse it; use a surrounding box.
 See [CSS Masking 1 §5](https://www.w3.org/TR/css-masking-1/#the-clip-path).
 
 A task has one `every(ms, action)`, `after(ms, action)`,
