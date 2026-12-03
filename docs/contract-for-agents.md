@@ -5133,7 +5133,11 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   of the header still projects. A title button keeps its contents; an authored Back
   replaces UIKit’s Back. Search or a header tablist can opt out on that element
   (a tab button alone does not opt its parent out of segments). Tabs retain their
-  panels and stacks; other styling alone does not opt a header out. On iOS 26 and
+  panels and stacks; other styling alone does not opt a header out. The `opacity`
+  of the header's heading, a box around it, its avatar or its subtitle (written,
+  bound, transitioned or driven by a scroll timeline) shows on the bar's title
+  without dimming the bar's buttons; the `header`'s own `opacity` does not dim the
+  bar. On iOS 26 and
   later neighbouring bar items share one glass capsule, as UIKit groups them;
   `buttonStyle="glass"` on a header button gives that item a capsule of its own
   (`sharesBackground = false`).
