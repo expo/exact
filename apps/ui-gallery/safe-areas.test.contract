@@ -18,10 +18,11 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   expect text "safe-toolbar-taps" == "The toolbar's button was pressed 1 time."
   back
   clock settle
-  // The toolbar's screen is gone, and the section's page is the top of the stack
   expect state nav.tabs.0.stack.length == 2
+  expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
   tap "safe-open-sheet"
   clock settle
+  expect focused "safe-done"
   expect text "inset-sheet" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
   tap "safe-done"
   clock settle
@@ -30,18 +31,21 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   clock settle
   type "safe-search-field" "Row 1"
   clock settle
-  // Rows 10 to 19; the first row's label says what it shows, not its number
+  // Rows 10 to 19: the first row's label says what it shows, not its number
   expect text "safe-row-count" == "10 rows"
+  expect tree has "safe-row-12"
+  expect tree missing "safe-row-5"
   expect no failures
 
-// A section chosen in the sidebar while a scenario shows replaces the section and its scenario, and a scenario's
-// address opens it over its section's page
+// A scenario's address opens it over its section's page, and a section chosen in the sidebar while it shows
+// replaces the section and its scenario
 test "a section chosen over a scenario shows that section" on web
   size 1000x700
-  at "/demo/safe-areas"
+  at "/demo/safe-areas/toolbar"
   clock settle
-  tap "safe-open-toolbar"
-  clock settle
+  expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
+  expect text "inset-toolbar" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
   tap "sidebar-typography"
   clock settle
   expect text "intro-typography" == "Sizes, weights, scripts, decorations and changing text."

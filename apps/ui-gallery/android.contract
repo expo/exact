@@ -72,7 +72,7 @@ component AndroidGallery
   action openSafe(name: string)
     nav = push(nav, path("safe", "safe-areas", name))
   action follow(url: string)
-    nav = url.startsWith("/demo/safe-areas/") ? open(nav, url) : top(nav).name == "safe" and url.startsWith("/demo/") ? replace(back(nav), url) : top(nav).name == "demo" ? replace(nav, url) : go(nav, url)
+    nav = url.startsWith("/demo/") ? open(nav, url) : go(nav, url)
   view
     main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" background-color="light-dark(#ffffff, #121212)" color="light-dark(#1d1b20, #e6e1e5)"
       for e in stack(nav) key=e.id

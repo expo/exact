@@ -98,7 +98,7 @@ component SafeAreasIndex
           text "Toolbar"
 
       text "Scrolling, lists and the keyboard" role="heading" aria-level=2 class=SafeHeading
-      text "A scroller that meets the bars takes them as its content inset: its first row rests below the bar and scrolls under it. A list insets its rows from a reference UIKit chooses. A toolbar on the keyboard rides the keys." class=SafeNote
+      text "A scroller that meets the bars takes them as its content inset: its first row rests below the bar and scrolls under it. A list insets its rows from a reference UIKit chooses. The keyboard covers the screen's foot without changing its safe area; UI Gallery's page resizes for the keys, so what sits at its foot stays above them." class=SafeNote
       column class=SafeButtons
         button press=open("scroll") testId="safe-open-scroll"
           text "Scroll view"
@@ -122,7 +122,7 @@ component SafeAreasIndex
           text "Edge-attached sheet"
         button press=open("inspector") testId="safe-open-inspector"
           text "Inspector"
-      text "In a compact width on iOS the first popover adapts to a sheet and the second stays a popover." class=SafeNote padding-top=4
+      text "In a compact width on iOS the first popover adapts to a sheet and the second stays a popover; Android shows both as sheets." class=SafeNote padding-top=4
       column class=SafeButtons justify-content="space-between"
         button id="safe-anchor-start" press=open("popover-start") testId="safe-open-popover-start"
           text "Adapt to sheet"
@@ -130,7 +130,7 @@ component SafeAreasIndex
           text "Keep popover"
 
       text "Panes and tabs" role="heading" aria-level=2 class=SafeHeading
-      text "Two arranged panes each have the safe area of the edges they meet. A tab bar adds its height to its screens' bottom inset; UI Gallery has no tab bar, and Duo Lab, whose screens are tabs, shows one." class=SafeNote
+      text "Two arranged panes each have the safe area of the edges they meet. A tab bar adds clearance on the edge where UIKit places it: the bottom on a phone, a side where the bar stands vertically. UI Gallery has no tab bar; Duo Lab, whose screens are tabs, shows one." class=SafeNote
       column class=SafeButtons
         button press=open("panes") testId="safe-open-panes"
           text "Arranged panes"
@@ -138,7 +138,6 @@ component SafeAreasIndex
       text "Not shown yet" role="heading" aria-level=2 class=SafeHeading
       text "A box's own safe area where a bar covers only part of it, and the safe-area padding, extra insets and bars an app declares, come with Exact's next layout and are not on this page yet." class=SafeNote testId="safe-not-yet"
 
-// One scenario: a route the section pushes or presents
 component SafeAreaScenario
   props
     scenario: string
@@ -160,7 +159,7 @@ component SafeAreaScenario
   derive presented = scenario == "cover" or sheet or panes
   derive pushed = scenario == "large-title" or scenario == "transparent-bar" or scenario == "search" or scenario == "toolbar" or scenario == "scroll" or scenario == "list" or scenario == "keyboard"
   derive title = scenario == "large-title" ? "Navigation bar" : scenario == "transparent-bar" ? "Transparent bar" : scenario == "search" ? "Search" : scenario == "toolbar" ? "Toolbar" : scenario == "scroll" ? "Scroll view" : scenario == "list" ? "List insets" : scenario == "keyboard" ? "Keyboard" : scenario == "cover" ? "Full-screen cover" : scenario == "sheet" ? "Sheet" : scenario == "form" ? "Form sheet" : scenario == "page" ? "Page sheet" : scenario == "edge" ? "Edge-attached sheet" : scenario == "inspector" ? "Inspector" : popover ? "Popover" : panes ? "Arranged panes" : "No such scenario"
-  derive how = scenario == "sheet" ? "On a phone, drag the sheet between its medium and large heights, or turn it, and watch the numbers follow." : scenario == "edge" ? "Turn the phone: in a compact height the sheet stays attached to the bottom edge." : scenario == "form" or scenario == "page" ? "On an iPad a form sheet is a centered card and a page sheet a wider one; on an iPhone both are sheets." : scenario == "inspector" ? "In a wide window on iOS 26 and later the inspector is a column beside the page; in a narrow one it is a sheet." : popover ? "In a compact width on iOS this popover is what its button said; elsewhere it is a popover where the host has one." : ""
+  derive how = scenario == "sheet" ? (host == "ios" or host == "android" ? "Drag the sheet between its medium and large heights, or turn the phone, and watch the numbers follow." : "On a phone the sheet has a medium and a large height; this host opens it at one.") : scenario == "edge" ? "On an iPhone, turn it: in a compact height the sheet stays attached to the bottom edge." : scenario == "form" or scenario == "page" ? "On an iPad in a regular width a form sheet is a centered card and a page sheet a wider one; on an iPhone both are sheets." : scenario == "inspector" ? "In a wide window on iOS 26 and later the inspector is a column beside the page; in a narrow one it is a sheet." : popover ? "In a compact width on iOS this popover is what its button said; Android shows it as a sheet, and other hosts as a popover where they have one." : ""
   derive rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].filter(n => query == "" or rowLabel(n).toLowerCase().includes(query.toLowerCase()))
   action toggleBars()
     hideBars = not hideBars
@@ -196,7 +195,8 @@ component SafeAreaScenario
         scroll id=`safe-scroll-${scenario}` flex=1 min-height=0 testId="safe-scroll"
           column padding=16 row-gap=12
             HostNote(host=host)
-            InsetReadout(label="The toolbar adds its height to the bottom inset", id=scenario)
+            InsetReadout(label="This screen's safe area", id=scenario)
+            text (host == "ios" ? "UIKit's toolbar adds its height to the bottom inset." : "UIKit adds a toolbar's height to the bottom inset; where the toolbar is laid out in the screen's flow, as on the web, the inset leaves it out.") class=SafeNote
             text (taps == 0 ? "The toolbar's button has not been pressed." : `The toolbar's button was pressed ${taps} ${taps == 1 ? "time" : "times"}.`) class=SafeNote font-variant-numeric="tabular-nums" testId="safe-toolbar-taps"
             for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] key=n
               column class=Stripe background-color=(n % 2 == 0 ? "light-dark(#f2f2f7, #1c1c1e)" : "transparent")
@@ -214,14 +214,14 @@ component SafeAreaScenario
               button press=toggleEdge testId="safe-edge"
                 text (edgeHard ? "A soft top edge (iOS 26 and later)" : "A hard top edge (iOS 26 and later)")
             for n in rows key=n
-              column class=Stripe background-color=(n % 2 == 0 ? "light-dark(#f2f2f7, #1c1c1e)" : "transparent")
+              column class=Stripe background-color=(n % 2 == 0 ? "light-dark(#f2f2f7, #1c1c1e)" : "transparent") testId=`safe-row-${n}`
                 text rowLabel(n)
             if scenario == "search"
               text `${rows.length} ${rows.length == 1 ? "row" : "rows"}` class=SafeNote font-variant-numeric="tabular-nums" testId="safe-row-count"
       if scenario == "transparent-bar"
         scroll id=`safe-scroll-${scenario}` flex=1 min-height=0 width="100%" testId="safe-scroll"
           column height=320 padding-top="calc(var(--exact-safe-area-inset-top) + 8px)" padding-left=16 padding-right=16 justify-content="flex-start" background-image="repeating-linear-gradient(135deg, #5ac8fa 0px, #5ac8fa 16px, #007aff 16px, #007aff 32px)" testId="safe-hero"
-            text "The picture starts under the bar; this caption starts below it, padded by the top inset" color="#ffffff" background-color="#000000b3" padding=8 border-radius=8 align-self="flex-start" font-weight=600
+            text (authoredHeader ? "This host lays its header out above the picture; on iOS the picture starts under the bar" : "The picture starts under the bar; this caption starts below it, padded by the top inset") color="#ffffff" background-color="#000000b3" padding=8 border-radius=8 align-self="flex-start" font-weight=600
           column padding=16 row-gap=12
             HostNote(host=host)
             InsetReadout(label="The screen clears none of its top, so the picture pads by the inset", id=scenario)
@@ -261,7 +261,7 @@ component SafeAreaScenario
             text "Full-screen cover" role="heading" aria-level=1 font-size=28 font-weight=700
             text "It covers the window, so its safe area is the window's: the status bar, the camera's housing and the home indicator. Its background reaches the glass, and what it holds pads by the inset." class=SafeNote
             HostNote(host=host)
-            InsetReadout(label="The window's safe area", id=scenario)
+            InsetReadout(label="Its safe area", id=scenario)
             column class=SafeButtons
               if host == "ios"
                 button press=toggleBars testId="safe-hide-bars"
@@ -280,11 +280,10 @@ component SafeAreaScenario
           scroll id=`safe-scroll-${scenario}` height="100%" flex=1 testId="safe-pane-primary"
             column padding=16 padding-left="calc(var(--exact-safe-area-inset-left) + 16px)" padding-right="calc(var(--exact-safe-area-inset-right) + 16px)" row-gap=12
               HostNote(host=host)
-              InsetReadout(label="The primary pane's safe area", id="primary")
-              text "UIKit arranges the two panes on iOS 27.1 and later, each with the safe area of the edges it meets; elsewhere CSS lays them out side by side or stacked, and both read this screen's." class=SafeNote
+              InsetReadout(label="Read in the primary pane", id="primary")
+              text "UIKit arranges the two panes on iOS 27.1 and later, each with the safe area of the edges it meets, and on a closed iPhone Duo shows the primary pane alone. Elsewhere CSS lays them out side by side, and both read this screen's numbers." class=SafeNote
           scroll id="safe-pane-secondary-scroll" height="100%" flex=1 testId="safe-pane-secondary"
             column padding=16 padding-left="calc(var(--exact-safe-area-inset-left) + 16px)" padding-right="calc(var(--exact-safe-area-inset-right) + 16px)" row-gap=12
-              InsetReadout(label="The secondary pane's safe area", id="secondary")
+              InsetReadout(label="Read in the secondary pane", id="secondary")
 
-// A row's label in the scroll, search and navigation bar scenarios, which the search filters by
 fn rowLabel(n: number): string = n == 1 ? "The first row rests below the bar" : n == 20 ? "The last row rests above the home indicator" : `Row ${n}`

@@ -82,7 +82,7 @@ component UIGallery
   // A section chosen while one shows replaces it, as a sidebar's row does; any other location (the
   // browser's Back to the list) goes there
   action follow(url: string)
-    nav = url.startsWith("/demo/safe-areas/") ? open(nav, url) : top(nav).name == "safe" and url.startsWith("/demo/") ? replace(back(nav), url) : top(nav).name == "demo" and url.startsWith("/demo/") ? replace(nav, url) : go(nav, url)
+    nav = url.startsWith("/demo/") ? open(nav, url) : go(nav, url)
   view
     main viewport-fit="cover" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" background-color="light-dark(#ffffff, #000000)" color="light-dark(#111827, #f3f4f6)"
       for e in stack(nav) key=e.id
