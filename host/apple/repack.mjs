@@ -178,7 +178,6 @@ export function verifyBakedBytecode(baked, compat, bytecode, { requireReceipt = 
   }
 }
 
-/** Loadable iOS frameworks a store-level 0 production build embeds only when `graph.loads` names them (build.mjs). */
 /** Whether the base executable's recorded SDK load command (`LC_BUILD_VERSION`) agrees with `designRequiresCompatibility`. */
 export function designCompatibilityRefusal(compatible, sdks) {
   const majorMinor = (v) => v ? String(v).split('.').slice(0, 2).map(Number).join('.') : null;
