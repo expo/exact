@@ -7351,7 +7351,10 @@ module's bytecode into the executable, so an edit to the Contract or the TypeScr
 compiles no Rust; there `module.rs` has no `REVISION`. With a store (`"A"`), a signed update carries the module pair under
 `typescript/` (`app.module.json`, `app.hbc`); it needs the binary's TypeScript runtime
 and exactly its grants. An app with both a TypeScript and a Rust module still sets its
-`deploy.store` entries to `"0"`: signed delivery of both is not implemented.
+`deploy.store` entries to `"0"`: signed delivery of both is not implemented. The exception
+is a composed app whose embedded Rust (`rustMode` `"off"`) owns no Contract sources: it
+takes signed TypeScript updates, and its Rust stays bound by `dataCrate` in the
+compatibility cohort.
 
 The web crate links `exact-js-web`, not Hermes. Include the generated constants
 and artifacts, then use the host macro's factory and paired-artifact arguments:
