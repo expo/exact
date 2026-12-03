@@ -507,53 +507,31 @@ fn a_none_and_a_blank_arm_lower() {
     assert!(js.contains("[[null,4],[700,\"\"],[700,4]]"), "{js}");
 }
 
-/// @ref LLP 1123 D17 — a node whose rows the classes hold, not its inline style, is marked for the safe-area executor
-/// where they let an axis scroll or read an observation: an arm set that writes `overflow-y`, a static scroller and a
-/// static reader each, a node with neither not at all, and a static reader with scrolling arms both.
+/// @ref LLP 1123 D17 — a safe-area form the browser has no counterpart for writes nothing on the web, and the build
+/// warns for it, declared alone or bound; a form with one, as a runtime custom property, is written without a warning.
 #[test]
-fn class_held_scrollers_and_readers_are_marked_for_the_safe_area_executor() {
-    let (arm, why) = refusals("column overflow-y=(s == \"a\" ? \"auto\" : \"visible\")");
-    assert!(why.is_empty(), "{why:?}");
-    let arm = arm.js;
-    assert!(
-        arm.contains("setAttribute(\"data-exact-safe-area\",\"scroller\")"),
-        "{arm}"
+fn a_safe_area_form_without_a_browser_counterpart_is_warned_for() {
+    let warned = |node: &str| {
+        let (out, _) = refusals(node);
+        (out.warnings.iter())
+            .filter(|w| w.contains(exact_web::css::NO_BROWSER_FORM))
+            .count()
+    };
+    // The ignore sets its alignment's row too, and the inset each edge's
+    assert_eq!(
+        warned("column -exact-safe-area-ignore=\"container bottom\""),
+        2
     );
-    let (scroller, _) = refusals("column overflow-y=\"auto\"");
-    assert!(
-        scroller.js.contains("data-exact-safe-area") && scroller.js.contains("scroller"),
-        "{}",
-        scroller.js
+    assert_eq!(
+        warned("column overflow-y=\"scroll\" -exact-scroll-content-inset=\"10 0 30 0\""),
+        4
     );
-    let (reader, _) = refusals("column padding-top=\"var(--exact-safe-area-inset-top)\"");
-    assert!(
-        reader.js.contains("data-exact-safe-area") && reader.js.contains("reader"),
-        "{}",
-        reader.js
+    assert_eq!(
+        warned("column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")"),
+        2
     );
-    let (plain, _) = refusals("column padding-top=\"8px\"");
-    assert!(!plain.js.contains("data-exact-safe-area"), "{}", plain.js);
-    // A static reader whose arms switch `overflow-y`: the arms' one write keeps the class's `reader`
-    let (both, why) = refusals(
-        "column padding-top=\"var(--exact-safe-area-inset-top)\" overflow-y=(s == \"a\" ? \"auto\" : \"visible\")",
+    assert_eq!(
+        warned("column padding-top=\"var(--exact-safe-area-inset-top)\""),
+        0
     );
-    assert!(why.is_empty(), "{why:?}");
-    assert!(
-        both.js
-            .contains("setAttribute(\"data-exact-safe-area\",\"reader scroller\")"),
-        "{}",
-        both.js
-    );
-}
-
-#[test]
-fn safe_area_marks_read_the_style_text() {
-    use crate::safe_area::{reads, scrolls};
-    assert!(
-        scrolls("overflow-y:auto;height:10px")
-            && scrolls("overflow:hidden scroll")
-            && scrolls("overflow-x:hidden")
-    );
-    assert!(!scrolls("overflow:clip") && !scrolls("overflow:visible") && !scrolls("color:red"));
-    assert!(reads("padding-top:var(--exact-keyboard-inset-bottom,0px)") && !reads("color:red"));
 }

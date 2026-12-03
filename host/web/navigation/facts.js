@@ -1,7 +1,7 @@
 // @ref LLP 1123 D6 — what the web answers a geometry fact from, on both targets (web-js `facts.js`, the wasm target's
 // `geometry-glue.js`): an element's border box as the browser draws it, transforms and scroll offsets above it counted.
-/** `el`'s drawn border box, its size and its frame in `space`: the document's (`"owner"`, outside every owner, which
- * every box is until the web's owners exist), the viewport's (`"window"`) or the border box of `node` (`"node"`), the
+/** `el`'s drawn border box, its size and its frame in `space`: the document's (`"owner"`, as the web reports no owner's
+ * space, D17), the viewport's (`"window"`) or the border box of `node` (`"node"`), the
  * frame `null` there where `node` has no box or it or an ancestor of it is transformed, since a bounding rectangle
  * does not recover its own coordinates; `null` where `el` is gone or has no box. */
 export function drawnBox(el, space, node) {

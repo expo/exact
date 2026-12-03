@@ -1,11 +1,12 @@
-//! @ref LLP 1123 D4, D8, D9, D11 to D14, D16 — the rows the web writes no CSS for yet, as on the web
-//! host: a page's ignored regions, insets, margins, reach, scroll insets, tracking and aspect fit
-//! wait for the web's owners (D17).
+//! @ref LLP 1123 D17 — the safe-area forms the browser has no counterpart for, which the web writes
+//! no CSS for, as the web host's `css.rs` skips them: D4's ignore, D8's declared margins, D9's
+//! tracking, D11's reservations, D12's bars, D13's reach and extension, D14's scroll insets and edge
+//! effects, and D16's aspect fit.
 
 use exact_kernel::StyleId;
 
-/// Whether `id` is one of LLP 1123's rows the web leaves to its owners.
-pub(super) fn unwritten(id: StyleId) -> bool {
+/// Whether `id` is one of LLP 1123's rows the browser has no counterpart for.
+pub(crate) fn unwritten(id: StyleId) -> bool {
     matches!(
         id,
         StyleId::ScrollContentInsetTop

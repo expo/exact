@@ -31,6 +31,11 @@ pub struct Skipped {
     pub reason: &'static str,
 }
 
+/// Why the web writes nothing for a form the browser has no counterpart for
+/// (LLP 1123 D17).
+pub const NO_BROWSER_FORM: &str =
+    "the browser has no counterpart for this safe-area form, so the web writes none (LLP 1123 D17)";
+
 /// A hairline for a page without a kernel: the shell's custom property at
 /// one device pixel (LLP 1115.000 D10.3).
 pub const HAIRLINE: &str = "var(--exact-hairline, 1px)";
@@ -619,14 +624,15 @@ pub(crate) fn css_text_in(
             // boundary's tuple (LLP 1121 D7): nothing to write, none skipped (F30).
             (StyleId::RotateAxis | StyleId::TranslateZ | StyleId::TranslatePercent, _) => {}
             (StyleId::Mode, _) => {}
-            // @ref LLP 1123 D4 — no host chrome covers a page the browser
-            // lays out: nothing is cleared, so there is nothing to turn off.
-            (StyleId::SafeArea | StyleId::SafeAreaIgnore | StyleId::SafeAreaIgnoreAlign, _) => {}
-            // @ref LLP 1123 D8, D11 to D14 — not CSS, and not written yet: a page's
-            // margins, reservations, bars, reach and scroll insets wait for the
-            // web's owners (D17)
+            // @ref LLP 1123 §"What it replaces" — main's route clearance
+            // opt-out: the web clears no route for it to turn off.
+            (StyleId::SafeArea, _) => {}
+            // @ref LLP 1123 D17 — the forms the browser has no counterpart
+            // for: nothing is written, and the build says so
             (
-                StyleId::ScrollContentInsetTop
+                StyleId::SafeAreaIgnore
+                | StyleId::SafeAreaIgnoreAlign
+                | StyleId::ScrollContentInsetTop
                 | StyleId::ScrollContentInsetRight
                 | StyleId::ScrollContentInsetBottom
                 | StyleId::ScrollContentInsetLeft
@@ -671,7 +677,10 @@ pub(crate) fn css_text_in(
                 | StyleId::SafeAreaPaddingBottom
                 | StyleId::SafeAreaPaddingLeft,
                 _,
-            ) => {}
+            ) => skipped.push(Skipped {
+                row: id,
+                reason: NO_BROWSER_FORM,
+            }),
             // Where a grouped row's separator starts (index.html), and which
             // way a leading symbol moves it, inherited as the direction is.
             (StyleId::Direction, RowValue::Enum(dir)) => {
@@ -1020,8 +1029,8 @@ fn spell_property(out: &mut String, id: StyleId) {
         // runtime's zoom module reads from the element's own style.
         StyleId::MinZoom => return out.push_str("--exact-min-zoom"),
         StyleId::MaxZoom => return out.push_str("--exact-max-zoom"),
-        // @ref LLP 1123 D9 — the safe area where a box is, as an author
-        // sets it: index.html registers each as an inherited length.
+        // @ref LLP 1123 D17 — an owner's band, as an author sets it for
+        // what the box holds: a custom property its subtree inherits.
         StyleId::LocalInsetTop => return out.push_str("--exact-safe-area-inset-top"),
         StyleId::LocalInsetRight => return out.push_str("--exact-safe-area-inset-right"),
         StyleId::LocalInsetBottom => return out.push_str("--exact-safe-area-inset-bottom"),

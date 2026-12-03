@@ -64,7 +64,6 @@ mod svg_lengths;
 mod symbols;
 mod timelines;
 
-use exact_web::document::safe_area;
 use std::process::ExitCode;
 
 /// An empty directory `<name>-<pid>` under the temp dir, removed when dropped.

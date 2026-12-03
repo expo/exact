@@ -156,7 +156,7 @@ const geometryAbsent = { available: false, generation: 0, size: null, frame: nul
  * draws it, the document's outside every owner, the viewport's for `"window"` and a node's border box's for `"node"`,
  * `none` there where that node or an ancestor of it is transformed, since a bounding rectangle does not recover its
  * own coordinates; unavailable where the element is gone or has no box. The quantities only a native host has, and the observations and
- * margins until the web's owners report them (D17), are `none`. An answer the layout moves is answered again in a
+ * margins, which reach the web's boxes through CSS (D17), are `none`. An answer the layout moves is answered again in a
  * commit of its own, its `generation` the number of the layout it reads, and so is one a scroll moves, compared once a
  * frame after it. At D6's bound of eight such commits in a row the answers hold until a layout with another cause: a
  * commit, a resize of the window, a scroll or the person's input. What continues a correction's chain instead is

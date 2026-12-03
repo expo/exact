@@ -1,5 +1,5 @@
-// @ref LLP 1123 D9 — `var(--exact-safe-area-inset-*)` on the web: registered
-// lengths that inherit, the document's `env()` at the root, and the neutral
+// @ref LLP 1123 D17 — `var(--exact-safe-area-inset-*)` on the web: custom
+// properties that inherit, the document's `env()` at the root, and the neutral
 // look's sheet's own (none at its top; none at all as a wide window's card).
 // Chrome's safe-area override stands in for a phone's insets. LLP 1123 D5:
 // an author's custom properties, as css.rs writes them, read as the kernel
@@ -30,6 +30,7 @@ beforeAll(() => {
           <div id="fallback" style="margin-top:var(--missing, calc(10% + 2px));height:var(--gap)"></div>
           <div style="--exact-safe-area-inset-top:30px;width:100px"><div id="capture" style="height:var(--top);width:var(--w)"></div></div>
         </div>
+        <div id="keys" style="padding-bottom:var(--exact-keyboard-inset-bottom, 7px)"></div>
         <div id="bound" data-row="--gap: calc(1px /*;*/ + 11px); --a\\?: 9px"><div id="bound-reader" style="height:var(--gap, 1px);width:var(--a\\?, 1px)"></div></div>
       </div>
       <script type="module">
@@ -56,6 +57,7 @@ test('a box reads its container\'s insets, a sheet\'s its own, and an author\'s 
         ['fallback', ['marginTop', 'height']],
         ['capture', ['height', 'width']],
         ['bound-reader', ['height', 'width']],
+        ['keys', ['paddingBottom']],
       ].map(([id, props]) => {
         const s = getComputedStyle(document.getElementById(id));
         return [id, props.map(p => parseFloat(s[p]))];
@@ -65,6 +67,9 @@ test('a box reads its container\'s insets, a sheet\'s its own, and an author\'s 
     // capture holds the declaring box's inset, not the nearer override's 30; a percentage is the reader's own; the JS
     // target's updater writes a bound row, a comment and an escaped name among it
     const custom = { fallback: [22, 8], capture: [47, 50], 'bound-reader': [12, 9] };
+    // The keyboard's is Chromium's `keyboard-inset-height` (LLP 1123 D17), 0 with no keys over the page, not the
+    // reader's fallback
+    custom.keys = [0];
     // Narrow: the page reads env(); the sheet starts below the status bar and reaches the bottom.
     // An author's own value, as css.rs writes it, is what its subtree reads.
     expect(await read(390)).toEqual({ page: [47, 34, -47], sheet: [0, 34, 0], own: [42, 34, -42], ...custom });
