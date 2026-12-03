@@ -2790,8 +2790,12 @@ action stroke(e: PointerEvent)
 canvas surface=ink(points) pointerdown=begin pointermove=stroke touch-action="none"
 ```
 
-A `contextmenu` (a right-click, a long press) offers the same record: on a Mac
-and in a browser on one it comes on the button's down, after its `pointerdown`.
+A `contextmenu` (a right-click, a long press) offers the same record. On Linux
+and Windows it comes on the secondary button's release, after its `pointerup`,
+with `button` 2, `buttons` 0 and the point in each listener's own box; a release
+whose press the host no longer held (after Escape or a lost pointer) opens no
+menu. On a Mac and in a browser on one it comes on the button's down, after its
+`pointerdown`.
 A Control-click there is a secondary click too: where a `contextmenu` or
 `contextPopover` answers it, it holds the primary button and Control, and
 nothing presses. A secondary click in a modal dialog reaches an ancestor's
