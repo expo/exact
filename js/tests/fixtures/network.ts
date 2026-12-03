@@ -28,6 +28,35 @@ async function read(origin: string, path: string, method: string): Promise<strin
   grants: "net.fetch http:\nfs.read app:/data\nfs.write app:/data\n",
   async answer(source: string, args: unknown[], _store: unknown, storage: any) {
     const origin = String(args[0]);
+    if (source === "readBody") {
+      const response = await fetch(origin + "/body", { cache: "no-store" });
+      const reader = response.body!.getReader();
+      await fetch(origin + "/head-" + response.status);
+      const first = await reader.read();
+      await fetch(origin + "/first-" + first.value![0]);
+      const tail: number[] = [];
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        tail.push(...chunk.value);
+      }
+      return { text: tail.join(","), order: "" };
+    }
+    if (source === "cancelBody") {
+      const controller = new AbortController();
+      const response = await fetch(origin + "/body", { cache: "no-store", signal: controller.signal });
+      const reader = response.body!.getReader();
+      if (args[1] === "abort") {
+        await reader.read();
+        const pending = reader.read().then(() => { throw new Error("cancelled read resolved"); }, error => error);
+        await fetch(origin + "/abort");
+        controller.abort(new Error("stopped"));
+        if ((await pending) !== controller.signal.reason) throw new Error("lost abort reason");
+      } else {
+        await reader.cancel();
+      }
+      return { text: String(response.status), order: "" };
+    }
     if (source === "batch") {
       const values = await Promise.all(Array.from({ length: Number(args[1]) }, (_, i) =>
         read(origin, String(i), String(args[2]))));

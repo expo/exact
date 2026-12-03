@@ -276,6 +276,73 @@ fn result(text: &str, order: &str) -> Value {
     Value::record(vec![Value::str(text), Value::str(order)])
 }
 
+#[test]
+fn fetch_exposes_the_head_and_first_byte_before_eof() {
+    let server = Server::start();
+    let (mut runner, executor) = boot(
+        &server,
+        r#"component App
+  resource result = readBody("ORIGIN") as shape Result
+  view
+    text result.text
+"#,
+    );
+    submit(&mut runner, &executor);
+    let peer = std::thread::spawn(move || {
+        let arrival = server.take(1).pop().unwrap();
+        assert_eq!(arrival.path, "body");
+        let mut body = arrival.stream;
+        body.write_all(b"HTTP/1.1 201 Created\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 4\r\nConnection: close\r\n\r\nA").unwrap();
+        for path in ["head-201", "first-65"] {
+            let mut ack = server
+                .arrivals
+                .recv_timeout(LIMIT)
+                .unwrap_or_else(|_| panic!("waiting for /{path} before EOF"));
+            assert_eq!(ack.path, path);
+            ack.stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        }
+        body.write_all(b"B\0\xff").unwrap();
+    });
+    settle(&mut runner, &executor);
+    peer.join().unwrap();
+    assert_eq!(runner.resource("result"), Some(&result("66,0,255", "")));
+}
+
+#[test]
+fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
+    for method in ["abort", "cancel"] {
+        let server = Server::start();
+        let (mut runner, executor) = boot(
+            &server,
+            &format!(
+                r#"component App
+  resource result = cancelBody("ORIGIN", "{method}") as shape Result
+  view
+    text result.text
+"#
+            ),
+        );
+        submit(&mut runner, &executor);
+        let mut stream = server.take(1).pop().unwrap().stream;
+        stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 10\r\nConnection: close\r\n\r\nA").unwrap();
+        let peer = std::thread::spawn(move || {
+            if method == "abort" {
+                let mut ack = server.take(1).pop().unwrap();
+                assert_eq!(ack.path, "abort");
+                ack.stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            }
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0, "{method}");
+        });
+        settle(&mut runner, &executor);
+        assert_eq!(runner.resource("result"), Some(&result("404", "")));
+        peer.join().unwrap();
+    }
+}
+
 fn numbers(count: usize) -> String {
     (0..count)
         .map(|i| i.to_string())
