@@ -68,7 +68,9 @@ impl Kernel {
         let slot = (self.arena.slot_of(view)).ok_or(LayoutError::UnknownView(view))?;
         let refused =
             || -> KernelError { LayoutError::HostBlock("the host gave no candidate").into() };
-        let snap = |v: f32| ((v / limits.pixel).round() * limits.pixel).clamp(0.0, limits.most);
+        // Up to the next device pixel, past what floating point leaves over a whole one
+        let up = |v: f32| (v / limits.pixel - 1e-3).ceil() * limits.pixel;
+        let snap = |v: f32| up(v).clamp(0.0, limits.most);
         let first = candidate(snap(limits.seed)).ok_or_else(refused)?;
         self.check_host_block(slot, first.block)?;
         self.check_owner_update(view, &first.update)?;
@@ -90,7 +92,8 @@ impl Kernel {
                 let content = k.fit_content_height(key).ok_or_else(refused)?;
                 let clear = k.arena.blocks.cleared(slot);
                 let need = clear[0] + measure.margin[0] + content + measure.margin[2] + clear[2];
-                let natural = ((need - c.below) / limits.pixel).round() * limits.pixel;
+                // Rounded up, so the content is held whole
+                let natural = up((need - c.below).max(0.0));
                 let m = natural.clamp(0.0, limits.most);
                 let settled = (m - x).abs() <= limits.pixel / 2.0
                     && !k.arena.observations.unsettled_under(&k.arena, slot);
@@ -116,14 +119,18 @@ impl Kernel {
                     last = None;
                 }
                 arranged = Some(grid);
-                let stepped = crate::kernel::observe::step(
-                    x,
-                    m,
-                    last,
-                    limits.most,
-                    limits.pixel / 2.0,
-                    spent,
-                );
+                // A first sample, or the first since the arrangement changed, substitutes, whatever the round
+                let stepped = match last {
+                    Some(_) => crate::kernel::observe::step(
+                        x,
+                        m,
+                        last,
+                        limits.most,
+                        limits.pixel / 2.0,
+                        spent,
+                    ),
+                    None => m,
+                };
                 last = Some((x, m - x));
                 let stepped = snap(stepped);
                 if tried

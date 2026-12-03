@@ -697,8 +697,8 @@ impl<D: DataSource> Presenter<D> {
                 // In device pixels, as a fit's values are (LLP 1123 D7)
                 let scale = self.brush.scale.max(1.0);
                 let h = (self.sheet_allocation_height(sheet) * scale).round() / scale;
-                // At its fitted stop a sheet's content root fixes its width only, so a container unit for height
-                // looks further out (D7, D16)
+                // At its fitted stop a sheet's block is at most its maximum, its content taking its own height, so a
+                // container unit for height looks further out (D2, D7, D16)
                 let fitted = (sheet.words.get(sheet.at))
                     .is_some_and(|w| w.iter().any(|w| w == "fit-content"))
                     && (h - sheet.heights[sheet.at]).abs() < 0.5 / scale;
@@ -706,7 +706,7 @@ impl<D: DataSource> Presenter<D> {
                     tactic: Default::default(),
                     width: BlockAxis::Is(width),
                     height: match fitted {
-                        true => BlockAxis::AtMost(h),
+                        true => BlockAxis::AtMost(sheet.heights[sheet.heights.len() - 1].max(h)),
                         false => BlockAxis::Is(h),
                     },
                 }

@@ -534,7 +534,7 @@ impl SheetSample {
 
     /// A fit's candidate `value` tall plus the `room` shown below it (the foot's inset, or a keyboard's lift where
     /// the page overlays the keys), within `most`, at the page's foot, `x` across and `width` wide, the detent leaving
-    /// out the foot's inset, `below` (LLP 1123 D7): its height at most the allocation, as a fitted stop's is, and
+    /// out the foot's inset, `below` (LLP 1123 D7): its block at most the sheet's maximum, as a fitted stop's is, and
     /// under the owner layout its band in its update, else in its cover.
     pub(super) fn candidate(
         &self,
@@ -546,10 +546,12 @@ impl SheetSample {
     ) -> exact_kernel::FitCandidate {
         let height = (value + room).clamp(1.0, most + room);
         let y = self.viewport - height;
+        // At most the sheet's maximum, as D2 gives a fitted sheet's block, so the content takes its own height and a
+        // percentage or container unit for height reads no candidate
         let block = HostBlock {
             tactic: Default::default(),
             width: BlockAxis::Is(width),
-            height: BlockAxis::AtMost(height),
+            height: BlockAxis::AtMost(most + room),
         };
         let (update, covers) = match self.owner_layout {
             true => (self.update((x, y, width, height), (x, y)), Vec::new()),
