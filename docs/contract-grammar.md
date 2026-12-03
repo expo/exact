@@ -1608,6 +1608,9 @@ it takes `true` or `false`, on a radio `true`. A target out of view is scrolled 
 A plain `tap` the host refuses as covered is scrolled into view again and pressed once more when that
 moved it (an Android keyboard leaving between the two gives the navigation bar its room back, which
 can park the target under it); one nothing scrolls clear is refused.
+On iOS and the Mac, a plain `tap` on page content outside an open modal dialog (a native sheet or a
+painted dialog) is refused: `view <id> is inert under the open modal dialog`. Sent again once the
+dialog has closed, the same `tap` runs.
 An input step ends with what it settled (an answer given in the input's turn,
 and its mutation's `then`; on a native host, not one given while another
 answer's storage is in flight, LLP 1097); otherwise the clock stands still between steps:
