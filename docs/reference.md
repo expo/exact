@@ -796,6 +796,11 @@ segment and an empty one is none: `notes://post/42?x=1`,
 fragment kept (LLP 1038 §3). Expo's `Linking.createURL("/post/42")` writes
 the three-slash form. Android matches the declared spelling and its lowercase form,
 and refuses a scheme declared in both `urlSchemes` and `protocol_handlers`.
+On the painted hosts (Android, Linux, Windows), a warm link that the app
+owns but that matches no route goes to the `notfound` route, with its query
+and fragment kept. A link is the app's under its web mount, on a verified
+link origin, in a `protocol_handlers` template or in a declared `urlSchemes`
+scheme. Any other URL is refused, and a cold one opens at the root.
 
 For packaged-only Apple registration, add `"distribution_only": true` to an
 entry, for example `{"protocol":"notes","url":"/open?u=%s","distribution_only":true}`.
