@@ -153,7 +153,7 @@ mod apply;
 mod live_time;
 pub mod midi;
 mod modules;
-pub use modules::{check_arrival_field, check_source_substitute, AppState};
+pub use modules::{check_arrival_field, check_source_substitute, source_answer_readers, AppState};
 mod calls;
 pub use calls::CallHow;
 mod module_seam;
@@ -658,6 +658,7 @@ pub struct Runner<D: DataSource> {
     /// The view whose event is being dispatched, stamped on the commands
     /// its action issues (LLP 1069.003 D3).
     input_source: Option<ViewId>,
+    own_input: Option<ViewId>, // the control whose `input` the last event was (`control_payload`)
     journal_start: usize,
     journal_echoed: std::cell::Cell<usize>,
     flow_warned: exact_kernel::SortedSet<exact_kernel::NodeKey>,
@@ -1047,6 +1048,7 @@ impl<D: DataSource> Runner<D> {
             share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,
+            own_input: None,
             journal_start: 0,
             journal_echoed: Default::default(),
             flow_warned: Default::default(),
@@ -1176,11 +1178,8 @@ impl<D: DataSource> Runner<D> {
     /// Append a line to the journal and nowhere else: an alert, which its
     /// own queue carries to the platform's log.
     pub(crate) fn journal_only(&mut self, line: String) {
-        self.journal.push_back(lines::stamped(self.now_ms, &line));
-        if self.journal.len() > JOURNAL_RING {
-            self.journal.pop_front();
-            self.journal_start += 1;
-        }
+        let (journal, start, now) = (&mut self.journal, &mut self.journal_start, self.now_ms);
+        lines::push_stamped(journal, start, JOURNAL_RING, now, &line);
     }
 
     /// Report unsupported auto-height flow once per leaf per boot.

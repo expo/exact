@@ -347,6 +347,18 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   `box-sizing="border-box"`, placed just before the edge it marks, and given
   `role="separator"` where it replaces an `hr`). An `hr` is a top border on the web, so it
   may vanish there the same way where it starts half a point down.
+- **A row that reads a layout region or a segment through `var()` loses its value.**
+  `padding-left="max(calc(var(--exact-safe-area-corners-inset-left) + 16px), 20px)"` compiles,
+  and the box has no left padding at all; `width="var(--exact-viewport-segment-width-0-0, 123px)"`
+  is 123 points on a folded Duo. Cause: `var(--exact-<region>-inset-*)` and
+  `var(--exact-viewport-segment-*)` are a box's own observations (LLP 1123 D10, D16), which a
+  native host does not give yet and the web leaves unavailable (D17). An unavailable value
+  takes its fallback, and with none the whole declaration is invalid. Fix: read the window's
+  `env()`: `env(-exact-safe-area-corners-inset-left)` here, and a segment where
+  `exactViewport()` reports two, as the [foldables recipe](recipes/foldables.md) does. Of the
+  owner's names for what `env()` reads, only `var(--exact-safe-area-inset-*)` is defined on
+  every host. **Candidate diagnostic.** (Duo Lab's `ReadingBody` and a probe on an iPhone Duo
+  simulator, iOS 27.1, and its `Head` in Chromium, 2026-12-02.)
 
 ## Lists and scrolling
 
@@ -778,6 +790,11 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   any view into it. The server's empty picture cannot distinguish a locked
   screen from a sleeping display.
   (T3 Code backdrop case B; LLP 1053.000 §3.)
+- **On the Mac a `text` with a material shows no words.** AppKit's effect view is drawn
+  over the words of the `text` that asks for it: `text "Saved" backgroundMaterial="thin"`
+  is an empty pill there, while iOS and the web show the word. Give the `text` a
+  `background-color` instead, or put the material on a box around it.
+  (`vocab toast`'s pill; macOS 27.0, 2026-12-03.)
 - **A link in the app's own scheme never matches.** `signalclone://connect?x=1`
   reaches the root's `navigate` handler as the location `/connect?x=1`: the scheme
   is dropped and the host becomes the first path segment (`location_of`, LLP 1038

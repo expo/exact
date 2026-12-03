@@ -48,9 +48,9 @@ Web, Apple, Linux, Windows and Android.
 ## 2. Render in Contract (`app.contract`)
 
 ```contract
-component Profile
+component App
   view
-    Avatar(accountId="u1", assetId="u1", url="https://api.example.com/media/u1")
+    Avatar(accountId="u1", assetId="a1", url="https://api.example.com/media/u1")
 
 component Avatar
   props

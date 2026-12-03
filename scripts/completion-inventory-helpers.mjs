@@ -61,7 +61,7 @@ export function helperClassifications(group) {
   ]),
   group("module announcements", ["subscription"], "bound source/module and its active readers in this session", "UI-owned",
     "The named public runner-crate source is the module announcements API or its value/admission helper. runner/src/runner/time.rs changed/apply_announced settle source watches; modules/events.rs raises events into the live module bindings. No durable outcome record is provided.", [
-    ["runner:runner/src/runner/modules/agent.rs", "check_source_substitute"],
+    ["runner:runner/src/runner/modules/agent.rs", "check_source_substitute source_answer_readers"],
     ["runner:runner/src/runner/modules/arrival.rs", "check_arrival_field"],
     ["runner:runner/src/local_network.rs", "fact launch launch_once prompts Reach::refusal Reach::static_risk report State::parse State::word"],
     ["runner:runner/src/runner/source.rs", "Interrupt::trigger Native::changed Native::on_changed"],
@@ -199,6 +199,11 @@ export function helperClassifications(group) {
     ["painted:host/painted/src/executor.rs", "Executor::set_fetch_fault"],
     ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_journal"],
     ["painted:host/painted/src/canvas/requests.rs", "CanvasHost::journal"],
+  ]),
+  group("inspection", ["one-shot"], "synchronous session state and field values", "UI-owned",
+    "The painted agent supplies live editor values for the runner's masked state reply. The runner locates password fields and masks their values.", [
+    ["painted:host/painted/src/agent/state.rs", "reply"],
+    ["runner:runner/src/agent/password.rs", "password_fields shown_value"],
   ]),
   group("session lifecycle", ["one-shot"], "host/session startup and platform configuration", "UI-owned",
     "canvas/jni_start.rs starts or adopts the process's canvas session and binds its APK AssetManager; snapshot/jni.rs binds the APK AssetManager for widget renders; canvas/tls.rs installs its Android trust provider; canvas/jni_extensions.rs retires idle HTTP pools on Android network changes. " +
