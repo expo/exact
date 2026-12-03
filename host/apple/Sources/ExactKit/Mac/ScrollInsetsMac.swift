@@ -44,17 +44,19 @@ package struct ScrollInsetsMac: Equatable {
         }
     }
 
-    /// D14's insets from the terms, the rows and the held terms, with the scroller's `band` and the
-    /// depth a native layout clears itself, `consumed`, each top right bottom left; `verticalSide` is
-    /// the edge the vertical scroller lies along, 1 for the right or 3 for the left.
+    /// D14's insets from the terms, the rows and the held terms, with the scroller's `band`, the
+    /// depth a native layout clears itself, `consumed`, and any padding-edge `mask` (`clipInsets`)
+    /// each top right bottom left; `verticalSide` is the edge the vertical scroller lies along,
+    /// 1 for the right or 3 for the left.
     package static func insets(terms: ScrollTerms, rows: Rows, held: [CGFloat] = [0, 0, 0, 0], band: [CGFloat],
-                               consumed: [CGFloat] = [0, 0, 0, 0], verticalSide: Int = 1) -> ScrollInsetsMac {
+                               consumed: [CGFloat] = [0, 0, 0, 0], verticalSide: Int = 1,
+                               mask: [CGFloat] = [0, 0, 0, 0]) -> ScrollInsetsMac {
         let containers = terms.container(band: band)
         let occupied = (0..<4).map { e in max(containers[e], terms.keyboard[e], 0) }
         let content = (0..<4).map { e in rows.authored[e] + held[e] + occupied[e] - (terms.container[e] ? consumed[e] : 0) }
         let scrollers = (0..<4).map { e in
             let authored = (e == 0 || e == verticalSide ? rows.verticalIndicator : rows.horizontalIndicator)[e]
-            return authored + (rows.indicatorsFollow ? occupied[e] : 0) - content[e]
+            return max(authored + (rows.indicatorsFollow ? occupied[e] : 0), mask[e]) - content[e]
         }
         return ScrollInsetsMac(content: content, scrollers: scrollers)
     }
@@ -98,8 +100,10 @@ package struct ScrollInsetsMac: Equatable {
         let side = (scroll.verticalScroller?.frame.midX ?? .infinity) < scroll.bounds.midX ? 3 : 1
         let zoom = (scroll as? ChainingScrollView)?.zoom?.placement ?? NSEdgeInsetsZero
         let placed = [zoom.top, zoom.right, zoom.bottom, zoom.left]
+        let clip = (scroll as? ChainingScrollView)?.clipInsets ?? NSEdgeInsetsZero
+        let mask = [clip.top, clip.right, clip.bottom, clip.left]
         let next = insets(terms: terms, rows: rows, held: (0..<4).map { held[$0] + placed[$0] }, band: band(of: scroll, in: owner),
-                          consumed: consumed, verticalSide: side)
+                          consumed: consumed, verticalSide: side, mask: mask)
         keepingOffset(scroll) {
             if scroll.automaticallyAdjustsContentInsets { scroll.automaticallyAdjustsContentInsets = false }
             if !near(scroll.contentInsets, next.content, $0) { scroll.contentInsets = edgeInsets(next.content) }
@@ -162,6 +166,11 @@ package struct ScrollInsetsMac: Equatable {
         }
     }
 
+    /// Drop any pending pre-reach offset record when a recycled scroll view is reset (`renewScroll`).
+    package static func clearPendingMove(_ scroll: NSScrollView) {
+        objc_setAssociatedObject(scroll, &movedKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
     /// Make `writes` to `scroll`'s insets, given half a device pixel, keeping CSS `scrollTop` and
     /// `scrollLeft`, or the end of a list that keeps its end and rested there, as they were before a reach that
     /// moved it clamped them (`moving`). The offset is kept in the scroll view's points, the insets' units: the
@@ -175,6 +184,7 @@ package struct ScrollInsetsMac: Equatable {
         let half = 0.5 / max(scroll.window?.backingScaleFactor ?? 1, 1)
         writes(half)
         let now = scroll.contentInsets
+        if moved == nil && NSEdgeInsetsEqual(before, now) { return }
         let target = NSPoint(x: (left - now.left) / z, y: atEnd ? end(of: scroll, under: now) : (top - now.top) / z)
         let kept = clip.constrainBoundsRect(NSRect(origin: target, size: clip.bounds.size)).origin, at = clip.bounds.origin
         if abs(at.x - kept.x) > half || abs(at.y - kept.y) > half {

@@ -808,6 +808,7 @@ package final class Presenter {
         // A view made later may have this one's identifier: its `autofocus` is its own to offer.
         if let view = views[id] { autofocusProcessed.remove(ObjectIdentifier(view)) }
         let gone = views.removeValue(forKey: id)
+        ownerTerms.forget(id)
         if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id) }
         // Only a scroller reports what covers it.
         if scrollers.remove(id) != nil || gone?.scroll != nil { covers.report("scroller-\(id)", [:]) }
@@ -1178,7 +1179,7 @@ package final class Presenter {
                 v.applyStyle(v.presented(op.style))
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
-                ownerTerms.styleChanged(id, from: old, to: v.style)
+                if views[id] === v { ownerTerms.styleChanged(id, from: old, to: v.style) }
                 if v.surface != nil { v.applySurface() }
                 // Paint motion re-sends a style per frame (LLP 1055.000 D6);
                 // a view that paints in an appearance of its own says so

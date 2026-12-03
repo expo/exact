@@ -95,7 +95,12 @@ package final class ChainingScrollView: NSScrollView {
     /// inside it (`insetScrollersFromChrome`), between the border and the padding edge, where
     /// [CSS has a scrollbar](https://drafts.csswg.org/css-overflow-3/#scrollbar-gutter-property).
     var clipInsets = NSEdgeInsetsZero {
-        didSet { if !NSEdgeInsetsEqual(clipInsets, oldValue) { insetScrollersFromChrome() } }
+        didSet {
+            if !NSEdgeInsetsEqual(clipInsets, oldValue) {
+                if ScrollInsetsMac.claim(of: self) != nil { ScrollInsetsMac.rewrite(self) }
+                else { insetScrollersFromChrome() }
+            }
+        }
     }
     /// Its node's padding edge, in the node's coordinates, while a border puts that edge inside this view
     /// (`NodeView.syncScrollCorner`), `inset` from its sides by the border's widths. It masks this view's own layer,
@@ -156,7 +161,10 @@ package final class ChainingScrollView: NSScrollView {
 
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil, let node = pointerOwner { node.presenter?.ownerTerms.writeIfHeld(node.id) }
+        if window != nil, let node = pointerOwner, !node.held, node.scroll === self,
+           let presenter = node.presenter, presenter.views[node.id] === node {
+            presenter.ownerTerms.writeIfHeld(node.id)
+        }
     }
 
     package override func tile() {

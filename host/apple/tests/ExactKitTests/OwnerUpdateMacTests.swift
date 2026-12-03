@@ -153,6 +153,136 @@ final class OwnerUpdateMacTests: XCTestCase {
         XCTAssertTrue(NSEdgeInsetsEqual(sv.scrollerInsets, NSEdgeInsetsZero), "legacy chrome writer leaves it after release")
     }
 
+    /// Under the owner layout a box scroller is held before it enters a window (with no claim yet), writes on window
+    /// entry via `viewDidMoveToWindow` alone (without `blocks.show`), keeps bordered `clipInsets` clearance, rewrites
+    /// when an ancestor shifts its band or when its block is released back to the session view, skips unchanged
+    /// scrollers so live elastic overscroll is not snapped, clears stale `reach` when `overflow` becomes visible,
+    /// forgets terms on destroy, and leaves `ownerLayout == false` legacy chrome writing untouched (LLP 1123 D14).
+    func testUnderTheOwnerLayoutWriterHoldCoversWindowEntryMovesReleaseWithdrawalAndLegacyMode() throws {
+        _ = NSApplication.shared
+        // 1. Creation hold before window mount + isolated `viewDidMoveToWindow` + `ExactView.syncInsets` + elastic overscroll.
+        let src1 = """
+            component App
+              state pushed = false
+              state plain = false
+              state gone = false
+              action pushDown
+                pushed = true
+              action makePlain
+                plain = true
+              action dropList
+                gone = true
+              view
+                column
+                  column height=(pushed ? 80 : 0)
+                  if !gone
+                    scroll testId="list" overflow=(plain ? "visible" : "scroll") scrollFollowEnd=true border="6px solid #333" height=300
+                      column height=1200
+                  button press=pushDown testId="push" height=20
+                    text "Push"
+                  button press=makePlain testId="plain" height=20
+                    text "Plain"
+                  button press=dropList testId="drop" height=20
+                    text "Drop"
+            """
+        let s = ExactApp.shared.makeSession(label: "mac-writer-hold-isolated", ownerLayout: true)
+        session = s
+        XCTAssertNil(s.boot(plan: try plan(src1), size: CGSize(width: 600, height: 400)).error)
+        let list = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "list" })
+        let sv = try XCTUnwrap(list.scroll)
+        // Before mounting into any window: held from creation with no claim yet.
+        XCTAssertNil(sv.window)
+        XCTAssertNil(ScrollInsetsMac.claim(of: sv), "not claimed before window entry")
+        XCTAssertTrue(sv.writerHolds, "held from creation even before claim or window")
+        sv.tile()
+        XCTAssertTrue(NSEdgeInsetsEqual(sv.scrollerInsets, NSEdgeInsetsZero), "legacy chrome writer skipped before window")
+
+        // Mount ExactView directly into a window (no `blocks.show`): `viewDidMoveToWindow` + `ExactView.syncInsets` claim it.
+        let view = ExactView(session: s)
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400), styleMask: [.titled, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        windows.append(window)
+        window.contentView = view
+        window.orderFront(nil)
+        view.layoutSubtreeIfNeeded()
+        let deadline1 = Date().addingTimeInterval(5)
+        while ScrollInsetsMac.claim(of: sv) == nil, Date() < deadline1 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        let claim = try XCTUnwrap(ScrollInsetsMac.claim(of: sv), "claimed upon entering window")
+        XCTAssertTrue(claim.owner === view)
+        let safe = view.safeAreaInsets.top
+        XCTAssertGreaterThan(safe, 0)
+        XCTAssertEqual(sv.contentInsets.top, safe, accuracy: 0.5)
+        // Bordered scroller preserves `clipInsets` floor (6pt border) on indicator edges.
+        XCTAssertGreaterThanOrEqual(sv.contentInsets.right + sv.scrollerInsets.right, 6 - 0.5, "bordered scroller clears padding mask")
+
+        // Resting 0.75pt short of `end` on a `scrollFollowEnd` scroller is NOT jumped by unchanged `rewriteAll` / `rewrite`.
+        let docHeight = sv.documentView?.frame.height ?? 0
+        let endY = max(-sv.contentInsets.top, docHeight + sv.contentInsets.bottom - sv.contentView.bounds.height)
+        let nearEnd = NSPoint(x: 0, y: endY - 0.75)
+        sv.contentView.scroll(to: nearEnd)
+        XCTAssertEqual(sv.contentView.bounds.origin.y, nearEnd.y, accuracy: 0.05)
+        s.presenter.ownerTerms.rewriteAll()
+        ScrollInsetsMac.rewrite(sv)
+        XCTAssertEqual(sv.contentView.bounds.origin.y, nearEnd.y, accuracy: 0.05, "unchanged rewriteAll/rewrite must not jump offset")
+
+        // Moving an ancestor frame pushes `list` below the title bar: `writeScrollers(geometryChanged:)` clears band to 0.
+        let push = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "push" })
+        s.presenter.press(push.id)
+        let deadline2 = Date().addingTimeInterval(5)
+        while abs(sv.contentInsets.top) > 0.5, Date() < deadline2 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(sv.contentInsets.top, 0, accuracy: 0.5, "ancestor frame shift rewrites band to 0")
+
+        // Changing overflow to visible withdraws scrollTerms and clears stale reach on the non-scrolling NodeView.
+        let plain = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "plain" })
+        s.presenter.press(plain.id)
+        let deadline3 = Date().addingTimeInterval(5)
+        while s.presenter.ownerTerms.terms[list.id] != nil || list.scroll != nil, Date() < deadline3 {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertNil(list.scroll)
+        XCTAssertNil(s.presenter.ownerTerms.terms[list.id])
+        XCTAssertTrue(NSEdgeInsetsEqual(list.reach, NSEdgeInsetsZero), "stale reach cleared after overflow: visible")
+
+        // Destroying a node forgets its terms immediately.
+        let drop = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "drop" })
+        s.presenter.press(drop.id)
+        let deadline4 = Date().addingTimeInterval(5)
+        while s.presenter.views[list.id] != nil, Date() < deadline4 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        XCTAssertNil(s.presenter.ownerTerms.terms[list.id])
+
+        // 2. BlockHost.release reparents a claimed scroller back to ExactView and updates claim.owner.
+        s.destroy(); session = nil
+        window.close(); windows.removeAll()
+        let src2 = "component App\n  view\n    column\n      column testId=\"pane\" height=\"100%\"\n        scroll testId=\"list\" flex=1 min-height=0\n          column height=1000\n"
+        let (s2, pane2, block2, win2) = try owner(ownerLayout: true, source: src2)
+        let list2 = try XCTUnwrap(s2.presenter.views.values.first { $0.props["testId"] == "list" })
+        let sv2 = try XCTUnwrap(list2.scroll)
+        let d5 = Date().addingTimeInterval(5)
+        while ScrollInsetsMac.claim(of: sv2) == nil, Date() < d5 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        XCTAssertTrue(ScrollInsetsMac.claim(of: sv2)?.owner === block2)
+        let hostWin = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400), styleMask: [.titled, .resizable, .fullSizeContentView],
+                               backing: .buffered, defer: false)
+        hostWin.isReleasedWhenClosed = false
+        windows.append(hostWin)
+        let hostView = ExactView(session: s2)
+        hostWin.contentView = hostView
+        hostWin.orderFront(nil)
+        hostView.layoutSubtreeIfNeeded()
+        s2.presenter.blocks.release(pane2)
+        XCTAssertTrue(ScrollInsetsMac.claim(of: sv2)?.owner === hostView, "release rewrites claim owner to ExactView")
+        s2.destroy(); session = nil
+        win2.close(); hostWin.close(); windows.removeAll()
+
+        // 3. Legacy `ownerLayout: false` leaves writerHolds false before claim and after release.
+        let s3 = ExactApp.shared.makeSession(label: "mac-legacy-hold", ownerLayout: false)
+        session = s3
+        XCTAssertNil(s3.boot(plan: try plan(src2), size: CGSize(width: 600, height: 400)).error)
+        let list3 = try XCTUnwrap(s3.presenter.views.values.first { $0.props["testId"] == "list" })
+        let sv3 = try XCTUnwrap(list3.scroll)
+        XCTAssertFalse(sv3.writerHolds, "legacy mode does not hold before claim")
+    }
+
     /// The session's update on AppKit (LLP 1123 D2): its band is the session view's safe area, the title bar over a
     /// full-size content view, which the page's viewport fills; it has no margins, since AppKit fits no page inside the
     /// safe area (D13, D17), no keyboard, and the view among its relations; the kernel takes it.

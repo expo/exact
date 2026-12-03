@@ -64,7 +64,6 @@ extension Presenter {
                 let color = v.style["text_color"], old = v.style
                 v.applyStyle(v.presented(op.style))
                 v.refreshPressInheritance()
-                ownerTerms.styleChanged(id, from: old, to: v.style)
                 if v.surface != nil { v.applySurface() }
                 if v.style["text_color"] != color { session?.noteAppearance(v) }
             case .children: placeChildren(op, reparented: &reparented)
