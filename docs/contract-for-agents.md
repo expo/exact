@@ -5532,7 +5532,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
 - A sheet's grabber is the platform's unless the route says `navigationGrabber`:
   iOS draws one on a sheet with several detents, which it resizes, and none on a
   sheet of one height; `"visible"` or `"hidden"` says otherwise (UIKit's
-  `prefersGrabberVisible`). Draw no grabber of your own.
+  `prefersGrabberVisible`). Draw no grabber of your own. An Android sheet draws
+  its grabber unless the route says `navigationGrabber="hidden"`, which also
+  removes the room the grabber takes at the sheet's top.
 - On iOS a route sets its controller's allocation and vertical bar with four
   attributes, which the build refuses anywhere but on a route.
   `navigationExtendedLayout` is `all` (the default), `none`, or the edges `top`,
