@@ -2212,6 +2212,11 @@ makes no network requests.
   has no setext headings, indented code, reference links or HTML, and a list
   item holds one paragraph and its nested lists: an indented code block is
   drawn as a paragraph, and an item's second paragraph at the left margin.
+  A list marker takes 1 to 4 columns of spaces or tabs after it (tab stops every
+  4 columns), and a task's box may be followed by a tab. A quoted link or image
+  title may hold parentheses. A bare URL inside a link's label is not linked on
+  its own: the label opens the link's destination. A blank line between two
+  items, with CRLF line ends or white space on it, keeps the list's gaps.
 - `textarea id="editor" value=draft input=edit markup="markdown"` is the editor:
   on the web, Markdown shown as it reads, with the syntax hidden away from the
   caret; on macOS and iOS, the platform's text view with the syntax dimmed and
