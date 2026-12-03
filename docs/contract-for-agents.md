@@ -3046,7 +3046,11 @@ accessibility moves use the same signal. Give each grip `touch-action="none"`
 and no `press`, `pan`, `pointerdown` or `key` of its own, so the host's keys
 (Space, the arrows, Enter, Escape) work on it. The host draws the lifted row,
 holds the drop until the move shows (a second at most) and scrolls the lists
-near their edges; do not build card drags by hand. Lists nest one level deep; an inner vertical list needs a literal
+near their edges; do not build card drags by hand. On the web, a touch or pen
+press on a grip that lets the browser pan vertically scrolls until it is held
+(the browser's long-press, or 500 ms), so a quick swipe scrolls and keeps the
+order. A grip with `touch-action="none"` lifts at once after 8 px of movement,
+as does a mouse. Lists nest one level deep; an inner vertical list needs a literal
 `height` or `max-height`. Do not revive the removed legacy `item-height`
 windowing mechanism. Rows inserted, removed or resized above what the reader
 sees keep the reader's place, as CSS scroll anchoring does; a list at its start
