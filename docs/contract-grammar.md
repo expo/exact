@@ -3091,8 +3091,11 @@ action writes the clipboard with `copyText`. Its `files` is the paste's
 `clipboardData.files`, each a `doc:` handle as a dropped file's (a copied file
 or folder, any type); image data with no file behind it (a screenshot, an
 image copied from a page) arrives as one `image.png`. A paste of text alone
-has none, and `copy` and `cut` none. Web, macOS and iOS; Linux, Windows,
-Android and the terminal paste text only, and tvOS has no pasteboard
+has none, and `copy` and `cut` none. Web, macOS and iOS; Windows gives only
+clipboard image data, as one `image.png` (the clipboard's PNG, else its
+bitmap), and only to a field with a `paste` listener. A window keeps at most
+128 pasted images and 256 MiB until it closes; a full window refuses more.
+Linux, Android and the terminal paste text only, and tvOS has no pasteboard
 (`files` is empty). In an `input` or `textarea`
 the event comes first and the field's own cut, copy or paste follows,
 unless the action calls `preventDefault()`, which cancels it as the DOM's
