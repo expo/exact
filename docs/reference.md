@@ -6,6 +6,9 @@ and the stress examples. The overview and quick start are in the [README](../REA
 
 Tooling runs on **Bun 1.4.2**, the version `package.json` pins.
 Run `bun install --frozen-lockfile` to install the dependencies in `bun.lock`.
+Without `node_modules`, a build script that imports a package exits 1 and says to run this
+command. `scripts/exact.mjs` and an app's launcher still run, so `exact.mjs new` and `setup`
+work before the install.
 The web artifacts build with a pinned nightly Rust and its std sources (LLP 1047);
 everything else uses `rust-toolchain.toml`'s stable. `host/web/build.mjs` prints the
 install commands when they're missing:
