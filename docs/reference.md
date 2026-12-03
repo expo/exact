@@ -2874,6 +2874,10 @@ Exact writes Info.plist keys and entitlements from grants, named manifest fields
 packages and build inputs (LLP 1069.008 D4). Every `host.ios.entitlements` and
 `host.macos.entitlements` key is refused.
 
+`device.geolocation-service` adds a foreground location session: iOS's `location`
+background mode and Android's foreground location service. It needs `device.geolocation`
+and is refused beside `device.geolocation-approximate`.
+
 `host.ios.infoPlist` and `host.macos.infoPlist` take a vendor SDK's configuration
 keys, the ones a library the app links reads from its bundle:
 
