@@ -105,7 +105,7 @@ component SafeAreasIndex
           text "Keyboard"
 
       text "Presentations" role="heading" aria-level=2 class=SafeHeading
-      text presentationsNote(host)  class=SafeNote
+      text presentationsNote(host) class=SafeNote
       column class=SafeButtons
         button press=open("cover") testId="safe-open-cover"
           text "Full-screen cover"
@@ -156,7 +156,7 @@ component SafeAreaScenario
   derive presented = scenario == "cover" or sheet or panes
   // A header the platform's chrome does not lift, under a top inset it reads: a browser's popover, in the top layer,
   // and the Mac's inspector column, under the window's toolbar
-  derive inFlowTop = host == "web" and (scenario == "popover-start" or scenario == "popover-end") or host == "macos" and scenario == "inspector"
+  derive inFlowTop = host == "web" and popover or host == "macos" and scenario == "inspector"
   derive pushed = scenario == "large-title" or scenario == "transparent-bar" or scenario == "search" or scenario == "toolbar" or scenario == "scroll" or scenario == "list" or scenario == "keyboard"
   derive title = scenario == "large-title" ? "Navigation bar" : scenario == "transparent-bar" ? "Transparent bar" : scenario == "search" ? "Search" : scenario == "toolbar" ? "Toolbar" : scenario == "scroll" ? "Scroll view" : scenario == "list" ? "List insets" : scenario == "keyboard" ? "Keyboard" : scenario == "cover" ? "Full-screen cover" : scenario == "sheet" ? "Sheet" : scenario == "form" ? "Form sheet" : scenario == "page" ? "Page sheet" : scenario == "edge" ? "Edge-attached sheet" : scenario == "inspector" ? "Inspector" : popover ? "Popover" : panes ? "Arranged panes" : "No such scenario"
   derive how = scenario == "sheet" ? (host == "ios" ? "Drag the sheet between its medium and large heights, or turn the phone, and watch the numbers follow." : host == "android" ? "Drag the sheet between its medium and large heights; its top inset stays its grabber's band." : host == "macos" ? "On the Mac a sheet is as tall as its content; a phone's medium and large heights do not apply." : "On a phone the sheet has a medium and a large height; the browser opens it at the first, or at its tallest in a short window.") : scenario == "edge" ? "On an iPhone, turn it: in a compact height the sheet stays attached to the bottom edge." : scenario == "form" or scenario == "page" ? "On an iPad in a regular width a form sheet is a centered card and a page sheet a wider one; on an iPhone both are sheets." : scenario == "inspector" ? "In a wide window on iOS 26 and later the inspector is a column beside the page; in a narrow one it is a sheet." : scenario == "popover-start" ? "In a compact width on iOS this popover adapts to a sheet; Android shows it as a sheet, and other hosts as a popover where they have one." : popover ? "In a compact width on iOS this popover stays a popover; Android shows it as a sheet, and other hosts as a popover where they have one." : ""
@@ -269,7 +269,8 @@ component SafeAreaScenario
               button press=back autofocus=true testId="safe-done"
                 text "Done"
       if sheet
-        // The web's sheets clear their foot themselves, so only the native hosts pad it
+        // A browser's sheet clears its foot with a bottom border; a browser's popover and the native hosts pad it, the
+        // popover zeroing that border so it clears the foot once should it fall back to a narrow sheet
         scroll id=`safe-scroll-${scenario}` flex=1 min-height=0 padding-top=(authoredHeader or inFlowTop ? none : "var(--exact-safe-area-inset-top)") padding-left=(authoredHeader ? none : "var(--exact-safe-area-inset-left)") padding-right=(authoredHeader ? none : "var(--exact-safe-area-inset-right)") padding-bottom=(authoredHeader or host == "web" and not popover ? none : "var(--exact-safe-area-inset-bottom)") border-bottom=(host == "web" and popover ? "0px solid transparent" : none) testId="safe-scroll"
           column padding=16 row-gap=12
             HostNote(host=host)
