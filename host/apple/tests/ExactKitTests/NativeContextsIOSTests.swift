@@ -13,14 +13,15 @@ import XCTest
 final class NativeContextsIOSTests: XCTestCase {
     private var window: UIWindow!
 
-    private func presenter(_ ops: [[String: Any]], faces: [UInt32: ButtonFace]) -> Presenter {
+    /// `ops` applied in a window with `faces` for its native buttons, and what the kernel decides UIKit draws for each group in `segments`.
+    private func presenter(_ ops: [[String: Any]], faces: [UInt32: ButtonFace], segments: [[String: Any]] = []) -> Presenter {
         let p = Presenter()
         p.buttonFace = { faces[$0] ?? ButtonFace() }
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
         p.viewport.frame = window.bounds
         window.addSubview(p.viewport)
         window.makeKeyAndVisible()
-        p.apply(wireBatch(ops))
+        p.apply(segments.isEmpty ? wireBatch(ops) : wireBatch(ops, segments: segments))
         return p
     }
     private func face(_ title: String?, symbol: String? = nil, label: String? = nil) -> ButtonFace {
@@ -178,7 +179,10 @@ final class NativeContextsIOSTests: XCTestCase {
             if let label = labels[id] { props["accessibilityLabel"] = label }
             ops += native(id, props, x: Double(i) * 100, w: 100)
         }
-        return presenter(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]], faces: faces)
+        // A tab bar where each tab is a symbol over its words, as the kernel decides (`NodeArena::apple_group`)
+        let bar = faces.values.allSatisfy { $0.symbol != nil && $0.title != nil }
+        return presenter(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]], faces: faces,
+                         segments: [bar ? tabBar(1, [2, 3, 4]) : segmented(1, [2, 3, 4])])
     }
 
     /// A written `appearance="none"` keeps a radio group's authored keys, as it
@@ -375,7 +379,8 @@ final class NativeContextsIOSTests: XCTestCase {
         XCTAssertEqual(control.backgroundColor?.cgColor.components, [0, 0, 1, 1])
         p.apply(wireBatch([["op": "style", "id": 1, "style": [:]]]))
         XCTAssertNil(control.backgroundColor, "removing the colour restores UIKit's appearance")
-        p.apply(wireBatch([["op": "style", "id": 1, "style": ["appearance": "none", "background_color": [255, 0, 0, 255], "written": ["appearance"]]]]))
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["appearance": "none", "background_color": [255, 0, 0, 255], "written": ["appearance"]]]],
+                          segments: [authored(1)]))
         owner.layer.displayIfNeeded()
         XCTAssertNil(p.segments.control(of: 1))
         XCTAssertEqual(owner.layer.backgroundColor?.components, [1, 0, 0, 1], "the authored box draws its own background again")
@@ -436,7 +441,8 @@ final class NativeContextsIOSTests: XCTestCase {
         XCTAssertEqual(segments.selectedSegmentIndex, 0)
         // A tablist that gains a tab gets a new control, which shows the selection.
         p.buttonFace = { [unowned self] id in self.face(["Day", "Week", "Month", "Year"][Int(id) - 2]) }
-        p.apply(wireBatch(native(5, ["accessibilityRole": "tab"], x: 300, w: 100) + [["op": "children", "id": 1, "ids": [2, 3, 4, 5]]]))
+        p.apply(wireBatch(native(5, ["accessibilityRole": "tab"], x: 300, w: 100) + [["op": "children", "id": 1, "ids": [2, 3, 4, 5]]],
+                          segments: [segmented(1, [2, 3, 4, 5])]))
         p.segments.sync()
         let rebuilt = try XCTUnwrap(p.views[1]?.subviews.compactMap { $0 as? UISegmentedControl }.first)
         XCTAssertEqual(rebuilt.numberOfSegments, 4)
@@ -450,7 +456,10 @@ final class NativeContextsIOSTests: XCTestCase {
             ops += native(id, ["accessibilityRole": "radio", "accessibilityChecked": id == checked ? "true" : "false", "testId": "tip-\(id)"],
                           x: Double(i) * 100, w: 100)
         }
-        return presenter(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]], faces: faces)
+        // A segment where each radio's face is its words alone or its symbol alone, as the kernel decides
+        let shown = faces.values.allSatisfy { ($0.title == nil) != ($0.symbol == nil) }
+        return presenter(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]], faces: faces,
+                         segments: shown ? [segmented(1, [2, 3, 4])] : [])
     }
 
     /// LLP 1116.004 D5.2: a value chosen from a few is a radio group, and a
@@ -543,7 +552,9 @@ final class NativeContextsIOSTests: XCTestCase {
 
     /// LLP 1116.003 (r5 weather: "ExactSegmentedControl covers its middle"):
     /// a real touch on a tab a segmented control draws aims at its segment,
-    /// the control taking the touch, never at the hidden authored tab.
+    /// the control taking the touch, never at the hidden authored tab. The
+    /// control is what shows the tab, which an attached tap checks before it
+    /// aims (LLP 1012.000).
     func testARealTouchAimsAtTheSegmentItsControlDraws() throws {
         let session = ExactApp.shared.makeSession(label: "segment-aim")
         defer { session.destroy() }
@@ -560,10 +571,14 @@ final class NativeContextsIOSTests: XCTestCase {
         window.rootViewController?.view.addSubview(p.viewport)
         var ops = view(1, ["accessibilityRole": "tablist"])
         for (i, id) in [2, 3, 4].enumerated() { ops += native(id, ["accessibilityRole": "tab"], x: Double(i) * 100, w: 100) }
-        p.apply(wireBatch(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]]))
+        p.apply(wireBatch(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]], segments: [segmented(1, [2, 3, 4])]))
         let control = try XCTUnwrap(p.views[1]?.subviews.compactMap { $0 as? UISegmentedControl }.first)
         control.layoutIfNeeded()
-        let reply = Agent(session: session).aim(["id": 3, "aim": ["press": true]])
+        let agent = Agent(session: session), tablist = try XCTUnwrap(p.views[1]), week = try XCTUnwrap(p.views[3])
+        XCTAssertTrue(week.isHidden, "the host hides the tab its control draws")
+        XCTAssertTrue(agent.shownView(week) === control, "the control shows the tab")
+        XCTAssertTrue(agent.shownView(tablist) === tablist, "a node drawn as itself shows itself")
+        let reply = agent.aim(["id": 3, "aim": ["press": true]])
         try requireFront(window)
         let aim = try XCTUnwrap(reply["aim"] as? [String: Any], "\(reply)")
         let w = try XCTUnwrap(aim["window"] as? [Double])

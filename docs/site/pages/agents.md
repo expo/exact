@@ -26,7 +26,7 @@ Add `.md` to a page's URL to get the page as Markdown: `/recipes/money` is `/rec
 
 `bun exact.mjs serve dist` (the site's `bun start`) also answers a page's own URL with its Markdown when the request's `Accept` header prefers `text/markdown`: `/recipes/money` then returns the content of `/recipes/money.md`, with `Vary: Accept`. Only `bun run build` writes the `.md` files. When a page is asked for after a source changed, `serve` builds the site again without them. Until `bun run build` runs again, `/recipes/money.md` is not found and `/recipes/money` returns HTML. A static host does not read the header, so add `.md` there.
 
-The deployed site reads `Accept` the same way. At a page's canonical URL, `ChatGPT-User`, `Claude-User` and `Perplexity-User` get the Markdown even if the request does not prefer it. Each of these agents fetches one page for a person in a chat. A crawler such as `GPTBot` or `ClaudeBot` gets the HTML by default. Both versions of the page carry `Vary: Accept, User-Agent`.
+The deployed site reads `Accept` the same way. At a page's canonical URL, `ChatGPT-User`, `Claude-User` and `Perplexity-User` get the Markdown even if the request does not prefer it. Each of these agents fetches one page for a person in a chat. A crawler such as `GPTBot` or `ClaudeBot` gets the HTML by default. Both versions of the page carry `Vary: Accept, User-Agent`. A request whose `Accept` header names only types the site does not serve, such as `application/json`, gets `406 Not Acceptable` with the page's HTML and Markdown URLs. A request with no `Accept` header gets the HTML.
 
 Each Markdown page starts with frontmatter (`title`, `description` and `modificationDate`) and a pointer to `/llms.txt`. Its links go to other Markdown pages, or to the file on GitHub.
 
@@ -34,7 +34,7 @@ Each Markdown page starts with frontmatter (`title`, `description` and `modifica
 
 `/llms.txt` lists every page with its title, its Markdown URL and a one-line description. The pages are grouped by section, nested as the guides nest. Each page's HTML names it in its head: `<link rel="llms-txt" href="/llms.txt">`. On a host that reads the site's `_headers` file, such as Cloudflare Pages or Netlify, each response also names it in two headers: `Link: </llms.txt>; rel="llms-txt", </sitemap.xml>; rel="sitemap"` and `X-Llms-Txt: /llms.txt`. The `Link` header names `/sitemap.xml` too, the list of page URLs for search engines.
 
-A path with no page returns a 404 that names `/llms.txt`: as Markdown to a request that prefers Markdown, and on the deployed site as JSON to a request that prefers `application/json`.
+A path with no page or file returns a 404 that names `/llms.txt`: as Markdown to a request that prefers Markdown, and on the deployed site as JSON to a request that prefers `application/json`, or that asks for a `.json` path and names no type.
 
 ## sitemap.md
 

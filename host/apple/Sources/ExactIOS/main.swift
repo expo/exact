@@ -132,9 +132,14 @@ func watchPlan() {
 /// The simulator carrier also waits for foreground eligibility, bounded by
 /// `Agent.awaitFront`.
 nonisolated(unsafe) var readySent = false
-/// A refused EXACT_PLAN: the view's first layout then boots the embedded
-/// plan, which clears the session's error, but the driver asked for this one.
+/// Why an `EXACT_PLAN` with its module was not installed: the view's first
+/// layout then boots the embedded plan, which leaves the session no error,
+/// but the driver asked for this one.
 nonisolated(unsafe) var planRefusal: String?
+#if os(iOS)
+/// Whether the launch may boot speculatively once its scene connects with nothing of its own (`SceneDelegate`).
+nonisolated(unsafe) var prebootEligible = false
+#endif
 func agentReady() {
     guard ExactEnv.agentCarried, !readySent, session.booted || session.bootError != nil else { return }
     readySent = true
@@ -231,15 +236,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if ExactEnv.agentFreezes { session.clock = 0 }
         ExactLaunch.shared.didFinishLaunching()
         #if os(iOS)
-        if !ExactEnv.agentMode, !ExactEnv.authoredChrome, ExactView.agentSize == nil,
-           (launchOptions == nil || launchOptions!.isEmpty),
-           environment["EXACT_PLAN"] == nil, environment["EXACT_DEV_PLAN"] == nil,
-           environment["EXACT_LAUNCH_URL"] == nil,
-           session.launchWantsWholeView, !session.launchCoversViewport {
-            session.startPreboot(size: UIScreen.main.bounds.size,
-                                 displayScale: Double(max(1, UIScreen.main.scale)),
-                                 marksInputs: true)
-        }
+        prebootEligible = !ExactEnv.agentMode && !ExactEnv.authoredChrome && ExactView.agentSize == nil
+            && (launchOptions == nil || launchOptions!.isEmpty)
+            && environment["EXACT_PLAN"] == nil && environment["EXACT_DEV_PLAN"] == nil && environment["EXACT_LAUNCH_URL"] == nil
         #endif
         return true
     }
@@ -309,8 +308,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             || environment["EXACT_PLAN"] != nil
             || devPlanPath != nil
             || ExactView.agentSize != nil
-        if hasOverride { ExactIOS.session.cancelPreboot() }
-        else { ExactIOS.session.drainPreboot() }
         #endif
         if let activity = session.stateRestorationActivity, activity.activityType == Self.restorationActivity,
            let archive = activity.userInfo?["windowState"] as? [String: String] {
@@ -340,6 +337,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         IncomingURLBatch.deliver(incoming, development: ExactDevelopmentLink.claims,
             document: { ExactIOS.session.openDocument($0) }, location: { ExactIOS.session.openURL($0) })
         ExactEnv.stamp("before boot")
+        #if os(iOS)
+        // A scene with no input of its own boots the baked start speculatively while UIKit builds its window; one
+        // with a link, activity, notification, shortcut or restoration state boots with them, as the first boot
+        if prebootEligible, !hasOverride, ExactIOS.session.launchWantsWholeView, !ExactIOS.session.launchCoversViewport {
+            ExactIOS.session.startPreboot(size: ws.coordinateSpace.bounds.size, displayScale: Double(max(1, ws.screen.scale)), marksInputs: true)
+        }
+        #endif
         let w = ExactWindow(windowScene: ws)
         // The launch screen's colour until the first frame names the canvas,
         // so nothing lighter or darker shows between them.
@@ -363,12 +367,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         watchPlan()
         // EXACT_PLAN=<file> boots that plan instead of the one baked into the
-        // library — any compiled contract, no rebuild (smokes, fixtures).
-        // The view boots the session at its first layout; a file plan is
-        // booted here first, at the screen's size the view will take (one
-        // with its module was installed as the launch generation instead).
+        // library — any compiled contract, no rebuild (smokes, fixtures). The
+        // view boots it at its first layout with the scene's geometry, as it
+        // boots the baked one (one with its module was installed as the launch
+        // generation instead).
         if !ExactIOS.session.booted, let path = environment["EXACT_PLAN"] ?? devPlanPath, !ExactDevelopmentPlan(path).hasModule, let bytes = FileManager.default.contents(atPath: path) {
-            planRefusal = ExactIOS.session.boot(plan: bytes, size: ws.coordinateSpace.bounds.inset(by: w.safeAreaInsets).size).error
+            ExactIOS.session.launchPlan = bytes
+            planRefusal = nil
         }
         let c = Controller()
         w.rootViewController = c

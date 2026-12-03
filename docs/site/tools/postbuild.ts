@@ -8,7 +8,7 @@ const SITE = resolve(import.meta.dir, '..');
 const DIST = resolve(SITE, process.argv[2] ?? 'dist');
 const ORIGIN = site.origin;
 
-type Page = { path: string; route: string; title: string; description: string; source: string; section: string; updated: string; breadcrumbs: { name: string; path: string }[] };
+type Page = { path: string; route: string; title: string; headTitle: string; description: string; source: string; section: string; updated: string; breadcrumbs: { name: string; path: string }[] };
 const pages: Page[] = JSON.parse(readFileSync(join(SITE, 'content/pages.json'), 'utf8'));
 if (!existsSync(join(DIST, 'routes.json'))) throw new Error(`${DIST} has no routes.json: run web-build first`);
 
@@ -73,9 +73,14 @@ const FAVICON = [
 ].join('');
 
 // apply stored preferences before first paint; sidebar overrides expire when the runtime has mounted.
-// the keys are persisted state's (host/web-js/persist.js); theme follows `setScheme`.
+// the keys are persisted state's (host/web-js/persist.js); theme follows `setScheme`. The rail shows from the width
+// at which the app shows the sidebar, `wideFrom` in components/widths.contract. The viewport's scroll padding is the
+// article scroller's in app.contract, which the runtime gives the viewport (host/web-js/document.js `padViewport`), so
+// that a fragment opened before or without JavaScript stops below the top bar too.
+const WIDE = Number(/^fn wideFrom\(\): number = (\d+)$/m.exec(readFileSync(join(SITE, 'components/widths.contract'), 'utf8'))?.[1]);
+if (!WIDE) throw new Error('components/widths.contract has no line `fn wideFrom(): number = <width>`, which the pre-paint sidebar rule reads: restore that form or update tools/postbuild.ts.');
 const BASE = '<base href="/">';
-const PREPAINT = `${BASE}<script>try{let g=k=>JSON.parse(localStorage.getItem("exact.state."+k)),t=g("theme"),e=document.documentElement;if(t=="light"||t=="dark")e.style.colorScheme=t;if(g("sidebar")===false)e.dataset.sidebar="hidden"}catch{}</script><style>[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px - clamp(0px,(960px - 100vw)*1000,48px))!important}</style>`;
+const PREPAINT = `${BASE}<script>try{let g=k=>JSON.parse(localStorage.getItem("exact.state."+k)),t=g("theme"),e=document.documentElement;if(t=="light"||t=="dark")e.style.colorScheme=t;if(g("sidebar")===false)e.dataset.sidebar="hidden"}catch{}</script><style>html{scroll-padding-top:max(5px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,calc(48px + var(--exact-safe-area-inset-left))))!important;padding-left:calc(var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,var(--exact-safe-area-inset-left)))!important}</style>`;
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 const EXPO = {
@@ -139,14 +144,14 @@ function structuredData(p: Page): object {
   return graph(article, breadcrumb);
 }
 const headFor = (p: Page | undefined) =>
-  p ? `${ORIGIN ? `<link rel="canonical" href="${esc(ORIGIN + p.path)}"><meta property="og:url" content="${esc(ORIGIN + p.path)}">` : ''}<link rel="alternate" type="text/markdown" href="${esc(ORIGIN + (p.path === '/' ? '/index' : p.path))}.md"><link rel="llms-txt" href="/llms.txt"><meta property="og:locale" content="${site.locale}"><meta name="twitter:site" content="${site.twitterSite}"><script type="application/ld+json">${json(structuredData(p))}</script>` : '';
+  p ? `<link rel="alternate" type="text/markdown" href="${esc(ORIGIN + (p.path === '/' ? '/index' : p.path))}.md"><link rel="llms-txt" href="/llms.txt"><meta property="og:locale" content="${site.locale}"><meta name="twitter:site" content="${site.twitterSite}"><script type="application/ld+json">${json(structuredData(p))}</script>` : '';
 
 const SHARED_TITLE_TAGS = [/<meta property="og:title" content="[^"]*"[^>]*>/, /<meta name="twitter:title" content="[^"]*"[^>]*>/];
 function withSharedTitles(html: string, p: Page | undefined): string {
   if (!p) return html;
   return SHARED_TITLE_TAGS.reduce((text, tag) => {
     if (!tag.test(text)) throw new Error(`postbuild: ${p.path} has no tag matching ${tag.source}`);
-    return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(p.title)}"`));
+    return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(p.headTitle)}"`));
   }, html);
 }
 const withShareImageVariants = (html: string) =>
@@ -216,6 +221,7 @@ writeFileSync(
     '/*',
     `  Link: </llms.txt>; rel="llms-txt"${ORIGIN ? ', </sitemap.xml>; rel="sitemap"' : ''}`,
     '  X-Llms-Txt: /llms.txt',
+    `  Origin-Trial: ${site.webmcpOriginTrialToken}`,
     '/*.md',
     '  Content-Type: text/markdown; charset=utf-8',
     "# A font the browser must revalidate is requested again when the runtime replaces the page's sheet, and the text falls back when that answer is late.",
@@ -250,5 +256,5 @@ if (ORIGIN) {
   for (const file of ['ard.json', 'ai-catalog.json']) writeFileSync(join(DIST, '.well-known', file), `${JSON.stringify(catalog, null, 2)}\n`);
 }
 
-console.log(`${DIST}: head (favicon, stored choices, Markdown link, JSON-LD${ORIGIN ? ', canonical' : ''}) on ${prepainted} pages, _redirects (${rules.filter(rule => !rule.startsWith('#')).length} rules), _headers, ${pages.length} .md pages and 404.md, ${Object.keys(redirects).length} moved-page fallbacks, robots.txt, llms.txt, sitemap.md${ORIGIN ? ', sitemap.xml, .well-known/ard.json and .well-known/ai-catalog.json' : ''}`);
+console.log(`${DIST}: head (favicon, stored choices, Markdown link, JSON-LD) on ${prepainted} pages, _redirects (${rules.filter(rule => !rule.startsWith('#')).length} rules), _headers, ${pages.length} .md pages and 404.md, ${Object.keys(redirects).length} moved-page fallbacks, robots.txt, llms.txt, sitemap.md${ORIGIN ? ', sitemap.xml, .well-known/ard.json and .well-known/ai-catalog.json' : ''}`);
 if (!ORIGIN) console.log('  no origin: set it in constants/site.ts (or SITE_ORIGIN) for sitemap.xml, the agent catalog, canonical links and JSON-LD URLs');

@@ -551,6 +551,10 @@ impl Backend for Recorder {
         "canvas"
     }
 
+    fn hosts_native_elements(&self) -> bool {
+        true
+    }
+
     fn begin(&mut self, width: f32, height: f32, scale: f32) {
         self.direct = stream::Direct {
             size: (width, height),
@@ -581,7 +585,12 @@ impl Backend for Recorder {
             .images
             .iter()
             .filter(|(_, (_, weak, used))| {
-                !weak.alive() || (frames - used > self.idle && !weak.shared())
+                let limit = if weak.shared() {
+                    self.idle.saturating_mul(6)
+                } else {
+                    self.idle
+                };
+                !weak.alive() || frames - used > limit
             })
             .map(|(k, (id, _, _))| (*k, *id))
             .collect();
@@ -735,8 +744,8 @@ impl Backend for Recorder {
         ts: Transform,
         props: &str,
         direct: bool,
-    ) {
-        self.native_element(id, kind, shape, ts, props, direct);
+    ) -> bool {
+        self.native_element(id, kind, shape, ts, props, direct)
     }
 
     fn boxless_audio(&mut self, id: ViewId, props: &str) {
@@ -1002,6 +1011,12 @@ impl Backend for Recorder {
     }
     fn row_reusable(&self, id: u32, _: (f32, f32)) -> bool {
         self.shared_row_reusable(id)
+    }
+
+    fn row_names_native(&self, row: u32, id: ViewId) -> bool {
+        self.kept
+            .get(&row)
+            .is_some_and(|(ops, _)| self.layers.names_native(&ops[3..], id))
     }
 
     fn row_culled(&self, bounds: Rect4) -> bool {
@@ -1352,7 +1367,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     pub fn animating(&self, vsync_only: bool) -> bool {
         if vsync_only {
             return agent::clock(&self.p).is_none()
-                && (self.surfaces || self.p.wants_frames() || crate::surfaces::sensors::waiting());
+                && (self.surfaces
+                    || self.p.wants_frames()
+                    || self.p.host().canvas_wants_frame()
+                    || crate::surfaces::sensors::waiting());
         }
         self.p.dirty()
             || self.p.scroll_end_due().is_some_and(|due| due <= self.now())

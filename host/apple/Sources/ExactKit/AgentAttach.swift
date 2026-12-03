@@ -489,8 +489,11 @@ final class AttachConnection {
             // Checked here, on the main thread, as the effect is made: a revocation or a hangup before now leaves none.
             guard input else { return AttachRequest.raw(id, ["error": "input-not-granted: \(AttachRequest.ungranted)", "refused": "input-not-granted"]) }
             // The dispatch log and a call's record are reads: the runner's own touch may still be down in the log.
+            // A declared tool call runs through the runner's agent door without native event/text delivery, so it
+            // does not require the app to be foreground-active (LLP 1012.000 D3).
             switch form {
             case .log, .called: break
+            case .call: if let refusal = surface.callRefusal() { return AttachRequest.raw(id, refusal) }
             default: if let refusal = surface.inputRefusal() { return AttachRequest.raw(id, refusal) }
             }
             if case let .call(tool, args) = form {
@@ -727,12 +730,14 @@ enum AttachRequest {
     }
 
     /// The one view `target` names in `session` and shows in `window`: its id, or the one such view with that test
-    /// ID. A view hidden itself or under a hidden ancestor is not shown. Main thread.
-    static func view(_ target: Any, in session: ExactSession, window: AnyObject?) -> Result<NodeView, Refusal> {
+    /// ID. A node shows in the view `drawn` gives, its own unless the platform draws it in another: that view is in
+    /// the window, and neither it nor an ancestor is hidden. Main thread.
+    static func view(_ target: Any, in session: ExactSession, window: AnyObject?, drawn: (NodeView) -> PlatformView = { $0 }) -> Result<NodeView, Refusal> {
         func refuse(_ why: String) -> Result<NodeView, Refusal> { .failure(Refusal(reply: ["error": why, "refused": "target"])) }
         func shown(_ v: NodeView) -> Bool {
-            guard let window, v.window === window else { return false }
-            var at: PlatformView? = v
+            let place = drawn(v)
+            guard let window, v.window === window, place.window === window else { return false }
+            var at: PlatformView? = place
             while let u = at { if u.isHidden { return false }; at = u.superview }
             return true
         }
@@ -811,7 +816,13 @@ enum AttachRead {
             return session.agent(json)
         }
         switch request {
-        case let .runner(object): return AttachRequest.splice(id, ask(object))
+        case let .runner(object):
+            let reply = ask(object)
+            // A tree's fields read their editors (`Agent.editorValued`), as an attached `layout` does.
+            guard object["op"] as? String == "tree", var tree = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any],
+                  let nodes = tree["nodes"] as? [[String: Any]] else { return AttachRequest.splice(id, reply) }
+            tree["nodes"] = nodes.map(Agent(session: session).editorValued)
+            return AttachRequest.raw(id, tree)
         case let .state(object):
             // The runner masks every value a live password field holds (`reveal` is never sent).
             var reply = ask(object)

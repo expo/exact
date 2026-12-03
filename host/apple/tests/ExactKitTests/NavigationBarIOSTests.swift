@@ -67,7 +67,7 @@ final class NavigationBarIOSTests: XCTestCase {
     /// Waits for `done`, re-checked each run-loop turn (each notification and layout lands in one); a firing guard
     /// names the step it was waiting on. A keyboard-service drop ends the wait (its attempt is retried).
     /// `cleanup`: a wait between attempts, which a drop doesn't end.
-    private func settle(_ step: String, cleanup: Bool = false, state: () -> String = { "" }, _ done: () -> Bool) {
+    func settle(_ step: String, cleanup: Bool = false, state: () -> String = { "" }, _ done: () -> Bool) {
         let aborts = { !cleanup && self.serviceDropped }
         let deadline = Date().addingTimeInterval(Self.hangGuard)
         while !done(), !aborts(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
@@ -305,8 +305,8 @@ final class NavigationBarIOSTests: XCTestCase {
         let opener = try node(session, "open-focused-plain").id
         let firstShown = awaiting(UIResponder.keyboardDidShowNotification)
         p.press(opener)
-        let returning = try XCTUnwrap(nav.topViewController as? RouteController)
-        let target = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "plain-first" && $0.isDescendant(of: returning.node) })
+        let returning = try pushed(nav, 2, "the first screen")
+        let target = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "plain-first" && $0.isDescendant(of: returning.node) }, mounted("plain-first", session, nav))
         let destination = try XCTUnwrap(target.field)
         finished(nav, "the push to the first screen to end")
         settle("the first screen's editor to take focus", state: {
@@ -321,8 +321,8 @@ final class NavigationBarIOSTests: XCTestCase {
         let full = returning.view.bounds.size
         let sourceShown = awaiting(UIResponder.keyboardDidShowNotification)
         p.press(try node(session, "plain-push").id)
-        let source = try XCTUnwrap(nav.topViewController as? RouteController)
-        let outgoingNode = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "plain-first" && $0.isDescendant(of: source.node) })
+        let source = try pushed(nav, 3, "the second screen")
+        let outgoingNode = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "plain-first" && $0.isDescendant(of: source.node) }, mounted("plain-first", session, nav))
         let outgoing = try XCTUnwrap(outgoingNode.field)
         finished(nav, "the push to the second screen to end")
         settle("the second screen to finish appearing") { nav.viewControllers.count == 3 && nav.transitionCoordinator == nil }
@@ -465,7 +465,8 @@ final class NavigationBarIOSTests: XCTestCase {
         XCTAssertFalse(nav.isNavigationBarHidden)
         XCTAssertFalse(header.isHidden)
         XCTAssertFalse(button.isHidden)
-        XCTAssertGreaterThan(button.bounds.height, 0)
+        // When `tellCovers` queues the cover's change behind the owner's work, the button gets its frame as the answer is applied.
+        until("the kernel lays the authored button out") { button.bounds.height > 0 }
         XCTAssertGreaterThanOrEqual(button.convert(button.bounds, to: route.view).minY, route.view.safeAreaInsets.top - 0.5)
         XCTAssertFalse((route.navigationItem.rightBarButtonItems ?? []).contains { $0.accessibilityIdentifier == "compose-home" })
         XCTAssertNotNil(route.navigationItem.titleView as? UISegmentedControl)
@@ -484,7 +485,7 @@ final class NavigationBarIOSTests: XCTestCase {
         let p = session.presenter
         p.press(try node(session, "chat").id)
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
-        until("chat is pushed") { nav.transitionCoordinator == nil }
+        until("chat is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
         let tap = try node(session, "title-group")
         let heading = try node(session, "title-chat")
@@ -534,7 +535,7 @@ final class NavigationBarIOSTests: XCTestCase {
         let p = session.presenter
         p.press(try node(session, "chat").id)
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
-        until("chat is pushed") { nav.transitionCoordinator == nil }
+        until("chat is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
         let back = try node(session, "back")
         p.apply(wireBatch([["op": "style", "id": Int(back.id), "style": ["appearance": "none", "written": ["appearance"]]]]))

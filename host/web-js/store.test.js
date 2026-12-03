@@ -217,7 +217,7 @@ test("a render's source facade reads no secret and refuses writes before calling
     for (const write of [() => store.exclusive('token', () => { throw new Error('work ran'); }), () => store.keepKey('token', {})]) {
       expect(await write().catch(e => e.message)).toBe("a render's store is empty and refuses writes");
     }
-    expect({ reads, writes, keys, read: store.read }).toEqual({ reads: 0, writes: 0, keys: 0, read: true });
+    expect({ reads, writes, keys, read: store.read, names: [...store.names] }).toEqual({ reads: 0, writes: 0, keys: 0, read: true, names: ['token'] });
   } finally {
     if (saved) Object.defineProperty(globalThis, '__exactRender', saved); else delete globalThis.__exactRender;
   }
@@ -536,7 +536,7 @@ test.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to th
   const out = resolve(app, 'dist'), requests = [];
   let browser, site;
   try {
-    site = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    site = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === '/current' || path === '/declared') {
         const cookie = request.headers.get('cookie') ?? '';
@@ -548,7 +548,10 @@ test.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to th
       if (path === '/existing-session') return new Response('signed in', { headers: {
         'set-cookie': '__Host-session=existing-private-token; HttpOnly; Secure; SameSite=Strict; Path=/',
       } });
-      return new Response(Bun.file(resolve(out, path === '/' ? 'index.html' : path.slice(1))));
+      // Chrome asks for /favicon.ico after /existing-session, which names no icon, and Bun fails the running test
+      // when a response's file is missing.
+      const file = Bun.file(resolve(out, path === '/' ? 'index.html' : path.slice(1)));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
     } });
     const recipe = readFileSync(resolve(root, 'docs/recipes/web-sessions.md'), 'utf8');
     const adapter = recipe.match(/```ts\n([\s\S]*?)\n```/)[1];

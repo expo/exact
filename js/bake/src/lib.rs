@@ -25,7 +25,7 @@ use seed::Seeded;
 
 use contract::DataSource;
 use exact_js::Module;
-use linked::{names_its_plan, take_baked, EMBEDDED, LINKED_BYTECODE, NAMED};
+use linked::{names_its_plan, take_baked, with_module_identity, EMBEDDED, LINKED_BYTECODE, NAMED};
 #[cfg(test)]
 use linked::{COMPILED, LINKED};
 use package_tool::package_tool;
@@ -124,33 +124,11 @@ fn mixed_grants<'a>(
     .transpose()
 }
 
-/// compat.json with the module's identity beside its id (`"module"`: the app, its grants and its
-/// Canvas 2D roster), outside the inputs the id digests: what a linked archive reads where it reads
-/// the plan (`exact_apple::baked::identity`), so its Rust need not name them. The link carries
-/// compat.json in the signed executable, as it does the plan.
-fn with_module_identity(compat: &str, meta: &serde_json::Value) -> Result<String, String> {
-    let surfaces: Vec<serde_json::Value> = meta["surfaces"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(name, arity)| serde_json::json!([name, arity.as_u64().unwrap_or(0)]))
-        .collect();
-    let identity = serde_json::json!({
-        "app": meta["appId"].as_str().ok_or("missing appId")?,
-        "grants": meta["grants"].as_str().ok_or("missing grants")?,
-        "canvasSurfaces": surfaces,
-    });
-    let text = compat.trim_end();
-    let body = text
-        .strip_suffix('}')
-        .ok_or("compat.json is not an object")?;
-    Ok(format!(
-        "{body},\"module\":{identity}}}{}",
-        &compat[text.len()..]
-    ))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AndroidImage {
+    Development,
+    Production,
 }
-
-/// `logic.rs`'s entry over `embedded_data()` (see [`linked::embedded_entry`]).
 
 /// The module's identity, revision and bytecode accessors. A linked bake
 /// reads the grants and bytecode from the mapped data. A package filling the
@@ -160,19 +138,26 @@ fn module_constants(
     rust_updates: bool,
     platform: &str,
     linked: bool,
-    android_payload: bool,
+    android_image: Option<AndroidImage>,
     native: Option<&contract::native::NativeSlot>,
     preloads: &serde_json::Value,
 ) -> Result<String, String> {
     let app = meta["appId"].as_str().ok_or("missing appId")?;
     let grants = meta["grants"].as_str().ok_or("missing grants")?;
+    let android_payload = android_image.is_some();
     // A linked bake's identity and grants are in the compat.json the link
     // carries (`module_identity`), read where the plan is, so the Rust this
     // writes is the same for apps that differ only there.
     let mut metadata = if linked {
         linked::LINKED_IDENTITY.to_string()
     } else if android_payload {
-        format!("pub const APP: &str = {app:?};\n{}", linked::ANDROID_GRANTS)
+        let mut source = if android_image == Some(AndroidImage::Production) {
+            linked::ANDROID_APP.to_string()
+        } else {
+            format!("pub const APP: &str = {app:?};\n")
+        };
+        source.push_str(linked::ANDROID_GRANTS);
+        source
     } else {
         format!("pub const APP: &str = {app:?};\npub const GRANTS: &str = {grants:?};\n")
     };
@@ -285,7 +270,7 @@ fn build_sources(
         mixed_grants(&meta, rust.map(|(rust, _)| rust), manifest.variant_base())?,
         Some(&baked.entries),
         Some(&meta),
-        &meta["env"],
+        &baked.env_values,
         // A native slot's `native.later()` is work the executor runs.
         native.slot.is_some() || rust.is_some_and(|(_, work)| work),
     )?;
@@ -325,12 +310,19 @@ fn build_sources(
         && compat.inputs["rustModule"]
             .as_str()
             .is_some_and(|module| !module.is_empty());
+    let android_image = contract::native::android_payload().then(|| {
+        if compat.embedded["trust"] == "production" {
+            AndroidImage::Production
+        } else {
+            AndroidImage::Development
+        }
+    });
     let mut metadata = module_constants(
         &meta,
         rust_updates,
         platform,
         outside,
-        contract::native::android_payload(),
+        android_image,
         native.slot.as_ref(),
         &compat.inputs["preload"],
     )?;
@@ -341,7 +333,7 @@ fn build_sources(
     metadata.push_str(&linked::canvas_surfaces(
         &meta,
         outside && platform != "web",
-        contract::native::android_payload(),
+        android_image.is_some(),
     ));
     // Where each module runs (LLP 1027.002 §6), typed for the executor crate
     // this platform links; the compatibility id already carries the same.
@@ -405,7 +397,13 @@ fn build_sources(
         let mut entry = linked::embedded_entry(
             mode,
             &compat.inputs,
-            outside && platform != "web",
+            if android_image == Some(AndroidImage::Production) {
+                linked::EntryIdentity::AndroidImage
+            } else if outside && platform != "web" {
+                linked::EntryIdentity::AppleLink
+            } else {
+                linked::EntryIdentity::Embedded
+            },
             unreached,
         )?;
         // The web entry links what the plan uses (LLP 1047 D3).
@@ -603,6 +601,8 @@ pub struct Baked {
     pub declarations: String,
     /// App identity, grants, ABI and content hashes; not a signing receipt.
     pub receipt: String,
+    /// In-memory raw `import.meta.env` values for `{env:NAME}` preload expansion (LLP 1153 D4.5); never serialized to receipts.
+    pub env_values: serde_json::Value,
     /// Files loaded by the bundler and type checker, for build freshness.
     pub source_inputs: Vec<u8>,
     /// Development-only source locations, keyed by the final plan digest.
@@ -1107,6 +1107,7 @@ fn bake_in(
         "__exact_grants.json",
         "__exact_portable.mjs",
         "__exact_env.json",
+        "__exact_env_values.json",
         "__exact_paths.json",
         "__exact_declarations.json",
         "__exact_packages.json",
@@ -1217,15 +1218,17 @@ fn bake_in(
             .to_string()
             .as_bytes(),
     )?;
-    if let BakeMode::Development {
+    let compiled_js = if let BakeMode::Development {
         compiler: Some(compiler),
     } = mode
     {
-        compiler.compile(stage, &tools.hermesc)?;
+        compiler.compile(stage, &tools.hermesc)
     } else {
-        compile_once(stage, tools)?;
-        compile_bytecode(stage, &tools.hermesc)?;
-    }
+        compile_once(stage, tools).and_then(|()| compile_bytecode(stage, &tools.hermesc))
+    };
+    let env_values = launch::take_values(stage);
+    compiled_js?;
+    let env_values = env_values?;
     let backend: serde_json::Value = serde_json::from_slice(
         &std::fs::read(stage.join("__exact_backend.json")).map_err(|e| e.to_string())?,
     )
@@ -1337,6 +1340,7 @@ fn bake_in(
         bytecode,
         declarations,
         receipt,
+        env_values,
         source_inputs: std::fs::read(stage.join("__exact_inputs.json"))
             .map_err(|e| e.to_string())?,
         source_map,

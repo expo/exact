@@ -64,15 +64,20 @@ impl Kernel {
     /// shown, not the dispatch's own writes, as the web's page does (LLP
     /// 1051.000 D1). `None` when the node is not live, is an inline run, has
     /// not been laid out since it was created (so on a kernel that doesn't
-    /// lay out, the browser's), is in no root's layout or was under
-    /// `display: none` when last laid out.
+    /// lay out, the browser's), is in no root's layout or was hidden in the
+    /// last layout by `display` or a host cover.
     pub fn laid_out_frame(&self, key: NodeKey) -> Option<(Frame, bool)> {
+        let slot = self.laid_out_slot(key)?;
+        Some((self.arena.frame(slot), self.unsettled(slot)))
+    }
+
+    pub(super) fn laid_out_slot(&self, key: NodeKey) -> Option<u32> {
         let slot = self.arena.resolve(key)?;
         if self.arena.is_inline_run(slot) || self.arena.flags(slot).has(NodeFlags::CREATED) {
             return None;
         }
         self.root_above(slot)?;
-        Some((self.arena.frame(slot), self.unsettled(slot)))
+        Some(slot)
     }
 
     /// A node's border box as if its `height` were `auto`, with presented
@@ -168,6 +173,7 @@ impl Kernel {
         use taffy::style::{Dimension, LengthPercentage, LengthPercentageAuto};
         let (frame, _) = self.laid_out_frame(key)?;
         self.measure_symbols(false);
+        self.measure_segments();
         let slot = key.index;
         // A block's root stands in its block (LLP 1115.002 D8.2): the block's
         // width is what it is measured in, with no parent and no height, so
@@ -409,9 +415,19 @@ impl Kernel {
         Some((left, top, right, bottom))
     }
 
+    /// The clearance a host's cover takes inside `key`'s padding, left, top, right and bottom, for a group whose
+    /// Apple host draws a control in place of its members (`NodeArena::apple_group`): the control sits in the content
+    /// box layout reserved below the cover, as a field's editor does, where the content box a host's insets take
+    /// (`resolved_padding`) holds the covered part too. `None` for any other box.
+    pub fn segment_clearance(&self, key: NodeKey) -> Option<[f32; 4]> {
+        let slot = self.arena.resolve(key)?;
+        self.arena.apple_groups.contains_key(&slot).then_some(())?;
+        Some(self.arena.inset(slot)?.cover)
+    }
+
     /// Used margins from the last layout, including percentages resolved
     /// against the containing block's content width (CSS 2.1 §8.3).
-    pub(crate) fn resolved_margins(&self, key: NodeKey) -> Option<[f32; 4]> {
+    pub fn resolved_margins(&self, key: NodeKey) -> Option<[f32; 4]> {
         let slot = self.arena.resolve(key)?;
         let tree = self.layout.as_deref().and_then(LayoutMirror::tree_ref)?;
         let margin = tree.layout(self.arena.taffy(slot)?).margin;

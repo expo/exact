@@ -18,9 +18,39 @@ export function time() {
 // A release build never enters agent mode (LLP 1069.007 D2): its build writes this false, as the wasm host's files
 // are gated.
 const AGENT_ADMITTED = true;
+const AGENT_EPOCH = 1767225600000;
+function agentLaunchURL() {
+  try {
+    const href = globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? globalThis.location?.href;
+    if (!href) return null;
+    const url = new URL(href);
+    return AGENT_ADMITTED && ['', '1'].includes(url.searchParams.get('agent')) ? url : null;
+  } catch {
+    return null;
+  }
+}
 /** Whether the agent drives this page (or a render does): the clock is then the driver's. */
-export const agentMode = () =>
-  !!globalThis.__exactRender || (AGENT_ADMITTED && ['', '1'].includes(new URL(globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? location.href).searchParams.get('agent')));
+export const agentMode = () => !!globalThis.__exactRender || !!agentLaunchURL();
+/** The launch seed under a loopback agent drive, or -1 (LLP 1069.005 D2b). */
+export function agentSeed() {
+  if (globalThis.__exactRender) return -1;
+  const url = agentLaunchURL();
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return -1;
+  const seed = Number(url.searchParams.get('seed') ?? 1);
+  return Number.isSafeInteger(seed) && seed >= 0 && seed < 2 ** 32 ? seed : 1;
+}
+/** Launch wall-clock Unix epoch at `clock.now == 0` (LLP 1195.000 D2). */
+export function launchEpoch() {
+  if (globalThis.__exactRender) return 0;
+  if (globalThis.exact?.epochAtZero != null) return globalThis.exact.epochAtZero;
+  const url = agentLaunchURL();
+  if (url) {
+    const raw = url.searchParams.get('epoch'),
+      n = raw == null ? AGENT_EPOCH : Number(raw);
+    return Number.isSafeInteger(n) && n >= 0 ? n : AGENT_EPOCH;
+  }
+  return Math.floor(Date.now() - clock.now);
+}
 let Order = 0;
 export const order = () => Order++,
   // every task, for the agent's `state.tasks`
@@ -62,7 +92,7 @@ export function advance(to, wall, stop, timers = true) {
       then = null,
       head = null;
     const execution = t => (t.change || t.presentation ? Math.max(t.due, clock.now) : (Link.timerWait?.execution(t, wall) ?? t.due)),
-      priority = t => (t.presentation ? 3 : t.hatch || t.data || t.streamFixture ? 2 : t.wait === 4 ? 1 : 0);
+      priority = t => (t.presentation ? 3 : t.hatch || t.data || t.streamFixture || t.fetchHold ? 2 : t.wait === 4 ? 1 : 0);
     // Run authored tasks before hatch and data callbacks due at the same time
     for (const t of clock.timers)
       if (
@@ -114,7 +144,7 @@ export function advance(to, wall, stop, timers = true) {
             ? beatAfter(at, next.ms, Math.max(clock.now, wall ? to : clock.now))
             : next.due + next.ms;
     }
-    if (!head && !then && !next.hatch && !next.data && !next.streamFixture && !next.presentation) {
+    if (!head && !then && !next.hatch && !next.data && !next.streamFixture && !next.fetchHold && !next.presentation) {
       const counts = (clock.timerFirings ??= Array(7).fill(0));
       counts[next.frame ? 6 : wall && next.wait ? 5 : (next.wait ?? 0)]++;
     }
@@ -141,8 +171,8 @@ export function advance(to, wall, stop, timers = true) {
           ? beatAfter(at, next.ms, Math.max(clock.now, wall ? to : clock.now))
           : clock.now + next.ms;
     if (ok !== true) return journal.at(-1);
-    // Hatch, data, and stream fixture callbacks have their own limits
-    if (head || then || (!next.hatch && !next.data && !next.streamFixture)) {
+    // Hatch, data, stream fixture, and fetch hold callbacks have their own limits
+    if (head || then || (!next.hatch && !next.data && !next.streamFixture && !next.fetchHold)) {
       fired++;
     }
     if (!head && !then && next.change) return true;

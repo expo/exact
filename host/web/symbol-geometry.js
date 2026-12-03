@@ -10,12 +10,18 @@ export function symbolSize(text, point, source) {
   return [point * (w / Math.max(w, h)), point * (h / Math.max(w, h))];
 }
 
-// Spelled as document.rs writes a served symbol's, so the pass finds a served source of its size already there.
+// Spelled as element_symbol.rs writes a served symbol's source, so the pass finds a served source of its size already
+// there. Each side is rounded to the thousandth of a pixel: a relative font size is a 32-bit product in a document and
+// a decimal in a computed style, and the two differ in their last digits.
 export function symbolPlaceholder(width, height) {
+  width = Math.round(width * 1000) / 1000; height = Math.round(height * 1000) / 1000;
   const ratio = width === height ? '' : ` viewBox='0 0 ${width} ${height}'`;
   return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${width}' height='${height}'${ratio}/%3E`;
 }
 
+// A served symbol's mask is this text (dom.js; element_symbol.rs `document_symbol` spells the SVG and its escape to the
+// byte), so the pass that draws an adopted symbol finds its own mask there wherever the document's tree said what the
+// pass computes.
 export function symbolMask(path, filled, nonzero, box, width, height, weight, mirror) {
   const [minX, minY, w, h] = symbolBox(box);
   const stroke = 1.1 + (Math.max(100, Math.min(900, weight)) - 100) / 400;
@@ -56,8 +62,9 @@ function refitAfterPlaceholder({ currentTarget: el }) {
 
 export function syncSymbolPlaceholder(el, refit) {
   const src = el.symbolPlaceholder;
-  if (el.getAttribute('src') === src) return;
-  el.src = src;
+  // A served symbol holds the source already and may still be loading it.
+  if (el.getAttribute('src') !== src) el.src = src;
+  else if (el.complete) return;
   if (el.complete && el.currentSrc === el.src) return;
   // An uncached placeholder can change the layout after the commit's fit pass.
   el.symbolRefit = refit;

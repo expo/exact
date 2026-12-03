@@ -88,6 +88,8 @@ public struct Batch {
     public var deliveryHold: Bool? = nil
     /// Every navigation root's tabs, when they changed (LLP 1115.001 D11).
     public var rootTabs: [RootTabs]? = nil
+    /// The tablists and radio groups whose UIKit control changed, as the kernel decides it.
+    public var segmentGroups: [SegmentGroup]? = nil
     public var routeInspectors: [RouteInspector]? = nil
     /// The kernel transactions it carries, while the runner measures (LLP 1079 D3).
     public var seq: (UInt64, UInt64)?
@@ -139,7 +141,9 @@ public struct Batch {
     /// viewless contents, page facts, the native control state it carries or
     /// the navigation roots' tabs, whose placement the views may not carry.
     /// The presenter resolves an orientation request separately.
-    package var changesScreen: Bool { !ops.isEmpty || controls || facts || rootTabs != nil || routeInspectors != nil || controlReads?.isEmpty == false || splitChanged }
+    package var changesScreen: Bool {
+        !ops.isEmpty || controls || facts || rootTabs != nil || segmentGroups != nil || routeInspectors != nil || controlReads?.isEmpty == false || splitChanged
+    }
     package init(ops: [BatchOp], timers: Bool, motion: Bool, clock: Double?, error: String?, timerDueMs: Double? = nil, pending: Bool = false, busy: Bool = false) {
         self.ops = ops; self.timers = timers; self.motion = motion; self.clock = clock
         self.error = error; self.timerDueMs = timerDueMs; self.pending = pending
@@ -303,9 +307,12 @@ package final class Runtime {
     /// Main-thread admission before an event enters the runner, including posted jobs.
     package var beforeEvent: (() -> Void)?
     /// While a restart's reset tears the old tree's views down (Session `presentCommitted`): the one entry every
-    /// batch-answering call takes, so this runtime, which replaces that tree, takes none of them before its committed
-    /// batch lands. Each answers an empty batch, the runtime untouched, and is named in `heldCalls` (its method, by
-    /// `#function`), which ExactKit's ResetGate drops or replays once the batch is in.
+    /// batch-answering call takes on main, so this runtime, which replaces that tree, takes none the teardown sets
+    /// off before its committed batch lands. Each answers an empty batch, the runtime untouched, and is named in
+    /// `heldCalls` (its method, by `#function`), which ExactKit's ResetGate drops or replays once the batch is in.
+    /// Only the main thread reads or writes `held` and `heldCalls`: the teardown runs there, so every call it sets
+    /// off is made there. A call on another thread is never held: one of `later`'s on the owner passed this entry
+    /// on main when it was queued, and on the owner only its lease refuses it; a headless session has no reset.
     package var held = false
     package private(set) var heldCalls: [String] = []
     /// The batch-answering calls `on` let through on main: a test's spy on what reached the runtime.
@@ -313,15 +320,22 @@ package final class Runtime {
     package static let heldBatch = { var batch = Batch(ops: [], timers: false, motion: false, clock: nil, error: nil); batch.held = true; return batch }()
     package func takeHeldCalls() -> [String] { defer { heldCalls = [] }; return heldCalls }
     /// Whether held; if so, `caller` is named in `heldCalls` (a call held outside `on`: `selection`, a notice's `later`).
-    package func holds(_ caller: String = #function) -> Bool { if held { heldCalls.append(caller) }; return held }
+    package func holds(_ caller: String = #function) -> Bool {
+        guard Thread.isMainThread, held else { return false }
+        heldCalls.append(caller)
+        return true
+    }
     /// `layout`: an entry that is no event (a layout report, a page fact), which admits nothing (`beforeEvent`)
     package func enter(_ caller: String = #function, layout: Bool = false) -> Bool {
-        if !held, !layout, Thread.isMainThread { beforeEvent?() }
+        if !layout, Thread.isMainThread, !held { beforeEvent?() }
         return holds(caller)
     }
     package func on(layout: Bool = false, _ body: () -> Batch, caller: String = #function) -> Batch {
         if enter(caller, layout: layout) { return Runtime.heldBatch }
-        if Thread.isMainThread { entered &+= 1 } // (`later` calls on the owner: the spy counts main's)
+        // Host views are read on main only. A call on another thread (one of `later`'s on the owner, a headless
+        // session's turn) installs nothing: the top layer last installed stands.
+        guard Thread.isMainThread else { return Owner.shared.sync(body, busy: Runtime.busy) }
+        entered &+= 1
         let (open, modal, backdrop) = topLayer?() ?? ([], nil, nil)
         return Owner.shared.sync({
             installTopLayer(open, modal: modal, backdrop: backdrop)
@@ -564,7 +578,12 @@ package final class Runtime {
         }
     }
     /// Activates the data source without committing (`exact_prepare_data`); run it on the owner.
-    package func prepareData() { on { exact_prepare_data(rt) } }
+    package func prepareData(lease: RuntimeLease) {
+        on {
+            guard accepts(lease) else { return }
+            exact_prepare_data(rt)
+        }
+    }
     package func dataReady() -> Batch { on { read(exact_data_ready(rt)) } }
     package func storeChanged(retryOnly: Bool = false) -> Batch { on { read(exact_store_changed(rt, retryOnly ? 1 : 0)) } }
     package func discardPlan() { on { exact_discard_plan(rt) } }
@@ -767,9 +786,16 @@ package final class Runtime {
     /// Count each plan site's work for `perf` from now, if not yet (LLP 1079 D1).
     package func measureWork() { on { _ = exact_measure_work(rt) } }
     /// `calls`, in order, on the owner and not waited for: each batch goes to
-    /// `done` there (LLP 1027.007 P1).
+    /// `done` there (LLP 1027.007 P1). The caller reads the top layer here, on
+    /// the main thread where `tellSoon` runs. The read walks the host's views
+    /// and on iOS asks UIKit for the first responder, which only the main
+    /// thread may do.
     package func later(_ calls: [(Runtime) -> Batch], done: @escaping (RuntimeCompletion) -> Void) {
-        post(count: calls.count, done: done) { [self] index in calls[index](self) }
+        var top: TopLayerGeometry = ([], nil, nil)
+        post(count: calls.count, prepare: { top = topLayer?() ?? ([], nil, nil) }, done: done) { [self] index in
+            if index == 0 { installTopLayer(top.frames, modal: top.modal, backdrop: top.backdrop) }
+            return calls[index](self)
+        }
     }
     /// A frame's tick on the owner, not waited for (LLP 1072 §7.1); `frame`
     /// is the display frame it is for (LLP 1003.001 D5), and `presentOnly` as `tick`'s.
@@ -1387,8 +1413,8 @@ public struct RootTabs: Equatable {
     /// (`navigationTabAccessory`, LLP 1075.003 §9.17), and why it names none,
     /// for a development build's journal.
     public let accessory: UInt32?, accessoryNote: String?
-    /// The rows the author wrote between the panels and the tablist that the tab bar's room moves
-    /// above the bar (LLP 1083.000 D4).
+    /// The rows the author wrote between the panels and the tablist that the tablist's room moves
+    /// above the tab bar or its accessory (LLP 1083.000 D4).
     public let rowsAbove: [UInt32]
 
     public init(root: UInt32, tablist: UInt32, tabs: [UInt32], panels: [UInt32], footer: UInt32? = nil, navigation: [Bool] = [], possibleSplits: [UInt32] = [], unsaid: Bool, covered: Bool = false,
@@ -1406,6 +1432,32 @@ public struct RootTabs: Equatable {
                   footer: o["footer"]?.number.map { UInt32($0) }, navigation: (o["navigation"]?.array ?? []).map { $0 == .bool(true) },
                   possibleSplits: ids("possibleSplits"), unsaid: o["unsaid"] == .bool(true), covered: o["covered"] == .bool(true),
                   accessory: o["accessory"]?.number.map { UInt32($0) }, accessoryNote: o["accessoryNote"]?.string, rowsAbove: ids("rowsAbove"))
+    }
+}
+
+/// What an Apple host draws for a tablist or radio group, as the kernel
+/// decides it (`Kernel::take_apple_groups`, `NodeArena::apple_group`): the
+/// host draws exactly that, and the kernel has laid the group out for it.
+public struct SegmentGroup: Equatable {
+    public enum Kind: Equatable { case segmented, tabBar }
+    public let id: UInt32
+    /// `nil` for a group whose members are drawn as authored.
+    public let kind: Kind?
+    /// Its members, in order.
+    public let members: [UInt32]
+    /// Whether the host reports the control's size, which only the drawn control has: a tab bar, and on the Mac a
+    /// segment the kernel does not read.
+    public let reports: Bool
+
+    public init(id: UInt32, kind: Kind?, members: [UInt32], reports: Bool = false) {
+        (self.id, self.kind, self.members, self.reports) = (id, kind, members, reports)
+    }
+
+    init?(_ o: [String: BatchValue]) {
+        guard let id = o["id"]?.number else { return nil }
+        let kind: Kind? = switch o["kind"]?.string { case "segmented": .segmented; case "tabBar": .tabBar; default: nil }
+        self.init(id: UInt32(id), kind: kind, members: (o["members"]?.array ?? []).compactMap { $0.number.map { UInt32($0) } },
+                  reports: o["reports"] == .bool(true))
     }
 }
 

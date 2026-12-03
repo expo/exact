@@ -102,15 +102,31 @@ const again = t => {
   // A store write outside a commit asks every store reader again (one whose answer has read the store so far, landed
   // or not), a failed one too, as the runner's commit after a module turn does (LLP 1146 D2): one in flight once its
   // reply lands, marked before that commit's checkpoint so a refusal keeps the mark, and one whose request may never
-  // land (a stream, a long poll, a held fetch) now.
-  lateReaders = () => {
+  // land (a stream, a long poll, a held fetch) now. A reader in flight is kept under `wrote` too, the cause of the
+  // app's own write (null for one with no cause, as another tab's), since its next ask reads what was written (the
+  // runner's `note_kept`).
+  lateReaders = (wrote = null) => {
     for (const r of Resources) {
-      if (reads(r) && r.ticket && !openEnded(r.ticket)) r.ticket.again = { ...r.ticket.again, refresh: true };
-      if (reads(r) && r.landing) r.landing.refresh = true;
+      if (!reads(r)) continue;
+      const t = r.ticket;
+      if (t && !openEnded(t)) {
+        t.again = { ...t.again, refresh: true };
+        if (wrote) {
+          t.cause = Origin.ownedBy(Origin.join(t.cause, wrote), t.cause?.owner ?? 0);
+          if (Origin.has(t.cause, 'tool') || t.cause.backgroundAction) r.askCause = Origin.unowned(t.cause);
+          if (t.again.cause) t.again.cause = Origin.join(t.again.cause, wrote);
+        }
+      }
+      if (r.landing) {
+        r.landing.refresh = true;
+        if (wrote) r.landing.cause = Origin.join(r.landing.cause, wrote);
+      }
     }
   },
+  // An idle reader is asked under the commit's cause; a commit with none (another tab's write) asks it under its last
+  // ask's.
   lateIdle = () => {
-    for (const r of Resources) if (reads(r) && (!r.ticket || openEnded(r.ticket))) R(r, true);
+    for (const r of Resources) if (reads(r) && (!r.ticket || openEnded(r.ticket))) R(r);
   };
 export { lateReaders, lateIdle };
 function sameBytes(a, b) {
@@ -181,11 +197,20 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
  * refused adoption (mount.js). A refresh calls the source, and so does an ask in a later turn: by then the answer has
  * run on with its ticket let go (ts-fetch.js `letGo`). A stream, an upload and an answer that sent on a socket, which
  * the refusal took back, are not kept. A TypeScript answer's own effect (`flight`, ts-data.js) sends nothing: it tells
- * the call whether the commit that asked it stood, and is told again by the commit that hears the answer. */
-function unheard(r, a, ans) {
+ * the call whether the commit that asked it stood, and is told again by the commit that hears the answer.
+ *
+ * A refused commit puts the store back too (rt.js `Store.restore`), so the ask after it calls the source of an answer
+ * that wrote the store, or that read a name the commit had written. The names an answer read are its call's (`seen`:
+ * the module's store, admission.js; a declared fetch's header, fetches.js); one that records none may have read any.
+ * `writes`: the store's writes so far when the source was called. */
+function unheard(r, a, ans, writes) {
   if (!ans.promise || ans.stream || ans.upload || ans.effects?.some(effect => !effect.flight)) return;
-  const of = r.family ?? r, kept = [a, ans];
+  if (Store.writes.length > writes) return;
+  const of = r.family ?? r, kept = [a, ans], log = Store.writes.slice();
   const refused = () => {
+    // `log` past the store's length now: the writes before the answer that the refusal took back
+    const read = ans.call?.seen;
+    if ((ans.store || read?.read) && log.slice(Store.writes.length).some(([k]) => !read?.names || read.names.has(k))) return;
     (of.unheard ??= []).push(kept);
     queueMicrotask(() => (of.unheard = of.unheard.filter(k => k !== kept)));
   };
@@ -558,6 +583,7 @@ export function res(
           baseCause = ownCurrent;
         }
         const cause = Origin.noInput(pendingCause ? Origin.join(pendingCause, baseCause) : baseCause);
+        const writes = Store.writes.length;
         try {
           ans = Origin.as(cause, () => (!forced && !rev && heard(r, a)) || ask(source, a, name, false, refresh, r));
           // what its source sent on a socket goes once this commit stands (LLP 1016.000 D7, amended 2026-10-18)
@@ -662,7 +688,7 @@ export function res(
           r.ticket = t;
           flag(pend, true);
           send(t, land(t));
-          unheard(r, a, ans);
+          unheard(r, a, ans, writes);
           return r.value;
         }
         // Not ready (Rust loads after first paint): the bake's answer stands, not pending, asked at `ready` as at

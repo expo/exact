@@ -470,6 +470,71 @@ pub struct Env {
     pub segments_held: Option<HeldSegments>,
 }
 
+impl Env {
+    /// Fieldwise equality ignoring `viewport_width` and `viewport_height`,
+    /// avoiding a full `Env` clone on hot layout-preparation checks.
+    pub(crate) fn eq_without_viewport(&self, other: &Self) -> bool {
+        let Self {
+            top,
+            right,
+            bottom,
+            left,
+            cols,
+            rows,
+            segments,
+            viewport_width: _,
+            viewport_height: _,
+            cell_borders,
+            border_scale,
+            cell_spaces,
+            control_text_styles,
+            button_fonts,
+            bar_item_font,
+            screen,
+            container,
+            regions,
+            default_padding,
+            titlebar_area,
+            root_font_size,
+            font_size,
+            root_local,
+            local,
+            properties,
+            rtl,
+            observed,
+            targets,
+            segments_held,
+        } = self;
+        *top == other.top
+            && *right == other.right
+            && *bottom == other.bottom
+            && *left == other.left
+            && *cols == other.cols
+            && *rows == other.rows
+            && *segments == other.segments
+            && *cell_borders == other.cell_borders
+            && *border_scale == other.border_scale
+            && *cell_spaces == other.cell_spaces
+            && *control_text_styles == other.control_text_styles
+            && *button_fonts == other.button_fonts
+            && *bar_item_font == other.bar_item_font
+            && *screen == other.screen
+            && *container == other.container
+            && *regions == other.regions
+            && *default_padding == other.default_padding
+            && *titlebar_area == other.titlebar_area
+            && *root_font_size == other.root_font_size
+            && *font_size == other.font_size
+            && *root_local == other.root_local
+            && *local == other.local
+            && *properties == other.properties
+            && *rtl == other.rtl
+            && *observed == other.observed
+            && *targets == other.targets
+            && *segments_held == other.segments_held
+    }
+}
+
 /// The segments a node reads by `--exact-viewport-segment-*` (LLP 1123 D16).
 #[derive(Debug, Clone, PartialEq)]
 pub enum HeldSegments {
@@ -973,6 +1038,153 @@ pub const ENV_NAMES: [(&str, &str); 8] = [
 /// The custom property a local inset is read through, before its edge:
 /// `var(--exact-safe-area-inset-<edge>)` (LLP 1123 D9).
 pub const LOCAL_PREFIX: &str = "--exact-safe-area-inset-";
+
+/// The custom property through which a box in a content owner reads its own
+/// value of what `env(<name>)` reads of the window (LLP 1123 D9), where every
+/// host defines one: a safe-area inset's. An owner's layout regions and
+/// segments (D10, D16) are unavailable on the web (D17) and, without
+/// `Kernel::set_owner_layout`, on a native host, so a declaration that reads
+/// one is dropped or takes its fallback.
+pub fn owner_name(name: &str) -> Option<String> {
+    let edge = Edge::from_name(name.strip_prefix(ENV_NAMES[0].0)?)?;
+    Some(format!("{LOCAL_PREFIX}{}", edge.name()))
+}
+
+/// Rewrites each `env()` that [`owner_name`] names as a `var()`, dropping its
+/// fallback because the property is always defined. Returns `None` when
+/// `text` reads no such inset.
+pub fn owner_text(text: &str) -> Option<String> {
+    use cssparser::{ParseError, Parser, SourcePosition, Token};
+
+    fn rewrite(p: &mut Parser<'_>, rest: &mut SourcePosition, out: &mut String) {
+        loop {
+            let start = p.position();
+            let is_env = match p.next_including_whitespace_and_comments() {
+                Ok(Token::Function(name)) => name.eq_ignore_ascii_case("env"),
+                Ok(
+                    Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock,
+                ) => false,
+                Ok(_) => continue,
+                Err(_) => return,
+            };
+            let owner = p.parse_nested_block(|p| {
+                if is_env {
+                    let args = p.state();
+                    let owner = p.expect_ident().ok().and_then(|name| owner_name(name));
+                    if owner.is_some() && (p.is_exhausted() || p.expect_comma().is_ok()) {
+                        while p.next_including_whitespace_and_comments().is_ok() {}
+                        return Ok(owner);
+                    }
+                    p.reset(&args);
+                }
+                rewrite(p, rest, out);
+                Ok::<_, ParseError<()>>(None)
+            });
+            if let Ok(Some(name)) = owner {
+                out.push_str(p.slice(*rest..start));
+                out.push_str("var(");
+                out.push_str(&name);
+                out.push(')');
+                *rest = p.position();
+            }
+        }
+    }
+
+    if !text.contains('(') {
+        return None;
+    }
+    let mut parser = Parser::new(text);
+    let mut rest = parser.position();
+    let mut out = String::new();
+    rewrite(&mut parser, &mut rest, &mut out);
+    if out.is_empty() {
+        return None;
+    }
+    out.push_str(parser.slice_from(rest));
+    Some(out)
+}
+
+#[cfg(test)]
+#[test]
+fn owner_name_only_names_safe_area_edges() {
+    use super::calc::{host_name, Family};
+
+    for edge in Edge::ALL {
+        let name = owner_name(&format!("safe-area-inset-{}", edge.name())).unwrap();
+        assert!(host_name(&name), "{name}");
+        assert_eq!(Family::named(&name), Some((Family::SafeArea, edge.into())));
+        for region in Region::ALL {
+            let name = format!("{}{}", region.prefix(), edge.name());
+            assert_eq!(owner_name(&name), None, "{name}");
+        }
+    }
+    for name in [
+        "viewport-segment-width",
+        "titlebar-area-x",
+        "keyboard-inset-height",
+        "safe-area-inset-start",
+    ] {
+        assert_eq!(owner_name(name), None, "{name}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn owner_text_rewrites_safe_area_functions() {
+    for (text, expected) in [
+        (
+            "calc(env(safe-area-inset-top) + 8px)",
+            "calc(var(--exact-safe-area-inset-top) + 8px)",
+        ),
+        (
+            "env(safe-area-inset-top, 0px)",
+            "var(--exact-safe-area-inset-top)",
+        ),
+        (
+            "max(env(-exact-safe-area-corners-inset-top), env(safe-area-inset-top))",
+            "max(env(-exact-safe-area-corners-inset-top), var(--exact-safe-area-inset-top))",
+        ),
+        (
+            "env(-exact-layout-margins-inset-left, env(safe-area-inset-left, 0px))",
+            "env(-exact-layout-margins-inset-left, var(--exact-safe-area-inset-left))",
+        ),
+        (
+            "ENV(safe-area-inset-top)",
+            "var(--exact-safe-area-inset-top)",
+        ),
+        (
+            "  env(safe-area-inset-top) /* gap */ env(safe-area-inset-bottom)  ",
+            "  var(--exact-safe-area-inset-top) /* gap */ var(--exact-safe-area-inset-bottom)  ",
+        ),
+        (
+            "calc(env(safe-area-inset-top, /* ( */ 0px) + 16px)",
+            "calc(var(--exact-safe-area-inset-top) + 16px)",
+        ),
+        (
+            r#"calc(env(safe-area-inset-top, "(") + 16px)"#,
+            "calc(var(--exact-safe-area-inset-top) + 16px)",
+        ),
+        (
+            "env(/* inset */ safe-area-inset-top)",
+            "var(--exact-safe-area-inset-top)",
+        ),
+    ] {
+        assert_eq!(owner_text(text).as_deref(), Some(expected), "{text}");
+    }
+    for text in [
+        "env(-exact-readable-content-corners-inset-left)",
+        "env(viewport-segment-width 0 0, calc(50% - 1px))",
+        "env(keyboard-inset-height)",
+        "env(titlebar-area-x)",
+        "env(safe-area-inset-top 0)",
+        "env(-exact-keyboard-inset-bottom)",
+        "calc(8px /* env(safe-area-inset-top) */)",
+        r#""env(safe-area-inset-top)""#,
+        "my-env(safe-area-inset-top)",
+    ] {
+        assert_eq!(owner_text(text), None, "{text}");
+    }
+}
 
 pub(super) fn term(inner: &str) -> Result<Dimension, EnvRefusal> {
     let inner = inner.trim();

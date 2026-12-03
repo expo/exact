@@ -22,6 +22,9 @@ impl Painter {
         let Some(p) = self.placements.get(&id).copied() else {
             return false;
         };
+        let Some(node) = walk.scene.kernel.node(id) else {
+            return true;
+        };
         let Placement::Visible {
             h,
             canvas,
@@ -30,12 +33,11 @@ impl Painter {
             ..
         } = p
         else {
-            return true;
-        };
-        let Some(node) = walk.scene.kernel.node(id) else {
+            self.unpainted(walk, &node);
             return true;
         };
         let Some(parent) = walk.scene.kernel.node(canvas) else {
+            self.unpainted(walk, &node);
             return true;
         };
         let (hit_ts, hit_clip) = walk.hit_space.unwrap_or((ts, clip));
@@ -43,31 +45,18 @@ impl Painter {
         let hit_h = placement::compose(h, hit_ts, x, y);
         let h = placement::compose(h, ts, x, y);
         let Some(inv) = placement::inverse(h) else {
+            self.unpainted(walk, &node);
             return true;
         };
         let f = node.frame;
         if f.width <= 0. || f.height <= 0. {
+            self.unpainted(walk, &node);
             return true;
         }
         let mut painter = self.apart(walk.scene.kernel, f.width, f.height);
         painter.placements.remove(&id);
-        let mut child_walk = Walk {
-            scene: walk.scene,
-            scrollbar_cover: walk.scrollbar_cover,
-            scroll_grids: walk.scroll_grids.clone(),
-            hit_space: None,
-            boxes: Vec::new(),
-            text: BTreeMap::new(),
-            fields: HashMap::new(),
-            inline: HashMap::new(),
-            skip: None,
-            replay: None,
-            ranks: Rc::clone(&walk.ranks),
-            reveal: walk.reveal,
-            alerts: Rc::clone(&walk.alerts),
-            dialog: walk.dialog,
-            fixed: fixed::FixedWalk::default(),
-        };
+        painter.apart_pass_roots.retain(|root| *root != id);
+        let mut child_walk = walk.apart();
         painter.node(
             &mut child_walk,
             id,
@@ -75,9 +64,7 @@ impl Painter {
             (f.x.into(), f.y.into()),
             None,
         );
-        walk.text.extend(child_walk.text);
-        walk.fields.extend(child_walk.fields);
-        walk.inline.extend(child_walk.inline);
+        let boxes = walk.gather(child_walk);
         self.gather(walk.scene.kernel, &mut painter);
         if let Ok(source) = painter.backend.finish() {
             if let Some((pixels, rect)) =
@@ -92,20 +79,20 @@ impl Painter {
                 }
             }
         }
-        for mut b in child_walk.boxes {
+        for mut b in boxes {
             let mut hit = b.for_hit();
             hit.map_clips(placement::inverse(hit_h).unwrap_or(inv));
             b.map_clips(inv);
-            hit.projective = Some((
+            hit.projective = Some(Box::new((
                 placement::inverse(hit_h).unwrap_or(inv),
                 hit.rect,
                 hit.clip,
                 clip_depth,
-            ));
+            )));
             hit.rect = placement::clipped_bounds(&hit_h, clip_depth, hit.rect);
             hit.clip = hit_clip;
-            b.hit = Some(hit.geometry());
-            b.projective = Some((inv, b.rect, b.clip, clip_depth));
+            b.hit = Some(Box::new(hit.geometry()));
+            b.projective = Some(Box::new((inv, b.rect, b.clip, clip_depth)));
             b.rect = placement::clipped_bounds(&h, clip_depth, b.rect);
             b.clip = clip;
             walk.boxes.push(b);

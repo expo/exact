@@ -265,6 +265,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     let iframes = commands::iframes(&parts);
     let lists = commands::lists(plan);
     let button_fills = commands::button_fills(plan, &parts);
+    // A navigation root (an element with `navigationBack`) is projected
+    // with a router or without one, as the web host projects every batch.
+    let roots = plan.router.is_some() || commands::has_prop(plan, PropId::NavigationBack);
+    // Page scrolling (document-scroll.js) links where the plan can have a page
+    // scroller: a `scroll document`, or a root, whose projection offers a
+    // route's scroller (LLP 1047.002 D1).
+    let document_scroll = roots || commands::has_prop(plan, PropId::ScrollDocument);
     let shared = motion::SharedPlan::new(plan, &sites, &parts);
     let mut em = Em {
         plan,
@@ -316,6 +323,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     em.transforms = em.drag_targets(PropId::TransformDragFor);
     let top = Scope::default();
     let mut body = String::new();
+    let viewport_ahead = viewport::fit(&mut em, sites.root as usize, &mut body);
     // The route table, and the router slot filled from the location before
     // any initializer (LLP 1038 D5).
     if let Some(slot) = plan.router {
@@ -404,7 +412,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     body.push_str(&em.declare_derives(&top, site_attrs)?);
     // The reserved sources facts.js, midi.js and transport.js answer, their declared fields filled by name:
     // installed before any resource, since the boot's settlement asks them (the runner answers them itself).
-    let facts = crate::facts::reserved(plan, &mut body)?;
+    let facts = crate::facts::reserved(plan, &mut body, viewport_ahead)?;
     let midi = timers::midi(&mut em, &mut body)?;
     let transport = timers::transport(&mut em, &mut body)?;
     for (i, r) in plan.resources.iter().enumerate() {
@@ -499,7 +507,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         let owned = em.uses.rt("ownedTasks");
         let _ = write!(body, "{owned}();");
     }
-    viewport::fit(&mut em, sites.root as usize, &mut body);
+    if document_scroll {
+        body.push_str("$installDocumentScroll();");
+    }
     let mount = em.uses.rt("mount");
     let _ = write!(body, "{mount}($R=>{{{view}}});");
     // A plan whose actions read geometry fetches the page's reader after
@@ -522,15 +532,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         let language = em.uses.rt("language");
         let _ = write!(body, "{language}(s_{});", slot.0);
     }
-    // A navigation root (an element with `navigationBack`) is projected
-    // with a router or without one, as the web host projects every batch.
-    let roots = plan.router.is_some()
-        || plan.nodes.iter().any(|n| {
-            n.bindings
-                .iter()
-                .map(|b| plan.binding(b))
-                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::NavigationBack as u16)
-        });
     // @ref LLP 1013.001 D2 — a route's own entrance or exit plays through
     // shared.js, which loads with the presence piece after first paint: a
     // plan with one links it and asks at boot, since the route that declares
@@ -588,6 +589,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     }
     let root = em.parts[sites.root as usize].as_ref();
     let viewport = root.and_then(viewport::meta);
+    viewport::bound(plan, sites.root)?;
     // The sources' parameter types, then `|` and the answer's type, for a
     // data module that needs values encoded by type (records and lists are
     // both arrays here).
@@ -737,6 +739,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (em.media, "import{mediaUse as $media}from\"./media.js\";"),
             (em.portals, "import{portal as $portal}from\"./portal.js\";"),
             (links, "import{linkUse as $links}from\"./links.js\";"),
+            (document_scroll, "import{installDocumentScroll as $installDocumentScroll}from\"./document-scroll.js\";"),
             (iframes, "import\"./iframes.js\";"),
             (lists, "import\"./list-items.js\";"),
             (button_fills, "import\"./button-fill.js\";"),
@@ -830,7 +833,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         flow: em.flow,
         preloads: fonts.preloads,
         viewport,
-        warnings: em.warnings,
+        warnings: crate::style::owner_rows::collapse(em.warnings),
     })
 }
 
@@ -887,7 +890,10 @@ impl Em<'_> {
             return Ok(None);
         }
         let parts = self.parts[i as usize].clone().ok_or("no parts")?;
-        let mut filter_input = false;
+        // The events whose action a field or control checks against its `value` (events.js `filterInput`).
+        let mut filtered: &[EventKind] = &[];
+        // `filterInput`'s third argument, which says the node is such a control.
+        let mut control = "";
         let virtualized = self.virtualized(i)?;
         let element = if parts.tag == "canvas" {
             "div"
@@ -1000,7 +1006,6 @@ impl Em<'_> {
         if parts.tag == "canvas" {
             attrs.extend(style::canvas_bitmap(plan, row)?);
         }
-        attrs.extend(crate::safe_area::attribute(&parts.css)); // LLP 1123 D17
         let class = if css.is_empty() {
             "0".to_string()
         } else {
@@ -1210,7 +1215,17 @@ impl Em<'_> {
                     self.markdown(i, &e, &f, plan.code(b.expr))
                 }
                 BindingKind::Prop if b.id == PropId::Value as u16 && input::text_field(&parts) => {
-                    filter_input = self.field_value(i, b.expr, &e, &f);
+                    if self.field_value(i, b.expr, &e, &f) {
+                        filtered = &[EventKind::Input];
+                    }
+                }
+                BindingKind::Prop
+                    if b.id == PropId::Value as u16 && self.acted_control(i, &parts) =>
+                {
+                    filtered = &[EventKind::Input, EventKind::Change];
+                    control = ",1";
+                    let value = self.uses.rt("controlValue");
+                    let _ = write!(self.out, "{value}({e},{f});");
                 }
                 BindingKind::Prop if b.id == PropId::Dataset as u16 => self.dataset(&e, &f),
                 BindingKind::Prop if self.canvas_setting(&b, &e, &f) => {}
@@ -1440,8 +1455,8 @@ impl Em<'_> {
             }
             // The event family's binder (rt.js), imported only where a plan binds it.
             let bind = crate::events::binder(h.event).map(|b| format!(",{}", self.uses.rt(b)));
-            let handler = if filter_input && h.event == EventKind::Input {
-                format!("{}({e},{handler})", self.uses.rt("filterInput"))
+            let handler = if filtered.contains(&h.event) && plan.action(h.action).writes.len != 0 {
+                format!("{}({e},{handler}{control})", self.uses.rt("filterInput"))
             } else {
                 handler
             };
@@ -1459,11 +1474,11 @@ impl Em<'_> {
             status_owner,
             (panel || route) && self.dev_reload,
             scope,
-            |em, sc| {
+            |em, sc, same_scope| {
                 if virtualized {
                     em.collection_children(i, &e, sc, &edges)
                 } else {
-                    slot = em.mount_children(i, &parent_of_children, sc, !status_owner)?;
+                    slot = em.mount_children(i, &parent_of_children, sc, same_scope)?;
                     Ok(())
                 }
             },

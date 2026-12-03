@@ -117,6 +117,8 @@ extension ScrollView {
     /// Scrolls most of a screenful toward `heading`, when there is more that
     /// way; false at the edge, where the move leaves.
     func remoteStep(_ heading: UIFocusHeading) -> Bool {
+        let vertical = heading.contains(.down) || heading.contains(.up)
+        guard vertical ? scrollsY : scrollsX else { return false }
         let inset = adjustedContentInset, end = maxOffset
         let now = CACurrentMediaTime()
         // One input is one step: the Simulator (and a keyboard) sends an
@@ -124,7 +126,9 @@ extension ScrollView {
         if let last = remoteStepTarget, now - last.at < 0.06 { return true }
         // A step's animation runs about 0.3 s; a press during it adds to its target.
         let pending = remoteStepTarget.flatMap { now - $0.at < 0.35 ? $0.offset : nil }
-        let start = pending ?? contentOffset
+        // Along the axes it steps, since a script may have moved one the style hides after the step began
+        let here = contentOffset
+        let start = CGPoint(x: scrollsX ? (pending?.x ?? here.x) : here.x, y: scrollsY ? (pending?.y ?? here.y) : here.y)
         var offset = start
         if heading.contains(.down) { offset.y = min(offset.y + bounds.height * 0.8, end.y - inset.top) }
         else if heading.contains(.up) { offset.y = max(offset.y - bounds.height * 0.8, -inset.top) }
@@ -269,12 +273,24 @@ final class MenuKey: NSObject {
         }
     }
 
-    /// The shown, enabled press target that declares Escape as its key.
+    /// The shown, enabled press target that declares Escape as its key, scoped
+    /// to the active modal boundary and topmost open layer without stealing
+    /// light-dismiss from an open auto popover.
     private var escapeControl: NodeView? {
-        presenter.carrying("accessibilityKeyShortcuts").first {
-            $0.window != nil && !sequence(first: $0 as UIView, next: \.superview).contains(where: \.isHidden) && !$0.disabled && !$0.inert && $0.handlers.contains("press")
-                && ($0.props["accessibilityKeyShortcuts"] ?? "").split(whereSeparator: \.isWhitespace).contains("Escape")
+        let modal = presenter.shortcutModal
+        let autoFloor = presenter.shortcutAutoEscapeFloor()
+        var best: NodeView?
+        var bestRank = -1
+        for node in presenter.carrying("accessibilityKeyShortcuts") {
+            guard node.window != nil && !sequence(first: node as UIView, next: \.superview).contains(where: \.isHidden)
+                && !node.disabled && !node.inert && node.handlers.contains("press")
+                && (node.props["accessibilityKeyShortcuts"] ?? "").split(whereSeparator: \.isWhitespace).contains("Escape")
+                && (modal == nil || presenter.shortcutWithin(node, modal!)) else { continue }
+            let rank = presenter.shortcutLayerRank(of: node)
+            if autoFloor > 0 && rank < autoFloor { continue }
+            if rank > bestRank { best = node; bestRank = rank }
         }
+        return best
     }
 
     @objc private func menu() {

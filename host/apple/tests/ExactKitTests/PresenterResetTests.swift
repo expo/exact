@@ -287,14 +287,16 @@ final class PresenterResetTests: XCTestCase {
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "view", "props": ["accessibilityRole": "tablist"]],
             ["op": "create", "id": 3, "kind": "view", "props": ["accessibilityRole": "tab", "accessibilityLabel": "One"], "handlers": ["press"]],
-            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "create", "id": 4, "kind": "view", "props": ["accessibilityRole": "tab", "accessibilityLabel": "Two"], "handlers": ["press"]],
+            ["op": "children", "id": 2, "ids": [3, 4]],
             ["op": "children", "id": 1, "ids": [2]],
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 100.0],
             ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
             ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 80.0, "h": 30.0],
-        ])
-        let needle = "tablist #2: kept as authored: fewer than two pressable tabs"
+            ["op": "frame", "id": 4, "x": 80.0, "y": 0.0, "w": 80.0, "h": 30.0],
+        ], segments: [segmented(2, [3, 4])])
+        let needle = "tablist #2: projected to NSSegmentedControl (2 segments)"
         p.apply(tablistBatch)
         XCTAssertEqual(logCount(session, containing: needle), 1)
 
@@ -519,6 +521,11 @@ final class PresenterResetTests: XCTestCase {
         let pane = BlockView(frame: NSRect(x: 0, y: 0, width: 120, height: 60))
         p.blocks.show(try XCTUnwrap(p.views[2]), in: pane, block: .size(pane.bounds.size))
         p.hoverMoved(5, PointerSample(x: 1, y: 1, buttons: 0, pressure: 0, type: "mouse", id: 1, clientX: 1, clientY: 1, button: -1))
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": [
+            "reach": [0, 0, 0, 0], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()], "keyboard": [0, 0, 0, 0],
+            "bandReaches": [true, true, true, true], "container": [true, true, true, true],
+        ]]]))
+        XCTAssertNotNil(p.ownerTerms.terms[1], "the audit below needs terms for the reset to clear")
         #else
         _ = p.nativeGeometry
         _ = p.pool
@@ -577,7 +584,7 @@ final class PresenterResetTests: XCTestCase {
             "title", "onTitle", "textSelection", "statusBar", "statusBarUpdateAnimation",
             "onStatusBar", "menuKey", "focusGuides", "playPauseKey",
             // macOS session/window-owned fields:
-            "dragDestinations", "scrollObserver", "blocks", "tables", "dataTables", "alerts",
+            "dragDestinations", "scrollObserver", "blocks", "ownerTerms", "tables", "dataTables", "alerts",
             "inputGates", "backSwipe", "fieldEditor", "shortcuts", "toolbar", "covers",
             "statusItems", "sidebar", "titlebarArea", "pumpTarget", "inScrollCallback",
             "textPending", "pumping", "pumpSchedule", "pumpScreen", "focusByPointer",

@@ -119,15 +119,25 @@ async function check(dist, serve, plan) {
     expect(await field('quantity').inputValue()).toBe('0');
     await field('commit-only').fill('abcd');
     expect(await field('commit-only').inputValue()).toBe('abcd');
+    // A control's own action that assigns what its value reads shows the committed value.
     await field('pick').selectOption('b');
-    expect(await field('pick').inputValue()).toBe('b');
-    for (const [id, value] of [['date', '2026-12-01'], ['time', '13:30'], ['range', '41']]) {
-      await field(id).evaluate((e, v) => {
-        e.value = v;
-        e.dispatchEvent(new Event('input', { bubbles: true }));
-        e.dispatchEvent(new Event('change', { bubbles: true }));
-      }, value);
-      expect(await field(id).inputValue()).toBe(value);
+    expect(await field('pick').inputValue()).toBe('a');
+    const choose = (id, value) => field(id).evaluate((e, v) => {
+      e.value = v;
+      e.dispatchEvent(new Event('input', { bubbles: true }));
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+    }, value);
+    for (const [id, value, shown] of [
+      ['range', '41', '40'], // capped at the value it had
+      ['range', '30', '30'], // taken
+      ['date', '2026-12-01', '2026-11-25'], // refused with the date it had
+      ['time', '13:30', '13:30'], // an action that writes nothing
+      ['capped', '70', '40'], // its `change` carries what its `input` action left showing
+      ['tint', '#00ff00', '#ff0000'],
+      ['tint-change', '#00ff00', '#ff0000'], // a colour input with a `change` action alone
+    ]) {
+      await choose(id, value);
+      expect([id, await field(id).inputValue()]).toEqual([id, shown]);
     }
     for (const id of ['box', 'toggle', 'radio-b']) {
       await field(id).click();
@@ -167,6 +177,18 @@ async function check(dist, serve, plan) {
     deliver();
     await page.waitForFunction(() => document.querySelector('[data-testid="async"]').value === 'saved');
 
+    // A choice whose action only sends shows until the reply writes the value.
+    let deliverDue;
+    const dueReply = new Promise(resolve => { deliverDue = resolve; });
+    await page.route('https://example.test/filtered-due', async route => {
+      await dueReply;
+      await route.fulfill({ json: { text: '2026-12-24' }, headers: { 'access-control-allow-origin': '*' } });
+    });
+    await choose('due', '2026-12-01');
+    expect(await field('due').inputValue()).toBe('2026-12-01');
+    deliverDue();
+    await page.waitForFunction(() => document.querySelector('[data-testid="due"]').value === '2026-12-24');
+
     const cdp = await page.context().newCDPSession(page);
     const mark = text => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
     for (const cancel of [false, true]) {
@@ -186,6 +208,57 @@ async function check(dist, serve, plan) {
 
 engine.chromium('a JS text field shows what its input action assigned', () =>
   renderedPages(source, (_, __, dist) => check(dist, serveBuildTree)), 180000);
+
+engine.chromium('JS state masks password text until the field is removed', () => renderedPages(String.raw`
+keyframes leave
+  to opacity=0
+
+component App
+  state bound = "pa\nss"
+  state displayed = "pass"
+  state edited = ""
+  state parked = "par\nked"
+  state shown = true
+  action keep(v: string)
+    edited = v
+  action hide
+    shown = false
+  view
+    column
+      button "Hide" press=hide testId="hide"
+      input type="password" value=parked portal="nowhere"
+      if shown
+        column testId="panel" -exact-exit-animation="leave 2000ms linear both"
+          input type="password" testId="password" value=bound input=keep
+`, async (_, __, dist) => {
+  const server = createServer((req, res) => serveBuildTree(dist, req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.goto('http://127.0.0.1:' + server.address().port + '/?agent');
+    await page.waitForFunction(() => typeof globalThis.exact?.agentSettled === 'function');
+    const field = page.locator('[data-testid="password"]');
+    const state = reveal => page.evaluate(async reveal => (await exact.agentSettled({ op: 'state', reveal })).slots, reveal);
+    expect(await field.inputValue()).toBe('pass');
+    expect(await state(false)).toMatchObject({ bound: '•••', displayed: '•••', edited: '', parked: '•••' });
+    await field.fill('draft');
+    expect(await field.inputValue()).toBe('draft');
+    expect(await state(false)).toMatchObject({ bound: '•••', displayed: '•••', edited: '•••' });
+    expect(await state(true)).toMatchObject({ bound: 'pa\nss', displayed: 'pass', edited: 'draft' });
+    const duringExit = await page.evaluate(async () => {
+      document.querySelector('[data-testid="hide"]').click();
+      const slots = (await exact.agentSettled({ op: 'state' })).slots;
+      const exiting = !!document.querySelector('[data-testid="panel"][data-exiting] input');
+      return { exiting, slots };
+    });
+    expect(duringExit.exiting).toBe(true);
+    expect(duringExit.slots).toMatchObject({ bound: 'pa\nss', displayed: 'pass', edited: 'draft' });
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+}), 180000);
 
 const wasm = process.env.EXACT_WEB_DIST;
 need('fixture', wasm ? null : 'name a whole-linked wasm build with EXACT_WEB_DIST', { test: engine.chromium })(

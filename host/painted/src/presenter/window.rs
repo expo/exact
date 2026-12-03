@@ -85,8 +85,11 @@ pub(super) struct State {
     /// The keyboard's overlap with the frame the page would have without it.
     pub(super) keyboard: f32,
     /// The software keyboard's depth at the window's bottom as its inset animation shows it now, points, while one runs
-    /// (`Presenter::set_keyboard_progress`): what an owner's update reports (LLP 1123 D7); layout keeps the window's.
+    /// (`Presenter::set_keyboard_progress`): what an owner's update reports (LLP 1123 D7); the page frame keeps the window's.
     pub(super) keyboard_progress: Option<f32>,
+    /// Counts `Presenter::sync_owners` passes so `set_window` can sync owners when `fit_window`
+    /// completes without an intervening sync.
+    pub(super) owner_syncs: u64,
     /// The field to keep in view once the page has been painted in the
     /// viewport a keyboard left it ([`Presenter::reveal_owed`]).
     reveal: Option<ViewId>,
@@ -99,9 +102,17 @@ pub(super) struct State {
 impl<D: DataSource> Presenter<D> {
     /// The software keyboard's depth at the window's bottom as its inset animation shows it, points, while one runs, or
     /// `None` once it ends (LLP 1123 D7): each owner's update follows the keyboard as it moves, which the window's inset
-    /// tells only at its ends; the page's layout keeps the window's until activation.
+    /// tells only at its ends; under the owner layout each owner clears or insets its progress immediately while the
+    /// page frame keeps the window's.
     pub fn set_keyboard_progress(&mut self, depth: Option<f32>) {
-        self.window.keyboard_progress = depth.filter(|d| d.is_finite() && *d >= 0.0);
+        let next = depth.filter(|d| d.is_finite() && *d >= 0.0);
+        if self.window.keyboard_progress == next {
+            return;
+        }
+        self.window.keyboard_progress = next;
+        if self.window.window.is_some() && self.host.kernel().owner_layout() {
+            self.sync_owners();
+        }
     }
 
     /// The activity tells the feature and window together. After a real
@@ -133,7 +144,10 @@ impl<D: DataSource> Presenter<D> {
             return Some(format!("window refused: {window:?}"));
         }
         self.window.window = Some(window);
-        self.fit_window()
+        // A window that lays nothing out still changes what each owner reads of it, its keyboard first (D7)
+        let synced = self.window.owner_syncs;
+        let error = self.fit_window();
+        self.sync_owners_after(synced, error)
     }
 
     /// The window the shell last told, if it has told one.
@@ -159,6 +173,18 @@ impl<D: DataSource> Presenter<D> {
             _ => Keyboard::ResizesContent,
         };
         (prop(PropId::ViewportFit) == Some("cover"), keyboard)
+    }
+
+    /// The first root's `interactive-widget` policy in the kernel's form (LLP 1123 D7).
+    pub(super) fn window_keyboard_policy(&self) -> Option<exact_kernel::KeyboardPolicy> {
+        // A shell that told no window has no software keyboard, and reports no policy for one
+        self.window()?;
+        let (_, policy) = self.window_policy();
+        Some(match policy {
+            Keyboard::Overlays => exact_kernel::KeyboardPolicy::OverlaysContent,
+            Keyboard::ResizesVisual => exact_kernel::KeyboardPolicy::ResizesVisual,
+            Keyboard::ResizesContent => exact_kernel::KeyboardPolicy::ResizesContent,
+        })
     }
 
     /// A TV's screen may overscan its edges: Android TV keeps content 5% in
@@ -190,8 +216,27 @@ impl<D: DataSource> Presenter<D> {
         let overscan = self.tv_margin(window.size);
         let safe: [f32; 4] =
             std::array::from_fn(|i| window.bars[i].max(window.cutout[i]).max(overscan[i]));
-        let (mut frame, mut env) = match cover {
-            true => ([0.0, 0.0, window.size.0, window.size.1], safe),
+        // LLP 1123 D1 rule 3: under `viewport-fit="auto"` with a primary
+        // navigation container served by the shell's bars, the document covers
+        // the whole window while `env()` stays 0; routes clear their own bands
+        // and the session root exposes the window safe area as local insets.
+        let wants_whole = self.has_bars()
+            && self.host.kernel().has_prop(PropId::NavigationBack)
+            && !self
+                .host
+                .kernel()
+                .preorder_where(&self.host.roots(), |_, props| {
+                    props.str(PropId::NavigationBack).is_some()
+                })
+                .is_empty();
+        let whole = cover || wants_whole;
+        let whole_auto = whole && !cover;
+        let (mut frame, mut env, mut window_safe) = match whole {
+            true => (
+                [0.0, 0.0, window.size.0, window.size.1],
+                if cover { safe } else { [0.0; 4] },
+                safe,
+            ),
             false => (
                 [
                     safe[3],
@@ -199,6 +244,7 @@ impl<D: DataSource> Presenter<D> {
                     (window.size.0 - safe[3] - safe[1]).max(1.0),
                     (window.size.1 - safe[0] - safe[2]).max(1.0),
                 ],
+                [0.0; 4],
                 [0.0; 4],
             ),
         };
@@ -214,10 +260,11 @@ impl<D: DataSource> Presenter<D> {
             frame[3] = (frame[3] - keyboard).max(1.0);
             // The keyboard's edge has no inset of its own (the web's reading).
             env[2] = 0.0;
+            window_safe[2] = 0.0;
         }
-        // The bands an edge box's background reaches into (D3.7): none under
-        // `cover`, and none at a keyboard's edge.
-        let bands = match cover {
+        // The bands an edge box's background reaches into (D3.7): none when the
+        // document covers the window, and none at a keyboard's edge.
+        let bands = match whole {
             true => [0.0; 4],
             false => [
                 safe[0],
@@ -229,6 +276,7 @@ impl<D: DataSource> Presenter<D> {
                 safe[3],
             ],
         };
+        let root_local = (whole_auto && window_safe != [0.0; 4]).then_some(window_safe);
         let rose = keyboard > self.window.keyboard;
         let moved = self.window.keyboard != keyboard;
         self.dirty |= self.window.frame != Some(frame) || moved || self.brush.bands != bands;
@@ -253,7 +301,14 @@ impl<D: DataSource> Presenter<D> {
                 })
                 .unwrap_or_default()
         });
-        let mut error = self.fit_view(size, env, moved.then_some(keyboard), segments);
+        let mut error = self.fit_view(
+            size,
+            env,
+            root_local,
+            (window_safe, whole_auto),
+            moved.then_some(keyboard),
+            segments,
+        );
         // The shell's bars take their room of the page as it is now placed.
         error = error.or(self.fit_bars());
         // The field being edited stays above the keyboard, or the frame
@@ -281,11 +336,17 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         size: Option<(f32, f32)>,
         insets: [f32; 4],
+        root_local: Option<[f32; 4]>,
+        bar_safe: ([f32; 4], bool),
         keyboard: Option<f32>,
         segments: Option<folding::Segments>,
     ) -> Option<String> {
         let env = self.host.kernel().env();
-        let insets_moved = [env.top, env.right, env.bottom, env.left] != insets;
+        let bars = self.host.bars();
+        let insets_moved = [env.top, env.right, env.bottom, env.left] != insets
+            || env.root_local != root_local
+            || bars.window_safe != Some(bar_safe.0)
+            || bars.whole_auto != bar_safe.1;
         let segments = segments.filter(|s| {
             s.fold != self.host.runner().viewport().fold
                 || s.rects.as_ref().map_or(&[][..], |r| &r[..]) != env.segments
@@ -294,10 +355,14 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         let segments = segments.map(|s| (s.fold, s.rects.map(Vec::from).unwrap_or_default()));
-        match self
-            .host
-            .set_window_view(size, Some(insets), keyboard, segments)
-        {
+        match self.host.set_window_view(
+            size,
+            Some(insets),
+            root_local,
+            Some(bar_safe),
+            keyboard,
+            segments,
+        ) {
             Ok(false) => return None,
             Ok(true) => {}
             Err(e) => return Some(e),

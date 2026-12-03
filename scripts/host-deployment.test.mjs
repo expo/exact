@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { appleCargo, stableLlvmToolsFault } from './cargo-check.mjs';
-import { keptCrates } from '../host/apple/crates.mjs';
+import { keptCrates } from './kept-crates.mjs';
 
 test('SQLite filesystem probes are disabled only for required-reason Apple destinations', () => {
   const env = { LIBSQLITE3_FLAGS: '-DSQLITE_MAX_COLUMN=1234' };
@@ -32,6 +32,8 @@ test('pinned stable toolchain requests llvm-tools and balanced exact-kernel keep
   expect(pin.components).toContain('llvm-tools');
   const cargo = Bun.TOML.parse(readFileSync(resolve(root, 'Cargo.toml'), 'utf8'));
   expect(cargo.profile.balanced.package['exact-kernel'].strip).toBe(false);
+  expect(cargo.profile.balanced.package['exact-painted']['opt-level']).toBe(3);
+  expect(cargo.profile.balanced.package['tiny-skia']['opt-level']).toBe(3);
   const sysroot = mkdtempSync(resolve(tmpdir(), 'exact-llvm-tools-'));
   try {
     const fake = (host) => () => ({ status: 0, stdout: `${sysroot}\n${host}\n` });

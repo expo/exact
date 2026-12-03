@@ -108,13 +108,74 @@ if (process.argv.includes('--stress-url')) {
 // LLP 1172.011 E1: production brotli-11 bytes, with the shared core (hello's one text node) gated independently.
 // `target` is the size to reach; `entry` and `eager` are ceilings that fail the run. Eager includes app.js and every
 // preloaded chunk, so moving code out of the entry cannot evade the ratchet. Lower ceilings when a cut lands.
-// Ceilings after the link-by-use cuts from 7f4abbc2b, 2026-11-14. Growth requires an explicit budget change.
+// Each ceiling is what main measured on 2026-12-02 (LLP 1047.002 D5.1): a tripwire, not a size accepted, with no slack,
+// since a row left over its ceiling or far under it attributes its growth to nobody. Three were raised that day for
+// what a plan with routes had linked in the week before, which D5.1 lists: the starter's entry by 11.6 KB, Caltrain's
+// by 15.8 KB and Caltrain's eager closure by 12.9 KB. Growth requires an explicit budget change, with its reason here.
+// The video player's two were raised by 47 B the same day: a root that says `resizes-content` links the fit to the
+// visual viewport, which scrolls the focused field into view above Safari's keys (`fitVisualViewport`).
+// All ten were raised by 42 to 178 B the same day, the shared core by 129 B: the commit that follows a store write
+// outside one, and a reader in flight, take the writer's cause (rt.js `Store.set`, resources.js `lateReaders`). Every
+// entry links that path, and only a plan with a data module reaches it.
+// symbols.js and image-pass.js read the runtime off the link that symbols-link.js and image-link.js fill, so that
+// symbols.js is a chunk that imports no rt.js (dynamic-chunks.test.js): the starter's two were raised by 115 and 112 B
+// and Caltrain's by 208 and 227 B. While that chunk imported rt.js, Rolldown split navigation.js and rt-link.js out of
+// RealWorld's entry. They are the entry's again: 8,046 B more in it, and 1,353 B and two files fewer in its closure.
+// These six moved by that change's own difference. Main was over all ten when it landed, which they do not take in.
+// A select, a range and a date or time control show the value their own action committed (expo/exact#2624): the video
+// player's two were raised by 429 and 427 B, where its select links the check of its action's writes (events.js
+// `filterInput`, tree.js `controlValue`), and RealWorld's by 11 and 9 B for the argument that tells that check a
+// control from a text field. No other row links any of it. These four moved by that change's own difference too.
+// The starter's, RealWorld's and Caltrain's were raised the same day by 1,233, 1,278 and 1,278 B (entry) and 1,255,
+// 1,296 and 1,312 B (eager closure): a plan with a navigation root keeps the page's place in each history entry and
+// puts it back on Back and Forward (document-scroll.js `Places`, LLP 1048.003 D4). Hello and the video player link none.
+// A runtime finds the head tags it keeps by name, in whatever order a server left them (expo/exact#3004, document.js
+// `writeTags`): the starter's two were raised by 22 and 28 B, and RealWorld's and Caltrain's lowered by 17 and 13 B and
+// by 132 and 136 B. Hello and the video player do not link it. These six moved by that change's own difference.
+// A row that adopts in a slice keeps to the slice's budget (expo/exact#3009; mount.js `slice`, which every entry
+// links), and the ask after a refused commit calls again a source that used the store the refusal put back
+// (expo/exact#3010; resources.js `unheard`, which a plan with a resource links): hello's two were raised by 3 B and
+// RealWorld's by 22 and 24 B, and the starter's, the video player's and Caltrain's lowered by 45 and 36 B, by 6 and
+// 7 B and by 8 and 8 B. All ten moved by the two changes' own difference.
+// The boot answers its viewport readers from the layout read before its first write (expo/exact#3007; facts.js
+// `viewport`, which a plan that reads `exactViewport` links), and a press's tinted pictures wait for the frame in
+// every engine where the page draws no symbol (expo/exact#3006; image-pass.js `framed`, which a plan with a symbol or
+// a tinted picture links): the video player's two were raised by 48 and 44 B, RealWorld's by 122 and 125 B and
+// Caltrain's by 15 and 2 B, and the starter's lowered by 24 and 13 B. Hello links neither. These eight moved by the
+// two changes' own difference. RealWorld's entry is the same length before compression: the 20 B are in its symbols
+// chunk, and its entry differs in the 64 characters of the chunk names' hashes, which brotli took 122 B more for.
+// The ask after a refused commit also calls again a declared fetch whose header took a store value the refusal put back
+// (follows expo/exact#3010; one condition in resources.js `unheard`): the video player's two were raised by 4 and 11 B
+// and Caltrain's by 106 and 123 B, and the starter's lowered by 4 and 14 B and RealWorld's by 57 and 63 B. Hello does
+// not link it. These eight moved by that change's own difference, most of it the chunk names' hashes (QUEUE.md).
+// Adopting a rendered page writes nothing for a link, a head, a lowered style, a bound `rotate` of `none`, a bound
+// paint fact or a box's bound gap (expo/exact#3005): the starter's two were raised by 178 and 180 B and RealWorld's by
+// 107 and 100 B, which keep a bound paint fact on its element (tree.js `Pf`), RealWorld adopting its heads' served
+// `template` too (mount.js `hd`), and hello's by 1 B; the video player's and Caltrain's were lowered by 284 and 282 B
+// and by 224 and 219 B, whose boxes no longer write a native button's face rows. All ten moved by that change's own
+// difference.
+// Under a modal dialog the focus follows the dialog's own stack, so `arrive` (input-glue.js) reads the front modal
+// dialog (layers.js `openLayers`): the starter's two were raised by 131 and 162 B, RealWorld's by 151 and 172 B and
+// the video player's by 150 and 169 B, and Caltrain's lowered by 55 and 18 B. Hello does not link it. These eight
+// moved by that change's own difference.
+// The ask after a refused commit hears an answer that read only store names the refusal did not put back (follows
+// expo/exact#3010): an answer's call keeps the names it read (admission.js, fetches.js) and resources.js `unheard`
+// compares them, 73 to 126 B in each entry before compression and none outside it. The starter's two were raised by 59
+// and 62 B, RealWorld's by 22 and 9 B, the video player's by 110 and 106 B and Caltrain's by 34 and 46 B. Hello does
+// not link it. These eight moved by that change's own difference.
+// A key's press waits for the frame and the first symbol's pass takes no frame the rasters' asked for (refs
+// expo/exact#3006; image-pass.js `framed`, `watch`: 57 B before compression in the starter's entry, 53 B in
+// RealWorld's symbols chunk), and a fitted root's write no longer precedes the boot's viewport reading
+// (follows expo/exact#3007; facts.js `viewportAhead`, which the video player's entry calls, and `viewport`, which
+// Caltrain's links too): the video player's two were raised by 91 and 87 B, Caltrain's by 23 and 31 B and RealWorld's
+// eager closure by 16 B, and the starter's two lowered by 35 and 33 B. RealWorld's entry has none of the code and does
+// not move, and hello links none. These seven moved by the two changes' own difference.
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10754, eager: 11269 },
-  starter: { target: 45 * 1024, entry: 44842, eager: 77875 },
-  realworld: { target: 45 * 1024, entry: 69958, eager: 105243 },
-  'video-player': { target: 17 * 1024, entry: 35240, eager: 63852 },
-  caltrain: { target: 25 * 1024, entry: 56570, eager: 97030 },
+  hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
+  starter: { target: 45 * 1024, entry: 58259, eager: 72181 },
+  realworld: { target: 45 * 1024, entry: 78688, eager: 101726 },
+  'video-player': { target: 17 * 1024, entry: 35195, eager: 44027 },
+  caltrain: { target: 25 * 1024, entry: 73673, eager: 111414 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

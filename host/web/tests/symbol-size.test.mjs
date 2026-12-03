@@ -83,7 +83,7 @@ for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) {
       const page = await suite.newPage();
       const css = 'object-fit:scale-down;font-size:160px;width:0.625px;height:200px';
       const borderBox = 'box-sizing:border-box;width:4.625px;padding:1px;border:1px solid';
-      await page.setContent(`<style>${symbolSheet(source)}</style><div id="exact-root">
+      await page.setContent(`<style>${symbolSheet()}</style><div id="exact-root">
         ${icon('symbol', '', 'M0 0H1V160H0Z', '0 0 1 160', css)}
         <img id="raster" data-exact-tinted style="${css};${borderBox};mask-size:var(--exact-tint-fit,contain)">
         </div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
@@ -150,7 +150,7 @@ async function checkPlacement(engine, file, [stand, names, run], painted) {
   try {
     const page = await suite.newPage({ viewport: { width: 840, height: 900 }, deviceScaleFactor: 1 });
     await page.setContent(`<style>body{margin:0;background:white} #exact-root{display:grid;grid-template-columns:400px 400px;gap:0 20px} .row{display:flex;align-items:flex-start;min-height:80px;margin-bottom:10px;gap:20px} img{display:block;color:red;--exact-tint:red!important}</style>
-      <style>${symbolSheet(source)}</style><div id="exact-root">${cases.map(({ w, h, fit, position, intrinsic, sf = '', overflow, kind, tinted, font = 20 }, i) => {
+      <style>${symbolSheet()}</style><div id="exact-root">${cases.map(({ w, h, fit, position, intrinsic, sf = '', overflow, kind, tinted, font = 20 }, i) => {
         const point = font * (sf ? scale : 1), nw = sf ? point : point * w / Math.max(w, h), nh = sf ? point : point * h / Math.max(w, h);
         const css = `flex:none;font-size:${font}px;--exact-symbol-scale:${sf ? scale : 1};${fit ? `object-fit:${fit};` : ''}object-position:${position};${intrinsic === 'width' ? 'width:160px;height:auto' : intrinsic === 'height' ? 'width:auto;height:80px' : intrinsic ? '' : 'width:160px;height:80px'}`;
         if (kind) {
@@ -273,9 +273,8 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [file, runtim
 
 for (const engine of ['chromium', 'firefox', 'webkit']) for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest[engine](`${engine}: a symbol for an SF Symbol is SF's size, UIKit's image padding from its title (${file})`, async () => {
   const source = readFileSync(resolve(ROOT, file), 'utf8');
-  const style = symbolSheet(source);
   const html = withLook(readFileSync(resolve(ROOT, 'host/web/index.html'), 'utf8'))
-    .replace('<div id="exact-root"></div>', `<style>${style} #exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root">${content}</div>`)
+    .replace('<div id="exact-root"></div>', `<style>#exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root">${content}</div>`)
     .replace('<script type="module" src="./glue.js"></script>', `<script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
   const suite = await suiteBrowser(engine, { timeout: 10000 });
   try {
@@ -426,7 +425,7 @@ for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest.c
     await page.evaluate(async () => {
       globalThis.placeholders = await Promise.all([20, 26].map(async point => {
         const image = new Image();
-        image.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${point}" height="${point}"/>`)}`;
+        image.src = symbolPlaceholder(point, point);
         await image.decode();
         return image;
       }));
@@ -454,7 +453,7 @@ for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest.c
       ${own(`padded-${width}`, 'circle', `position:absolute;left:0;top:0;font-size:20px;width:${width}px;height:${width}px;padding:10%;object-fit:scale-down`)}
       </div>`).join('')}</div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
     const result = await page.evaluate(async () => {
-      const url = point => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${point}" height="${point}"/>`)}`;
+      const url = point => symbolPlaceholder(point, point);
       globalThis.placeholders = await Promise.all([20, 100].map(async point => {
         const image = new Image(); image.src = url(point); await image.decode(); return image;
       }));
@@ -489,7 +488,7 @@ engineTest.chromium('chromium: loaded raster scale-down follows symbol source an
       return `<div style="display:flex;width:${titled ? 90 : 70}px;align-items:flex-start">${id.endsWith('before') ? face + raster : raster + face}</div>`;
     }).join('')}</div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
     const result = await page.evaluate(async cases => {
-      const url = point => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${point}" height="${point}"/>`)}`;
+      const url = point => symbolPlaceholder(point, point);
       globalThis.placeholders = await Promise.all([20, 40].map(async point => {
         const image = new Image(); image.src = url(point); await image.decode(); return image;
       }));
@@ -510,6 +509,32 @@ engineTest.chromium('chromium: loaded raster scale-down follows symbol source an
       return samples;
     }, cases);
     expect(result).toEqual(['auto', 'contain', 'auto'].map(fit => cases.map(() => [true, 40, fit === 'auto', fit])));
+  } finally { await suite.close(); }
+}, 10000);
+
+// A served icon's source is already the pass's own, and may not have loaded when the pass runs: its load then gives
+// the icon its box, which takes the space a `scale-down` sibling was fitted to.
+for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest.chromium(`chromium: a placeholder that is already an icon's source and still loading refits its siblings when it loads (${file})`, async () => {
+  const source = readFileSync(resolve(ROOT, file), 'utf8'), suite = await suiteBrowser('chromium', { timeout: 10000 });
+  try {
+    const page = await suite.newPage();
+    await page.setContent(`<div id="exact-root"><div style="display:flex;width:80px;align-items:flex-start">
+      ${own('loading', 'circle', 'font-size:40px;display:block;flex:none')}
+      ${own('sibling', 'circle', 'font-size:60px;display:block;flex:1;min-width:0;height:80px;object-fit:scale-down')}
+      </div></div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
+    const result = await page.evaluate(async () => {
+      const loading = document.getElementById('loading'), sibling = document.getElementById('sibling');
+      const fit = () => [sibling.clientWidth, sibling.style.getPropertyValue('--exact-symbol-fit')];
+      sibling.src = symbolPlaceholder(60, 60); await sibling.decode();
+      loading.src = symbolPlaceholder(40, 40);
+      const complete = loading.complete;
+      globalThis.paint();
+      const before = fit();
+      await new Promise(done => loading.addEventListener('load', done, { once: true }));
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return { complete, before, after: fit() };
+    });
+    expect(result).toEqual({ complete: false, before: [80, '60px 60px'], after: [40, 'contain'] });
   } finally { await suite.close(); }
 }, 10000);
 

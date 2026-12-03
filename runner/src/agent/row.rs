@@ -95,7 +95,7 @@ pub fn row_json(row: StyleId, v: RowValue<'_>, out: &mut String) {
         }
         RowValue::LineHeight(v) => match v {
             exact_kernel::LineHeight::Number(n) => {
-                let _ = write!(out, "{}", num(n as f64));
+                let _ = write!(out, "{}", num(n));
             }
             _ => quote(&v.css(), out),
         },
@@ -145,6 +145,7 @@ pub fn row_json(row: StyleId, v: RowValue<'_>, out: &mut String) {
         RowValue::PositionTryFallbacks(s) => quote(&s.css(), out),
         RowValue::BackgroundImage(g) | RowValue::MaskImage(g) => quote(&g.css(), out),
         RowValue::TextShadow(s) => quote(&s.css(), out),
+        RowValue::TextDecorationThickness(t) => quote(&t.css(), out),
         RowValue::FontVariations(v) => quote(&v.css(), out),
         RowValue::FontFeatures(f) => quote(&f.css(), out),
         RowValue::BoxShadow(s) => quote(&s.css(), out),

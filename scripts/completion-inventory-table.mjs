@@ -33,11 +33,11 @@ export const classifications = [
     ["painted:host/painted/src/canvas/timers.rs", "CanvasHost::background"],
   ]),
   group("UI facts", ["subscription"], "current session, viewport, page or rendered geometry", "UI-owned",
-    "runner/src/runner/viewport.rs and page.rs settle facts of the live session, and geometry_facts.rs answers the geometry facts from its layout, counting their answers, a chain's commits and the corrections a marked session's budget has left, and each geometry row's incarnation and the revision of what it asks; these entries carry no app/account operation identity. painted presenter/zoom.rs sync_zoom retains zoom state only for matching live node keys; settle_zoom reconciles authored values with the current gesture.", [
+    "runner/src/runner/viewport.rs and page.rs settle facts of the live session, and geometry_facts.rs answers the geometry facts from its layout, counting their answers, a chain's commits and the corrections a marked session's budget has left, and each geometry row's incarnation and the revision of what it asks; these entries carry no app/account operation identity. painted presenter/zoom.rs prime_zooms retains zoom state only for matching live node keys, once per epoch; settle_zoom reconciles authored values with the current gesture; rest_picture_zoom and settle_wheel_zooms record the zoom a live container rested at, for its pictures' decode size.", [
     ["apple:host/apple/src/abi/exports.rs",
       "exact_control_text_changed exact_insets exact_orientation_applied exact_resize exact_scrolled exact_segments exact_set_button_measure exact_set_console " +
       "exact_set_control_text exact_set_display_scale exact_set_fonts exact_set_inline_boxes exact_set_text_geometry exact_set_lines exact_set_measure exact_set_mode " +
-      "exact_set_page exact_set_place exact_set_preferences exact_set_root_font_size exact_set_symbol_measure exact_set_time exact_set_time_format exact_set_wake " +
+      "exact_set_page exact_set_place exact_set_preferences exact_set_root_font_size exact_set_segmented_measure exact_set_symbol_measure exact_set_time exact_set_time_format exact_set_wake " +
       "exact_surface_record exact_text_scale_changed exact_timeline_scrolled exact_top_layer exact_transform_motion"],
     ["painted:host/painted/src/agent.rs", "prefer prefer_fold retell_offset"],
     ["painted:host/painted/src/bars.rs", "Host::bars Host::project_bars Host::set_bar_room Host::set_bar_rooms"],
@@ -70,8 +70,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_run_at Presenter::run_link_target Presenter::set_file_viewer Presenter::set_url_opener"],
     ["painted:host/painted/src/presenter/palette.rs", "Presenter::accent_seed Presenter::set_palette"],
     ["painted:host/painted/src/presenter/pointer.rs", "Presenter::set_pointer_kind"],
-    ["painted:host/painted/src/presenter/preferences.rs",
-      "Presenter::apply_live Presenter::follow_local_offset Presenter::page_execution Presenter::refresh_place Presenter::refresh_windows_place " +
+    ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_live Presenter::follow_local_offset Presenter::page_execution Presenter::refresh_place Presenter::refresh_windows_place " +
       "Presenter::restore_time Presenter::set_modes Presenter::set_page " +
       "Presenter::set_place Presenter::set_preferences Presenter::set_root_font_size Presenter::set_safe_area Presenter::set_segments Presenter::set_system_scheme " +
       "Presenter::set_time Presenter::set_view_scheme"],
@@ -110,7 +109,7 @@ export const classifications = [
     ["web:host/web/src/abi/geometry.rs", "exact_geometry_settled exact_set_viewport_geometry"],
     ["web:host/web/src/abi/mode.rs", "exact_set_mode"],
     ["web:host/web/src/canvas2d.rs", "exact_surface_record"],
-    ["painted:host/painted/src/presenter/zoom.rs", "Presenter::set_shell_taps Presenter::settle_zoom Presenter::sync_zoom"],
+    ["painted:host/painted/src/presenter/zoom.rs", "Presenter::prime_zooms Presenter::rest_picture_zoom Presenter::set_shell_taps Presenter::settle_wheel_zooms Presenter::settle_zoom Presenter::sync_zoom"],
   ]),
   group("UI input", ["one-shot"], "current mounted view, action binding or interaction", "UI-owned",
     "runner/src/runner/event.rs dispatches through a mounted view, and event/binding.rs through its retained action binding; no independent operation identity is supplied. runner/advance.rs dispatch_at and advance/inputs.rs dispatch_at_with_receipt deliver input at the host clock after due timers. painted presenter/zoom.rs targets live zoomable nodes for pinch, wheel and double tap; canvas/scroll.rs and jni_scroll.rs forward shell gestures. contact.rs press_lifted validates the live activation target.", [
@@ -144,7 +143,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/addressed_tap.rs", "Presenter::presses_itself Presenter::tap Presenter::tap_at"],
     ["painted:host/painted/src/presenter/back.rs", "Presenter::route_back Presenter::system_back"],
     ["painted:host/painted/src/presenter/bars.rs", "Presenter::bar_choose Presenter::bar_listener"],
-    ["painted:host/painted/src/presenter/clipboard.rs", "Presenter::clipboard_action"],
+    ["painted:host/painted/src/presenter/clipboard.rs", "Presenter::clipboard_action Presenter::clipboard_event_at"],
     ["painted:host/painted/src/presenter/collection.rs", "Presenter::collection_scroll_turn Presenter::dispatch_authored_scroll"],
     ["painted:host/painted/src/presenter/contact.rs",
       "Presenter::contact_live Presenter::contact_position Presenter::pointer_cancel Presenter::pointer_down Presenter::pointer_down_counted " +
@@ -240,7 +239,7 @@ export const classifications = [
     ["runner:runner/src/runner/canvas2d.rs",
       "Canvases::draw#next_seq:1 Canvases::publish#LIFETIMES.fetch_add:1 Canvases::reply#generation:1 Canvases::set_geometry#generation:1 Runner::canvas_bitmap " +
       "Runner::canvas_describe Runner::canvas_frame Runner::canvas_owed Runner::canvas_settings Runner::canvas_views Runner::canvas_wants_frame " +
-      "Runner::draw_canvases Runner::is_canvas_2d Runner::layout_canvases Runner::reread_canvas_bitmaps Runner::retire_canvas_generations Runner::set_canvas_geometry Runner::set_canvas_limits Runner::set_canvas_text " +
+      "Runner::draw_canvases Runner::draw_mounted_canvases Runner::is_canvas_2d Runner::layout_canvases Runner::reread_canvas_bitmaps Runner::retire_canvas_generations Runner::set_canvas_geometry Runner::set_canvas_limits Runner::set_canvas_text " +
       "Runner::take_canvas_lists"],
     ["runner:runner/src/runner/canvas2d/completion.rs", "Runner::canvas_draw_completion Runner::canvas_reply"],
     ["runner:runner/src/runner/canvas_performance.rs", "Runner::set_canvas_performance Runner::wants_canvas_performance"],
@@ -368,7 +367,7 @@ export const classifications = [
       "MountedSection::before MountedSection::current MountedSection::new MountedSection::paint MountedSection::place MountedSection::preview " +
       "MountedSection::restore MountedSection::step MountedSection::step#gap:1 Runner::native_section_gap Runner::preview_section_before Runner::section_step_anchor"],
     ["runner:runner/src/runner/reorder.rs", "Runner::begin_session#SERIAL.try_update:1"],
-    ["web-js:host/web-js/motion/src/abi.rs", "m_begin m_end m_height m_held m_lower m_measured m_observe m_pair_begin m_pair_update m_pan_release m_pan_sample m_remove m_settle m_track m_transitions m_unheight m_update"],
+    ["web-js:host/web-js/motion/src/abi.rs", "m_begin m_drag_bounds m_end m_height m_held m_lower m_measured m_observe m_pair_begin m_pair_begin_confined m_pair_update m_pan_release m_pan_sample m_remove m_settle m_track m_transitions m_unheight m_update"],
     ["web:host/web/src/abi.rs", "exact_auth"],
     ["web:host/web/src/abi/mode.rs", "exact_hold_facts"],
   ]),
@@ -404,7 +403,7 @@ export const classifications = [
       "exact_frame_health_applied exact_frame_health_capture exact_frame_health_context exact_frame_health_create exact_frame_health_destroy " +
       "exact_frame_health_distribution exact_frame_health_history_status exact_frame_health_hitch exact_frame_health_record exact_frame_health_requested_period " +
       "exact_frame_health_reset exact_frame_health_snapshot exact_frame_health_stop exact_frame_health_take_maxima exact_frame_health_worked"],
-    ["painted:host/painted/src/agent/held.rs", "held_named name_pending"],
+    ["painted:host/painted/src/agent/held.rs", "faults held_named name_pending"],
     ["painted:host/painted/src/agent/sensors.rs", "framed"],
     ["painted:host/painted/src/bars.rs", "Host::authored_visibility"],
     ["painted:host/painted/src/canvas.rs", "CanvasHost::animating CanvasHost::fds CanvasHost::image CanvasHost::next_due"],
@@ -483,7 +482,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/stage.rs", "Presenter::motion_off"],
     ["painted:host/painted/src/presenter/status_bar.rs", "Presenter::resolve_status_bar Presenter::status_bar"],
     ["painted:host/painted/src/presenter/swipe.rs", "Presenter::swipe_candidate Presenter::swipe_ways"],
-    ["painted:host/painted/src/presenter/top.rs", "Presenter::serve_windows Presenter::surface Presenter::surface_plan"],
+    ["painted:host/painted/src/presenter/top.rs", "Presenter::serve_windows Presenter::surface Presenter::surface_plan Presenter::surface_plan_with"],
     ["painted:host/painted/src/presenter/top/inspect.rs", "Presenter::surface_json"],
     ["painted:host/painted/src/presenter/top/overlay.rs", "Presenter::serve_overlays"],
     ["painted:host/painted/src/presenter/transform.rs", "Presenter::transform_candidate"],
@@ -492,7 +491,7 @@ export const classifications = [
     ["painted:host/painted/src/press.rs", "Host::unpresented"],
     ["painted:host/painted/src/surfaces.rs", "Presenter::pointer_aux Presenter::raw_motion"],
     ["painted:host/painted/src/surfaces/window.rs", "Presenter::painter_present_deadline Presenter::painter_retry_deadline"],
-    ["painted:host/painted/src/transform_binding.rs", "Host::discover_transform_handles Host::transform_bindings Host::transform_path_ready"],
+    ["painted:host/painted/src/transform_binding.rs", "Host::discover_transform_handles Host::resolved_transform Host::transform_bindings Host::transform_path_ready"],
     ["painted:host/painted/src/window_title.rs", "WindowTitle::caption WindowTitle::update"],
     ["runner:runner/src/head.rs", "Runner::head Runner::inactive Runner::route_head_titles"],
     ["runner:runner/src/runner.rs", "Runner::data_ref Runner::derive Runner::failed_resources Runner::grants Runner::handlers Runner::handlers_of Runner::hears_any Runner::is_poisoned Runner::kernel Runner::last_instance_work Runner::log Runner::now_ms Runner::resource Runner::roots Runner::site_of Runner::slot"],
@@ -555,7 +554,7 @@ export const classifications = [
     ["painted:host/painted/src/host.rs", "Host::has_announced"],
     ["painted:host/painted/src/kept.rs", "activate"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::journal_unheard_events Runner::raise_module_event"],
-    ["runner:runner/src/runner/time.rs", "Runner::apply_announced Runner::changed Runner::has_announced Runner::listen Runner::watched_topics"],
+    ["runner:runner/src/runner/time.rs", "Changed::noop Changed::topic Runner::apply_announced Runner::changed Runner::has_announced Runner::listen Runner::watched_topics"],
     ["web:host/web/src/abi.rs", "exact_changed"],
   ]),
   group("module lifecycle", ["subscription"], "module binding, source instance or session configuration", "UI-owned",
@@ -563,15 +562,15 @@ export const classifications = [
     ["apple:host/apple/src/abi/exports.rs", "exact_bind_extensions exact_data_ready exact_extension exact_prepare_data exact_prepare_module exact_set_app_module"],
     ["painted:host/painted/src/activation.rs", "Host::activate_data"],
     ["painted:host/painted/src/activities.rs", "Host::activities Host::link_activities"],
-    ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_activities"],
-    ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_bindExtensions"],
+    ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_activities Java_dev_exact_canvas_Native_bindExtensions"],
     ["painted:host/painted/src/canvas/requests.rs", "CanvasHost::activities"],
     ["painted:host/painted/src/canvas/requests.rs", "CanvasHost::bind_extensions"],
     ["painted:host/painted/src/presenter/activities.rs", "Presenter::activities Presenter::activity_send Presenter::link_activities"],
     ["runner:runner/src/runner/activities.rs", "Runner::activities_failed Runner::link_activities Runner::set_activities Runner::take_activities_demand"],
     ["runner:runner/src/runner/device_links.rs", "Runner::device_links Runner::set_device_links"],
+    ["runner:runner/src/runner/kept.rs", "Runner::hold_source"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::extension_agent Runner::extensions_json"],
-    ["runner:runner/src/runner/module_seam/forward.rs", "Runner::bind_extensions"],
+    ["runner:runner/src/runner/module_seam/forward.rs", "Runner::bind_extensions Runner::hold_modules Runner::modules_held Runner::release_modules"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::admit_picture Runner::check_picture Runner::picture_schemes Runner::set_module_target"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::polls_asking"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::report_views Runner::observe_view_bindings"],
@@ -714,7 +713,7 @@ export const classifications = [
     ["runner:runner/src/runner/commit.rs", "Runner::dispatch_work Runner::native_slot Runner::native_work Runner::release_work Runner::take_requests"],
     ["runner:runner/src/runner/in_flight.rs",
       "Runner::effects_in_flight Runner::has_pending Runner::held_replies Runner::held_requests Runner::in_flight Runner::is_open_stream Runner::must_finish " +
-      "Runner::one_shot_armed Runner::pending Runner::stream_grant Runner::streams"],
+      "Runner::holds_replacement Runner::one_shot_armed Runner::pending Runner::stream_grant Runner::streams"],
     ["runner:runner/src/runner/outstanding.rs", "Runner::outstanding"],
     ["runner:runner/src/runner/queue.rs", "Runner::mutation_requests Runner::queued Queues::restore#next_due:1"],
     ["runner:runner/src/runner/reply.rs", "Runner::holds"],
@@ -738,7 +737,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter.rs", "Presenter::host_mut"],
     ["painted:host/painted/src/presenter/replacement.rs",
       "Presenter::reload Presenter::reload_hold Presenter::reload_module Presenter::reload_now Presenter::reload_with_outcome " +
-      "Presenter::replacement_pending Presenter::resume_reload Presenter::tell_replacement_pending"],
+      "Presenter::replacement_blocked Presenter::replacement_pending Presenter::resume_reload Presenter::tell_replacement_pending"],
     ["painted:host/painted/src/presenter/device.rs", "Presenter::reader_replaced"],
     ["painted:host/painted/src/presenter/painter.rs", "Presenter::boot Presenter::boot_with"],
     ["painted:host/painted/src/presenter/window.rs", "Presenter::window"],
@@ -748,7 +747,7 @@ export const classifications = [
     ["render:host/render/src/page.rs", "capture capture_js page page_with_rules scroll_document_js"],
     ["render:host/render/src/pages.rs", "pages"],
     ["render:host/render/src/requests.rs", "render_with_at"],
-    ["render:host/render/src/serve.rs", "document expire_renders Server::addr Server::bind Server::run Server::stopper Stopper::stop"],
+    ["render:host/render/src/serve.rs", "document expire_renders Server::addr Server::bind Server::bind_named Server::run Server::stopper Stopper::stop"],
     ["render:host/render/src/source.rs", "Anonymous::new"],
     ["runner:runner/src/page.rs", "Platform::boot"],
     ["runner:runner/src/runner.rs", "Runner::auth_mut Runner::boot Runner::data Runner::kernel_mut Runner::set_full_evaluation Runner::set_row_reuse"],
@@ -776,9 +775,9 @@ export const classifications = [
   ]),
   group("sockets and listens", ["subscription"], "source stream/watch and pending subscription in a session", "UI-owned",
     "runner/src/runner/sockets.rs and listen.rs associate reader facts with source requests; retirement of the source removes the UI observer.", [
-    ["runner:runner/src/agent.rs", "drop_stream"],
+    ["runner:runner/src/agent/faults.rs", "drop_stream release_fetch"],
     ["runner:runner/src/runner/listen.rs", "Runner::listen_standing Runner::listen_view Runner::set_listen_reader"],
-    ["runner:runner/src/runner/sockets.rs", "Runner::publish_sockets Runner::retrying Runner::set_retry_reader Runner::set_socket_reader Runner::socket_buffered Runner::socket_published Runner::take_socket_sends"],
+    ["runner:runner/src/runner/sockets.rs", "Runner::publish_sockets Runner::retrying Runner::set_retry_reader Runner::set_socket_reader Runner::socket_buffered Runner::socket_published Runner::take_failed_sockets Runner::take_socket_sends SocketPublished::into_result SocketPublished::ok SocketPublished::refused"],
   ]),
   group("storage", ["durable operation"], "app store contents; inspection/adoption is synchronous", "durable",
     "runner/src/runner/kept.rs adopts stored values and retries store readers; runner/src/runner.rs take_store_writes drains committed writes. Stored effects are distinct from UI settlement (reply.rs:309). watch_sync.rs copies explicitly selected values through a private callback, validates imports and commits durable revision metadata; read_only prevents watch-side writes.", [
@@ -907,7 +906,7 @@ export const classifications = [
     "The named host/painted source configures or constructs the current host, platform services or render backend. These entries create no independent durable completion owner.", [
     ["painted:host/painted/src/android_hint.rs", "colocate fast_thread input session"],
     ["painted:host/painted/src/android.rs",
-      "background_priority baked baked_canvas_surfaces baked_grants bind_assets console fast_cores fast_set Handle::send Handle::stop log redirect_stdio release_library_pages release_library_pages_after " +
+      "background_priority baked baked_app baked_canvas_surfaces baked_grants bind_assets console fast_cores fast_set Handle::send Handle::stop log redirect_stdio release_library_pages release_library_pages_after " +
       "release_module_pages_too section_begin section_end start trace"],
     ["painted:host/painted/src/app.rs",
       "boot_presenter boot_presenter_with_metal boot_scanout_presenter boot_window_presenter Config::from_bake Config::from_env Config::from_env_static Config::mark_the_persons_acts Config::headless " +
@@ -999,7 +998,7 @@ export const classifications = [
     ["painted:host/painted/src/paint/shape.rs", "Shape::elliptical Shape::inset Shape::new Shape::rect Shape::rounded Shape::with_corners"],
     ["painted:host/painted/src/paint/svg.rs", "resolve_with"],
     ["painted:host/painted/src/presenter/bars/badge.rs", "Badge::read"],
-    ["painted:host/painted/src/presenter/bars/look.rs", "Layout::bottom Layout::paint Layout::target_at Layout::texts Layout::top nav_height top_content_height top_height"],
+    ["painted:host/painted/src/presenter/bars/look.rs", "Layout::bottom Layout::paint Layout::target_at Layout::texts Layout::top TitleOpacity::effective_subtitle TitleOpacity::effective_title TitleOpacity::resolve nav_height top_content_height top_height"],
     ["painted:host/painted/src/presenter/clock.rs", "wall_since"],
     ["painted:host/painted/src/presenter/display_frame.rs", "SubmittedFrame::pixels"],
     ["painted:host/painted/src/presenter/edit_menu.rs", "EditMenu::enabled"],
@@ -1051,7 +1050,7 @@ export const classifications = [
   group("request lifecycle", ["one-shot", "subscription", "durable operation"], "executor pending request, stream/watch or ordered work queue for this session", "UI-owned",
     "host/painted/src/executor.rs queues, pumps, cancels and retires requests through the shared executor; reply ownership follows its runner ticket. package.rs Reply::send/error enqueue an answer through the wrapped runner Reply.", [
     ["painted:host/painted/src/executor.rs",
-      "Executor::again Executor::begin_pump Executor::cancel Executor::drain Executor::fd Executor::forget Executor::let_go_started Executor::listen_reader " +
+      "Executor::again Executor::begin_pump Executor::cancel Executor::drain Executor::fail_socket Executor::fd Executor::forget Executor::let_go_started Executor::listen_reader " +
       "Executor::note Executor::notify Executor::ordered_idle Executor::resume_ordered Executor::retry_reader Executor::run Executor::set_app_roots Executor::socket " +
       "Executor::socket_reader Executor::local Executor::start Executor::waker Executor::work_clock"],
     ["painted:host/painted/src/package.rs", "Reply::error Reply::send"],
@@ -1130,7 +1129,7 @@ export const classifications = [
     ["runner:runner/src/runner/apply.rs", "Runner::apply#batch:1 Runner::apply#batch:2"],
     ["runner:runner/src/runner/background.rs", "Runner::background_landed#rounds:1"],
     ["runner:runner/src/runner/canvas2d.rs", "Canvases::reply#draws:1"],
-    ["runner:runner/src/runner/faults.rs", "Faults::take_method#hits:1 Faults::take_method#failure_hits:1 Faults::take_source#hits:1 Faults::take_source#failure_hits:1 Faults::count_stream_hit#hits:1 Faults::count_stream_hit#failure_hits:1 Faults::count_stream_failure#failure_hits:1 Runner::fault_dispatch#hits:1 Runner::fault_dispatch#failure_hits:1"],
+    ["runner:runner/src/runner/faults.rs", "Faults::take_method#hits:1 Faults::take_method#failure_hits:1 Faults::take_source#hits:1 Faults::take_source#failure_hits:1 Faults::count_stream_hit#hits:1 Faults::count_stream_hit#failure_hits:1 Faults::count_stream_failure#failure_hits:1 Faults::count_fetch_delivery#hits:1 Faults::count_fetch_delivery#failure_hits:1 Faults::count_hold_hit#hits:1 Faults::count_hold_timeout#failure_hits:1 Runner::fault_dispatch#hits:1 Runner::fault_dispatch#failure_hits:1"],
     ["runner:runner/src/runner/into_view.rs",
       "Runner::update_into_views_inner#batch:1 Runner::update_into_views_inner#bindings_evaluated:1 Runner::update_into_views_inner#derives_evaluated:1 " +
       "Runner::update_into_views_inner#nodes_visited:1 Runner::update_into_views_inner#regions_skipped:1 Runner::update_into_views_inner#rows_keyed:1 " +
@@ -1236,14 +1235,14 @@ export const classifications = [
     ["painted:host/painted/src/presenter/arrange.rs", "Presenter::prepare_arrange_down Presenter::tick_arrange"],
     ["painted:host/painted/src/presenter/arrive.rs", "Presenter::arrive Presenter::autofocus Presenter::lands Presenter::note_press_from Presenter::presses Presenter::release_focus Presenter::route_title"],
     ["painted:host/painted/src/presenter/back.rs", "Presenter::back_key_down"],
-    ["painted:host/painted/src/presenter/bars.rs", "Presenter::bar_button Presenter::bar_colors Presenter::content_scroller Presenter::read_bars"],
+    ["painted:host/painted/src/presenter/bars.rs", "Presenter::bar_button Presenter::bar_colors Presenter::content_scroller Presenter::read_bars Presenter::route_title_opacity"],
     ["painted:host/painted/src/presenter/contact.rs",
       "Presenter::canvas_input_live Presenter::contact_down Presenter::feedback_contains Presenter::focus_on_down Presenter::input_allowed Presenter::input_live " +
       "Presenter::pointer_lift Presenter::pointer_moved Presenter::retire_acknowledged_pointer Presenter::retire_pointer"],
     ["painted:host/painted/src/presenter/contact/candidate.rs", "Presenter::depth"],
     ["painted:host/painted/src/presenter/contact/mouse.rs", "Presenter::mouse_click_target"],
     ["painted:host/painted/src/presenter/control.rs", "Presenter::click_control Presenter::dispatch_control_press Presenter::menu_geometry Presenter::menu_press Presenter::set_control_value Presenter::size_controls"],
-    ["painted:host/painted/src/presenter/clipboard.rs", "Presenter::clipboard_listener"],
+    ["painted:host/painted/src/presenter/clipboard.rs", "Presenter::clipboard_listener Presenter::root_clipboard_key"],
     ["painted:host/painted/src/presenter/edit_menu.rs", "Presenter::make_edit_menu Presenter::menu_field"],
     ["painted:host/painted/src/presenter/events.rs",
       "Presenter::blur_command Presenter::contextmenu Presenter::focus_and_reveal Presenter::focus_command Presenter::focus_fixup Presenter::focus_refusal Presenter::key_event " +
@@ -1285,7 +1284,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/top/overlay.rs", "Presenter::prepare_overlay"],
     ["painted:host/painted/src/presenter/top/select.rs", "Presenter::choose_option Presenter::is_select Presenter::present_select Presenter::select_plan Presenter::select_surface_key"],
     ["painted:host/painted/src/presenter/transform.rs", "Presenter::begin_transform_drag"],
-    ["painted:host/painted/src/presenter/typing.rs", "Presenter::bound_text Presenter::field_text_ref Presenter::focus_stop Presenter::key_pressed Presenter::key_shows_ring Presenter::move_focus_in Presenter::shown_boxes"],
+    ["painted:host/painted/src/presenter/typing.rs", "Presenter::bound_text Presenter::canvas_key Presenter::field_text_ref Presenter::finish_field_edit Presenter::focus_stop Presenter::key_pressed Presenter::key_shows_ring Presenter::root_hears_key Presenter::shown_boxes Presenter::step_focus"],
     ["painted:host/painted/src/presenter/wheel.rs", "Presenter::desktop_scroll_focus Presenter::desktop_scroll_key Presenter::scroll_container_by"],
     ["painted:host/painted/src/surface_controls.rs",
       "Presenter::cancel_removed_controls Presenter::canvas_contact_target Presenter::control_input Presenter::control_press_focus Presenter::control_target " +
@@ -1295,11 +1294,11 @@ export const classifications = [
   group("UI facts", ["subscription"], "current session, viewport, page or rendered geometry", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. runner/src/runner/viewport.rs and page.rs settle facts of the live session; these entries carry no app/account operation identity.", [
     ["painted:host/painted/src/presenter/events.rs", "Presenter::reader_module_sizes"],
-    ["painted:host/painted/src/presenter/arrange_geometry.rs", "Presenter::arrange_base Presenter::list_port"],
+    ["painted:host/painted/src/presenter/arrange_geometry.rs", "Presenter::arrange_base Presenter::list_port"], ["painted:host/painted/src/presenter/reach.rs", "Presenter::set_scroll_claims Presenter::shown_offset"],
     ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_scheme Presenter::midi_unavailable Presenter::scheme_of"],
     ["painted:host/painted/src/presenter/range_frame.rs", "Presenter::read_ranges"],
     ["painted:host/painted/src/presenter/split.rs",
-      "Presenter::apply_split_to Presenter::geometry_parent Presenter::pane_frame Presenter::pane_root Presenter::place_split Presenter::scroll_parent " +
+      "Presenter::apply_split_to Presenter::refuse_split Presenter::refused Presenter::split_covers Presenter::weigh_list Presenter::geometry_parent Presenter::pane_frame Presenter::pane_root Presenter::place_split Presenter::scroll_parent " +
       "Presenter::split_placeholder Presenter::sync_split"],
     ["painted:host/painted/src/presenter/status_bar.rs", "Presenter::status_bar_in_page Presenter::status_bar_shows"],
     ["painted:host/painted/src/presenter/timeline_scroll.rs", "Presenter::scroll_timelines"],
@@ -1336,8 +1335,9 @@ export const classifications = [
   group("navigation", ["subscription"], "current router, visit, tab or navigation operation", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. runner/src/runner/router.rs validates visits against the live router; replacement/retirement changes that owner.", [
     ["painted:host/painted/src/presenter/history.rs", "Presenter::history_action"],
-    ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::posed_size Presenter::sheet_block_origin Presenter::shift_poses Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
-    ["painted:host/painted/src/presenter/stage/detents.rs", "Presenter::place_sheets"],
+    ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::posed_size Presenter::shift_poses Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
+    ["painted:host/painted/src/presenter/stage/detents.rs", "Presenter::covering_full_size_sheet Presenter::place_sheets Presenter::sheet_block_origin Presenter::sheet_surface_light_icons Presenter::sync_sheet_top_insets"],
+    ["painted:host/painted/src/presenter/owners.rs", "Presenter::apply_owner_updates Presenter::page_block Presenter::refresh_owner_updates Presenter::refresh_owners_once Presenter::route_update Presenter::stage_owners"],
     ["painted:host/painted/src/presenter/stage/flights.rs", "Presenter::pairs Presenter::remember_pops Presenter::settle_shift Presenter::unpose_flights"],
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
@@ -1388,7 +1388,7 @@ export const classifications = [
   ]),
   group("inspection", ["one-shot"], "synchronous session inspection or diagnostics; no delivered completion", "UI-owned",
     "The named public runner-crate source is the inspection API or its value/admission helper. The declaration reads or reports the current session. It does not establish a durable operation.", [
-    ["runner:runner/src/agent.rs", "base64 frames handle holds logs logs_request node node_request picker shown_value state state_at state_with tags tree tree_request unbase64"],
+    ["runner:runner/src/agent.rs", "base64 frames handle holds logs logs_request node node_request picker state state_at state_masking state_with tags tree tree_request unbase64"],
     ["runner:runner/src/json.rs", "edges error field_bool field_num field_str num quote scroll_terms surface_args typed_json untyped_json untyped_signed_json"],
     ["runner:runner/src/agent/row.rs", "row_json"],
     ["runner:runner/src/agent/tree.rs", "tagged"],
@@ -1400,7 +1400,7 @@ export const classifications = [
       "exact_frame_health_worked history_status hitch record record_at requested_period reset snapshot stop take_maxima worked"],
     ["runner:runner/src/perf.rs", "reply"],
     ["runner:runner/src/runner/console.rs", "Console::mark Console::name Console::named"],
-    ["runner:runner/src/runner/faults.rs", "Faults::answer Faults::answer_method Faults::answer_stream_method Faults::arm Faults::from_env Faults::holds Faults::is_empty Faults::json Faults::parse Faults::pass Faults::pass_stream Faults::spec Faults::take"],
+    ["runner:runner/src/runner/faults.rs", "Faults::answer Faults::answer_method Faults::answer_stream_method Faults::arm Faults::from_env Faults::hold_method Faults::holds Faults::is_empty Faults::json Faults::parse Faults::pass Faults::pass_stream Faults::spec Faults::take Runner::faults_json"],
     ["runner:runner/src/stream_timing.rs", "committed decoded entered received report start"],
   ]),
   group("identity bookkeeping", ["one-shot"], "local cursor, metric, cache generation or diagnostic count; not a request ticket", "UI-owned",
@@ -1464,14 +1464,14 @@ export const classifications = [
     ["runner:runner/src/commands.rs", "request"],
     ["runner:runner/src/page.rs", "Platform::name"],
     ["runner:runner/src/process.rs", "declared_name ProcessOp::declared ProcessOp::name ProcessOp::size Request::is_process Request::process summary"],
-    ["runner:runner/src/request_http.rs", "CacheMode::name CacheMode::parse Redirect::name Redirect::parse Request::prefetch Request::prefetch_refusal Request::preload Request::preload_refusal"],
+    ["runner:runner/src/request_http.rs", "CacheMode::name CacheMode::parse Redirect::name Redirect::parse Request::independent Request::independent_continuation_refusal Request::is_independent_continuation Request::prefetch Request::prefetch_refusal Request::preload Request::preload_refusal"],
     ["runner:runner/src/request_preload.rs", "Launch::new LaunchRequest::new Preload::fill"],
     ["runner:runner/src/request.rs",
       "Dispatch::again_outcome io_grants LongPoll::refusal Outcome::summary Placement::name Placement::parse Request::auth Request::body_from " +
       "Request::body_from_refusal Request::body_to Request::body_to_refusal Request::cache Request::capture_surface Request::ceiling_refusal " +
       "Request::check_surface_grant Request::continuation Request::due Request::get Request::has_effects Request::header Request::held Request::idle_timeout " +
       "Request::idle_timeout_refusal Request::independent_http Request::is_auth Request::is_held Request::is_local_work Request::is_native Request::is_ordered Request::is_plain_http " +
-      "Request::native Request::post_json Request::restore_surface Request::timeout Request::timeout_refusal Response::body_written SocketOp::connection SocketOp::name " +
+      "Request::native Request::post_json Request::restore_surface Request::timeout Request::timeout_refusal Response::body_written SocketOp::connection SocketOp::counts_as_frame SocketOp::is_data_frame SocketOp::name " +
       "SocketOp::size SocketOrigin::words"],
     ["runner:runner/src/runner/outstanding.rs", "Outstanding::is_clear Outstanding::json"],
     ["runner:runner/src/tools.rs", "check sends"],

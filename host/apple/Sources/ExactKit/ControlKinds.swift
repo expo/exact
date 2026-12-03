@@ -313,10 +313,6 @@ package struct ButtonFace: Equatable {
     static let unsaid = "bordered"
     #endif
 
-    /// The text a platform entry shows (a menu row, a confirmation's action):
-    /// the title, else the label (a symbol-only button's).
-    var shown: String? { title ?? label }
-
     /// A platform name without its stand-in mark, and whether it had one.
     static func drawn(_ name: String) -> (name: String, standIn: Bool) {
         name.hasPrefix("~") ? (String(name.dropFirst()), true) : (name, false)
@@ -365,5 +361,38 @@ package struct ButtonFaceRows: Equatable {
             return .object(values)
         }
         return .null
+    }
+}
+
+// @ref LLP 1069.001 D4 — a select, a range and a date or time control show
+// the value their own `input` or `change` action committed. The runner
+// writes `value` when that action assigns what the binding reads, the value
+// it had included; a choice no action committed stays until the bound value
+// changes.
+extension ControlHost {
+    /// A batch wrote `id`'s `value`: its control shows it at its next sync.
+    func valueWritten(_ id: UInt32) {
+        guard let kind = kinds[id], kind == "select" || kind == "range" || ControlKinds.dates.contains(kind) else { return }
+        writtenValues.insert(id)
+        if delivering?.id == id { delivering?.wrote = true }
+    }
+
+    /// Sends a value control's own `input` and `change`. True when a batch
+    /// wrote its `value` meanwhile: the action committed one.
+    @discardableResult
+    package func deliver(_ id: UInt32, _ value: String, input: Bool, change: Bool) -> Bool {
+        let outer = delivering
+        delivering = (id, false)
+        defer { delivering = outer }
+        presenter.controlValue(id, value, input: input, change: change)
+        return delivering?.wrote == true
+    }
+
+    /// What `id` shows once its own `input` action committed a value, nil
+    /// when it committed none: what the `change` after it carries, as the
+    /// web's `change` reads the element its `input` action left.
+    func committedValue(_ id: UInt32) -> String? {
+        guard delivering?.id == id, delivering?.wrote == true, let props = presenter.views[id]?.props else { return nil }
+        return kinds[id] == "range" ? RangeSpec.format(RangeSpec(props).shown(props)) : props["value"] ?? ""
     }
 }

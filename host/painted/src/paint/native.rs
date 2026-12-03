@@ -12,6 +12,12 @@ pub(super) fn is_audio(node: &NodeRef<'_>) -> bool {
 
 pub(super) struct PictureBackend(Box<dyn Backend>, Option<Vec<ViewId>>);
 
+/// A separate pass owns these roots if it reaches them during this paint.
+#[derive(Default)]
+pub(super) struct Passes {
+    roots: Vec<(ViewId, bool)>,
+}
+
 pub(crate) fn object_fit_of(node: &NodeRef<'_>) -> ObjectFit {
     if node.node_type == NodeType::Video {
         exact_kernel::object::video_fit(
@@ -80,6 +86,8 @@ pub(crate) struct Media {
     pub(crate) held: Vec<ViewId>,
 }
 
+// `players` is true on Android, which a derive would lose.
+#[allow(clippy::derivable_impls)]
 impl Default for Media {
     fn default() -> Self {
         Self {
@@ -280,26 +288,134 @@ impl Painter {
         props
     }
 
-    /// A subtree that paints nothing (`display: none`, a closed `dialog`):
-    /// its audio plays on, boxless, and its module views are named held,
-    /// made and given their props but shown nowhere, as iOS keeps a hidden
-    /// one and the web its element.
-    pub(super) fn unpainted(&mut self, walk: &Walk<'_, '_>, node: &NodeRef<'_>) {
+    pub(super) fn unpainted_if_hidden(
+        &mut self,
+        walk: &mut Walk<'_, '_>,
+        node: &NodeRef<'_>,
+    ) -> bool {
+        let hidden = (walk.scene.hidden)(node.id)
+            || node.style.display == Display::None
+            || (node.props.str(PropId::SemanticTag) == Some("dialog")
+                && walk.dialog != Some(node.id));
+        if hidden {
+            self.unpainted(walk, node);
+        }
+        hidden
+    }
+
+    /// Keep a skipped subtree's audio players and module views alive without drawing them.
+    pub(super) fn unpainted(&mut self, walk: &mut Walk<'_, '_>, node: &NodeRef<'_>) {
+        if !self.has_native_output() {
+            return;
+        }
         let kernel = walk.scene.kernel;
-        if !(kernel.has_type(NodeType::Video) || kernel.has_type(NodeType::NativeView))
-            || (walk.scene.hidden)(node.id)
-            || walk.skip == Some(node.key)
+        if (kernel.has_type(NodeType::Video) || kernel.has_type(NodeType::NativeView))
+            && !kernel
+                .preorder_where(&[node.id], |kind, props| {
+                    kind == NodeType::NativeView
+                        || kind == NodeType::Video
+                            && props.str(PropId::SemanticTag) == Some("audio")
+                })
+                .is_empty()
+        {
+            self.unpainted_node(walk, node);
+        }
+    }
+
+    fn unpainted_node(&mut self, walk: &mut Walk<'_, '_>, node: &NodeRef<'_>) {
+        if walk.skip == Some(node.key)
             || walk.draws_alert_elsewhere(node)
+            || (walk.reveal != Some(node.id) && self.ghost_walks_wrapper(walk, node.id))
+            || (node.layout_position() == exact_kernel::PositionType::Fixed
+                && walk.fixed.has_deferred(node.id))
         {
             return;
         }
-        if is_audio(node) {
-            self.record_boxless_audio(node);
-        } else if node.node_type == NodeType::NativeView {
-            self.held_module(kernel, node);
+        let audio = is_audio(node);
+        if (audio || node.node_type == NodeType::NativeView)
+            && self.can_name_unpainted_player(node.id)
+        {
+            if audio {
+                self.record_boxless_audio(node);
+            } else {
+                self.held_module(walk.scene.kernel, node);
+            }
         }
         for child in node.child_nodes() {
-            self.unpainted(walk, &child);
+            if self.has_separate_pass(child.id) || self.apart_pass_roots.contains(&child.id) {
+                self.row_refuse();
+                self.note_native_pass(walk, child.id, false);
+            } else {
+                self.unpainted_node(walk, &child);
+            }
+        }
+    }
+
+    fn can_name_unpainted_player(&self, id: ViewId) -> bool {
+        // A tape's pin outlives the row's entry in rows.kept. The reader
+        // still holds its native records until the pin lets the row go.
+        self.row_recording()
+            || !self
+                .rows
+                .pinned()
+                .any(|row| self.backend.row_names_native(row, id))
+    }
+
+    pub(crate) fn has_native_output(&self) -> bool {
+        self.boxless_native.is_some() || self.backend.hosts_native_elements()
+    }
+
+    /// Run `draw` with the audio and module views it names dropped: another walk of the
+    /// frame names them. A kept row replays without this capture, so no row recorded
+    /// here is kept.
+    pub(super) fn with_discarded_players(
+        &mut self,
+        walk: &mut Walk<'_, '_>,
+        discard: bool,
+        draw: impl FnOnce(&mut Self, &mut Walk<'_, '_>),
+    ) {
+        if !discard {
+            return draw(self, walk);
+        }
+        let was_discarding = std::mem::replace(&mut walk.discard_players, true);
+        if self.has_native_output() {
+            self.row_refuse();
+            let rows = (!self.row_recording()).then(|| self.rows_pause(None));
+            let previous = self.boxless_native.replace(Vec::new());
+            draw(self, walk);
+            self.boxless_native = previous;
+            if let Some(rows) = rows {
+                self.rows_resume(rows);
+            }
+        } else {
+            draw(self, walk);
+        }
+        walk.discard_players = was_discarding;
+    }
+
+    pub(super) fn note_native_pass(&self, walk: &mut Walk<'_, '_>, id: ViewId, placed: bool) {
+        if !self.has_native_output() {
+            return;
+        }
+        let roots = &mut walk.native_passes.roots;
+        if let Some((_, reached)) = roots.iter_mut().find(|(root, _)| *root == id) {
+            *reached |= placed;
+        } else {
+            roots.push((id, placed));
+        }
+    }
+
+    pub(super) fn finish_native_passes(&mut self, walk: &mut Walk<'_, '_>) {
+        // A stage anchor or split root may itself have been skipped.
+        let mut at = 0;
+        while let Some(&(id, placed)) = walk.native_passes.roots.get(at) {
+            at += 1;
+            if placed {
+                continue;
+            }
+            if let Some(node) = walk.scene.kernel.node(id) {
+                self.unpainted(walk, &node);
+            }
         }
     }
 
@@ -310,7 +426,8 @@ impl Painter {
     /// reader takes in before them lets the element go.
     pub(super) fn held_media(&mut self, kernel: &Kernel) {
         let media = |t| t == NodeType::Video || t == NodeType::NativeView;
-        if self.media.held.is_empty()
+        if !self.backend.hosts_native_elements()
+            || self.media.held.is_empty()
             || !(kernel.has_type(NodeType::Video) || kernel.has_type(NodeType::NativeView))
         {
             return;
@@ -332,56 +449,69 @@ impl Painter {
     }
 
     pub(super) fn record_boxless_audio(&mut self, node: &NodeRef<'_>) {
-        if let Some(audio) = &mut self.boxless_audio {
-            audio.push(node.id);
-            return;
+        if let Some(native) = &mut self.boxless_native {
+            native.push(node.id);
+        } else if self.backend.hosts_native_elements() {
+            let props = self.media_props(node);
+            self.backend.boxless_audio(node.id, &props.to_string());
         }
-        let props = self.media_props(node);
-        self.backend.boxless_audio(node.id, &props.to_string());
     }
 
-    pub(super) fn capture_boxless_audio(&mut self, kernel: &Kernel) -> Option<Vec<ViewId>> {
-        let capture = kernel.has_type(NodeType::Video).then(Vec::new);
-        std::mem::replace(&mut self.boxless_audio, capture)
+    pub(super) fn boxless_capture(&self, kernel: &Kernel) -> Option<Vec<ViewId>> {
+        (self.has_native_output()
+            && (kernel.has_type(NodeType::Video) || kernel.has_type(NodeType::NativeView)))
+        .then(Vec::new)
     }
 
-    pub(super) fn emit_boxless_audio(&mut self, kernel: &Kernel, audio: Option<Vec<ViewId>>) {
-        for id in audio.into_iter().flatten() {
-            if let Some(node) = kernel.node(id) {
-                self.record_boxless_audio(&node);
+    pub(super) fn emit_boxless_native(&mut self, kernel: &Kernel, native: Option<Vec<ViewId>>) {
+        for id in native.into_iter().flatten() {
+            if let Some(node) = kernel
+                .node(id)
+                .filter(|_| self.can_name_unpainted_player(id))
+            {
+                if node.node_type == NodeType::NativeView {
+                    self.held_module(kernel, &node);
+                } else {
+                    self.record_boxless_audio(&node);
+                }
             }
         }
     }
 
-    // An island's backend draws its pixels. The enclosing stream still owns its audio players.
+    // The enclosing stream owns an island's boxless native elements.
     pub(super) fn replace_picture_backend(
         &mut self,
         kernel: &Kernel,
         backend: Box<dyn Backend>,
     ) -> PictureBackend {
+        let capture = self.boxless_capture(kernel);
         PictureBackend(
             std::mem::replace(&mut self.backend, backend),
-            self.capture_boxless_audio(kernel),
+            std::mem::replace(&mut self.boxless_native, capture),
         )
     }
 
     pub(super) fn restore_picture_backend(
         &mut self,
         kernel: &Kernel,
-        PictureBackend(backend, parent_audio): PictureBackend,
+        PictureBackend(backend, parent_native): PictureBackend,
     ) -> Box<dyn Backend> {
         let picture = std::mem::replace(&mut self.backend, backend);
-        let audio = std::mem::replace(&mut self.boxless_audio, parent_audio);
-        self.emit_boxless_audio(kernel, audio);
+        let native = std::mem::replace(&mut self.boxless_native, parent_native);
+        self.emit_boxless_native(kernel, native);
         picture
     }
 
     /// A module view alive and shown nowhere: in a subtree that paints
     /// nothing or under `visibility: hidden`, as iOS keeps a hidden view.
     pub(super) fn held_module(&mut self, kernel: &Kernel, node: &NodeRef<'_>) {
-        let props = self.module_props(kernel, node);
-        self.backend
-            .held(node.id, NativeKind::Module, &props.to_string());
+        if let Some(native) = &mut self.boxless_native {
+            native.push(node.id);
+        } else if self.backend.hosts_native_elements() {
+            let props = self.module_props(kernel, node);
+            self.backend
+                .held(node.id, NativeKind::Module, &props.to_string());
+        }
     }
 
     fn module_props(&self, kernel: &Kernel, node: &NodeRef<'_>) -> serde_json::Value {
@@ -409,6 +539,12 @@ impl Painter {
         edge: &Shape,
         ts: Transform,
     ) {
+        if let Some(native) = &mut self.boxless_native {
+            if is_audio(node) || node.node_type == NodeType::NativeView {
+                native.push(node.id);
+                return;
+            }
+        }
         let p = node.props;
         // A module view is made whatever its size, as iOS makes its view at a
         // zero frame: an empty box can hold a player or a scanner that draws
@@ -476,7 +612,7 @@ impl Painter {
             NodeType::Canvas => (NativeKind::Surface, serde_json::json!({})),
             _ => return,
         };
-        self.backend.native(
+        let culled = self.backend.native(
             node.id,
             kind,
             edge,
@@ -484,6 +620,10 @@ impl Painter {
             &props.to_string(),
             self.gpu_canvases.get(&node.id) == Some(&true),
         );
+        // A video its clips cull is released; an audio plays on unseen.
+        if culled && is_audio(node) {
+            self.record_boxless_audio(node);
+        }
     }
 }
 

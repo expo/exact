@@ -403,10 +403,11 @@ impl Backend for Recorder {
         ts: Transform,
         _props: &str,
         _direct: bool,
-    ) {
+    ) -> bool {
         if kind == NativeKind::Surface {
             self.push(Op::Surface(id, *shape, ts));
         }
+        false
     }
     fn text(
         &mut self,
@@ -637,14 +638,16 @@ impl Tape {
                 Op::Canvas(pixels, update, dst, clips, ts) => {
                     b.canvas_frame(pixels, *update, *dst, clips, t(*ts))
                 }
-                Op::Surface(id, shape, ts) => b.native(
-                    *id,
-                    NativeKind::Surface,
-                    shape,
-                    t(*ts),
-                    "{\"taped\":true}",
-                    false,
-                ),
+                Op::Surface(id, shape, ts) => {
+                    b.native(
+                        *id,
+                        NativeKind::Surface,
+                        shape,
+                        t(*ts),
+                        "{\"taped\":true}",
+                        false,
+                    );
+                }
                 Op::Text(p, palette, origin, ts) => b.text(text, p, palette, *origin, t(*ts)),
                 Op::Svg(s, ts) => {
                     let paint = SvgPaint {
@@ -810,7 +813,9 @@ mod tests {
     /// than the viewport turned 90° shows its far end.
     #[test]
     fn ink_draws_a_scaled_or_turned_drawing_whole_and_blended() {
-        let mut ink = crate::ink::Ink::new().unwrap();
+        let Some(mut ink) = crate::test_device(crate::ink::Ink::new()) else {
+            return;
+        };
         assert!(!ink.rows_through());
         let mut red = Pixmap::new(100, 100).unwrap();
         red.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));

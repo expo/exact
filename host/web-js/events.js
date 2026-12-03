@@ -167,14 +167,15 @@ export const onValue = (e, kind, f, l) => {
     if (radio) settleRadios(e, r => r.$checked);
   });
 };
-// Check the reads before settlement can switch a conditional to another arm.
-export function filterInput(e, action) {
+// Check the reads before settlement can switch a conditional to another arm. `control` says the node is a control
+// that shows a `value` (tree.js `controlValue`); any other input is checked only while its type holds text.
+export function filterInput(e, action, control) {
   const run = (...args) => {
     if (deferForReplacement(() => run(...args))) return true;
     return commit(() => {
       const first = Writes.length;
       action(...args);
-      if (first === Writes.length || e.localName === 'input' && !/^(text|search|url|tel|email|password)$/.test(e.type)) return;
+      if (first === Writes.length || !control && e.localName === 'input' && !/^(text|search|url|tel|email|password)$/.test(e.type)) return;
       const { binding, show } = e.$field;
       const assigned = new Set();
       for (let i = first; i < Writes.length; i++) assigned.add(Writes[i][0]);
@@ -376,7 +377,7 @@ export const onMessage = (e, kind, f, l) => {
 // The port's offsets, as the web host sends them (`glue.js` `attach`); an action taking one more parameter hears the
 // `ScrollEvent` record. The boot's restored offset ends no reader's scroll, unless a smooth restore went on to
 // deliver scrolls. When `scroll document` makes the document the active scroller (`pageScroller`), the browser fires
-// `scroll` and `scrollend` at `document` (bubbling to `window`), so `document.js` forwards them here.
+// `scroll` and `scrollend` at `document` (bubbling to `window`), so `document-scroll.js` forwards them here.
 export const onScroll = (e, kind, f, l) => {
   const own = Owner;
   const fire = fromDoc => {
@@ -619,7 +620,8 @@ export function cp(e) {
     contextAt(ev, () => {
       if (!e.isConnected || e.matches(':disabled') || inertAncestor(e)) return;
       const p = liveById(e.getAttribute('contextpopover') ?? '');
-      if (p && !p.matches(':popover-open')) return [p, e];
+      // An engine that does not know `:popover-open` has no popover open
+      if (p && !((globalThis.CSS?.supports?.("selector(:popover-open)") ?? true) && p.matches(':popover-open'))) return [p, e];
     });
   });
 }

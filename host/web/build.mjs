@@ -40,8 +40,8 @@ import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
 import { compilerWarnings, oneScheme, webInputDigests, webInputPresent } from '../../scripts/agent-launch.mjs';
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
 import { webPackageBinding, webPackageEntries } from '../../js/bake/src/package-config.mjs';
-import { builtSettings, productionManifestImports, recordSourceInputs, resolutionCandidates } from '../../js/bake/src/__exact_env.mjs';
-import { authoredWebBake, webRendererHost, packageGpuDir, packageGpuInputs, packageGpuManifest, rustDataOf } from '../../scripts/app-shells.mjs';
+import { builtSettings, productionManifestImports, recordSourceInputs, redactSetting, resolutionCandidates } from '../../js/bake/src/__exact_env.mjs';
+import { authoredWebBake, webRendererHost, packageGpuDir, packageGpuInputs, packageGpuManifest, packageGpuRoot, rustDataOf } from '../../scripts/app-shells.mjs';
 import { authClientMetadata, checkModuleRoster, gpuModules, markWorlds, rustPolicy, webGpuArtifacts, webHostFiles, worldSurfaces } from '../../scripts/app.mjs';
 import { webAudioSession, webCspFile, webHead } from '../../scripts/web-head.mjs';
 import { buildRust, rustFiles, rustCards, rustPackage } from '../../scripts/rust.mjs';
@@ -51,7 +51,7 @@ import { RustMissing, WEB_CRATES, fromSets, rustMissing, setMetadata } from '../
 import { closeFilesystemReader, offlineMiss } from '../../scripts/filesystem.mjs';
 import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
 import { BINARYEN_DOWNLOAD, optimizeWasm, placeholderImports, splitStages, stripWasm, Unsplittable, unsplitReason } from './stages.mjs';
-import { interfaceStyle, launchBackground, schemeHead, withInterfaceStyle, withLook } from './look.mjs';
+import { interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from './look.mjs';
 import { webIconLinks, webThemeColors } from '../../scripts/app-icons.mjs';
 import { appManifestDigest, appSources, buildFileCards, copyStaticTreeIfPresent, listAssets, hostingNotes, planRouteTable, planViewTable, publicFileCards, replaceBuild, webEnvelope, moduleCards, MODULE_FILES } from './serve.mjs';
 import { foreignBeside } from './generations.mjs';
@@ -225,7 +225,7 @@ export function webSourceRoots(app, js, render = 'rust') {
     }
   };
   for (const target of targets) scan(target);
-  const packageGpu = resolve(app.dir, '.exact/package-gpu'), source = path => !under(packageGpu, path);
+  const packageGpu = packageGpuRoot(app.dir), source = path => !under(packageGpu, path);
   return [...[...roots].filter(source), ...[...files].filter(source).map(file => ({ file })), ...[...excluded].filter(source).map(exclude => ({ exclude }))];
 }
 
@@ -255,7 +255,7 @@ function completeWebInputs(app, js, render, inputRoots, inputs, inputsAt, settin
   for (const path of Object.keys(inputs)) if (!Object.hasOwn(current, path)) {
     if (path.startsWith('import.meta.env.') || webInputPresent(app, path)) delete inputs[path];
   }
-  for (const [name,value] of Object.entries(settings.env ?? {})) current[`import.meta.env.${name}`] = JSON.stringify(value);
+  for (const [name,value] of Object.entries(settings.env ?? {})) current[`import.meta.env.${name}`] = JSON.stringify(redactSetting(value));
   for (const [path, value] of Object.entries(current)) {
     if (Object.hasOwn(inputs, path) && !path.startsWith('import.meta.env.')) continue;
     // An include first discovered by Cargo cannot certify bytes edited during compilation.
@@ -611,7 +611,7 @@ else {
 wasm = readFileSync(out);
 const unbooted = () => { throw new Error('app logic ran while extracting baked bytes'); };
 const compiled = new WebAssembly.Module(wasm);
-const instance = await WebAssembly.instantiate(compiled, { ...placeholderImports(compiled, unbooted), exact_grants: grantOrigins(() => instance.exports.memory), exact_js: { call: unbooted }, exact_rust: { load: unbooted, call: unbooted, read: unbooted, drop: unbooted }, exact_data: { random: unbooted, agent_seed: unbooted }, exact_clock: { now: unbooted }, exact_geometry: { scroll_metrics: unbooted, range: unbooted, read: unbooted, fact: unbooted, point: unbooted, points: unbooted, shown: unbooted } });
+const instance = await WebAssembly.instantiate(compiled, { ...placeholderImports(compiled, unbooted), exact_grants: grantOrigins(() => instance.exports.memory), exact_js: { call: unbooted }, exact_rust: { load: unbooted, call: unbooted, read: unbooted, drop: unbooted }, exact_data: { random: unbooted, agent_seed: unbooted }, exact_clock: { now: unbooted, epoch: unbooted }, exact_geometry: { scroll_metrics: unbooted, range: unbooted, read: unbooted, fact: unbooted, point: unbooted, points: unbooted, shown: unbooted } });
 exports = instance.exports;
 if (typeof exports.exact_plan !== 'function' || typeof exports.exact_out !== 'function' || !(exports.memory instanceof WebAssembly.Memory)) {
   throw new Error('the web wasm does not export exact_plan, exact_out, and memory');
@@ -737,9 +737,9 @@ function minifyCss(css) {
 }
 // The app's module artifact answers `native.later` on the page too (LLP
 // 1067 D5): the glue finds it by the meta tag below.
-const pageNative = webModules.web;
+const pageNative = webModules.web, splash = launchSplash(app.manifest, app.dir, stage);
 writeFileSync(resolve(stage, 'index.html'), readFileSync(resolve(stage, 'index.html'), 'utf8')
-  .replace(/<style>([\s\S]*?)<\/style>/, (_, css) => `<style>${minifyCss(css)}${launchBackground(app.manifest)}</style>`)
+  .replace(/<style>([\s\S]*?)<\/style>/, (_, css) => `${splash.preloads}<style>${minifyCss(css)}${launchBackground(app.manifest)}${splash.css}</style>`)
   .replace('<html lang="en">', `<html lang="${escapeHtml(webManifest.lang)}">`)
   .replace('<title>Exact</title>', `${schemeHead(!bakeOnly && exports.exact_chooses_scheme() ? "exact.state.#scheme" : null, { development: !production, wasm: true })}<title>${escapeHtml(webManifest.name)}</title>`)
   // The manifest's favicons and Apple touch icon, else the shell's default favicon (LLP 1163 D7).

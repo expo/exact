@@ -288,10 +288,10 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         // paint notifications and platform requests must stay in queue order with completion.
         coldChrome = if (cold) chrome else null
         handler.post {
-            android.os.Trace.beginSection("exact boot")
-            try { Native.hardwarePictures(hwbuf) } catch (e: UnsatisfiedLinkError) { }
-            val ok = Native.start(width, height, scale, dir, store, live)
-            android.os.Trace.endSection()
+            val ok = traceSection("exact boot") {
+                try { Native.hardwarePictures(hwbuf) } catch (e: UnsatisfiedLinkError) { }
+                Native.start(width, height, scale, dir, store, live)
+            }
             if (ok) {
                 booted = true
                 started()
@@ -455,8 +455,9 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** What is under a point of the view ([Native.under]), asked on the exact thread behind the touch that landed
      * there. [done] on the main thread with the answer, after the statement of the scrollers it names is published,
      * so the reader knows where each is before it decides anything. */
-    fun under(x: Float, y: Float, done: (IntArray) -> Unit) {
-        handler.post { val u = Native.under(x, y); produce(); postMain { done(u) } }
+    fun under(x: Float, y: Float, done: (IntArray, Long) -> Unit) {
+        // With the publication last made before the answer was read, whose later claim records outrank it
+        handler.post { val u = Native.under(x, y); val at = timerReports.publication; produce(); postMain { done(u, at) } }
     }
 
     /** [Native.snapsAround], on the exact thread; [done] on the main thread with the answer. */
@@ -472,10 +473,10 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             moves = owedMoves
             owedMoves = ArrayList()
         }
-        android.os.Trace.beginSection("exact scroll")
-        for (m in moves) Native.scrolled(m.id, m.dx, m.dy, m.rev)
-        if (moves.isEmpty() || dy != 0f) Native.scroll(dy)
-        android.os.Trace.endSection()
+        traceSection("exact scroll") {
+            for (m in moves) Native.scrolled(m.id, m.dx, m.dy, m.rev)
+            if (moves.isEmpty() || dy != 0f) Native.scroll(dy)
+        }
         seq = s
         // A step of the reader's own moves whose frame would only move what it moved itself makes none, unless an
         // accessibility service is on (each frame tells it the scrollers' offsets). What follows a frame still runs.
@@ -489,15 +490,15 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     private var led = false
 
     private val refiner: Runnable = Runnable {
-        android.os.Trace.beginSection("exact prefetch")
-        val v = velocity
-        led = v != 0f
-        val r = Native.refine(-1, v)
-        if (r and 1 != 0) produce()
-        // A pass exact2 cut short (while the view moves fast it builds what fits a frame's share): the rest after
-        // the steps queued meanwhile, each pass painting what it built.
-        if (r and 2 != 0) { handler.removeCallbacks(refiner); handler.post(refiner) }
-        android.os.Trace.endSection()
+        traceSection("exact prefetch") {
+            val v = velocity
+            led = v != 0f
+            val r = Native.refine(-1, v)
+            if (r and 1 != 0) produce()
+            // A pass exact2 cut short (while the view moves fast it builds what fits a frame's share): the rest after
+            // the steps queued meanwhile, each pass painting what it built.
+            if (r and 2 != 0) { handler.removeCallbacks(refiner); handler.post(refiner) }
+        }
     }
 
     /** Scrolling stopped while the window led: it goes back to a viewport each side. */
@@ -556,7 +557,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** exact2's word for the pair of fingers the reader waits on ([Native.paired]), after sample [h] ([Paired]), to
      * [done] on the main thread, once it has one. */
     private fun pairTo(done: Paired?, h: Int) {
-        if (done != null) Native.paired()?.let { w -> postMain { done(h, w) } }
+        if (done != null) Native.paired()?.let { w -> val at = timerReports.publication; postMain { done(h, w, at) } }
     }
 
     /** [Native.touching] on the exact thread, in order with the touch's own events and waiting for nothing: a
@@ -659,12 +660,14 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         handler.removeCallbacks(again)
         if (!running) { schedule(); return }
         drainWindow()
-        android.os.Trace.beginSection("exact native frame")
-        val started = System.nanoTime()
-        val fresh = Native.frame(vsync)
-        val picture = if (fresh != null) Native.presentToken() else 0L
-        late = System.nanoTime() - started > frameNanos
-        android.os.Trace.endSection()
+        var picture = 0L
+        val fresh = traceSection("exact native frame") {
+            val started = System.nanoTime()
+            val frame = Native.frame(vsync)
+            if (frame != null) picture = Native.presentToken()
+            late = System.nanoTime() - started > frameNanos
+            frame
+        }
         val told = Native.scrollers()
         val fields = Native.fields()
         val bars = Native.bars()
@@ -676,10 +679,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         if (fresh == null && (told != null || fields != null || bars != null || access != null)) {
             if (bars != null) {
                 val pics = Native.pendingPictures()
-                if (pics.isNotEmpty()) {
-                    android.os.Trace.beginSection("exact pictures")
+                if (pics.isNotEmpty()) traceSection("exact pictures") {
                     for (k in pics.indices step 3) if (!made.containsKey(pics[k])) made[pics[k]] = makePicture(pics[k], pics[k + 1], pics[k + 2], hwbuf)
-                    android.os.Trace.endSection()
                 }
             }
             queue.add(Pub(timerReports.publish(), null, true, seq, 0, told, fields, bars, access))

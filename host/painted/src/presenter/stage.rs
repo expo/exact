@@ -52,7 +52,10 @@ mod zoom;
 
 use authored::{keys_above, Authored, Pose, Top};
 pub use detents::SHEET_HANDLE;
-use detents::{fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners};
+use detents::{
+    fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, sheet_full_size,
+    SHEET_CORNER,
+};
 pub(crate) use detents::{sheet_handle, sheet_span};
 use exact_kernel::StyleId;
 
@@ -168,6 +171,9 @@ struct Sheet {
     /// last pushed inside it.
     modal: NodeKey,
     shown: NodeKey,
+    /// Its exit as it was when the person dismissed it, while that
+    /// dismissal's Backs pop its routes.
+    dismissed: Option<Closing>,
     /// Its resting heights, shortest first, the bar under its foot
     /// included; points.
     heights: Vec<f32>,
@@ -187,6 +193,8 @@ struct Sheet {
     covered: bool,
     reader_dragging: bool,
     handle: f32,
+    full_size: bool,
+    top_inset: f32,
     /// Its route's scheme (LLP 1034 §8), which it keeps from the
     /// ancestors it is lifted out of, and keeps as it slides out; `None`
     /// follows the session's.
@@ -201,12 +209,16 @@ struct Sheet {
 struct Closing {
     shown: NodeKey,
     handle: f32,
+    top_inset: f32,
     /// Its left edge and width.
     x: f32,
     width: f32,
     top: Glide,
-    /// The top edge it started from: the scrim fades from there.
+    /// The top edge it started from.
     from: f32,
+    /// The height its scrim fades over: what showed of the sheet at `from`, or its shortest
+    /// detent where less did, so the scrim starts as dark as the open sheet's was.
+    fade: f32,
     /// What a predictive Back had shrunk it to.
     scale: f32,
     scheme: Option<bool>,
@@ -284,7 +296,8 @@ pub(super) struct State {
 /// What a sheet's heights are computed from: its `navigationDetent`, the
 /// page's height and the tallest, whether the keyboard is up, and its
 /// natural and IME-lifted `fit-content` heights.
-type Said = (Option<String>, (f32, f32), bool, Option<(f32, f32)>);
+type Said = (Option<String>, (f32, f32), bool, bool, Option<(f32, f32)>);
+type SheetBarSlots = (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>);
 
 impl<D: DataSource> Presenter<D> {
     /// Whether this presenter places sheets and moves routes itself: its
@@ -295,44 +308,6 @@ impl<D: DataSource> Presenter<D> {
 
     fn motion_off(&self) -> bool {
         self.host.runner().viewport().preferences.reduced_motion
-    }
-
-    /// The page's height, the status bar's room at its top and the
-    /// system's bar's at its foot, points.
-    fn sheet_room(&self) -> (f32, f32, f32) {
-        let h = self.viewport.1;
-        match self.window() {
-            Some(window) => {
-                let frame = self.chrome().frame;
-                let status = (window.bars[0].max(window.cutout[0]) - frame[1]).max(0.0);
-                let bottom = window.size.1 - window.bars[2].max(window.cutout[2]);
-                let foot = (frame[1] + frame[3] - bottom).max(0.0);
-                (h, status.min(h), foot.min(h))
-            }
-            None => (h, 0.0, 0.0),
-        }
-    }
-
-    /// A sheet's left edge and width.
-    fn sheet_span(&self) -> (f32, f32) {
-        sheet_span(self.viewport.0)
-    }
-
-    /// Where the stage shows the sheet `modal` opened, its left edge and top
-    /// in the page, points, while it shows one.
-    pub(super) fn sheet_origin(&self, modal: NodeKey) -> Option<(f32, f32)> {
-        let sheet = self.stage.sheets.iter().find(|s| s.modal == modal)?;
-        Some((self.sheet_span().0, self.sheet_top_now(sheet)))
-    }
-
-    /// Where a route in the sheet `modal` has its block's origin in the page: the sheet's where the stage presents
-    /// sheets, else the box the sheet's own route was laid out in, which a route pushed inside it takes.
-    pub(super) fn sheet_block_origin(&self, modal: NodeKey) -> Option<(f32, f32)> {
-        match self.stage_presents() {
-            true => self.sheet_origin(modal),
-            false => (self.host.kernel().node_by_key(modal))
-                .map(|n| (n.frame.x - self.page.0, n.frame.y - self.page.1)),
-        }
     }
 
     /// The border box an authored part poses the route `key` about: as it is laid out now while it is live, else as
@@ -364,7 +339,10 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn sheet_top_now(&self, sheet: &Sheet) -> f32 {
-        let now = self.host.now();
+        self.sheet_top_at(sheet, self.host.now())
+    }
+
+    fn sheet_top_at(&self, sheet: &Sheet, now: f64) -> f32 {
         match &self.stage.gesture {
             Some(touch::Gesture::Drag {
                 modal, top, moving, ..
@@ -418,10 +396,10 @@ impl<D: DataSource> Presenter<D> {
         self.remember_pops(&keys, &kinds);
         self.sync_sources();
         self.stage.top = self.top_of(&stack, &kinds);
-        // Sheets that went slide out from where they were.
-        let (x, width) = self.sheet_span();
+        let width = self.sheet_span().1;
         let (h, status, foot) = self.sheet_room();
         let keyboard = self.window().is_some_and(|w| w.keyboard[2] > 0.0);
+        // Sheets that went slide out from where they were.
         let gone: Vec<Sheet> = {
             let (kept, gone): (Vec<Sheet>, Vec<Sheet>) = std::mem::take(&mut self.stage.sheets)
                 .into_iter()
@@ -429,25 +407,13 @@ impl<D: DataSource> Presenter<D> {
             self.stage.sheets = kept;
             gone
         };
-        for sheet in gone {
-            let from = self.sheet_top_now(&sheet);
-            let scale = (self.stage.preview.as_ref()).map_or(1.0, |p| p.sheet_scale(sheet.modal));
-            if !still && presents && self.brush.kept(sheet.shown) {
-                self.stage.closing.push(Closing {
-                    shown: sheet.shown,
-                    handle: sheet.handle,
-                    x,
-                    width,
-                    top: Glide::new(from, h, now, EXIT_MS, Curve::Accelerate),
-                    from,
-                    scale,
-                    scheme: sheet.scheme,
-                    // Its bar where the sheet's last picture is of the route it closes with
-                    bar: (sheet.bar)
-                        .filter(|(route, _)| *route == sheet.shown)
-                        .map(|(_, tape)| tape),
-                    corners: sheet.corners,
-                });
+        for mut sheet in gone {
+            // The exit its dismissal took where that route's drawing is kept, else its exit now
+            let dismissed = (sheet.dismissed.take()).filter(|exit| self.brush.kept(exit.shown));
+            let mut exit = dismissed.unwrap_or_else(|| self.sheet_exit(&sheet, now));
+            exit.top.start = now;
+            if !still && self.brush.kept(exit.shown) {
+                self.stage.closing.push(exit);
             }
             if matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, .. }) if *modal == sheet.modal)
             {
@@ -455,7 +421,7 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         self.settle_preview(&keys, now);
-        let tallest = (h - status).max(1.0);
+        let page_top = self.page_window_top();
         // What of the page the keyboard covers, where it did not end the
         // page above it (`interactive-widget: overlays-content`).
         let lift = match self.window().filter(|_| keyboard) {
@@ -463,17 +429,20 @@ impl<D: DataSource> Presenter<D> {
             None => 0.0,
         };
         for (i, last) in wanted {
-            let (handle, detent, initial) = {
+            let (handle, full_size, detent, initial) = {
                 let kernel = self.host.kernel();
                 let node = kernel.node(stack[i]).expect("a live route");
                 (
                     sheet_handle(&node),
+                    sheet_full_size(&node),
                     node.props.str(PropId::NavigationDetent).map(str::to_owned),
                     node.props
                         .str(PropId::NavigationInitialDetent)
                         .map(str::to_owned),
                 )
             };
+            let ceiling = if full_size { -page_top } else { status };
+            let tallest = (h - ceiling).max(1.0);
             // Measure `fit-content` at the sheet's actual width (capped at 640 dp)
             // even on frame 1 before `place_sheets` runs. Only `.width` is checked
             // because `Kernel::fit_content_height` depends only on the block's width
@@ -524,14 +493,20 @@ impl<D: DataSource> Presenter<D> {
                 detent.as_deref(),
                 h,
                 tallest,
-                status,
+                ceiling,
                 foot,
                 lift,
                 self.window.keyboard,
                 window_bottom,
                 measured.map(|(_, content)| content),
             );
-            let said = (detent.clone(), (h, tallest), keyboard, resolved.fit_pair);
+            let said = (
+                detent.clone(),
+                (h, tallest),
+                full_size,
+                keyboard,
+                resolved.fit_pair,
+            );
             let (words, found, dropped, fit_idx) = (
                 resolved.words,
                 resolved.heights,
@@ -542,20 +517,14 @@ impl<D: DataSource> Presenter<D> {
                 .iter()
                 .any(|k| matches!(k, Presented::Over | Presented::Full));
             let scheme = self.scheme_of(stack[i]);
-            let corners = sheet_corners(
-                self.host.kernel(),
-                self.host.kernel().node(stack[i]),
-                width,
-                tallest,
-            );
             match self.stage.sheets.iter_mut().find(|s| s.modal == keys[i]) {
                 Some(sheet) => {
                     sheet.scheme = scheme;
                     sheet.handle = handle;
+                    sheet.full_size = full_size;
                     sheet.shown = keys[last];
                     sheet.covered = covered;
                     sheet.measured = measured;
-                    sheet.corners = corners;
                     if sheet.reader_dragging
                         && (covered || last + 1 != keys.len() || sheet.said != said)
                     {
@@ -587,6 +556,7 @@ impl<D: DataSource> Presenter<D> {
                     self.stage.sheets.push(Sheet {
                         modal: keys[i],
                         shown: keys[last],
+                        dismissed: None,
                         heights: found,
                         words,
                         at,
@@ -595,10 +565,12 @@ impl<D: DataSource> Presenter<D> {
                         measured,
                         reader_dragging: false,
                         handle,
+                        full_size,
+                        top_inset: 0.0,
                         covered,
                         scheme,
                         bar: None,
-                        corners,
+                        corners: [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0],
                     });
                 }
             }
@@ -607,6 +579,7 @@ impl<D: DataSource> Presenter<D> {
         self.settle_shift(now);
         self.update_hosted_back();
         self.hold_arriving();
+        self.sync_sheet_top_insets();
         self.place_sheets(&stack, &kinds);
         self.dirty |= was_moving || self.stage_moving();
     }
@@ -808,9 +781,7 @@ impl<D: DataSource> Presenter<D> {
         self.stage_presents() && self.front_sheets().next().is_some()
     }
 
-    pub(super) fn sheet_bar_slots(
-        &self,
-    ) -> (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>) {
+    pub(super) fn sheet_bar_slots(&self) -> SheetBarSlots {
         let (_, width) = self.sheet_span();
         let top_modal = self.front_sheets().last().map(|s| s.modal);
         let sheets = self
@@ -844,7 +815,9 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(super) fn top_sheet_handle(&self) -> f32 {
-        self.front_sheets().last().map_or(0.0, |s| s.handle)
+        self.front_sheets()
+            .last()
+            .map_or(0.0, |s| s.top_inset + s.handle)
     }
 
     /// The route the top sheet shows, and its frame (x, top, width, the
@@ -883,20 +856,30 @@ impl<D: DataSource> Presenter<D> {
         out
     }
 
+    /// The bounds of each zoom's route, as the stage last drew it, and those the crossing under way started from.
+    #[cfg(test)]
+    pub(in crate::presenter) fn zoom_bounds(&self) -> (Vec<Rect4>, Option<Rect4>) {
+        let crossing =
+            (self.stage.shift.as_ref()).and_then(|s| s.container.as_ref().map(|c| c.route));
+        (
+            self.stage.zooms.iter().map(|z| z.bounds).collect(),
+            crossing,
+        )
+    }
+
     /// What the painter's stage draws this frame.
     pub(super) fn stage_paint(&mut self) -> Stage {
         let mut stage = Stage::default();
-        let kernel = self.host.kernel();
-        for source in &mut self.stage.zooms {
-            if let Some(n) = kernel.node_by_key(source.route) {
-                source.bounds = (
-                    n.frame.x - self.page.0,
-                    n.frame.y - self.page.1,
-                    n.frame.width,
-                    n.frame.height,
-                );
+        // Each zoom's route where it lies in the page, through a split's column where it lies in one
+        let frames: Vec<_> = (self.stage.zooms.iter())
+            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_frame(n.id)))
+            .collect();
+        for (source, frame) in self.stage.zooms.iter_mut().zip(frames) {
+            if let Some(f) = frame {
+                source.bounds = (f.x - self.page.0, f.y - self.page.1, f.width, f.height);
             }
         }
+        let kernel = self.host.kernel();
         let stack: Vec<ViewId> = self
             .host
             .shown_stack()
@@ -1163,9 +1146,9 @@ impl<D: DataSource> Presenter<D> {
                 false => Role::SurfaceContainerLow.color(dark),
             }
         };
-        let grip = |width: f32, dark, ts| {
+        let grip = |width: f32, y_offset: f32, dark, ts| {
             let [r, g, b, _] = Role::OnSurfaceVariant.color(dark);
-            let shape = Shape::new(((width - 32.0) / 2.0, 22.0, 32.0, 4.0), [2.0; 4]);
+            let shape = Shape::new(((width - 32.0) / 2.0, y_offset + 22.0, 32.0, 4.0), [2.0; 4]);
             Item::Fill(shape, [r, g, b, (0.4 * 255.0) as u8], ts)
         };
         let (x, width) = self.sheet_span();
@@ -1203,7 +1186,15 @@ impl<D: DataSource> Presenter<D> {
             .transform((x, top));
             let tallest = sheet.heights[sheet.heights.len() - 1];
             let body = (0.0, 0.0, width, (foot - top).max(tallest));
-            let shape = Shape::new(body, sheet_corners(kernel, modal, body.2, body.3));
+            let default_corner = if self.sheet_flush_top(sheet.full_size, top, width) {
+                0.0
+            } else {
+                SHEET_CORNER
+            };
+            let shape = Shape::new(
+                body,
+                sheet_corners(kernel, modal, body.2, body.3, default_corner),
+            );
             items.push(Item::Clip(shape, ts));
             let dark = sheet.scheme.unwrap_or(self.dark());
             items.push(Item::Fill(shape, container(modal, dark), ts));
@@ -1257,7 +1248,7 @@ impl<D: DataSource> Presenter<D> {
                         if let Some(tape) = route_bar {
                             let bar = place
                                 .at(inset)
-                                .pre_translate(-inset.0, sheet.handle - inset.1);
+                                .pre_translate(-inset.0, sheet.top_inset + sheet.handle - inset.1);
                             items.push(Item::Picture(tape, bar));
                         }
                         items.push(Item::PopOpacity);
@@ -1280,13 +1271,13 @@ impl<D: DataSource> Presenter<D> {
                     {
                         items.push(Item::Picture(
                             tape.clone(),
-                            ts.pre_translate(0.0, sheet.handle),
+                            ts.pre_translate(0.0, sheet.top_inset + sheet.handle),
                         ));
                     }
                 }
             }
             if sheet.handle > 0.0 {
-                items.push(grip(width, dark, ts));
+                items.push(grip(width, sheet.top_inset, dark, ts));
             }
             items.push(Item::PopClip);
             match sheet.covered {
@@ -1296,7 +1287,7 @@ impl<D: DataSource> Presenter<D> {
         }
         for closing in &self.stage.closing {
             let top = closing.top.at(now);
-            let left = ((h - top) / (h - closing.from).max(1.0)).clamp(0.0, 1.0) * SCRIM;
+            let left = ((closing.top.to - top) / closing.fade).clamp(0.0, 1.0) * SCRIM;
             stage.sheets.push(Item::Fill(
                 Shape::rect(whole),
                 [0, 0, 0, (left * 255.0).round() as u8],
@@ -1323,11 +1314,13 @@ impl<D: DataSource> Presenter<D> {
             if let Some(tape) = &closing.bar {
                 stage.sheets.push(Item::Picture(
                     tape.clone(),
-                    ts.pre_translate(0.0, closing.handle),
+                    ts.pre_translate(0.0, closing.top_inset + closing.handle),
                 ));
             }
             if closing.handle > 0.0 {
-                stage.sheets.push(grip(closing.width, dark, ts));
+                stage
+                    .sheets
+                    .push(grip(closing.width, closing.top_inset, dark, ts));
             }
             stage.sheets.push(Item::PopClip);
         }

@@ -470,7 +470,14 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     /// nor in a `dialog`'s sheet or confirmation, which UIKit presents over it (HTML modal dialogs).
     func inertBehind(_ view: UIView) -> Bool {
         guard let boundary else { return false }
-        let live = layers[boundary...].contains { $0.controller.viewIfLoaded.map(view.isDescendant(of:)) ?? false }
+        // A route covered inside its presentation's own stack is detached from the window by UIKit,
+        // not inert behind the presentation (#2802).
+        let live = layers[boundary...].contains { layer in
+            if layer.controller.viewIfLoaded.map(view.isDescendant(of:)) == true { return true }
+            return (layer.navigation as? UINavigationController)?.viewControllers.contains {
+                $0.viewIfLoaded.map(view.isDescendant(of:)) == true
+            } == true
+        }
         return !live && !presenter.dialogs.shows(view) && !presenter.menus.confirmationShows(view)
     }
     var owner: UIViewController? { layers.last?.controller }
@@ -798,6 +805,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         controller.mount.addSubview(navigation.view)
         #if os(iOS)
         if controller.mount.relay == nil { controller.mount.relay = MountRelay(presenter, mount: controller.mount) }
+        // A bar item's menu (MenuFocusIOS): the sheet, now the bar's page, takes the touch that restores the focus,
+        // from the sheet's first frame, before any later route pass
+        if let navigation = navigation as? UINavigationController { presenter.menus.focus.watch(navigation.navigationBar) }
         #endif
         navigation.view.setPaintForeground(aboveAuthored: false)
         navigation.view.frame = controller.mount.bounds

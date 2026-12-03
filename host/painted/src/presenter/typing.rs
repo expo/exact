@@ -131,18 +131,14 @@ impl<D: DataSource> Presenter<D> {
         } else {
             (self.field_text(target), self.field_selection(target))
         };
-        let limit = self
-            .host
-            .kernel()
-            .node(target)
-            .and_then(|n| exact_kernel::control::text_maxlength(n.props));
+        let props = self.host.kernel().node(target).unwrap().props;
+        let limit = exact_kernel::control::text_maxlength(props);
         // A number field keeps what its editor takes (`number.rs`); text
         // with nothing it takes leaves the field as it was.
         let typed = text;
         let numeric;
-        let text = match (self.host.kernel().node(target))
-            .is_some_and(|n| number::Number::of(n.props).is_some())
-        {
+        let number = number::Number::of(props).is_some();
+        let text = match number {
             true => {
                 let (start, end) = (
                     field::byte_at(&value, selection.start),
@@ -154,9 +150,18 @@ impl<D: DataSource> Presenter<D> {
             false => text,
         };
         let refused = text.is_empty() && !typed.is_empty();
+        // A lone LF is a paragraph break to Blink's commit, which an input
+        // does not take: nothing is removed or inserted.
+        let textarea = props.str(PropId::SemanticTag) == Some("textarea");
+        let paragraph = text == "\n" && !textarea;
         // `beforeinput` carries the whole text; what is inserted, and what
-        // `input` carries, is cut to the room left. An empty insertion still
-        // deletes a selected range (Chrome's insertText).
+        // `input` carries, is what the field takes of it, cut to the room
+        // left. An empty insertion still deletes a selected range (Chrome's
+        // insertText).
+        let inserted = match number {
+            true => text.into(),
+            false => field::insertion(textarea, text),
+        };
         let bound = self.bound_text(target);
         let mut edit = InputDetails {
             input_type: "insertText".into(),
@@ -182,19 +187,24 @@ impl<D: DataSource> Presenter<D> {
                 end: boundary(selection.end),
                 ..selection
             };
-            let fitted = field::fit(text, &value, selection, limit);
+            let fitted = field::fit(&inserted, &value, selection, limit);
             let removes =
                 field::byte_at(&value, selection.start) != field::byte_at(&value, selection.end);
-            let (next, _) = field::replace(&value, selection, fitted);
-            // Even a rejected insertion advances by the original text's
-            // UTF-16 length, clamped to the remaining value.
+            let edited = !paragraph && (!fitted.is_empty() || text.is_empty() || removes);
+            let next = if edited {
+                field::replace(&value, selection, fitted).0
+            } else {
+                value
+            };
+            // Even an insertion the field cut or took nothing of advances
+            // by the original text's UTF-16 length, clamped to the value.
             let caret = FieldSelection::caret(
                 selection
                     .start
                     .saturating_add(field::utf16_len(text))
                     .min(field::utf16_len(&next)),
             );
-            if !fitted.is_empty() || text.is_empty() || removes {
+            if edited {
                 edit.data = Some(fitted.to_owned());
                 edit.cancelable = false;
                 if let Some(e) = self.apply_field_edit(
@@ -208,7 +218,7 @@ impl<D: DataSource> Presenter<D> {
                     return Err(e);
                 }
             } else if caret != self.field_selection(target) {
-                self.mark_field(target, &value, caret, false);
+                self.mark_field(target, &next, caret, false);
                 self.hosted_commanded(target, caret);
             }
         }
@@ -466,8 +476,14 @@ impl<D: DataSource> Presenter<D> {
         // A target that takes no focus leaves it where it is, as the web's
         // `focus()` on one does: the key goes to whatever holds the focus,
         // or to the page's shortcuts when nothing does (pomodoro F5). A
-        // surface that refused the key above keeps it refused.
-        if !self.focusable(id) && self.input_surface(id).is_some() {
+        // surface that refused the key above keeps it refused. Tab, which
+        // no surface is offered, goes on to its `key` handlers and its
+        // default.
+        if code != "Tab"
+            && !self.focusable(id)
+            && self.input_surface(id).is_some()
+            && !self.root_hears_key(id)
+        {
             return Err(format!("view {id} cannot take focus"));
         }
         // A release goes where its press left the focus: a radio's arrow
@@ -498,17 +514,16 @@ impl<D: DataSource> Presenter<D> {
     /// A key down at a world's canvas (or a node inside one) for the `key`
     /// handlers there and above, the target focused first as a keyboard's
     /// focus is: Some(prevented) when they heard it, None when the target
-    /// takes no focus (the world alone has the key, as before).
+    /// takes no focus (the world alone has the key, as before). The first
+    /// root takes none for its `key` handler and hears the key with nothing
+    /// focused (`root_hears_key`).
     fn canvas_key(&mut self, id: ViewId, key: &str, code: &str, repeat: bool) -> Option<bool> {
-        if self.focus != Some(id) {
-            if !self.focusable(id) {
-                return None;
-            }
+        if self.focus != Some(id) && self.focusable(id) {
             if let Some(e) = self.set_focus(Some(id), self.host.now()) {
                 eprintln!("exact: {e}");
             }
         }
-        if self.focus != Some(id) {
+        if self.focus != Some(id) && !self.root_hears_key(id) {
             return None;
         }
         let name = if key == "Space" { " " } else { key };
@@ -518,6 +533,17 @@ impl<D: DataSource> Presenter<D> {
             eprintln!("exact: {e}");
         }
         Some(prevented)
+    }
+
+    /// Whether `id` is the first root with a `key` or `keycapture` handler
+    /// while nothing is focused: a key typed at it reaches that handler
+    /// (`key_event`), though the root takes no focus for it.
+    fn root_hears_key(&self, id: ViewId) -> bool {
+        self.focus.is_none()
+            && self.host.roots().first() == Some(&id)
+            && [EventKind::Key, EventKind::Keycapture]
+                .iter()
+                .any(|kind| self.handler_target(id, *kind) == Some(id))
     }
 
     /// A Tab stop (LLP 1088 D7.3), with radio groups, tablists and alert
@@ -530,7 +556,10 @@ impl<D: DataSource> Presenter<D> {
 
     /// A focus candidate before radio groups and tablists reduce to one
     /// Tab stop. A TV remote uses every candidate (LLP 1115.001.003 D4).
-    /// An authored negative `tabindex` excludes a candidate.
+    /// An authored negative `tabindex` excludes a candidate. `boxed` says
+    /// which nodes have a box to show and is no scope: an inline node is a
+    /// candidate by its own rectangle, so a search of part of the tree
+    /// walks only that part, as a dialog's opening does.
     pub(super) fn focus_stop(&self, id: ViewId, boxed: &BTreeSet<ViewId>) -> bool {
         let explicit = self
             .host
@@ -554,40 +583,21 @@ impl<D: DataSource> Presenter<D> {
     /// `BringIntoViewOnFocusChange` has it.
     pub(crate) fn move_focus(&mut self, backward: bool, now_ms: f64) -> Option<String> {
         let before = self.focus;
-        let error = self.move_focus_filtered(backward, now_ms, |_, _| true);
+        let error = self.step_focus(backward, now_ms);
         if let Some(id) = self.focus.filter(|f| Some(*f) != before) {
             self.keep_in_view(id, reveal::Cause::FocusMove);
         }
         error
     }
 
-    pub(super) fn move_focus_filtered(
-        &mut self,
-        backward: bool,
-        now_ms: f64,
-        include: impl Fn(&Self, ViewId) -> bool,
-    ) -> Option<String> {
-        let boxed = self
-            .shown_boxes()
-            .into_iter()
-            .filter(|id| include(self, *id))
-            .collect();
-        self.move_focus_in(backward, now_ms, &boxed)
-    }
-
-    pub(super) fn move_focus_in(
-        &mut self,
-        backward: bool,
-        now_ms: f64,
-        boxed: &BTreeSet<ViewId>,
-    ) -> Option<String> {
+    fn step_focus(&mut self, backward: bool, now_ms: f64) -> Option<String> {
+        let boxed = &self.shown_boxes();
         let mut order: Vec<(i64, usize, ViewId)> = Vec::new();
         let mut start = None;
         let scope = self.alert_tab_scope();
         // A focused candidate that is no stop is the starting point: a box
-        // among `boxed`, or an inline node whose paragraph is. One outside
-        // them (the page's focus, when a dialog popover opens) is not: that
-        // search starts from the first stop.
+        // the display shows, or an inline node whose paragraph is one. Any
+        // other focus is not: that search starts as from no focus.
         let focused = (self.focus).filter(|f| {
             let candidate = boxed.contains(f)
                 || self.inline_box(*f).is_some()
@@ -756,17 +766,17 @@ impl<D: DataSource> Presenter<D> {
         if repeat && code == "Select" && self.page_inert() {
             return;
         }
-        // An open select's menu takes the keys it uses (`select.rs`).
-        if self.menu_key(name) {
+        // An open select's menu or native shape surface takes every key.
+        if self.menu_key(name) || self.surface_key(name, now_ms) {
             return;
         }
-        // An open surface of the top layer takes every key (`top.rs`).
-        if self.alert_key(name, code, repeat, now_ms) || self.surface_key(name, now_ms) {
-            return;
-        }
-        // The page's shortcuts first, focus or none (`shortcuts.rs`); a
-        // repeat is the shortcut's, and presses nothing.
+        // Shortcuts first (capture order, matching web and Apple), scoped to
+        // the active modal and topmost open layer; repeats stay swallowed.
         if self.shortcut(name, code, repeat, now_ms) {
+            return;
+        }
+        // An open authored dialog or popover takes its keys next (`alert.rs`).
+        if self.alert_key(name, code, repeat, now_ms) {
             return;
         }
         // Then a desktop's Back or Forward key (LLP 1115.000 D5.4, D5.5),
@@ -784,6 +794,12 @@ impl<D: DataSource> Presenter<D> {
                 eprintln!("exact: {e}");
             }
             if prevented || self.focus.is_some() {
+                return;
+            }
+            // Then the chord's clipboard event: a selection's `copy` goes
+            // from its content (`copy_reader_key`), any other to the root.
+            let chord = self.chord_key(name, code);
+            if self.copy_reader_key(chord) || self.root_clipboard_key(chord, now_ms) {
                 return;
             }
             self.key_default(name, code, repeat, now_ms);
@@ -988,11 +1004,12 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn finish_field_edit(&mut self, id: ViewId) {
         self.dirty = true;
         self.forget_replaced_choices();
-        if self
-            .chosen
-            .get(&id)
-            .is_some_and(|(typed, bound)| typed == bound)
-        {
+        // Typed text that is what the field shows of its bound value is no
+        // draft.
+        let kept = self.chosen.get(&id).zip(self.host.kernel().node(id));
+        if kept.is_some_and(|((typed, bound), node)| {
+            *typed == exact_kernel::control::field_value(node.props, bound)
+        }) {
             self.host.values.watch(id, None);
             self.chosen.remove(&id);
         }

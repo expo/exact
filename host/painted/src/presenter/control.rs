@@ -323,9 +323,10 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// `value` chosen at control `id`: each of `kinds`, HTML's `input` and
-    /// `change` in that order, where the node hears it; then the choice
-    /// kept until the bound value changes. The agent's answer, or the
-    /// dispatch's error.
+    /// `change` in that order, where the node hears it. An action of these
+    /// that assigns what the bound value reads shows that value, an equal
+    /// one too; otherwise the choice is kept until the bound value changes
+    /// (LLP 1069.001 D4). The agent's answer, or the dispatch's error.
     pub(crate) fn commit_control_value(
         &mut self,
         id: ViewId,
@@ -334,12 +335,18 @@ impl<D: DataSource> Presenter<D> {
     ) -> Result<String, String> {
         self.close_menu();
         let now = self.host.now();
+        let before = self.chosen.get(&id).cloned();
+        // Watched from here: a commit of these actions that writes the value ends the watch.
+        self.host.values.watch(id, Some(self.bound_text(id)));
         let mut error = None;
         let mut dispatched = false;
+        // What `change` carries: the value the control shows after its
+        // `input`, as the web's `change` reads the element that action left.
+        let mut carried = std::borrow::Cow::Borrowed(value);
         for &kind in kinds {
             let event = match kind {
                 EventKind::Input => Event::Input(value.into()),
-                _ => Event::Change(value.into()),
+                _ => Event::Change((&*carried).into()),
             };
             // A control its input disabled loses the focus before its change.
             if dispatched {
@@ -348,24 +355,21 @@ impl<D: DataSource> Presenter<D> {
             if self.host.runner().handlers_of(id).contains(&kind) {
                 error = error.or(self.host.dispatch_at(id, event, now));
                 dispatched = true;
+                if kind == EventKind::Input && !self.host.values.watching(id) {
+                    carried = self.bound_text(id).into();
+                }
             }
         }
         let after = self.after_commit();
+        let committed = !self.host.values.watching(id);
         if let Some(e) = error.or(after) {
             return Err(e);
         }
-        let mut shown = self
-            .host
-            .kernel()
-            .node(id)
-            .and_then(|n| n.props.str(PropId::Value).map(str::to_owned))
-            .unwrap_or_default();
-        // A date, range or select keeps the choice until its bound value
-        // changes, as the web build's does (`paint::control::choice`; LLP
-        // 1069.001 D4, amended 2026-10-04; kanban2 #5).
-        self.forget_replaced_choices();
-        let before = self.chosen.get(&id).cloned();
-        if shown != value {
+        let mut shown = self.bound_text(id);
+        // A date, range or select keeps a choice its actions did not commit
+        // until its bound value changes, as the web build's does
+        // (`paint::control::choice`; kanban2 #5).
+        if shown != value && !committed {
             self.host.values.watch(id, Some(shown.clone()));
             self.chosen.insert(id, (value.to_owned(), shown.clone()));
             shown = value.to_owned();

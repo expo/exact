@@ -71,12 +71,13 @@ shape Crumb
 shape Page
   slug: string
   path: string
+  canonical: string
   movedFrom: string[]
   section: string
   crumbs: Crumb[]
   title: string
+  headTitle: string
   description: string
-  subtitle: string
   updated: string
   prev: Link
   next: Link

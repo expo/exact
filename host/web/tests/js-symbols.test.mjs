@@ -16,7 +16,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 for (const file of ['symbols.js', 'image-pass.js']) writeFileSync(resolve(dir, file), localImports(readFileSync(resolve(import.meta.dir, '../../web-js', file), 'utf8')));
 copyFileSync(resolve(import.meta.dir, '../symbol-geometry.js'), resolve(dir, 'symbol-geometry.js'));
 copyFileSync(resolve(import.meta.dir, '../load-once.js'), resolve(dir, 'load-once.js'));
-writeFileSync(resolve(dir, 'rt.js'), 'export const { After, PropHooks, Hooks, inflight, journal, clock, data, onEnd, onMount } = globalThis.rtStandIn;\n');
+writeFileSync(resolve(dir, 'rt-link.js'), 'export const rt = globalThis.rtStandIn;\n');
 writeFileSync(resolve(dir, 'picker-glue.js'), '');
 const After = [], PropHooks = {}, inflight = { n: 0 };
 globalThis.rtStandIn = { After, PropHooks, Hooks: {}, inflight, journal: [], clock: { now: 0 }, data: { appId: 'com.example' }, onEnd() {}, onMount: f => f() };
@@ -63,6 +63,7 @@ function symbolServer(content, boot) {
     .replace('<div id="exact-root"></div>', `<div id="exact-root">${content}</div>`)
     // Register static images as rt.js does when it adopts a page.
     .replace('<script type="module" src="./glue.js"></script>', `<script type="module">
+      import '/symbols-link.js';
       import { Hooks } from '/rt.js';
       for (const e of document.querySelectorAll('#exact-root img[data-symbol-source]')) Hooks.image(e);
       ${boot}</script>`);
@@ -209,6 +210,7 @@ test('symbol axes follow the current projected title and root font without anoth
     import { After, commit, C, sig, W, S, useCommands } from '/rt.js';
     import { setRootFontSize } from '/commands.js';
     import { projectRoots } from '/document.js';
+    import { installDocumentScroll } from '/document-scroll.js';
     import { navigation } from '/navigation.js';
     useCommands({ setRootFontSize });
     const size = sig(null), weight = sig(null);
@@ -217,6 +219,7 @@ test('symbol axes follow the current projected title and root font without anoth
     }
     symbols({ book: ['M0 0L24 24', false] });
     commit(() => {});
+    installDocumentScroll();
     projectRoots(navigation, () => false, console.error, After);
     document.getElementById('larger').onclick = () => commit(() => C('setRootFontSize', ['125%']));
     document.getElementById('reset').onclick = () => commit(() => C('setRootFontSize', ['medium']));
@@ -254,12 +257,12 @@ test('symbol axes follow the current projected title and root font without anoth
     stage = 'initial-wide';
     await sample('initial-wide', 16, 500, true);
     await click('larger'); await sample('root125', 20, 500, true);
-    stage = 'resize899'; report('stage', stage);
-    await page.setViewportSize({ width: 899, height: 700 });
+    stage = 'resize839'; report('stage', stage);
+    await page.setViewportSize({ width: 839, height: 700 });
     await page.waitForFunction(() => !document.getElementById('nav').hasAttribute('data-exact-sidebar'));
     await sample('narrow125', 15, 500, false);
-    stage = 'resize900'; report('stage', stage);
-    await page.setViewportSize({ width: 900, height: 700 });
+    stage = 'resize840'; report('stage', stage);
+    await page.setViewportSize({ width: 840, height: 700 });
     await page.waitForFunction(() => document.getElementById('nav').hasAttribute('data-exact-sidebar'));
     await sample('wide125', 20, 500, true);
     await click('title'); await sample('own-title', 30, 600, true);
@@ -364,7 +367,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a symbol is red
 
 // A read of computed style after the pass's writes brings style up to date in the commit's task, for the frame to do
 // again once the fit is written. Only `scale-down` needs one: it follows the box, which the placeholder may size.
-for (const engine of ['chromium', 'webkit']) engineTest[engine](`a pass reads a symbol's computed style once, and again only for a fit that follows its box (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a pass reads the computed style of a symbol with no title once, and again only for a fit that follows its box (${engine})`, async () => {
   const symbol = (id, style) => `<img id="${id}" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24" style="${style}">`;
   const content = symbol('fill', 'object-position:10% 20%') + symbol('down', 'object-fit:scale-down;width:40px;height:40px');
   const boot = `import { symbols } from '/symbols.js';

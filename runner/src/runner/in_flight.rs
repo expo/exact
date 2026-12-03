@@ -188,15 +188,37 @@ impl<D: DataSource> Runner<D> {
     /// (`data_timers.rs`). The module's background round is (LLP 1097 D9).
     pub fn has_pending(&self) -> bool {
         self.background_ticket().is_some()
-            || (self.tool_tickets().iter()).any(|(_, t)| !self.data_timer_held(*t))
-            || !self.module_work_tickets().is_empty()
+            || (self.tool_tickets().iter())
+                .any(|(_, t)| !self.data_timer_held(*t) && !self.is_held_fetch(*t))
+            || (self.module_work_tickets().iter()).any(|(_, t)| !self.is_held_fetch(*t))
             || !self.mapper_turn_tickets().is_empty()
             // A child's outcomes its work owes on the agent's clock (LLP 1133.007 §7).
             || self.work_owed()
-            || self
-                .pending
-                .iter()
-                .any(|p| p.waited() && !self.held_for_agent(p) && !self.data_timer_held(p.ticket))
+            || self.pending.iter().any(|p| {
+                p.waited()
+                    && !self.held_for_agent(p)
+                    && !self.data_timer_held(p.ticket)
+                    && !self.is_held_fetch(p.ticket)
+            })
+    }
+
+    /// Whether a module replacement waits: for a request in flight
+    /// ([`Self::has_pending`]), a send made before its source or its module
+    /// could answer, a `queue` mutation's send waiting for its turn with no
+    /// request of that queue in flight, or a statement waiting for its
+    /// module ([`Self::hold_modules`]). They hold the replacement back and
+    /// are not carried across it: a waiting send is the runner's that
+    /// accepted it (its mutation row, its optimistic write, its cause), and
+    /// the wait ends at activation, soon after first pixel. `let_go` drops
+    /// them as it drops requests in flight, and the new runner says what was
+    /// let go (`Carried::forgot_waiting`). A host whose activation failed
+    /// asks [`Self::has_pending`] instead: its waiting sends would hold for
+    /// the rest of the session.
+    pub fn holds_replacement(&self) -> bool {
+        self.has_pending()
+            || !self.unsent.is_empty()
+            || self.has_waiting_queue_heads()
+            || !self.waiting_statements().is_empty()
     }
 
     /// Whether one-shot work is armed (LLP 1101.003 D2): an `after` timer
@@ -245,7 +267,12 @@ impl<D: DataSource> Runner<D> {
         let mut out: Vec<(String, u64)> = self
             .pending
             .iter()
-            .filter(|p| p.waited() && !self.held_for_agent(p) && !self.data_timer_held(p.ticket))
+            .filter(|p| {
+                p.waited()
+                    && !self.held_for_agent(p)
+                    && !self.data_timer_held(p.ticket)
+                    && !self.is_held_fetch(p.ticket)
+            })
             .map(|p| (self.target_name(p.target), p.ticket))
             .collect();
         // Child processes' outcomes their work owes on the agent's clock
@@ -257,8 +284,15 @@ impl<D: DataSource> Runner<D> {
             self.background_ticket()
                 .map(|t| (super::background::NAME.to_string(), t)),
         );
-        out.extend((self.tool_tickets().into_iter()).filter(|(_, t)| !self.data_timer_held(*t)));
-        out.extend(self.module_work_tickets());
+        out.extend(
+            (self.tool_tickets().into_iter())
+                .filter(|(_, t)| !self.data_timer_held(*t) && !self.is_held_fetch(*t)),
+        );
+        out.extend(
+            self.module_work_tickets()
+                .into_iter()
+                .filter(|(_, t)| !self.is_held_fetch(*t)),
+        );
         out.extend(self.mapper_turn_tickets());
         out
     }

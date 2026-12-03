@@ -4,9 +4,9 @@ import CExact
 import ExactCore
 
 #if os(iOS) || os(tvOS)
-/// Speculative baked boot started on `exact.owner` at the end of
-/// `didFinishLaunching` so plan decoding, preload collection, and initial
-/// layout overlap UIKit scene and window construction.
+/// Speculative baked boot started on `exact.owner` as a scene with no launch
+/// input of its own connects, so plan decoding, preload collection and initial
+/// layout overlap UIKit's construction of its window.
 final class LaunchPreboot: @unchecked Sendable {
     let size: CGSize
     let started: Double
@@ -22,7 +22,7 @@ final class LaunchPreboot: @unchecked Sendable {
 
 extension ExactSession {
     private func launchViewportFlags() -> UInt32 {
-        let plan = app.lastPlan
+        let plan = launchPlan ?? app.lastPlan
         if let v = launchViewport, v.plan == plan, let w = launchWholeView, w.plan == plan {
             return (v.cover ? 1 : 0) | (w.whole ? 2 : 0)
         }
@@ -43,10 +43,12 @@ extension ExactSession {
     package var launchWantsWholeView: Bool { (launchViewportFlags() & 2) != 0 }
 
     /// Begin booting the embedded baked plan on `exact.owner` while UIKit
-    /// creates the initial window scene. Safe only when no launch URL,
-    /// restoration state, or external plan overrides the baked start.
+    /// builds the scene's window. Only for a scene whose launch carries no
+    /// link, activity, notification, shortcut, restoration state or external
+    /// plan: the boot commits (its host, persistence and requests), so it
+    /// cannot be undone for one that arrives later.
     package func startPreboot(size: CGSize, displayScale: Double, marksInputs: Bool) {
-        guard !booted, state != .destroyed, app.lastPlan == nil, launchPreboot == nil,
+        guard !booted, state != .destroyed, app.lastPlan == nil, launchPlan == nil, launchPreboot == nil,
               size.width > 0, size.height > 0 else { return }
         let started = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
@@ -71,16 +73,6 @@ extension ExactSession {
         if launchPreboot != nil { Owner.shared.drainMainCalls() }
     }
 
-    /// Abandon an in-flight speculative preboot (for example when a launch URL,
-    /// notification, shortcut, restoration state, or external plan arrives).
-    package func cancelPreboot() {
-        guard let box = launchPreboot else { return }
-        launchPreboot = nil
-        Owner.shared.sync {}
-        if box.result?.batch.error != nil { text.restore(box.checkpoint) }
-        _ = ApplyProfile.end()
-    }
-
     /// Complete the speculative preboot on the main thread, servicing any
     /// `callMain` measurement requests from `exact.owner` while awaiting it.
     @discardableResult
@@ -100,6 +92,11 @@ extension ExactSession {
 #endif
 
 extension ExactSession {
+    /// Boot under a viewport: a plan file the adapter gave the session, else the
+    /// selected generation's plan, else the one baked into the library.
+    @discardableResult
+    public func boot(size: CGSize) -> Batch { boot(size: size, fallbackSize: nil) }
+
     /// The location of the visit beneath the route keyed `key` on its stack,
     /// nil for a stack's root (`Runtime.locationBeneath`). For the router's
     /// top it is what the batch that made it the top carried

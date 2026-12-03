@@ -9,11 +9,12 @@ import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbo
 // loaded once (`symbol-roles.js`, the build's). Imported by an app's module
 // only when an image's written source is a symbol or an `app:/` file
 // (below); a plan that only binds sources loads it when one first names a
-// symbol or a file (image-source.js).
-import { PropHooks, Hooks, inflight, journal, clock, data, onMount } from "./rt.js";
+// symbol or a file (image-source.js). The app fills the runtime link through symbols-link.js before this module runs.
+import { rt } from "./rt-link.js";
 import { loadOnce } from '../web/load-once.js';
-import { Images, ScaleDown, image, template, tints, taken, runFullRefresh, watch } from "./image-pass.js";
+import { Images, ScaleDown, image, template, taken, runFullRefresh, watch } from "./image-pass.js";
 
+const { PropHooks, Hooks, inflight, journal, clock, data, onMount } = rt;
 const loads = {}, AppURLs = new Map();
 Hooks.image = e => {
   const s = e.getAttribute("data-symbol-source");
@@ -46,6 +47,7 @@ const iconForm = name => {
 };
 const draw = (e, name) => {
   image(e);
+  if (e.$kept) e.$kept = e.$appPending = 0;
   // A form that is no icon draws nothing: no path, viewBox or rule.
   const form = name.startsWith("icon|") ? iconForm(name) : undefined;
   const [path, flags = 0, box, file, evenOdd] = form === undefined ? (Object.hasOwn(Table, name) ? Table[name] : [""]) : form ?? ["", 0, "", "", 0];
@@ -66,32 +68,22 @@ const draw = (e, name) => {
   if (!box) e.removeAttribute("data-symbol-viewbox"); else if (e.getAttribute("data-symbol-viewbox") !== box) e.setAttribute("data-symbol-viewbox", box);
 };
 function everyRole() {
+  // With every role, each symbol; with none, each picture that kept another for its role, as the role's empty box.
+  const drawn = every => { for (const e of Images) if (e.hasAttribute("data-symbol-source") && (every || e.$kept)) { template(e, null); draw(e, e.getAttribute("data-symbol-source").slice(7)); } runFullRefresh(); };
   inflight.n++;
   loadOnce(loads, "All", () => import("./symbol-roles.js").then(m => {
     Table = { ...m.default, ...Table };
-    for (const e of Images) if (e.hasAttribute("data-symbol-source")) draw(e, e.getAttribute("data-symbol-source").slice(7));
     rolesReady = true;
-    runFullRefresh();
-  }), error => journal.push(`t=${clock.now} symbol roles: unavailable: ${error.message}`)).finally(() => inflight.n--);
+    drawn(true);
+  }), error => { journal.push(`t=${clock.now} symbol roles: unavailable: ${error.message}`); drawn(false); }).finally(() => inflight.n--);
 }
-// In forced colours the mask takes the parent's used foreground. Explicit inheritance
-// lets preserve-parent-color use that foreground while keeping the mask's background paint.
-// https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop
-// The shell's sheet registers `--exact-tint` (host/web/index.html). A sheet added to a live document that holds an
-// `@property` rule restyles every element, in Chromium and in WebKit, even for a property registered the same way.
-const STYLE = ':where(img[data-symbol-path]){--exact-tint:currentcolor}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"],[data-symbol-sized],[data-exact-width],[data-exact-height])){width:calc(1em * var(--exact-symbol-scale,1));height:calc(1em * var(--exact-symbol-scale,1))}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"])){aspect-ratio:1}:where(img[data-symbol-file]){width:1em;height:1em;object-fit:contain}img[data-symbol-path]{background-color:var(--exact-tint)!important;mask-image:var(--exact-symbol-mask);mask-repeat:no-repeat;mask-position:var(--exact-symbol-position,center);mask-size:var(--exact-symbol-fit,contain);mask-origin:content-box;mask-clip:content-box}' +
-  '@media (forced-colors:active){img[data-symbol-path]{color:inherit!important;forced-color-adjust:preserve-parent-color;background-color:currentColor!important}}';
-let Styled = false;
-const sheet = () => { if (!Styled) { Styled = true; document.head.append(Object.assign(document.createElement("style"), { textContent: STYLE })); } };
-/** What this module does once for a page whatever its state, its sheet and the tint-rule scan: the entry runs it in a
- * task before the first render's (build.mjs). */
-export const prepare = () => { sheet(); tints(); };
+/** The load of every role, once a source has asked for it: image-source.js's wait for a symbol lasts until it lands. */
+export const roles = () => loads.All;
 /** `table`: role → [path, filled], for sources a binding names. Answers the refresh of every image it keeps. */
 export function symbols(table) {
   Table = table;
   AppURLs.clear();
   if (typeof document === "undefined") return;
-  sheet();
   // A hook before this one (pictures.js: a package's scheme) takes its sources first.
   const prior = PropHooks.src;
   PropHooks.src = (e, v) => {
@@ -104,14 +96,17 @@ export function symbols(table) {
     // A `data:` source past its bound shows nothing, as on every host (LLP 1011 §2; exact_raster::MAX_DATA_URL_BYTES).
     if (e.localName === "img" && v?.startsWith("data:") && v.length > DATA_LIMIT) { journal.push(`t=${clock.now} image refused: a data: source is over ${DATA_LIMIT} bytes`); e.removeAttribute("src"); return true; }
     if (e.localName !== "img" || !v?.startsWith("symbol:")) { template(e, v); return false; }
-    template(e, null);
     const known = Object.hasOwn(Table, v.slice(7)) || v.startsWith("symbol:icon|");
     if (!known && !loads.All) everyRole();
     e.$unsymbol = () => unsymbol(e);
-    // Until every role is here, a role the table has not got keeps the marks it has for this source: a renderer's,
-    // which drew it from every role.
-    if (!known && !rolesReady && e.getAttribute("data-symbol-source") === v) image(e);
-    else { e.setAttribute("data-symbol-source", v); draw(e, v.slice(7)); }
+    // Until every role is here, a role the table has not got keeps what its picture shows: the marks a renderer gave
+    // this source, drawn from every role, or the picture before it, a file or another symbol, which `everyRole`
+    // draws over in one step. That file is its source no longer, so its `load` and `error` are unsaid (elements.js
+    // `settle`, by `$appPending`) until it is the source again (`unsymbol`). A picture that showed nothing is the
+    // role's empty box.
+    const src = e.getAttribute("src"), same = e.getAttribute("data-symbol-source") === v;
+    if (!known && !rolesReady && (same || e.getAttribute("data-symbol-path") || (src && src !== e.symbolPlaceholder))) { if (!same) { e.setAttribute("data-symbol-source", v); e.$kept = 1; } image(e); if (e.$kept) e.$appPending = -1; }
+    else { template(e, null); e.setAttribute("data-symbol-source", v); draw(e, v.slice(7)); }
     // Decorative unless its author named it (`alt`, `aria-label`), as the template writes it.
     if (!e.getAttribute("alt")) e.alt = "";
     return true;
@@ -122,6 +117,9 @@ function unsymbol(e) {
   if (!e.hasAttribute?.("data-symbol-source") && !e.hasAttribute?.("data-symbol-path")) return;
   for (const a of ["data-symbol-path", "data-symbol-fill", "data-symbol-mirror", "data-symbol-source", "data-symbol-viewbox", "data-symbol-nonzero", "data-symbol-evenodd", "data-symbol-file"]) e.removeAttribute(a);
   e.style.removeProperty("--exact-symbol-mask"); e.style.removeProperty("--exact-symbol-fit"); e.style.removeProperty("--exact-symbol-position");
+  // A file kept while a role waited for every role may be the source again, loaded meanwhile with its `load` unsaid
+  // (elements.js `ready`). `$kept` and not `$appPending`, which the end of the source's effect has cleared.
+  if (e.$kept) { e.$kept = e.$appPending = 0; queueMicrotask(() => e.$appReady?.forEach(ready => ready())); }
   if (e.getAttribute("src") === e.symbolPlaceholder) e.removeAttribute("src");
   e.symbolKey = e.symbolMask = e.symbolPlaceholder = e.symbolRefusal = null;
 }

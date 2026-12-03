@@ -154,6 +154,119 @@ fn a_dragged_range_follows_the_pointer_and_commits_on_the_lift() {
     }
 }
 
+/// The thumb stops where the range's own action caps the value, and follows
+/// the pointer back (LLP 1069.001 D4).
+#[test]
+fn a_range_its_action_caps_stops_there_under_the_drag() {
+    let mut p = boot(&SLIDER.replace("level = v", "level = min(v, 7)"));
+    let r = named(&p, "r");
+    let (x, y, w, h) = p.box_of(r).unwrap().rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    let now = p.host.now();
+    p.pointer_down(x, y, now).unwrap();
+    let mut shown = Vec::new();
+    for dx in [60.0, 120.0, 125.0, 30.0] {
+        p.pointer_move(x + dx, y, now).unwrap();
+        shown.push(p.range_value(r).unwrap());
+    }
+    p.pointer_up(x + 30.0, y, now).unwrap();
+    assert_eq!(shown, [7.0, 7.0, 7.0, 6.0]);
+    assert_eq!(
+        log(&p),
+        "i7 i9 i9 i6 c6 ",
+        "each move past the cap asks again"
+    );
+}
+
+/// A range's `change` carries what the range shows after its `input`: the
+/// value that action committed, as the web's `change` reads the element.
+#[test]
+fn a_ranges_change_carries_the_value_its_input_action_committed() {
+    let mut p = boot(
+        r#"component App
+  state level = 50
+  state log = ""
+  action cap(v: number)
+    level = min(v, 40)
+    log = `${log}i${v} `
+  action take(v: number)
+    level = v
+    log = `${log}c${v} `
+  view
+    column width=400
+      input type="range" value=level input=cap change=take testId="r" width=200
+"#,
+    );
+    let r = named(&p, "r");
+    let reply = p.set_control_value(r, "70").unwrap();
+    assert_eq!(log(&p), "i70 c40 ");
+    assert_eq!(level(&p), 40.0);
+    assert!(reply.contains(r#""value":"40""#), "{reply}");
+}
+
+/// A select whose action assigns the option it had shows that option; a
+/// date whose action writes nothing its value reads keeps the choice.
+#[test]
+fn a_choice_shows_what_its_own_action_committed() {
+    let mut p = boot(
+        r#"component App
+  state pick = "a"
+  state due = "2026-11-25"
+  state seen = ""
+  action keep(v: string)
+    pick = pick
+  action note(v: string)
+    seen = v
+  view
+    column width=300
+      select value=pick change=keep testId="pick"
+        option "A" value="a"
+        option "B" value="b"
+      input type="date" value=due change=note testId="due"
+"#,
+    );
+    let (pick, due) = (named(&p, "pick"), named(&p, "due"));
+    let reply = p.set_control_value(pick, "b").unwrap();
+    assert!(reply.contains(r#""value":"a""#), "{reply}");
+    assert_eq!(p.chosen.get(&pick), None);
+    let reply = p.set_control_value(due, "2026-12-01").unwrap();
+    assert!(reply.contains(r#""value":"2026-12-01""#), "{reply}");
+    assert_eq!(
+        p.chosen.get(&due),
+        Some(&("2026-12-01".into(), "2026-11-25".into()))
+    );
+}
+
+/// A select whose `input` action puts back a disabled option it showed:
+/// its `change` reports that option, which is what the select shows and no
+/// choice of the person's, so the action runs with it, as on the web.
+#[test]
+fn a_selects_change_reports_the_disabled_option_its_input_action_put_back() {
+    let mut p = boot(
+        r#"component App
+  state pick = "none"
+  state log = ""
+  action back(v: string)
+    pick = "none"
+    log = `${log}i:${v} `
+  action took(v: string)
+    log = `${log}c:${v} `
+  view
+    column width=300
+      select value=pick input=back change=took testId="pick"
+        option "Choose…" value="none" disabled=true
+        option "B" value="b"
+"#,
+    );
+    let pick = named(&p, "pick");
+    let reply = p.set_control_value(pick, "b").unwrap();
+    assert_eq!(log(&p), "i:b c:none ");
+    assert!(reply.contains(r#""value":"none""#), "{reply}");
+    // A choice of the disabled option is still refused.
+    assert!(p.set_control_value(pick, "none").is_err());
+    assert_eq!(log(&p), "i:b c:none ");
+}
+
 #[test]
 fn a_range_follows_a_mouse_that_leaves_it_until_the_up() {
     let (mut p, (x, y)) = slider(PointerKind::Mouse);

@@ -60,7 +60,7 @@ pub(crate) fn emit(
     manifest: &Manifest,
     out: &Path,
     entries: &std::collections::BTreeMap<String, contract::snapshot::Entry>,
-    compiled: Option<(&exact_plan::Plan, &contract::SourceMap)>,
+    compiled: Option<crate::compat::Compiled<'_>>,
 ) -> Result<(), String> {
     let (platform, target) = destination;
     crate::widgets::check_watch_sources(app, out, target, entries)?;
@@ -93,7 +93,10 @@ pub(crate) fn emit(
             plan.app_id, manifest.id
         ));
     }
-    source_map(trust, app, out, &plan, &plan_bytes, compiled);
+    let mapped = compiled
+        .as_ref()
+        .and_then(|s| s.map.map(|map| (s.plan, map)));
+    source_map(trust, app, out, &plan, &plan_bytes, mapped);
     let plan_card = json!({"sha256": hash(&plan_bytes), "bytes": plan_bytes.len()});
     let (mut assets, thinned) = asset_cards(app, out, manifest, platform)?;
     // A binary whose roster holds one texture family has a renderer that
@@ -174,7 +177,11 @@ pub(crate) fn emit(
             }
         }
     }
-    graph["contractSources"] = json!(contract::source_graph(&app.join("app.contract"))
+    let inputs = compiled.map_or_else(
+        || contract::source_graph(&app.join("app.contract")),
+        |s| s.graph,
+    );
+    graph["contractSources"] = json!(inputs
         .sources
         .into_iter()
         .map(|s| s.path)
@@ -612,6 +619,47 @@ pub(crate) fn apple_icons(plan: &exact_plan::Plan) -> Result<Vec<Value>, String>
     Ok(icons.into_values().collect())
 }
 
+/// Decode a plan for `exact-bake graph`: the main app plan, the live watch
+/// plan, or a widget/Live Activity snapshot entry declared in `manifest`.
+fn decode_graph_plan(
+    plan_bytes: &[u8],
+    manifest: &contract::Manifest,
+    entry: Option<&str>,
+) -> Result<exact_plan::Plan, String> {
+    if let Some(name) = entry {
+        if name.is_empty() {
+            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"));
+        }
+        if name == "watch" && manifest.watch()?.is_some() {
+            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"));
+        }
+        let declared = manifest.widgets()?.iter().any(|w| w.kind == name)
+            || manifest.live_activities()?.iter().any(|a| a.kind == name);
+        if !declared {
+            return Err(format!("unknown entry `{name}` in app.json"));
+        }
+        return exact_plan::Plan::decode_snapshot(plan_bytes, name)
+            .map_err(|e| format!("the plan: {e:?}"));
+    }
+    match exact_plan::Plan::decode(plan_bytes) {
+        Ok(plan) => Ok(plan),
+        Err(exact_plan::PlanError::WrongEntry) => {
+            for kind in manifest
+                .widgets()?
+                .into_iter()
+                .map(|w| w.kind)
+                .chain(manifest.live_activities()?.into_iter().map(|a| a.kind))
+            {
+                if let Ok(plan) = exact_plan::Plan::decode_snapshot(plan_bytes, &kind) {
+                    return Ok(plan);
+                }
+            }
+            Err(format!("the plan: {:?}", exact_plan::PlanError::WrongEntry))
+        }
+        Err(e) => Err(format!("the plan: {e:?}")),
+    }
+}
+
 /// The plan's requirement graph against a cohort's compatibility inputs
 /// (`exact-bake graph`): what a publisher that starts from a signed stream
 /// head, not a native bake, checks a new plan against.
@@ -621,12 +669,29 @@ pub fn plan_graph(
     target: &str,
     app: &Path,
 ) -> Result<Value, String> {
-    let plan = exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"))?;
+    plan_graph_entry(plan_bytes, inputs, target, app, None)
+}
+
+/// Like [`plan_graph`], validating that `plan_bytes` belongs to `entry` when
+/// named (a declared widget, Live Activity, or watch entry; `""` for the main
+/// app plan).
+pub fn plan_graph_entry(
+    plan_bytes: &[u8],
+    inputs: &Value,
+    target: &str,
+    app: &Path,
+    entry: Option<&str>,
+) -> Result<Value, String> {
+    let manifest = contract::Manifest::read(app)?;
+    let plan = decode_graph_plan(plan_bytes, &manifest, entry)?;
     let mut inputs = inputs.clone();
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app, &mut inputs, [&plan])?;
     }
     let mut graph = artifact_graph(&plan, &inputs, &[], false, target)?;
+    if !plan.snapshot_entry.is_empty() {
+        graph["entry"] = json!(plan.snapshot_entry);
+    }
     let node = &mut graph["artifacts"][0];
     node["sha256"] = json!(hash(plan_bytes));
     node["bytes"] = json!(plan_bytes.len());
@@ -645,7 +710,6 @@ pub fn plan_graph(
     // What it needs the cohort to link, from the manifest and the grants
     // `inputs` name as a bake composes it. A plan pushed alone brings no Rust
     // source (that is native code, a binary change), so no declared host work.
-    let manifest = contract::Manifest::read(app)?;
     if let Some(required) =
         crate::link::apple_requirement(app, &plan, std::iter::empty(), &inputs, &manifest, false)?
     {

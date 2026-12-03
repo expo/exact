@@ -635,7 +635,8 @@ export function install(data, rustSources = null, modules = null) {
     },
   });
   const kept = () => loadOnce(keyLoads, "keys", () => import('./storage-environment.js').then(({ keyStore, storageKey }) =>
-    keyStore(typeof location === 'object' && appId ? storageKey(appId) : null, globalThis.indexedDB)));
+    keyStore(typeof location === 'object' && appId ? storageKey(appId) : null, globalThis.indexedDB,
+      line => rt.journal.push(`t=${rt.clock.now} ${line}`))));
   const SHARE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   globalThis.acknowledgeShare = id => {
     if (typeof id !== 'string' || !SHARE_UUID.test(id)) {
@@ -669,36 +670,41 @@ export function install(data, rustSources = null, modules = null) {
   const ts = (name, args, store, target, mutation = false, forced, owner = null) => {
     if (!seeded) seed();
     const types = sourceTypes[name], [params, result] = types ?? [[], 'u'];
-    // The store as the module sees it (LLP 1018): a read marks the answer.
-    const seen = createSecretFacade(store, tsGrantSet, kept);
-    // A call that read the store and then threw read it too: its resource is a store reader (LLP 1146 §2.3).
-    threwRead = false; threwClock = false; threwWatches = null;
-    try { return answerWith(name, args, target, mutation, types, params, result, seen, forced, owner); } catch (e) { threwRead = !!seen.read; throw e; }
-  };
-  const answerWith = (name, args, target, mutation, types, params, result, seen, forced, owner) => {
-    // A kept key's work is counted on its answer as an ordinary fetch is (LLP 1016.000 D9).
-    for (const name of ['key', 'keepKey', 'exclusive']) { const op = seen[name]; seen[name] = (...a) => ordinary(() => op(...a)); }
-    asking = target ?? name; watching = name;
-    for (const sources of moduleWatched.values()) sources.delete(name);
     // The cause of the commit that asked it (LLP 1133.002 D12), which a fetch it makes carries (LLP 1133.036 D6).
     const cause = rt.Origin.cause?.() ?? null, origin = cause?.origin ?? rt.Origin.now();
-    const call = answering.call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && (cause ? cause.input : rt.Origin.input === true), cause, origin, invocation: cause?.owner ?? rt.Invocation?.id ?? 0, watches: new Set() }, target_ = target ?? name;
+    const call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && (cause ? cause.input : rt.Origin.input === true), cause, origin, invocation: cause?.owner ?? rt.Invocation?.id ?? 0, watches: new Set() };
+    // The store as the module sees it (LLP 1018): a read marks the answer.
+    const seen = createSecretFacade(store, tsGrantSet, kept, () => rt.Origin.join?.(call.ticket?.cause, cause) ?? cause);
+    // A call that read the store and then threw read it too: its resource is a store reader (LLP 1146 §2.3).
+    threwRead = false; threwClock = false; threwWatches = null;
+    try { return answerWith(name, args, types, params, result, seen, call); } catch (e) { threwRead = !!seen.read; throw e; }
+  };
+  const answerWith = (name, args, types, params, result, seen, call) => {
+    const { mutation, name: target_ } = call;
+    // A kept key's work is counted on its answer as an ordinary fetch is (LLP 1016.000 D9).
+    for (const name of ['key', 'keepKey', 'exclusive']) { const op = seen[name]; seen[name] = (...a) => ordinary(() => op(...a)); }
+    asking = target_; watching = name;
+    for (const sources of moduleWatched.values()) sources.delete(name);
+    answering.call = call;
     if (call.origin !== 'app') answering.untraced.add(call);
     // What the source sent goes once the commit that asked it stands: an answer in flight's (a resource's, or a mutation's that
     // answers with a promise) whatever it then answers, a refused commit saying so (LLP 1016.000 D7, amended 2026-10-18).
     const effectsOf = answer => {
       const said = why => rt.journal.push(`t=${rt.clock.now} ${answer ? 'answer' : 'send'} ${target_} failed: ${why}; socket frames were refused`);
-      return call.effects?.map(effect => Object.assign(() => { try { effect(); } catch (e) { said(e?.message ?? e); } }, answer ? { refused: said } : {}));
+      return call.effects?.map(effect => Object.assign(() => effect(said), {
+        refused: why => { said(why); answering.discardSocketOps?.(call.socketOps, why); },
+      }));
     };
     let r;
     thrown = null;
-    try { r = source.answer(name, args.map((a, i) => named(a, params[i])), seen, globalThis.__exactRender ? renderStorage(call) : storage, modules ? native : null); } catch (e) { call.settled = true; threwClock = !!call.clockRead || answering.moduleClock; threwWatches = call.watches; if (!mutation) thrown = effectsOf(true); throw e; } finally { call.turn = false; asking = ''; watching = null; answering.call = null; }
+    try { r = source.answer(name, args.map((a, i) => named(a, params[i])), seen, globalThis.__exactRender ? renderStorage(call) : storage, modules ? native : null); } catch (e) { call.settled = true; threwClock = !!call.clockRead || answering.moduleClock; threwWatches = call.watches; if (!mutation) thrown = effectsOf(true); else answering.discardSocketOps?.(call.socketOps, e?.message ?? e); throw e; } finally { call.turn = false; asking = ''; watching = null; answering.call = null; }
     const shaped = types ? v => checked(name, v, result) : v => v;
     // A stream's answer has replied once it returns (LLP 1016.000): what runs on is background work.
     // Socket operations go out only with a value given now: not with a
     // promise, a stream answer or any other fetch (LLP 1016.000 D7).
     if (call.socketConflict || call.effects?.length && call.fetched) {
       call.socketConflict = true; Promise.resolve(r).catch(() => {}); call.settled = true;
+      answering.discardSocketOps?.(call.socketOps, SOCKET_AND_FETCH);
       throw new Error(SOCKET_AND_FETCH);
     }
     const effects = effectsOf(!mutation || !!(r && typeof r.then === 'function'));
@@ -731,7 +737,9 @@ export function install(data, rustSources = null, modules = null) {
       return { promise: r.then(v => (settle(), conv(shaped(v), result, target_)), e => { settle(); leftOpen(); throw e; }), store: seen.read, clock: clocked, effects: [...(effects ?? []), stood], call, watches: call.watches, madeBy: call };
     }
     call.settled = true; dropTimers(call); answering.untraced.delete(call);
-    return { v: conv(shaped(r), result, target_), store: seen.read, clock: clocked, effects, watches: call.watches, madeBy: call };
+    let value;
+    try { value = conv(shaped(r), result, target_); } catch (e) { answering.discardSocketOps?.(call.socketOps, e?.message ?? e); throw e; }
+    return { v: value, store: seen.read, clock: clocked, effects, watches: call.watches, madeBy: call };
   };
   // Beside a Rust source (LLP 1027.002, LLP 1153.003 D2): a source the crate's RUST_SOURCES lists is the Rust
   // module's, not ready until it loads (rust-data.js), and this module answers every other, as `exact_data::Mixed`
@@ -770,7 +778,7 @@ export function install(data, rustSources = null, modules = null) {
     const settle = () => { call.settled = true; dropTimers(call); answering.untraced.delete(call); if (entry) rt.Origin.toolCauses?.delete(entry); };
     asking = name;
     let r;
-    try { r = handler(args, createSecretFacade(store, tsGrantSet, kept), storage); }
+    try { r = handler(args, createSecretFacade(store, tsGrantSet, kept, () => cause), storage); }
     catch (error) { settle(); throw error; }
     finally { call.turn = false; asking = ''; answering.call = before; }
     return Promise.resolve(r).finally(settle);

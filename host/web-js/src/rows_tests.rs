@@ -431,3 +431,62 @@ fn a_computed_corner_list_is_refused_as_the_kernel_refuses_it() {
         serde_json::json!({"out": ["unset", "unset", "calc(10px + 2px)", "12px", 8, null], "journal": 2})
     );
 }
+
+/// A native button's bound cap is marked, as its bound size is, so the
+/// neutral look's touch-screen tab keeps its padding even (neutral.css).
+#[test]
+fn a_native_button_marks_a_bound_cap() {
+    let plan = contract::compile(
+        "component App\n  state n = 0\n  view\n    button max-height=(n + 40)\n      text \"Go\"\n",
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    assert!(js.contains("\"data-exact-max-height\""), "{js}");
+}
+
+/// A native button's face reads its gap and direction from custom properties on the button itself, which the
+/// sheet resets on each button (index.html), so a bound row writes them there and on no other element: not on a
+/// button that holds its own content or whose appearance is `none`, which has no face.
+#[test]
+fn only_a_native_button_writes_its_face_rows() {
+    let js = |node: &str, child: &str| {
+        let source = format!(
+            "component App\n  state g = 8\n  state d = \"row\"\n  view\n    {node}\n{child}"
+        );
+        crate::emit::emit(&contract::compile(&source).unwrap(), false, false)
+            .unwrap()
+            .js
+    };
+    let button = js("button \"Go\" buttonStyle=\"bordered\" gap=g", "");
+    for face in ["--exact-button-row-gap", "--exact-button-column-space"] {
+        assert!(button.contains(face), "{face}: {button}");
+    }
+    for other in ["column", "button", "button appearance=\"none\""] {
+        let js = js(
+            &format!("{other} gap=g flex-direction=d"),
+            "      text \"Go\"\n",
+        );
+        assert!(js.contains("\"row-gap\"") && js.contains("\"flex-direction\""));
+        assert!(!js.contains("--exact-button-"), "{other}: {js}");
+    }
+}
+
+/// A bound row's paint fact is kept on the element (tree.js `Pf`), under its binding's kind and row, and in no
+/// attribute: a page is served none, so adopting one would write it.
+#[test]
+fn a_bound_paint_fact_is_no_attribute() {
+    let plan = contract::compile(
+        "component App\n  state off = false\n  state z = 2\n  view\n    column position=\"relative\"\n      button \"b\" disabled=off z-index=z\n",
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    let fact = format!(
+        "\"{}-{}\",",
+        exact_plan::BindingKind::Prop as u8,
+        exact_kernel::PropId::Disabled as u16
+    );
+    let bound = js.split("Pf(").nth(1).unwrap_or_default();
+    assert!(bound.contains(&fact), "{fact}: {js}");
+    assert!(!js.contains("data-exact-f-"), "{js}");
+    assert!(js.contains("\"data-exact-zi\""), "{js}");
+}

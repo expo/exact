@@ -60,7 +60,8 @@ final class RouteNavigationBar: UINavigationBar {
         #endif
         guard appearance.backgroundEffect == nil, appearance.backgroundImage == nil,
               (appearance.backgroundColor?.resolvedColor(with: traitCollection).cgColor.alpha ?? 0) == 0 else { return hit }
-        if let title = item.titleView, !title.isHidden, title.alpha >= 0.01,
+        if let title = item.titleView, !title.isHidden,
+           ((title as? HeaderTitleView)?.visibleOpacity ?? title.alpha) >= 0.01,
            title.bounds.contains(title.convert(point, from: self)) { return hit }
         if ((item.leftBarButtonItems ?? []) + (item.rightBarButtonItems ?? [])).contains(where: { item in
             guard let view = item.customView, view.window != nil, view.window === self.window,
@@ -209,10 +210,25 @@ final class NavigationStack {
     var barPrepared = false
     var hatched = false
     var barTint: UIColor?, hatchTintsBar = false
+    #if os(iOS)
+    /// Whether a route of the stack has been laid out in a window, which `RouteController.finishInitialTitleLayout`
+    /// records before iOS 27.
+    var laidOutInWindow = false
+    #endif
     init(showsBar: Bool, order: Int) { (self.showsBar, self.order, label) = (showsBar, order, "#\(order)") }
 }
 
 extension NavigationHost {
+    /// Lay a stack out now, unless its root's large title waits for the stack's first layout in a window
+    /// (`RouteController.waitsForInitialTitleLayout`).
+    func layoutNavigation(_ stack: UIViewController) {
+        #if os(iOS)
+        if #unavailable(iOS 27.0), let nav = stack as? UINavigationController,
+           let top = nav.topViewController as? RouteController, top.waitsForInitialTitleLayout(in: nav) { return }
+        #endif
+        stack.view.layoutIfNeeded()
+    }
+
     /// Whether a stack's routes may show the bar: they may, unless the app's
     /// hatch chose otherwise, and never under the agent's own chrome, where
     /// the authored header paints (LLP 1075.003 §3.4). Whether one route
@@ -386,9 +402,6 @@ extension NavigationHost {
         nav.navigationBar.prefersLargeTitles = true
         #endif
         titleInk(nav)
-        #if os(iOS)
-        presenter.menus.focus.watch(nav.navigationBar)
-        #endif
     }
 
     func makeNavigation(first: NodeView?, lazy: Bool = false) -> UINavigationController {
@@ -469,6 +482,11 @@ extension NavigationHost {
         if let nav {
             hatchNavigation(nav)
             if !routes.isEmpty { prepareBar(nav) }
+            #if os(iOS)
+            // A bar item's menu (MenuFocusIOS): the next touch on the page under the bar, a sheet's included, restores
+            // the focus it set aside
+            if stacks[ObjectIdentifier(nav)]?.barPrepared == true { presenter.menus.focus.watch(nav.navigationBar) }
+            #endif
         }
         followTablist(routes, in: stack)
         let presented = isPresented(nav)
@@ -872,7 +890,7 @@ extension NavigationHost {
         // otherwise its label (LLP 1116 D6), as in the content's segments.
         let titles = tabs.map { tab in
             if case .title(let words)? = tab.segmentFace { return words }
-            return tab.accessibleName
+            return tab.drawnName
         }
         if control.numberOfSegments != titles.count {
             control.removeAllSegments()
@@ -887,7 +905,9 @@ extension NavigationHost {
         if control.selectedSegmentIndex != selected, !pending { control.selectedSegmentIndex = selected }
         if control.selectedSegmentIndex == selected { segments.press.settled = selected }
         control.accessibilityIdentifier = list?.props["testId"]
-        control.segmentLabels = tabs.map(LabelledSegmentedControl.segmentLabel)
+        control.segmentLabels = zip(tabs, titles).map { tab, title in
+            LabelledSegmentedControl.segmentLabel(tab, fallbackTitle: title)
+        }
         control.segmentIDs = tabs.map { $0.props["testId"] }
         control.segmentOwners = tabs.map(\.id)
         control.segmentUnavailable = tabs.map { $0.disabled || $0.ariaUnavailable }
@@ -945,10 +965,7 @@ extension NavigationHost {
         search.scope(c.scoped)
         search.dress()
         search.ink()
-        // The Contract's value wins, as an input's does (`writeValue`): a
-        // value the app wrote since the last sync is shown even while the
-        // reader types (a Clear Search button empties the field it is typing
-        // in); between such writes, and while text is marked, the typing stands.
+        // A write of the same text reaches the bar by `valueWritten`.
         search.setValue(field.props["value"] ?? "")
         search.item = c.navigationItem
         if !searching(c) { search.applyHiding() }
@@ -1064,7 +1081,9 @@ extension NavigationHost {
         shown?.contentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) ? .never : .automatic
         // …and is there before UIKit is handed it: a bar handed a
         // scroller that far from its top closes an open large title.
-        if atStart, let sv = shown, sv.contentOffset.y != -sv.adjustedContentInset.top { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
+        if atStart, let sv = shown, sv.contentOffset.y != -sv.adjustedContentInset.top {
+            ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
+        }
         c.projectContentScrollView(c.automaticTopScroll, for: .top)
         // The scroller left behind gets the page's offsets back only once the
         // bar follows the new one: UIKit reads its inset taken away while the
@@ -1074,7 +1093,9 @@ extension NavigationHost {
             // The bottom edge's scroller stays UIKit's to inset (`reachBottom`).
             if old !== c.edgeScroll || sv !== old.scrollView { sv.contentInsetAdjustmentBehavior = .never }
             old.scrollOrigin = 0
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top - old.scrollTopInset(sv)), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+            ScrollView.writingOffset {
+                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top - old.scrollTopInset(sv)), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+            }
         }
         // UIKit keeps a pushed route's large title inside the scroller the bar
         // follows and moves it only on the bar's next layout, which handing
@@ -1096,7 +1117,7 @@ extension NavigationHost {
     /// Select the top edge's scroller again where the route's selection differs (an app gave the edge back with nil), as
     /// `reachBottom` does for the bottom edge, and lay the bar out for a pushed large title (`collapse`).
     private func reselectTop(_ c: RouteController) {
-        guard c.contentScrollView(for: .top) !== c.automaticTopScroll else { return }
+        guard c.contentScrollView(for: .top) !== c.wantedTopScroll else { return }
         c.projectContentScrollView(c.automaticTopScroll, for: .top)
         c.navigationController?.navigationBar.setNeedsLayout()
     }

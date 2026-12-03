@@ -69,7 +69,7 @@ package final class Presenter {
     func settleTips() {
         for id in pendingTips {
             guard let view = views[id] else { continue }
-            let tip = view.props["title"] ?? (view.accessibleText.isEmpty ? view.authoredLabel : nil)
+            let tip = view.props["title"] ?? (view.drawnContent.isEmpty ? view.authoredLabel : nil)
             view.setToolTip(tip)
         }
         pendingTips.removeAll()
@@ -93,6 +93,8 @@ package final class Presenter {
     let glassGroups = GlassGroups()
     /// Views with an authored offset waiting for their frames.
     var pendingScrolls: Set<UInt32> = []
+    /// Scrollers that may owe a re-snap (`settleOwedSnaps`).
+    var snapOwed: Set<UInt32> = []
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     /// Transform and height drag handles, which the Drag module keeps.
@@ -409,14 +411,19 @@ package final class Presenter {
     struct ListTravel {
         var top: CGFloat, time: TimeInterval, velocity: Double = 0, step: Double = 0
     }
+    #if DEBUG
+    var listClock: () -> TimeInterval = CACurrentMediaTime
+    #else
+    @inline(__always) private func listClock() -> TimeInterval { CACurrentMediaTime() }
+    #endif
     var listTravel: [UInt32: ListTravel] = [:]
     package func listVelocity(_ id: UInt32) -> Double {
         guard !ExactEnv.agentFreezes, let travel = listTravel[id],
-              CACurrentMediaTime() - travel.time < 0.15 else { return 0 }
+              listClock() - travel.time < 0.15 else { return 0 }
         return travel.velocity
     }
     private func sampleListTravel(only: UInt32? = nil) {
-        let now = CACurrentMediaTime()
+        let now = listClock()
         for (id, list) in listViews where only == nil || only == id {
             guard let scroll = list.scroll else { continue }
             // Animating to a smooth correction: no travel, and none read
@@ -426,11 +433,23 @@ package final class Presenter {
             // Along the list's own axis (LLP 1070 H3): a row list travels on x.
             let horizontal = collections.snapshot(id)?.horizontal == true
             let at = horizontal ? port.minX : port.minY
+            let length = horizontal ? port.width : port.height
             var travel = listTravel[id] ?? ListTravel(top: at, time: now)
+            // Elastic overscroll past either end returns to the edge it left:
+            // neither the bounce nor the frame that lands back on the edge
+            // is travel for the fill to lead.
+            if let document = scroll.documentView {
+                let insets = scroll.contentInsets
+                let first = horizontal ? -insets.left : -insets.top
+                let last = max(first, (horizontal ? document.frame.width + insets.right : document.frame.height + insets.bottom) - length)
+                if at < first - 0.5 || at > last + 0.5 || travel.top < first - 0.5 || travel.top > last + 0.5 {
+                    listTravel[id] = ListTravel(top: at, time: now)
+                    continue
+                }
+            }
             let delta = at - travel.top, elapsed = now - travel.time
             // A step longer than the port that the travel so far doesn't
             // predict is a jump, not travel (as ScrollPumpIOS.sample).
-            let length = horizontal ? port.width : port.height
             let predicted = CGFloat((travel.velocity != 0 ? travel.velocity : travel.step) * max(elapsed, 0))
             if abs(delta) > length && abs(delta - predicted) > length {
                 listTravel[id] = ListTravel(top: at, time: now, step: elapsed > 0 ? Double(delta) / max(elapsed, refreshInterval / 2) : 0)
@@ -825,17 +844,21 @@ package final class Presenter {
     /// A native button's click being sent as a press (`activateNative`): its
     /// point only, since its focus is AppKit's button's, not `pressMount`'s.
     var nativeClick: NSEvent?
+    /// Where a synthetic agent inline tap landed in the window when no `NSEvent` exists.
+    var pressWindowPoint: CGPoint?
     /// Where that click was in the viewport, its `MouseEvent`'s `clientX`/`clientY`
     /// (LLP 1021 D2); none for a key's or VoiceOver's press, which DOM puts at 0, 0.
     var pressPoint: CGPoint? {
-        guard let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) else { return nil }
-        return client(NodeView.point(click, in: viewport.window))
+        if let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) {
+            return client(NodeView.point(click, in: viewport.window))
+        }
+        return pressWindowPoint.map(client)
     }
     /// The row of the split's list the press being sent is (`press`), which its batch carries (`Batch.splitPress`).
     var pressSplitRow: (row: UInt32, list: UInt32)?
     /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`).
-    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, splitList: UInt32? = nil) {
-        pressHeld = held; defer { pressHeld = "" } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
+    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, at: CGPoint? = nil, splitList: UInt32? = nil) {
+        pressHeld = held; pressWindowPoint = at; defer { pressHeld = ""; pressWindowPoint = nil } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
               fromNativeMenu || (segments.shown(node) ?? sidebar.shows(node) ?? dataTables.shows(node) ?? !node.isHiddenOrHasHiddenAncestor) || toolbar.contains(node) else { return }
         fieldSelections.flush(); commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)
@@ -1012,7 +1035,6 @@ package final class Presenter {
         }
     }
     package func intrinsic(_ id: UInt32, _ size: CGSize?) { onIntrinsic?([(id, size)]) }
-    func neededIntrinsics(_ sizes: [(UInt32, CGSize?)]) -> [(UInt32, CGSize?)] { sizes }
     /// Symbols report after the batch that creates them: all sizes from a turn
     /// reach the runner under one layout, as on iOS, not a layout each.
     struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
@@ -1039,21 +1061,22 @@ package final class Presenter {
         let pressChanged = pressPaintChanges(batch)
         // Keep the surface's explicit transactions inside the batch: a top-level
         // commit can submit its size before the following sibling transforms.
-        CATransaction.begin()
-        defer { CATransaction.commit() }
+        SheetTransitions.batchBegan()
+        defer { SheetTransitions.batchEnded() }
         session?.fieldChrome.presented(batch.layoutProvisional)
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); toolbar.languageApplied(batch); applyWakeLock(batch); applyOrientationLock(batch) }
         if let inspectors = batch.routeInspectors {
             routeInspectors = Dictionary(inspectors.map { ($0.route, $0) }, uniquingKeysWith: { first, _ in first })
         }
-        takeRootTabs(batch)
+        takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin()
         let post = Self.signposts.beginInterval("apply", "\(batch.ops.count) ops"), phase = HostPhases.shared.begin(.apply)
         defer { Self.signposts.endInterval("apply", post); HostPhases.shared.end(phase) }
         let keepFit = preservesDocumentFit(batch) && viewport.hasCurrentDocumentFit
         if !keepFit { viewport.invalidateDocumentFit() }
         collections.beginBatch(batch)
+        let snapKinds = snapKindsBefore(batch)
         let stage = revealing?.revealCount == batch.ops.count ? revealing : nil
         let bulkRetired = stage?.retiredPlainSet
         // The window's bar is read again only by a batch that touches what it read (`WindowToolbarHost.concerns`),
@@ -1084,7 +1107,7 @@ package final class Presenter {
         // What may now lie under a resting pointer: boxes made, moved, gone or transformed.
         let relaid = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.create, .renew, .frame, .children, .roots, .destroy, .present, .style, .props, .rank, .sticky, .fragments, .exit].contains($0.op) }
         defer {
-            collections.endBatch()
+            collections.endBatch(); settleOwedSnaps(outermost)
             collections.observeKnobDrags()
             collections.limitPrepared()
             PaintOrder.end()
@@ -1105,6 +1128,8 @@ package final class Presenter {
                 ShadowStand.followAll()
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
+                // A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does
+                canvas2d.landFirstPixels { views[$0].map(textIsVisible) == true }
             }
             // Only scheduled: the hit-test is the next display frame's, and so is a drag's look after a commit (LLP 1094.000 D18).
             if relaid { followPointer() }
@@ -1143,6 +1168,7 @@ package final class Presenter {
                 fragmentOffsetsWritten(op)
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
                 views[id]?.applyProps(set: op.props, clear: op.clear)
+                if op.props["value"] != nil { controls.valueWritten(id) }
                 elements.propsChanged(id)
             case .flow:
                 views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])
@@ -1255,6 +1281,7 @@ package final class Presenter {
         let names = Set(session?.pendingElementScrolls ?? [])
         let authored = (names.isEmpty ? [] : views.values.filter { $0.props["id"].map(names.contains) == true })
             + scrollers.union(pendingScrolls).compactMap { views[$0] }.filter { $0.pendingScrollTop != nil || $0.pendingScrollLeft != nil }
+        noteSnapTypeChanges(snapKinds)
         for id in scrollers.union(pendingScrolls) {
             guard let node = views[id] else { continue }
             if !collections.owns(node.id) { node.restoreScrollPosition(authored: authored.contains { $0.isDescendant(of: node) }) }

@@ -26,9 +26,11 @@ function pageLocation() {
 export const launchLocation = pageLocation;
 export { fontFamily } from './font-family.js';
 export { cssNames } from './regions.js';
-import { Head, markDocument, projectRoots, Tabs, unopened, tp, rc } from './document.js';
+import { Head, Tabs, unopened, tp, rc } from './document.js';
 export { Head, unopened, tp, rc };
 export { canSetStatus, statusSubject, fitViewport } from './document.js';
+export { navigationRoots, pageHistory, navigateTo, navigateRoot } from './document.js';
+export { locationOf, segmentOf } from './route-pattern.js';
 import { conforms, eq, equal, Refusal, Failed } from './shape.js';
 import { autofocus } from './focus.js';
 // The compiler installs `Paint` only when a plan can layer boxes.
@@ -44,7 +46,7 @@ export { heldAsks, heldReplies };
 // the agent's `state.writes`
 export const writeRecords = () => Ov.Writes.list.map(w => ({ id: w.id, mutation: w.m.name, landed: !!w.landed }));
 // media.js only where a plan has a `video` or `audio`; router.js's `traversal` and the page's navigation.js (the link
-// a deferred tree update keeps) only where a plan has routes or a back control (router.js `navigationRoots`): a plan
+// a deferred tree update keeps) only where a plan has routes or a back control (document.js `navigationRoots`): a plan
 // without either never links them (LLP 1047.002 D1)
 export let Media = null;
 export function useMedia(m) {
@@ -56,15 +58,20 @@ export function useTraversal(f, nav = null) {
   Traversal = f;
   Nav = nav;
 }
+// router.js's check of the router slot at each commit, only where a plan has one (router.js `router`)
+let RouterValid;
+export function useRouterValidation(validate) {
+  RouterValid = validate;
+}
 // links.js only where a plan binds a link's `href`, `rel` or `target` (LLP 1047.002 D1)
 export let Links = null;
 export function useLinks(l) {
   Links = l;
 }
 // The runtime's other parts, each its own file, which import what they share from here.
-import { clock, time, armedAt, agentMode, every, advance, drive, unpark, fire, pauseTimers } from './clock.js';
+import { clock, time, armedAt, agentMode, agentSeed, launchEpoch, every, advance, drive, unpark, fire, pauseTimers } from './clock.js';
 import { Resources, Mutations, lateReaders, lateIdle } from './resources.js';
-import { Views, viewId } from './tree.js';
+import { Hooks, Views, viewId } from './tree.js';
 import { KeyEvent, Propagating } from './events.js';
 import { Pres, Present, Sh, Input, pressFeedback } from './pieces.js';
 import { Booting, start, checkpoint, PrepareTasks, Portals } from './mount.js';
@@ -91,8 +98,9 @@ export let Listener = null,
   FocusQueue = [],
   Flushing = false,
   Rev = 0,
-  // A store write outside a commit (module work, a let-go answer's code) owes a commit of its own (LLP 1146 D2).
-  LateStore = false;
+  // A store write outside a commit (an answer's after an `await`, a let-go answer's code) owes a commit of its own
+  // (LLP 1146 D2): the join of the causes of the writes that commit carries, null while none is owed.
+  LateStoreCause = null;
 const CLEAN = 0,
   CHECK = 1,
   DIRTY = 2;
@@ -212,63 +220,59 @@ export function fm(m, g) {
     Mask = o;
   }
 }
-let PendingMounts = [], PendingMountAt = 0;
-function enqueueMounts(q) {
-  for (const item of q.values()) PendingMounts.push(item);
-}
-function drainPendingMounts() {
-  // Advance an O(1) cursor per hook so a synchronous commit inside hook A drains
-  // remaining already-connected hooks (even within the same prepared scope) before
-  // nested `After` runs, without quadratic `Array.shift()` overhead.
-  while (PendingMountAt < PendingMounts.length) {
-    if (Poisoned) {
-      PendingMounts.length = 0;
-      PendingMountAt = 0;
-      break;
+// The hooks `mounted` publishes, and their drain: `flush` reaches them through `PendingMounts`, which only `mounted`
+// sets, so a plan that prepares no scope links neither (LLP 1047.002 D1).
+let PendingMounts;
+const mountQueue = {
+  items: [],
+  at: 0,
+  reset() {
+    this.items.length = 0;
+    this.at = 0;
+  },
+  drain() {
+    // A cursor, not `Array.shift()`: a synchronous commit inside one hook drains the hooks still queued (even of the
+    // same prepared scope) before its nested `After` runs, in O(1) a hook.
+    while (this.at < this.items.length) {
+      if (Poisoned) break;
+      const item = this.items[this.at];
+      this.items[this.at++] = null;
+      const [own, f] = item;
+      item[2] = null;
+      own?.mountRefs?.delete(item);
+      if (own?.gone) continue;
+      const o = Owner;
+      Owner = own;
+      try {
+        f();
+      } catch (err) {
+        // Poisoned before the rest are dropped, so no later hook commits or sends commands against a failed tree update.
+        Poisoned = true;
+        Why ??= why('updating the tree', String(err));
+        this.reset();
+        FocusQueue.length = 0;
+        throw err;
+      } finally {
+        Owner = o;
+      }
     }
-    const item = PendingMounts[PendingMountAt];
-    PendingMounts[PendingMountAt++] = null;
-    const [own, f] = item;
-    item[2] = null;
-    own?.mountRefs?.delete(item);
-    if (own?.gone) continue;
-    const o = Owner;
-    Owner = own;
-    try {
-      f();
-    } catch (err) {
-      // Poison immediately before aborting remaining hooks so no later hook can
-      // synchronously commit or emit commands against a failed tree update.
-      Poisoned = true;
-      Why ??= why('updating the tree', String(err));
-      PendingMounts.length = 0;
-      PendingMountAt = 0;
-      FocusQueue.length = 0;
-      throw err;
-    } finally {
-      Owner = o;
-    }
-  }
-  if (PendingMountAt >= PendingMounts.length) {
-    PendingMounts.length = 0;
-    PendingMountAt = 0;
-  }
-}
+    this.reset();
+  },
+};
 function flush() {
   if (Flushing) return;
   Flushing = true;
   try {
     for (let i = 0; i < Queue.length; i++) if (!Queue[i].gone) fresh(Queue[i]);
   } catch (e) {
-    PendingMounts.length = 0;
-    PendingMountAt = 0;
+    PendingMounts?.reset();
     FocusQueue.length = 0;
     throw e;
   } finally {
     Queue = [];
     Flushing = false;
   }
-  drainPendingMounts();
+  PendingMounts?.drain();
   if (Poisoned) {
     FocusQueue.length = 0;
     return;
@@ -442,9 +446,8 @@ function onMount(f, key) {
   map.set(k, item);
   if (Owner) (Owner.mountRefs ??= new Set()).add(item);
 }
-/** Publish a prepared scope's mount hooks after its fragment is inserted into the DOM (mount.js, document.js).
- * Inside `flush()`, defers hook invocation until queued child effects finish catching up so hooks read fresh state
- * and sibling scopes in the same flush batch all drain even if one throws. */
+/** Publish a prepared scope's mount hooks once its fragment is in the DOM (mount.js, document.js). Inside `flush()`
+ * they wait until queued child effects have caught up, so a hook reads fresh state. */
 export function mounted(s) {
   if (!s?.deferMount) return;
   s.deferMount = false;
@@ -466,8 +469,9 @@ export function mounted(s) {
     }
     return;
   }
-  enqueueMounts(q);
-  if (!Flushing) drainPendingMounts();
+  PendingMounts ??= mountQueue;
+  for (const item of q.values()) PendingMounts.items.push(item);
+  if (!Flushing) PendingMounts.drain();
 }
 function end(n) {
   dispose(n);
@@ -772,7 +776,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       for (const [n] of Writes) if (n.m && !n.landing && Sends.some(x => x[0] === n.m)) n.m.forget(undo);
       for (const [r, reasking] of Refresh) r.force(undo, reasking);
       // runner/src/runner/router.rs `change`
-      if (!routerValid()) throw new Refusal('invalid router value');
+      if (RouterValid && !RouterValid()) throw new Refusal('invalid router value');
       step = 'settling its derives and resources';
       settle();
       // A store write re-asks the resources that read the store, until quiet.
@@ -1010,7 +1014,7 @@ export const Scrolls = new Map(),
 export function settled(inCommit) {
   Portals?.place();
   drain();
-  markDocument();
+  Hooks.documentScroll?.mark();
   Paint?.flush();
   Present?.();
   for (const f of After) f();
@@ -1151,6 +1155,9 @@ export function tick() {
 // The runtime's objects for lazy chunks (rt-link.js).
 Object.assign(Link, {
   clock,
+  time,
+  agentSeed,
+  epoch: launchEpoch,
   every,
   commit,
   journal,
@@ -1169,6 +1176,7 @@ Object.assign(Link, {
   pauseTimers,
   Origin,
   Invocation,
+  LetGo,
 });
 /** The app's data sources (LLP 1016). `answer(source, args, store)` gives `{v}` now, `{req}` (an HTTP request the host
  * runs, then `parse`s), a Promise (an executor-local continuation: TypeScript), or `null` while the source is not
@@ -1197,7 +1205,9 @@ export const Store = {
     return globalThis.__exactRender ? undefined : this.map.get(k);
   },
   // Outside a render, keeping what is already kept is no write, as the runner's `Store::set`.
-  set(k, v) {
+  // `wrote`: the cause of the answer that writes, from its store facade (admission.js `createSecretFacade`); null
+  // where no answer can be named.
+  set(k, v, wrote = null) {
     if (globalThis.__exactRender) throw new Error("a render's store is empty and refuses writes"); // LLP 1048.000 D9
     const same = v == null ? !this.map.has(k) : this.map.get(k) === v;
     if (v != null && same) return;
@@ -1207,15 +1217,23 @@ export const Store = {
     this.writes.push([k, v]);
     if (Writes) this.dirty = true;
     Rev++;
-    if (!Writes && !LateStore) {
-      LateStore = true;
-      queueMicrotask(() => {
-        LateStore = false;
-        Store.persist();
-        lateReaders();
-        Origin.asNone(() => recommit(lateIdle, 'a store write outside a commit'));
-      });
-    }
+    if (Writes) return;
+    // The runner asks the store's readers again under the cause of the answer that wrote, in its reply's commit or its
+    // let-go continuation's (`reply.rs`, `module_work.rs`). Here data code runs outside every commit and the answer
+    // that wrote is not known for certain, so the commit that follows has what a data-code call made at the write is
+    // admitted under (LLP 1133.023 D7a, "Data code"), joined with `wrote`: never more than the answer whose facade
+    // wrote, and no input. A write no answer made, from a commit with no cause, has none.
+    const cause = !wrote && Origin.current?.none ? Origin.current : Origin.noInput(Origin.join(Origin.dataCause(), wrote));
+    const owed = LateStoreCause;
+    LateStoreCause = Origin.join(owed, cause);
+    if (owed) return;
+    queueMicrotask(() => {
+      const cause = LateStoreCause;
+      LateStoreCause = null;
+      Store.persist();
+      lateReaders(cause.none ? null : cause);
+      Origin.as(cause, () => recommit(lateIdle, 'a store write outside a commit'));
+    });
   }, // kept now, whatever that commit's settlement does; the commit asks the store's readers again
   save() {
     return [new Map(this.map), this.writes.length];
@@ -1265,7 +1283,6 @@ export { decorationRecord, atomFacesRecord } from './shape.js';
 export * from './roster.js'; // the roster's pure entries
 // the router (LLP 1038), its own file
 export * from './router.js';
-import { routerValid } from './router.js';
 export { queues, gated, ownedTasks } from './schedule.js'; // queued sends and gated tasks (LLP 1092), their own file
 export { timerWaits } from './timer-waits.js';
 export { resEach, owned, own, ownedMut, ownMut, keptOwned, rowPath } from './each.js';

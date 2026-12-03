@@ -56,6 +56,7 @@ pub use selection::event_record;
 /// The strings call and the tables it is checked against (LLP 1060).
 pub mod strings;
 mod uses;
+mod value_match;
 
 use checks::check_shape_cycles;
 use contract_syntax::{BinOp, Component, Expr, File, Span, TemplatePart, TypeExpr, UnOp};
@@ -379,6 +380,7 @@ pub struct Scope {
     // The component whose declarations are the bottom frame; empty for a
     // scope of values alone.
     component: Arc<str>,
+    action_captures: Option<Arc<[usize]>>,
 }
 
 impl Scope {
@@ -621,6 +623,11 @@ impl Types {
         }
         let mut scope = Scope {
             component: Arc::from(c.name.as_str()),
+            action_captures: c
+                .actions
+                .iter()
+                .any(|a| calls::capture_count(a) > 0)
+                .then(|| c.actions.iter().map(calls::capture_count).collect()),
             ..Scope::default()
         };
         scope.push(names);
@@ -836,11 +843,11 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
             // @ref LLP 1038 D3 — adding roster names must not capture existing
             // scoped action/prop references, e.g. a reader's `open(path)` handler.
-            if let Some((Ref::Action(_) | Ref::Prop(_), Ty::Action(params))) =
+            if let Some((target @ (Ref::Action(_) | Ref::Prop(_)), Ty::Action(params))) =
                 calls::callee(name, *span, scope, shapes)
                     .filter(|_| !routes::value_call(name, args, scope, shapes))
             {
-                component::action_call(name, params, args, *span, scope, shapes)?
+                component::action_call(name, target, params, args, *span, scope, shapes)?
             } else if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
                 return lists::infer_call(f, args, *span, scope, shapes);
             } else if let Some(f) = Stdlib::from_name(name) {
@@ -1030,9 +1037,13 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             ta.unify(&tb).ok_or_else(|| disagree(e, &ta, &tb))?
         }
         Expr::Let {
-            name, value, body, ..
+            name,
+            value,
+            body,
+            span,
         } => {
             let t = infer(value, scope, shapes)?;
+            value_match::expr_cases(name, &t, body, *span)?;
             let mut inner = scope.clone();
             inner.push(vec![(name.clone(), Ref::Local(0), t)]);
             infer(body, &inner, shapes)?
@@ -1420,8 +1431,8 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
             sink.push(e);
         }
     }
-    for c in file.components.iter().skip(1) {
-        let ct = component::check_component(c, types, None, &[], &[], &[], sink);
+    for index in 1..file.components.len() {
+        let ct = component::subtree::check(file, index, types, sink);
         types.components.push(ct);
     }
 }
@@ -1445,9 +1456,7 @@ fn check_root(
     types.components[0] = component::check_component(
         &expanded.root,
         types,
-        Some(&expanded.owners),
-        &expanded.resource_owners,
-        &expanded.task_owners,
+        &component::Expansion::checked(expanded, file, types),
         &[],
         sink,
     );

@@ -323,6 +323,7 @@ extension Agent {
         guard let d = session.agent("{\"op\":\"node\",\"id\":\(id),\"plan\":\(includePlan)}").data(using: .utf8),
               var node = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return ["error": "node #\(id): unreadable"] }
         if let e = node["error"] { return ["error": e] }
+        node = editorValued(node)
         // A live node with no view of its own (a native button's face draws
         // its svg): the runner's rows, and that nothing was mounted for it.
         guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, into: reply, now: session.now()) }
@@ -662,6 +663,10 @@ extension Agent {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "NSAlert"] : ["error": "alert button #\(id) is unavailable"]
         }
         if let node = view(req), presenter.dialogs.blocks(node) { return ["error": "view \(node.id) is inert under the open modal dialog"] }
+        if req["phase"] == nil || req["phase"] as? String == "down",
+           let node = view(req), let button = presenter.toolbar.unseenButton(containing: node) {
+            return ["error": "bar item #\(button.id) is hidden by `visibility`: its bar shows no item to tap"]
+        }
         // A status item and the menu its tap opened are AppKit's (LLP 1133.025 §11).
         if !attached, req["phase"] == nil, req["wheel"] == nil, let node = view(req),
            let clicked = presenter.statusItems.agentClick(node) ?? presenter.statusItems.agentChoose(node) { return clicked }
@@ -681,7 +686,13 @@ extension Agent {
         if req["phase"] == nil, req["wheel"] == nil, req["x"] == nil, req["y"] == nil, req["at"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
            let id = req["id"] as? UInt32, let run = presenter.inlineText(id), let node = presenter.textHost(id) {
             guard node.window != nil, !node.inert, !(secondary ? node.formDisabled : node.disabled), !run.hidden else { return ["error": "inline node #\(id) is unavailable"] }
-            if !attached, req["hover"] as? Bool != true, !secondary, node.activateInline(id) { return ["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"] }
+            if !attached, req["hover"] as? Bool != true, !secondary {
+                let point = tapPoint(req, node: node).map { p -> CGPoint in
+                    let clip = presenter.viewport.contentView
+                    return clip.convert(NSPoint(x: p.x + clip.bounds.minX, y: p.y + clip.bounds.minY), to: nil)
+                }
+                if node.activateInline(id, at: point) { return ["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"] }
+            }
         }
 
         if let phase = req["phase"] as? String { return contact(phase, req) }
@@ -969,7 +980,7 @@ extension Agent {
         if presenter.alerts.presented != nil {
             // A prompt's field is the alert's own (`AlertHost.prompt`), typed as a person types it.
             if req["key"] == nil, let v = view(req), let value = presenter.alerts.type(v, req["text"] as? String ?? "") {
-                return ["typed": Int(v.id), "value": value, "delivery": "host-activation", "native": "NSAlert"]
+                return ["typed": Int(v.id), "value": Agent.shownValue(value, of: v), "delivery": "host-activation", "native": "NSAlert"]
             }
             guard let key = req["key"] as? String else { return ["error": "an alert is up: only a key or its prompt's field reaches it"] }
             let typed = req["id"] ?? NSNull()

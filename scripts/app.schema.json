@@ -311,7 +311,7 @@
     },
     "link": {
       "type": "array",
-      "items": { "enum": ["markdown", "motion", "collections", "drag", "surfaces", "router", "format", "materials", "backdrop", "share", "documents", "picker", "timelines", "text_transform", "effects", "animations", "gradients", "grid", "geometry", "segments", "dataset", "tabs", "grouped_lists", "io", "transitions", "media_picker", "auth_session", "numerals", "dates", "sqlite", "tips", "shadows", "corners", "rotate", "text_stroke", "symbol_palette", "presence", "modules", "tools", "svg", "images", "native_views", "content_regions", "traces", "controls", "flights", "sticky", "notifications", "host_events", "activities", "wakes", "wake_lock", "video", "web_views", "sound", "midi", "navigation", "text_selection", "widgets", "content_index", "dialogs", "drag_out", "drag_in"] },
+      "items": { "enum": ["markdown", "motion", "collections", "drag", "surfaces", "router", "format", "materials", "backdrop", "share", "documents", "picker", "timelines", "text_transform", "effects", "animations", "gradients", "grid", "geometry", "segments", "dataset", "tabs", "grouped_lists", "io", "transitions", "media_picker", "auth_session", "numerals", "dates", "sqlite", "tips", "shadows", "corners", "rotate", "text_stroke", "symbol_palette", "presence", "modules", "tools", "svg", "images", "native_views", "content_regions", "traces", "controls", "flights", "sticky", "notifications", "host_events", "activities", "wakes", "wake_lock", "video", "web_views", "sound", "midi", "navigation", "text_selection", "widgets", "content_index", "dialogs", "drag_out", "drag_in", "calls", "show_file"] },
       "uniqueItems": true,
       "description": "Capabilities a native production build links ahead of use (LLP 1047 D8; LLP 1047.001). Otherwise the composition contains what the plan and grants use: auth.session selects auth_session, sqlite.open selects sqlite, and secret.keep with a presence policy selects presence. Adding a grant changes compatibility and requires a new binary even if its capability was linked ahead. Development links every capability except media_picker, auth_session, numerals and tips, which follow use. Names are the runner's (exact_runner::Capability::name)."
     },
@@ -1034,7 +1034,7 @@
             },
             "optimize": {
               "enum": ["speed", "size", "balanced"],
-              "description": "What a production Android build (--release, --bundle, deploy) optimizes the Rust library for (LLP 1047.001 D9): \"speed\" (opt-level 3), \"size\" (opt-level z) or \"balanced\" (size, with the hot engine crates at opt-level 3). Absent: balanced for an app, speed for a game. Games refuse size and balanced because their generated Cargo workspace has neither profile. `exact android --optimize` overrides it."
+              "description": "What a production Android build (--release, --bundle, deploy) optimizes the Rust library for (LLP 1047.001 D9): \"speed\" (opt-level 3), \"size\" (opt-level z) or \"balanced\" (size, with the hot engine crates and `tiny-skia` at opt-level 3). Absent: balanced for an app, speed for a game. Apps with heavy per-pixel CPU work outside `tiny-skia` can choose \"speed\". Games refuse size and balanced because their generated Cargo workspace has neither profile. `exact android --optimize` overrides it."
             },
             "locales": {
               "description": "BCP 47 locale tags kept in Android's APK/AAB resource table (`androidResources.localeFilters`), stripping unused AndroidX and library translations. Absent: derived from the app's `strings/<locale>.json` tables (LLP 1060) plus `en`, or unfiltered when the app has no `strings/` directory. Set explicitly to keep additional library locales (for example `[\"en\", \"zh\"]` or `[\"en\", \"zh-CN\"]`), or `[]` to keep all library translations. Changing it requires a new Android build.",
@@ -1098,11 +1098,36 @@
               {"type": "object", "required": ["action"], "properties": {"action": {"type": "string"}, "scheme": {"type": "string"}}, "additionalProperties": false}
             ]}},
             "permissions": {"type": "array", "items": {"type": "string"}, "description": "Install-time permissions for modules/android, checked against the package manifest allow-list. Runtime permissions come from grant lines (LLP 1133.002 D6)."},
-            "maven": {"description": "Pinned group:artifact:version coordinates on Google's Maven or Maven Central for the app's Kotlin in modules/android. Like a package implementation's maven array, these join the APK's locked, checksum-verified Gradle graph (LLP 1133.008 D8 item 5; host/android/README.md).",
+            "maven": {"description": "Pinned group:artifact:version coordinates on Google's Maven, Maven Central, or a group-scoped entry in host.android.mavenRepositories for the app's Kotlin in modules/android. Like a package implementation's maven array, these join the APK's locked, checksum-verified Gradle graph (LLP 1133.008 D8 item 5, LLP 1133.001 D9; host/android/README.md).",
               "type": "array",
               "items": { "type": "string",
                 "pattern": "^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:(?!(?:[Ll][Aa][Tt][Ee][Ss][Tt]|[Rr][Ee][Ll][Ee][Aa][Ss][Ee])(?:\\.|$))(?!.*-[Ss][Nn][Aa][Pp][Ss][Hh][Oo][Tt]$)[A-Za-z0-9_.-]+$(?![\\s\\S])",
                 "x-hint": "use group:artifact:version with a pinned version, without ranges, dynamic selectors, SNAPSHOTs, classifiers or repositories" }
+            },
+            "mavenRepositories": {
+              "description": "Group-scoped HTTPS Maven repositories for coordinates not published on Google's Maven or Maven Central (LLP 1133.001 D9, LLP 1030.003 D8). Appended after google() and mavenCentral() with releases-only content filtering and pinned by gradle.lockfile and gradle-verification.xml.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["url", "groups"],
+                "additionalProperties": false,
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https://[^\\s?#@]+(?:/[^\\s?#]*)?$(?![\\s\\S])",
+                    "description": "HTTPS Maven repository base URL without embedded credentials, query string, or fragment."
+                  },
+                  "groups": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_-]+)+(?:\\.\\*)?$(?![\\s\\S])"
+                    },
+                    "description": "Exact Maven groups (\"com.mapbox.maps\") or subgroup prefixes with at least two dot-separated segments (\"com.mapbox.*\"), excluding reserved platform/host groups."
+                  }
+                }
+              }
             },
             "backupExclude": {
               "description": "Additional relative paths excluded from Android Auto Backup and device transfer alongside Exact's mandatory `exact-presence/` exclusion (LLP 1133.010 D6, #2401). Exclusions only; never widens backup.",
@@ -1121,6 +1146,19 @@
               "description": "Third-party Android ContentProvider classes removed from the merged manifest via `tools:node=\"remove\"` so they do not auto-initialize before first pixel (LLP 1133.030 D9, #2402). Strictly subtractive; refuses `dev.exact.*`, `android.*`, `androidx.startup.InitializationProvider`, and bound package providers.",
               "type": "array",
               "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$" }
+            },
+            "callbacks": {
+              "description": "Closed allow-list of SDK-mandated explicit-component Android callbacks for modules/android (LLP 1133.030 D9, #2828): each entry pairs a role (`wechat-entry` → `${applicationId}.wxapi.WXEntryActivity`, `wechat-pay` → `${applicationId}.wxapi.WXPayEntryActivity`) with the Kotlin Activity class name.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["role", "class"],
+                "additionalProperties": false,
+                "properties": {
+                  "role": { "enum": ["wechat-entry", "wechat-pay"] },
+                  "class": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$" }
+                }
+              }
             },
             "certificates": {
               "description": "The SHA-256 fingerprints of every certificate that signs the app (the debug key, the upload key, Play App Signing's), as `AB:CD:…`: the origin's `/.well-known/assetlinks.json` lets each use the app's passkeys (LLP 1133.011 D6).",
@@ -1182,6 +1220,13 @@
               "description": "The URL path the JS web build is served under, such as /app/. Defaults to /. Starts and ends with /; use URL-safe path segments, without dot segments. serve reads the base recorded in the build.",
               "type": "string",
               "pattern": "^/(?:[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*/)*$"
+            },
+            "launchImage": {
+              "description": "A picture centred on `background_color` (or the shell's page background) on the web shell until the app paints its first frame (`html:has(#exact-root:empty)`), drawn `width` CSS px wide (the same shape as `host.ios.launchImage`). A PNG in the app's directory; the same picture in both appearances unless `color_scheme_dark.src` names another. Omitted on pre-rendered pages, which already ship rendered HTML.",
+              "type": "object",
+              "required": ["src", "width"],
+              "additionalProperties": false,
+              "properties": {"color_scheme_dark": {"$ref": "#/$defs/darkLaunchImage"}, "src": {"type": "string", "pattern": "\\.png$", "description": "The PNG, relative to the app's directory."}, "width": {"type": "number", "minimum": 1, "description": "Its width on the launch splash, in CSS px; its height follows its aspect."}}
             },
             "head": {
               "description": "Tags the web build writes into the <head> of every document: the shell, each pre-rendered page and the 404 page. Each entry is one tag, {\"script\": {...}}, {\"link\": {...}} or {\"meta\": {...}}, whose value is its attributes (a string, or true for a bare one such as async); a script's `text` is its content. For what a site says once to the browser (an analytics script, a preconnect, site-wide JSON-LD); a page's own title and metas are the Contract `head` element's. The same on every page and web only.",

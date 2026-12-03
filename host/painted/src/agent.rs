@@ -15,6 +15,7 @@ mod held;
 mod sensors;
 #[cfg(any(target_os = "android", test))]
 pub(crate) use sensors::hold_framed;
+mod state;
 mod stdio;
 
 use crate::presenter::Presenter;
@@ -183,9 +184,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
             p.tell_replacement_pending();
             // Host-only sections report `unavailable` instead of disappearing
             // (LLP 1035.002 D2), distinguishing no keyboard from no report.
-            let runner = p.host().runner();
-            let observed = p.live_time().unwrap_or_else(|| runner.now_ms());
-            let mut s = exact_runner::agent::state_at(runner, line, observed);
+            let mut s = state::reply(p, line, p.live_time());
             if s.ends_with('}') && !s.starts_with("{\"error\"") {
                 s.pop();
                 s.push_str(&p.state_sections());
@@ -573,22 +572,8 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
         },
         Some("clock") => clock(p, line),
         Some("share") => p.receive_share(&q).unwrap_or_else(|e| error(&e)),
-        // A fetch fault (LLP 1103) is the runner's; the device facts are this presenter's.
-        Some("prefer") if top_level(line, "faults") => {
-            match exact_runner::agent::drop_stream(p.host_mut().runner_mut(), line) {
-                Some(Ok(drop)) => {
-                    let host_error = p
-                        .host_mut()
-                        .commit(&drop.receipts, drop.error.map(|e| format!("{e:?}")));
-                    let present_error = p.after_commit();
-                    host_error
-                        .or(present_error)
-                        .map_or_else(|| r#"{"dropped":true}"#.into(), |e| error(&e))
-                }
-                Some(Err(e)) => error(&e),
-                None => p.host().agent(line),
-            }
-        }
+        // A fetch fault (LLP 1103 / LLP 1158.000) is the runner's; device facts are this presenter's.
+        Some("prefer") if top_level(line, "faults") => held::faults(p, line),
         // @ref LLP 1125 §4 — MIDI ports the agent names, and a message from one.
         Some("prefer" | "midi") if top_level(line, "midi") || top_level(line, "input") => {
             match p.midi_agent(line) {
@@ -994,14 +979,14 @@ fn tree<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
     tree.to_string()
 }
 
-/// The engine's settle time (ms) while transitions, reorder ghosts, pads, or wheel snaps run.
+/// The engine's settle time (ms) while transitions, reorder ghosts, pads, wheel snaps or wheel zooms run.
 fn settle<D: DataSource>(p: &Presenter<D>) -> Option<f64> {
     field_num(&p.host().agent("{\"op\":\"settle\"}"), "settle")
         .into_iter()
         .chain(crate::pads::due())
         .chain(p.group_settles_at())
         .chain(p.scroll_end_due())
-        .chain(p.wheel_snap_due())
+        .chain(p.wheel_snap_due().into_iter().chain(p.wheel_zoom_due()))
         .chain(p.brush.settles_at())
         .chain(p.stage_settles_at())
         .reduce(f64::max)

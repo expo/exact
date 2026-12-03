@@ -122,15 +122,15 @@ final class MenuSectionTests: XCTestCase {
 
     /// An item is read from what its row shows and exposes (expo/exact#1568's
     /// rows): a `display: none` text is in neither its title nor its
-    /// subtitle, and a row left with no words is titled by its `aria-label`.
+    /// subtitle, and a row left with no words is titled by its authored label.
     /// On iOS that label names the item for accessibility, whatever its title.
     func testAnItemReadsItsRowsShownContentAndKeepsItsLabel() throws {
         let p = presenter()
         defer { p.menus.reset() }
         let pop = try XCTUnwrap(p.views[2])
-        // As the kernel reads them, from every child: two texts fit no face, one is its title.
+        // As the kernel reads them: an `aria-hidden` text is in the face, a `display: none` one is not.
         var board = ButtonFace(); board.title = "Pair"; board.subtitle = "Any dice, any rule"; board.label = "Choose board"; board.fits = false
-        var comet = ButtonFace(); comet.title = "Comet"; comet.label = "Shooting star"
+        var comet = ButtonFace(); comet.label = "Shooting star"
         p.buttonFace = { [3: board, 6: comet][$0] ?? ButtonFace() }
         p.apply(wireBatch([
             // A checked row named by its label, its two texts `aria-hidden`.
@@ -172,6 +172,94 @@ final class MenuSectionTests: XCTestCase {
             XCTAssertEqual(items.map(\.subtitle), [nil, "Deals fire damage", nil, nil, nil])
         }
         XCTAssertEqual(items.map { $0.state == .on }, [true, false, false, false, false])
+    }
+
+    /// A row's `display: none` box does not keep its popover from being
+    /// menu-shaped, and an image that is `display: none` or under a box that
+    /// is is no item's image. A symbol-only row, custom or native, is titled
+    /// by the text its `aria-labelledby` names before its `aria-label`, and a
+    /// row whose one text is `aria-hidden` by its label, not its face's title.
+    func testAnItemLeavesOutWhatItsRowHidesAndPrefersTheTextThatLabelsIt() throws {
+        let p = presenter()
+        defer { p.menus.reset() }
+        let pop = try XCTUnwrap(p.views[2])
+        let pair = try XCTUnwrap(p.views[3])
+        let comet = try XCTUnwrap(p.views[6])
+        var symbol = ButtonFace(); symbol.symbol = "sf/star"; symbol.label = "Fallback"
+        var stacked = ButtonFace(); stacked.title = "Fireball"; stacked.subtitle = "Details"; stacked.fits = false
+        var glyph = ButtonFace(); glyph.title = "Saved"; glyph.label = "Kept"
+        p.buttonFace = { [3: symbol, 5: stacked, 9: glyph, 40: symbol][$0] ?? ButtonFace() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 40, "kind": "control", "handlers": ["press"], "style": ["appearance": "auto"],
+             "props": ["type": "button", "accessibilityLabelledBy": "mine", "accessibilityLabel": "Fallback"]],
+            ["op": "children", "id": 10, "ids": [11, 40]],
+            ["op": "props", "id": 109, "set": ["accessibilityElementsHidden": "true"]],
+            ["op": "props", "id": 9, "set": ["accessibilityLabel": "Kept"]],
+            ["op": "create", "id": 30, "kind": "image", "props": ["imageSource": "symbol:sf/star", "symbolName": "star"]],
+            ["op": "props", "id": 3, "set": ["accessibilityLabelledBy": "mine", "accessibilityLabel": "Fallback"]],
+            ["op": "children", "id": 3, "ids": [30]],
+            ["op": "create", "id": 31, "kind": "text", "props": ["text": "Details"]],
+            ["op": "create", "id": 32, "kind": "view", "style": ["display": "none"]],
+            ["op": "children", "id": 5, "ids": [105, 31, 32]],
+            ["op": "create", "id": 33, "kind": "image", "props": ["imageSource": "symbol:sf/star", "symbolName": "star"], "style": ["display": "none"]],
+            ["op": "children", "id": 6, "ids": [106, 33]],
+        ]))
+        XCTAssertTrue(pop.menuShaped)
+        XCTAssertEqual(try [pair, XCTUnwrap(p.views[40]), XCTUnwrap(p.views[9])].map { p.menus.label(of: $0).title }, ["Mine", "Mine", "Kept"])
+        XCTAssertNil(p.menus.image(of: comet))
+
+        p.apply(wireBatch([
+            ["op": "style", "id": 33, "style": ["display": "block"]],
+            ["op": "children", "id": 6, "ids": [106]],
+            ["op": "children", "id": 32, "ids": [33]],
+        ]))
+        let fireball = try XCTUnwrap(p.views[5])
+        XCTAssertNil(p.menus.image(of: fireball))
+        p.apply(wireBatch([["op": "style", "id": 32, "style": ["display": "block"]]]))
+        XCTAssertNotNil(p.menus.image(of: fireball))
+    }
+
+    func testAnItemOmitsHiddenTextAndImagesAndReadsVisibleDescendants() throws {
+        let p = presenter()
+        defer { p.menus.reset() }
+        let pop = try XCTUnwrap(p.views[2])
+        let pair = try XCTUnwrap(p.views[3])
+        #if os(iOS)
+        func item() throws -> UIAction { try XCTUnwrap(p.menus.items(of: pop).first as? UIAction) }
+        #else
+        func item() throws -> NSMenuItem { try XCTUnwrap(p.menus.menu(of: pop).items.first { !$0.isSectionHeader }) }
+        #endif
+        p.apply(wireBatch([
+            ["op": "create", "id": 30, "kind": "text", "style": ["visibility": "hidden"], "props": ["text": "Debug"]],
+            ["op": "create", "id": 31, "kind": "image", "style": ["visibility": "collapse"],
+             "props": ["imageSource": "symbol:sf/star", "symbolName": "star"]],
+            ["op": "children", "id": 3, "ids": [30, 31, 103]],
+            ["op": "children", "id": 2, "ids": [3]],
+        ]))
+        XCTAssertTrue(pop.menuShaped)
+        let hiddenImage = try item()
+        XCTAssertEqual(hiddenImage.title, "Pair")
+        XCTAssertNil(hiddenImage.image)
+        if #available(macOS 14.4, *) { XCTAssertNil(hiddenImage.subtitle) }
+        XCTAssertEqual(p.menus.title(of: try XCTUnwrap(p.views[30])), "")
+        p.apply(wireBatch([["op": "style", "id": 31, "style": ["visibility": "visible"]]]))
+        XCTAssertNotNil(try item().image)
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 32, "kind": "view", "style": ["visibility": "hidden"]],
+            ["op": "style", "id": 103, "style": ["visibility": "visible"]],
+            ["op": "children", "id": 3, "ids": [31, 32]],
+            ["op": "children", "id": 32, "ids": [30, 103]],
+        ]))
+        XCTAssertFalse(pop.menuShaped)
+        XCTAssertEqual(p.menus.label(of: pair).title, "Pair")
+
+        p.apply(wireBatch([
+            ["op": "style", "id": 3, "style": ["visibility": "hidden"]],
+            ["op": "style", "id": 103, "style": ["visibility": "hidden"]],
+            ["op": "children", "id": 3, "ids": [103]],
+        ]))
+        XCTAssertEqual(p.menus.label(of: pair).title, "Pair")
     }
 
     #if os(iOS)

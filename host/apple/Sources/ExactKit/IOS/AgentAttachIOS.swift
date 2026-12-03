@@ -217,13 +217,22 @@ final class AttachSurface {
         return reply
     }
 
-    /// Why input cannot be delivered now, or nil: the scene must be active in front (not behind Control Center, a
+    /// Why UI input cannot be delivered now, or nil: the scene must be active in front (not behind Control Center, a
     /// call or an alert of the system's), and no finger of the person's down in the window.
     func inputRefusal() -> [String: Any]? {
         guard let scene = window?.windowScene else { return ["error": "the attached window closed", "refused": "window"] }
         if scene.activationState != .foregroundActive {
-            return ["error": "background: the app's scene is not active in front; input reaches it only there", "refused": "background"]
+            return ["error": "background: the app's scene is not active in front; UI input reaches it only there (reads and `call <tool>` work while inactive, or use a launched `agent ios` session for unattended UI drives)", "refused": "background"]
         }
+        if TouchLog.touching { return ["error": "person-input: a finger is down in the app, or a system gesture took one; input waits for the person's own touch to end", "refused": "person-input"] }
+        return nil
+    }
+
+    /// Why a declared tool `call` cannot run now, or nil: `call` runs through the runner's agent door without UIKit
+    /// touch or text delivery, so it may run while the scene is `foregroundInactive` under the Input grant (iOS
+    /// still ends the attachment when the app moves to the background; LLP 1012.000 D3).
+    func callRefusal() -> [String: Any]? {
+        guard window?.windowScene != nil else { return ["error": "the attached window closed", "refused": "window"] }
         if TouchLog.touching { return ["error": "person-input: a finger is down in the app, or a system gesture took one; input waits for the person's own touch to end", "refused": "person-input"] }
         return nil
     }
@@ -235,10 +244,12 @@ final class AttachSurface {
         switch form {
         case let .log(after): return TouchLog.read(after: after)
         case let .aim(target):
-            switch AttachRequest.view(target, in: session, window: window) {
+            let agent = Agent(session: session)
+            // The host hides a tab behind the segmented control that draws it: the control is what must show.
+            switch AttachRequest.view(target, in: session, window: window, drawn: agent.shownView) {
             case let .failure(refusal): return refusal.reply
             case let .success(v):
-                var reply = Agent(session: session).aim(["op": "tap", "id": Int(v.id), "aim": ["press": true]])
+                var reply = agent.aim(["op": "tap", "id": Int(v.id), "aim": ["press": true]])
                 reply["id"] = Int(v.id)
                 return reply
             }

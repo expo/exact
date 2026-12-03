@@ -134,6 +134,7 @@ const init = `
 export async function waitForBoot(page, what = 'the page never booted', { lines = [], timeout = 30000 } = {}) {
   // The first frame precedes the runtime's readiness, which a deferred module's fetch can hold: one limit covers both.
   // `exact.ready` is a promise where something is awaited (the wasm host, a development JS build's agent clock), else `true`.
+  // No built page has its mark and an `exact` without `ready`: mount.js stamps the mark in the task where the entry assigns `ready`, the wasm host's `ready` is a getter from before its boot, and a rendered page's HTML holds no mark.
   try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null && !!globalThis.exact && Promise.resolve(globalThis.exact.ready).then(() => true), null, { timeout }); }
   catch (cause) {
     // `waitForFunction` has a limit where `evaluate` has none: a page whose script never yields cannot hold the error back.
@@ -275,7 +276,9 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
       onProcess?.(browserServer.process());
       browser = await playwright[name].connect(browserServer.wsEndpoint());
     }
-    context = await browser.newContext({ ...net.context, viewport: { width: size[0], height: size[1] }, screen: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: false /* fine pointer and hover, as Chrome's oracle; input is the mouse's */, colorScheme: 'light', reducedMotion: 'no-preference', contrast: 'no-preference' });
+    // Firefox's Browser.setTimezoneOverride refuses Etc/UTC; pass UTC there.
+    const timezoneId = name === 'firefox' && facts.timeZone === 'Etc/UTC' ? 'UTC' : facts.timeZone;
+    context = await browser.newContext({ ...net.context, timezoneId, viewport: { width: size[0], height: size[1] }, screen: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: false /* fine pointer and hover, as Chrome's oracle; input is the mouse's */, colorScheme: 'light', reducedMotion: 'no-preference', contrast: 'no-preference' });
     page = await context.newPage();
   } catch (error) {
     await context?.close().catch(() => {});

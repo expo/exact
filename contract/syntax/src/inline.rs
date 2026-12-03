@@ -98,6 +98,13 @@ pub struct Expanded {
     pub action_owners: Vec<Owner>,
     /// For each of `root.actions`, the same.
     pub action_instances: Vec<u32>,
+    /// Each curried argument a body call reads that is still, as
+    /// substituted, at the span its calling use wrote
+    /// (`Leaf(go=run("hello"))`; a state or a row's item read there), by the
+    /// hidden parameter that carries it, with that use's owner. A read that
+    /// a prop's or a `derive`'s expression replaced, and an outer binding's
+    /// argument, are at other spans and are not here.
+    pub curried_args: BTreeMap<String, (Expr, Owner)>,
     /// For each of `root.resources`, what owns it (LLP 1035.005.004 D1):
     /// `Root` for the root's own and the device facts hoisted to it; a
     /// child's lifted `name#N`, the instance of its use, as a state's.
@@ -486,11 +493,13 @@ fn expand_with_sites(
             .into_iter()
             .collect(),
         place: place::root(&source.name),
+        curried_args: BTreeMap::new(),
         outer_step: Some(entry),
         steps,
         source_keys: BTreeMap::new(),
         each_steps: BTreeMap::new(),
         site_depth: 0,
+        first: true,
         provides: Vec::new(),
         fill: None,
         arms: Vec::new(),
@@ -585,7 +594,12 @@ fn expand_with_sites(
         task_instances.push(instance);
         task_args.push(args);
     }
-    calls::resolve(&mut root.actions, &records, &mut ctx.errors);
+    calls::resolve(
+        &mut root.actions,
+        &records,
+        &mut ctx.curried_args,
+        &mut ctx.errors,
+    );
     let mut errors = called_errors;
     errors.append(&mut ctx.errors);
     let expanded = Expanded {
@@ -600,6 +614,7 @@ fn expand_with_sites(
         state_instances,
         action_owners,
         action_instances,
+        curried_args: ctx.curried_args,
         resource_owners,
         resource_instances,
         mutation_owners,
@@ -627,6 +642,7 @@ struct Ctx<'a> {
     path: Vec<String>,
     /// The structural name of the rendering site (LLP 1029.000.002 D1).
     place: String,
+    curried_args: BTreeMap<String, (Expr, Owner)>,
     outer_step: Option<u32>,
     steps: Steps,
     source_keys: BTreeMap<crate::Span, String>,
@@ -634,6 +650,8 @@ struct Ctx<'a> {
     /// Emitted view/region sites above the node being expanded. A component
     /// use and a slot's `children` are replaced, so neither consumes a site.
     site_depth: usize,
+    /// No site of the expanded view precedes this one.
+    first: bool,
     /// Provided bindings in force, outermost component first, each already
     /// substituted into the scope of the component that provides it.
     provides: Vec<Binding>,
@@ -642,8 +660,8 @@ struct Ctx<'a> {
     fill: Option<Rc<Fill>>,
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
-    /// Whether the current site lies between a navigation root and its
-    /// routes, where a `tabpanel` is a tab built when first selected.
+    /// Whether the nearest keyed ancestor is a navigation root. A root
+    /// binds `navigationBack` or is the first site of the expanded view.
     tabs: bool,
     /// The next region tag.
     next_tag: u32,
@@ -766,6 +784,8 @@ fn inline_nodes(
             );
             continue;
         }
+        let first = ctx.first;
+        ctx.first &= !is_site;
         ctx.site_depth += usize::from(is_site);
         let parent = ctx.place.len();
         let outer = ctx.outer_step;
@@ -843,7 +863,7 @@ fn inline_nodes(
                     });
                 let tabs = ctx.tabs;
                 if has("navigationKey") {
-                    ctx.tabs = has("navigationBack");
+                    ctx.tabs = first || has("navigationBack");
                 }
                 // Its rows come and go with its window (LLP 1068): a
                 // repetition no request may be under.
@@ -888,6 +908,7 @@ fn inline_nodes(
                     span: *span,
                     instance: ctx.instance,
                     place,
+                    panel: None,
                 })
             }
             Node::When {
@@ -1018,6 +1039,7 @@ fn rename_nodes(
                 span,
                 instance,
                 place,
+                panel,
             } => Node::Element {
                 tag: tag.clone(),
                 positional: positional
@@ -1037,6 +1059,7 @@ fn rename_nodes(
                 span: *span,
                 instance: *instance,
                 place: *place,
+                panel: *panel,
             },
             Node::Use {
                 name,

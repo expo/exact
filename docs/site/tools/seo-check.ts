@@ -12,6 +12,34 @@ const ORIGIN = site.origin;
 const SHARE_IMAGE = site.shareImage;
 const ICONS = ['favicon.svg', 'favicon-48x48.png', 'favicon-32x32.png', 'favicon-16x16.png', 'apple-touch-icon.png'].map(f => `/assets/favicons/${f}`);
 type Page = { path: string; title: string; description: string; updated: string };
+const SEARCH_TITLE_MAX_PX = 600;
+const ARIAL_20PX_WIDTHS: [number, string][] = [
+  [3.818, "'"],
+  [4.443, 'ijl‘’'],
+  [5.195, '|'],
+  [5.557, ' !,./:;I[\\]ft'],
+  [6.66, '()-`r“”'],
+  [6.68, '{}'],
+  [7.1, '"'],
+  [7.783, '*'],
+  [9.385, '^'],
+  [10, 'Jcksvxyz'],
+  [11.123, '#$0123456789?L_abdeghnopqu–'],
+  [11.68, '+<=>~'],
+  [12.217, 'FTZ'],
+  [13.34, '&ABEKPSVXY'],
+  [14.443, 'CDHNRUw'],
+  [15.557, 'GOQ'],
+  [16.66, 'Mm'],
+  [17.783, '%'],
+  [18.877, 'W'],
+  [20, '—…'],
+  [20.303, '@'],
+];
+const arialWidth = new Map(ARIAL_20PX_WIDTHS.flatMap(([width, chars]) => [...chars].map(char => [char, width] as const)));
+const searchTitleWidth = (title: string) => Math.round([...title].reduce((sum, char) => sum + (arialWidth.get(char) ?? arialWidth.get('W')!), 0));
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+const unescapeHtml = (text: string) => text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name: string) => ENTITIES[name]);
 const pages: Page[] = JSON.parse(readFileSync(join(SITE, 'content/pages.json'), 'utf8'));
 
 const problems: string[] = [];
@@ -71,7 +99,41 @@ const REFERENCES: Record<string, Record<string, string>> = {
   WebSite: { publisher: 'Organization' },
   TechArticle: { author: 'Organization', publisher: 'Organization', isPartOf: 'WebSite' },
 };
+const LIGHTHOUSE_VAGUE_LINK_TEXTS = new Set(['click here', 'click this', 'go', 'here', 'information', 'learn more', 'more', 'more info', 'more information', 'right here', 'read more', 'see more', 'start', 'this']);
+const vagueLinks = (html: string) =>
+  [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].flatMap(([, attrs, inner]) => {
+    const href = attrs.match(/\bhref="([^"]*)"/)?.[1];
+    if (!href || href.startsWith('#') || /^(javascript|mailto):/i.test(href) || /\brel="[^"]*\bnofollow\b/.test(attrs)) return [];
+    const text = inner.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return LIGHTHOUSE_VAGUE_LINK_TEXTS.has(text) ? [`"${text}" to ${href}`] : [];
+  });
 
+type Crumb = { name: string; href?: string; current: boolean };
+const pageCrumbs = (html: string): Crumb[] | undefined => {
+  const nav = html.match(/<nav\b[^>]*\baria-label="Breadcrumb"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+  if (nav === undefined) return undefined;
+  return [...nav.matchAll(/<(a|div)\b([^>]*)\bdata-testid="crumb-([^"]*)"([^>]*)>/g)].map(m => ({
+    name: unescapeHtml(nav.slice(m.index + m[0].length).match(/^(?:<[^>]*>|\s)*([^<]*)/)![1].trim()),
+    href: m[1] === 'a' ? (m[2] + m[4]).match(/\bhref="([^"]*)"/)?.[1] : undefined,
+    current: m[3] === 'current',
+  }));
+};
+const breadcrumbProblems = (path: string, html: string, nodes: Node[]): string[] => {
+  const crumbs = pageCrumbs(html);
+  const list = nodes.find(node => node['@type'] === 'BreadcrumbList')?.itemListElement as Node[] | undefined;
+  if (!crumbs) return list ? ['a BreadcrumbList, but no breadcrumbs on the page'] : [];
+  const current = crumbs.find(c => c.current);
+  const expected = [...crumbs.filter(c => c.href !== undefined).map(c => ({ name: c.name, item: ORIGIN + c.href })), { name: current?.name, item: ORIGIN + path }];
+  const actual = (list ?? []).map(item => ({ name: item.name, item: item.item }));
+  const show = (items: { name: unknown; item: unknown }[]) => items.map(i => `${i.name} (${i.item})`).join(' › ');
+  const problems: string[] = [];
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) problems.push(`BreadcrumbList is ${show(actual)}, not the page's linked breadcrumbs and the page: ${show(expected)}`);
+  for (const url of new Set(expected.map(i => i.item))) if (expected.filter(i => i.item === url).length > 1) problems.push(`two breadcrumbs link ${url}`);
+  if (crumbs[0]?.href !== '/') problems.push(`breadcrumbs start with ${crumbs[0]?.name}, not a link to the home page`);
+  return problems;
+};
+
+const pathsByTitle = new Map<string, string[]>();
 for (const p of pages) {
   const file = join(DIST, p.path === '/' ? 'index.html' : `${p.path.slice(1)}/index.html`);
   if (!existsSync(file)) { fail(p.path, 'no prerendered page'); continue; }
@@ -102,14 +164,24 @@ for (const p of pages) {
   if (p.path !== '/' && shown !== p.title) fail(p.path, `headline ${JSON.stringify(shown)} is not the page title`);
   for (const href of ICONS) if (!html.includes(` href="${href}"`)) fail(p.path, `no link to ${href}`);
   if (!html.includes(`<meta property="og:locale" content="${site.locale}">`)) fail(p.path, 'no og:locale');
-  if (ORIGIN && !html.includes(`<meta property="og:url" content="${ORIGIN + p.path}">`)) fail(p.path, 'no og:url for its canonical URL');
+  const ogUrls = [...html.matchAll(/<meta property="og:url" content="([^"]*)"/g)].map(m => m[1]);
+  if (ORIGIN && (ogUrls.length !== 1 || ogUrls[0] !== ORIGIN + p.path)) fail(p.path, `og:url is ${JSON.stringify(ogUrls)}, not one ${ORIGIN + p.path}`);
+  const title = unescapeHtml(html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1] ?? '');
+  pathsByTitle.set(title, [...(pathsByTitle.get(title) ?? []), p.path]);
+  const titleWidth = searchTitleWidth(title);
+  if (titleWidth > SEARCH_TITLE_MAX_PX) fail(p.path, `title ${JSON.stringify(title)} is ${titleWidth} px wide at 20 px Arial, over ${SEARCH_TITLE_MAX_PX}; write a shorter one in headTitles in constants/navigation.ts`);
   if (!html.includes(`<meta name="twitter:site" content="${site.twitterSite}">`)) fail(p.path, 'no twitter:site');
   if (!html.includes('<link rel="llms-txt" href="/llms.txt">')) fail(p.path, 'no llms-txt link');
+  const noAlt = [...html.matchAll(/<img\b[^>]*>/g)].filter(([tag]) => !/\salt(?=[\s=/>])/.test(tag) && !/\saria-hidden="true"/.test(tag)).length;
+  if (noAlt) fail(p.path, `${noAlt} <img> with no alt attribute that screen readers see; give each alt text, or alt="" if it only decorates, as Lighthouse's image-alt audit asks`);
   if (ORIGIN) for (const tag of ['property="og:image"', 'property="og:image:url"', 'property="og:image:secure_url"', 'name="twitter:image"']) if (!html.includes(`<meta ${tag} content="${ORIGIN}${SHARE_IMAGE}"`)) fail(p.path, `no ${tag} for ${SHARE_IMAGE}`);
-  const canonical = html.match(/<link rel="canonical" href="([^"]*)">/)?.[1];
-  if (ORIGIN && canonical !== ORIGIN + p.path) fail(p.path, `canonical is ${JSON.stringify(canonical)}, not ${ORIGIN + p.path}`);
-  if (!ORIGIN && canonical) fail(p.path, 'a canonical link without an origin');
+  for (const link of vagueLinks(html)) fail(p.path, `link ${link} does not say where it goes; Lighthouse's link-text audit fails it, so name the target in the link`);
+  const canonicals = [...html.matchAll(/<link rel="canonical" href="([^"]*)"/g)].map(m => m[1]);
+  if (ORIGIN && (canonicals.length !== 1 || canonicals[0] !== ORIGIN + p.path)) fail(p.path, `canonical is ${JSON.stringify(canonicals)}, not one ${ORIGIN + p.path}`);
+  if (!ORIGIN && canonicals.length) fail(p.path, 'a canonical link without an origin');
+  if (ORIGIN) for (const problem of breadcrumbProblems(p.path, html, nodes)) fail(p.path, problem);
 }
+for (const [title, paths] of pathsByTitle) if (paths.length > 1) fail(paths.join(', '), `${paths.length} pages share the title ${JSON.stringify(title)}; write one for each in headTitles in constants/navigation.ts`);
 
 const DESCRIPTION_MIN = 40;
 const WRITE_ONE = 'write one in constants/navigation.ts';

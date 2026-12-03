@@ -666,7 +666,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync, readdirSync, statSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve, dirname} from 'node:path';
-import {keptCrates, registryPackages} from './host/apple/crates.mjs';
+import {keptCrates, keptStoreDir, registryPackages} from './scripts/kept-crates.mjs';
 const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-crates-'))), home = resolve(run, 'home');
 const put = (file, text, at) => { mkdirSync(dirname(file), {recursive:true}); writeFileSync(file, text); if (at) utimesSync(file, at, at); };
 const lock = resolve(run, 'Cargo.lock');
@@ -695,7 +695,7 @@ const unit = (target, dir, pkg, hash, build = false) => {
   }
 };
 const A = '0'.repeat(15), kept = (lockFile = lock) => keptCrates({root: run, env: {HOME: home, RUSTUP_TOOLCHAIN: '1.0.0'}, profile: 'host-dev'});
-const store = resolve(home, '.cache/exact/apple-crates/1.0.0-host-dev/app'), generations = () => existsSync(store) ? readdirSync(store).filter(n => n.startsWith('gen-')).sort() : [];
+const store = resolve(keptStoreDir({env: {HOME: home}, channel: '1.0.0', profile: 'host-dev'}), 'app'), generations = () => existsSync(store) ? readdirSync(store).filter(n => n.startsWith('gen-')).sort() : [];
 const units = (target, dir) => existsSync(resolve(target, dir, '.fingerprint')) ? readdirSync(resolve(target, dir, '.fingerprint')).sort() : [];
 try {
   // The first directory to build makes the first generation: its registry units, not its own crates nor what stands on them.
@@ -821,7 +821,7 @@ fn inline_image_labels_follow_their_own_computed_visibility() {
       button "Show" testId="show" press=show
       text testId="paragraph" visibility=visibility
         image "symbol:star" aria-label="Inherited" testId="inherited" width=16 height=16
-        image "symbol:star" aria-label="Shown" testId="shown" width=16 height=16 visibility="visible"
+        image "symbol:star" aria-label="Shown" aria-hidden=true testId="shown" width=16 height=16 visibility="visible"
       text testId="own"
         image "symbol:star" aria-label="Own" testId="image" width=16 height=16 visibility=visibility
 "#,
@@ -835,11 +835,10 @@ fn inline_image_labels_follow_their_own_computed_visibility() {
         800.0,
     )
     .unwrap();
-    let check = |batch: &str, hidden: bool| {
+    let check = |batch: &str, hidden: bool, creating: bool| {
         let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
-        let runs: Vec<_> = batch["ops"]
-            .as_array()
-            .unwrap()
+        let ops = batch["ops"].as_array().unwrap();
+        let runs: Vec<_> = ops
             .iter()
             .filter(|op| op["op"] == "paragraph")
             .flat_map(|op| op["runs"].as_array().unwrap())
@@ -854,12 +853,26 @@ fn inline_image_labels_follow_their_own_computed_visibility() {
                 hidden && name != "shown",
                 "{name}: {batch}"
             );
+            assert_eq!(
+                run["props"]
+                    .get("accessibilityElementsHidden")
+                    .and_then(serde_json::Value::as_str),
+                (name == "shown").then_some("true"),
+                "{name}: only an authored `aria-hidden` marks the run: {batch}"
+            );
+            if creating {
+                let image = ops
+                    .iter()
+                    .find(|op| op["op"] == "create" && op["id"] == run["id"])
+                    .unwrap();
+                assert_eq!(image["props"]["accessibilityElementsHidden"], "true");
+            }
         }
     };
-    check(&first, false);
+    check(&first, false, true);
     for (action, hidden) in [("hide", true), ("collapse", true), ("show", false)] {
         let batch = host.dispatch(view(&host, action), Event::Press);
-        check(&batch, hidden);
+        check(&batch, hidden, false);
     }
 }
 

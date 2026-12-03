@@ -311,7 +311,7 @@ final class SwipeActionsHost: SwipeActionsHosting {
             if PaintedSwipes.keepsPaint(controls) {
                 rows.removeValue(forKey: owner.id)?.discard()
                 painted.adopt(owner, body: body, leading: Array(controls.prefix(leadingNames.count)),
-                              trailing: Array(controls.dropFirst(leadingNames.count)), label: label)
+                              trailing: Array(controls.dropFirst(leadingNames.count)), label: { label($0) })
                 paintedOwners.insert(owner.id)
                 continue
             }
@@ -342,8 +342,9 @@ final class SwipeActionsHost: SwipeActionsHosting {
     /// (LLP 1069.011.000 D6). Read from the node, not its view's
     /// `accessibilityLabel`: with assistive technology's runtime loaded,
     /// UIKit answers that getter, and each row a scroll builds read it.
-    private func label(_ node: NodeView) -> String {
-        node.props["accessibilityLabel"] ?? (node.isNativeButton ? node.face?.title : nil) ?? node.accessibleName
+    private func label(_ node: NodeView, drawing: Bool = false) -> String {
+        node.props["accessibilityLabel"] ?? (node.isNativeButton ? node.face?.title : nil)
+            ?? (drawing ? node.drawnName : node.accessibleName)
     }
     /// LLP 1080.001 D3: a projected row's table, the views it hides, and
     /// the content it carries into its cell.
@@ -788,13 +789,14 @@ final class SwipeActionsHost: SwipeActionsHosting {
         }
         /// A visible title beside an action's image: UIKit draws it under the
         /// glyph, as the authored button shows it. An image alone stays alone,
-        /// and so does one whose text is authored hidden (the face reads text
-        /// whatever its style; a native button draws its title itself).
+        /// and so does one whose title is authored transparent or hidden (the
+        /// face reads the first text that is not `display: none`, whatever
+        /// else its style; a native button draws its title itself).
         private func shownTitle(_ target: NodeView) -> String? {
             guard let title = target.face?.title, !title.isEmpty else { return nil }
             if target.isNativeButton { return title }
-            guard let text = target.container.subviews.compactMap({ $0 as? NodeView }).first(where: \.isParagraph),
-                  text.style["display"]?.string != "none", !text.isHidden, text.alpha > 0 else { return nil }
+            guard let text = target.container.subviews.compactMap({ $0 as? NodeView }).first(where: { $0.isParagraph && $0.style["display"]?.string != "none" }),
+                  !text.isHidden, text.alpha > 0 else { return nil }
             return title
         }
         #if !os(tvOS)
@@ -822,7 +824,7 @@ final class SwipeActionsHost: SwipeActionsHosting {
                         image.accessibilityLabel = host.label(target)
                         images[target.id] = image; action.image = image
                         action.title = shownTitle(target)
-                    } else { action.title = host.label(target) }
+                    } else { action.title = host.label(target, drawing: true) }
                     return action
                 }
                 // `delete=`'s Delete (LLP 1116.020 D1) is a hand-built list's: UIKit's
@@ -830,7 +832,7 @@ final class SwipeActionsHost: SwipeActionsHosting {
                 if destructive, target.props["id"] == "exact-swipe-delete", let image = UIImage(systemName: "trash") {
                     image.accessibilityLabel = host.label(target)
                     images[target.id] = image; action.image = image
-                    action.title = target.face?.title ?? host.label(target)
+                    action.title = target.face?.title ?? host.label(target, drawing: true)
                     return action
                 }
                 // Its authored background, else the accent its author wrote
@@ -875,7 +877,7 @@ final class SwipeActionsHost: SwipeActionsHosting {
                         images[target.id] = image; action.image = image
                         if !glyph.isParagraph { action.title = shownTitle(target) }
                     }
-                } else { action.title = host.label(target) }
+                } else { action.title = host.label(target, drawing: true) }
                 return action
             }
             guard !actions.isEmpty else { return nil }
@@ -907,6 +909,7 @@ final class SwipeActionsHost: SwipeActionsHosting {
         }
         func actionView(_ id: UInt32, visibleOnly: Bool = true) -> UIButton? {
             guard let (table, span) = drawn, let target = (leading + trailing).first(where: { $0.id == id }) else { return nil }
+            let label = host.label(target), title = host.label(target, drawing: true)
             var matches: [UIButton] = []
             func hasImage(_ view: UIView) -> Bool {
                 if let actual = (view as? UIImageView)?.image, let expected = images[id], actual === expected || actual.isEqual(expected) { return true }
@@ -921,10 +924,11 @@ final class SwipeActionsHost: SwipeActionsHosting {
                 if let button = view as? UIButton,
                    (!visibleOnly || table.bounds.intersects(button.convert(button.bounds, to: table))),
                    span.map({ $0.contains(CGPoint(x: $0.midX, y: button.convert(button.bounds, to: table).midY)) }) ?? true,
-                   button.accessibilityLabel == host.label(target) || hasImage(button) { matches.append(button) }
+                   button.accessibilityLabel == label || button.accessibilityLabel == title || hasImage(button) { matches.append(button) }
                 for child in view.subviews { visit(child) }
             }
             visit(table)
+            if matches.count > 1 { matches = matches.filter { $0.accessibilityLabel == title } }
             guard matches.count == 1 else { return nil }
             return matches[0]
         }

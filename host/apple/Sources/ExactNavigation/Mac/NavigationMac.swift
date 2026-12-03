@@ -12,7 +12,7 @@ final class NavigationHost {
     private var shown: [UInt32: [String]] = [:]
     init(presenter: Presenter) { self.presenter = presenter }
     /// Whether navigation holds per-node bookkeeping for `id`.
-    func tracks(_ id: UInt32) -> Bool { refused[id] != nil || shown[id] != nil || keptSheets[id] != nil }
+    func tracks(_ id: UInt32) -> Bool { refused[id] != nil || shown[id] != nil || keptSheets[id] != nil || declinedPopovers.contains(id) }
     /// LLP 1080.001 D3: a route or tabpanel this host hid (the web's
     /// hide-and-inert rule), which it inerts with it.
     func hides(_ node: NodeView) -> Bool { node.routeInert && (panels.contains(node.id) || node.props["navigationKey"] != nil) }
@@ -50,6 +50,9 @@ final class NavigationHost {
     /// (RoutePopoverMac.swift).
     var poppedRoute: (base: NodeView, route: NodeView)?
     var routePopover: RoutePopover?
+    /// The presentations (their base routes' ids) whose popover AppKit declined to show beside its anchor, which stay
+    /// window sheets while they are presented
+    var declinedPopovers: Set<UInt32> = []
     var keptSheets: [UInt32: String] = [:]
     /// A batch that can have changed a header came since the sheets last showed theirs.
     var sheetsRead = false
@@ -79,7 +82,7 @@ final class NavigationHost {
     /// The page's ground changed colour: the grounds are painted again.
     func groundChanged() { for ground in grounds.values { ground.needsDisplay = true }; split.groundChanged() }
     func reset() {
-        refused.removeAll(); panels.removeAll(); shown.removeAll(); selection = nil; barRoute = false; root = nil; routeless = false
+        refused.removeAll(); panels.removeAll(); shown.removeAll(); declinedPopovers.removeAll(); selection = nil; barRoute = false; root = nil; routeless = false
         oneLocationAsked = nil; sheets = []; keptSheets.removeAll(); sheetsRead = false; crossFading = false; split.reset(); transitions.reset()
         poppedRoute = nil
         if let shown = routePopover { routePopover = nil; shown.closing = true; shown.popover.close(); shown.finish() }
@@ -117,12 +120,12 @@ final class NavigationHost {
         let concerned = concerned ?? presenter.toolbar.mayChangeAHeader(batch)
         if concerned { sheetsRead = true }
         var sheeted: [(base: NodeView, route: NodeView, header: SheetHeader?)] = []
-        let hasTracked = !refused.isEmpty || !shown.isEmpty || !keptSheets.isEmpty
+        let hasTracked = !refused.isEmpty || !shown.isEmpty || !keptSheets.isEmpty || !declinedPopovers.isEmpty
         for op in batch.ops {
             // A row, or a symbol in one, came or changed: the split's painted list is read again (SplitMac.swift `veil`).
             if op.op == .create || op.op == .children || op.op == .props { split.rowsChanged = true }
             if op.op == .style || op.op == .frame, let id = op.nodeID { split.restyled(id) }
-            if hasTracked, op.op == .destroy, let id = op.nodeID { refused.removeValue(forKey: id); shown.removeValue(forKey: id); keptSheets.removeValue(forKey: id) }
+            if hasTracked, op.op == .destroy, let id = op.nodeID { refused.removeValue(forKey: id); shown.removeValue(forKey: id); keptSheets.removeValue(forKey: id); declinedPopovers.remove(id) }
         }
         func gate(_ node: NodeView, hidden: Bool, inert: Bool) {
             if node.isHidden != hidden || node.routeInert != inert { subtrees.insert(node.id) }
@@ -170,7 +173,9 @@ final class NavigationHost {
                 // The stack's root route says whether the window's content is full size (LLP 1123 D16)
                 let stackRoot = found.flatMap { stacks.indices.contains($0) ? stacks[$0].first : nil }
                 presenter.rootFullSizeContent = stackRoot?.props["navigationFullSizeContent"].map { $0 == "true" }
-                // The top presentation, a popover route with its anchor in the window, is an `NSPopover`, not a sheet
+                // The top presentation, a popover route with its anchor in the window, is an `NSPopover`, not a sheet;
+                // a refusal lasts as long as its presentation does
+                declinedPopovers = declinedPopovers.filter { id in sheeted.contains { $0.base.id == id } }
                 poppedRoute = popoverRoute(of: sheeted)
                 sheets = poppedRoute == nil ? sheeted : Array(sheeted.dropLast())
             }
@@ -206,14 +211,22 @@ final class NavigationHost {
                 }()
                 // The lowest route in a sheet: it and the sheets on it are shown, and the route they stand over.
                 let lowest = stack == at && nav === roots.first ? sheeted.first.flatMap { low in routes.firstIndex { $0 === low.base } } : nil
+                // A modal route waits for its sheet until the session is idle (LLP 1115.002 D7.5): hidden, with the
+                // route it will stand over still live, so the focus stays where it is until the sheet takes it.
+                func waits(_ route: NodeView) -> Bool { sheets.contains { $0.route === route && !presenter.dialogs.hasSheet(over: $0.base) } }
+                let waitingTop = routes.indices.contains(selected) && waits(routes[selected])
+                let focusedBelow = waitingTop ? lowest.map { low in
+                    routes.lastIndex { route in sheets.contains { $0.route === route } && !waits(route) } ?? low - 1
+                } : nil
                 // A stack that splits (D4) shows its list and the route its pane shows, and the list stays live beside its detail.
                 // A modal route marked `navigationInspector` projects into AppKit's trailing inspector column (LLP 1127 D14),
                 // leaving the list and detail (or single page) visible and live beside it.
                 let splits = stack == at && nav === roots.first && split.active, beside = splits ? split.shown?.detail : nil
                 let inspRoute = stack == at && nav === roots.first ? split.activeInspectorRoute : nil
-                let covered = routes.indices.contains(selected) && NavigationRules.presents(routes[selected].props["navigationPresentation"]) && inspRoute == nil
+                let covered = routes.indices.contains(selected) && NavigationRules.presents(routes[selected].props["navigationPresentation"]) && inspRoute == nil && !waitingTop
                 for (index, route) in routes.enumerated() {
                     let under = lowest.map { index == $0 - 1 || sheeted.contains { $0.route === route } } ?? false
+                    let waiting = waits(route)
                     // A route still in its sheet is shown until the sheet has gone (`DialogHost.syncRoutes`).
                     let leaving = presenter.dialogs.owns(route) && !sheeted.contains { $0.route === route }
                     let column = splits && (index == 0 || route === beside)
@@ -224,21 +237,24 @@ final class NavigationHost {
                     // exit, and they stay inert until the part ends.
                     let beneath = transitions.held?.beneath == route.id || transitions.exiting == route.id
                     let held = beneath || transitions.held?.arriving == route.id
-                    gate(route, hidden: leaving ? route.isHidden : !beneath && (away || (index != selected && !(overPage && index == selected - 1) && !under && !column && !liveBeside)),
-                         inert: held || away || (index != selected && !(splits && index == 0 && !covered) && !liveBeside))
+                    gate(route, hidden: leaving ? route.isHidden : waiting || !beneath && (away || (index != selected && !(overPage && index == selected - 1) && !under && !column && !liveBeside)),
+                         inert: held || away || (index != selected && index != focusedBelow && !(splits && index == 0 && !covered) && !liveBeside))
                 }
             }
         }
-        if roots.isEmpty { sheets = []; poppedRoute = nil; split.readNone(); transitions.reset() }
-        // A sheet arrives and leaves after the batch: AppKit turns the main queue while it does.
-        if !sheets.isEmpty || presenter.dialogs.entries.contains(where: \.route) { presenter.afterBatch { [weak presenter] in presenter?.dialogs.syncRoutes() } }
-        if poppedRoute != nil || routePopover != nil { presenter.afterBatch { [weak self] in self?.syncPopover() } }
+        if roots.isEmpty { sheets = []; poppedRoute = nil; declinedPopovers.removeAll(); split.readNone(); transitions.reset() }
         for id in panels.subtracting(managed) {
             if let panel = presenter.views[id] { gate(panel, hidden: false, inert: false) }
         }
         panels = managed
         for id in Array(grounds.keys) where !grounded.contains(id) { grounds.removeValue(forKey: id)?.removeFromSuperview() }
         presenter.inputGates.settle(touched: gating.touched, subtrees: subtrees, placeholder: split.shownPlaceholder)
+        // A sheet arrives and leaves after the batch has committed (LLP 1115.002 D7.5). One that will arrive is asked
+        // for here, so that what the batch's action asks after it waits for it.
+        if sheets.contains(where: { !presenter.dialogs.hasSheet(over: $0.base) }) { presenter.dialogs.routesArrive() }
+        if !sheets.isEmpty || presenter.dialogs.entries.contains(where: \.route) { SheetTransitions.run { [weak presenter] in presenter?.dialogs.syncRoutes() } }
+        // After the sheets: a route that leaves its sheet for a popover is the popover's once the sheet has let it go.
+        if poppedRoute != nil || routePopover != nil { SheetTransitions.run { [weak self] in self?.syncPopover() } }
     }
 }
 

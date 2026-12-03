@@ -380,7 +380,7 @@ impl Painter {
 
     /// Whether a route's drawing is being recorded, which leaves out what
     /// the stage adds.
-    fn routing(&self) -> bool {
+    pub(super) fn routing(&self) -> bool {
         self.kept.recording.is_some() && !self.kept.window
     }
 
@@ -586,6 +586,8 @@ impl Painter {
         let rect = self.node_rect(&node, offset, &(walk.scene.presented)(id));
         let ts = Transform::from_translate(-rect.0, -rect.1);
         let source = self.record_layer(|painter| painter.node_content(walk, id, ts, offset, None));
+        // After the recording: a fixed node it deferred to the live walk is named at its flush.
+        self.unpainted(walk, &node);
         self.stage.lifted = Some(Rc::new(source));
         true
     }
@@ -868,11 +870,12 @@ impl Painter {
                     visible: true,
                     projective: None,
                     affine: Some((Transform::identity(), *rect)),
-                    unpress: Transform::identity(),
+                    unpress: None,
                     hit: None,
                     rect: *rect,
                     clip: None,
                     scroll: None,
+                    claim: None,
                 }),
             }
         }
@@ -896,6 +899,7 @@ impl Painter {
         let Some(node) = walk.scene.kernel.node(id) else {
             return;
         };
+        self.note_native_pass(walk, id, true);
         let leaves = grid::leaves_grid(&node, &(walk.scene.presented)(id));
         let suspend = |ts| grid::changes_axes(ts) || leaves;
         let frame = (node.frame.x, node.frame.y);
@@ -949,6 +953,8 @@ impl Painter {
     ) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
+        // Only the live walk collects boxless records for the enclosing stream.
+        let boxless_native = self.boxless_native.take();
         let rows = self.rows_pause(refer.then(|| (recorder.clone(), (1.0, 1.0))));
         let boxes = walk.boxes.len();
         let texts = std::mem::take(&mut walk.text);
@@ -970,6 +976,7 @@ impl Painter {
         (walk.text, walk.fields, walk.inline) = (texts, fields, inline);
         walk.boxes.truncate(boxes);
         self.rows_resume(rows);
+        self.boxless_native = boxless_native;
         self.backend = real;
         recorder.tape()
     }
@@ -984,6 +991,7 @@ impl Painter {
     pub(super) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
+        let boxless_native = self.boxless_native.take();
         let parent = self.kept.recording.replace(recorder.clone());
         let refer = self.rows.refer.take();
         self.rows.refer = refer.as_ref().map(|(_, scale)| (recorder.clone(), *scale));
@@ -991,6 +999,7 @@ impl Painter {
         self.rows.refer = refer;
         self.kept.recording = parent;
         self.backend = real;
+        self.boxless_native = boxless_native;
         recorder.tape()
     }
 

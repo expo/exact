@@ -331,11 +331,11 @@ public final class ExactSession {
     package var dataGeneration: Int?
     package var dataActivated: Bool { dataGeneration == generation }
     var pendingActivation: (generation: Int, token: UInt64)? // retried on the session's wake
-    /// The generation whose data source `prepareData` or `evaluateFromDraw` activated on the owner, and whether it still runs there.
-    package var preparedGeneration: Int?, dataPreparing = false
+    /// The generation whose data source `prepareData` or `evaluateFromDraw` activated on the owner, and which generation is preparing it.
+    package var preparedGeneration: Int?; var preparingGeneration: Int?; var activatedWithoutView = false
     var canvasesHeld = false // a canvas start held for what follows the draw's evaluation (`loadCanvases`)
     var nativesOpened: Int? // the generation whose native views may attach (LLP 1024 D3)
-    private(set) var updateToken: UInt64 = 0; private var receipt: DrawReceipt?
+    private(set) var updateToken: UInt64 = 0; var receipt: DrawReceipt?
     package let core: SessionCore
     package var runtime: Runtime { core.runtime }
     /// This session's file roots, captured outside a native module callback.
@@ -346,7 +346,7 @@ public final class ExactSession {
     #endif
     package internal(set) var text: TextEngine { get { core.text } set { core.text = newValue } }
     let fieldChrome = FieldChromeCache()
-    let buttonMeasurements = ButtonMeasureCache()
+    let buttonMeasurements = ButtonMeasureCache(), segmentedMeasurements = SegmentedMeasureCache()
     package let presenter: Presenter
     var launchLocation: String? // a pre-boot `openURL`'s location, until the first frame (LaunchURL.swift)
     /// Whether this launch opened at the manifest's start location, no link having started it (`openStartLocation`).
@@ -411,6 +411,8 @@ public final class ExactSession {
     public internal(set) var drainingForQuit = false
     /// The view presenting this session, while one is mounted (D1).
     weak package var view: ExactView? { didSet { if view !== oldValue { natives.sessionViewChanged() } } }
+    /// A plan file's bytes (`EXACT_PLAN`) that the first boot takes in place of the baked plan.
+    package var launchPlan: Data?
     #if os(iOS) || os(tvOS)
     var systemDark = false
     var launchViewport: (plan: Data?, cover: Bool)?, launchWholeView: (plan: Data?, whole: Bool)?, launchPreboot: LaunchPreboot?
@@ -779,13 +781,13 @@ public final class ExactSession {
         presenter.onControlValue = { [unowned self] id, value, input, change in admit(id) {
             let handlers = presenter.views[id]?.handlers ?? []
             if input, handlers.contains("input") { applyInput(runtime.input(id, value, now: now())) }
-            if change, handlers.contains("change") { applyInput(runtime.change(id, value, now: now())) }
+            if change, handlers.contains("change") { applyInput(runtime.change(id, presenter.controls.committedValue(id) ?? value, now: now())) }
         } }
         presenter.selectOptions = { [unowned self] id in runtime.selectOptions(id) }
         presenter.controls.radioGroup = { [unowned self] id in runtime.radioGroup(id) }
         presenter.controls.roleKeys = { [unowned self] id, key, focused in runtime.roleKeys(id, key: key, focused: focused) }
         presenter.buttonFace = { [unowned self] id in runtime.buttonFace(id) }
-        presenter.onIntrinsic = { [unowned self] sizes in let needed = presenter.neededIntrinsics(sizes); if !needed.isEmpty { whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.intrinsics(needed)) } } }
+        presenter.onIntrinsic = { [unowned self] sizes in if !sizes.isEmpty { whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.intrinsics(sizes)) } } }
         // @ref LLP 1075.003 §3.5, Q3 (c) — what a bar covers reaches layout as an intrinsic
         // size does, on AppKit too (LLP 1115.002 D8.1); the hatches replay once the module connects.
         presenter.onCovers = { [unowned self] covers in tellCovers(covers) }
@@ -848,15 +850,14 @@ public final class ExactSession {
         presenter.onCommand = { [unowned self] name, args, source in pendingCommands.append((name, args, source)) }
     }
 
-    /// Boot the plan baked into the library (or `EXACT_PLAN`'s file, an
-    /// adapter's choice, through `boot(plan:)`) under a viewport.
-    @discardableResult
-    public func boot(size: CGSize) -> Batch { boot(size: size, fallbackSize: nil) }
-
     @discardableResult
     func boot(size: CGSize?, fallbackSize: (() -> CGSize)?) -> Batch {
         if booted, let plan = app.lastPlan { return reloadSelectedPlan(plan, size: size) }
         var size = size ?? presenter.viewportSize
+        if !booted, let plan = launchPlan {
+            launchPlan = nil
+            return boot(plan: plan, size: size)
+        }
         let t = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
         openStartLocation()
@@ -908,15 +909,17 @@ public final class ExactSession {
         rustMs = (CACurrentMediaTime() - started) * 1000
         ExactEnv.stamp("runner + layout")
         let tApply = CACurrentMediaTime()
+        let restart = booted
         if batch.error == nil {
             sampler?.reset(); frameHealth.reset() // a new runner numbers its transactions afresh (LLP 1079 D3)
             // A fresh boot over a running app (the dev menu's reload from the baked plan) starts the views over; the library already replaced its host.
             routerOp = nil; routerBeneath = nil; routerRevision = 0
             notificationHost.replaceBackgroundActions(self)
-            if booted { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false; shareHost.reconcileAfterBoot(self) } // a fresh boot's autofocus waits again
+            if restart { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false; shareHost.reconcileAfterBoot(self) } // a fresh boot's autofocus waits again
             booted = true; app.buildSessionBooted(self)
             text.commitFonts()
             appFileRoots = AppFiles.learn(runtime) // before the first frame's `app:/` images load (LLP 1069.002 D7)
+            if restart { resetActivationForReplacement() }
         }
         if !ApplyProfile.on { ApplyProfile.begin() }; ApplyProfile.add("runner", since: started)
         apply(batch); applyParts = ApplyProfile.end()
@@ -931,6 +934,7 @@ public final class ExactSession {
         ExactEnv.stamp("first frame applied")
         bootError = batch.error
         state = batch.error.map(State.failed) ?? .ready
+        if batch.error == nil { finishReplacementActivation(restart: restart, replacesTree: false) }
         return batch
     }
 
@@ -938,7 +942,7 @@ public final class ExactSession {
     private(set) var preparationError: String? // why the last preparation refused the plan
     /// A replacement holds autofocus while it applies the new tree.
     var autofocusHeld = false
-    private var keptFocus: FocusPlace?
+    private var foundFocus = false, keptFocus: FocusPlace?
 
     func prepare(_ bytes: Data, resolver: AssetResolver, token: UInt64 = 0, module: ExactModule? = nil, size: CGSize? = nil, letGo: Bool = false) -> Prepared? {
         modulePending = false; requestsPending = false; preparationError = nil
@@ -964,7 +968,7 @@ public final class ExactSession {
             if !batch.requests { fputs("exact: prepare refused: \(error)\n", stderr); preparationError = error }
             return nil
         }
-        keptFocus = booted && !batch.replacesTree ? presenter.focusPlace(tree: runtime.ask(exact_tree, "{}")) : nil
+        foundFocus = booted && presenter.focusedNode != nil; keptFocus = foundFocus && !batch.replacesTree ? presenter.focusPlace(tree: runtime.ask(exact_tree, "{}")) : nil
         return Prepared(text: candidate, resolver: resolver, token: token, assetChanges: assets, displacedCompositions: displacedCompositions(batch))
     }
 
@@ -1004,10 +1008,10 @@ public final class ExactSession {
     func presentCommitted(_ batch: Batch, label: String, assetChanges: [UInt32: Set<String>] = [:]) {
         showBudgetWarning(nil)
         routerOp = nil; routerBeneath = nil; routerRevision = 0
-        let restart = booted, kept = keptFocus
-        keptFocus = nil
+        let restart = booted, found = foundFocus, kept = keptFocus
+        foundFocus = false; keptFocus = nil
         awaitingTree = true // the tint a reset gives back is reported with the new tree
-        if batch.replacesTree { cancelStage(); runtime.held = false } else { resetHeld() }
+        if batch.replacesTree { cancelStage(); runtime.held = false; presenter.segments.forgetReports() } else { resetHeld() }
         if restart { shareHost.reconcileAfterBoot(self) }
         viewsEpoch += 1
         forgetAppearances()
@@ -1016,6 +1020,7 @@ public final class ExactSession {
         autofocusHeld = restart
         sampler?.reset(); frameHealth.reset() // a new runner numbers its transactions afresh (LLP 1079 D3)
         appFileRoots = AppFiles.learn(runtime)
+        resetActivationForReplacement()
         apply(batch)
         reloadAssets(assetChanges)
         treeIsIn()
@@ -1024,8 +1029,9 @@ public final class ExactSession {
         ExactLaunch.shared.treeApplied(self, path: label)
         view?.rebooted()
         autofocusHeld = false
-        if restart && !batch.replacesTree { presenter.restoreFocus(kept, tree: runtime.ask(exact_tree, "{}")) }
+        if restart { presenter.restarted(foundFocus: found); if !batch.replacesTree, let kept { presenter.restoreFocus(kept, tree: runtime.ask(exact_tree, "{}")) } }
         state = .ready
+        finishReplacementActivation(restart: restart, replacesTree: batch.replacesTree)
         if restart { fputs("reloaded \(label)\n", stderr) } // a launch generation's first boot is no reload
     }
 
@@ -1131,8 +1137,9 @@ public final class ExactSession {
     /// `apply`'s work; `plan` is the stage the batch passes, if one is open.
     func applyNow(_ batch: Batch, beside plan: StagePlan? = nil, barrier: Bool = false, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
         guard state != .destroyed, !batch.busy, !batch.held else { dropped?(); return }
-        // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then
-        // applies inside its transaction, before its tail: a row and the cell it goes in commit together.
+        // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then applies
+        // before its tail in the same turn: a row and the cell it goes in commit together, in the run loop's transaction.
+        // An explicit `CATransaction` begun with none open would commit at once; none was in UI Gallery or Shelf (iOS 27.1).
         let entering = !insideApply, startEpoch = viewsEpoch; insideApply = true
         var drained = !entering
         func drain() {
@@ -1273,76 +1280,76 @@ public final class ExactSession {
                 if name == "reload" && args.isEmpty {
                     // The dev menu's Reload, from the app, in a release build too (a Mac one has no menu, LLP 1115.000 D7.8); `EXACT_DEV_MENU=0`, at build or launch, refuses it.
                     guard ExactEnv.devMenu != false else { fputs("exact: reload: no dev menu in this build\n", stderr); continue }
-                    app.deliver { DevMenu.reload() }
+                    deliverCommand { DevMenu.reload() }
                     continue
                 }
-                if ["navigate", "traverseHistory", "reload", "stopLoading", "captureScreenshot", "openDevTools"].contains(name) { app.deliver { [weak self] in self?.webviews.command(name, args) }; continue } // an iframe's, by id (LLP 1020.002 D3, D7, D11)
-                if name == "relaunch" || name == "setPageZoom" { app.deliver { [weak self] in if name == "relaunch" { self?.relaunch() } else { self?.setPageZoom(args) } }; continue } // `setPageZoom`: LLP 1021 §5.3.1 (ZoomMac.swift)
+                if ["navigate", "traverseHistory", "reload", "stopLoading", "captureScreenshot", "openDevTools"].contains(name) { deliverCommand { [weak self] in self?.webviews.command(name, args) }; continue } // an iframe's, by id (LLP 1020.002 D3, D7, D11)
+                if name == "relaunch" || name == "setPageZoom" { deliverCommand { [weak self] in if name == "relaunch" { self?.relaunch() } else { self?.setPageZoom(args) } }; continue } // `setPageZoom`: LLP 1021 §5.3.1 (ZoomMac.swift)
                 if name.hasPrefix("observe") { ExactEvents.hostCommand(name, args); continue }
-                if name == "startTrace_EXPERIMENTAL" || name == "stopTrace_EXPERIMENTAL" { app.deliver { [weak self] in self?.trace(name, args) }; continue }
+                if name == "startTrace_EXPERIMENTAL" || name == "stopTrace_EXPERIMENTAL" { deliverCommand { [weak self] in self?.trace(name, args) }; continue }
                 if name == "haptic" {
                     // @ref LLP 1077 D14 — feedback from app logic.
-                    app.deliver { Haptics.play(args.first as? String ?? "") }
+                    deliverCommand { Haptics.play(args.first as? String ?? "") }
                     continue
                 }
-                if name == "share" { app.deliver { [weak self] in if let self { shareHost.share(self, args, source: source) } }; continue }
-                if name == "showFile" { app.deliver { [weak self] in if let self { showFileHost.showFile(self, args, source: source) } }; continue }
+                if name == "share" { deliverCommand { [weak self] in if let self { shareHost.share(self, args, source: source) } }; continue }
+                if name == "showFile" { deliverCommand { [weak self] in if let self { showFileHost.showFile(self, args, source: source) } }; continue }
                 if name == "postMessage" {
                     let text = args.first as? String ?? "", surface = args.count > 1 ? args[1] as? String ?? "" : "", iframe = args.count > 2 && args[2] as? String == "iframe"
-                    app.deliver { [weak self] in self?.post(text, to: surface, iframe: iframe) }
+                    deliverCommand { [weak self] in self?.post(text, to: surface, iframe: iframe) }
                     continue
                 }
                 if (name == "focus" && !args.isEmpty) || name == "selectText" { // bare `focus()` is the window's: the delegate's (LLP 1133.025 §8)
-                    app.deliver { [weak self] in self?.presenter.focusElement(args, selectText: name == "selectText") }
+                    deliverCommand { [weak self] in self?.presenter.focusElement(args, selectText: name == "selectText") }
                     continue
                 }
                 if name == "removeAllRanges" {
                     #if os(macOS)
-                    app.deliver { [weak self] in self?.presenter.selection.clear() }
+                    deliverCommand { [weak self] in self?.presenter.selection.clear() }
                     #elseif os(iOS)
-                    app.deliver { [weak self] in self?.presenter.textSelection.clear() }
+                    deliverCommand { [weak self] in self?.presenter.textSelection.clear() }
                     #else
                     log("removeAllRanges refused: reader selection commands are not supported on this platform")
                     #endif
                     continue
                 }
                 if name == "setSelectionRange" || name == "setRangeText" {
-                    app.deliver { [weak self] in if name == "setRangeText" { self?.presenter.fieldSelections.setRangeText(args) } else { self?.presenter.fieldSelections.setSelectionRange(args) } }
+                    deliverCommand { [weak self] in if name == "setRangeText" { self?.presenter.fieldSelections.setRangeText(args) } else { self?.presenter.fieldSelections.setSelectionRange(args) } }
                     continue
                 }
-                if name == "panel" { app.deliver { [weak self] in self?.presentRoutePanel(args) }; continue }
-                if name == "blur" { app.deliver { [weak self] in self?.presenter.blurElement(args) }; continue }
-                if name == "cancelReorder", let id = args.first as? String { app.deliver { [weak self] in self?.presenter.reorders.cancel(id) }; continue }
-                if ["showPopover", "hidePopover", "togglePopover"].contains(name) { app.deliver { [weak self] in self?.presenter.menus.action(name, args) }; continue }
-                if name == "showModal" || (name == "close" && args.first is String) { let id = args.first as? String ?? ""; app.deliver { [weak self] in self?.presenter.dialogCommand(name, id) }; continue } // a dialog's, by id (LLP 1115 D6); bare `close()` is the window's
+                if name == "panel" { deliverCommand { [weak self] in self?.presentRoutePanel(args) }; continue }
+                if name == "blur" { deliverCommand { [weak self] in self?.presenter.blurElement(args) }; continue }
+                if name == "cancelReorder", let id = args.first as? String { deliverCommand { [weak self] in self?.presenter.reorders.cancel(id) }; continue }
+                if ["showPopover", "hidePopover", "togglePopover"].contains(name) { deliverCommand { [weak self] in self?.presenter.menus.action(name, args) }; continue }
+                if name == "showModal" || (name == "close" && args.first is String) { let id = args.first as? String ?? ""; deliverCommand { [weak self] in self?.presenter.dialogCommand(name, id) }; continue } // a dialog's, by id (LLP 1115 D6); bare `close()` is the window's
                 if name == "scrollIntoView" {
-                    app.deliver { [weak self] in self?.presenter.scrollElementIntoView(args) }
+                    deliverCommand { [weak self] in self?.presenter.scrollElementIntoView(args) }
                     continue
                 }
-                if name == "scrollToFragment" { app.deliver { [weak self] in self?.presenter.scrollToFragment(args) }; continue }
+                if name == "scrollToFragment" { deliverCommand { [weak self] in self?.presenter.scrollToFragment(args) }; continue }
                 if ["fastSeek", "load", "requestFullscreen", "requestPictureInPicture", "exitPictureInPicture"].contains(name) {
-                    app.deliver { [weak self] in self?.presenter.mediaCommand(name, args) }
+                    deliverCommand { [weak self] in self?.presenter.mediaCommand(name, args) }
                     continue
                 }
                 if name == "showPicker" {
-                    app.deliver { [weak self] in self?.picker.show(args) }
+                    deliverCommand { [weak self] in self?.picker.show(args) }
                     continue
                 }
                 if name == "saveFile" {
-                    app.deliver { [weak self] in self?.picker.save(args) }
+                    deliverCommand { [weak self] in self?.picker.save(args) }
                     continue
                 }
                 if ["showOpenFilePicker", "showDirectoryPicker", "showSaveFilePicker", "requestPermission"].contains(name) {
-                    app.deliver { [weak self] in if name == "requestPermission" { self?.requestPermission(args) } else { self?.picker.document(name, args) } }
+                    deliverCommand { [weak self] in if name == "requestPermission" { self?.requestPermission(args) } else { self?.picker.document(name, args) } }
                     continue
                 }
                 if name == "format" {
-                    app.deliver { [weak self] in self?.presenter.formatElement(args) }
+                    deliverCommand { [weak self] in self?.presenter.formatElement(args) }
                     continue
                 }
                 if ["playSound", "playSounds", "stopSounds", "setSounds", "sendMIDI", "requestMIDIAccess", "setRootFontSize", "startViewTransition"].contains(name) { continue } // the runner's own: its voice table's `sound` op plays them (LLP 1096 D8), its MIDI queue's `midi` op sends (LLP 1125 D7); the root font size is laid out already (LLP 1069.000 D3); the view transition played as its batch landed (`crossFade`)
                 if app.handleCommand(name) { continue }
-                app.deliver { [weak self] in guard let self else { return }; delegate?.exactSession(self, command: name, args: args) }
+                deliverCommand { [weak self] in guard let self else { return }; delegate?.exactSession(self, command: name, args: args) }
             }
         }
     }
@@ -1359,15 +1366,6 @@ public final class ExactSession {
             guard let self, state != .destroyed, !drainingForQuit else { return }
             for (op, owner) in work { canvases.surfaceWork(op, generation: owner) }
         }
-    }
-
-    /// The first node drew: the GPU module may load now (LLP 1009 D4), on
-    /// the next turn; the update store hears first pixel (LLP 1026 D11).
-    /// Capture at node creation, one for a generation's and an update's nodes: a delayed old draw cannot bless its successor.
-    func drawReceipt() -> DrawReceipt {
-        if let receipt, receipt.generation == generation, receipt.token == updateToken { return receipt }
-        let made = DrawReceipt(self, generation: generation, token: updateToken); receipt = made
-        return made
     }
 
     /// Drawn once per launch and kept across a dev reload's new runner; its `formatLocale` follows the Region and the hour cycle (`formatLocaleChanged`).

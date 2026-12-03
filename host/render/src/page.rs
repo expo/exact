@@ -63,6 +63,9 @@ pub(crate) fn page_at(
     {
         html = html.replace(&format!("{meta}\n"), "");
     }
+    for line in shell.lines().filter(|line| line.contains(LAUNCH)) {
+        html = html.replace(&format!("{line}\n"), "");
+    }
     // From `start` through the first `end` after it.
     let cut = |html: &mut String, start: &str, end: &str, with: &str| -> Result<(), String> {
         let lacks = || format!("the shell has no `{start}`…`{end}`");
@@ -212,6 +215,11 @@ fn disable_manifest_theme_colors(html: &str) -> String {
 /// (`agent` alone or `agent=1`). Once the browser is idle after first paint
 /// it also loads the page module the head names (`<meta name="exact-native">`,
 /// LLP 1067 D5) and calls its `connect`, on every page not under the agent.
+/// First paint is the browser's first paint entry
+/// ([Paint Timing](https://w3c.github.io/paint-timing/)) or, if it comes
+/// first, 250 ms after the second frame that follows `load`: a browser
+/// records no entry for a page that draws nothing, and WebKit none until a
+/// page draws text or an image.
 pub fn capture_js() -> &'static str {
     concat!(
         include_str!("../../web/scheme.js"),
@@ -428,18 +436,25 @@ fn places(shell: &str) -> Result<Places, String> {
 fn preloads(shell: &str, places: &Places) -> Vec<(usize, usize)> {
     let shell = &blanked(shell);
     let mut found = Vec::new();
-    let mut from = places.title.1;
-    let end = shell[from..places.root]
+    let start_at = places.title.1;
+    let end = shell[start_at..places.root]
         .find("<style>")
-        .map_or(places.root, |at| at + from);
-    while let Some(at) = shell[from..end].find(MODULE_PRELOAD) {
-        let at = at + from;
-        let Some(stop) = shell[at..end].find(">\n") else {
-            break;
-        };
-        found.push((at, at + stop + 2));
-        from = at + stop + 2;
+        .map_or(places.root, |at| at + start_at);
+    for needle in [MODULE_PRELOAD, LAUNCH_PRELOAD] {
+        let mut from = start_at;
+        while let Some(at) = shell[from..end].find(needle) {
+            let at = at + from;
+            let Some(stop) = shell[at..end].find(">\n") else {
+                break;
+            };
+            let span = (at, at + stop + 2);
+            if needle == MODULE_PRELOAD || shell[span.0..span.1].contains(LAUNCH) {
+                found.push(span);
+            }
+            from = span.1;
+        }
     }
+    found.sort_unstable_by_key(|&(start, _)| start);
     found
 }
 
@@ -473,7 +488,7 @@ fn push_low(out: &mut String, line: &str) {
     // The TypeScript seam's line, which only the shell keeps: a page starts
     // from its checkpoint and loads the seam at its first ask (LLP 1047.003
     // D6).
-    if line.contains(ASKS) {
+    if line.contains(ASKS) || line.contains(LAUNCH) {
         return;
     }
     let tag = line.trim_end_matches('\n').trim_end_matches('>');
@@ -1149,9 +1164,13 @@ fn tag_end(tag: &str) -> Option<usize> {
 /// A `modulepreload` in the JavaScript shell's head (`host/web-js/build.mjs`).
 const MODULE_PRELOAD: &str = "<link rel=\"modulepreload\" href=\"";
 /// The mark on a preload that is the shell's alone: the TypeScript seam's
-/// (LLP 1047.003 D6), and symbols.js's where the shell's first render waits
-/// for it (`host/web-js/image-source.js` `first`).
+/// (LLP 1047.003 D6), and symbols.js's where a plan binds an image's source
+/// (`host/web-js/image-source.js`).
 pub(crate) const ASKS: &str = " data-exact-asks>";
+/// A launch splash image preload (`host.web.launchImage`, `host/web/look.mjs`):
+/// kept only on the client shell, stripped on pre-rendered pages.
+const LAUNCH_PRELOAD: &str = "<link rel=\"preload\" as=\"image\" ";
+pub(crate) const LAUNCH: &str = " data-exact-launch>";
 
 #[cfg(test)]
 mod tests {
@@ -1159,6 +1178,32 @@ mod tests {
 
     /// A streamed page's head went before its render found the page's
     /// scroller: the rest marks `<html>` with the one script the CSP admits.
+    #[test]
+    fn launch_image_preloads_are_stripped_from_rendered_js_pages() {
+        let shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>App</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"preload\" as=\"image\" href=\"./launch-abc123.png\" media=\"(prefers-color-scheme: light)\" data-exact-launch>\n<link rel=\"preload\" as=\"image\" href=\"./launch-def456.png\" media=\"(prefers-color-scheme: dark)\" data-exact-launch>\n<link rel=\"modulepreload\" href=\"./app.js\">\n<style>p{margin:0}html:has(#exact-root:empty)::before{content:\"\"}</style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
+        let js = Js::of(shell).unwrap();
+        for preload in [true, false] {
+            let head = head_js(shell, &js, "en", "ltr", preload, false);
+            assert!(
+                !head.contains("data-exact-launch"),
+                "preload={preload}: {head}"
+            );
+            assert!(
+                !head.contains("launch-abc123.png"),
+                "preload={preload}: {head}"
+            );
+            assert!(
+                !head.contains("launch-def456.png"),
+                "preload={preload}: {head}"
+            );
+            assert_eq!(
+                head.contains("modulepreload"),
+                preload,
+                "preload={preload}: {head}"
+            );
+        }
+    }
+
     #[test]
     fn a_streamed_page_marks_its_scroller_after_the_head() {
         let shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>Blog</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"modulepreload\" href=\"./app.js\">\n<style>p{margin:0}</style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
