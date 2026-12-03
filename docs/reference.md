@@ -8085,6 +8085,11 @@ Apps with heavy per-pixel CPU work outside `tiny-skia` can choose `speed`. Games
 profile.
 Development builds keep `host-dev` (LLP 1047.001 D9).
 
+A release Android build keeps only the locales of the app's `strings/<locale>.json`
+tables plus `en`, and drops the other translations of AndroidX and libraries.
+`host.android.locales` in app.json lists BCP 47 tags to keep instead, and `[]` keeps
+every translation.
+
 An unset `EXACT_UPDATE_TRUST` bakes development trust. A development binary
 admits unsigned heads, so it checks only an origin named by
 `EXACT_UPDATE_ORIGIN`, never the manifest's. `EXACT_UPDATE_TRUST=production`
