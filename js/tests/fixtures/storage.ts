@@ -472,13 +472,16 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
   }
   // An explicit `quality` (LLP 1069.002 A1.12): each record's type, size,
   // width and height, then each refusal's name and message, in one answer.
+  // The third step's ceiling is the size the second encoded, or with no
+  // codec a valid one, so that call is made and refused like the rest.
   if (op === "compress-quality") {
     const data = storage.fs.directories.data, out: string[] = [];
+    let ceiling = 2_000_000;
     const steps: (() => Promise<any>)[] = [
       () => storage.fs.compressImage(data + "/in.jpg", data + "/low.jpg", { maxDimension: 32, quality: 0.1 }),
-      () => storage.fs.compressImage(data + "/in.jpg", data + "/high.jpg", { maxDimension: 32, quality: 1 }),
-      () => storage.fs.stat(data + "/high.jpg").then(high =>
-        storage.fs.compressImage(data + "/in.jpg", data + "/capped.jpg", { maxDimension: 32, maxBytes: high.size, quality: 1 })),
+      () => storage.fs.compressImage(data + "/in.jpg", data + "/high.jpg", { maxDimension: 32, quality: 1 })
+        .then(high => { ceiling = high.size; return high; }),
+      () => storage.fs.compressImage(data + "/in.jpg", data + "/capped.jpg", { maxDimension: 32, maxBytes: ceiling, quality: 1 }),
       () => storage.fs.compressImage(data + "/in.jpg", data + "/plain.png", { maxDimension: 32, maxBytes: 2_000_000, type: "image/png" }),
       () => storage.fs.compressImage(data + "/in.jpg", data + "/quality.png", { maxDimension: 32, maxBytes: 2_000_000, quality: 0.1, type: "image/png" }),
       () => storage.fs.compressImage(data + "/in.jpg", data + "/x.jpg", { maxDimension: 32, quality: 1.5 }),
@@ -702,6 +705,28 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
         return {text: e.type};
       }
     } as any);
+  }
+  if (op === "fetch-cookies") {
+    const res = await fetch(value);
+    const cloned = res.clone();
+    let imm = "ok";
+    try { res.headers.set("set-cookie", "tampered=1"); } catch (e: any) { imm = e.name; }
+    let cloneImm = "ok";
+    try { cloned.headers.append("set-cookie", "tampered=2"); } catch (e: any) { cloneImm = e.name; }
+    const entries: string[] = [];
+    res.headers.forEach((v, k) => { if (k === "set-cookie" || k === "set-cookie2") entries.push(`${k}=${v}`); });
+    return {
+      text: JSON.stringify({
+        list: res.headers.getSetCookie(),
+        combined: res.headers.get("set-cookie"),
+        cookie2: res.headers.get("set-cookie2"),
+        cloned: cloned.headers.getSetCookie(),
+        entries,
+        imm,
+        cloneImm,
+        body: await res.text(),
+      }),
+    };
   }
   if (op === "own-uncaught") throw new TypeError("the source's own");
   // The source's own error, and an option of a fetch that is no stream, are never marked.

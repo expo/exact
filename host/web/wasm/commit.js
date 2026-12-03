@@ -1,8 +1,8 @@
 import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, motion, loadAfterPaint, root, agentMode, log, t0, readOut, writeIn, loadLiveTime, lists, arrange, pieces, loadGpuIfNeeded, afterNativePaint, deferFulfill, holds, agentKeepsStore, pendingStore, moduleReady, safelyFulfill, encoder, track, byTicket, forgettable, surfaceGranted, HOST_WORK_BASE64, loadPageNative, localAssetURL, controllers, pageFile, heldAsks, httpHelpers, now, postSurface, ask, picker, inflight, documentsGlue, frameNav, followScroll, messageFrames, messageViews, dropSurface, register, seek, settleFollow, pendingScrolls, rememberScroll, ownFollowed, releaseFollowed, collections, focusAutofocus, markScrollDocument, letGo, holdWake, holdOrientation, clocks } from "../glue.js";
 import { prepareContexts, positionContexts } from "./context.js";
-import { carry, pageTitle, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
+import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
 import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists } from "./views.js";
-import { attach } from "./input.js";
+import { attach, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
 
@@ -87,6 +87,8 @@ function settleMovers(later) {
   }
   refocus = null;
 }
+// The batch's `head` op, and the title and address the document's head tags last followed.
+let headOp = null, headTitle, headAddress;
 // `apply` and its `children` case name the portal functions above only on a batch with movers: the page's tests run
 // them alone.
 function apply(batch) {
@@ -157,16 +159,17 @@ function apply(batch) {
           root.style.setProperty("--exact-large-title-size", `${op.size}px`);
           break;
         // LLP 1055 D7: the page's @keyframes; LLP 1121 D8: a view's state looks (src/host/looks.rs); LLP 1095 D4: the theme's :root rule
-        case "language":
-          if (op.lang) {
-            document.documentElement.lang = op.lang;
-          }
-          document.documentElement.dir = op.dir;
+        // A plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6). A rendered
+        // page already carries both attributes (host/render/src/page.rs), and assigning an equal value is still a DOM write.
+        case "language": {
+          const html = document.documentElement;
+          if (op.lang && html.lang !== op.lang) html.lang = op.lang;
+          if (html.dir !== op.dir) html.dir = op.dir;
           break;
-        // a plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6) // a plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6)
+        }
         case "head":
           pageTitle(op.title ?? null);
-          (loadOnce(host, "headGlue", () => loadAfterPaint("./document-glue.js", "documentHead"))).then((head) => head(op));
+          headOp = op;
           break;
         // the title at once: the head's, else the route's (LLP 1115.000 D4.1)
         case "router":
@@ -191,7 +194,7 @@ function apply(batch) {
           }
           applyProps(el, op.props, [], !!adopted);
           const css = op.css + (el.hasAttribute("data-action") ? ";touch-action:none" : "");
-          // An adopted element may hold the executor's declarations already, which the write carries (inputs.js)
+          // An adopted element may hold the glue's owned declarations already, which the write carries (inputs.js)
           if ((el.getAttribute("style") ?? "") !== css) {
             el.style.cssText = adopted ? carry(el, css) : css;
           }
@@ -970,6 +973,7 @@ function apply(batch) {
           if (roots.length !== root.children.length || roots.some((el, i) => root.children[i] !== el)) {
             root.replaceChildren(...roots);
           }
+          roots.forEach((el, i) => rootStop(el, i === 0));
           syncViewportFit();
           break;
         }
@@ -1000,6 +1004,16 @@ function apply(batch) {
     pendingStore.flush();
   }
   navigation.project(root, log);
+  // The document's head tags follow the active head, the page's title and its address (document-glue.js
+  // `documentHead`), on a page that has them or whose view has a head.
+  const [title, , address] = pageSaid();
+  if (headOp || title !== headTitle || address !== headAddress) {
+    const op = headOp;
+    [headOp, headTitle, headAddress] = [null, title, address];
+    if (op || host.headGlue || document.head.querySelector("[data-exact-head]")) {
+      loadOnce(host, "headGlue", () => loadAfterPaint("./document-glue.js", "documentHead")).then((head) => head(pageSaid(), op));
+    }
+  }
   refreshSymbols();
   for (const snapshot of collectionOp?.items ?? []) {
     followScroll(views.get(snapshot.view), false);

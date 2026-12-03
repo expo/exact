@@ -23,7 +23,7 @@
 // exits 0, the convention for a missing carrier. The device is turned by the
 // same helper (CoreDevice's orientation commands do not turn the Duo, LLP 1008
 // §9): the suite starts it upright, and the rotate, resize and web legs turn it.
-// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,navigation-gestures,host-navigation,host,rotate,resize,web` runs the named legs; the keyboard checks
+// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,more-editor,navigation-gestures,host-navigation,host,rotate,resize,web` runs the named legs; the keyboard checks
 // run only when a probe shows a software keyboard on this simulator.
 import { runTests } from './agent-test.mjs';
 import { hasSimulatorHinge, hingeHelper, simulatorTurns } from './duo/hinge.mjs';
@@ -39,6 +39,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const said = (e) => { try { const m = e?.message; return typeof m === 'string' ? m : String(e); } catch { return 'a value that cannot be shown'; } };
 const byTestId = (t, id) => t.nodes.find((n) => n.props.testId === id);
 const box = (l, id) => l.nodes.find((n) => n.testId === id);
 /** The native bar standing for the authored tablist, independent of accessibility grouping. */
@@ -149,10 +150,10 @@ async function suite({ open: openSession, check: record }, reset) {
     }
     check(now === want, `the device turned ${turn} and CoreDevice reports ${now}`);
   };
-  /** Settle the app's clock; a settle that gives up is a failure naming why. */
+  /** Settle the app's clock; a settle that gives up is a failure naming why. Returns whether it settled. */
   const settle = async (s) => {
     const r = await s.clock('settle');
-    check(r?.settled !== false, `${where}: clock settle did not settle: ${r?.diagnostic ?? JSON.stringify(r)}`);
+    return check(r?.settled !== false, `${where}: clock settle did not settle: ${r?.diagnostic ?? JSON.stringify(r)}`);
   };
   /** One app screenshot when a check failed since the last call, named for the phase it failed in. A session's
    * `tap`, `type` and `close`, a pose and a turn call it first, so the picture is of the failing state. An error taking
@@ -162,7 +163,7 @@ async function suite({ open: openSession, check: record }, reset) {
     const at = failedAt;
     failedAt = null;
     const p = resolve(out, `${String(++shots).padStart(2, '0')}-${at.replace(/[^A-Za-z0-9-]+/g, '_')}.png`);
-    try { await s.screenshot(p); console.log(`  screenshot ${p}`); } catch (e) { console.log(`  no screenshot at ${at}: ${e.message}`); }
+    try { await s.screenshot(p); console.log(`  screenshot ${p}`); } catch (e) { console.log(`  no screenshot at ${at}: ${said(e)}`); }
   };
   /** A session as a person sees and touches the app: UIKit's bars (`--chrome platform`), and its taps real touches
    * (`--touch platform`; its scrolls stay the agent's wheel, its typing the agent's `type`). Its state-changing
@@ -326,9 +327,9 @@ async function suite({ open: openSession, check: record }, reset) {
    * its route starts at the viewport's top and ends at the keyboard's top while one shows, else at the viewport's bottom;
    * under the agent's chrome it ends at the viewport's bottom. iOS's layout lists only views in the window, so its sheet
    * is listed only while it shows. Under UIKit's bars the authored
-   * tablist's box is UIKit's tab bar's. Beside UIKit's tab bar along the bottom a tab's route ends below the bar's top by the home
-   * indicator's inset (34 points on the whole panel), which the panes' padding takes; beside its rail, at the viewport's
-   * bottom. Under the agent's own chrome (the web leg) the tablist is laid out below the routes, as the web does,
+   * tablist's box is UIKit's tab bar's, a rail at the side or a bar along the bottom. That bar covers the tablist whole,
+   * so the kernel lays the tablist out as `display: none` and a tab's route ends at the viewport's bottom, under a bar
+   * that runs along it. Under the agent's own chrome (the web leg) the tablist is laid out below the routes, as the web does,
    * ending at the viewport's bottom, and they end at its top. */
   const routesEnd = async (s, l, tag, native) => {
     const bar = box(l, 'tab-bar'), laid = bar?.w > 0 && bar?.h > 0, uikit = s.chrome !== 'agent';
@@ -345,9 +346,8 @@ async function suite({ open: openSession, check: record }, reset) {
       const f = await tabBarFrame(s);
       if (!check(f, `${tag}: UIKit's tab bar is visible`)) return l.viewport.h;
       check(['x', 'y', 'w', 'h'].every((k) => near(bar?.[k], f[k])), `${tag}: the authored tablist's box is UIKit's tab bar's ${JSON.stringify(f)}: ${JSON.stringify(bar)}`);
-      if (f.h > f.w) return l.viewport.h; // a rail at the side
-      check(near(f.x, 0) && near(f.w, l.viewport.w) && near(f.y + f.h, l.viewport.h), `${tag}: UIKit's tab bar runs along the viewport's bottom: ${JSON.stringify(f)} in ${JSON.stringify(l.viewport)}`);
-      return f.y + l.env['safe-area-inset-bottom'];
+      check(f.h > f.w ? near(f.x, 0) || near(f.x + f.w, l.viewport.w) : near(f.x, 0) && near(f.w, l.viewport.w) && near(f.y + f.h, l.viewport.h), `${tag}: UIKit's tab bar is a rail at a side or runs along the viewport's bottom: ${JSON.stringify(f)} in ${JSON.stringify(l.viewport)}`);
+      return l.viewport.h;
     }
     check(laid && onGrid(bar.y + bar.h, l.viewport.h), `${tag}: the agent's chrome lays the tablist out at the viewport's bottom: ${JSON.stringify(bar)} in ${JSON.stringify(l.viewport)}`);
     return laid ? bar.y : l.viewport.h;
@@ -397,15 +397,26 @@ async function suite({ open: openSession, check: record }, reset) {
     check(text('fact-h') === String(h) && text('fact-v') === String(v), `${tag}: the screen prints ${text('fact-h')}×${text('fact-v')}, layout.env ${h}×${v}`);
     check(text('fact-size') === `${l.viewport.w}×${l.viewport.h}`, `${tag}: fact-size ${text('fact-size')} vs layout ${l.viewport.w}×${l.viewport.h}`);
     check(l.env['device-posture'] === (two ? 'folded' : 'continuous'), `${tag}: layout.env reports posture ${l.env['device-posture']}`);
-    // The panes sit exactly on the two rects, cut where the routes end (`routesEnd`), whichever axis the device splits
-    // (across: each pane the routes' height; down: each the viewport's width, the lower one ending with the routes).
-    const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), end = await routesEnd(s, l, tag);
-    const on = (pane, r, full) => pane && (full ? near(pane.x, r[0]) && near(pane.w, l.viewport.w) && onGrid(pane.y, r[1]) && onGrid(pane.h, Math.min(r[1] + r[3], end) - r[1]) : onGrid(pane.x, r[0]) && onGrid(pane.w, r[2]) && near(pane.y, r[1]) && near(pane.h, end - r[1]));
-    if (segs?.length === 2 && (h === 2 || v === 2)) check(on(list, segs[0], v === 2) && on(detail, segs[1], v === 2), `${tag}: the panes sit on the segments ${JSON.stringify(segs)} (${h}×${v}) above ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
-    // One segment: side by side where the window is at least 700 points wide, in the halves the Duo's segments take (the
-    // 40-point band between them), else the list above the detail
-    else if (l.viewport.w >= 700) check(list && detail && near(list.x, 0) && onGrid(list.w, l.viewport.w / 2 - 20) && onGrid(detail.x, l.viewport.w / 2 + 20) && onGrid(detail.x + detail.w, l.viewport.w) && near(detail.y, list.y) && onGrid(detail.y + detail.h, end), `${tag}: the list beside the detail, the halves of a book fold, ending with the routes at ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
-    else check(list && detail && near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && detail.y >= list.y + list.h - 0.01 && onGrid(detail.y + detail.h, end), `${tag}: one pane, the list above the detail, ending with the routes at ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
+    // The panes meet in the middle of the band between the two rects, cut where the routes end (`routesEnd`), whichever
+    // axis the device splits (across: each pane the routes' height; down: each the viewport's width, the lower one ending
+    // with the routes). The detail's scroller reaches the viewport's right edge, under the Duo's side bar.
+    const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), scroller = box(l, 'detail-scroll'), end = await routesEnd(s, l, tag);
+    const panes = `list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`;
+    if (segs?.length === 2 && (h === 2 || v === 2)) {
+      const [a, b] = segs, down = v === 2, mid = down ? (a[1] + a[3] + b[1]) / 2 : (a[0] + a[2] + b[0]) / 2;
+      check(list && detail && (down
+        ? near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(list.y, a[1]) && onGrid(list.y + list.h, mid) && onGrid(detail.y, mid) && onGrid(detail.y + detail.h, Math.min(b[1] + b[3], end))
+        : onGrid(list.x, a[0]) && onGrid(list.x + list.w, mid) && onGrid(detail.x, mid) && onGrid(detail.x + detail.w, b[0] + b[2]) && near(list.y, a[1]) && near(detail.y, b[1]) && near(list.h, end - a[1]) && near(detail.h, end - b[1])),
+      `${tag}: the panes meet at ${mid}, in the band between the segments ${JSON.stringify(segs)} (${h}×${v}), above ${end}: ${panes}`);
+    }
+    // One segment: side by side where the window is at least 700 points wide, meeting in its middle, else the list above
+    // the detail, meeting halfway down
+    else if (l.viewport.w >= 700) check(list && detail && near(list.x, 0) && onGrid(list.w, l.viewport.w / 2) && onGrid(detail.x, l.viewport.w / 2) && onGrid(detail.x + detail.w, l.viewport.w) && near(detail.y, list.y) && onGrid(detail.y + detail.h, end), `${tag}: the list beside the detail, meeting in the middle, ending with the routes at ${end}: ${panes}`);
+    else check(list && detail && near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(detail.y, list.y + list.h) && onGrid(detail.y + detail.h, end), `${tag}: the list above the detail, meeting, ending with the routes at ${end}: ${panes}`);
+    check(scroller && onGrid(scroller.x + scroller.w, l.viewport.w), `${tag}: the detail's scroller reaches the viewport's right edge ${l.viewport.w}: ${JSON.stringify(scroller)}`);
+    // Stacked, the list's scroller reaches it too, under the Duo's side bar on the closed Duo
+    const listScroller = box(l, 'item-list');
+    if (v === 2 || (segs?.length !== 2 && l.viewport.w < 700)) check(listScroller && onGrid(listScroller.x + listScroller.w, l.viewport.w), `${tag}: the list's scroller reaches the viewport's right edge ${l.viewport.w}: ${JSON.stringify(listScroller)}`);
     check(text('detail-title') === chosen, `${tag}: the selection survived: ${text('detail-title')} (was ${chosen})`);
   };
   /** At a fold, layout `l` has two segments, and no control of the screen shown lies on the band between them, the
@@ -473,7 +484,7 @@ async function suite({ open: openSession, check: record }, reset) {
     return l;
   };
   // The insets fixture serves its leg and the keyboard probe, which the legs that type need
-  const probe = leg('insets') || leg('keyboard-bar') || leg('lab') || leg('rotate') || leg('web') || leg('navigation') || leg('navigation-gestures') || leg('secondary-navigation') || leg('host-navigation');
+  const probe = leg('insets') || leg('keyboard-bar') || leg('lab') || leg('rotate') || leg('web') || leg('navigation') || leg('more-editor') || leg('navigation-gestures') || leg('secondary-navigation') || leg('host-navigation');
   const plans = {};
   /** Compile `source` to `<name>.plan`, or, given `text`, that text as though it were `source`. */
   const compile = (name, source, text) => {
@@ -678,12 +689,14 @@ async function suite({ open: openSession, check: record }, reset) {
         check(byTestId(tree, 'panes-workspace-echo')?.props.text === 'Keep this draft', `${tag}: the draft survives`);
         check(byTestId(tree, 'panes-activity-count')?.props.text === '1', `${tag}: the other pane's state survives`);
       };
+      // Each layout has its own description, the same each time it is chosen
+      const described = {};
       for (const mode of ['split', 'overlay', 'css', 'split']) {
         where = `arrangement-${mode}`;
         await s.tap(`panes-${mode}`); await settle(s);
         const tree = await s.tree();
-        const label = mode === 'css' ? 'Authored responsive layout' : `UIKit ${mode === 'overlay' ? 'Overlay' : 'Split'}`;
-        check(byTestId(tree, 'panes-policy')?.props.text === label, `${where}: the active presentation is named`);
+        const said = byTestId(tree, 'panes-policy')?.props.text;
+        check(!!said && (described[mode] ??= said) === said && Object.entries(described).every(([other, text]) => other === mode || text !== said), `${where}: the active presentation is described: ${said}`);
         for (const choice of ['split', 'overlay', 'css']) {
           check(byTestId(tree, `panes-${choice}`)?.props.accessibilityPressed === String(choice === mode), `${where}: ${choice} has the right selection state`);
         }
@@ -806,8 +819,9 @@ async function suite({ open: openSession, check: record }, reset) {
     // Duo Lab's authored cases across folds, each from the device opened flat; then upright and open for the drive below
     try {
       const authored = await runTests({ host: 'ios', app: 'duo-lab', chrome: 'platform', file: resolve(ROOT, 'scripts/duo/fold.test.contract') });
-      check(authored.passed === authored.results.length, `Duo Lab's fold cases: ${authored.results.flatMap(t => t.failures).join(', ')}`);
-    } catch (e) { check(false, `Duo Lab's fold cases: ${e.message}`); } finally { reset.hinge(); }
+      record(authored.passed === authored.results.length, `Duo Lab's fold cases: ${authored.results.flatMap(t => t.failures).join(', ')}`);
+    } catch (e) { record(false, `Duo Lab's fold cases: ${said(e)}`); } finally { for (const [c, v] of [['orient', 'portrait'], ['set', 180]]) try { helper(c, v); } catch (e) { record(false, `the fold cases' reset, ${c} ${v}: ${said(e)}`); } } // their sessions are gone: no screenshot
+    await (await import('./duo/lists.mjs')).listsLeg({ open, poses: POSES, settle, check, record, shot, said, phase: (name) => { where = name; }, turn: (command, value) => helper(command, value) });
     const s = await open({ host: 'ios', app: 'duo-lab' });
     try {
       where = 'lab';
@@ -931,6 +945,8 @@ async function suite({ open: openSession, check: record }, reset) {
   }
 
   if (leg('search')) await (await import('./duo/search.mjs')).searchDuo({ root: ROOT, out, compile, plans, open, pose, settle, check });
+  if (leg('search-background')) await (await import('./duo/search.mjs')).searchBackgroundDuo({ root: ROOT, compile, plans, open, pose, settle, check });
+  if (leg('more-editor')) { where = 'more-editor'; await (await import('./duo/more-editor.mjs')).moreEditorDuo({ root: ROOT, compile, plans, open, pose, settle, check, editing, held, keyboard, rose, nativeTabBar, upright: async (s) => s.rotate(TURNED[onCover(await s.layout()) ? 'cover' : 'inner'].portrait[0]) }); }
   // UIKit's Back, located by XCTest rather than the authored placeholder.
   if (leg('navigation') && plans['pushed-title']) {
     const s = await open({ host: 'ios', app: 'duo-lab', plan: plans['pushed-title'] });

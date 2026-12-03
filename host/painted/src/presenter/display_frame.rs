@@ -737,6 +737,7 @@ impl<D: DataSource> Presenter<D> {
             log_alert(&line);
         }
         self.activation_failed = Some(error);
+        self.land_launch_documents();
     }
 
     pub(super) fn activate_first_pixel(&mut self) {
@@ -744,20 +745,25 @@ impl<D: DataSource> Presenter<D> {
         self.open_android_module();
         self.painted = true;
         let activating = self.host.data_pending();
-        match self.host.activate_data() {
+        let refusal = match self.host.activate_data() {
             Ok(true) => {
                 self.reader_drew_after_paint = false;
-                if let Some(error) = self.after_commit() {
-                    self.activation_refused(error);
-                    return;
-                }
+                self.after_commit()
             }
-            Err(error) => {
-                self.activation_refused(error);
-                return;
-            }
+            Err(error) => Some(error),
             Ok(false) if self.host.data_pending() => return,
-            Ok(false) => {}
+            Ok(false) => None,
+        };
+        let refused = refusal.is_some();
+        if let Some(error) = refusal {
+            self.activation_refused(error);
+        }
+        // A replacement held for a waiting send has no reply to wake it.
+        if (activating || refused) && self.waiting.is_some() {
+            self.executor.notify();
+        }
+        if refused {
+            return;
         }
         if activating && !self.host.data_pending() {
             self.collection.data_ready();
@@ -765,6 +771,7 @@ impl<D: DataSource> Presenter<D> {
         }
         self.land_cold_share();
         self.land_launch_share();
+        self.land_launch_documents();
         if (!self.reader_blesses || self.reader_drew_after_paint) && !self.blessed {
             self.blessed = true;
             if let Some(u) = self.updates.as_mut() {

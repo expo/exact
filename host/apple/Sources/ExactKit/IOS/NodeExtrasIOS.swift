@@ -44,14 +44,29 @@ final class TextSpecs {
     var headroom: Float?
     var raster: TextInk?
     var rasterLayer: CALayer?
-    /// The layer at the paragraph's place (`NodeView.placeTextRaster`), whose
-    /// lines hold `rasterLayer` (`NodeView.makeTextBox`).
+    /// The paragraph's box follows its layout. Its inner layer clips the
+    /// raster and cast during a UIKit resize (`TextBoxLayer`).
     var rasterBox: TextBoxLayer?
     var rasterView: TextBoxView?
+    /// Where the pixels lie in the paragraph's box (`TextRasterImage.frame`),
+    /// and, while they sit in the view with no box, the box's place and size
+    /// they were last placed for (`NodeView.placeTextRaster`).
+    var inkFrame = CGRect.zero, placedAt = CGPoint.zero, placedSize = CGSize.zero
     /// What the shown pixels answer for in the paragraph's box, whether they
     /// are a band of it, the ink they were painted from (`TextRasterImage.ink`)
     /// and the room they serve (`TextRasterKey.room`).
     var rasterCovered = CGRect.null, rasterBand = false, rasterInk = (ink: CGRect.null, shadows: CGRect.null), rasterRoom = CGRect.null
+    /// The size the displayed pixels were painted for, while `rasterKey` can name a pending paint.
+    var paintedSize = CGSize.zero
+    /// The kept bitmap encloses the rasterizer's ink and baked shadows, rounded
+    /// out to whole pixels. A Core Animation shadow can extend past that bitmap.
+    var rasterReach: CGRect {
+        guard !rasterInk.ink.union(rasterInk.shadows).isNull else { return .null }
+        guard let spec = rasterSpec, let shadow = spec.shadow, TextEngine.isShadow(shadow), spec.hdrShadow == nil,
+              TextEngine.shadowColor(shadow).alpha > 0 else { return inkFrame }
+        let spread = shadow[2] * 1.5 + 1
+        return inkFrame.union(inkFrame.offsetBy(dx: shadow[0], dy: shadow[1]).insetBy(dx: -spread, dy: -spread))
+    }
     var rasterFrame = CGRect.zero
     var rasterScale: CGFloat = 1
     var flowShapes: [TextFlowShape] = []
@@ -200,6 +215,7 @@ final class NodeExtras {
     var lastScrollEvent: [Double] = []
     var dispatchingScrollEvent: Bool = false
     var scrollEnd: ScrollEnd?
+    var nativeScrollSnap: ScrollSnap.State?
     var beforeLayoutScroll: (offset: CGPoint, topInset: CGFloat, leftInset: CGFloat, room: CGFloat)?
     /// Logical coordinates survive hiding and physical backend replacement.
     var hiddenScroll: CGPoint?
@@ -265,6 +281,9 @@ final class NodeExtras {
     var scrollTerms: ScrollTerms?
     /// The bottom inset a keyboard toolbar gives its scroll view (`KeyboardToolbarIOS.swift`).
     var keyboardInset: CGFloat = 0
+    /// Room below its content while a revealed field at its end rests above content pinned over it (`PinnedRoom`), which
+    /// D14's writer holds on the bottom edge (LLP 1116.008 D8).
+    var pinnedRoom: CGFloat = 0
     /// A control bar over a scroller's content (LLP 1131 D3, D4): its sibling that holds the scroller, which
     /// it is placed above, and UIKit's edge effect.
     weak var bandOver: NodeView?
@@ -340,6 +359,8 @@ extension NodeView {
         set {
             if newValue != nil || aside != nil { asideMade.raster = newValue }
             if newValue == nil, let l = imageLayer { l.removeFromSuperlayer(); imageLayer = nil }
+            // An extension's mirror shows the picture as well (`placeMirror`)
+            if newValue == nil { (boxExtension?.view as? ExtensionView)?.dropPicture() }
             // Its picture let go, its blurs go too: they hold its pixels
             if newValue == nil { extras?.mirrorBlurs = nil }
             if isNativeButton { presenter?.controls.refreshRaster(self) }
@@ -456,7 +477,7 @@ extension NodeView {
     #endif
     var selectionField: UITextField? { headerField ?? field }
     /// The editor's text as the app was last told it; nil once the app has set the value since (`FieldComposition.swift`).
-    var toldText: String? { get { extras?.toldText } set { if newValue != nil || extras != nil { more.toldText = newValue } } }
+    package var toldText: String? { get { extras?.toldText } set { if newValue != nil || extras != nil { more.toldText = newValue } } }
     var pendingFiltered: Bool { get { extras?.pendingFiltered ?? false } set { if newValue || extras != nil { more.pendingFiltered = newValue } } }
     /// A `value` that arrived while text was marked, applied when the composition ends.
     var pendingValue: String? { get { extras?.pendingValue } set { if newValue != nil || extras != nil { more.pendingValue = newValue } } }
@@ -836,6 +857,7 @@ extension NodeView {
 extension NodeView {
     /// The box's opacity, through its filter when a lone `opacity()` plays it.
     func presentOpacity(_ value: CGFloat) {
+        presentedOpacity = value
         if let boxFilter { boxFilter.presentOpacity(Float(value), on: layer) } else { alpha = value }
         refreshPressOpacity()
     }

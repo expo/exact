@@ -221,6 +221,26 @@ fn queued_commits_name_the_mutation_and_then_names_the_action() {
 }
 
 #[test]
+fn refused_queue_turns_account_for_at_most_one_dropped_send_each() {
+    let before = ["slot seen 0", "queued save 2", "queued post 1"].map(str::to_string);
+    let refused = ["ran queue save refused", "ran queue save refused"].map(str::to_string);
+    for (after, refusals, moved) in [
+        (["slot seen 0", "queued save 1", "queued post 1"], 1, false),
+        (["slot seen 1", "queued save 1", "queued post 1"], 1, true),
+        (["slot seen 0", "queued save 1", "queued post 0"], 1, true),
+        (["slot seen 0", "queued save 3", "queued post 1"], 1, true),
+        (["slot seen 0", "queued save 0", "queued post 1"], 1, true),
+        (["slot seen 0", "queued save 0", "queued post 1"], 2, false),
+    ] {
+        assert_eq!(
+            observe::moved_untraced(&before, &after.map(str::to_string), &refused[..refusals]),
+            moved,
+            "{after:?} with {refusals} refusals"
+        );
+    }
+}
+
+#[test]
 fn land_has_no_timer_commit_and_an_unmodeled_receipt_is_marked() {
     let source = include_str!("../../corpus/properties/land.contract");
     let mut s = script::scripted("land", source, None).unwrap().remove(0);
@@ -719,7 +739,7 @@ fn a_walk_presses_the_keys_its_key_handlers_hold() {
     let source = format!("{KEYED}\ntest \"focus traversal\"\n  type \"window\" key \"Tab\"\n");
     let tests = contract_syntax::parse(&source).unwrap().tests;
     let inputs = crate::walk::Inputs::new(&source, tests.into_iter());
-    let walk = crate::walk::generate(&plan, &base, None, 3, 0, 40, &inputs);
+    let (walk, _) = crate::walk::generate(&plan, &base, None, 3, 0, 40, &inputs);
     let keys: Vec<_> = walk
         .scripted
         .case
@@ -927,4 +947,76 @@ test \"mid-test pass source\"
         let (_, _, reason) = s.delivery.stopped.as_ref().expect("must stop for Lean");
         assert!(reason.contains("LLP 1109 D3"), "{reason}");
     }
+}
+
+#[test]
+fn expect_text_reads_field_values_controls_and_descendant_text() {
+    let source = "\
+component App
+  state draft = \"hello\"
+  state secret = \"hunter2\"
+  state done = true
+  state choice = \"b\"
+  action setDraft(v: string)
+    draft = v
+  action toggle
+    done = not done
+  view
+    column
+      input value=draft input=setDraft testId=\"field\"
+      input type=\"password\" value=secret testId=\"pw\"
+      input type=\"checkbox\" checked=done testId=\"chk\"
+      select value=choice testId=\"sel\"
+        option value=\"a\"
+          text \"Alpha\"
+        option value=\"b\"
+          text \"Beta\"
+      row testId=\"row-1\"
+        text \"One\"
+        text \" + \"
+        text \"Two\"
+      button press=toggle testId=\"btn\"
+        text \"Toggle\"
+      text \"\" testId=\"blank\"
+      row testId=\"empty-row\"
+        text \"\"
+
+test \"reads text, values, checked, and descendants like agent-test\"
+  expect text \"field\" == \"hello\"
+  expect text \"pw\" == \"•••\"
+  expect text \"chk\" == \"true\"
+  expect text \"sel\" == \"b\"
+  expect text \"row-1\" == \"One + Two\"
+  expect text \"btn\" == \"Toggle\"
+  expect text \"blank\" == \"\"
+  expect text \"empty-row\" == \"\"
+  type \"field\" \"world\"
+  tap \"btn\"
+  expect text \"field\" == \"world\"
+  expect text \"chk\" == \"false\"
+";
+    let s = script::scripted("expect text kinds", source, None)
+        .unwrap()
+        .remove(0);
+    crate::expectations(&s).unwrap();
+
+    // Canonical view lines stay untouched for Lean parity (`-` on non-text nodes).
+    let plan = compile(&s.case).unwrap();
+    let (lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &s.case),
+        &s.case.events,
+    );
+    assert!(lines.iter().any(|l| l == "view \"field\" -"), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "view \"row-1\" -"), "{lines:?}");
+
+    // Mismatched field value or descendant text still fails and retains `; the runner shows`.
+    let bad = format!("{source}\ntest \"wrong field\"\n  expect text \"field\" == \"nope\"\n");
+    let wrong = script::scripted("wrong field", &bad, None)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let err = crate::expectations(&wrong).unwrap_err();
+    assert!(err.contains("(got \"hello\")"), "{err}");
+    assert!(err.contains("; the runner shows"), "{err}");
 }

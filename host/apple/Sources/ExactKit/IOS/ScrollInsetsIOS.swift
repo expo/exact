@@ -90,7 +90,7 @@ package struct ScrollInsetsIOS: Equatable {
             }
             let now = scroll.adjustedContentInset
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
-            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.contentOffset = target }
+            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             (scroll as? ScrollView)?.kept(under: now)
             (scroll as? any SafeIndicators)?.written = Baseline(of: scroll)
         }
@@ -120,7 +120,7 @@ package struct ScrollInsetsIOS: Equatable {
             own.writtenWhole = false
             let now = scroll.adjustedContentInset
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: scroll, clamped: !scroll.scrollsItself)
-            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.contentOffset = target }
+            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             (scroll as? ScrollView)?.kept(under: now)
         }
     }
@@ -290,7 +290,7 @@ extension UIScrollView {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 extension NodeView {
     /// Applies the kernel's terms (`OwnerBlocks.applyReach`) to its scroll view: their reach first, frame and offset
     /// together (`setReach`), or the frame alone where the box moved and the reach did not, and then, once the scroll
@@ -318,7 +318,8 @@ extension NodeView {
             fitScroll()
         }
         ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
-                              held: ScrollInsetsIOS.edges(room), title: inlineTitleDepth)
+                              held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
+                              title: inlineTitleDepth)
     }
 
     /// Writes the terms its node kept to the scroll view it now has, with the batch's other scrollers: a new backend
@@ -341,8 +342,10 @@ extension NodeView {
 
     /// The depth of the inline bar of the large title its route's navigation bar collapses with it, projected into its
     /// scroll view's frame: D14's title part, which the top indicator takes as UIKit's own track follows the collapsed
-    /// title. `nil` unless it is the scroller a shown navigation bar collapses an always-large title with.
+    /// title. `nil` unless it is the scroller a shown navigation bar collapses an always-large title with. Also `nil` on
+    /// tvOS, which has no large titles.
     var inlineTitleDepth: CGFloat? {
+        #if os(iOS)
         guard let sv = scrollView, let window = sv.window,
               let route = presenter?.navigation.routeSurfaces.values.first(where: { $0.collapseScroll === self }),
               route.navigationItem.largeTitleDisplayMode == .always, let navigation = route.navigationController,
@@ -350,8 +353,13 @@ extension NodeView {
         let bar = navigation.navigationBar
         let bottom = bar.convert(bar.bounds, to: window).minY + InlineBar.height(beside: bar)
         return max(0, bottom - sv.convert(sv.bounds, to: window).minY)
+        #else
+        return nil
+        #endif
     }
 }
+
+#if os(iOS)
 
 /// The height of a navigation bar showing its title inline, in the configuration of a bar that may be showing a large
 /// one: what a bar of its own measures at that bar's width, laid hidden in its window with its size classes. UIKit
@@ -383,6 +391,7 @@ enum InlineBar {
         return height
     }
 }
+#endif
 #endif
 extension UIView {
     nonisolated(unsafe) private static var ordinaryBandKey: UInt8 = 0

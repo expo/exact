@@ -23,7 +23,7 @@
 //! a module turn, and the answer's continuation goes out in its place,
 //! landing as a released wait does ([`DataSource::timer_before_reply`]). So
 //! `Promise.race([fetch, timeout])` gives up on time, as a browser's does.
-use super::super::{DataSource, Dispatch, InFlight, RequestOut, Runner};
+use super::super::{DataSource, Dispatch, RequestOut, Runner};
 
 /// What the runner keeps for answers' timers.
 #[derive(Default)]
@@ -55,6 +55,7 @@ impl<D: DataSource> Runner<D> {
         requests: Vec<RequestOut>,
     ) -> Vec<RequestOut> {
         self.prune_fixture_replies();
+        self.prune_held_fetches();
         self.prune_stream_fixtures();
         let now = self.now_ms;
         let mut out = Vec::with_capacity(requests.len());
@@ -67,7 +68,11 @@ impl<D: DataSource> Runner<D> {
                 (Some(wake), Some(token)) => {
                     self.clock.data.wakes.push((r.ticket, token, wake as f64))
                 }
-                (Some(wake), None) => self.clock.data.races.push((r.ticket, wake as f64)),
+                (Some(wake), None) => {
+                    if !self.clock.data.races.iter().any(|(t, _)| *t == r.ticket) {
+                        self.clock.data.races.push((r.ticket, wake as f64));
+                    }
+                }
                 _ => {}
             }
             out.push(r);
@@ -212,16 +217,9 @@ impl<D: DataSource> Runner<D> {
             return false;
         };
         let p = &self.pending[pos];
-        let in_flight = InFlight {
-            target: p.target,
-            source: &p.source,
-            args: &p.args,
-            fetch: p.fetch,
-            continuation: None,
-        };
         let Some((token, mut request)) =
             self.data
-                .timer_before_reply(&self.store, in_flight, p.fetch)
+                .timer_before_reply(&self.store, p.source_flight(), p.fetch)
         else {
             return false;
         };

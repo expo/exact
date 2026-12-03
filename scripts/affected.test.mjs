@@ -274,7 +274,7 @@ test("a change to Swift test files alone reaches their classes and those of the 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('hosted touch tests run on the simulator whose XCTest runner injects their input', () => {
+test('scene, touch and hinge declarations select their iOS test runs', () => {
   const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'hosted-touch-')));
   writeFileSync(resolve(dir, 'History.swift'), `final class HistoryTests: XCTestCase {
     func testStack() {
@@ -284,11 +284,15 @@ test('hosted touch tests run on the simulator whose XCTest runner injects their 
       throw missing("scene", "a native stack")
       throw missing("touch", "XCTest opens its menu")
     }
+    func testPanes() {
+      throw missing("hinge", "two panes")
+    }
   }`);
   try {
     const hosted = hostedTests(dir), touch = hostedTests(dir, 'touch');
     expect(touch).toEqual(['ExactKitTests/HistoryTests/testMenu']);
-    expect(hosted.filter(t => !touch.includes(t))).toEqual(['ExactKitTests/HistoryTests/testStack']);
+    expect(hostedTests(dir, 'hinge')).toEqual(['ExactKitTests/HistoryTests/testPanes']);
+    expect(hosted.filter(t => !touch.includes(t))).toEqual(['ExactKitTests/HistoryTests/testPanes', 'ExactKitTests/HistoryTests/testStack']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -337,7 +341,7 @@ function commandFixture() {
     writeFileSync(resolve(root, file), '');
   }
   copyFileSync(resolve(import.meta.dir, 'affected.mjs'), resolve(root, 'scripts/affected.mjs'));
-  for (const file of ['filesystem.mjs', 'paths.mjs']) {
+  for (const file of ['filesystem.mjs', 'installed.mjs', 'paths.mjs']) {
     symlinkSync(resolve(import.meta.dir, file), resolve(root, 'scripts', file));
   }
   mkdirSync(resolve(root, 'host/apple'), { recursive: true });

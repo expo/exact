@@ -737,15 +737,6 @@ final class ContextMenuMacTests: XCTestCase {
         XCTAssertEqual(heard, 0)
     }
 
-    /// The action names AppKit's accessibility server gives an assistive
-    /// app for `element`: its `CopyActionNames` handler calls this function.
-    /// The in-process `accessibilityActionNames()` lists legacy ones only.
-    private func offered(_ element: Any) throws -> Set<String> {
-        typealias Names = @convention(c) (AnyObject) -> Unmanaged<NSArray>?
-        let symbol = try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "NSAccessibilityEntryPointActionNames"))
-        return Set(unsafeBitCast(symbol, to: Names.self)(element as AnyObject)?.takeUnretainedValue() as? [String] ?? [])
-    }
-
     /// X84: VoiceOver's show menu (AXShowMenu, VO-⇧-M) takes the ContextMenu
     /// key's path at the node, as Chrome sends both through
     /// `ShowNonLocatedContextMenu`: its `contextmenu` at its drawn middle,
@@ -1033,7 +1024,8 @@ final class ContextMenuMacTests: XCTestCase {
             + node(43, "text", ["text": "One"], [], x: 0, y: 0) + node(44, "text", ["text": "Two"], [], x: 0, y: 0)
             + node(37, "control", ["type": "checkbox", "checked": "false"], ["change", "contextmenu"], x: 20, y: 160)
             + [["op": "children", "id": 41, "ids": [43]], ["op": "children", "id": 42, "ids": [44]], ["op": "children", "id": 40, "ids": [41, 42]],
-               ["op": "children", "id": 30, "ids": [31, 32, 33, 34, 35, 36, 40]], ["op": "children", "id": 9, "ids": [1, 2, 30, 37]]]))
+               ["op": "children", "id": 30, "ids": [31, 32, 33, 34, 35, 36, 40]], ["op": "children", "id": 9, "ids": [1, 2, 30, 37]]],
+            segments: [segmented(40, [41, 42])]))
         p.viewport.layoutSubtreeIfNeeded()
         window.orderFrontRegardless()
         var heard: [String] = []

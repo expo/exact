@@ -30,23 +30,27 @@ impl Captured {
             let mut at = paint.source;
             while at != owner.id {
                 let Some(node) = kernel.node(at) else { break };
-                runs.entry(at)
-                    .and_modify(|run| run.runs.end = i + 1)
-                    .or_insert_with(|| {
-                        let style = node.computed_style(StyleMask::INHERITED);
-                        let style =
-                            exact_kernel::TextStyle::from_style(&style).scaled(owner.fit_scale());
-                        let (above, below) = node.inline_background_block_reach();
-                        InlineRun {
-                            runs: i..i + 1,
-                            metrics: paragraph.inline_metrics(style),
-                            reach: crate::text::BoxReach {
-                                sides: node.inline_background_reach(),
-                                above,
-                                below,
-                            },
-                        }
-                    });
+                let (cr, jr) = node.inline_clone_reach_at(paint.source);
+                let entry = runs.entry(at).or_insert_with(|| {
+                    let style = node.computed_style(StyleMask::INHERITED);
+                    let style =
+                        exact_kernel::TextStyle::from_style(&style).scaled(owner.fit_scale());
+                    let (above, below) = node.inline_background_block_reach();
+                    InlineRun {
+                        runs: i..i + 1,
+                        metrics: paragraph.inline_metrics(style),
+                        reach: crate::text::BoxReach {
+                            sides: node.inline_background_reach(),
+                            above,
+                            below,
+                            clone_reaches: Vec::new(),
+                        },
+                    }
+                });
+                entry.runs.end = i + 1;
+                if !cr.is_empty() || !jr.is_empty() {
+                    entry.reach.clone_reaches.push((i, cr, jr));
+                }
                 let Some(parent) = node.parent else { break };
                 at = parent;
             }
@@ -130,7 +134,7 @@ impl PaintedInline {
         let run = self.captured.runs.get(&view)?;
         let p = &self.captured.paragraph;
         let (line, rect) = p
-            .inline_rects(run.runs.clone(), run.metrics, run.reach)
+            .inline_rects(run.runs.clone(), run.metrics, &run.reach)
             .into_iter()
             .find(|(_, rect)| rect.2 > 0.)?;
         let (_, origin) = self
@@ -140,23 +144,34 @@ impl PaintedInline {
         Some((origin.0 + rect.0, origin.1 + p.baselines()[line]))
     }
 
+    /// Each placed line fragment of `view` in the paragraph's scroll coordinates,
+    /// paired with its placed line baseline.
+    pub(crate) fn local_fragments(&self, view: ViewId) -> Vec<(Rect4, f32)> {
+        let Some(run) = self.captured.runs.get(&view) else {
+            return Vec::new();
+        };
+        let p = &self.captured.paragraph;
+        let baselines = p.baselines();
+        p.inline_rects(run.runs.clone(), run.metrics, &run.reach)
+            .into_iter()
+            .filter_map(|(line, rect)| {
+                let (_, origin) = self
+                    .placements
+                    .iter()
+                    .find(|(lines, _)| lines.contains(&line))?;
+                Some((
+                    (rect.0 + origin.0, rect.1 + origin.1, rect.2, rect.3),
+                    origin.1 + baselines[line],
+                ))
+            })
+            .collect()
+    }
+
     fn bounds(&self, view: ViewId, transform: Transform) -> Option<Rect4> {
-        let run = self.captured.runs.get(&view)?;
-        let fragments =
-            self.captured
-                .paragraph
-                .inline_rects(run.runs.clone(), run.metrics, run.reach);
         let mut first = None;
         let mut bound: Option<Rect4> = None;
-        for (line, rect) in fragments {
-            let (_, origin) = self
-                .placements
-                .iter()
-                .find(|(lines, _)| lines.contains(&line))?;
-            let r = bbox(
-                transform,
-                (rect.0 + origin.0, rect.1 + origin.1, rect.2, rect.3),
-            );
+        for (local, _) in self.local_fragments(view) {
+            let r = bbox(transform, local);
             first.get_or_insert(r);
             if r.2 <= 0. || r.3 <= 0. {
                 continue;

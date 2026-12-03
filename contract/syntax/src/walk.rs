@@ -5,6 +5,7 @@
 
 use crate::ast::{Attr, Expr, Node, TemplatePart};
 use crate::Span;
+use std::sync::Arc;
 
 /// The names a node or an expression binds over one list or operand under
 /// it: a `for`'s item and position over its body, a `match`'s `some(x)`
@@ -156,6 +157,7 @@ impl Node {
                 span: Span,
                 instance: u32,
                 place: Option<u32>,
+                panel: Option<u32>,
             },
             Use {
                 name: String,
@@ -260,6 +262,7 @@ impl Node {
                                 span,
                                 instance,
                                 place,
+                                panel,
                             } => Node::Element {
                                 tag,
                                 positional,
@@ -268,6 +271,7 @@ impl Node {
                                 span,
                                 instance,
                                 place,
+                                panel,
                             },
                             Parent::Use { name, args, span } => Node::Use {
                                 name,
@@ -338,6 +342,7 @@ impl Node {
                         span,
                         instance,
                         place,
+                        panel,
                     } => stack.push(Frame {
                         pending: reversed(children),
                         out: Vec::new(),
@@ -348,6 +353,7 @@ impl Node {
                             span,
                             instance,
                             place,
+                            panel,
                         },
                     }),
                     Node::Use {
@@ -592,8 +598,8 @@ impl Expr {
             }
             Expr::Template(parts, _) => ([None, None, None], &[], parts),
             Expr::List(items, _) | Expr::Call(_, items, _) => ([None, None, None], items, &[]),
+            Expr::Member(a, _, _) => ([free(a), None, None], &[], &[]),
             Expr::Some(a, _)
-            | Expr::Member(a, _, _)
             | Expr::NamedArg(_, a, _)
             | Expr::Unary(_, a, _)
             | Expr::Typed(a, _, _) => ([free(a), None, None], &[], &[]),
@@ -659,12 +665,16 @@ impl Expr {
             }
             Expr::Template(parts, _) => ([None, None, None], &mut [], parts),
             Expr::List(items, _) | Expr::Call(_, items, _) => ([None, None, None], items, &mut []),
+            Expr::Member(a, _, _) => ([free(Arc::make_mut(a)), None, None], &mut [], &mut []),
             Expr::Some(a, _)
-            | Expr::Member(a, _, _)
             | Expr::NamedArg(_, a, _)
             | Expr::Unary(_, a, _)
             | Expr::Typed(a, _, _) => ([free(a), None, None], &mut [], &mut []),
-            Expr::Binary(_, a, b, _) => ([free(a), free(b), None], &mut [], &mut []),
+            Expr::Binary(_, a, b, _) => (
+                [free(Arc::make_mut(a)), free(Arc::make_mut(b)), None],
+                &mut [],
+                &mut [],
+            ),
             Expr::Ternary(a, b, c, _) => ([free(a), free(b), free(c)], &mut [], &mut []),
             Expr::Match {
                 subject,

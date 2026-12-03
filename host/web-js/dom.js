@@ -4,7 +4,7 @@
 // by the rules `host/web/src/document.rs` writes (escaping, void elements,
 // boolean attributes). Region anchors (comments) are not written: adoption
 // inserts its own.
-import { symbolPlaceholder, symbolSize } from '../web/symbol-geometry.js';
+import { symbolMask, symbolPlaceholder, symbolSize } from '../web/symbol-geometry.js';
 
 const VOID = new Set(['img', 'input', 'br', 'hr', 'meta', 'link', 'source', 'area', 'col', 'embed', 'wbr']);
 // Text, or a quoted attribute value, as document.rs `escape` writes it: an attribute value's `<` and `>` are references
@@ -75,7 +75,8 @@ class Node {
   addEventListener() {} removeEventListener() {} dispatchEvent() {}
 }
 class Text extends Node { constructor(t) { super(3); this.data = String(t); } get textContent() { return this.data; } html() { return esc(this.data); } }
-class Comment extends Node { constructor() { super(8); } get textContent() { return ''; } html() { return ''; } }
+// A comment is a region's anchor (mount.js `range`): served, so adopting the page makes none.
+class Comment extends Node { constructor() { super(8); } get textContent() { return ''; } html() { return '<!---->'; } }
 class Fragment extends Node { constructor() { super(11); } }
 // CSS Animations 1 §4.2: extract the `animation-name` list from an `animation` shorthand.
 const ANIM_TIMING = new Set(['ease', 'linear', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end']);
@@ -199,6 +200,8 @@ class Element extends Node {
   getElementsByTagName(tag) { return this.childNodes.flatMap(c => c.nodeType === 1 ? [...(tag === '*' || c.localName === tag ? [c] : []), ...c.getElementsByTagName(tag)] : []); }
   querySelectorAll() { return []; }
   querySelector(sel) {
+    const has = /^\[([\w-]+)\]$/.exec(sel); // navigation.js `routeTitle`: the first navigation root
+    if (has) return this.getElementsByTagName('*').find(el => el.hasAttribute(has[1])) ?? null;
     const m = /^\[data-exact-id="((?:\\.|[^"\\])*)"\]$/.exec(sel);
     if (!m) return null;
     const target = unescapeCssAttr(m[1]);
@@ -237,7 +240,7 @@ class Element extends Node {
   get checked() { return this.hasAttribute('checked'); }
   set muted(v) {} pause() {} play() { return Promise.resolve(); }
   set className(v) { this.setAttribute('class', v); }
-  // Read only (symbols.js `tinted`): the class attribute's names.
+  // Read only (image-pass.js `tinted`): the class attribute's names.
   get classList() { const names = (this.getAttribute('class') ?? '').split(/\s+/).filter(Boolean); return Object.assign(names, { contains: c => names.includes(c) }); }
   set href(v) { this.setAttribute('href', v); }
   // Reflected as a browser reflects it, so an icon symbols.js draws from its file is written with the file (element.rs).
@@ -249,30 +252,69 @@ class Element extends Node {
   set rel(v) { this.setAttribute('rel', v); }
   get alt() { return this.getAttribute('alt') ?? ''; }
   set alt(v) { this.setAttribute('alt', v); }
-  html(inheritedFont = 16) {
-    // Symbol images need a real natural size before adoption: the element's
-    // font size, from its static class or live inline row, else inherited.
-    let font = inheritedFont;
-    for (const cls of (this.getAttribute('class') ?? '').split(/\s+/)) if (this.fonts?.has(cls)) font = fontPx(this.fonts.get(cls), inheritedFont);
-    const ownFont = this.style.getPropertyValue('font-size');
-    if (ownFont !== '') font = fontPx(ownFont, inheritedFont);
+  html(from = START) {
+    // What the element's class and its own style say of its font and direction, which its symbols are sized and drawn
+    // by, given its parent's (`from`): the size, as document.rs carries it; the weight, with a text style's fill unless
+    // an ancestor said one (text_style.rs `fills`) and its rule's start for a native button that writes none; and the
+    // direction, which starts as the page's (element_symbol.rs `SymbolStyle`).
+    const rows = {};
+    for (const cls of (this.getAttribute('class') ?? '').split(/\s+/)) Object.assign(rows, this.fonts?.get(cls));
+    const own = name => this.style.getPropertyValue(name) || rows[name] || '';
+    let { weight, saidWeight, direction } = from;
+    const font = fontPx(own('font-size'), from.font);
+    let ownWeight = own('font-weight').trim().toLowerCase();
+    // A bound text style keeps its weight in a property of its own (text_style.rs `longhand`).
+    if (ownWeight === 'var(--exact-style-font-weight)') ownWeight = own('--exact-style-font-weight').trim();
+    ownWeight = { normal: '400', bold: '700' }[ownWeight] ?? ownWeight;
+    const fill = /^var\(--exact-said-font-weight,\s*(\d+)\)$/.exec(ownWeight);
+    if (fill) {
+      if (!saidWeight) weight = Number(fill[1]);
+    } else if (/^\d+(?:\.\d+)?$/.test(ownWeight)) {
+      weight = Number(ownWeight);
+      saidWeight = true;
+    } else if (!ownWeight && this.localName === 'button' && this.hasAttribute('data-button-style')) {
+      const start = from.menu ? this.fonts?.menuButtonWeight : this.fonts?.buttonWeight;
+      if (start) { weight = start; saidWeight = true; }
+    }
+    const ownDirection = own('direction').trim().toLowerCase();
+    if (ownDirection === 'rtl' || ownDirection === 'ltr') direction = ownDirection;
+    let style = this.style.cssText;
     const source = this.getAttribute('data-symbol-source');
     // An icon's file keeps its own source (LLP 1121 D10).
     if (this.localName === 'img' && source !== null && !this.hasAttribute('data-symbol-file')) {
       const box = this.getAttribute('data-symbol-viewbox') || '0 0 24 24';
-      this.setAttribute('src', symbolPlaceholder(...symbolSize(box, font, source)));
+      const path = this.getAttribute('data-symbol-path');
+      const drawn = path && !source.startsWith('symbol:icon||');
+      const size = symbolSize(box, font * (drawn ? this.fonts?.symbolScale ?? 1 : 1), source);
+      this.setAttribute('src', symbolPlaceholder(...size));
+      // The mask at the weight and direction the tree says (element_symbol.rs `document_symbol`). What only computed
+      // style gives, a look's rule or the title a button's symbol follows, the page's pass writes when it runs.
+      if (path) {
+        const mirror = direction === 'rtl' && this.hasAttribute('data-symbol-mirror');
+        style += `--exact-symbol-mask:${symbolMask(path, this.hasAttribute('data-symbol-fill'), this.hasAttribute('data-symbol-nonzero'), box, ...size, weight, mirror)};`;
+        // The page's rule fits a mask by the property a build writes beside `object-fit` (index.html, css.rs), which a
+        // media block's rule can change. Two fits keep the natural size, which is this picture's alone. `none` takes
+        // the mask's own, which a path-only icon's mask does not carry (`symbolMask`): `symbolFit`'s size. A
+        // `scale-down` rule reads `--exact-tint-fit`: no larger than the box, which the pass measures when it runs.
+        const fit = own('object-fit').trim().toLowerCase(), [w, h] = size;
+        if (fit === 'none' && w !== h) style += `--exact-symbol-fit:${w}px ${h}px;`;
+        else if (fit === 'scale-down') style += `--exact-tint-fit:min(100%,${w}px) min(100%,${h}px);`;
+      }
     }
-    // A head is the page's <head>, never an element in the root (as document.rs).
-    if (this.localName === 'template') return '';
+    // A head's fields are the page's <head>; its place in the root is the empty `template` the runtime keeps there
+    // (mount.js `hd`), as document.rs writes it.
+    if (this.localName === 'template') return '<template></template>';
     let out = `<${this.localName}`;
-    const style = this.style.cssText;
     for (const [k, v] of this.attrs) out += attr(k, v);
     if (style) out += attr('style', style);
     out += '>';
     if (VOID.has(this.localName)) return out;
-    return out + this.childNodes.map(c => c.html(font)).join('') + `</${this.localName}>`;
+    const inside = { font, weight, saidWeight, direction, menu: from.menu || this.getAttribute('role') === 'menu' };
+    return out + this.childNodes.map(c => c.html(inside)).join('') + `</${this.localName}>`;
   }
 }
+// What a page's root hands its elements (`Element.html`): CSS's initial font, left to right, in no menu.
+const START = { font: 16, weight: 400, saidWeight: false, direction: 'ltr', menu: false };
 
 // A `font-size` in px, `em` (of the inherited size) or `rem` (of CSS's
 // initial 16: a render has no reader's setting), as the browser resolves it.
@@ -523,15 +565,27 @@ export function createCSS() {
 
 /** A document for one render: `#exact-root` in a body, a head for metas. */
 export function createDocument(shell = '') {
-  // The shell's classes that set a font size, `display: none`, and a visibility (a static style is a class: emit.rs).
-  const fonts = new Map(), displays = new Map(), visibilities = new Map();
+  // The shell's classes that set a font size or weight, a direction, a fit, `display: none`, a visibility or a tint (a
+  // static style is a class: emit.rs). The last are the document's style sheet, where image-pass.js `tinted` asks which
+  // classes tint a picture: a bound source that can only be a file leaves its tint in its class
+  // (contract/lower/src/symbols/ink.rs).
+  const fonts = new Map(), displays = new Map(), visibilities = new Map(), tints = [];
   for (const rule of shell.matchAll(/\.([\w-]+)\{([^}]+)\}/g)) {
-    const size = /(?:^|;)font-size:([^;]+)(?:;|$)/.exec(rule[2]);
-    if (size) fonts.set(rule[1], size[1]);
+    const tint = /(?:^|;)--exact-tint:([^;]+)(?:;|$)/.exec(rule[2]);
+    if (tint) tints.push({ selectorText: `.${rule[1]}`, style: { getPropertyValue: name => (name === '--exact-tint' ? tint[1] : '') } });
+    const rows = [...rule[2].matchAll(/(?:^|;)(font-size|font-weight|direction|object-fit):([^;]+)/g)];
+    if (rows.length) fonts.set(rule[1], Object.fromEntries(rows.map(([, name, value]) => [name, value])));
     if (/(?:^|;)display:none(?:;|$)/.test(rule[2])) displays.set(rule[1], 'none');
     const visibility = /(?:^|;)visibility:(visible|hidden|collapse)(?:;|$)/.exec(rule[2]);
     if (visibility) visibilities.set(rule[1], visibility[1]);
   }
+  // The weight a native button starts at, which a symbol in one is drawn at: the shell's (index.html), and in a menu
+  // the neutral look's (neutral.css). 0 where the shell has no such rule.
+  const startWeight = before => Number(new RegExp(before + String.raw`button\[data-button-style\]\s*\{[^}]*?font-weight:\s*(\d+)`).exec(shell)?.[1]) || 0;
+  fonts.buttonWeight = startWeight('#exact-root ');
+  fonts.menuButtonWeight = startWeight(String.raw`\[role="menu"\][^{}]*\) `);
+  // The look's `symbol-scale`, from its rule for a symbol outside a button (neutral.css).
+  fonts.symbolScale = Number(/img\[data-symbol-path\]:not\(\[data-symbol-path=""\][^{}]*button\[data-button-style\]\s*>\s*\*\)\)\s*\{\s*--exact-symbol-scale:\s*([\d.]+)/.exec(shell)?.[1]) || 1;
   // `el`'s own value for `property`: its inline value, else its class's in `byClass` (a rendered element's one class
   // is its static style's: tree.js).
   const own = (el, property, byClass) => el.style.getPropertyValue(property) || byClass.get(el.getAttribute('class')) || '';
@@ -560,7 +614,7 @@ export function createDocument(shell = '') {
   const head = new Element('head'); const body = new Element('body');
   doc.append(head, body); body.append(root);
   Object.assign(doc, {
-    title: '', head, body, documentElement: body, styleSheets: [], // symbols.js reads a tint from the stylesheets: a render has none
+    title: '', head, body, documentElement: body, styleSheets: [{ cssRules: tints }],
     createElement: t => new Element(t, fonts), createElementNS: (_, t) => new Element(t, fonts),
     createTextNode: t => new Text(t), createComment: () => new Comment(), createDocumentFragment: () => new Fragment(),
     getElementById: id => (id === 'exact-root' ? root : id ? root.getElementsByTagName('*').find(e => e.getAttribute('id') === id) ?? null : null), // navigation.js `opens` names a popover or dialog
@@ -572,7 +626,7 @@ export function createDocument(shell = '') {
       }
       return [];
     },
-    root, rootHTML: () => root.childNodes.map(c => c.html()).join(''),
+    root, rootHTML: (direction = 'ltr') => root.childNodes.map(c => c.html({ ...START, direction })).join(''),
     /** Marks the hero `<img>` (`heroIn`) at high priority, first among its attributes as document.rs writes it, and
      * returns its preload, which makes the `<img>`'s request: its URL, `crossorigin` and priority, as
      * `HeroImage::preload` writes them. A page's likely largest paint is fetched early, as web.dev's LCP guidance has

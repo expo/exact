@@ -49,12 +49,13 @@ impl<D: DataSource> Presenter<D> {
         }
         self.tick_field_drag(self.host.now());
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         self.step_glides(now_ms);
         self.step_zooms(now_ms);
         if let Some(error) = self.deliver_scroll_ends() {
             self.host.log(error);
         }
-        self.dirty |= paint || animating;
+        self.dirty |= paint || animating || (display && self.host.canvas_wants_frame());
     }
 
     /// Android's painted loop: defer an ordinary timer behind a waiting paint,
@@ -149,6 +150,18 @@ impl<D: DataSource> Presenter<D> {
         (self.apply_advance(at_ms, advanced), yielded)
     }
 
+    /// Land due queue turns and their required `then` actions during exit
+    /// without advancing the clock or firing unrelated actions.
+    pub(crate) fn land_due_queues(&mut self) -> Option<String> {
+        let advanced = self
+            .host
+            .runner_mut()
+            .land_due(exact_runner::DueMode::Queues);
+        let (e, _) = self.host.advanced(advanced);
+        let after = self.finish_commit();
+        e.or(after)
+    }
+
     /// Apply what an advance of the runner's clock to `now_ms` returned, through the
     /// presenter's receipt path.
     pub(super) fn apply_advance(
@@ -164,6 +177,7 @@ impl<D: DataSource> Presenter<D> {
         self.hatch_timers(now_ms);
         let held = self.release_held_tap(false);
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         let ends = self.deliver_scroll_ends();
         e.or(after)
             .or(held)
@@ -194,6 +208,7 @@ impl<D: DataSource> Presenter<D> {
         let after = self.finish_commit();
         self.hatch_presented(now_ms);
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         let ends = self.deliver_scroll_ends();
         admission.or(e).or(after).or(ends)
     }
@@ -418,6 +433,7 @@ impl<D: DataSource> Presenter<D> {
         let after = self.after_commit();
         let held = self.release_held_tap(false);
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         let ends = self.deliver_scroll_ends();
         (landed, e.or(after).or(held).or(ends))
     }

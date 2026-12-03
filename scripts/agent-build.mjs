@@ -80,6 +80,17 @@ export function macSandboxed(app) {
   try { return /<key>com\.apple\.security\.app-sandbox<\/key>\s*<true\/>/.test(JSON.parse(readFileSync(receiptPath('macos', app), 'utf8')).entitlements ?? ''); } catch { return false; }
 }
 
+/** The App Group the macOS build a drive of `app` launches keeps its files in, or null: its `ExactAppGroup`, which a
+ * widget build signed with a team carries (LLP 1126.001 WP16) and the host reads (`WidgetContainer`). `EXACT_MAC_BIN`
+ * names the binary a drive launches instead, in its own bundle or in none. */
+export function macAppGroup(app, env = process.env) {
+  try {
+    const bundle = env.EXACT_MAC_BIN ? resolve(env.EXACT_MAC_BIN, '../../..') : appleArtifacts(app).bundle;
+    const read = spawnSync('plutil', ['-extract', 'ExactAppGroup', 'raw', '-o', '-', resolve(bundle, 'Contents/Info.plist')], { encoding: 'utf8' });
+    return read.status === 0 && read.stdout.trim() || null;
+  } catch { return null; }
+}
+
 /** The receipt of the build a drive of `app` on `host` (`ios`, else macOS) launches, or undefined without one. */
 export function receiptPath(host, app, { sample = false } = {}) {
   if (host === 'ios') {
@@ -175,8 +186,8 @@ export function lockHolder(line, run = spawnSync) {
   return held.length ? `${pids.length ? 'held by' : 'cargo running'}: ${held.slice(0, 3).map(l => l.trim().replace(/^(\d+)\s+(?:\S*\/)?(\S+)$/, '$1 $2')).join('; ')}` : 'its holder is not found';
 }
 /** `command` with `args`, its output into `log` (`append`ed to it); its exit code and output. With `say`, every
- * `every` ms it says how long it has run and the log's last step, and names the holder of a lock Cargo waits on. */
-export function logged(command, args, log, { cwd, env, append = false, say = null, every = 30_000 } = {}) {
+ * `every` ms it says how long it has run and the log's last step, and names the holder of a lock Cargo waits on (`holder`). */
+export function logged(command, args, log, { cwd, env, append = false, say = null, every = 30_000, holder = lockHolder } = {}) {
   mkdirSync(resolve(log, '..'), { recursive: true });
   const file = createWriteStream(log, { flags: append ? 'a' : 'w' }), chunks = [], started = Date.now();
   const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -187,7 +198,7 @@ export function logged(command, args, log, { cwd, env, append = false, say = nul
     file.write(chunk); chunks.push(chunk);
     for (const line of chunk.toString('utf8').split('\n')) { if (/Blocking waiting for file lock/.test(line)) blocked = line.trim(); else if (PROGRESS.test(line)) { step = line.trim(); blocked = ''; } }
   });
-  const ticker = say && setInterval(() => say(`  still building (${Math.round((Date.now() - started) / 1000)} s)${blocked ? `: ${blocked}, ${lockHolder(blocked)}` : step ? `: ${step.slice(0, 160)}` : ''}`), every);
+  const ticker = say && setInterval(() => say(`  still building (${Math.round((Date.now() - started) / 1000)} s)${blocked ? `: ${blocked}, ${holder(blocked)}` : step ? `: ${step.slice(0, 160)}` : ''}`), every);
   ticker?.unref?.();
   return new Promise(done => {
     child.on('error', error => chunks.push(Buffer.from(String(error.message))));
@@ -419,10 +430,10 @@ export async function reportPrebuild(app, args, say = line => console.error(line
 
 /** A build of this app already running (one started in the background) ends
  * before the check, so a drive or a foreground build neither races it nor is
- * refused as busy. */
-export async function waitForBuild(app, say = line => console.error(line)) {
+ * refused as busy. `pause` is the wait between two reads of its claim. */
+export async function waitForBuild(app, say = line => console.error(line), pause = () => new Promise(r => setTimeout(r, 250))) {
   const lock = appleArtifacts(app).lock;
-  for (let told = false; ; await new Promise(r => setTimeout(r, 250))) {
+  for (let told = false; ; await pause()) {
     let held; try { held = readFileSync(lock, 'utf8'); } catch { return; }
     if (!claimLive(held)) return;
     if (!told) { told = true; say(`waiting for the Apple build of ${app.name} already running`); }

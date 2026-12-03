@@ -4,6 +4,7 @@
 //! new schema rows need no mapping unless their name or unit differs.
 //! Unsupported rows are reported in [`Skipped`].
 
+mod browserless;
 mod clears;
 pub mod control_size;
 mod decorations;
@@ -11,6 +12,7 @@ mod fonts;
 mod press;
 mod selection;
 pub mod text_style;
+pub use browserless::{browserless_form, NO_BROWSER_FORM};
 pub use decorations::{atom_faces, decoration_styles};
 pub use fonts::{font_alias, font_family_names, runtime_font_family};
 pub use press::PRESS_ROWS;
@@ -35,7 +37,8 @@ pub struct Skipped {
 /// one device pixel (LLP 1115.000 D10.3).
 pub const HAIRLINE: &str = "var(--exact-hairline, 1px)";
 
-/// The `cssText` for a node's set rows, plus what was skipped.
+/// The `cssText` for a node's set rows, plus what was skipped. `font_names`
+/// is each font stack's CSS family list, by stack id ([`font_family_names`]).
 /// Keep `em` and viewport units for the browser: its control fonts and viewport
 /// variants can differ from the kernel's.
 pub fn css_text(style: &StyleProps, font_names: &[String]) -> (String, Vec<Skipped>) {
@@ -132,8 +135,8 @@ pub(crate) fn css_text_in(
             continue;
         }
         let value = style.get(id);
-        // The raster tint mask shares the replaced object's authored placement.
-        // Its picture can move out of view independently through --exact-tint-offset.
+        // The raster tint mask shares the replaced object's authored placement;
+        // the page's rule moves its picture out of view (index.html).
         if id == StyleId::ObjectPosition {
             out.push_str("--exact-object-position:");
             declared(&mut out, id, &value);
@@ -474,14 +477,7 @@ pub(crate) fn css_text_in(
             }
             (StyleId::FontFamily, RowValue::Number(index)) => {
                 if let Some(family) = font_names.get(*index as usize) {
-                    let value = if family.starts_with('"') || family.contains(',') {
-                        family.clone()
-                    } else if is_generic_family(family) {
-                        generic_stack(family).to_string()
-                    } else {
-                        css_string(family)
-                    };
-                    push_text!(&mut out, "font-family:{};", value);
+                    push_text!(&mut out, "font-family:{};", family);
                 } else {
                     skipped.push(Skipped {
                         row: id,
@@ -496,6 +492,12 @@ pub(crate) fn css_text_in(
                 out.push_str("color-scheme:inherit;")
             }
             (StyleId::UserSelect, RowValue::Enum(v)) => selection::push(&mut out, v),
+            (StyleId::BoxDecorationBreak, RowValue::Enum(v)) => push_text!(
+                &mut out,
+                "-webkit-box-decoration-break:{};box-decoration-break:{};",
+                *v,
+                *v
+            ),
             (StyleId::ControlSize, RowValue::Enum(size)) => control_size::push(&mut out, size),
             // LLP 1069.011.001 D9: browser-owned corners.
             // A capsule's ends are half-circles, so it takes no curve (index.html).
@@ -625,59 +627,21 @@ pub(crate) fn css_text_in(
             // boundary's tuple (LLP 1121 D7): nothing to write, none skipped (F30).
             (StyleId::RotateAxis | StyleId::TranslateZ | StyleId::TranslatePercent, _) => {}
             (StyleId::Mode, _) => {}
-            // @ref LLP 1123 D4 — no host chrome covers a page the browser
-            // lays out: nothing is cleared, so there is nothing to turn off.
-            (StyleId::SafeArea | StyleId::SafeAreaIgnore | StyleId::SafeAreaIgnoreAlign, _) => {}
-            // @ref LLP 1123 D8, D11 to D14 — not CSS, and not written yet: a page's
-            // margins, reservations, bars, reach and scroll insets wait for the
-            // web's owners (D17)
-            (
-                StyleId::ScrollContentInsetTop
-                | StyleId::ScrollContentInsetRight
-                | StyleId::ScrollContentInsetBottom
-                | StyleId::ScrollContentInsetLeft
-                | StyleId::ScrollVerticalIndicatorInsetsTop
-                | StyleId::ScrollVerticalIndicatorInsetsRight
-                | StyleId::ScrollVerticalIndicatorInsetsBottom
-                | StyleId::ScrollVerticalIndicatorInsetsLeft
-                | StyleId::ScrollHorizontalIndicatorInsetsTop
-                | StyleId::ScrollHorizontalIndicatorInsetsRight
-                | StyleId::ScrollHorizontalIndicatorInsetsBottom
-                | StyleId::ScrollHorizontalIndicatorInsetsLeft
-                | StyleId::SafeAreaExtendBoundsTop
-                | StyleId::SafeAreaExtendBoundsRight
-                | StyleId::SafeAreaExtendBoundsBottom
-                | StyleId::SafeAreaExtendBoundsLeft
-                | StyleId::ScrollInsetAdjustment
-                | StyleId::ScrollIndicatorAdjustment
-                | StyleId::SafeAreaTrack
-                | StyleId::SafeAreaAspectFit
-                | StyleId::ScrollEdgeEffectSoft
-                | StyleId::ScrollEdgeEffectHard
-                | StyleId::ScrollEdgeEffectHidden
-                | StyleId::SafeAreaReach
-                | StyleId::SafeAreaReachEdges
-                | StyleId::SafeAreaExtend
-                | StyleId::SafeAreaBar
-                | StyleId::LayoutMarginTop
-                | StyleId::LayoutMarginRight
-                | StyleId::LayoutMarginBottom
-                | StyleId::LayoutMarginLeft
-                | StyleId::LayoutMarginLeading
-                | StyleId::LayoutMarginTrailing
-                | StyleId::LayoutMarginsPreserved
-                | StyleId::LayoutMarginsFromSafeArea
-                | StyleId::LayoutMarginsMinimum
-                | StyleId::AdditionalSafeAreaTop
-                | StyleId::AdditionalSafeAreaRight
-                | StyleId::AdditionalSafeAreaBottom
-                | StyleId::AdditionalSafeAreaLeft
-                | StyleId::SafeAreaPaddingTop
-                | StyleId::SafeAreaPaddingRight
-                | StyleId::SafeAreaPaddingBottom
-                | StyleId::SafeAreaPaddingLeft,
-                _,
-            ) => {}
+            // @ref LLP 1123 §"What it replaces" — main's route clearance
+            // opt-out: the web clears no route for it to turn off.
+            (StyleId::SafeArea, _) => {}
+            // @ref LLP 1123 D17 — a form the browser has no counterpart for: nothing is
+            // written, and the build warns for one set to anything but its initial value,
+            // which every box has unsaid; a relative length but `0em` is set whatever it is
+            (id, value) if browserless_form(id).is_some() => {
+                let relative = style.relative.get_spec(id).is_some_and(|s| !s.is_zero());
+                if style.mask.has(id) && (relative || !value.same(&StyleProps::default().get(id))) {
+                    skipped.push(Skipped {
+                        row: id,
+                        reason: NO_BROWSER_FORM,
+                    });
+                }
+            }
             // Where a grouped row's separator starts (index.html), and which
             // way a leading symbol moves it, inherited as the direction is.
             (StyleId::Direction, RowValue::Enum(dir)) => {
@@ -863,35 +827,6 @@ pub fn animations_css(a: &exact_motion::animation::Animations, press: bool) -> S
     a.css_named(&|a| std::borrow::Cow::Owned(keyframes_name(a, press)))
 }
 
-fn is_generic_family(value: &str) -> bool {
-    matches!(
-        value,
-        "system-ui"
-            | "ui-sans-serif"
-            | "sans-serif"
-            | "ui-serif"
-            | "serif"
-            | "ui-monospace"
-            | "monospace"
-            | "ui-rounded"
-    )
-}
-
-/// A generic family as a stack every browser renders. Only Safari knows the
-/// `ui-*` families: elsewhere a bare one names no font and the text falls to
-/// the browser's default, Times (every Markdown code block in Chrome). Each
-/// carries the CSS generic it means — for sans-serif and rounded, through
-/// `system-ui`, the face Apple's `ui-*` families are.
-fn generic_stack(family: &str) -> &str {
-    match family {
-        "ui-monospace" => "ui-monospace,monospace",
-        "ui-serif" => "ui-serif,serif",
-        "ui-sans-serif" => "ui-sans-serif,system-ui,sans-serif",
-        "ui-rounded" => "ui-rounded,system-ui,sans-serif",
-        other => other,
-    }
-}
-
 pub(crate) fn css_string(value: &str) -> String {
     let mut out = String::from("\"");
     for c in value.chars() {
@@ -1055,8 +990,8 @@ fn spell_property(out: &mut String, id: StyleId) {
         // runtime's zoom module reads from the element's own style.
         StyleId::MinZoom => return out.push_str("--exact-min-zoom"),
         StyleId::MaxZoom => return out.push_str("--exact-max-zoom"),
-        // @ref LLP 1123 D9 — the safe area where a box is, as an author
-        // sets it: index.html registers each as an inherited length.
+        // @ref LLP 1123 D17 — an owner's band, as an author sets it for
+        // what the box holds: a custom property its subtree inherits.
         StyleId::LocalInsetTop => return out.push_str("--exact-safe-area-inset-top"),
         StyleId::LocalInsetRight => return out.push_str("--exact-safe-area-inset-right"),
         StyleId::LocalInsetBottom => return out.push_str("--exact-safe-area-inset-bottom"),
@@ -1163,6 +1098,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         // D2); the browser mixes premultiplied, as CSS says (LLP 1066).
         RowValue::BackgroundImage(g) | RowValue::MaskImage(g) => out.push_str(&g.css()),
         RowValue::TextShadow(s) => out.push_str(&s.css()),
+        RowValue::TextDecorationThickness(t) => out.push_str(&t.css()),
         RowValue::FontVariations(v) => out.push_str(&v.css()),
         RowValue::FontFeatures(f) => out.push_str(&f.css()),
         RowValue::BoxShadow(s) => out.push_str(&s.css()),

@@ -25,7 +25,7 @@ extension Agent {
     /// still arriving: UIKit presents it on a later turn, then animates it in.
     var systemSheetArriving: Bool {
         #if os(iOS)
-        session.shareHost.arriving(session) || session.picker.documentArriving
+        session.shareHost.arriving(session) || session.showFileHost.arriving(session) || session.picker.documentArriving
         #else
         false
         #endif
@@ -96,6 +96,9 @@ extension Agent {
     static func appOverlay(_ hit: UIView) -> Bool {
         guard let win = hit.window, win.rootViewController?.presentedViewController == nil,
               !routes.contains(where: { shows($0.1, hit) || $0.1.view?.isDescendant(of: hit) == true }) else { return false }
+        #if os(iOS)
+        if KeyboardSampleIOS.existing(in: win)?.isProbe(hit) == true { return false }
+        #endif
         var at: UIView? = hit
         while let v = at, v !== win {
             // UIKit's own containers (a menu's, a transition's) are not the app's.

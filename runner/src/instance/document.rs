@@ -8,8 +8,8 @@
 //! value a row refuses (or `none`) unset. Its children are the tree's, in the
 //! order the tree gives its kernel. What a kernel would have refused — a row
 //! outside its domain, a child its parent can't hold, a tree too deep — is
-//! refused here too, and so is what the fold doesn't cover (a virtualized
-//! list, a relative length): the render then renders again with a kernel.
+//! refused here too, and so is what the fold doesn't cover (a relative
+//! length, a design's modes): the render then writes it with a kernel.
 
 use super::{theme::ThemeIndex, *};
 use exact_kernel::id::IdMap;
@@ -219,6 +219,27 @@ impl DocTree {
             },
         )
     }
+
+    /// [`Self::resolve_id`] among the nodes `keep` admits (`Kernel::resolve_id_among`).
+    pub fn resolve_id_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        let named = self.ids.get(id).into_iter().flatten().copied();
+        exact_kernel::svg::refs::IdIndex::default().resolve(
+            id,
+            self.node(from).map(|n| n.id),
+            || named.filter(|node| keep(*node)),
+            |node| self.node(node).and_then(|n| n.parent),
+            |node| {
+                self.node(node)
+                    .into_iter()
+                    .flat_map(|n| n.children.iter().copied())
+            },
+        )
+    }
 }
 
 impl Tree {
@@ -348,6 +369,7 @@ impl Build<'_> {
                 .map(|child| match child {
                     ListChild::Fixed(view, _)
                     | ListChild::Spacer(view, _)
+                    | ListChild::SlackSpacer(view, _)
                     | ListChild::Row(view, ..) => *view,
                 })
                 .collect(),
@@ -412,6 +434,18 @@ impl Build<'_> {
                     props.set(
                         exact_kernel::PropId::Dataset,
                         exact_kernel::PropValue::Str(r#"{"exact-list-spacer":""}"#.into()),
+                    );
+                    props.set(
+                        exact_kernel::PropId::AccessibilityElementsHidden,
+                        exact_kernel::PropValue::Bool(true),
+                    );
+                    (view, style, props, None)
+                }
+                ListChild::SlackSpacer(view, style) => {
+                    let mut props = PropList::new();
+                    props.set(
+                        exact_kernel::PropId::Dataset,
+                        exact_kernel::PropValue::Str(exact_kernel::rows::LIST_SLACK_DATASET.into()),
                     );
                     props.set(
                         exact_kernel::PropId::AccessibilityElementsHidden,
@@ -624,6 +658,8 @@ impl Build<'_> {
 pub(in crate::instance) enum ListChild<'a> {
     /// A spacer: its view and style (its props are fixed: hidden).
     Spacer(ViewId, StyleProps),
+    /// A leading underflow slack spacer (`align-content="end"`).
+    SlackSpacer(ViewId, StyleProps),
     /// An authored fixed root, emitted by the owning node's ordinary children.
     Fixed(ViewId, bool),
     /// A mounted row: its wrapper, the wrapper's style and props, and the

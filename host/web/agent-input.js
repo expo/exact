@@ -2,6 +2,7 @@
 // scroll ranges `layout` reports, and the glides `clock settle` waits for. Loaded only where the agent drives the
 // page (glue.js `agentInputReady`, the JS target's agent.js); the input glue keeps what a person's input needs.
 import { backButton } from "./input-glue.js";
+import { withOpenPopovers } from "./navigation.js";
 // A same-origin guest joins `tree` as a compact, bounded outline. Access to
 // a sandboxed or cross-origin document is simply absent (@ref LLP 1020 D4).
 export function guestOutline(frame) {
@@ -146,7 +147,7 @@ function clear(el, middle) {
   const [x, y] = middle(), root = el.getRootNode() ?? document, hit = root.elementFromPoint(x, y);
   if (!hit || el === hit || el.contains(hit)) return null;
   // (Anything of the top layer over it, a popover or a modal, is no scroll's to clear, whatever holds it.)
-  const above = a => a.closest(":popover-open, dialog[open], :modal");
+  const above = a => a.closest(withOpenPopovers("dialog[open], :modal"));
   if (above(hit)) return null;
   const pinned = a => { const p = getComputedStyle(a).position; return p === "sticky" || p === "fixed"; };
   // The sticky or fixed box a hit at a point is in, or null.
@@ -280,6 +281,21 @@ export function selectAll(el) {
   if (was === null || now === null) requestAnimationFrame(() => requestAnimationFrame(heard));
   return event;
 }
+// Refusal before setting a control or delivering text via CDP: disabled, inert, or read-only fields.
+// HTML's `readonly` applies to a textarea, text-like and date/time inputs, and Exact's Markdown editor;
+// a checkbox, range, color or select ignores it.
+export function typeRefusal(el, request, inertAncestor) {
+  if (!el) return null;
+  const id = request.id;
+  if (el.disabled || el.hasAttribute?.("disabled") || inertAncestor(el)) {
+    return { handled: true, error: `view ${id} is disabled or inert` };
+  }
+  const readonlyField =
+    (el.readOnly && (el instanceof HTMLTextAreaElement || /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/.test(el.type)))
+    || (el.exactMarkup && el.hasAttribute?.("readonly"));
+  if (request.key == null && readonlyField) return { handled: true, error: `view ${id} is readonly` };
+  return null;
+}
 // LLP 1069.001 D9: `type <id> <value>` sets a control's value as the platform would on a choice or a release: HTML's
 // `input`, then `change`. A select takes one of its enabled options by value, else by its one label (Playwright's
 // `selectOption`, the diaries' kanban F17 and shop F10); a checkbox takes `true` or `false` and is clicked when that
@@ -287,10 +303,8 @@ export function selectAll(el) {
 export function typeControl(el, request, inertAncestor, settleValue) {
   let text = String(request.text ?? "");
   const id = request.id;
-  if (el.disabled || inertAncestor(el)) return { handled: true, error: `view ${id} is disabled or inert` };
-  // A read-only field takes no value a person could enter. HTML's `readonly` applies to a textarea and the
-  // text-like and date/time inputs only; a checkbox, range, color or select ignores it.
-  if (el.readOnly && (el instanceof HTMLTextAreaElement || /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/.test(el.type))) return { handled: true, error: `view ${id} is read-only` };
+  const refused = typeRefusal(el, request, inertAncestor);
+  if (refused) return refused;
   if (el.type === "checkbox") {
     if (text !== "true" && text !== "false") return { handled: true, error: `checkbox ${id} takes true or false, not ${JSON.stringify(text)}` };
     if (el.checked !== (text === "true")) el.click();
@@ -364,5 +378,5 @@ export async function glidesSettled(budget) {
     budget.ms = Math.max(0, budget.ms - (performance.now() - started));
   }
 }
-export const agentInput = { backButton, guestOutline, guestTap, guestType, reveal, viewBox, textBaseline, layoutBoxes, scrollRange, selectAll, typeControl, watchGlides, glidesSettled, scrollsSeen };
+export const agentInput = { backButton, guestOutline, guestTap, guestType, reveal, viewBox, textBaseline, layoutBoxes, scrollRange, selectAll, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen };
 if (globalThis.exact) Object.assign(globalThis.exact, { agentInput });

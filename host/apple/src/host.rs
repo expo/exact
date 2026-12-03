@@ -8,6 +8,8 @@
 //! then emits changed frames and scroll content sizes; other presentation
 //! values follow. The mirror remembers what the presenter has been told.
 
+#[path = "host_intrinsics.rs"]
+mod intrinsics;
 #[path = "host_replies.rs"]
 mod replies;
 use crate::{batch::Batch, style};
@@ -125,6 +127,9 @@ mod clip_motion_tests;
 #[cfg(test)]
 #[path = "filter_motion_tests.rs"]
 mod filter_motion_tests;
+#[cfg(test)]
+#[path = "header_opacity_tests.rs"]
+mod header_opacity_tests;
 #[path = "layout.rs"]
 pub(crate) mod layout;
 #[cfg(test)]
@@ -231,7 +236,7 @@ pub struct Host<D: DataSource> {
     /// the store they read; none without I/O.
     widget_changed: Option<fn(&str)>,
     boot_requests: Vec<RequestOut>,
-    preload_content: Vec<String>,
+    preload_content: Vec<crate::launch_preloads::PreloadId>,
     preload_accepted: bool,
     runner: Runner<D>,
     reported_router_revision: u64,
@@ -346,6 +351,9 @@ pub struct Host<D: DataSource> {
     data_activated: bool,
     /// The source's activation, run ahead of `activate_data` by `prepare_data`.
     source_prepared: Option<Result<(), String>>,
+    /// The data source's last activation failed: nothing activates it again
+    /// for this runner.
+    pub(crate) activation_failed: bool,
     store_refresh_pending: bool,
     store_activation_pending: bool,
     store_retry_names: Vec<String>,
@@ -743,6 +751,7 @@ impl<D: DataSource> Host<D> {
             now_ms: 0.0,
             data_activated: false,
             source_prepared: None,
+            activation_failed: false,
             store_refresh_pending,
             store_activation_pending: false,
             store_retry_names: Vec::new(),
@@ -1240,42 +1249,6 @@ impl<D: DataSource> Host<D> {
         }
         let error = a.error.map(|e| format!("{e:?}"));
         self.in_inert_entry(|host| host.commit(&a.receipts, error))
-    }
-
-    /// An image loaded: its intrinsic size, in points (`None` when it failed
-    /// or was cleared). Lays out again; the batch carries the frames that
-    /// moved — the image's, and everything its size pushed.
-    pub fn set_intrinsic(&mut self, view: ViewId, size: Option<(f32, f32)>) -> String {
-        self.presence.unauthored = true;
-        self.height_targets_dirty = true;
-        let mut batch = Batch::new();
-        batch.controls = self.option_part(view);
-        let error = match self.runner.kernel_mut().set_intrinsic_size(view, size) {
-            Ok(()) => self.layout_resized(view, &mut batch).err(),
-            Err(e) => Some(format!("intrinsic: {e:?}")),
-        };
-        self.finish(batch, error)
-    }
-
-    /// Several images' intrinsic sizes at once — the symbols a batch just
-    /// created — under one layout. A refusal for one view (it is gone, or
-    /// not an image) leaves the others set and is the batch's error.
-    pub fn set_intrinsics(&mut self, sizes: &[(ViewId, Option<(f32, f32)>)]) -> String {
-        self.presence.unauthored = true;
-        self.height_targets_dirty = true;
-        let mut batch = Batch::new();
-        let mut error = None;
-        for &(view, size) in sizes {
-            batch.controls |= self.option_part(view);
-            if let Err(e) = self.runner.kernel_mut().set_intrinsic_size(view, size) {
-                error.get_or_insert(format!("intrinsic: {e:?}"));
-            }
-            self.inline_image_resized(view, &mut batch);
-        }
-        if let Err(e) = self.layout(&mut batch) {
-            error.get_or_insert(e);
-        }
-        self.finish(batch, error)
     }
 
     /// The viewport changed: lay out again; the batch carries the frames

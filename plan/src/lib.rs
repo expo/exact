@@ -26,6 +26,8 @@
 
 mod drag_html;
 mod drag_name;
+mod font_generic;
+pub use font_generic::css_family_name;
 mod http_url;
 pub use drag_html::{
     canonical_html, css_number, css_value, escape_html, read_piece,
@@ -84,6 +86,10 @@ pub mod generated {
 }
 
 pub use generated::*;
+
+/// The stack id a host binds to its own font (the control font on Apple).
+/// No plan or runtime font stack has this id.
+pub const HOST_FONT_STACK: u16 = u16::MAX;
 
 impl ParamsRow {
     /// An action call appends `@c` and a serial to the caller's parameter to keep
@@ -346,7 +352,7 @@ pub enum PlanError {
     },
     /// The eight generic stacks at ids 0–7 are missing or out of order.
     GenericStacks,
-    /// A `u16` kernel row cannot carry this many stack ids.
+    /// The plan's stacks reach the reserved host font stack id.
     TooManyStacks(usize),
     /// A node or region nests deeper than [`MAX_SITE_DEPTH`], or its parents
     /// form a cycle; realization recurses once per level.
@@ -755,7 +761,7 @@ impl Plan {
                 coordinates.push(coordinate);
             }
         }
-        if self.stacks.len() > u16::MAX as usize + 1 {
+        if self.stacks.len() > usize::from(HOST_FONT_STACK) {
             return Err(PlanError::TooManyStacks(self.stacks.len()));
         }
         for (i, stack) in self.stacks.iter().enumerate() {
@@ -767,11 +773,8 @@ impl Plan {
             }
         }
         for (i, member) in self.stack_members.iter().enumerate() {
-            let valid = match member.kind {
-                StackMemberKind::Family => member.family.is_some(),
-                _ => member.family.is_none(),
-            };
-            if !valid {
+            // A family member names its family; every other kind is a generic.
+            if (member.kind == StackMemberKind::Family) != member.family.is_some() {
                 return Err(PlanError::StackMember { member: i as u32 });
             }
         }
@@ -1284,6 +1287,13 @@ pub fn runner_owned_source(name: &str) -> bool {
 }
 
 impl Plan {
+    /// Whether a data source that names `app_id` is this plan's app: the
+    /// identity gate (LLP 1023 D5). Unnamed (empty, either side) matches
+    /// anything, so fixtures and stand-ins stay bootable.
+    pub fn is_app(&self, app_id: &str) -> bool {
+        self.app_id.is_empty() || app_id.is_empty() || self.app_id == app_id
+    }
+
     /// The bit a platform holds in a `hatches` row's mask (LLP
     /// 1075.003.000.001 §4.3), in the order the manifest's names are listed.
     pub fn hatch_platform_bit(platform: &str) -> u16 {

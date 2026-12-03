@@ -572,27 +572,18 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "transformrelease" => AttrTarget::Handler("transformrelease"),
         "reordertargetchange" => AttrTarget::Handler("reordertargetchange"),
         "reorderdrop" => AttrTarget::Handler("reorderdrop"),
-        "reorderFor" => AttrTarget::Prop(p("reorderFor")),
-        "reorderGroup" => AttrTarget::Prop(p("reorderGroup")),
-        "transformDragFor" => AttrTarget::Prop(p("transformDragFor")),
-        "heightDragFor" => AttrTarget::Prop(p("heightDragFor")),
+        "reorderFor"
+        | "reorderGroup"
+        | "transformDragFor"
+        | "transformDragAxis"
+        | "transformDragBounds"
+        | "heightDragFor" => AttrTarget::Prop(p(name)),
         "surface" => AttrTarget::Surface, // the canvas's surface (LLP 1009 D3)
         // props (HTML and ARIA attribute names; `testId` is Exact's)
-        "poster" => AttrTarget::Prop(p("poster")),
-        "autoplay" => AttrTarget::Prop(p("autoplay")),
-        "controls" => AttrTarget::Prop(p("controls")),
-        "loop" => AttrTarget::Prop(p("loop")),
-        "muted" => AttrTarget::Prop(p("muted")),
-        "preload" => AttrTarget::Prop(p("preload")),
-        "playsinline" => AttrTarget::Prop(p("playsinline")),
-        "crossorigin" => AttrTarget::Prop(p("crossorigin")),
-        "controlslist" => AttrTarget::Prop(p("controlslist")),
-        "disablepictureinpicture" => AttrTarget::Prop(p("disablepictureinpicture")),
-        "disableremoteplayback" => AttrTarget::Prop(p("disableremoteplayback")),
-        "volume" => AttrTarget::Prop(p("volume")),
-        "playbackRate" => AttrTarget::Prop(p("playbackRate")),
-        "currentTime" => AttrTarget::Prop(p("currentTime")),
-        "paused" => AttrTarget::Prop(p("paused")),
+        "poster" | "autoplay" | "controls" | "loop" | "muted" => AttrTarget::Prop(p(name)),
+        "preload" | "playsinline" | "crossorigin" | "controlslist" => AttrTarget::Prop(p(name)),
+        "disablepictureinpicture" | "disableremoteplayback" => AttrTarget::Prop(p(name)),
+        "volume" | "playbackRate" | "currentTime" | "paused" => AttrTarget::Prop(p(name)),
         "playbackVisibilityThreshold" => AttrTarget::Prop(p("playbackVisibilityThreshold")),
         "preservesPitch" => AttrTarget::Prop(p("preservesPitch")),
         "allowsPictureInPicturePlayback" => AttrTarget::Prop(p("allowsPictureInPicturePlayback")),
@@ -706,10 +697,10 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocorrect" => AttrTarget::Prop(p("autocorrect")),
         "spellcheck" => AttrTarget::Prop(p("spellcheck")),
         "writingsuggestions" => AttrTarget::Prop(p("writingSuggestions")),
-        // The viewport meta's `viewport-fit=cover`, read from the first root
-        // (LLP 1008 §9): the layout viewport becomes the whole screen and
-        // `env(safe-area-inset-*)` lengths carry the insets.
+        // The viewport meta's `viewport-fit=cover`, read from the first root (LLP 1008 §9): the
+        // layout viewport becomes the whole screen and `env(safe-area-inset-*)` carries the insets.
         "viewport-fit" => AttrTarget::Prop(p("viewportFit")),
+        "overscan" => AttrTarget::Prop(p("overscan")),
         // The status bar's text over this node's screen, from state (LLP 1105).
         "navigation-bar-style" => AttrTarget::Prop(p("navigationBarStyle")),
         "status-bar-style" => AttrTarget::Prop(p("statusBarStyle")),
@@ -1487,7 +1478,7 @@ impl crate::Lowerer<'_> {
                 word("LinkText")
             }
             Some(to) => {
-                let empty = Expr::Binary(BinOp::Eq, Box::new(to.clone()), Box::new(word("")), span);
+                let empty = Expr::Binary(BinOp::Eq, to.clone().into(), word("").into(), span);
                 Expr::Ternary(
                     Box::new(empty),
                     Box::new(word("inherit")),

@@ -144,6 +144,9 @@ export function acceptsHTML(accept = '', { wildcard = false } = {}) {
   if (html.length || !wildcard) return html.some(([, taken]) => taken);
   return !String(accept ?? '').trim() || types.some(([type, taken]) => taken && (type === '*/*' || type === 'text/*'));
 }
+/** Whether a decoded path is the server's own, never an app location: one with a dot-leading segment, or the dev
+ * server's `/__dev`. */
+export const reservedPath = (path) => path.split('/').some(part => part.startsWith('.')) || path === '/__dev' || path.startsWith('/__dev/');
 /** Whether a path that names no file is the app's document. A navigation
  * (`acceptsHTML`) to one whose last segment has a dot is too, unless that
  * is a file's extension and no declared route matches it. */
@@ -153,8 +156,7 @@ export function appDocumentPath(pathname, navigation = false, routes = []) {
   try { path = decodeURIComponent(pathname); } catch { return false; }
   const extension = extname(path.replace(/\/+$/, '')).toLowerCase();
   return path.startsWith('/') && !path.includes('\\') && !path.includes('\0')
-    && !path.split('/').some(part => part.startsWith('.'))
-    && path !== '/__dev' && !path.startsWith('/__dev/')
+    && !reservedPath(path)
     && (extension === '' || (navigation && (!FILE_EXTENSIONS.has(extension) || matchPattern(routes, canonical(pathname)) >= 0)));
 }
 export function parseWebRoot(bytes) {
@@ -580,4 +582,22 @@ export class ObjectStoreOrigin {
   }
 
   async withLock(stream, fn) { return fn(); }
+}
+
+/** Whether `dir` holds a published native update stream under `.exact/<channel>/<compat>/exact.json`
+ * (a `push`-only origin with no web root, #2902). */
+export async function hasOriginStreams(dir) {
+  const origin = new DirectoryOrigin(dir);
+  let channels;
+  try { channels = await origin.list('.exact'); } catch { return false; }
+  if (!channels?.length) return false;
+  for (const ch of channels) {
+    if (ch === 'blobs' || ch === 'root') continue;
+    let streams;
+    try { streams = await origin.list(`.exact/${ch}`); } catch { continue; }
+    for (const id of streams ?? []) {
+      try { if (await origin.get(`.exact/${ch}/${id}/exact.json`)) return true; } catch { /* skip unreadable */ }
+    }
+  }
+  return false;
 }

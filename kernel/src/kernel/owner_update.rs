@@ -75,6 +75,9 @@ pub struct OwnerChrome {
     /// (`NSScreen.auxiliaryTopRightArea`), x y width height in the owner's space: an empty
     /// rectangle where the screen has none there, `None` where the host has no such quantity.
     pub auxiliary_top_right: Option<[f32; 4]>,
+    /// The overscan compensation in effect on the owner's screen (`UIScreen.overscanCompensation`,
+    /// tvOS), `None` where the host has no such quantity (D16).
+    pub overscan: Option<Overscan>,
 }
 
 impl OwnerChrome {
@@ -114,6 +117,31 @@ impl VerticalBarEdge {
     }
 }
 
+/// UIKit's `UIScreen.OverscanCompensation`, by its raw value (D16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overscan {
+    /// The screen scales the content into the overscan-safe area.
+    Scale,
+    /// The screen's bounds are inset by the overscan zone.
+    InsetBounds,
+    /// No compensation: the content fills the screen, and the safe area holds the zone.
+    None,
+}
+
+impl Overscan {
+    /// Every mode, by its raw value.
+    pub const ALL: [Overscan; 3] = [Self::Scale, Self::InsetBounds, Self::None];
+
+    /// Its name in D6's `chrome.overscan`, the word of the `overscan` attribute that asks for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Scale => "scale",
+            Self::InsetBounds => "inset-bounds",
+            Self::None => "none",
+        }
+    }
+}
+
 /// UIKit's bar layout region on one edge of an owner's view (D12, "Region"): how far in from
 /// that edge it begins, and how far in from the two edges beside it it runs, in their order
 /// (left and right for the top or bottom, top and bottom for a side), all in points.
@@ -137,6 +165,19 @@ impl Kernel {
             .reports
             .owner_changes(view, &update)
             .then(|| update.clone());
+        let owed = self.apply_owner_update(view, update)?;
+        if let Some(kept) = kept {
+            self.reports.owner(view, kept, owed);
+        }
+        Ok(owed)
+    }
+
+    /// Every field of `update`, checked, set for `view`'s owner; whether a layout is owed.
+    pub(super) fn apply_owner_update(
+        &mut self,
+        view: ViewId,
+        update: OwnerUpdate,
+    ) -> Result<bool, KernelError> {
         let mut owed = self.set_owner_targets(view, update.targets)?;
         owed |= self.set_owner_margins(view, update.margins)?;
         owed |= self.set_owner_segments(view, update.segments)?;
@@ -151,9 +192,6 @@ impl Kernel {
         owed |= slot.is_some_and(|s| self.track_band(Some(s), update.configuration));
         if let Some(s) = slot {
             self.set_regions(Some(s), update.regions);
-        }
-        if let Some(kept) = kept {
-            self.reports.owner(view, kept, owed);
         }
         Ok(owed)
     }
@@ -306,6 +344,7 @@ impl OwnerUpdate {
             optional(w, c.sidebar_available.as_ref(), |w, a| w.u8(u8::from(*a)));
             optional(w, c.auxiliary_top_left.as_ref(), |w, r| floats(w, r));
             optional(w, c.auxiliary_top_right.as_ref(), |w, r| floats(w, r));
+            optional(w, c.overscan.as_ref(), |w, o| w.u8(*o as u8));
         });
         window_map_out(&mut w, self.window_map.as_ref());
         optional(&mut w, self.configuration.as_ref(), |w, c| w.u64(*c));
@@ -415,6 +454,11 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
             },
             auxiliary_top_left: optional_four(r)?,
             auxiliary_top_right: optional_four(r)?,
+            // A raw value past UIKit's three is a mode this kernel does not know: none
+            overscan: match present(r)? {
+                true => Overscan::ALL.get(usize::from(r.u8().ok()?)).copied(),
+                false => None,
+            },
         }),
         false => None,
     };

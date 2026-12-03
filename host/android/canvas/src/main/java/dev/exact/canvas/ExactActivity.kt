@@ -169,6 +169,7 @@ open class ExactActivity : Activity() {
         // platform's fade, to compare): the first frame is what shows.
         if (Build.VERSION.SDK_INT >= 31 && intent.getStringExtra("splashfade") != "1") Splash.quick(this)
         val arrived = Shares.arrived(intent, state != null)
+        var envBytes: ByteArray? = null
         if (!again) {
             // Only with no HWUI shader cache: an install's first launch, or after the app's cache was cleared. HardwareRenderer
             // keeps it in the device-protected cache directory from Android 14, and in its code cache directory before. With
@@ -177,22 +178,35 @@ open class ExactActivity : Activity() {
             if (intent.getStringExtra("warmlaunch") != "0") {
                 val device = createDeviceProtectedStorageContext()
                 val shaders = if (Build.VERSION.SDK_INT >= 34) device.cacheDir else device.codeCacheDir
-                if (!File(shaders, "com.android.skia.shaders_cache").exists()) Warm.launch()
+                val warmStamp = File(cacheDir, "exact-warm-ran")
+                if (!File(shaders, "com.android.skia.shaders_cache").exists() && !warmStamp.exists()) {
+                    try { warmStamp.createNewFile() } catch (_: Exception) {}
+                    Warm.launch()
+                }
             }
             environment(arrived)
             if (Setup.development && intent.getStringExtra("x_agent_seed_wait") == "1") {
                 (drive {} as? AgentDrive)?.awaitSeed()
             }
-            Setup.nativeEnvironment()
+            envBytes = Setup.environmentBytes()
             try { FilePicker.start(applicationContext) }
             catch (e: Exception) { android.util.Log.w("exact", "file picker: startup cleanup failed", e) }
         }
         edgeToEdge()
         // exact2's thread, made before the assets are checked: it loads exact2's library meanwhile.
-        owner()
-        Native.trust(applicationContext)
-        Native.assets(applicationContext.assets)
-        HttpNetworkWatch.start(applicationContext)
+        val hostOwner = owner()
+        val appContext = applicationContext
+        if (hostOwner != null) {
+            hostOwner.tell {
+                envBytes?.let(Native::environment)
+                Native.trust(appContext)
+                Native.assets(appContext.assets)
+            }
+        } else {
+            envBytes?.let(Native::environment)
+            Native.trust(appContext)
+            Native.assets(appContext.assets)
+        }
         // The modules' implementations the APK carries answer their names (LLP 1133.001 D5).
         Extensions.bind(this)
         Setup.assets(applicationContext)
@@ -203,6 +217,7 @@ open class ExactActivity : Activity() {
         root = Root(this)
         // The top layer's windows (LLP 1115.001 D10) are this activity's, and outlive its reader.
         requests.surfaces = Surfaces(this, root).also { it.covering = { on -> fields?.covered(on) } }
+        foldsOn = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
         read()
         // The raw insets go to the host whenever they change, and the window's size when it does; nothing is padded
         // here (D3.3).
@@ -542,6 +557,7 @@ open class ExactActivity : Activity() {
                 val start = intent.getStringExtra("start")?.toIntOrNull() ?: 0
                 if (start > 0 && startPitchDp > 0f) view.scrollBy(start * startPitchDp * Device.scale(this))
                 driver?.contentReady()
+                HttpNetworkWatch.start(applicationContext)
                 Extensions.firstFrame()
                 Activations.started()
                 channelLocales = resources.configuration.locales
@@ -657,6 +673,11 @@ open class ExactActivity : Activity() {
             WindowSdkExtensions.getInstance().extensionVersion >= 6 && foldTracker.supportedPostures.isNotEmpty()
         } catch (_: UnsupportedOperationException) { false }
     }
+    /** Whether the folds' updates are subscribed to. That takes milliseconds, so a device that declares no hinge
+     * subscribes after its first frame, which still has the fold as it is then. */
+    private var foldsOn = false
+    /** Made and not yet resumed: what [configure] reads, [read] read moments ago. */
+    private var fresh = true
     private val folds by lazy {
         val snapshot = if (WindowSdkExtensions.getInstance().extensionVersion >= 9)
             ({ foldTracker.getCurrentWindowLayoutInfo(this) }) else null
@@ -667,6 +688,7 @@ open class ExactActivity : Activity() {
         val current = insets ?: if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.windowInsets else null
         // Before API 30 a layout can arrive between inset dispatches, with no metrics fallback.
         val edges = current?.let(::edges) ?: toldWindow?.third?.take(16)?.toIntArray() ?: IntArray(16)
+        if (!foldsOn) return edges
         val fold = folds.report(placement, hasHinge) ?: return edges
         return edges + fold
     }
@@ -802,7 +824,6 @@ open class ExactActivity : Activity() {
     override fun onStart() {
         super.onStart()
         nativeStarted = true
-        folds.start()
         modulePhase = 2; moduleOwners?.move(modulePhase)
         if (stopped) { stopped = false; take(); read() }
         if (Build.VERSION.SDK_INT >= 34) {
@@ -812,12 +833,23 @@ open class ExactActivity : Activity() {
                 stopContrastUpdates = { mode.removeContrastChangeListener(listener) }
             }
         }
+        // Outline text ([Device.read]) has its own listener.
+        if (Build.VERSION.SDK_INT >= 36) getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.let { a ->
+            val outline = android.view.accessibility.AccessibilityManager.HighContrastTextStateChangeListener { configure() }
+            a.addHighContrastTextStateChangeListener(mainExecutor, outline)
+            val ui = stopContrastUpdates
+            stopContrastUpdates = { ui?.invoke(); a.removeHighContrastTextStateChangeListener(outline) }
+        }
         contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, settings)
         contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(android.provider.Settings.System.TIME_12_24), false, settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.registerDisplayListener(displayChanges, null)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.addTouchExplorationStateChangeListener(screenReaderChanged)
-        // What changed while the activity was stopped and is no configuration change.
-        configure()
+        // What changed while the activity was stopped and is no configuration change. Made just now, read() told it,
+        // and the folds start: both after the first traversal (a message behind it), with the window read again for
+        // a fold that changed by then. Where only the subscription tells the fold, it starts now.
+        // Defer WindowInfoTracker initialization past the first frame on devices without a hinge sensor.
+        if (fresh && !foldsOn) root.post { if (nativeStarted) { foldsOn = true; folds.start(); configure(); window() } }
+        else { foldsOn = true; folds.start(); configure() }
         natives?.lifecycle?.event(ViewLifecycle.START)
         // Retire stale HTTP pools and unhide before `view.running(true)` pumps the first resumed frame.
         Exact.hidden(false)
@@ -904,7 +936,7 @@ open class ExactActivity : Activity() {
     override fun onResume() {
         super.onResume()
         window()
-        configure()
+        if (fresh) fresh = false else configure()
         nativeResumed = true
         pictureAwaitingResume = null
         picture.pageReady()
@@ -957,7 +989,7 @@ open class ExactActivity : Activity() {
 
     override fun onDestroy() {
         picture.destroy()
-        folds.stop()
+        if (foldsOn) folds.stop()
         accessibility.removeAccessibilityStateChangeListener(accessWatch)
         requests.destroy()
         release()
@@ -1042,6 +1074,11 @@ open class ExactActivity : Activity() {
             // The update store's origin and directory (LLP 1030.006 D7); a production bake ignores both.
             "x_update_origin", "x_update_dir").forEach { k ->
             intent.getStringExtra(k)?.let { android.system.Os.setenv("EXACT_" + k.removePrefix("x_").uppercase(), it, true) }
+        }
+        if (intent.getStringExtra("x_agent") == "1") {
+            val tz = intent.getStringExtra("x_agent_time_zone")?.ifEmpty { null } ?: "UTC"
+            android.system.Os.setenv("TZ", tz, true)
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(tz))
         }
         // A move may carry layers' tracks ([applyMove]), so a row coming into view starts its animations without a
         // paint, and exact2 paints only by the frame new rows can show (movetracks=0: a paint within six moves).

@@ -27,7 +27,7 @@ extension NodeView {
         #if os(macOS)
         return accessibilityVisible && !accessibilityHiddenByProp
         #else
-        guard !authoredLine.contains(where: { $0.props["accessibilityElementsHidden"] == "true" }) else { return false }
+        guard !authoredAriaHidden else { return false }
         if accessibilityVisible && !accessibilityElementsHidden { return true }
         guard accessibilityExposed, !authoredInert else { return false }
         return presenter?.navigation.tipItem(self)?.0.isEnabled == true || projectedReorderResponder(accessibility: true) != nil
@@ -129,7 +129,7 @@ extension NodeView {
     }
 
     func inlineName(_ run: InlineText, text: NSString) -> String {
-        referencedLabel(run.props["accessibilityLabelledBy"]) ?? run.props["accessibilityLabel"].flatMap { $0.isEmpty ? nil : $0 } ?? visibleInlineText(in: run.range, source: text)
+        referencedLabel(run.props["accessibilityLabelledBy"]) ?? run.props["accessibilityLabel"].flatMap { $0.isEmpty ? nil : $0 } ?? spokenInlineText(in: run.range, source: text)
     }
 
     func hasReferencedAction(from run: UInt32? = nil) -> Bool {

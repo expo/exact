@@ -87,7 +87,7 @@ mod number;
 mod painter;
 mod pan_release;
 mod picker;
-mod pointer;
+pub(crate) mod pointer;
 mod present;
 mod reader_selection;
 mod replacement;
@@ -257,9 +257,8 @@ pub struct Presenter<D: DataSource> {
     /// Nothing shows the session, so its data module activates with no
     /// pixel ([`Presenter::activate_unshown`]), until a frame is displayed.
     unshown: bool,
-    /// A launch share's copies ([`Presenter::launch_share`]), until storage
-    /// is configured.
-    launch_share: Option<(exact_runner::share_in::Claimed, crate::picker::Held)>,
+    /// Documents and share files waiting for data activation.
+    pending_launch: picker::PendingLaunch,
     /// Why the data module did not activate ([`Presenter::activation_error`]).
     activation_failed: Option<String>,
     dev: Option<crate::fetch::Poller>,
@@ -370,18 +369,17 @@ pub struct Presenter<D: DataSource> {
     /// Where the pointer last moved for hover (`hover_at`): a frame that
     /// moves content under it hovers again there (`follow_pointer`).
     hover_point: Option<(f32, f32)>,
-    /// The node holding the pointer's `pointerdown` until it lifts: the innermost hearing a pointer event, which hears the moves.
+    /// The node holding the pointer's `pointerdown` until it lifts.
     pointer_held: Option<exact_kernel::NodeKey>,
     /// Where the last pointer press was, its `clientX`/`clientY` (LLP 1021 D2).
     pub(crate) press_point: Option<(f32, f32)>,
-    /// The nodes from the held one up that hear `pointerdown` or
-    /// `pointerup`, innermost first: each hears the up.
+    /// Bubbling path from `pointer_held` up for `pointerdown`/`pointerup`/`pointercancel`.
     pointer_path: Vec<exact_kernel::NodeKey>,
-    /// During a pointer or wheel walk, a retired contact is cancelled when it
-    /// ends so no other walk runs inside it ([`Presenter::retire_pointer`]).
+    /// During a pointer or wheel walk, defer retired-contact cancel until it ends.
     pointer_walking: bool,
-    /// The held pointer's buttons as DOM counts them: 1 primary, 2 secondary, 4 middle (review b5-b 1).
+    /// Held primary pointer buttons (DOM bits) and active multi-touch contacts (#3002).
     pointer_buttons: u8,
+    pointers: pointer::Contacts,
     pub(crate) pads: crate::surfaces::controls::PadRoute,
     pub(crate) control_bindings: BTreeMap<(u32, u32), crate::surfaces::ControlBinding>,
     pub(crate) control_contact: Option<(ViewId, f32, f32)>,
@@ -737,6 +735,7 @@ impl<D: DataSource> Presenter<D> {
             pointer_path: Vec::new(),
             pointer_walking: false,
             pointer_buttons: 0,
+            pointers: pointer::Contacts::default(),
             control_contact: None,
             pads: Default::default(),
             control_bindings: BTreeMap::new(),
@@ -775,7 +774,7 @@ impl<D: DataSource> Presenter<D> {
             module: None,
             painted: false,
             unshown: false,
-            launch_share: None,
+            pending_launch: Default::default(),
             activation_failed: None,
             dev: None,
             waiting: None,
@@ -988,6 +987,7 @@ impl<D: DataSource> Presenter<D> {
         self.sync_split();
         let top = self.stage_top();
         self.sync_stage();
+        self.sync_owners();
         // A resource refused, a request or a send failed (LLP 1142 D4): on
         // stderr as well as in the journal. The runner queues none unless it
         // measures, so a production binary prints none.
@@ -1098,10 +1098,10 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         // Socket frames of the commits that stood (LLP 1016.000 D7).
-        let executor = &self.executor;
+        let ex = &self.executor;
         self.host
             .runner_mut()
-            .publish_sockets(|batch| executor.socket(batch));
+            .publish_sockets(|b| ex.socket(b), |t, k, m| ex.fail_socket(t, k, m));
         let commands = self.host.take_commands();
         self.view_transition(&commands, top);
         if let Some(op) = self.host.router_op() {

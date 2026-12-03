@@ -211,7 +211,6 @@ test.each(['message', 'beforeunload', 'midimessage'])('%s registrations end with
   try {
     await page.goto(server.url.href);
     const result = await page.evaluate(async kind => {
-      globalThis.__exactRender = true;
       const rt = await import('/host/web-js/rt.js');
       rt.clock.agent = true;
       const { commitGuestOrigin } = await import('/host/web-js/navigation.js');
@@ -703,6 +702,112 @@ test.each([['not pending', false], ['pending', true]])('resource pending state r
   } finally { await browser.close(); server.stop(true); }
 }, 30000);
 
+// A page rendered for one location and opened at another may not fit the view: the adoption commit is refused and the
+// boot builds afresh in the same turn, reading the same root resources (mount.js). The boot asks at the arguments the
+// page did not answer, and hears the call the refused commit made in place of making it again (resources.js `unheard`).
+test.each([['at once', false, ['x', 'x']], ['later', true, ['x']]])('the boot after an abandoned adoption asks a resource at its arguments (answers %s)', async (_, later, calls) => {
+  const server = runtimeServer(), browser = await suiteBrowser(), page = await browser.newPage();
+  try {
+    await page.goto(server.url.href);
+    expect(await page.evaluate(async later => {
+      document.getElementById('exact-root').innerHTML = '<p>rendered</p>';
+      const checkpoint = document.createElement('script');
+      checkpoint.type = 'application/vnd.exact.checkpoint';
+      checkpoint.textContent = JSON.stringify({ location: '/', answers: [] });
+      document.head.append(checkpoint);
+      await import('/host/web-js/page-checkpoint.js'); // a rendered page's entry links its reader (build.mjs)
+      const rt = await import('/host/web-js/rt.js'), asked = [], answers = [];
+      rt.data.answer = (_source, [q]) => {
+        asked.push(q);
+        if (!later) return { v: `items for ${q}` };
+        const answer = Promise.withResolvers();
+        answers.push(() => answer.resolve(`items for ${q}`));
+        return { promise: answer.promise };
+      };
+      // settled for "" as the page was rendered, and read at "x"
+      const items = rt.res('items', 'items', () => ['x'], 'items for ', [''], 's', undefined, true);
+      rt.mount(root => { items(); rt.h(root, 'div', 0, null, 'rendered'); });
+      const booted = [items(), items.p()];
+      for (const answer of answers) answer();
+      while (rt.inflight.n) await new Promise(resolve => setTimeout(resolve, 10));
+      return { abandoned: rt.journal.some(l => l.includes('adoption abandoned')), asked, booted, shown: items() };
+    }, later)).toEqual({ abandoned: true, asked: calls, booted: [later ? 'items for ' : 'items for x', later], shown: 'items for x' });
+  } finally { await browser.close(); server.stop(true); }
+}, 30000);
+
+// Adoption refused after `scope(() => f(root))` returns (here by `mount`'s trailing-rows check) must end that view
+// before rollback flushes; otherwise its effects read a dirty resource outside any commit, take the `unheard` answer
+// into an unsent ticket and leave the boot pending forever.
+test.each([
+  ['abandoned by trailing list rows', 1280, true],
+  ['adopted when list length matches', 390, false],
+])('adoption %s ends only a refused view and settles its resource', async (_, width, abandoned) => {
+  const server = runtimeServer(), browser = await suiteBrowser();
+  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  try {
+    await page.goto(server.url.href);
+    const result = await page.evaluate(async abandoned => {
+      document.getElementById('exact-root').innerHTML =
+        '<div><!----><div>Row 0</div><div>Row 1</div><div>Row 2</div><!----><div>current true pending false text for 390</div></div>';
+      const checkpoint = document.createElement('script');
+      checkpoint.type = 'application/vnd.exact.checkpoint';
+      checkpoint.textContent = JSON.stringify({
+        location: '/', answers: [['estimate', 'estimateFor', [390], { r: ['for 390'] }]], pending: [], readers: [],
+      });
+      document.head.append(checkpoint);
+      await import('/host/web-js/page-checkpoint.js');
+      const rt = await import('/host/web-js/rt.js'), asked = [], resolvers = [];
+      rt.data.reserved = { exactViewport: () => [window.innerWidth] };
+      rt.data.answer = (_source, [w]) => {
+        asked.push(w);
+        const answer = Promise.withResolvers();
+        resolvers.push(suffix => (answer.resolve([`for ${w}${suffix}`]), answer.promise));
+        return { promise: answer.promise };
+      };
+      const viewport = rt.res('viewport', 'exactViewport', () => [], undefined, undefined, '{n}', undefined);
+      const estimate = rt.res('estimate', 'estimateFor', () => [viewport()[0]], undefined, undefined, '{s}', ['']);
+      let ended = 0, effectRuns = 0;
+      rt.mount(root => {
+        rt.onEnd(() => ended++);
+        const col = rt.h(root, 'div', 0, null, 0);
+        rt.each(col, () => (viewport()[0] < 600 ? [0, 1, 2] : [0]), i => i(), (p, item) => {
+          rt.h(p, 'div', 0, null, `Row ${item()}`);
+        }, true);
+        const label = rt.h(col, 'div', 0, { 'data-testid': 'estimate' }, 0);
+        rt.P(label, 'text', () => {
+          effectRuns++;
+          return `current ${estimate.c()} pending ${estimate.p()} text ${estimate()[0]}`;
+        });
+      });
+      const shown = () => document.querySelector('[data-testid="estimate"]')?.textContent;
+      const settle = async suffix => { await Promise.all(resolvers.splice(0).map(finish => finish(suffix))); };
+      const afterMount = {
+        abandoned: rt.journal.some(l => l.includes('adoption abandoned') && l.includes('more rows than its items')),
+        adopted: rt.journal.some(l => l.endsWith(' adopted the document')),
+        ended, effectRuns, asked: [...asked], current: estimate.c(), pending: estimate.p(), text: shown(),
+        ...(abandoned ? { inflight: rt.inflight.n } : {}),
+      };
+      await settle('');
+      const afterReply = {
+        text: shown(), current: estimate.c(), pending: estimate.p(), asked: [...asked],
+        effectRuns, replied: rt.journal.some(l => / reply \d+;/.test(l)),
+      };
+      if (abandoned) {
+        rt.commit(() => rt.R(estimate));
+        await settle(' refreshed');
+      }
+      return { afterMount, afterReply, afterRefresh: { text: shown(), effectRuns, ended } };
+    }, abandoned);
+    expect(result.afterMount).toEqual(abandoned
+      ? { abandoned: true, adopted: false, ended: 1, effectRuns: 2, asked: [1280], current: false, pending: true, inflight: 1, text: 'current false pending true text for 390' }
+      : { abandoned: false, adopted: true, ended: 0, effectRuns: 1, asked: [], current: true, pending: false, text: 'current true pending false text for 390' });
+    expect(result.afterReply).toEqual(abandoned
+      ? { text: 'current true pending false text for 1280', current: true, pending: false, asked: [1280], effectRuns: 3, replied: true }
+      : { text: 'current true pending false text for 390', current: true, pending: false, asked: [], effectRuns: 1, replied: false });
+    if (abandoned) expect(result.afterRefresh).toEqual({ text: 'current true pending false text for 1280 refreshed', effectRuns: 5, ended: 1 });
+  } finally { await browser.close(); server.stop(true); }
+}, 30000);
+
 test.each([
   ['derive', false], ['derive', true], ['source', false], ['source', true],
 ])('a list element first asked in a refused commit is asked again (refusal: %s, existing pending: %s)', async (refuseAt, initiallyPending) => {
@@ -1010,7 +1115,7 @@ test.each(['pending', 'resume', 'resume-refreeze', 'refused', 'skipped'])('freez
         rt.hd(root, {headTitle: () => `${pageFact()[0]} ${feed()}`});
         const label = text => parent => {
           const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-          el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+          el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
         };
         rt.when(root, changed, label('After'), label('Before'));
       });

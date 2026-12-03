@@ -3,11 +3,13 @@
 Counts what an app hands the render server as it scrolls text, pictures, colours and effects, on an iOS simulator,
 against a UIKit twin of each screen (LLP 1144 D6, D7). The counts come from the scroll-feel recorder's render
 inventories (`host/apple/feel/render.m`; `host/apple/feel/README.md`, "Render inventories"). They are structure, not
-time: how long the render server takes is a phone's to measure (LLP 1144 D8).
+time, and the simulator's render server's own instructions over each fling weigh them ("The render server's
+instructions"); how long the render server takes is a phone's to measure (LLP 1144 D8).
 
 ```sh
 bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--check] [--walk]
 bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]
+bun bench/scroll-render/run.mjs server [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--launches 3] [--trace] [--against <server.json>]
 bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]
 bun bench/scroll-render/run.mjs images [--sim <udid>] [--bundle <Duo Lab.app>]
 ```
@@ -24,15 +26,19 @@ from `uikit/App.swift` with `swiftc`, installs both, and writes everything to a 
 the text, and the pictures `fixture/pictures.swift` makes into `assets/pictures/` when they are missing or older
 than it, the same bytes on every run. The UIKit twin is built as a hand-built app would be: a plain `scroll` is a
 `UIScrollView` of views, a virtualized list a `UICollectionView` list whose cells are reused by kind of row, an
-inset-grouped list one that spans the window with its rows in the cells' layout margins, a material a
-`UIVisualEffectView`, a text shadow an `NSShadow`, and each picture is loaded once and shared by the rows that show
-it. Its other screens lie within the safe area's sides, as Exact's root does. A twin may build fewer layers; that
-difference is what the bench exists to show. Each launch gets its case from the bench: Exact reads
+inset-grouped list one that spans the window with its rows in the cells' side margins and 15 pt from their top and
+bottom, where the list's own cells put their content, a material a `UIVisualEffectView`, a text shadow an `NSShadow`,
+and each picture is loaded once and shared by the rows that show it. Its other screens lie within the safe area's
+sides, as Exact's root does. A twin may build fewer layers; that difference is what the bench exists to show. Each
+launch gets its case from the bench: Exact reads
 `app:/data/case.json`, which the bench writes into its container, and the twin reads `SCROLL_RENDER_CASE` from its
-environment. The twins compare the same screen only where they lay it out alike, so a run fails where a row's text at
-the top of a case has another x or width in one app than in the other. Heights are not compared: Exact sets a wrapped
-paragraph's lines closer together than UIKit does, and its inset-grouped rows stand 15 pt further from their cells'
-top and bottom (QUEUE.md), which are Exact's differences to show, not the twin's to copy.
+environment. Exact keeps no answer of that read (`transient`): a launch that began on the case before it would change
+that case's rows into its own, and such a row can keep layers a row made new does not have. So Exact shows a placeholder
+until the read answers, and a launch at rest is read from its first inventory that shows a scroller, or after 5 s as
+the screen it is. The twins compare the same screen only where they lay it out alike, so a run fails where a row's text at
+the top of a case has another x or width in one app than in the other. Heights are not compared: Exact gives every
+line of a row that says no size UIKit's body pitch, and a `UILabel` leaves that leading off its first line, so
+Exact's row is 1.67 pt the taller.
 
 ## The cases
 
@@ -73,6 +79,37 @@ For each case and app, two launches outside the agent, so no frame sampler runs 
   version. One that does not is launched and flung once more, and the report keeps both attempts.
 
 A case whose launch, request or touch fails is reported unmeasured with the error, and the run goes on.
+
+## The render server's instructions
+
+On the simulator the render server runs in the simulator's `backboardd`, a process of the bench's own user, and
+`server.mjs` reads its threads' instruction counts through `proc_pidinfo`, without root (LLP 1144 D8, "The simulator's
+render server, counted"). Over each fling the bench counts its display threads (`com.apple.coreanimation.display.*`),
+which prepare each frame by walking every layer of each app's tree and encode it in Metal, and its commit thread
+(`com.apple.coreanimation.render-server`), which applies the apps' commits, each divided by the recorder's updates.
+The threads are read a second before the fling, with the app settled, as the fling is marked and as its mark ends. A
+launch whose display threads count more than a frame's worth (`STILL_LIMIT`) in that second, or whose threads cannot
+be read, says why and has no counts; its fling still qualifies on its structure. A case's line prints each app's
+counts, and the ratio line Exact's over UIKit's. They are not held in the baseline: about one launch in twenty reads
+7% to 30% off its case's others, so comparing two builds takes about three runs of each. A count is the render
+server's CPU work, not its time, and leaves out the Mac's GPU, which fills, blends and tone-maps the simulator's
+frames.
+
+`server` is for digging in (LLP 1144 D8, "Digging in"): it launches each case's fling `--launches` times in each app
+(three by default), without the walk at rest, and prints each case's display threads, commit thread and the rest of
+`backboardd` (its dispatch workers, which submit Metal's command buffers and take touches, and its main thread) an
+update, as a median and range, and Exact's medians over UIKit's. It writes `server.json`, which a run on another build
+takes with `--against` to print its medians beside these, as a change. `--trace` adds one launch in each app under a
+System Trace (Instruments), which counts the frames the display threads drew over the fling, by Core Animation's own
+trace events, beside the recorder's updates; the trace's work inflates that launch's counts, so they are not used.
+Each launch whose fling qualifies then reads which kinds of layer the screen draws (the inventory's `kinds`: materials,
+text, borders, gradients and the rest), settled, after its counts are taken, and a case keeps the read of the first
+launch its medians count. The ratio line is printed only where both twins have that read and, if UIKit's shows a
+material, Exact's shows one too; otherwise the line says why, `server.json` keeps both medians, and the job exits 1.
+A material is only ever a layer of its own, so one missing from the read is missing from the screen. Text, borders,
+gradients and shapes can be painted into another layer's pixels, so a kind UIKit's read shows and Exact's does not is
+noted beside the ratio. `--against` names each kind one build's read shows and the other's does not, and says when
+either read is missing.
 
 ## Qualifying a case
 

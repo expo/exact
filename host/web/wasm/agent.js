@@ -252,7 +252,7 @@ export function agentInputReady() {
     return Promise.resolve();
   }
   return loadOnce(host, "agentInputLoading", () => loadAfterPaint("./agent-input.js", "agentInput").then((helpers) => {
-    ({guestOutline: host.guestOutline, guestTap: host.guestTap, guestType: host.guestType, reveal: host.reveal, backButton: host.backButton, viewBox: host.viewBox, textBaseline: host.textBaseline, layoutBoxes: host.layoutBoxes, scrollRange: host.scrollRange, selectAll: host.selectAll, typeControl: host.typeControl, glidesSettled: host.glidesSettled, scrollsSeen: host.scrollsSeen} = helpers);
+    ({guestOutline: host.guestOutline, guestTap: host.guestTap, guestType: host.guestType, reveal: host.reveal, backButton: host.backButton, viewBox: host.viewBox, textBaseline: host.textBaseline, layoutBoxes: host.layoutBoxes, scrollRange: host.scrollRange, selectAll: host.selectAll, typeControl: host.typeControl, typeRefusal: host.typeRefusal, glidesSettled: host.glidesSettled, scrollsSeen: host.scrollsSeen} = helpers);
     helpers.watchGlides?.();
     // a scroller gliding on its own holds `clock settle` (agent-input.js)
   }));
@@ -337,7 +337,13 @@ function agentReply(request) {
     // the agent's clock presents no frame, but lends it to the wall for a live window (LLP 1079 D4)
     switch (request.op) {
       case "state": {
-        const st = ask(request);
+        // Each live password input's text, which the runner masks in its reply: typed text no binding holds is the DOM's.
+        const passwords = [];
+        for (const el of views.values()) {
+          // Match the TextEncoder conversion of the input event's text at the wasm boundary.
+          if (el instanceof HTMLInputElement && el.type === "password" && el.value) passwords.push(el.value.toWellFormed());
+        }
+        const st = ask({ ...request, passwords });
         if (st.error) {
           return st;
         }
@@ -491,6 +497,9 @@ function agentReply(request) {
           return batch.error == null ? tagged({ dropped: true }) : { error: batch.error };
         }
         if (request.faults) {
+          if ("hold" in request.faults || "release" in request.faults) {
+            return { error: "hold fetch / release fetch is not supported on the wasm web host; use the JS web host or a native host" };
+          }
           if ("failSource" in request.faults || "passSource" in request.faults || "answerSource" in request.faults) return tagged(ask(request));
           return loadAfterPaint("./faults.js", "faults").then((m) => tagged(m.faultOp(request.faults)));
         }
@@ -631,7 +640,7 @@ function agentReply(request) {
             ...batch.error ? { error: batch.error } : {}
           };
         }
-        return typedControl(frame) && request.key == null ? host.typeControl(frame, request, inertAncestor, settleValue) : frame instanceof HTMLIFrameElement ? host.guestType(frame, request) : { guest: false };
+        return typedControl(frame) && request.key == null ? host.typeControl(frame, request, inertAncestor, settleValue) : host.typeRefusal(frame, request, inertAncestor) ?? (frame instanceof HTMLIFrameElement ? host.guestType(frame, request) : { guest: false });
       }
       case "clock": // then the offset at the new virtual date, in case it crossed a DST change (LLP 1069.007 D2)
       return clock(request).then((r) => {

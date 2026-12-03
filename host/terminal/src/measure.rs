@@ -256,7 +256,7 @@ fn layout<const PAINT: bool>(
     let mut offset = 0;
     for index in 0..runs.len() {
         clusters(text(index), |cluster| {
-            let glyph = cell(cluster, index);
+            let glyph = cell(cluster, index, &runs[index]);
             if out.limit.is_none() {
                 out.cluster(glyph);
             } else {
@@ -316,7 +316,7 @@ pub(crate) fn visit_preserved(
                 col = 0;
                 return;
             }
-            let glyph = cell(cluster, run);
+            let glyph = cell(cluster, run, source);
             if glyph.text == "\t" {
                 for _ in 0..tab_stop(col) {
                     each(row, col, " ", 1, run);
@@ -330,8 +330,12 @@ pub(crate) fn visit_preserved(
     }
 }
 
-fn cell(cluster: &str, run: usize) -> Cluster<'_> {
-    let (text, cols) = if matches!(cluster, "\n" | "\r\n") {
+fn cell<'a>(cluster: &'a str, run: usize, source: &TextRun<'_>) -> Cluster<'a> {
+    let (text, cols) = if source.inline.is_some() {
+        // An image in the text (LLP 1011.002) is not drawn in cells: its
+        // run's U+FFFC takes no column, and a line may still break at it.
+        (cluster, 0)
+    } else if matches!(cluster, "\n" | "\r\n") {
         ("\n", 0)
     } else if matches!(cluster, "\u{ad}" | "\u{200b}") {
         (cluster, 0)
@@ -384,6 +388,7 @@ pub(crate) fn button_lines(
         text: text.into(),
         style: exact_kernel::text::TextStyle::from_style(&style.title),
         edges: Default::default(),
+        clone_edges: Default::default(),
         inline: None,
     }];
     let (limit, min) = match width {
@@ -468,6 +473,18 @@ impl TextMeasurer for CellMeasurer {
     fn height_free(&self) -> bool {
         true
     }
+
+    /// An image in the text is on no line here, so its frame is empty
+    /// (LLP 1011.002 D2).
+    fn inline_boxes(
+        &mut self,
+        _stamp: &ParagraphStamp,
+        request: &TextMeasureRequest<'_>,
+        origins: &mut Vec<(f32, f32)>,
+    ) {
+        let images = request.runs.iter().filter(|run| run.inline.is_some());
+        origins.extend(images.map(|_| (f32::NAN, f32::NAN)));
+    }
 }
 
 #[cfg(test)]
@@ -533,6 +550,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             assert_layout(&runs, &paragraph, Some(limit), false, &expected);
@@ -604,12 +622,14 @@ mod tests {
                         text: text[..split].into(),
                         style: paragraph.strut,
                         edges: Default::default(),
+                        clone_edges: Default::default(),
                         inline: None,
                     },
                     TextRun {
                         text: text[split..].into(),
                         style: second,
                         edges: Default::default(),
+                        clone_edges: Default::default(),
                         inline: None,
                     },
                 ];
@@ -634,6 +654,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             for mode in [
@@ -672,12 +693,14 @@ mod tests {
                         text: text[..split].into(),
                         style: paragraph.strut,
                         edges: Default::default(),
+                        clone_edges: Default::default(),
                         inline: None,
                     },
                     TextRun {
                         text: text[split..].into(),
                         style: second,
                         edges: Default::default(),
+                        clone_edges: Default::default(),
                         inline: None,
                     },
                 ];
@@ -716,6 +739,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             for mode in [
@@ -756,6 +780,7 @@ mod tests {
             text: "👩🏽‍💻\u{200b}é界".into(),
             style: paragraph.strut,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         assert_layout(
@@ -774,6 +799,7 @@ mod tests {
             text: text.into(),
             style: paragraph.strut,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         });
         for space in [
@@ -814,6 +840,7 @@ mod tests {
                 text: text.as_str().into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             for white_space in [WhiteSpace::Normal, WhiteSpace::Nowrap, WhiteSpace::PreLine] {
@@ -830,6 +857,7 @@ mod tests {
                     text: text.as_str().into(),
                     style: paragraph.strut,
                     edges: Default::default(),
+                    clone_edges: Default::default(),
                     inline: None,
                 }];
                 paragraph.white_space = WhiteSpace::Normal;
@@ -845,6 +873,7 @@ mod tests {
             text: "".into(),
             style: TextStyle::from_style(&style),
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         for width in [
@@ -884,6 +913,7 @@ mod tests {
                     text: text.into(),
                     style: TextStyle::from_style(&style),
                     edges: Default::default(),
+                    clone_edges: Default::default(),
                     inline: None,
                 });
                 for (space, wrapping) in [
@@ -1170,6 +1200,7 @@ mod tests {
             text: text.into(),
             style: TextStyle::from_style(&style),
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         });
         for (white_space, limit, clamp, expected) in [
@@ -1225,6 +1256,7 @@ mod tests {
                 text: text.as_str().into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             for white_space in [
@@ -1262,6 +1294,7 @@ mod tests {
             text: "XX\u{feff}YY".into(),
             style: paragraph.strut,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         for white_space in [WhiteSpace::Normal, WhiteSpace::Pre, WhiteSpace::PreWrap] {
@@ -1283,6 +1316,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             let lines = wrap(&runs, &paragraph, Some(4), false);
@@ -1312,6 +1346,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             let lines = wrap(&runs, &paragraph, Some(4), false);
@@ -1337,6 +1372,7 @@ mod tests {
                 text: source.as_str().into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             let lines = wrap(&runs, &paragraph, Some(4), false);
@@ -1367,6 +1403,7 @@ mod tests {
             text: "A\r\nB".into(),
             style: paragraph.strut,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         let lines = wrap(&runs, &paragraph, Some(80), false);

@@ -107,6 +107,7 @@ fn raw_symbols_prerender_as_nonfetching_decorative_images() {
     assert_eq!(doc.matches("src=\"data:image/svg+xml,").count(), 3, "{doc}");
     assert!(!doc.contains("src=\"symbol:"), "{doc}");
     assert_eq!(doc.matches("width='28' height='28'").count(), 3, "{doc}");
+    assert!(!doc.contains("--exact-symbol-mask"), "{doc}");
     assert_eq!(
         doc.matches("<img alt data-symbol-path ").count(),
         3,
@@ -123,13 +124,74 @@ fn a_role_prerenders_at_the_size_it_paints() {
     assert!(doc.contains("width='24' height='24'"), "{doc}");
 }
 
+/// A served symbol's mask is `symbolMask`'s text (symbol-geometry.js) for the
+/// weight and direction its tree says: an ancestor's weight, a native button's
+/// (500, and 400 in a menu), a mirrored role under `rtl`. A fit that keeps the
+/// natural size is written too, and a viewBox is read as `symbolBox` reads it.
+#[test]
+fn a_document_writes_masks_from_the_symbols_and_their_tree_styles() {
+    let doc = document(
+        r#"component App
+  state n = 0
+  action go
+    n = n + 1
+  view
+    column font-size=24
+      image "symbol:add"
+      column font-weight=700
+        image "symbol:add"
+        button press=go aria-label="Add"
+          image "symbol:add"
+        column role="menu"
+          button press=go aria-label="More"
+            image "symbol:add"
+      image "symbol:play-fill"
+      row direction="rtl"
+        image "symbol:forward-chevron"
+      image "symbol:icon||-2.1 1.8 13.3 24|M0 0H13V24H0Z;M1 1H3V4H1Z|" object-fit="none"
+      image "symbol:add" object-fit="scale-down"
+      image "symbol:icon||0 0 13 24,|M0 0H13V24H0Z|"
+"#,
+    );
+    // Each mask's SVG, inside its root element.
+    let masks: Vec<_> = doc
+        .split("--exact-symbol-mask:url(&quot;data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20")
+        .skip(1)
+        .map(|s| s.split_once("%3C%2Fsvg%3E&quot;);").unwrap().0)
+        .collect();
+    assert_eq!(masks.len(), 9, "{doc}");
+    let add = |width: &str| {
+        format!("width%3D%2228.799999999999997%22%20height%3D%2228.799999999999997%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M12%205v14M5%2012h14%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%22{width}%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E")
+    };
+    assert_eq!(masks[..4], ["1.85", "2.6", "2.1", "1.85"].map(add));
+    assert!(masks[4].contains("fill-rule%3D%22evenodd%22"), "{doc}");
+    assert!(
+        masks[5].contains("translate(24%200)%20scale(-1%201)"),
+        "{doc}"
+    );
+    let path = |d: &str| {
+        format!("%3Cpath%20d%3D%22{d}%22%20fill%3D%22black%22%20fill-rule%3D%22nonzero%22%2F%3E")
+    };
+    let [outer, inner] = ["M0%200H13V24H0Z", "M1%201H3V4H1Z"].map(path);
+    let boxed = "viewBox%3D%22-2.1%201.8%2013.3%2024%22%3E";
+    assert_eq!(masks[6], format!("{boxed}{outer}{inner}"));
+    assert_eq!(masks[7], masks[0]);
+    let fits: Vec<_> = doc.split("&quot;);--exact-").skip(1).collect();
+    assert!(fits[0].starts_with("symbol-fit:13.3px 24px;"), "{doc}");
+    let least = "tint-fit:min(100%,28.799999999999997px) min(100%,28.799999999999997px);";
+    assert!(fits[1].starts_with(least) && fits.len() == 2, "{doc}");
+    // A comma after the fourth number is a fifth word to the browser, so the box is the square.
+    let square = "width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%3E";
+    assert_eq!(masks[8], format!("{square}{outer}"));
+}
+
 #[test]
 fn images_decode_asynchronously_with_their_loading_and_hero_attributes() {
     let host = host(
         r#"component App
   view
     column
-      image "assets/hero.png" alt="Hero"
+      image "assets/hero.png" alt="Hero" -exact-tint-color="currentcolor"
       image "assets/ordinary.png" alt="Ordinary"
       for name in ["a", "b"] key=name
         image `assets/${name}.png` alt=name
@@ -156,7 +218,17 @@ fn images_decode_asynchronously_with_their_loading_and_hero_attributes() {
         assert_eq!(image.contains("fetchpriority=\"high\""), hero, "{image}");
     }
     assert_eq!(doc.root.matches("decoding=").count(), images.len());
-    assert_eq!(doc.hero_image.unwrap().src, "assets/hero.png");
+    // A tinted hero is fetched in CORS mode, as its mask is, and so is its preload.
+    assert_eq!(
+        images
+            .iter()
+            .map(|image| image.contains("crossorigin"))
+            .collect::<Vec<_>>(),
+        [true, false, false, false]
+    );
+    let hero = doc.hero_image.unwrap();
+    assert_eq!(hero.src, "assets/hero.png");
+    assert!(hero.preload().unwrap().contains(" crossorigin"), "{hero:?}");
 }
 
 fn caltrain() -> (Host<caltrain_data::Caltrain>, String) {
@@ -348,6 +420,208 @@ component App
         );
     }
     assert!(!tag("link").contains("href"), "{}", tag("link"));
+}
+
+/// A served node is a Tab stop where the JavaScript target's emitter makes it one (`tab_stop`), as adoption keeps
+/// the served attribute: a box that hears a press is, a `select` that hears a key is one already, and the first
+/// root, which hears keys with nothing focused, is none for a key (docs/contract-grammar.md, "Keys").
+#[test]
+fn a_served_node_is_a_tab_stop_as_the_emitter_makes_it_one() {
+    let src = r#"
+component App
+  action heard(key: string)
+  action pressed
+  view
+    column key=heard testId="root"
+      column press=pressed testId="pressed"
+        text "Press"
+      column key=heard testId="keyed"
+        text "Keys"
+      select value="one" key=heard testId="pick" aria-label="Pick"
+        option "One" value="one"
+"#;
+    let doc = document(src);
+    let tag = |test_id: &str| {
+        let at = doc.find(&format!("data-testid=\"{test_id}\"")).unwrap();
+        let start = doc[..at].rfind('<').unwrap();
+        doc[start..at + doc[at..].find('>').unwrap() + 1].to_owned()
+    };
+    assert!(!tag("root").contains("tabindex"), "{}", tag("root"));
+    for stop in ["pressed", "keyed"] {
+        assert!(tag(stop).contains(" tabindex=\"0\""), "{}", tag(stop));
+    }
+    assert!(!tag("pick").contains("tabindex"), "{}", tag("pick"));
+    let pressed = document(
+        "component App\n  action pressed\n  view\n    column press=pressed\n      text \"x\"\n",
+    );
+    assert!(
+        pressed.starts_with("<div")
+            && pressed[..pressed.find('>').unwrap()].contains(" tabindex=\"0\""),
+        "{pressed}"
+    );
+}
+
+/// The JavaScript runtime's document carries a bound `autofocus` as that runtime keeps it (focus.js
+/// `autofocusProp`), so the browser focuses the served field at load; the wasm glue's document leaves it out.
+#[test]
+fn a_javascript_document_carries_a_bound_autofocus() {
+    let src = r#"
+component App
+  state focus = "input"
+  view
+    column
+      input type="text" value="" autofocus=(focus == "input")
+      button autofocus=(focus == "submit")
+        text "Go"
+"#;
+    let host = host(src, Says(""), "/");
+    let tables = exact_web::document::NodeTables::default();
+    let js = exact_web::document::project_for_js_with(host.runner(), Some(&tables)).unwrap();
+    let tag = |name: &str| {
+        let at = js.root.find(&format!("<{name}")).unwrap();
+        js.root[at..at + js.root[at..].find('>').unwrap() + 1].to_owned()
+    };
+    assert!(tag("input").contains(" autofocus"), "{}", tag("input"));
+    assert!(!tag("input").contains("data-autofocus"), "{}", tag("input"));
+    assert!(!tag("button").contains(" autofocus"), "{}", tag("button"));
+    assert!(
+        tag("button").contains(" data-autofocus=\"false\""),
+        "{}",
+        tag("button")
+    );
+    assert!(!document(src).contains("autofocus"), "{}", document(src));
+}
+
+/// The JavaScript runtime's document carries the anchors that runtime keeps (mount.js `range`, `each`): around the
+/// nodes of an `if`, a `match` and a `for`, and around a row of anything but one element. The wasm glue's document
+/// has none.
+#[test]
+fn a_javascript_document_carries_its_region_anchors() {
+    let src = r#"
+component App
+  state shown = true
+  state hidden = false
+  state picked = some("a")
+  state rows = ["a", "b"]
+  view
+    column
+      if shown
+        column
+          if hidden
+            text "never"
+          text "first"
+          match picked
+            case some(p)
+              text p
+            case none
+              text "none"
+          for r in rows key=r
+            text r
+            text "after"
+          for r in rows key=r
+            text r
+"#;
+    let root = javascript_root(src);
+    assert_eq!(
+        shape(&root),
+        // The outer `if`; the empty one; the `match`; the two-element rows in their list; the one-element rows.
+        "e(ce(cc e() ce()c c ce()e()c ce()e()c c c e()e() c)c)".replace(' ', ""),
+        "{root}"
+    );
+    assert!(!document(src).contains("<!--"), "{}", document(src));
+}
+
+/// A virtualized list's mounted rows and the fixed children before and after them carry their regions' anchors
+/// too, and the window of rows between fixed children has the two the runtime keeps around it (list.js): around
+/// no row as well.
+#[test]
+fn a_javascript_document_carries_the_anchors_inside_a_virtualized_list() {
+    const LIST: &str = r#"
+component App
+  state shown = true
+  state items = ["a"]
+  view
+    list virtualized=true height=300 appearance="none"
+      if shown
+        text "before"
+      for item in items key=item
+        column
+          if shown
+            text item
+      if shown
+        text "after"
+"#;
+    let root = javascript_root(LIST);
+    assert_eq!(
+        shape(&root),
+        // The `if` before the rows; the window, its row's wrapper, the row's one element and the `if` in that;
+        // the `if` after.
+        "e( ce()c c e(e(ce()c)) c ce()c )".replace(' ', ""),
+        "{root}"
+    );
+    let empty = javascript_root(&LIST.replace("items = [\"a\"]", "items: string[] = []"));
+    assert_eq!(
+        shape(&empty),
+        "e( ce()c c c ce()c )".replace(' ', ""),
+        "{empty}"
+    );
+}
+
+/// An element has a mark once when the node table and the document both give it: the paint summary's policy
+/// mark, and a link's `data-view`, which the table holds as the link's template is built with it.
+#[test]
+fn a_mark_the_node_table_and_the_document_both_give_is_written_once() {
+    for (src, mark) in [
+        ("component App\n  state items = [\"a\"]\n  view\n    list virtualized=true height=300\n      for item in items key=item\n        text item\n", "data-exact-policy"),
+        ("component App\n  view\n    link href=\"/x\"\n      text \"x\"\n", "data-view"),
+    ] {
+        let host = host(src, Says(""), "/");
+        let table = format!(
+            r#"{{"plan":"","sites":false,"media":{{}},"nodes":{{"0":{{"class":0,"attrs":[["{mark}",""]]}}}}}}"#
+        );
+        let tables = exact_web::document::NodeTables::parse(table.as_bytes()).unwrap();
+        let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+            .unwrap()
+            .root;
+        let first = &root[..root.find('>').unwrap()];
+        assert_eq!(first.matches(mark).count(), 1, "{root}");
+    }
+}
+
+/// A head is no element. The JavaScript runtime keeps its place among its parent's children with an empty
+/// `template` (mount.js `hd`), which its document carries where the head is; the wasm glue's document has none.
+#[test]
+fn a_javascript_document_carries_a_heads_template() {
+    let src = "component App\n  view\n    column\n      text \"a\"\n      head title=\"T\"\n      text \"b\"\n";
+    let root = javascript_root(src);
+    assert_eq!(shape(&root), "e(e()e()e())", "{root}");
+    assert!(root.contains("</div><template></template><div"), "{root}");
+    assert!(!document(src).contains("<template"), "{}", document(src));
+}
+
+/// The root of `src`'s document as the JavaScript runtime's renderer writes it.
+fn javascript_root(src: &str) -> String {
+    let host = host(src, Says(""), "/");
+    let tables = exact_web::document::NodeTables::default();
+    exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+        .unwrap()
+        .root
+}
+
+/// `root`'s nodes: each element as `e(`…`)`, each anchor as `c`.
+fn shape(root: &str) -> String {
+    let mut shape = String::new();
+    let mut rest = root;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at..];
+        match rest.as_bytes()[1] {
+            b'!' => shape.push('c'),
+            b'/' => shape.push(')'),
+            _ => shape.push_str("e("),
+        }
+        rest = &rest[1..];
+    }
+    shape
 }
 
 #[test]
@@ -814,6 +1088,49 @@ component App
     }
 }
 
+/// A popover that blurs what is behind it and holds an absolute box is
+/// lowered `position: relative` (LLP 1074 T1). The page writes that row, and
+/// a canvas's own, through `--exact-popover-position`, and writes a position
+/// its author wrote as CSS has it.
+#[test]
+fn a_popovers_implied_position_holds_until_it_opens() {
+    let doc = document(
+        r#"
+component App
+  view
+    column
+      column id="implied" popover="auto" backdrop-filter="blur(8px)" right=24 bottom=18 testId="implied"
+        view position="absolute" top=8 right=8 width=20 height=20
+      column id="written" popover="auto" position="absolute" backdrop-filter="blur(8px)" testId="written"
+        text "Written"
+      canvas id="surface" popover="auto" testId="surface"
+      column backdrop-filter="blur(8px)" testId="box"
+        view position="absolute" top=8 right=8 width=20 height=20
+"#,
+    );
+    let tag = |id: &str| {
+        let at = doc.find(&format!("data-testid=\"{id}\"")).unwrap();
+        let start = doc[..at].rfind('<').unwrap();
+        &doc[start..at + doc[at..].find('>').unwrap() + 1]
+    };
+    // Fixed once open (index.html), relative while a sheet lays the closed box out.
+    let held = "position:var(--exact-popover-position,relative);";
+    for id in ["implied", "surface"] {
+        assert!(tag(id).contains(held), "{}", tag(id));
+        assert!(!tag(id).contains("position:relative;"), "{}", tag(id));
+    }
+    // The sides Contract gave an inset, for the page's placement (popover.js).
+    let implied = tag("implied");
+    assert!(
+        implied.contains("data-exact-inset=\"right bottom\""),
+        "{implied}"
+    );
+    let written = tag("written");
+    assert!(written.contains("position:absolute;"), "{written}");
+    assert!(!written.contains("data-exact-inset"), "{written}");
+    assert!(tag("box").contains("position:relative;"), "{}", tag("box"));
+}
+
 // @ref LLP 1075.003 §3.3, §3.7 — with tabs, each tab's panel holds its own
 // stack, built when the tab is first selected: the unselected panel is
 // hidden and inert; an app's data-* words are attributes of their own. Both are linked
@@ -889,7 +1206,7 @@ component App
     let plan = contract::bake(contract::compile(src).unwrap(), Says("")).unwrap();
     let (mut host, first) = Host::boot(&plan.encode(), Says(""), Default::default(), "/").unwrap();
     assert!(
-        first.contains(r#"{"op":"head","title":"Count 0","description":"Counting","image":null,"canonical":null,"robots":null,"status":null}"#),
+        first.contains(r#"{"op":"head","title":"Count 0","description":"Counting","image":null,"canonical":null,"robots":null,"themeColor":null,"status":null}"#),
         "{first}"
     );
     let kernel = host.runner().kernel();
@@ -921,7 +1238,7 @@ component App
     // A deeper head arrives: the page's head follows, field by field.
     let changed = host.dispatch(bump, exact_runner::Event::Press);
     assert!(
-        changed.contains(r#"{"op":"head","title":"Counted","description":"Counting","image":null,"canonical":null,"robots":null,"status":null}"#),
+        changed.contains(r#"{"op":"head","title":"Counted","description":"Counting","image":null,"canonical":null,"robots":null,"themeColor":null,"status":null}"#),
         "{changed}"
     );
     // A commit that moves no head sends none.

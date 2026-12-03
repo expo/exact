@@ -559,7 +559,12 @@ component App
     std::fs::write(dist.0.join("shell.html"), js_shell).unwrap();
     std::fs::write(
         dist.0.join(".gen/nodes.json"),
-        serde_json::json!({ "media": { media_node.to_string(): 1 } }).to_string(),
+        serde_json::json!({
+            "plan": exact_web::document::plan_digest(&plan), "sites": true,
+            "media": { media_node.to_string(): 1 },
+            "nodes": { media_node.to_string(): { "class": 1, "attrs": [["data-exact-f", "4096"]] } },
+        })
+        .to_string(),
     )
     .unwrap();
     std::fs::write(
@@ -584,7 +589,7 @@ component App
     // #2542 & #2541: both kernel and direct JS renders match byte-for-byte, emit `data-exact-media`,
     // keep pure base styles (so `max-width: 768px` is not baked inline at 390px!), retain @media rules
     // in page-style, and rewrite media src/poster/mask-image/hero-preload to hashed URLs.
-    let tables = crate::files::node_tables(&dist.0);
+    let tables = crate::files::node_tables(&dist.0).unwrap();
     let site = Site {
         name: "Test",
         origin: None,
@@ -625,6 +630,53 @@ component App
     // and both @media rules retained by page-style selection.
     assert!(html.contains("data-exact-media=\"1\""), "{html}");
     assert!(html.contains("class=\"c1\""), "{html}");
+    // The node table's class and marks are on the node's element, a development build's plan node too.
+    assert!(html.contains(" data-exact-f=\"4096\""), "{html}");
+    assert!(
+        html.contains(&format!(" data-site=\"{media_node}\"")),
+        "{html}"
+    );
+    // Another plan's table is refused. The error names the table, both plans and how to render one plan: the
+    // build's own `app.plan` where the dist holds the table's, a new build where it does not.
+    let other = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
+    let same =
+        |plan: &Plan| crate::files::same_plan(&dist.0, &tables, plan, "--plan baked/app.plan");
+    assert_eq!(same(&plan), Ok(()));
+    let digest = exact_web::document::plan_digest;
+    let named = format!(
+        "{}: it was built from plan {}, and --plan baked/app.plan is plan {}; ",
+        dist.0.join(".gen/nodes.json").display(),
+        digest(&plan),
+        digest(&other)
+    );
+    let own = dist.0.join("app.plan");
+    for (built, fix) in [
+        (None, "build the site again".to_owned()),
+        (Some(&other), "build the site again".to_owned()),
+        (Some(&plan), format!("render {}, the plan", own.display())),
+    ] {
+        if let Some(built) = built {
+            std::fs::write(&own, built.encode()).unwrap();
+        }
+        let refused = same(&other).unwrap_err();
+        assert!(refused.starts_with(&format!("{named}{fix}")), "{refused}");
+        assert!(
+            refused.ends_with("(build.mjs <app> --plan <app.plan>)"),
+            "{refused}"
+        );
+    }
+    // A site with a base is not built from a plan (build.mjs refuses `--plan` for one), so the error offers the
+    // build's own plan alone.
+    std::fs::write(dist.0.join("routes.json"), r#"{"base":"/docs/"}"#).unwrap();
+    for (built, fix) in [
+        (&plan, format!("render {}, the plan", own.display())),
+        (&other, "build the site again and render its".to_owned()),
+    ] {
+        std::fs::write(&own, built.encode()).unwrap();
+        let refused = same(&other).unwrap_err();
+        assert!(refused.starts_with(&format!("{named}{fix}")), "{refused}");
+        assert!(!refused.contains("--plan <app.plan>"), "{refused}");
+    }
     assert!(
         !js_rendered.document.root.contains("padding:8px"),
         "{}",
@@ -657,7 +709,7 @@ component App
     );
     assert!(html.contains("src=\"assets/track-ffff6666.mp3\""), "{html}");
     assert!(
-        html.contains("<iframe allow=\"fullscreen *\" src=\"assets/hero.png\">"),
+        html.contains("<iframe allow=\"fullscreen *\" src=\"assets/hero.png\""),
         "{html}"
     );
 

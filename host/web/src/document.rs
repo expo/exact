@@ -13,7 +13,7 @@
 //! check (a parsed document against the live DOM, in Chrome) exists to catch.
 //!
 //! What the browser decides after layout is not in a document: font loading,
-//! symbol masks from computed styles, focus
+//! focus
 //! (`autofocus` is the focus controller's), scrolling, context positioning,
 //! windows chosen from scrollport geometry, and controls the glue disables
 //! until its module is ready.
@@ -23,6 +23,7 @@
 //! repaired: the page a reader gets without JavaScript is the page the live
 //! host builds, or it is no page.
 
+use super::element::symbol::{document_symbol, SymbolStyle};
 use super::element::{
     blocks, contents, css_style_of, folds, host_css_with_assets, props_of, restricts_touch,
     svg_props_of, tag_of,
@@ -32,6 +33,7 @@ use super::{layers, Host};
 
 #[path = "document_assets.rs"]
 mod assets;
+pub use assets::nodes::{plan_digest, unnamed_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_url.rs"]
@@ -56,7 +58,7 @@ use exact_runner::{DataSource, DocTree, Runner};
 pub use markup::dataset;
 use markup::{markup_pieces, Json};
 pub use page::{
-    build_locations, canonical_location, checkpoint, digest, read_checkpoint, route_at,
+    build_locations, canonical_location, checkpoint, digest, head_tags, read_checkpoint, route_at,
     route_location, route_title, Site,
 };
 use std::borrow::Cow;
@@ -163,6 +165,13 @@ pub trait Source {
     fn children(&self, id: ViewId) -> Cow<'_, [ViewId]>;
     /// The element an SVG reference from `from` names.
     fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId>;
+    /// [`Self::resolve`] among the nodes `keep` admits.
+    fn resolve_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId>;
     /// `style`, node `id`'s, with the weight and leading a text style named
     /// on it gives the wasm host (LLP 1115.000 D12.2), and its animation row
     /// held for a prefetched row (LLP 1055 D13). JavaScript's fills and holds
@@ -200,6 +209,14 @@ impl Source for KernelSource<'_> {
     fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
         self.kernel.resolve_id(from, id)
     }
+    fn resolve_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        self.kernel.resolve_id_among(from, id, keep)
+    }
     fn with_style_rows<'s>(
         &self,
         id: ViewId,
@@ -226,6 +243,14 @@ impl Source for DocTree {
     fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
         self.resolve_id(from, id)
     }
+    fn resolve_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        self.resolve_id_among(from, id, keep)
+    }
 }
 
 /// How a document is written beyond its tree: in which form, and to whom
@@ -234,9 +259,9 @@ impl Source for DocTree {
 pub struct Writing<'w> {
     /// The runtime's form (`host/render` `page::for_runtime`): only a link
     /// keeps a `data-view`, which is empty, and each inline style goes
-    /// through this, which writes it as the shell's classes carry it and
-    /// says so (`false`: it stays inline). `None`: the document as the wasm
-    /// runtime adopts it, ids and all.
+    /// through this with the element's class, which writes what that class
+    /// does not carry and says so (`false`: it stays whole). `None`: the
+    /// document as the wasm runtime adopts it, ids and all.
     pub style: Option<StyleRewrite<'w>>,
     /// Handed each finished run of the root's HTML of at least
     /// [`STREAM_CHUNK`] bytes, as it is written: a server sends it on.
@@ -245,10 +270,12 @@ pub struct Writing<'w> {
     pub prioritize_image: bool,
     /// Build-time `data-exact-media` and media asset hash tables for JS-runtime pages.
     pub tables: Option<&'w NodeTables>,
+    /// The JavaScript runtime's region anchors, written as the empty comments that runtime keeps there.
+    pub anchors: Option<exact_runner::Anchors>,
 }
 
 /// How an inline style is written in the runtime's form ([`Writing::style`]).
-pub type StyleRewrite<'w> = &'w dyn Fn(&str, &mut String) -> bool;
+pub type StyleRewrite<'w> = &'w dyn Fn(Option<&str>, &str, &mut String) -> bool;
 
 /// The run of HTML [`Writing::sink`] is handed at a time.
 pub const STREAM_CHUNK: usize = 16 << 10;
@@ -275,6 +302,8 @@ pub fn project_tree<D: DataSource>(
             .is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
     };
     let site_of = |id: ViewId| tree.node(id).and_then(|n| n.site);
+    let anchors = writing.tables.map(|_| runner.anchors());
+    let writing = Writing { anchors, ..writing };
     let (out, keyframes, scroll_document, _, sent, hero_image, controls) = write(
         tree,
         tree.roots(),
@@ -284,6 +313,7 @@ pub fn project_tree<D: DataSource>(
         &site_of,
         runner.waiting_routes(),
         font_names_for_runner(runner),
+        SymbolStyle::new(runner.direction()),
         None,
         writing,
     )?;
@@ -373,12 +403,10 @@ fn walk<D: DataSource>(
         .keys()
         .filter_map(|id| runner.press_writes_router(*id).map(|writes| (*id, writes)))
         .collect();
+    let site_of = |id: ViewId| runner.plan_site_of(id);
     let lazy = |id: ViewId| {
-        runner
-            .site_of(id)
-            .is_some_and(|(site, _)| exact_runner::rows::repeated(runner.plan(), site))
+        site_of(id).is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
     };
-    let site_of = |id: ViewId| runner.site_of(id).map(|(site, _)| site);
     let (out, keyframes, scroll_document, computed, _, hero_image, controls) = write(
         &src,
         &roots,
@@ -388,10 +416,12 @@ fn walk<D: DataSource>(
         &site_of,
         runner.waiting_routes(),
         font_names_for_runner(runner),
+        SymbolStyle::new(runner.direction()),
         computed,
         Writing {
             prioritize_image: !bare,
             tables,
+            anchors: tables.map(|_| runner.anchors()),
             ..Default::default()
         },
     )?;
@@ -424,6 +454,7 @@ fn write<S: Source>(
     site_of: &dyn Fn(ViewId) -> Option<exact_plan::NodesId>,
     unbuilt: &[ViewId],
     fonts: Vec<String>,
+    symbol_style: SymbolStyle,
     computed: Option<Computed>,
     writing: Writing<'_>,
 ) -> Result<
@@ -451,6 +482,7 @@ fn write<S: Source>(
         computed,
         fonts,
         handlers,
+        first_root: roots.first().copied(),
         presses,
         lazy,
         site_of,
@@ -473,12 +505,13 @@ fn write<S: Source>(
         css: std::collections::HashMap::new(),
         style: writing.style,
         tables: writing.tables,
+        anchors: writing.anchors,
         sink: writing.sink,
         sent: 0,
         controls: Vec::new(),
     };
     for root in roots {
-        walk.element(*root, None, 16., false)?;
+        walk.element(*root, None, symbol_style, false)?;
     }
     let rest = walk.out[walk.sent..].to_string();
     Ok((
@@ -686,6 +719,8 @@ struct Walk<'r, 'w, S: Source> {
     computed: Option<Computed>,
     fonts: Vec<String>,
     handlers: SortedMap<ViewId, Vec<EventKind>>,
+    /// The first root, which hears keys with nothing focused (`tab_stop`).
+    first_root: Option<ViewId>,
     presses: SortedMap<ViewId, bool>,
     /// Whether an image's view is a row's, which loads as the row comes into
     /// view (`loading="lazy"`, LLP 1048.007 D5, as the JS build writes it).
@@ -712,7 +747,7 @@ struct Walk<'r, 'w, S: Source> {
     select: Option<String>,
     scroll_document: bool,
     /// The page's scroller's ancestors while one element is it:
-    /// `data-exact-frame` (host/web-js/document.js `markDocument`).
+    /// `data-exact-frame` (host/web-js/document-scroll.js `markDocument`).
     page: SortedSet<ViewId>,
     hero: Option<ViewId>,
     prioritize_image: bool,
@@ -724,6 +759,8 @@ struct Walk<'r, 'w, S: Source> {
     style: Option<StyleRewrite<'w>>,
     /// [`Writing::tables`].
     tables: Option<&'w NodeTables>,
+    /// [`Writing::anchors`].
+    anchors: Option<exact_runner::Anchors>,
     /// [`Writing::sink`], and how much of `out` it has been handed.
     sink: Option<&'w mut dyn FnMut(&str)>,
     sent: usize,
@@ -737,24 +774,21 @@ impl<S: Source> Walk<'_, '_, S> {
         &mut self,
         id: ViewId,
         up: Option<ViewId>,
-        inherited_font: f32,
+        symbol_style: SymbolStyle,
         folded: bool,
     ) -> Result<(), DocumentError> {
         let src = self.src;
         let node = src.facts(id).expect("the runner's tree names live views");
         let above = up.and_then(|u| src.facts(u));
         if node.node_type.is_metadata() {
-            // The page's `<head>`, never an element (as the live host).
+            // The page's `<head>`, never an element (as the live host). The JavaScript runtime keeps its place
+            // in the tree with an empty `template` (mount.js `hd`), which its document carries.
+            self.out += ["", "<template></template>"][usize::from(self.anchors.is_some())];
             return Ok(());
         }
         let refuse = |reason: &str| DocumentError {
             view: id,
             reason: reason.to_owned(),
-        };
-        let font = if node.style.mask.has(exact_kernel::StyleId::FontSize) {
-            node.style.font_size
-        } else {
-            inherited_font
         };
         let tag = tag_of(&node, self.buttons > 0);
         match tag {
@@ -762,8 +796,17 @@ impl<S: Source> Walk<'_, '_, S> {
             "button" if self.buttons > 0 => return Err(refuse("a button inside a button")),
             _ => {}
         }
-        let resolve = |from: ViewId, target: &str| src.resolve(from, target);
+        // The runtime's template names a reference's target among the literal ids (`NodeTables::binds_id`).
+        let own = |v| {
+            self.tables
+                .is_some_and(|t| (self.site_of)(v).is_some_and(|site| t.binds_id(site)))
+        };
+        let resolve = |from: ViewId, target: &str| match src.resolve(from, target) {
+            Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)),
+            to => to,
+        };
         let mut props = props_of(&node);
+        let symbol_style = symbol_style.at(&node, tag, &props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {
             if let Some(raw) = props.get(name) {
@@ -772,7 +815,8 @@ impl<S: Source> Walk<'_, '_, S> {
             }
         }
         super::element::router_press(&mut props, self.presses.get(&id).copied());
-        svg_props_of(&resolve, &node, &mut props);
+        let own_id = !(node.props.str(exact_kernel::PropId::Id).is_some() && own(id));
+        svg_props_of(&resolve, &node, &mut props, own_id);
         // A page scroller in a route `navigation.project` hides is off the
         // page (`markDocument`): an inner scroller, not the document's.
         let route_hidden = self.routes.get(&id).is_some_and(|r| r.hidden);
@@ -838,6 +882,10 @@ impl<S: Source> Walk<'_, '_, S> {
         // summary lets the JS target decide siblings without visiting it.
         // Its parent and siblings can change before it adopts: keep inputs,
         // not their current effects on z applicability or text-flow policy.
+        let holds_layout = children.iter().any(|c| {
+            src.facts(*c)
+                .is_some_and(|c| c.style.mask.has(exact_kernel::StyleId::LayoutTransition))
+        });
         let waiting = paint_order::own_from(Facts {
             style: node.style,
             props: node.props,
@@ -845,10 +893,7 @@ impl<S: Source> Walk<'_, '_, S> {
             root: node.is_root,
             parent_display: None,
             beside_exclusion: false,
-            holds_layout_transition: children.iter().any(|c| {
-                src.facts(*c)
-                    .is_some_and(|c| c.style.mask.has(exact_kernel::StyleId::LayoutTransition))
-            }),
+            holds_layout_transition: holds_layout,
         });
         // Bits mirror paint.js's template facts, plus descendant potentials.
         let flags = u16::from(waiting.positioned)
@@ -881,31 +926,19 @@ impl<S: Source> Walk<'_, '_, S> {
         for (name, value) in &props {
             match name.as_str() {
                 "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
+                // As the JavaScript runtime keeps it (focus.js `autofocusProp`): the browser
+                // focuses the served field at load, and a false one is kept for the agent's tree.
+                "autofocus" if self.tables.is_some() => attrs.push(if value == "true" {
+                    (name.clone(), None)
+                } else {
+                    ("data-autofocus".into(), Some("false".into()))
+                }),
                 // Browser-owned state the glue keeps in JavaScript.
                 "scrollFollowEnd" | "scrollTop" | "scrollLeft" | "autofocus" => {}
-                // A sized, transparent source supplies the natural box before
-                // JavaScript, as the live renderer sizes it (`symbol-scale`
-                // ems for a symbol drawn for an SF Symbol, neutral.css). The
-                // live renderer adds the portable role's mask.
-                "src" if element == "img" && value.starts_with("symbol:") => {
-                    let drawn = props.get("data-symbol-path").is_some_and(|d| !d.is_empty())
-                        && !value.starts_with("symbol:icon||");
-                    let size = f64::from(font) * if drawn { symbol_scale() } else { 1.0 };
-                    let (width, height) = value
-                        .strip_prefix("symbol:")
-                        .and_then(exact_kernel::Icon::parse)
-                        .and_then(|icon| icon.template_size(size as f32))
-                        .unwrap_or((size as f32, size as f32));
-                    let ratio = if width == height {
-                        String::new()
-                    } else {
-                        format!(" viewBox='0 0 {width} {height}'")
-                    };
-                    attrs.push((
-                        name.clone(),
-                        Some(format!("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}'{ratio}/%3E")),
-                    ));
-                }
+                "src" if element == "img" && value.starts_with("symbol:") => attrs.push((
+                    name.clone(),
+                    Some(document_symbol(value, &props, symbol_style, &mut style)),
+                )),
                 // `el.textContent = value` while it has no element children:
                 // a canvas already holds its surface.
                 "text" => {
@@ -1016,6 +1049,9 @@ impl<S: Source> Walk<'_, '_, S> {
         {
             attrs.push(("data-exact-media".into(), Some(media_id.to_string())));
         }
+        if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
+            tables.write(site.0, &node, &mut attrs, &mut style);
+        }
         if element == "img" {
             attrs.push(("decoding".into(), Some("async".into())));
             if (self.lazy)(id) {
@@ -1041,15 +1077,10 @@ impl<S: Source> Walk<'_, '_, S> {
                 }),
             ));
         }
-        let hears = self.handlers.get(&id).is_some_and(|kinds| {
-            kinds
-                .iter()
-                .any(|k| matches!(k, EventKind::Focus | EventKind::Blur | EventKind::Key))
-        });
+        let hears = self.handlers.get(&id).map_or(&[][..], Vec::as_slice);
         // An authored `tabindex` is explicit and wins, a negative one
-        // included (LLP 1088 D7.3), as `glue.js`'s `hasAttribute` check does.
-        if hears
-            && !matches!(element, "input" | "button")
+        // included (LLP 1088 D7.3), as the runtimes' `hasAttribute` checks do.
+        if super::element::tab_stop(element, self.first_root == Some(id), hears)
             && !attrs.iter().any(|(n, _)| n == "tabindex")
         {
             attrs.push(("tabindex".into(), Some("0".into())));
@@ -1062,10 +1093,44 @@ impl<S: Source> Walk<'_, '_, S> {
         let said = attrs
             .iter()
             .filter(|(n, _)| n == "data-exact-f" || n.starts_with("data-exact-f-"))
-            .filter_map(|(_, v)| v.as_deref()?.parse::<u16>().ok())
+            .filter_map(|(_, v)| v.as_deref()?.parse::<u32>().ok())
             .fold(0, |bits, f| bits | f);
+        // With the build's facts (the node table) the summary is paint.js's own: those facts
+        // and the potentials. The kernel's bits name no control and count a z-index as stacking.
+        let flags = match self.tables.is_some() && attrs.iter().any(|(n, _)| n == "data-exact-f") {
+            true => {
+                // A bound row's fact is in no attribute (tree.js `Pf`), and a row that waits to adopt is
+                // decided by this summary alone. So it says what the kernel, which holds the bound rows,
+                // decided of the node and the template's facts do not: that it is positioned, out of flow or
+                // an exclusion, that it stacks (by a row other than a z-index that applies, which paint.js `own`
+                // decides from the summary's z-index), or that it stacks by the host's policy (`given`: the
+                // policy `own` reads from the facts).
+                let given = said & 4 != 0
+                    || said & 24576 == 24576 && (said & 32768 != 0 || said & 196608 == 196608);
+                let bound = u32::from(waiting.positioned)
+                    | u32::from(waiting.stacks && !waiting.policy && waiting.z.is_none()) << 1
+                    | u32::from(waiting.policy && !given) << 2
+                    | u32::from(node.style.position_type.is_out_of_flow()) << 9
+                    | u32::from(node.style.wrap_flow == exact_kernel::WrapFlow::Both) << 10;
+                said | bound
+                    | u32::from(paint.potentials.z) << 4
+                    | u32::from(paint.potentials.level0) << 5
+                    | u32::from(holds_layout) << 2
+            }
+            false => u32::from(flags),
+        };
         if flags != said || z != "null" {
+            // As paint.js writes it: `JSON.stringify` of the bits and the `data-exact-zi` text.
+            let z = if z == "null" { z } else { format!("\"{z}\"") };
             attrs.push(("data-exact-paint".into(), Some(format!("[{flags},{z}]"))));
+        }
+        // paint.js `paintFlush` marks a node that stacks by the host's policy alone; the node table may hold the
+        // mark too.
+        if self.tables.is_some()
+            && paint.own.policy
+            && !attrs.iter().any(|(name, _)| name == "data-exact-policy")
+        {
+            attrs.push(("data-exact-policy".into(), None));
         }
         self.open(id, element, &attrs)?;
         if matches!(element, "img" | "input" | "hr") {
@@ -1104,6 +1169,7 @@ impl<S: Source> Walk<'_, '_, S> {
         let list = node.node_type == exact_kernel::NodeType::List
             && node.props.bool(PropId::Virtualized) != Some(true);
         for child in children.iter().copied() {
+            self.anchor(|anchors| anchors.before(child));
             let item = if list {
                 src.facts(child)
                     .filter(|c| !c.node_type.is_metadata())
@@ -1138,11 +1204,12 @@ impl<S: Source> Walk<'_, '_, S> {
                 && src
                     .facts(child)
                     .is_some_and(|c| folds(&c, &node, above.as_ref(), true, handled));
-            self.element(child, Some(id), font, fold)?;
+            self.element(child, Some(id), symbol_style, fold)?;
             if item.is_some() {
                 self.out.push_str("</div>");
             }
         }
+        self.anchor(|anchors| anchors.after(id));
         if let Some(outer) = outer {
             self.select = outer;
         }
@@ -1155,6 +1222,12 @@ impl<S: Source> Walk<'_, '_, S> {
         self.out.push('>');
         self.stream();
         Ok(())
+    }
+
+    /// The region anchors at one place among a parent's children ([`Writing::anchors`]).
+    fn anchor(&mut self, count: impl Fn(&exact_runner::Anchors) -> u32) {
+        let count = self.anchors.as_ref().map_or(0, count);
+        (0..count).for_each(|_| self.out.push_str("<!---->"));
     }
 
     /// Hand the sink what has been written since, once it is a chunk.
@@ -1183,11 +1256,12 @@ impl<S: Source> Walk<'_, '_, S> {
             }
         }
         let runtime = self.style;
-        let has_class = runtime.is_some() && attrs.iter().any(|(n, _)| n == "class");
+        let class = attrs.iter().find(|(n, _)| n == "class");
+        let class = class.and_then(|(_, value)| value.as_deref());
         for (name, value) in attrs {
             // The runtime's form (`page::for_runtime`): a link keeps an
-            // empty `data-view`, no other element one; a style goes as the
-            // shell's classes carry it.
+            // empty `data-view`, no other element one; a style goes without
+            // what the element's class carries.
             if let Some(rewrite) = runtime {
                 match (name.as_str(), value) {
                     ("data-view", _) if element == "a" => {
@@ -1195,7 +1269,7 @@ impl<S: Source> Walk<'_, '_, S> {
                         continue;
                     }
                     ("data-view", _) => continue,
-                    ("style", Some(css)) if !has_class && rewrite(css, &mut self.out) => continue,
+                    ("style", Some(css)) if rewrite(class, css, &mut self.out) => continue,
                     _ => {}
                 }
             }
@@ -1335,16 +1409,6 @@ impl<S: Source> Walk<'_, '_, S> {
 /// The style of the surface element `glue.js` puts first in a canvas's `div`.
 const SURFACE_STYLE: &str =
     "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:-1";
-
-/// The neutral look's `symbol-scale`: the browser always shows that look.
-fn symbol_scale() -> f64 {
-    use exact_kernel::generated::{metric, METRICS};
-    use exact_kernel::style::metrics::{value, Column};
-    match value(&METRICS[metric::SYMBOL_SCALE], Column::Neutral) {
-        exact_kernel::MetricValue::Number(n) => n,
-        _ => 1.0,
-    }
-}
 
 /// An option without `value` uses its text (LLP 1069.001 D2).
 fn option_label(src: &impl Source, id: ViewId) -> String {

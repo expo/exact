@@ -2,7 +2,6 @@
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
 import { listRow, listOwner, fieldText, renderMarkup } from './navigation.js';
-import { Docs } from './document.js';
 import { Refusal } from './shape.js';
 import { regions } from './regions.js';
 import { declare } from './declarations.js';
@@ -11,13 +10,6 @@ import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes,
 import { Adopt, adopting, PrepareTasks } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg';
-const trackDoc = e => {
-  onMount(() => Docs.add(e));
-  onEnd(() => {
-    Docs.delete(e);
-    if (e.getAttribute?.('data-scrolldocument') === 'true') e.setAttribute('data-exact-offpage', '');
-  });
-};
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
@@ -34,7 +26,7 @@ export function h(p, tag, cls, attrs, text, ns) {
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
   // `bits`, below: the paint facts the compiler wrote, kept as paint.js `facts` reads them rather than read back from
-  // the attribute names; a bound fact's `P` clears them (LLP 1071.001 A6)
+  // the attribute names; a bound fact's `Pf` clears them (LLP 1071.001 A6)
   if (cls !== 0) e.setAttribute('class', 'c' + cls);
   let bits = 0;
   if (attrs) {
@@ -47,7 +39,7 @@ export function h(p, tag, cls, attrs, text, ns) {
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
       }
     if (tag === 'a') Links?.made(e, attrs);
-    if ('data-scrolldocument' in attrs) trackDoc(e);
+    if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
     if (tag === 'img') Hooks.image?.(e);
   }
   if (Paint) e.$paintFacts = bits;
@@ -101,13 +93,17 @@ function adopt(p, tag, cls, attrs) {
   p.$n = shell.nextSibling;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
+  // The served paint summary (`data-exact-paint`) stays: only a waiting row's is read (paint.js `paintWait`), and
+  // taking it off every element restyled each one.
   e.$paintWaiting = false;
   e.$paintFacts = null;
-  e.removeAttribute('data-exact-paint');
   // Inline rows stay, except spinner alignment: its class follows the live parent.
   if (attrs?.['data-exact-progress'] !== undefined) e.style.removeProperty('justify-self');
-  if (e.hasAttribute('data-view')) e.removeAttribute('data-view');
+  // A renderer's view id goes. A link's `data-view` is among its `attrs`, which give it its value below.
+  if (attrs?.['data-view'] === undefined) e.removeAttribute('data-view');
+  // With the paint piece, this commit's flush decides the served `isolation` (paint.js `paintFlush`).
   if (
+    !Paint &&
     attrs?.['data-exact-own-isolation'] === undefined &&
     !e.hasAttribute('data-exact-own-isolation') &&
     !e.hasAttribute('data-exact-policy') &&
@@ -116,23 +112,34 @@ function adopt(p, tag, cls, attrs) {
     e.style.removeProperty('isolation');
   if (cls !== 0 && e.getAttribute('class') !== 'c' + cls) e.setAttribute('class', 'c' + cls);
   if (attrs) {
-    const rendered = Links && tag === 'a' ? e.getAttribute('rel') : null;
+    // A served link's `rel` and `target` are links.js's to write, once its bound props have their first values: after
+    // this construction, which is synchronous.
+    const link = Links && tag === 'a';
+    // A served symbol's `src` is the placeholder its renderer sized by its font. The plan's is one size for every
+    // symbol, and the picture pass writes the computed font's where the served one differs (symbols.js `refresh`).
+    const symbol = tag === 'img' && attrs['data-symbol-source'] !== undefined;
     for (const k in attrs) {
       const v = assetUrl(tag, k, rel(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
-      else if (e.getAttribute(k) !== String(v)) e.setAttribute(k, v);
+      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src')) e.setAttribute(k, v);
     }
-    if (tag === 'a') Links?.made(e, attrs, rendered);
-    if ('data-scrolldocument' in attrs) trackDoc(e);
+    if (link) Links.made(e, attrs, queueMicrotask);
+    if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
     if (tag === 'img') Hooks.image?.(e);
   }
   Paint?.list(e);
   return e;
 }
+// A region's anchor while adopting: the served comment at the cursor, or one made there for a page served without.
 export function mark(p) {
+  const n = at(p);
+  if (n?.nodeType === 8) {
+    p.$n = n.nextSibling;
+    return n;
+  }
   const c = document.createComment('');
-  p.insertBefore(c, at(p));
+  p.insertBefore(c, n);
   return c;
 }
 // Present means true: a bound `autofocus` false is no attribute (rows.rs writes the static one so).
@@ -208,7 +215,8 @@ export function fieldValue(e, f) {
     if (writeValue(e, accepted, e.$field?.replace)) e.exactDecorations?.sync();
   };
   const binding = effect(() => {
-    const value = fieldText(e, String(f() ?? ''));
+    // the bound value, which an input shows without its line breaks: the agent's `state` masks a password's (agent.js `masked`)
+    const value = fieldText(e, (e.$value = String(f() ?? '')));
     if (accepted === value) return;
     accepted = value;
     show();
@@ -223,16 +231,30 @@ const navigable = v => {
     return false;
   }
 };
+/** A bound paint fact (src/paint.rs `binding_with_props`): its bits, kept on the element under `k`, where paint.js
+ * `said` reads them with the template's. An attribute would be a write on every element that adopts a page. */
+export function Pf(e, k, f) {
+  effect(() => {
+    const bits = f(),
+      said = (e.$pf ??= {});
+    if ((said[k] ?? 0) === bits) return;
+    said[k] = bits;
+    Paint?.facts(e);
+  });
+}
 /** A dynamic prop, by the DOM name the live host uses (`applyProps`). */
-export function P(e, name, f) {
+export function P(e, name, f, fallback) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
-  if (name === 'data-scrolldocument') trackDoc(e);
+  if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
   const fx = effect(() => {
     let v = f();
     const raw = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
     v = assetUrl(e.localName, name, raw, e);
-    if (name === 'tabindex') e.exactAuthoredTabIndex = v;
+    if (name === 'tabindex') {
+      e.exactAuthoredTabIndex = v;
+      if (v == null && fallback != null) v = fallback;
+    }
     // A URL that navigates is written only if the web host's policy takes it (navigation.js `navigableURL`): a refused
     // link loses its `href`. An iframe's `src` and `sandbox` are iframes.js's `PropHooks`.
     if (name === 'href' && v != null && (!navigable(v) || v === '')) v = null;
@@ -243,6 +265,8 @@ export function P(e, name, f) {
       e.$srcGen = (e.$srcGen ?? 0) + 1;
     }
     if (PropHooks[name]?.(e, v)) return;
+    // links.js writes a link's `href`, and its `rel` and `target` with what the three need.
+    if (Links && e.localName === 'a' && /^(href|rel|target)$/.test(name)) return Links.prop(e, name, v);
     if (NOT_DOM.test(name)) return void (e['$' + name] = v);
     // media.js: `paused`, `volume`, `currentTime` … are the glue's; an `app:/` source its own
     if (e.$media && Media.mediaProp(e, name, v)) return;
@@ -256,6 +280,7 @@ export function P(e, name, f) {
         e.$value = v ?? '';
         e.$set = true;
       }
+      // an input's bound value, which the browser shows without its line breaks: the agent's `state` masks a password's (agent.js `masked`)
       // a cleared option's value is its label again
       if (v == null && e.localName === 'option') e.removeAttribute('value');
       else writeValue(e, v ?? '');
@@ -287,12 +312,26 @@ export function P(e, name, f) {
     }
     if (name === 'role') Hooks.listRoles?.(e);
     else if (name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
-    if (e.localName === 'a' && (name === 'rel' || name === 'target' || name === 'href')) Links?.prop(e, name, v);
   });
   if (name === 'data-shared-element') fx.$sharedProp = [e, f];
   else if (name === 'scrollTop' || name === 'scrollLeft') fx.$scroll = e;
   else if (name === 'navigationKey' || name === 'aria-selected' || name === 'aria-controls' || name === 'id')
     fx.$tabAttr = [e, name, f];
+}
+// The `value` of a select, a range or a date, time or colour input whose `input` or `change` action writes state: the
+// action that assigns what the value reads shows the committed value, an equal one too (events.js `filterInput`, which
+// follows `binding` to what the value reads).
+export function controlValue(e, f) {
+  let bound;
+  e.$field = {
+    binding: effect(() => {
+      bound = String(f() ?? '');
+    }),
+    show() {
+      if (e.value !== bound) e.value = bound;
+    },
+  };
+  P(e, 'value', f);
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
 export function md(e, f, prepared) {
@@ -693,8 +732,11 @@ export function Sr(e, prop, unit, f) {
 export const backdropValue = (v, report = true) =>
   backdropCss(v, report ? why => say(`unset backdrop-filter: ${why}`) : undefined);
 /** Loaded pieces' hooks: `style(e, prop, value)` takes a dynamic row's write on a node the motion piece holds
- * (motion.js); `image(e)` an image built or adopted (symbols.js); `frame(e, v)` an
- * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js). */
+ * (motion.js); `image(e)` an image built or adopted (image-pass.js, symbols.js); `frame(e, v)` an
+ * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js);
+ * `documentScroll.track(e)` an element that may be the page's scroller and `documentScroll.mark()` the page's marks
+ * after a tree update (document-scroll.js), installed by a plan that can have one: without `?.` where an element
+ * says `data-scrolldocument`, so a plan the compiler's rule missed fails at that element. */
 export const Hooks = {};
 /** `S` on a node the motion engine follows (`mo`): while a hold owns it, a
  * write goes to the authored style the hold restores. */

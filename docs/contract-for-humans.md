@@ -1228,7 +1228,8 @@ a `Picked[]` for a file input. An action taking one more parameter also
 hears the target as the event leaves it, an `InputEvent`: its `value` (a
 checkbox's own), `checked`, and a text field's `selectionStart`, `selectionEnd`
 and `selectionDirection` ([form controls](contract-grammar.md#form-controls-radio-inputevent-setselectionrange)).
-`hover` carries a boolean; `key` (keydown) and `keyup` carry a key name, and to an action that
+`hover` carries a boolean, and on the web only a mouse or a pen fires it, not a finger's touch;
+`key` (keydown) and `keyup` carry a key name, and to an action that
 takes one more parameter its `KeyboardEvent` (the modifiers, the physical key `code`,
 whether it is an auto-`repeat`, and `isComposing`, whether an input method was composing). Captured arguments precede
 the payload: `input=edit(item.id)` calls the bound action with the id followed
@@ -1561,7 +1562,8 @@ caption displays the application label.
 [AOSP window decoration source](https://android.googlesource.com/platform/frameworks/base.git/+/f4e211cf82c8c3bffa3afd671e66c95eafdd28ad/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java#780)
 
 Use `scroll document` for document scrolling and ordinary `scroll` for an inner
-scrollport. Both need a bound. A route the window shows alone also scrolls the
+scrollport. Both need a bound. A route the window shows alone, or a split's
+detail beside its list, also scrolls the
 page with its own `scroll`, unmarked, where the route is its `header`, boxes
 above the scroller and the scroller filling the rest; `document=false` keeps it
 inner (LLP 1048.003 D4). Route rows can declare `render`, `activate`,
@@ -1683,7 +1685,7 @@ For direct manipulation, `pan`, `panrelease`, `heightrelease`,
 The transform pair must be declared together. The height, transform and reorder
 drags start only from a handle that names its target's `id` with `heightDragFor`,
 `transformDragFor` or `reorderFor`, and `reorderdrop` belongs to a vertical
-`list virtualized=true`, whose rows are the only ones a host can drag. The platform owns gesture
+`list virtualized=true` or a grouped settings list, whose reorder rows are keyed by strings. The platform owns gesture
 recognition and competition with scrolling; Contract does not define a general
 gesture arena. A `heightDragFor` handle names its unique strict ancestor by `id`.
 The target needs `box-sizing="border-box"` and a finite nonnegative point height
@@ -1784,13 +1786,15 @@ component Finished
   view
     main
       if page.hasFocus
-        text "Build finished" role="status"
+        text "Build finished"
 ```
 
 Prefer responsive branches driven by dimensions and actual capabilities to
 inventing platform-specific Contract files. Safe-area lengths use CSS `env()`;
 viewport metadata uses the root element's `viewport-fit` and `interactive-widget`
-attributes. `exactViewport` also carries `prefersReducedMotion`,
+attributes. On the web JS target the two are literals: the page's HTML fixes the
+viewport policy before the app runs, so the build refuses a computed value.
+`exactViewport` also carries `prefersReducedMotion`,
 `prefersReducedTransparency`, `prefersContrast` and `prefersColorScheme`: facts
 for the app to honor, not automatic engine policy. `displayMode: string` reads
 CSS's current `display-mode`: the browser's media query on the web (in Chrome,

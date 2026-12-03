@@ -3,7 +3,7 @@
 //! fields in the head; the settled page follows, hiding it and removing it
 //! before the runtime adopts.
 
-use super::serve::{dist, get, header, unchunk, BOUND, JS_SHELL};
+use super::serve::{dist, get, header, unchunk, BOUND};
 use exact_plan::Value;
 use exact_render::{Serve, Server};
 use exact_runner::{Answer, DataError, DataSource, Outcome, Request, Response, Store};
@@ -25,7 +25,7 @@ routes nav
 component Cards
   resource cards = cards(params(nav, "speed")) as shape string[]
   view
-    column
+    column viewport-fit="contain"
       head title="Cards"
       image "assets/hero.png" alt="Hero" crossorigin="anonymous"
       if cards.length == 0
@@ -111,7 +111,8 @@ pub(super) fn navigate(addr: std::net::SocketAddr, target: &str) -> (String, Opt
         let text = String::from_utf8_lossy(&bytes);
         if boot.is_none() {
             if let Some(at) = text.find("data-boot=\"\"") {
-                if text[at..].contains("Loading cards</div></div></div>") {
+                // The placeholder, then the anchors of its `if` and of the empty `for`.
+                if text[at..].contains("Loading cards</div><!----><!----><!----></div></div>") {
                     boot = Some(started.elapsed());
                 }
             }
@@ -128,7 +129,7 @@ pub(super) fn navigate(addr: std::net::SocketAddr, target: &str) -> (String, Opt
 fn a_boot_document_goes_before_the_answers_and_the_settled_page_replaces_it() {
     super::warm_transport();
     let dir = dist("boot");
-    std::fs::write(dir.join("shell.html"), JS_SHELL).unwrap();
+    super::js_site(&dir, &contract::compile(SRC).unwrap());
     let serve = Serve {
         dist: dir.to_path_buf(),
         port: 0,
@@ -175,6 +176,8 @@ fn a_boot_document_goes_before_the_answers_and_the_settled_page_replaces_it() {
     // Nothing of the head lands in the body: one title, one viewport meta.
     assert_eq!(page.matches("<title>").count(), 1, "{page}");
     assert_eq!(page.matches("<meta name=\"viewport\"").count(), 1, "{page}");
+    // The root's fit goes into the viewport meta whatever its value, `contain` as well as `cover`
+    assert!(page.contains("viewport-fit=contain"), "{page}");
     // The settled root holds no placeholder.
     let settled = &page[page.find("<div id=\"exact-root\">").unwrap()..];
     assert!(!settled.contains(">Loading cards<"), "{settled}");

@@ -24,8 +24,8 @@ impl ValueWatch {
             .reconcile_field
             .and_then(|key| kernel.node_by_key(key))
         {
-            self.fields.insert(field.key);
-            self.committed(field.id, None);
+            self.field(&field);
+            self.committed(field.id, |_| false);
         }
         for key in &receipt.destroyed {
             self.fields.remove(key);
@@ -55,13 +55,16 @@ impl ValueWatch {
         };
     }
 
-    /// A commit left `view` with `value`, or removed or renewed it (`None`).
-    pub(crate) fn committed(&mut self, view: ViewId, value: Option<&str>) {
-        if self
-            .watched
-            .get(&view)
-            .is_some_and(|at| Some(at.as_str()) != value)
-        {
+    /// Whether `view` is watched: no commit has replaced its value since.
+    pub(crate) fn watching(&self, view: ViewId) -> bool {
+        self.watched.contains_key(&view)
+    }
+
+    /// A commit touched `view`: `same` says whether the value it is watched
+    /// from is still its value, and its watch ends if not. A commit that
+    /// removed or renewed the view passes a `same` that says no.
+    pub(crate) fn committed(&mut self, view: ViewId, same: impl FnOnce(&str) -> bool) {
+        if self.watched.get(&view).is_some_and(|at| !same(at)) {
             self.watched.remove(&view);
             self.replaced.insert(view);
         }

@@ -45,6 +45,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// The theme's title ink each bar was last given (`titleInk`), held no
     /// longer than its bar.
     let titleInks = NSMapTable<UINavigationBar, UIColor>.weakToStrongObjects()
+    let titleOpacity = TitleOpacityTracker()
     var modalNavigation: UINavigationController? { presentedNavigations.last }
     var navigation: UINavigationController? { modalNavigation ?? split?.front ?? primaryNavigation }
     /// The route on top of the stack in front: the one the person sees.
@@ -544,7 +545,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     func rebooting() {
         bootCoverSeen = false; heardSplit = nil; heldSync = nil
         syncContinuation?.cancel(); syncContinuation = nil; syncYieldReported = false
-        reportedDiagnostics.removeAll(); refusedKey = nil
+        reportedDiagnostics.removeAll(); refusedKey = nil; titleOpacity.clear()
         #if os(iOS)
         dialogBars.removeAll()
         #endif
@@ -823,9 +824,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                 guard writeStack(nav.stackFront + stack, in: nav, animated: animated, visible: true) else { continue }
                 lastTransition = "idle"
                 // A press that pushed may hand its control's focus to the arriving route's first autofocus (PressHandoffIOS).
-                if pushOrPop || arrives { presenter.pressShows(stack.last?.node) }
+                if (pushOrPop && stack.count > routes.count) || arrives { presenter.pressShows(stack.last?.node) }
             }
-            ApplyProfile.time("nav.layout") { nav.view.layoutIfNeeded() }
+            ApplyProfile.time("nav.layout") { layoutNavigation(nav) }
         }
         projectionHeld = held
         if !pendingSync { unanimated = false }
@@ -857,7 +858,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             nav.setViewControllers(Array(wanted[part]), animated: false)
             presenter.pressShows(wanted[part].last?.node) // a route pushed in the sheet as it opens
             watchPops(nav)
-            nav.view.layoutIfNeeded()
+            layoutNavigation(nav)
             let preceding = part.lowerBound > 0 ? wanted[part.lowerBound - 1].node : nil
             guard presenter.modalHost.present(route, navigation: nav, from: background,
                                               preceding: preceding, owner: owner) else {
@@ -929,7 +930,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // Prepare plain tabs' routes too: their route hatches have not run either
         for stack in primaryStacks + presentedNavigations {
             prepareRoutes(stack.stackRoutes.compactMap { $0 as? RouteController }, in: stack)
-            stack.view.layoutIfNeeded()
+            layoutNavigation(stack)
         }
         reportCovers()
         refitForBars()
@@ -1441,7 +1442,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         unanimated = false
         presenter.modalHost.reset()
         for nav in presentedNavigations { retireNavigation(nav, preserving: false) }
-        for c in controllers.values { end(c) }
+        for c in controllers.values { end(c) }; titleOpacity.clear()
         #if os(iOS)
         barHosted.reset()
         #endif

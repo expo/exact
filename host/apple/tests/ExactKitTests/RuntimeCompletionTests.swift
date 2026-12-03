@@ -162,6 +162,36 @@ final class RuntimeCompletionTests: XCTestCase {
         for (name, reply) in replies { XCTAssertFalse(runtime.accepts(reply.lease), "retired before apply: \(name)") }
     }
 
+    /// A deferred sequence's calls run on the owner, where no host view may be
+    /// read: their caller reads the top layer for them, once.
+    func testADeferredSequenceReadsTheTopLayerOnItsCaller() {
+        let runtime = Runtime()
+        defer { runtime.destroy() }
+        var readOnMain: [Bool] = [], replies: [RuntimeCompletion] = []
+        runtime.topLayer = { readOnMain.append(Thread.isMainThread); return ([], nil, nil) }
+        runtime.later([{ $0.pump(now: 10) }, { $0.pump(now: 11) }]) { replies.append($0) }
+        Owner.shared.sync {}
+        XCTAssertEqual(replies.map(\.batch.held), [false, false], "both calls ran")
+        XCTAssertEqual(readOnMain, [true])
+    }
+
+    /// A reset's hold is the main thread's. A deferred call was asked for before the reset began, so the owner runs
+    /// it during the reset and names it nowhere.
+    func testADeferredCallTheOwnerReachesDuringAResetIsNotHeld() {
+        let runtime = Runtime()
+        defer { runtime.destroy() }
+        let ownerBusy = DispatchSemaphore(value: 0)
+        var replies: [RuntimeCompletion] = []
+        Owner.shared.post { ownerBusy.wait() }
+        runtime.later([{ $0.pump(now: 10) }]) { replies.append($0) }
+        runtime.held = true
+        ownerBusy.signal()
+        Owner.shared.sync {}
+        runtime.held = false
+        XCTAssertEqual(replies.map(\.batch.held), [false], "the call ran")
+        XCTAssertEqual(runtime.takeHeldCalls(), [], "the owner named no call")
+    }
+
     func testADeferredSequenceChecksTheLeaseBeforeEachCall() {
         let runtime = Runtime()
         defer { runtime.destroy() }

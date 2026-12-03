@@ -1,5 +1,6 @@
 use Page, Nav, NavItem, Hit from "./shapes.contract"
 use CopyButton, Frame, Bar, Label, Body from "./code.contract"
+use Item, ActionText from "./toc.contract"
 
 style SectionTitle
   font-size="var(--text-xl)" font-weight=600 line-height=1.4 letter-spacing="-0.25px" color="var(--color-text-default)"
@@ -48,6 +49,7 @@ component Setup
   props
     id: string
     prompt: string
+    markdownPath: string
     copiedId: string
     copyBlock: action
   state shown = false
@@ -58,7 +60,12 @@ component Setup
       column class=Frame align-self="stretch" border="0.5px solid var(--color-border-default)"
         row class=Bar min-height=43 padding="0 8px 0 16px"
           text "Agent prompt" class=Label
-          CopyButton(id=id, source=prompt, copiedId=copiedId, copyBlock=copyBlock)
+          row align-items="center"
+            link href=markdownPath target="_blank" class=Item testId="setup-markdown" data-markdown-ignore="true"
+              row align-items="center" gap=4
+                image "symbol:icon.file" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+                text "View markdown" class=ActionText
+            CopyButton(id=id, source=prompt, copiedId=copiedId, copyBlock=copyBlock)
         view class=Body padding="16px 16px 28px"
           if shown
             text prompt class=Prompt testId="setup-prompt-full"
@@ -78,7 +85,7 @@ component Home
     copyBlock: action
   view
     column testId="home-page"
-      column align-items="center" text-align="center" padding="clamp(16px, 6vw, 56px) 0 8px"
+      column align-items="center" text-align="center" padding="clamp(16px, 6vw, 56px) 0 8px" data-home-section="hero"
         image "symbol:icon.exactmark" aria-hidden=true width="5.125rem" height="3rem" margin-bottom=24 color="var(--color-text-default)"
         h1 font-size="var(--text-4xl)" font-weight=600 letter-spacing="-2px" line-height=1.1 color="var(--color-text-default)"
           text page.title
@@ -92,20 +99,20 @@ component Home
           text "Teach your agent how to use Exact:" font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-secondary)"
           text nav.startLabel font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-default)" white-space="nowrap"
           CopyButton(id="start-prompt", source=nav.startPrompt, copiedId=copiedId, copyBlock=copyBlock)
-      column margin-top=72
+      column margin-top=72 data-home-section="set-up-exact"
         h2 class=SectionTitle
           text "Set up Exact"
-        text "Give this prompt to your coding agent. It installs the toolchain, makes an app and starts its dev loop." margin-top=4 font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
+        text "Give this prompt to your coding agent. It makes an app, installs the tools it needs and starts its dev loop. It asks before installing Bun or Rust." margin-top=4 font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
         for b in page.blocks.filter(x => x.lang == "prompt") key=b.id
           view margin-top=24
-            Setup(id=b.id, prompt=b.text, copiedId=copiedId, copyBlock=copyBlock)
-      column margin-top=64
+            Setup(id=b.id, prompt=b.text, markdownPath=page.markdownPath, copiedId=copiedId, copyBlock=copyBlock)
+      column margin-top=64 data-home-section="explore-the-docs"
         h2 class=SectionTitle
           text "Explore the docs"
         view class=Grid
           for g in nav.groups.filter(x => x.card.href != "") key=g.id
             Card(item=g.card, icon=(g.title == "Learn" ? "symbol:book" : g.title == "Recipes" ? "symbol:layers" : "symbol:home"))
-        column margin-top=64 testId="for-agents"
+        column margin-top=64 data-home-section="for-ai-agents" testId="for-agents"
           row flex-wrap="wrap" justify-content="space-between" align-items="baseline" gap=8
             h2 class=SectionTitle
               text "For AI agents"

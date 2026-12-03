@@ -469,7 +469,7 @@ engineTest.chromium.each(['media', 'markdown', 'head', 'head-whitespace', 'one-o
         await page.getByTestId('name-kept').waitFor();
       });
     } else if (kind.startsWith('head')) {
-      for (const tag of ['<link rel="canonical" href="https://site.invalid/app/item">', '<meta property="og:url" content="https://site.invalid/app/item">', '<meta property="og:image" content="https://site.invalid/app/assets/pixel.svg">', '<meta name="twitter:image" content="https://site.invalid/app/assets/pixel.svg">']) expect(html).toContain(tag);
+      for (const tag of ['<link rel="canonical" href="https://site.invalid/app/item" data-exact-head>', '<meta property="og:url" content="https://site.invalid/app/item" data-exact-head>', '<meta property="og:image" content="https://site.invalid/app/assets/pixel.svg" data-exact-head>', '<meta name="twitter:image" content="https://site.invalid/app/assets/pixel.svg" data-exact-head>']) expect(html).toContain(tag);
       const other = (await renderer(dist)('/app/item')).html;
       expect(other).toContain('href="https://else.invalid/item"');
       const references = (await renderer(dist)('/app/kept')).html;
@@ -534,12 +534,16 @@ test('association discovery stays at the origin root beside the site mount', asy
     save(dir, 'routes.json', JSON.stringify({ base: '/app/', routes: [] }));
     mkdirSync(resolve(dir, '.well-known'));
     for (const name of ['apple-app-site-association', 'assetlinks.json']) save(dir, '.well-known/' + name, '{}');
+    save(dir, '404.html', '<title>missing</title>');
     await serving(dir, async origin => {
       for (const name of ['apple-app-site-association', 'assetlinks.json']) {
         const response = await fetch(origin + '/.well-known/' + name);
         expect(response.status, name).toBe(200); expect(await response.json()).toEqual({});
       }
       expect((await fetch(origin + '/.well-known/private.json')).status).toBe(404);
+      // A root file the build did not write is missing, not the mounted site's 404 page.
+      const robots = await fetch(origin + '/robots.txt');
+      expect([robots.status, await robots.text()]).toEqual([404, '']);
     });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

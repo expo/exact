@@ -303,6 +303,7 @@ pub fn function(
         plan,
         scope,
         uses,
+        code_len: code.len(),
         out: String::new(),
         stack: Vec::new(),
         max_depth: 0,
@@ -414,12 +415,290 @@ struct Translator<'a> {
     plan: &'a Plan,
     scope: &'a Scope,
     uses: &'a mut Uses,
+    code_len: usize,
     out: String,
     stack: Vec<String>,
     max_depth: usize,
     locals: u16,
     max_local: Option<u16>,
     base_local: u16,
+}
+
+#[derive(Clone, Copy)]
+struct Ternary {
+    then_from: usize,
+    then_to: usize,
+    else_from: usize,
+    else_to: usize,
+    drops: u16,
+}
+
+#[derive(Clone, Copy)]
+enum TernaryState {
+    Unchecked,
+    Rejected,
+    Valid(Ternary),
+}
+
+/// Linear-time recognizer for pure two-way choices (`JumpIfFalse else_pc;
+/// <then>; Jump join_pc; <else>`) over `ins[from..to]` (#2745, #2968).
+struct TernaryScan<'a> {
+    plan: &'a Plan,
+    ins: &'a [Instruction],
+    from: usize,
+    to: usize,
+    end_pc: usize,
+    jump_sources: Vec<(usize, usize)>,
+    memo: Vec<TernaryState>,
+    ternaries: BTreeMap<usize, Ternary>,
+}
+
+impl<'a> TernaryScan<'a> {
+    fn new(plan: &'a Plan, ins: &'a [Instruction], from: usize, to: usize, end_pc: usize) -> Self {
+        let len = to - from;
+        let mut jump_sources = vec![(usize::MAX, 0); len];
+        let mut i = from;
+        while i < to {
+            let x = &ins[i];
+            match x.op {
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                    let target = x.args[0] as usize;
+                    if let Ok(rel) = ins[from..to].binary_search_by_key(&target, |inst| inst.pc) {
+                        let entry = &mut jump_sources[rel];
+                        entry.0 = entry.0.min(x.pc);
+                        entry.1 = entry.1.max(x.pc);
+                    }
+                }
+                Opcode::Map | Opcode::Filter => {
+                    let end = x.args[0] as usize;
+                    while i + 1 < to && ins[i + 1].pc < end {
+                        i += 1;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        Self {
+            plan,
+            ins,
+            from,
+            to,
+            end_pc,
+            jump_sources,
+            memo: vec![TernaryState::Unchecked; len],
+            ternaries: BTreeMap::new(),
+        }
+    }
+
+    fn index_of(&self, lo: usize, pc: usize) -> Option<usize> {
+        self.ins[lo..self.to]
+            .binary_search_by_key(&pc, |x| x.pc)
+            .ok()
+            .map(|rel| lo + rel)
+    }
+
+    fn ternary_in(&mut self, i: usize, limit_to: usize) -> Option<Ternary> {
+        self.intrinsic(i).filter(|t| t.else_to <= limit_to)
+    }
+
+    fn intrinsic(&mut self, i: usize) -> Option<Ternary> {
+        let slot = i - self.from;
+        match self.memo[slot] {
+            TernaryState::Valid(t) => return Some(t),
+            TernaryState::Rejected => return None,
+            TernaryState::Unchecked => {}
+        }
+        let result = self.compute(i);
+        self.memo[slot] = match result {
+            Some(t) => {
+                self.ternaries.insert(i, t);
+                TernaryState::Valid(t)
+            }
+            None => TernaryState::Rejected,
+        };
+        result
+    }
+
+    fn compute(&mut self, i: usize) -> Option<Ternary> {
+        if self.ins[i].op != Opcode::JumpIfFalse {
+            return None;
+        }
+        let else_pc = self.ins[i].args[0] as usize;
+        let else_idx = self.index_of(i + 1, else_pc)?;
+        if else_idx < i + 2 {
+            return None;
+        }
+        let jump_idx = else_idx - 1;
+        if self.ins[jump_idx].op != Opcode::Jump {
+            return None;
+        }
+        let join_pc = self.ins[jump_idx].args[0] as usize;
+        if join_pc <= else_pc {
+            return None;
+        }
+        let join_idx = if let Some(idx) = self.index_of(else_idx, join_pc) {
+            idx
+        } else if join_pc == self.end_pc {
+            self.to
+        } else {
+            return None;
+        };
+        if join_idx <= else_idx {
+            return None;
+        }
+        // Reject any jump entering the middle of the ternary from outside it.
+        let cond_pc = self.ins[i].pc;
+        let (e_lo, e_hi) = self.jump_sources[else_idx - self.from];
+        if e_lo != cond_pc || e_hi != cond_pc {
+            return None;
+        }
+        let (j_lo, j_hi) = self.jump_sources[jump_idx - self.from];
+        if j_lo != usize::MAX && (j_lo <= cond_pc || j_hi >= join_pc) {
+            return None;
+        }
+        let (then_drops, t_lo, t_hi) = self.expr_arm_drops(i + 1, jump_idx, true)?;
+        if t_lo != usize::MAX && (t_lo <= cond_pc || t_hi >= join_pc) {
+            return None;
+        }
+        let (else_drops, el_lo, el_hi) = self.expr_arm_drops(else_idx, join_idx, false)?;
+        if el_lo != usize::MAX && (el_lo <= cond_pc || el_hi >= join_pc) {
+            return None;
+        }
+        if then_drops != else_drops {
+            return None;
+        }
+        Some(Ternary {
+            then_from: i + 1,
+            then_to: jump_idx,
+            else_from: else_idx,
+            else_to: join_idx,
+            drops: then_drops,
+        })
+    }
+
+    /// Single-expression arm check returning `(drops, min_jump_src, max_jump_src)`.
+    fn expr_arm_drops(
+        &mut self,
+        arm_from: usize,
+        arm_to: usize,
+        check_first_jump: bool,
+    ) -> Option<(u16, usize, usize)> {
+        let mut depth: usize = 0;
+        let mut drops: u16 = 0;
+        let mut min_src = usize::MAX;
+        let mut max_src = 0;
+        let mut i = arm_from;
+        while i < arm_to {
+            if i > arm_from || check_first_jump {
+                let (lo, hi) = self.jump_sources[i - self.from];
+                min_src = min_src.min(lo);
+                max_src = max_src.max(hi);
+            }
+            let x = &self.ins[i];
+            match x.op {
+                Opcode::Number
+                | Opcode::Bool
+                | Opcode::Str
+                | Opcode::None
+                | Opcode::Unit
+                | Opcode::LoadSlot
+                | Opcode::LoadDerive
+                | Opcode::LoadResource
+                | Opcode::LoadParam
+                | Opcode::LoadItem
+                | Opcode::LoadIndex
+                | Opcode::LoadBound
+                | Opcode::LoadLocal
+                | Opcode::PendingResource
+                | Opcode::CurrentResource
+                | Opcode::FailedMutation
+                | Opcode::FailureMutation
+                | Opcode::FailedResource
+                | Opcode::FailureResource
+                | Opcode::PendingMutation => depth += 1,
+                Opcode::Some | Opcode::Unwrap | Opcode::Field | Opcode::Not | Opcode::Neg => {
+                    if depth < 1 {
+                        return None;
+                    }
+                }
+                Opcode::Add
+                | Opcode::Concat
+                | Opcode::Sub
+                | Opcode::Mul
+                | Opcode::Div
+                | Opcode::Rem
+                | Opcode::Lt
+                | Opcode::Le
+                | Opcode::Gt
+                | Opcode::Ge
+                | Opcode::Eq
+                | Opcode::Ne => {
+                    if depth < 2 {
+                        return None;
+                    }
+                    depth -= 1;
+                }
+                Opcode::Record => {
+                    let n = self.plan.types.get(x.args[0] as usize)?.fields.len as usize;
+                    if depth < n {
+                        return None;
+                    }
+                    depth = depth - n + 1;
+                }
+                Opcode::List => {
+                    let n = x.args[0] as usize;
+                    if depth < n {
+                        return None;
+                    }
+                    depth = depth - n + 1;
+                }
+                Opcode::NativeProps => {
+                    let n = (x.args[0] as usize).checked_mul(2)?;
+                    if depth < n {
+                        return None;
+                    }
+                    depth = depth - n + 1;
+                }
+                Opcode::Call => {
+                    let f = Stdlib::from_wire(x.args[0] as u8)?;
+                    if f == Stdlib::Join || stepped(f as u64) {
+                        return None;
+                    }
+                    let n = f.arity();
+                    if depth < n {
+                        return None;
+                    }
+                    depth = depth - n + 1;
+                }
+                Opcode::DropLocal => drops = drops.checked_add(1)?,
+                Opcode::JumpIfFalse => {
+                    if depth < 1 {
+                        return None;
+                    }
+                    depth -= 1;
+                    let nested = self.ternary_in(i, arm_to)?;
+                    depth += 1;
+                    drops = drops.checked_add(nested.drops)?;
+                    i = nested.else_to;
+                    continue;
+                }
+                Opcode::Jump
+                | Opcode::JumpIfNone
+                | Opcode::Pop
+                | Opcode::BindLocal
+                | Opcode::Map
+                | Opcode::Filter
+                | Opcode::StoreSlot
+                | Opcode::Command
+                | Opcode::Refresh
+                | Opcode::Return
+                | Opcode::Send => return None,
+            }
+            i += 1;
+        }
+        (depth == 1).then_some((drops, min_src, max_src))
+    }
 }
 
 fn reg(d: usize) -> String {
@@ -497,14 +776,29 @@ impl Translator<'_> {
     }
 
     fn range(&mut self, ins: &[Instruction], from: usize, to: usize) -> Result<Body, String> {
-        let end_pc = ins.get(to).map(|i| i.pc).unwrap_or(usize::MAX);
-        // Top-level jumps of this range (callback bodies are their own).
+        let end_pc = ins.get(to).map(|i| i.pc).unwrap_or(self.code_len);
+        // Top-level jumps and pure ternaries of this range (callback bodies are their own).
+        let mut scan = ins[from..to]
+            .iter()
+            .any(|x| x.op == Opcode::JumpIfFalse)
+            .then(|| TernaryScan::new(self.plan, ins, from, to, end_pc));
         let mut targets: Vec<(usize, usize)> = Vec::new(); // (start pc, target pc)
         let mut i = from;
         while i < to {
             let x = &ins[i];
             match x.op {
-                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                Opcode::JumpIfFalse => {
+                    if let Some(t) = scan.as_mut().and_then(|s| s.ternary_in(i, to)) {
+                        i = t.else_to;
+                        continue;
+                    }
+                    let target = x.args[0] as usize;
+                    match targets.iter_mut().find(|(_, t)| *t == target) {
+                        Some(e) => e.0 = e.0.min(x.pc),
+                        None => targets.push((x.pc, target)),
+                    }
+                }
+                Opcode::Jump | Opcode::JumpIfNone => {
                     let target = x.args[0] as usize;
                     match targets.iter_mut().find(|(_, t)| *t == target) {
                         Some(e) => e.0 = e.0.min(x.pc),
@@ -539,40 +833,56 @@ impl Translator<'_> {
                 break;
             }
         }
+        let empty = BTreeMap::new();
+        let ternaries = scan.as_ref().map_or(&empty, |s| &s.ternaries);
+        self.emit_range(ins, from, to, end_pc, ternaries, &targets)
+    }
+
+    fn emit_range(
+        &mut self,
+        ins: &[Instruction],
+        from: usize,
+        to: usize,
+        end_pc: usize,
+        ternaries: &BTreeMap<usize, Ternary>,
+        targets: &[(usize, usize)],
+    ) -> Result<Body, String> {
         let label = |t: usize| format!("L{t}");
         let mut depth_at: Vec<(usize, usize, u16)> = Vec::new(); // target, depth, locals
         let mut dead = false;
         let mut i = from;
         while i < to {
             let x = ins[i];
-            // Close blocks ending here, then open blocks starting here.
-            let closing: Vec<usize> = targets
-                .iter()
-                .filter(|(_, t)| *t == x.pc)
-                .map(|(_, t)| *t)
-                .collect();
-            if !closing.is_empty() {
-                let recorded = depth_at.iter().find(|(t, _, _)| *t == x.pc).copied();
-                if dead {
-                    let (_, d, l) = recorded.ok_or("unreached label")?;
-                    self.registers(d);
-                    self.locals = l;
-                } else {
-                    self.flush();
+            if !targets.is_empty() {
+                // Close blocks ending here, then open blocks starting here.
+                let closing: Vec<usize> = targets
+                    .iter()
+                    .filter(|(_, t)| *t == x.pc)
+                    .map(|(_, t)| *t)
+                    .collect();
+                if !closing.is_empty() {
+                    let recorded = depth_at.iter().find(|(t, _, _)| *t == x.pc).copied();
+                    if dead {
+                        let (_, d, l) = recorded.ok_or("unreached label")?;
+                        self.registers(d);
+                        self.locals = l;
+                    } else {
+                        self.flush();
+                    }
+                    for _ in &closing {
+                        self.out.push('}');
+                    }
+                    dead = false;
                 }
-                for _ in &closing {
-                    self.out.push('}');
+                let mut opening: Vec<(usize, usize)> = targets
+                    .iter()
+                    .filter(|(s, _)| *s == x.pc)
+                    .copied()
+                    .collect();
+                opening.sort_by_key(|e| std::cmp::Reverse(e.1));
+                for (_, t) in &opening {
+                    self.out.push_str(&format!("{}:{{", label(*t)));
                 }
-                dead = false;
-            }
-            let mut opening: Vec<(usize, usize)> = targets
-                .iter()
-                .filter(|(s, _)| *s == x.pc)
-                .copied()
-                .collect();
-            opening.sort_by_key(|e| std::cmp::Reverse(e.1));
-            for (_, t) in &opening {
-                self.out.push_str(&format!("{}:{{", label(*t)));
             }
             if dead {
                 return Err(format!("unreachable code at pc {}", x.pc));
@@ -761,6 +1071,38 @@ impl Translator<'_> {
                     dead = true;
                 }
                 Opcode::JumpIfFalse => {
+                    if let Some(&t) = ternaries.get(&i) {
+                        let c = self.pop()?;
+                        let mut arm = |a_from: usize,
+                                       a_to: usize|
+                         -> Result<(String, u16), String> {
+                            let mut sub = Translator {
+                                shared: self.shared,
+                                plan: self.plan,
+                                scope: self.scope,
+                                uses: self.uses,
+                                code_len: self.code_len,
+                                out: String::new(),
+                                stack: Vec::new(),
+                                max_depth: 0,
+                                locals: self.locals,
+                                max_local: None,
+                                base_local: self.locals,
+                            };
+                            let arm_end_pc = ins.get(a_to).map(|x| x.pc).unwrap_or(self.code_len);
+                            match sub.emit_range(ins, a_from, a_to, arm_end_pc, ternaries, &[])? {
+                                Body::Expr(e) if sub.out.is_empty() => Ok((e, sub.locals)),
+                                _ => Err("ternary arm emitted statements".into()),
+                            }
+                        };
+                        let (then_e, then_locals) = arm(t.then_from, t.then_to)?;
+                        let (else_e, else_locals) = arm(t.else_from, t.else_to)?;
+                        debug_assert_eq!(then_locals, else_locals);
+                        self.locals = then_locals;
+                        self.push(format!("({c}?{then_e}:{else_e})"));
+                        i = t.else_to;
+                        continue;
+                    }
                     let c = self.pop()?;
                     self.flush();
                     record(self, x.args[0] as usize);
@@ -802,6 +1144,7 @@ impl Translator<'_> {
                         plan: self.plan,
                         scope: self.scope,
                         uses: self.uses,
+                        code_len: self.code_len,
                         out: String::new(),
                         stack: Vec::new(),
                         max_depth: 0,
@@ -1100,5 +1443,48 @@ mod tests {
             .filter(|name| !exported(&format!("x_{name}")))
             .collect();
         assert!(missing.is_empty(), "rt.js lacks x_ exports for {missing:?}");
+    }
+
+    #[test]
+    fn a_conditional_with_expression_arms_is_a_conditional_expression() {
+        let plan = contract::compile(
+            "component App\n  state a = true\n  state b = false\n  state c = true\n  derive pick = a ? (b ? \"ab\" : \"a\") : \"none\"\n  derive chain = a and not b and c\n  derive pair = (a and b) == (b or c)\n  action step\n    if a\n      b = true\n    else\n      c = false\n  view\n    column\n      text pick\n      text `${chain}`\n      text `${pair}`\n      button press=step\n        text \"step\"\n",
+        )
+        .unwrap();
+        let js = crate::emit::emit(&plan, false, false).unwrap().js;
+        // Nested ternary and chained `and`/`or` emit `(c?a:b)` with no labelled blocks.
+        assert!(js.contains("?(s_1()?\"ab\":\"a\"):\"none\""), "{js}");
+        assert!(js.contains("l0=(l0?!s_1():l0);"), "{js}");
+        assert!(js.contains("return (l0?s_2():l0);"), "{js}");
+        // In `pair`, the second short-circuit binds `l0` again, flushing the first to `s0` first.
+        assert!(js.contains("s0=(l0?s_1():l0);l0=s_1();"), "{js}");
+        // No `l1` is leaked across chained `and`/`or` once both arms drop `l0`.
+        assert!(!js.contains("let l0,l1"), "{js}");
+        // Only the action's `if/else` statement uses labelled blocks (`break L`), never the derives.
+        let derive_part = js.split("const a_0=").next().unwrap_or(&js);
+        assert!(
+            !derive_part.contains("break L"),
+            "derives kept labelled blocks:\n{derive_part}"
+        );
+    }
+
+    #[test]
+    fn deep_ternary_chains_emit_as_conditionals_and_degrade_cleanly_at_statement_leaves() {
+        let chain = (0..50)
+            .map(|i| format!("name == \"k{i}\" ? \"v{i}\""))
+            .collect::<Vec<_>>()
+            .join(" : ");
+        let pure = format!("fn pick(name: string): string = {chain} : \"\"\ncomponent App\n  state k = \"k49\"\n  view\n    text pick(k)\n");
+        let js = crate::emit::emit(&contract::compile(&pure).unwrap(), false, false)
+            .unwrap()
+            .js;
+        assert!(js.contains("((l0===\"k49\")?\"v49\":\"\")"), "{js}");
+        assert!(!js.contains("break L"), "{js}");
+
+        let impure = format!("fn pick(name: string, xs: string[]): string = {chain} : xs.join(\",\")\ncomponent App\n  state k = \"k49\"\n  state xs = [\"a\", \"b\"]\n  view\n    text pick(k, xs)\n");
+        let js = crate::emit::emit(&contract::compile(&impure).unwrap(), false, false)
+            .unwrap()
+            .js;
+        assert!(js.contains("x_join"), "{js}");
     }
 }

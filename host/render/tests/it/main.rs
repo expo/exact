@@ -23,6 +23,7 @@ mod http_cache;
 mod longpoll;
 mod overload;
 mod serve;
+mod sheet;
 mod stream;
 mod viewport;
 
@@ -154,6 +155,20 @@ const SITE: Site<'static> = Site {
     origin: None,
 };
 
+/// A JavaScript build's site of `plan` in `dir`: its shell and, beside it,
+/// the analyzed sheet and the node tables a render server composes its
+/// pages with.
+pub fn js_site(dir: &Path, plan: &Plan) {
+    std::fs::create_dir_all(dir.join(".gen")).unwrap();
+    std::fs::write(dir.join("shell.html"), serve::JS_SHELL).unwrap();
+    let sheet = r#"[["","p{margin:0}",[["t:p"]]]]"#;
+    std::fs::write(dir.join(".gen/page-style.json"), sheet).unwrap();
+    let nodes = serde_json::json!({
+        "plan": exact_web::document::plan_digest(plan), "sites": false, "media": {}, "nodes": {},
+    });
+    std::fs::write(dir.join(".gen/nodes.json"), nodes.to_string()).unwrap();
+}
+
 pub fn warm_transport() {
     // Server::bind prepares the platform transport before accepting requests.
     // The per-render deadlines below exercise that same running-server path.
@@ -220,6 +235,85 @@ fn an_async_branch_is_adopted_from_the_same_checkpoint() {
     )
     .unwrap();
     assert!(batch.contains("\"adopted\":true"), "{batch}");
+}
+
+#[test]
+fn a_built_page_over_a_covered_route_is_the_wasm_runtimes_first_tree() {
+    // `/detail` covers `home` (LLP 1038). The wasm runtime defers no route as
+    // it boots, so its page holds the covered one with the answer it asks
+    // for, and each route's views are numbered before what follows the
+    // routes. A JavaScript page leaves a covered route unbuilt and unasked.
+    warm_transport();
+    let plan = contract::compile(
+        r#"
+routes nav
+  home "/" render=build
+    detail "/detail" render=build
+shape Post
+  id: string
+  title: string
+component Pages
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          if e.name == "home"
+            Home()
+          if e.name == "detail"
+            text "Detail"
+      text "Below"
+component Home
+  resource post = post("7") as shape Post
+  view
+    text post.title
+"#,
+    )
+    .unwrap();
+    for location in ["/", "/detail"] {
+        let rendered = render(
+            &plan,
+            || Blog::new(Post::Soon),
+            Default::default(),
+            location,
+            &SITE,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let root = &rendered.document.root;
+        assert!(root.contains(">Hello<"), "{location}: {root}");
+        assert!(!root.contains("data-exact-unbuilt"), "{location}: {root}");
+        let (_, batch) = exact_web::Host::boot_checkpoint(
+            &plan.encode(),
+            Blog::new(Post::Soon),
+            &rendered.checkpoint,
+            &rendered.digest,
+            Vec::new(),
+            None,
+            Default::default(),
+            location,
+        )
+        .unwrap();
+        assert!(batch.contains("\"adopted\":true"), "{location}: {batch}");
+    }
+    let js = exact_render::render_with_at(
+        &plan,
+        &|| Blog::new(Post::Soon),
+        Default::default(),
+        "/detail",
+        &SITE,
+        Duration::from_secs(5),
+        exact_render::Ids::Any,
+        exact_render::Projection::Auto,
+        1_700_000_000_000.0,
+        &Default::default(),
+    )
+    .unwrap();
+    let root = &js.document.root;
+    assert!(root.contains("data-exact-unbuilt"), "{root}");
+    assert!(root.contains(">Detail<"), "{root}");
+    assert!(js.state.answers.is_empty(), "{:?}", js.state.answers);
 }
 
 #[test]
@@ -646,7 +740,7 @@ fn a_javascript_page_preloads_its_runtime_and_runs_it_after_first_paint(mut r: R
     let root = strip_view_ids(&r.document.root);
     assert!(r.document.root.contains(" data-view=\""));
     assert!(html.ends_with(&format!(
-        "<div id=\"exact-root\">{root}</div>\n<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"eager\" data-entry=\"./app.js\">{}</script>\n",
+        "<div id=\"exact-root\">{root}</div>\n<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"eager\" data-path=\"/post/7\" data-entry=\"./app.js\">{}</script>\n",
         r.digest, r.checkpoint
     )), "{html}");
     // The head goes first, as a server flushes it before the render: the
@@ -655,8 +749,8 @@ fn a_javascript_page_preloads_its_runtime_and_runs_it_after_first_paint(mut r: R
     assert!(html.find(capture) < html.find("<link rel=\"modulepreload\""));
     assert!(html.find("<style>") < html.find(&r.head));
     assert!(html.find(&r.head) < html.find("<div id=\"exact-root\""));
-    // An inline style the stylesheet has as a static class goes as that
-    // class (the runtime gives it that class at adoption).
+    // Which class an element has is the build's node table's to say: with none, a style the sheet has as a class
+    // stays inline.
     let style = &r.document.root[r.document.root.find(" style=\"").unwrap() + 8..];
     let style = &style[..style.find('"').unwrap()];
     let classed = shell.replace(
@@ -664,26 +758,8 @@ fn a_javascript_page_preloads_its_runtime_and_runs_it_after_first_paint(mut r: R
         &format!("<style>#exact-root#exact-root{{.c7{{{style}}}}}</style>"),
     );
     let html = exact_render::page(&classed, &r).unwrap();
-    assert!(html.contains(" class=\"c7\""), "{html}");
-    assert!(!html.contains(&format!(" style=\"{style}\"")));
-    // A dynamic style row's element: the plain class that carries the rest
-    // of its style goes as that class, and only the live row stays inline,
-    // as the runtime writes it after adoption; a class another rule names
-    // (a hover, a media variant) is only ever taken whole.
-    let (live, fixed) = style.split_once(';').unwrap();
-    assert!(fixed.contains(';'), "{style}");
-    let split = shell.replace(
-        "<style>p{margin:0}</style>",
-        &format!("<style>#exact-root#exact-root{{.c9{{{fixed}}}}}</style>"),
-    );
-    let html = exact_render::page(&split, &r).unwrap();
-    assert!(
-        html.contains(&format!(" class=\"c9\" style=\"{live};\"")),
-        "{html}"
-    );
-    let hovered = split.replace("}}</style>", "}.c9:hover{opacity:0.5}}</style>");
-    let html = exact_render::page(&hovered, &r).unwrap();
     assert!(html.contains(&format!(" style=\"{style}\"")), "{html}");
+    assert!(!html.contains(" class=\"c7\""), "{html}");
     assert!(!html.contains(" data-view=\""));
     for link in html.match_indices("<a ") {
         let tag = &html[link.0..link.0 + html[link.0..].find('>').unwrap()];

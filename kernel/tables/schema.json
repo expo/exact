@@ -403,7 +403,8 @@
     {
       "id": 15,
       "name": "type",
-      "kind": "str"
+      "kind": "str",
+      "measure": true
     },
     {
       "id": 16,
@@ -2204,7 +2205,7 @@
       "id": 341,
       "name": "navigationFullSizeContent",
       "kind": "str",
-      "_comment": "@ref LLP 1123 D7, D16: `true` or `false`: whether AppKit's content runs under its chrome. On a popover route, `NSPopover.hasFullSizeContent` (default `false`); on the window's root route, the window's `.fullSizeContentView` (unsaid, the host's own choice)."
+      "_comment": "@ref LLP 1123 D7, D16, LLP 1115.001 D10: `true` or `false`: whether a route's surface runs under platform chrome. On macOS, a popover route's `NSPopover.hasFullSizeContent` (default `false`) or the window's root route `.fullSizeContentView`; on Android/painted hosts, a `modal` route extends its full-height sheet behind the status bar to `y = 0` with real top safe-area clearance."
     },
     {
       "id": 342,
@@ -2307,6 +2308,25 @@
       "name": "deliveryHold",
       "kind": "bool",
       "_comment": "@ref LLP 1030.003 D5 (amended 2026-11-30, #2392): mounted-scoped boolean hold on any element. While any mounted element in a live session has deliveryHold=true, warm OTA replacements (immediate and queued deliveryActivate()) wait with hold reason \"app\"; cold launches and manual developer reloads are unaffected."
+    },
+    {
+      "id": 363,
+      "name": "overscan",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D16: the first root's overscan compensation on tvOS, `scale`, `inset-bounds` or `none` (`UIScreen.overscanCompensation`); unsaid, the screen keeps its own."
+    },
+    {
+      "id": 364,
+      "name": "transformDragAxis",
+      "kind": "str",
+      "_literalWords": ["both", "x", "y"],
+      "_comment": "@ref LLP 1057.001 §4 (amended 2026-12-02, #2534): on a `transformDragFor` target, confines the drag to \"both\" (default), \"x\", or \"y\"."
+    },
+    {
+      "id": 365,
+      "name": "transformDragBounds",
+      "kind": "str",
+      "_comment": "@ref LLP 1057.001 §4 (amended 2026-12-02, #2534): on a `transformDragFor` target with `transformDragAxis` \"x\" or \"y\", clamps translate along the axis to \"<min> <max>\" CSS `<length-percentage>` bounds."
     }
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
@@ -2622,6 +2642,23 @@
         "underline line-through"
       ],
       "default": "none"
+    },
+    "TextDecorationStyle": {
+      "values": [
+        "solid",
+        "double",
+        "dotted",
+        "dashed",
+        "wavy"
+      ],
+      "default": "solid"
+    },
+    "BoxDecorationBreak": {
+      "values": [
+        "slice",
+        "clone"
+      ],
+      "default": "slice"
     },
     "SymbolRendering": {
       "values": [
@@ -6094,7 +6131,7 @@
       "field": "safe_area_reach",
       "rare": true,
       "codec": "enum:SafeAreaReach",
-      "_comment": "@ref LLP 1123 D13: `-exact-safe-area-reach: auto | none | <edges>`, SwiftUI's `background(_:ignoresSafeAreaEdges:)` and `overlay(_:ignoresSafeAreaEdges:)`, one of its two rows: `auto`, the initial value, reaches for a scroller and for a box with a plain background colour; `edges` reaches on the edges safe_area_reach_edges names, none for `none`. On a reached edge where the box's border edge meets or lies inside the area that reaches it, its native view reaches the outer side of that area, outset with its bounds origin shifted so its subviews stay where layout put them, no further than the padding edge of an ancestor that stops reach (D13). It changes where the box paints and takes touches, never its layout or its incoming observations. Not inherited."
+      "_comment": "@ref LLP 1123 D13: `-exact-safe-area-reach: auto | none | <edges>`, SwiftUI's `background(_:ignoresSafeAreaEdges:)` and `overlay(_:ignoresSafeAreaEdges:)`, one of its two rows: `auto`, the initial value, reaches for a scroller, for a box with a plain background colour, and for a box its host mounts a content owner's native container in (`Kernel::holder_reach`, which the host applies), on the edges where Exact reserves nothing for it; `edges` reaches on the edges safe_area_reach_edges names, none for `none`. On a reached edge where the box's border edge meets or lies inside the area that reaches it, its native view reaches the outer side of that area, outset with its bounds origin shifted so its subviews stay where layout put them, no further than the padding edge of an ancestor that stops reach (D13). It changes where the box paints and takes touches, never its layout or its incoming observations. Not inherited."
     },
     {
       "bit": 295,
@@ -6154,6 +6191,7 @@
     {
       "bit": 301,
       "field": "list_style_type",
+      "terminal": "admit",
       "codec": "enum:ListMarkerType",
       "inherited": true,
       "_comment": "CSS Lists 3 §3.4. Supplies the marker for an HTML list item."
@@ -6314,6 +6352,64 @@
       "rare": true,
       "default": "auto",
       "_comment": "@ref LLP 1077 D20, LLP 1094.000 D4: not CSS. `-exact-lift-background: auto | <color>`, the ground UIKit lifts the node on for its drag and its context menu, in place of the node's own fill; `transparent` is no ground. `auto`, the initial value, is D4's order: the node's fill, UIKit's under an authored shape, else clear in the drag and UIKit's in the menu. Only the lift reads it. Not inherited."
+    },
+    {
+      "bit": 321,
+      "field": "text_decoration_style",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "enum:TextDecorationStyle",
+      "rare": true,
+      "appleRunPaint": "decorationStyle",
+      "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 3 `text-decoration-style` (`solid | double | dotted | dashed | wavy`). Not inherited; propagates from the decorating box."
+    },
+    {
+      "bit": 322,
+      "field": "text_decoration_color",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "current-color",
+      "rare": true,
+      "default": "currentcolor",
+      "appleRunPaint": "decorationColor",
+      "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 3 `text-decoration-color` (`currentcolor | <color>`). Not inherited; propagates from the decorating box."
+    },
+    {
+      "bit": 323,
+      "field": "text_decoration_thickness",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "text-decoration-thickness",
+      "rare": true,
+      "appleRunPaint": "decorationThickness",
+      "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 4 `text-decoration-thickness` (`auto | from-font | <length> | <percentage>`). Not inherited; propagates from the decorating box."
+    },
+    {
+      "bit": 324,
+      "field": "text_underline_offset",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "dimension",
+      "inherited": true,
+      "admitsAuto": true,
+      "default": "auto",
+      "appleRunPaint": "underlineOffset",
+      "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 4 `text-underline-offset` (`auto | <length> | <percentage>`). Inherited; applies to underlines."
+    },
+    {
+      "bit": 325,
+      "field": "box_decoration_break",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "enum:BoxDecorationBreak",
+      "rare": true,
+      "appleInline": {
+        "read": "keyword",
+        "member": "boxDecorationBreakClone",
+        "word": "clone",
+        "negated": false
+      },
+      "_comment": "@ref LLP 1093 §5 (#2904): CSS Fragmentation 3 `box-decoration-break` (`slice | clone`) for wrapped inline runs. Not inherited."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is `filter`, LLP 1003.002; 31 is a box's `clip-path`, LLP 1003.003), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
@@ -6874,6 +6970,10 @@
         "rootTabs": {
           "member": "rootTabs",
           "codec": "rootTabs"
+        },
+        "segmentGroups": {
+          "member": "segmentGroups",
+          "codec": "segmentGroups"
         },
         "budgetWarning": {
           "member": "budgetWarning",
@@ -9495,7 +9595,7 @@
   ],
   "_lengthRamps": "@ref LLP 1137: the length ramps, written `-exact-<name>` on any length row but a font's size and line height, as a named length is. Each is a length at every `textStyleBodies` body size, read at the root font size as a text style's size is (UIKit's Dynamic Type): `accessory-checkmark-width` and `-height` are the checkmark accessory of UIKit's list cell, measured on the iOS 27 simulator at each content size category (`~/audits/exact2-no-tells-2026-10-11/grouped-symbol-probe/ramp.txt`; the 13 body, which iOS has no category for, is the 14's scaled), which grows with the text to AX2, steps back at AX3 and grows again. The `list-symbol-` ramps are a list cell's leading symbol, measured the same way on iOS 27.0 under the system's text size (`UIListContentView`'s layout guides and the drawn symbol, a `star` and a `gear`; a window's trait override lays the cell out otherwise): through the standard sizes `-width` and `-height` scale the sheet's 24 by 20 slot as UIKit's drawn symbol grows and `-inset` is where the text starts (UIKit's `textLayoutGuide`); at the accessibility sizes they are UIKit's image box (`imageLayoutGuide`, which steps back at AX3 as the checkmark does) and the text's first line, 16 past it. `-pull` and `-gap` keep the symbol at the cell's 16-point margin and the text at that inset. UIKit wraps the text's later lines back under the symbol to the margin, which a slot beside the text does not. `accessibility-stack-gap` is 8 through the largest standard size and wider than any line at the accessibility sizes (from the 28 body, AX1): as the gap between items of a wrapping row, it stacks them there, as UIKit's value cell and a hand-built cell's stack of labels turn vertical (`prefersSideBySideTextAndSecondaryText` off).",
   "lengthRamps": [["accessory-checkmark-width", [14.55, 15.67, 17.33, 18.33, 19, 21.67, 24, 26.33, 31.33, 37.33, 36, 42.33, 48]], ["accessory-checkmark-height", [13.62, 14.67, 15.67, 16.67, 17.33, 19.67, 21.33, 24, 28.67, 34.33, 32.67, 38.67, 43.33]], ["accessibility-stack-gap", [8, 8, 8, 8, 8, 8, 8, 8, 2000, 2000, 2000, 2000, 2000]], ["list-symbol-width", [18.83, 20.28, 21.63, 22.64, 24.0, 27.38, 30.08, 32.11, 36.33, 41.67, 41.0, 47.67, 54.33]], ["list-symbol-height", [15.29, 16.47, 17.64, 18.82, 20.0, 22.35, 24.41, 26.76, 33.33, 38.67, 47.67, 56.0, 63.0]], ["list-symbol-lead", [35.67, 36.67, 37.67, 39, 40, 42.33, 44.33, 47.67, 52.33, 57.67, 57, 63.67, 70.33]], ["list-symbol-gap", [8.84, 8.39, 8.04, 8.36, 8.0, 6.95, 6.25, 7.56, 8.0, 8.0, 8.0, 8.0, 8.0]]],
-  "_metrics": "@ref LLP 1115.002 D6, D8.4; LLP 1115.000 D17: the looks Exact draws itself, as data. Each row: a name, its kind, then its value in each column: iOS, the Mac, the web's first look (LLP 1116 D1) and the neutral look (LLP 1115.000 D4 part B). A row of three cells (a name, a kind, a value) is the neutral look's own and has no value in the other columns. A seventh cell is Android's Material look's (LLP 1115.001.001 D2.4): Compose Material 3's value at the pinned version, which `host/android/reference/rows.json` traces to its symbol and `tokens.mjs` checks against the pinned source; a row without one reads the web's first look's there. The `field-` and `state-` rows at the end are the Material look's own. A process reads one column (`style::metrics::column`): its platform's where an Apple host said it (`set_column`); the neutral look's where the process shows that look's colours (`style::roles::set_column`, the one switch for the look's colours and its metrics), which the web does and a host that paints its own controls with no platform toolkit under it, the Linux desktop and Windows (D17); Android's Material look's where Android's reader says it; else the web's first look. The kinds say what reads a row. `style`: the CSS value of the style row it is written on: a number of px (or a row's bare number: a weight, a flex factor), a keyword (`auto`, `right`, `mini`, `flex-start`), a percentage, a text style or a colour role by its own name, a `light-dark()` pair, or `unset` for no row at all in that column. `style length` (LLP 1121 stage 11 B, theme2's unit flag): a `style` row written on a length property (a gap, an inset, a corner, a width or height, a padding, a margin, an offset), whose number is px; the build holds the marker to the row's name both ways, and a base scale cell may name only such a row or a `length` one. A sheet the compiler writes names it as `-exact-<name>` and holds no number of its own; an author never writes one (lowering refuses the name, and the runner refuses it on a row its author wrote). The kernel reads the name as its value in the process's column when the row is set, so every reader and the wire see the value; the web's JS target, which keeps no kernel, reads a bound name in its build's column when it compiles (`host/web-js/src/style.rs`, `metric_map`). `length`: px as a number, or text in `em` (of the control's font size) or `rem` (of the root's). `number`: a ratio, a weight or an opacity. Code reads these two (`style::metrics::length`, `number`, by the row's place in `generated::metric`): the kernel's size for a control no host measured (`ControlKind::default_size`), and the Linux painter's shapes (`host/painted/src/paint/look.rs`). `unset` in any kind is no value in that column. A state is a row of its own, named for it: `-coarse` on a touch device (the web's `any-pointer: coarse`: any coarse input, normally a touch screen), `-hover`, `-pressed`. The `grouped-` rows are the grouped list's (`list appearance=\"auto\"`, `contract/lower/src/grouped.rs`): iOS's and the web's first look's are the sheet's values as they were (UIKit's measured list, LLP 1084 §2; the three surfaces still its literal pairs), the Mac's are SwiftUI's grouped `Form` measured on macOS 27.0.1 (LLP 1115.002 §1 and stage 4's as-built; `~/audits/exact2-no-tells-2026-10-11/mac-structure/` and `mac-grouped/`; a section is at most 744 wide there: the form's 704 and the card's 20 either side; a row is `border-box` with its insets as padding, LLP 1084 D7, so its minimum heights count its padding: the Mac's 36-point row is 36 here, and `grouped-button-` rows keep a destructive row the Mac's content-box push button), and the neutral look's are the first look's on the neutral grounds with a surface's corners. `popover-radius` is the corner of the default surface a host that paints a popover draws under one whose author wrote none (the `defaultSurface` prop): iOS's is UIKit's popover, Liquid Glass (`backgroundMaterial`'s `glass`) with 30-point continuous corners, measured against a presented `UIPopoverPresentationController` on the iOS 27 simulator (the edge profile of a `UIGlassEffect` view matched it best at 30 of 16 to 40); `popover-shadow-y`, `-blur` (CSS's blur radius) and `-alpha` (black's) are the faint shadow UIKit's popover casts beyond its glass's own, fitted the same way below and above it on a white page, in the light appearance only (over a red page UIKit's dark popover casts none); the web's first look holds iOS's values as every row does, and the web, the Mac and the neutral look draw their own (the UA's style, the system popover). The rows after them are the neutral look's metrics, which the web's sheet (`host/web/neutral.css`, and the shell's where the look keeps it) writes as CSS and `host/web/tests/neutral-look.test.mjs` holds to this table: a control is `control-height` tall with `control-radius` corners and a `control-line` edge; a surface that floats or groups has `surface-radius` corners; a mark (a checkbox, a radio, a switch's and a range's height) is `mark-size`; elevation is flat, `raised-` or `modal-`; what a sheet or a dialog covers is dimmed by black at `scrim-alpha`, UIKit's dim under a sheet and under an alert (0.2, read from UIKit's dimming view and the pixels over white on the iOS 27 simulator), and a sheet another covers by `sheet-covered-shade` of that (UIKit's 0.12). The wide sheet's `sheet-wide-step-inset` and `sheet-wide-radius` come from UIKit form sheets measured on an iPad Pro 13-inch (M5), iPadOS 27.0: a card presented over another is 20 points shorter about its centre than it is alone, which for one with a preferred content size is exactly that size (alone it is 20 points taller), and it keeps those bounds when a third card covers it. The web's dialog is such a card, its content's height the preferred one: alone it is as tall as its content and those 20. A covered card steps back only under a card of its own width and height, each as it is alone, compared exactly (half a point apart is another size): it loses 16 points per side and rises by `sheet-stack-offset` (10 points), or as far as the 32 points a card keeps from its window's top let it, under a dim of 0.12 where the page's is 0.2. The top of a card over another, of its size or not, is no higher than 20 points below that margin, so two cards that fill the window's height stand at 32 and 52 points on one foot. Under a card of another size it keeps its frame, and the page's dim is laid again over it and all beneath it: a full-window dimming view of 0.2 stands under each such card. Both keep 32-point continuous corners before the transform. At widths 580 and 560, the covered scales are 548/580 and 528/560. Four of them have a value in every column, because the kernel sizes a control by them in every look: `mark-size`, `switch-width`, `switch-height` and `range-height` are Chrome's bare controls outside the neutral look (the switch WebKit's box), what an Apple host shows before it reports its own and Android's reader paints. `menu-padding` has the Mac's value too: an `NSMenu` keeps its items and their highlight 5 points inside its panel on every side (read from a popped-up menu's window, macOS 27.0.1), and the kernel pads a `role=\"menu\"` popover by it on the Mac where its author wrote no padding (LLP 1021 D4). `menu-radius` is the Mac's alone: the corner of the glass panel an `NSMenu`'s window holds, read from the same window, which the Mac host draws under a menu it paints whose author wrote no surface (the `defaultSurface` prop).",
+  "_metrics": "@ref LLP 1115.002 D6, D8.4; LLP 1115.000 D17: the looks Exact draws itself, as data. Each row: a name, its kind, then its value in each column: iOS, the Mac, the web's first look (LLP 1116 D1) and the neutral look (LLP 1115.000 D4 part B). A row of three cells (a name, a kind, a value) is the neutral look's own and has no value in the other columns. A seventh cell is Android's Material look's (LLP 1115.001.001 D2.4): Compose Material 3's value at the pinned version, which `host/android/reference/rows.json` traces to its symbol and `tokens.mjs` checks against the pinned source; a row without one reads the web's first look's there. The `field-` and `state-` rows at the end are the Material look's own. A process reads one column (`style::metrics::column`): its platform's where an Apple host said it (`set_column`); the neutral look's where the process shows that look's colours (`style::roles::set_column`, the one switch for the look's colours and its metrics), which the web does and a host that paints its own controls with no platform toolkit under it, the Linux desktop and Windows (D17); Android's Material look's where Android's reader says it; else the web's first look. The kinds say what reads a row. `style`: the CSS value of the style row it is written on: a number of px (or a row's bare number: a weight, a flex factor), a keyword (`auto`, `right`, `mini`, `flex-start`), a percentage, a text style or a colour role by its own name, a `light-dark()` pair, or `unset` for no row at all in that column. `style length` (LLP 1121 stage 11 B, theme2's unit flag): a `style` row written on a length property (a gap, an inset, a corner, a width or height, a padding, a margin, an offset), whose number is px; the build holds the marker to the row's name both ways, and a base scale cell may name only such a row or a `length` one. A sheet the compiler writes names it as `-exact-<name>` and holds no number of its own; an author never writes one (lowering refuses the name, and the runner refuses it on a row its author wrote). The kernel reads the name as its value in the process's column when the row is set, so every reader and the wire see the value; the web's JS target, which keeps no kernel, reads a bound name in its build's column when it compiles (`host/web-js/src/style.rs`, `metric_map`). `length`: px as a number, or text in `em` (of the control's font size) or `rem` (of the root's). `number`: a ratio, a weight or an opacity. Code reads these two (`style::metrics::length`, `number`, by the row's place in `generated::metric`): the kernel's size for a control no host measured (`ControlKind::default_size`), and the Linux painter's shapes (`host/painted/src/paint/look.rs`). `unset` in any kind is no value in that column. A state is a row of its own, named for it: `-coarse` on a touch device (the web's `any-pointer: coarse`: any coarse input, normally a touch screen), `-hover`, `-pressed`. The `grouped-` rows are the grouped list's (`list appearance=\"auto\"`, `contract/lower/src/grouped.rs`): iOS's and the web's first look's are the sheet's values as they were (UIKit's measured list, LLP 1084 §2; the three surfaces still its literal pairs), the Mac's are SwiftUI's grouped `Form` measured on macOS 27.0.1 (LLP 1115.002 §1 and stage 4's as-built; `~/audits/exact2-no-tells-2026-10-11/mac-structure/` and `mac-grouped/`; a section is at most 744 wide there: the form's 704 and the card's 20 either side; a row is `border-box` with its insets as padding, LLP 1084 D7, so its minimum heights count its padding: the Mac's 36-point row is 36 here, and `grouped-button-` rows keep a destructive row the Mac's content-box push button), and the neutral look's are the first look's on the neutral grounds with a surface's corners. `popover-radius` is the corner of the default surface a host that paints a popover draws under one whose author wrote none (the `defaultSurface` prop): iOS's is UIKit's popover, Liquid Glass (`backgroundMaterial`'s `glass`) with 30-point continuous corners, measured against a presented `UIPopoverPresentationController` on the iOS 27 simulator (the edge profile of a `UIGlassEffect` view matched it best at 30 of 16 to 40); `popover-shadow-y`, `-blur` (CSS's blur radius) and `-alpha` (black's) are the faint shadow UIKit's popover casts beyond its glass's own, fitted the same way below and above it on a white page, in the light appearance only (over a red page UIKit's dark popover casts none); the web's first look holds iOS's values as every row does, and the web, the Mac and the neutral look draw their own (the UA's style, the system popover). The rows after them are the neutral look's metrics, which the web's sheet (`host/web/neutral.css`, and the shell's where the look keeps it) writes as CSS and `host/web/tests/neutral-look.test.mjs` holds to this table: a control is `control-height` tall with `control-radius` corners and a `control-line` edge; a surface that floats or groups has `surface-radius` corners; a mark (a checkbox, a radio, a switch's and a range's height) is `mark-size`; elevation is flat, `raised-` or `modal-`; what a sheet or a dialog covers is dimmed by black at `scrim-alpha`, UIKit's dim under a sheet and under an alert (0.2, read from UIKit's dimming view and the pixels over white on the iOS 27 simulator), and a sheet another covers by `sheet-covered-shade` of that (UIKit's 0.12). The wide sheet's `sheet-wide-step-inset` and `sheet-wide-radius` come from UIKit form sheets measured on an iPad Pro 13-inch (M5), iPadOS 27.0: a card presented over another is 20 points shorter about its centre than it is alone, which for one with a preferred content size is exactly that size (alone it is 20 points taller), and it keeps those bounds when a third card covers it. The web's dialog is such a card, its content's height the preferred one: alone it is as tall as its content and those 20. A covered card steps back only under a card of its own width and height, each as it is alone, compared exactly (half a point apart is another size): it loses 16 points per side and rises by `sheet-stack-offset` (10 points), or as far as the 32 points a card keeps from its window's top let it, under a dim of 0.12 where the page's is 0.2. The top of a card over another, of its size or not, is no higher than 20 points below that margin, so two cards that fill the window's height stand at 32 and 52 points on one foot. Under a card of another size it keeps its frame, and the page's dim is laid again over it and all beneath it: a full-window dimming view of 0.2 stands under each such card. Both keep 32-point continuous corners before the transform. At widths 580 and 560, the covered scales are 548/580 and 528/560. Four of them have a value in every column, because the kernel sizes a control by them in every look: `mark-size`, `switch-width`, `switch-height` and `range-height` are Chrome's bare controls outside the neutral look (the switch WebKit's box), what an Apple host shows before it reports its own and Android's reader paints. `menu-padding` has the Mac's value too: an `NSMenu` leaves 5 points above its first item and below its last, and insets its highlight 5 points from the panel's sides (read from a popped-up menu's window, macOS 27.0.1), and the kernel pads a `role=\"menu\"` popover by it on the Mac where its author wrote no padding (LLP 1021 D4). Three more rows hold the Mac's value for a row of such a menu, read from the same popped-up `NSMenu` on macOS 27.0.1: `menu-row-height` is an item's 24 points and `menu-separator-height` a separator item's 11 (the items' accessibility frames), and `menu-row-padding-inline` is the 11 points between the panel's 5 and a title's text at either end (the title's ink in the item's view, drawn in process, starts 16 points from the window's edge). A separator's line stands as far in and 5 points below its item's top. The kernel gives them to a native button row and an `hr` of a `role=\"menu\"` popover on the Mac, on each side its author wrote nothing for. An `NSMenu` is as wide as its widest title, rounded up to a whole point, and 32 points; it has no minimum (a menu of \"I\" is 36 wide), so the Mac's `menu-min-width` stays unset. `tabbar-clearance` is the bottom inset past which the root's bar along the bottom pads half the excess above its content rather than below, its top and bottom padding still adding up to the inset, so its content box sits centred between the inside edge of its top border and this far above the window's edge. UIKit's tab bar on an iPhone Duo opened flat (iOS 27.1, a bottom inset of 34) centres its items in a capsule that ends 20.3 points above the display's edge. `menu-radius` is the Mac's alone: the corner of the glass panel an `NSMenu`'s window holds, read from the same window, which the Mac host draws under a menu it paints whose author wrote no surface (the `defaultSurface` prop).",
   "metrics": [
     ["heading-title-weight", "style", "unset", "unset", 700, 700, "unset"],
     ["heading-small-title-weight", "style", "unset", "unset", 600, 600, "unset"],
@@ -9627,8 +9727,8 @@
     ["select-padding-end", "length", "2em"],
     ["file-padding-block", "length", "0.375em"],
     ["file-gap", "length", "0.75em"],
-    ["switch-width", "length", 38, 38, 38, "2.25em"],
-    ["switch-height", "length", 22, 22, 22, "1.25em"],
+    ["switch-width", "length", 38, 38, 38, "2.25em", 52],
+    ["switch-height", "length", 22, 22, 22, "1.25em", 32],
     ["switch-thumb", "number", 0.76],
     ["range-height", "length", 16, 16, 16, "1.25em"],
     ["range-track", "length", 4],
@@ -9644,6 +9744,7 @@
     ["tabbar-height", "length", "3.5rem"],
     ["tabbar-padding-block", "length", "0.375rem"],
     ["tabbar-padding-inline", "length", "0.5rem"],
+    ["tabbar-clearance", "length", 20],
     ["tabbar-font", "length", "0.75rem"],
     ["tabbar-symbol", "length", "1.375rem"],
     ["tabbar-gap", "length", 2],
@@ -9670,9 +9771,10 @@
     ["menu-padding", "length", "unset", 5, "unset", 4],
     ["menu-radius", "length", "unset", 12, "unset", "unset"],
     ["menu-offset", "length", 4],
-    ["menu-row-height", "length", "2em"],
+    ["menu-row-height", "length", "unset", 24, "unset", "2em"],
     ["menu-row-padding-block", "length", "0.25em"],
-    ["menu-row-padding-inline", "length", "0.625em"],
+    ["menu-row-padding-inline", "length", "unset", 11, "unset", "0.625em"],
+    ["menu-separator-height", "length", "unset", 11, "unset", "unset"],
     ["menu-row-gap", "length", "0.5em"],
     ["popover-padding", "length", "1rem"],
     ["popover-margin", "length", 16],
@@ -9754,6 +9856,11 @@
     ["radio-dot", "length", "unset", "unset", "unset", "unset", 12],
     ["radio-stroke", "length", "unset", "unset", "unset", "unset", 2],
     ["radio-disabled-opacity", "number", "unset", "unset", "unset", "unset", 0.38],
+    ["switch-outline", "length", "unset", "unset", "unset", "unset", 2],
+    ["switch-thumb-on", "length", "unset", "unset", "unset", "unset", 24],
+    ["switch-thumb-off", "length", "unset", "unset", "unset", "unset", 16],
+    ["switch-disabled-track", "number", "unset", "unset", "unset", "unset", 0.12],
+    ["switch-disabled-thumb", "number", "unset", "unset", "unset", "unset", 0.38],
     ["touch-target", "length", "unset", "unset", "unset", "unset", 48]
   ],
   "_scale": "@ref LLP 1121 stage 11 B (ruling 3, theme2's approvals 09:56 and 10:57). The base scale: nine names an app's views read with no design defining them (`space.xs` to `space.xl`, `radius.sm` to `radius.full`), each a length in each column the metrics table has, and the terminal's. Each row: the name, then its cell for iOS, the Mac, the neutral look, Android's Material look and the terminal. There is no web column: every web build draws the neutral look, so `Column::Web` (a process that says no column, and Material's fallback) reads the neutral cell (theme2, 2026-10-19). A cell is never a bare number: it says where its value comes from, and the build refuses any other form (no arithmetic, no literal without a source). `=<metric>`: that metrics row's value in the same column (a `length`, or a `style` row's px), read when the kernel builds, so the cell cannot drift from it; only where the metric names the same role (a row's inset is space.md, a row gap space.sm, a control's corner radius.md, a card's or surface's corner radius.lg, a mark's corner radius.sm). `{\"stretch\": \"=<metric>\", \"why\": \"…\"}` (LLP 1121 stage 13 D5): that metrics row's value as `=<metric>` reads it, for a role it doesn't name, where theme2 ruled the stretch; `why` says why in a line, and docs/scale-measured.md's `=<metric>` entry under Role stretches gives the measurement and the ruling (the Mac's space.xl). `{\"px\": n, \"measured\": id}`: a value measured on the platform, `id` an entry of docs/scale-measured.md saying what was drawn or read, where, how and the number (scripts/measure-scale.mjs). `{\"px\": n, \"guideline\": id}`: a value a published guideline states (Material 3's spacing and shape scales), or the neutral look's own steps (LLP 1115.000 D17), `id` an entry of the same page with its citation. `full` (radius.full only): one oversized length, `style::scale::RADIUS_FULL`, which every host clamps into a pill by CSS's corner-overlap rule. The terminal's cells: `{\"cells\": n}`, a spacing of n cells (`n ch`), and `0` for a radius, which a terminal never draws. Units are px (points) with no Dynamic Type scaling (ruling 6; QUEUE has the opt-in). A kernel test holds every cell to its source and each look's steps in order (xs \u2264 sm \u2264 md \u2264 lg \u2264 xl, radius sm \u2264 md \u2264 lg; radius.full left out); `style::scale` is the one table any reader of the base takes (the design server's describe, resolve and explain read it in stage 10's D).",
@@ -9842,7 +9949,7 @@
     ["textarea", "FieldText", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["textarea", "placeholder", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"]
   ],
-  "_textStyles": "@ref LLP 1115 D3: the platform's text styles, written `-exact-<name>` (or the WebKit alias) as a `font-size` and lowered from a heading's level. Each row: the name, WebKit's `-apple-system-*` alias or empty, UIFont's and NSFont's TextStyle, its weight in each column of the metric table (web, iOS, the Mac, neutral: the Mac's `headline` is bold, its `caption2` medium), the size at each body size in `textStyleBodies` (the root font size the host sets), and its leading in each column, a line height over the size, or null for `normal`, the face's own (LLP 1115.000 D12.2, measured with NSFont.preferredFont on macOS and UIFont.preferredFont on an iOS 27 simulator, where every style's line height is the face's natural one). The ramp is Apple's: 13 is the Mac's (NSFont.preferredFont, macOS 11), 14 to 53 iOS Dynamic Type's categories xSmall to AX5 (17 is Large, the default; the web's 16 reads Small's row). A root between two bodies interpolates; outside, the nearest row scales. Last, Android's Material look's (LLP 1115.001 D4's table): its `TypeScaleTokens` key in Compose Material 3 at the pinned version, its size and line height in sp and its weight, which `host/android/reference/tokens.mjs` checks against that source; the size scales with the root over 16, the font scale the host reports, and the leading is the line height over the size. Material's tracking is not drawn.",
+  "_textStyles": "@ref LLP 1115 D3: the platform's text styles, written `-exact-<name>` (or the WebKit alias) as a `font-size` and lowered from a heading's level. Each row: the name, WebKit's `-apple-system-*` alias or empty, UIFont's and NSFont's TextStyle, its weight in each column of the metric table (web, iOS, the Mac, neutral: the Mac's `headline` is bold, its `caption2` medium), the size at each body size in `textStyleBodies` (the root font size the host sets), and its leading in each column (LLP 1115.000 D12.2). Null is `normal`, the face's own. The Mac's leading is a line-height ratio from NSFont.preferredFont. The iOS ramp is line pitch in whole points at each body size, measured with UIFont.preferredFont on an iOS 27.1 simulator. At the 13-point root, which has no iOS category, the ramp uses the Mac's whole-point pitch. The ramp is Apple's: 13 is the Mac's (NSFont.preferredFont, macOS 11), 14 to 53 iOS Dynamic Type's categories xSmall to AX5 (17 is Large, the default; the web's 16 reads Small's row). A root between two bodies interpolates; outside, the nearest row scales. Last, Android's Material look's (LLP 1115.001 D4's table): its `TypeScaleTokens` key in Compose Material 3 at the pinned version, its size and line height in sp and its weight, which `host/android/reference/tokens.mjs` checks against that source; the size scales with the root over 16, the font scale the host reports, and the leading is the line height over the size. Material's tracking is not drawn.",
   "textStyleBodies": [
     13,
     14,
@@ -9887,7 +9994,7 @@
       ],
       [
         null,
-        null,
+        [32, 38, 39, 40, 41, 43, 46, 48, 52, 57, 61, 66, 70],
         1.2308,
         null
       ],
@@ -9926,7 +10033,7 @@
       ],
       [
         null,
-        null,
+        [26, 31, 32, 33, 34, 36, 38, 41, 46, 51, 57, 61, 68],
         1.1818,
         null
       ],
@@ -9965,7 +10072,7 @@
       ],
       [
         null,
-        null,
+        [22, 24, 25, 26, 28, 30, 32, 34, 41, 47, 52, 59, 66],
         1.2941,
         null
       ],
@@ -10004,7 +10111,7 @@
       ],
       [
         null,
-        null,
+        [20, 22, 23, 24, 25, 28, 30, 32, 38, 44, 51, 58, 65],
         1.3333,
         null
       ],
@@ -10043,7 +10150,7 @@
       ],
       [
         null,
-        null,
+        [16, 19, 20, 21, 22, 24, 26, 29, 34, 40, 48, 51, 62],
         1.2308,
         null
       ],
@@ -10082,7 +10189,7 @@
       ],
       [
         null,
-        null,
+        [16, 19, 20, 21, 22, 24, 26, 29, 34, 40, 48, 56, 62],
         1.2308,
         null
       ],
@@ -10121,7 +10228,7 @@
       ],
       [
         null,
-        null,
+        [15, 18, 19, 20, 21, 23, 25, 28, 32, 39, 46, 52, 60],
         1.25,
         null
       ],
@@ -10160,7 +10267,7 @@
       ],
       [
         null,
-        null,
+        [14, 16, 18, 19, 20, 22, 24, 26, 31, 36, 43, 50, 58],
         1.2727,
         null
       ],
@@ -10199,7 +10306,7 @@
       ],
       [
         null,
-        null,
+        [13, 16, 16, 16, 18, 20, 22, 24, 29, 33, 40, 46, 52],
         1.3,
         null
       ],
@@ -10238,7 +10345,7 @@
       ],
       [
         null,
-        null,
+        [13, 13, 13, 13, 16, 19, 21, 23, 27, 32, 39, 44, 51],
         1.3,
         null
       ],
@@ -10277,7 +10384,7 @@
       ],
       [
         null,
-        null,
+        [13, 13, 13, 13, 13, 18, 20, 22, 25, 29, 35, 41, 48],
         1.3,
         null
       ],

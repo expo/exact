@@ -47,16 +47,24 @@ pub(crate) fn place_children(
         && inputs.known_dimensions.height.is_some()
         && !(style.position().is_out_of_flow() && style.flex_direction().is_row());
     drop(style);
-    let (known, definite) = if given {
-        (inputs.known_dimensions, inputs.known_dimensions_are_definite)
+    let (known, definite, precomputed) = if given {
+        (inputs.known_dimensions, inputs.known_dimensions_are_definite, None)
     } else {
         let sizes = container_sizes(tree, node, OwnKeywordBounds::NONE, inputs);
-        (sizes.known, sizes.definite(&tree.get_flexbox_container_style(node), inputs))
+        let pre = PrecomputedContainer {
+            padding: sizes.padding,
+            border: sizes.border,
+            padding_border_sum: sizes.padding.sum_axes() + sizes.border.sum_axes(),
+            raw_min_size: sizes.raw_min_size,
+            raw_max_size: sizes.raw_max_size,
+        };
+        (sizes.known, sizes.definite(&tree.get_flexbox_container_style(node), inputs), Some(pre))
     };
     let mut constants = compute_constants(
         tree,
         tree.get_flexbox_container_style(node),
         OwnKeywordBounds::NONE,
+        precomputed,
         known,
         definite,
         inputs.parent_size,
@@ -215,6 +223,7 @@ fn resize(
             || cross_style.is_stretch()
             || cross_style.is_sizing_keyword()
             || bounds.iter().any(|b| !b.is_auto())
+            || style.content_min_size() != Size::NONE
             || margin_is_auto.cross_start(dir)
             || margin_is_auto.cross_end(dir)
         {

@@ -8,7 +8,7 @@
 //! kernel's own generated `StyleProps::set_dynamic`. Nothing is redeclared.
 
 use exact_kernel::{PropId, PropValue, StyleId, StyleProps, StyleValue, StyleValueError};
-use exact_plan::Value;
+use exact_plan::{Value, HOST_FONT_STACK};
 use std::collections::HashMap;
 
 /// Session-scoped CSS family lists, indexed after the plan's compiled stacks.
@@ -28,6 +28,9 @@ impl RuntimeFonts {
             return None;
         }
         let id = u16::try_from(compiled.checked_add(self.names.len())?).ok()?;
+        if id == HOST_FONT_STACK {
+            return None;
+        }
         self.names.push(name.to_string());
         self.ids.insert(name.to_string(), id);
         Some(id)
@@ -80,9 +83,21 @@ pub fn runtime_family_members(list: &str) -> Vec<RuntimeFamilyMember> {
     out.into_iter()
         .map(|part| {
             let part = part.trim();
+            // Quoted, a member is one whole string: its quote inside only escaped.
+            let whole = |inner: &str, quote: char| {
+                let mut escaped = false;
+                inner.chars().all(|c| {
+                    let closes = !escaped && c == quote;
+                    escaped = !escaped && c == '\\';
+                    !closes
+                })
+            };
             let quoted = part.len() >= 2
-                && ((part.starts_with('"') && part.ends_with('"'))
-                    || (part.starts_with('\'') && part.ends_with('\'')));
+                && ['"', '\''].iter().any(|&quote| {
+                    part.starts_with(quote)
+                        && part.ends_with(quote)
+                        && whole(&part[1..part.len() - 1], quote)
+                });
             let name = if quoted {
                 &part[1..part.len() - 1]
             } else if part.contains(['"', '\'']) {
@@ -96,7 +111,11 @@ pub fn runtime_family_members(list: &str) -> Vec<RuntimeFamilyMember> {
                 return None;
             }
             Some(RuntimeFamilyMember {
-                name: name.to_string(),
+                name: if quoted {
+                    name.to_string()
+                } else {
+                    exact_plan::css_family_name(name)
+                },
                 quoted,
             })
         })
@@ -1074,6 +1093,17 @@ mod tests {
         ] {
             assert!(fonts.intern(value, 8).is_some(), "{value}");
         }
+    }
+
+    #[test]
+    fn runtime_lists_stop_before_the_host_font_stack() {
+        let mut fonts = RuntimeFonts::default();
+        let last = HOST_FONT_STACK - 1;
+        let compiled = usize::from(last);
+        assert_eq!(fonts.intern("Arial", compiled), Some(last));
+        assert_eq!(fonts.intern("Courier New", compiled), None);
+        assert_eq!(fonts.intern("Arial", compiled), Some(last));
+        assert_eq!(fonts.names(), ["Arial"]);
     }
 
     /// CSS-wide keywords: `initial` is the row's initial value, the

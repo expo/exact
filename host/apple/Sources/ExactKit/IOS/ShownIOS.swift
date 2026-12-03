@@ -111,6 +111,7 @@ extension Presenter {
     /// off, so that it appears where it is laid out.
     package func moveOrPlace(_ view: @autoclosure () -> NodeView?, _ change: () -> Void) {
         if Presenter.animationMayBeOpen, view().map(showed) == true { return change() }
+        // With no animation open too: a UIKit control laid out with animations on animates its own parts
         UIView.performWithoutAnimation(change)
     }
 

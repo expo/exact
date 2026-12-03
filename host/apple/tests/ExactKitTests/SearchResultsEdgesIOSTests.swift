@@ -219,6 +219,78 @@ extension SearchLevelsIOSTests {
         XCTAssertEqual(rowSides(), before.rows, "the rows come back as wide and as far in as they were")
     }
 
+    /// Focusing again a search field that kept its query moves the rows of the route's own list once, to where they
+    /// rest: at each display frame until the keys are up and the rows rest, a row never goes back the way it came, and
+    /// once it has stopped (a frame's step of half a point or less) it does not jump on (a step of more than 2 points,
+    /// which a frame the display skipped at the end of an ease does not reach); a fresh layout then leaves it there. Unfolded on the iPhone Duo the rows once rose partway with the field, stopped and then jumped the rest
+    /// at the layout after UIKit's animation. The route keeps the keys out of its layout, as a UIKit sidebar's list keeps
+    /// its frame under them.
+    func testAKeptQuerysFocusMovesTheRoutesRowsOnceToWhereTheyRest() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/keys-over-sidebar")
+        let window = try XCTUnwrap(window)
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        fixture.search.controller.isActive = false
+        fixture.settle("the search closes with its query kept")
+        XCTAssertEqual(try fixture.value(), "Fuji", "the query stays. \(fixture.searchFacts)")
+        let collection = try XCTUnwrap(try fixture.node("books").scrollView as? UICollectionView, "the route's list is a grouped list")
+        func presented(_ view: UIView) -> CGRect {
+            guard let p = view.layer.presentation(), let w = window.layer.presentation() else { return view.convert(view.bounds, to: window) }
+            return p.convert(p.bounds, to: w)
+        }
+        // Each row's top on screen as drawn, keyed by its index path
+        func tops() -> [IndexPath: CGFloat] {
+            Dictionary(collection.indexPathsForVisibleItems.compactMap { path in collection.cellForItem(at: path).map { (path, presented($0).minY) } }) { a, _ in a }
+        }
+        // Each display frame from the focus until the keys are up and the rows have not moved for ten frames
+        var samples: [(at: String, tops: [IndexPath: CGFloat])] = [], still = 0, keysUp = false
+        let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
+        defer { NotificationCenter.default.removeObserver(up) }
+        let start = CACurrentMediaTime()
+        let sampler = EachFrame {
+            let now = tops()
+            still = keysUp && !now.isEmpty && !fixture.agent.nativeInFlight() && now == samples.last?.tops ? still + 1 : 0
+            samples.append((String(format: "%.3f", CACurrentMediaTime() - start), now))
+        }
+        XCTAssertTrue(fixture.search.bindEditor().becomeFirstResponder())
+        waitFor("the keys are up and the route's rows rest for ten frames", cap: 10) { still >= 10 }
+        sampler.stop()
+        let rest = try XCTUnwrap(samples.last).tops
+        XCTAssertFalse(rest.isEmpty, "the route's rows were sampled. \(fixture.searchFacts)")
+
+        var again: [String] = [], reversals: [String] = [], direction: [IndexPath: CGFloat] = [:], stopped: Set<IndexPath> = []
+        for (before, after) in zip(samples, samples.dropFirst()) {
+            for (path, top) in after.tops {
+                guard let was = before.tops[path] else { continue }
+                let step = top - was
+                guard abs(step) > 0.5 else {
+                    if direction[path] != nil { stopped.insert(path) }
+                    continue
+                }
+                if stopped.contains(path), abs(step) > 2 { again.append("\(after.at) row \(path.item) \(was) to \(top)") }
+                if let way = direction[path], way * step < 0 { reversals.append("\(after.at) row \(path.item) \(was) to \(top)") }
+                direction[path] = step
+            }
+        }
+        let moved = rest.compactMap { path, top in samples.first?.tops[path].map { abs(top - $0) } }.max() ?? 0
+        let facts = "moved up to \(moved) points over \(samples.count) frames. \(fixture.searchFacts)"
+        XCTAssertEqual(again, [], "rows moved again after they had stopped. \(facts)")
+        XCTAssertEqual(reversals, [], "rows went back the way they came. \(facts)")
+
+        window.setNeedsLayout()
+        window.layoutIfNeeded()
+        fixture.settle("a fresh layout")
+        let after = tops()
+        for (path, top) in rest {
+            guard let now = after[path] else { continue }
+            XCTAssertEqual(now, top, accuracy: 0.5, "row \(path.item) stays where it rested. \(facts)")
+        }
+    }
+
     /// Results in the detail column clear the search field UIKit carries above the keys from the sidebar's bar: UIKit
     /// fits that field into the safe area of the sidebar's own views, not the detail's, so the results' list takes it
     /// into its inset, and its last row ends above the field.
@@ -248,6 +320,44 @@ extension SearchLevelsIOSTests {
             + "insets \(list.adjustedContentInset), field's views \(chain)"
         XCTAssertTrue(drawn.minX < row.maxX && drawn.maxX > row.minX, "the field lies over the results' column. \(facts)")
         XCTAssertLessThanOrEqual(row.maxY, drawn.minY + 0.5, "the last row ends above the field. \(facts)")
+    }
+
+    /// The results' inset follows the field UIKit floats above the keys wherever UIKit moves it. Back from the background
+    /// on an open iPhone Duo, UIKit first shows the field as wide as the sidebar and reaching past the keys' top, as it
+    /// laid it out for the system's snapshots, then lifts and widens it above the keys on an animation of its own, with
+    /// no layout of the session's views. No test can send its app to the background, so this one moves the view that
+    /// holds the field as UIKit does: reaching past the keys' top, the field is not one the results clear, and above the
+    /// keys at its full width it is again.
+    func testDetailResultsFollowTheFieldAboveTheKeysWhereverUIKitMovesIt() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        guard let keys = KeyboardSampleIOS.existing(in: window)?.sample, keys.frame.intersects(window.bounds) else {
+            throw XCTSkip("the simulator laid the keyboard out outside this window \(window.bounds); run this class alone")
+        }
+        let field = fixture.search.bindEditor(), holder = try XCTUnwrap(field.superview)
+        let list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        let wide = holder.frame, port = screen(list), sidebar = screen(try XCTUnwrap(fixture.split.list.viewIfLoaded))
+        // The edge the results' rows scroll under at the bottom, on screen
+        func edge() -> CGFloat { port.maxY - list.adjustedContentInset.bottom }
+        func facts() -> String { "field \(screen(field)), list \(port) insets \(list.adjustedContentInset), keys \(keys.frame)" }
+        XCTAssertLessThanOrEqual(edge(), screen(field).minY + 0.5, "the results clear the field. \(facts())")
+
+        let lower = keys.frame.minY - field.bounds.height + 3 - screen(field).minY
+        holder.frame = CGRect(x: wide.minX, y: wide.minY + lower, width: sidebar.width - 40, height: wide.height)
+        waitFor("the results take only the keys with the field reaching past their top", cap: 5, facts: facts) {
+            screen(field).maxY > keys.frame.minY + 1 && abs(edge() - keys.frame.minY) < 0.5
+        }
+        holder.frame = wide
+        waitFor("the results clear the field above the keys again", cap: 5, facts: facts) {
+            screen(field).maxY <= keys.frame.minY && edge() <= screen(field).minY + 0.5
+        }
     }
 }
 

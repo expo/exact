@@ -1,18 +1,11 @@
-// Virtualized lists on the JS target (LLP 1071 D5): the runner's half of
-// LLP 1010 §6 / 1050.000 §6 / 1070, ported from
-// `runner/src/instance/collection` — the size index, the window, anchoring,
-// the fill limit, edges, one level of nesting and kept positions — over the
-// web host's own browser half (`collection-glue.js`, loaded after the first
-// paint as the wasm build loads it), which reports the same facts to it.
-// Imported by an app's module only when its plan has a virtualized list.
-// `scrollIntoView` (LLP 1070.000, into_view.rs) is carried, and Arrange's
-// preview (reorder.rs) by reorder.js, which the motion piece loads for a
-// reorder drag; not carried (refused at build): a dynamic `virtualized`.
+// Virtualized lists on the JS target (LLP 1071 D5): runner collection port over collection-glue.js.
+// Imported only when a plan has a virtualized list; reorder.js installs Arrange previews on demand.
 import { scrollPadding } from "./navigation.js";
 import { inactive } from "./document.js";
 import { rt as runtime } from './rt-link.js';
 import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
+import { underflowSlack, syncSlack } from "./list-slack.js";
 
 const loads = {};
 
@@ -135,14 +128,14 @@ class SizeIndex {
   // Each row's height counts the list's gap after it (index.rs `total_height`).
   get dataExtent() { return this.h.length ? Math.max(0, this.t.sums[1] - this.gap) : this.t.sums[1]; }
   get total() { return this.fixed[0] + this.dataExtent + this.fixed[1]; }
-  /** A new estimate (the gap after a row included) and gap: the rows at `kept` keep their sizes, moved by the change
-   * of gap; every other row takes the estimate, unmeasured (index.rs `resize`). */
+  /** A new estimate (the gap after a row included) and gap: `kept` and measured/recalled rows keep their sizes
+   * (adjusted for gap); only unmeasured rows take the estimate. Recalled heights survive estimate changes. */
   resize(est, gap, kept) {
-    // A kept row of no extent is one not displayed, with no gap around it: it stays at none.
-    this.h = this.h.map((h, i) => kept.has(i) ? (h > 0 ? Math.max(gap, h - this.gap + gap) : 0) : est);
-    this.me = this.me.map((m, i) => kept.has(i) ? m : 0);
-    this.guess = this.guess.map((g, i) => kept.has(i) ? g : true); this.known = this.known.map((k, i) => kept.has(i) ? k : false);
-    this.t = tree(this.h, this.me); if (est - gap !== this.est - this.gap) this.recalled.clear(); this.est = est; this.gap = gap;
+    const keep = i => kept.has(i) || this.known[i];
+    this.h = this.h.map((h, i) => keep(i) ? (h > 0 ? Math.max(gap, h - this.gap + gap) : 0) : est);
+    this.me = this.me.map((m, i) => keep(i) ? m : 0);
+    this.guess = this.guess.map((g, i) => keep(i) ? g : true); this.known = this.known.map((k, i) => keep(i) ? k : false);
+    this.t = tree(this.h, this.me); this.est = est; this.gap = gap;
   }
   // Sufficient bound: every candidate leaf and padding <= H. B >= 1 is
   // power-of-two; monotone nonnegative addition bounds each subtree by its
@@ -373,8 +366,8 @@ class Collection {
     const sizes = (o.x ? o.pw : o.ph).filter(n => typeof n === "number" && isFinite(n) && n > 0);
     this.port = sizes.length ? Math.min(...sizes) : null;
     this.bootstrap = o.init ?? Math.max(1, Math.min(BOOTSTRAP_ROWS, Math.min(Math.ceil(BOOTSTRAP_ROWS * ESTIMATED / this.est), o.inRow && this.port ? Math.ceil(this.port / this.est) + 1 : Infinity)));
-    Object.assign(this, { items: [], idents: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], leadSpacer: null, trailSpacer: null, spacers: [], children: [], revision: 0, nextEpoch: 0,
-      zeros: new Set(), geometry: null, correction: null, endSent: NaN, followEnd: false, edgeArmed: [true, true], edgeFired: [null, null], startOwed: false, startAsked: false, pending: false, parent: null,
+    Object.assign(this, { items: [], idents: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], slackSpacer: null, leadSpacer: null, trailSpacer: null, spacers: [], children: [], revision: 0, nextEpoch: 0,
+      zeros: new Set(), geometry: null, correction: null, endSent: NaN, followEnd: false, alignEnd: !o.x && !!read(o.alignEnd), edgeArmed: [true, true], edgeFired: [null, null], startOwed: false, startAsked: false, pending: false, parent: null,
       kept: new Map(), manual: !!o.manual, restored: false, restoredAt: null, startOffset: 0, inner: [], target: null, scrolling: false, animating: false, portUnknown: false, request: 0, status: null, preview: null, atEnd: !!o.atEnd, opensAtEnd: !!o.atEnd, endTravel: 0, keepKeys: [] });
     this.edges = [o.start, o.end]; this.reach = reachMargin(o.reach);
   }
@@ -402,7 +395,7 @@ class Collection {
     for (const el of this.el.childNodes) {
       if (el === this.fixed.a) { side = -1; continue; }
       if (el === this.fixed.b) { side = 1; continue; }
-      if (side >= 0 && el.nodeType === 1) groups[side].push(viewId(el));
+      if (side >= 0 && el.nodeType === 1 && el !== this.slackSpacer?.el) groups[side].push(viewId(el));
     }
     return this.fixed.views.map((view, side) => ({ view, roots: groups[side], size: this.index.fixed[side], epoch: 1, hidden: side === 1 && !!this.fixed.hidden }));
   }
@@ -511,9 +504,8 @@ class Collection {
       this.index.invalidateRow(key);
     }
   }
-  /** The estimate or the gap changed (sizing.rs `resize`): a new estimate is what every row the list has not mounted
-   * takes, unmeasured; a mounted row keeps its size until measured again. A new gap moves every row after the first by
-   * it. The list keeps what shows. An estimate that is not a positive number changes nothing. */
+  /** The estimate or the gap changed (sizing.rs `resize`): a new estimate applies to unmeasured rows; mounted,
+   * measured and recalled rows keep their sizes (moved by any change of gap). The list keeps what shows. */
   resize(e, g) {
     const estimate = isFinite(e) && e > 0 ? e : this.estimate, gap = listGap(this.axis === "x", g);
     if (estimate === this.estimate && gap === this.gap) return;
@@ -522,7 +514,6 @@ class Collection {
     const kept = new Set(estimate === this.estimate ? this.index.h.keys() : this.mounted.map(m => m.position));
     this.index.resize(estimate + gap, gap, kept);
     Object.assign(this, { estimate, gap, est: estimate + gap });
-    for (const key of [...this.zeros]) if (!kept.has(this.index.pos.get(key))) this.zeros.delete(key);
     if (this.portUnknown) this.correction = null; else this.restore(anchor);
     this.realize(false, { limit: 0 });
     this.revision++;
@@ -795,6 +786,7 @@ class Collection {
   }
   emit() {
     this.syncFixedAX();
+    syncSlack(this);
     const kids = [];
     let cursor = 0, n = 0, usedLead = false, usedTrail = false;
     for (let i = 0; i <= this.mounted.length; i++) {
@@ -819,7 +811,7 @@ class Collection {
     if (kids.length === this.children.length && kids.every((k, i) => k === this.children[i])) return;
     // In place, keeping surviving rows stationary (LIS) and leaving `data-exiting` nodes untouched.
     const el = this.el;
-    const start = this.fixed ? this.fixed.a.nextSibling : el.firstChild;
+    const start = this.fixed ? this.fixed.a.nextSibling : (this.slackSpacer ? this.slackSpacer.el.nextSibling : el.firstChild);
     reconcileChildren(el, kids, start, this.fixed?.b ?? null);
     this.children = kids;
   }
@@ -963,7 +955,7 @@ class Collection {
     if (this.preview && this.geometry.interaction_view !== f.interaction_view) this.losePreviewPin();
     if (!this.dims(f)) fill.limit = null;
     if (fill.ancestorMoving) fill.limit = 0;
-    const previous = this.snapshot();
+    const previous = this.snapshot(), prevSlack = this.slackSpacer?.size ?? 0;
     this.scrolling = !!fill.scrolling;
     this.followIntoView(fill);
     // A request that waited lands in the report that ends its wait (into_view.rs, mod.rs `feedback`)
@@ -1003,7 +995,8 @@ class Collection {
     this.settleStart();
     const now = this.snapshot();
     now.scrollSequence = previous.scrollSequence;
-    const changed = paddingChanged || JSON.stringify(previous) !== JSON.stringify(now);
+    const slackChanged = Math.abs((this.slackSpacer?.size ?? 0) - prevSlack) > 0.01;
+    const changed = paddingChanged || slackChanged || JSON.stringify(previous) !== JSON.stringify(now);
     if (changed) this.revision++;
     return [changed, this.edge(fill.velocity ?? 0)];
   }
@@ -1029,7 +1022,7 @@ class Collection {
       const m = this.mounted[byView.get(r.view)], key = this.index.order[m.position];
       return this.index.token(key) === m.token && !(noise(this.index, key, m.position, r.size) && (r.size === 0) === this.zeros.has(key));
     };
-    if (f.measurements.some(remeasures) || this.restoredAt || this.atEnd || (this.target && !(this.scrolling && fill.scrolling && !fill.gesture)) || this.pending || this.correction || !this.dims(f)) return undefined;
+    if (f.measurements.some(remeasures) || this.restoredAt || this.atEnd || (this.target && !(this.scrolling && fill.scrolling && !fill.gesture)) || this.pending || this.correction || !this.dims(f) || Math.abs((this.slackSpacer?.size ?? 0) - underflowSlack(this)) > 0.01) return undefined;
     const a = this.index.anchor(f.offset, g.port_main, this.followEnd);
     if (!atTarget(a, this.index.restoreAnchor(a, g.port_main), f.offset, this.endSent)) return undefined;
     const pins = this.pins();
@@ -1258,14 +1251,14 @@ export function vl(el, subject, key, row, o) {
     for (const n of el.children) { const k = n.getAttribute("data-listitemkey"); if (k !== null && n.getAttribute("role") === "listitem") c.served.set(k, n); }
   } else while (el.firstChild) el.firstChild.remove();
   if (o.fixed) {
-    const a = document.createComment(''), b = document.createComment('');
-    o.fixed[0](el);
+    let a, b; o.fixed[0](el);
     if (adopting()) {
-      let at = el.$n === undefined ? el.firstChild : el.$n;
-      el.insertBefore(a, at);
-      while (at && (at.hasAttribute?.('data-listitemkey') || at.hasAttribute?.('data-exact-list-spacer'))) at = at.nextSibling;
-      el.insertBefore(b, at); el.$n = at;
-    } else el.append(a, b);
+      // Each anchor is the served comment where it goes, or one made there for a page served without.
+      const anchor = at => at?.nodeType === 8 ? [at, at.nextSibling] : [el.insertBefore(document.createComment(''), at), at];
+      let at; [a, at] = anchor(el.$n === undefined ? el.firstChild : el.$n);
+      while (at && (at.hasAttribute?.('data-listitemkey') || at.hasAttribute?.('data-exact-list-spacer') || at.hasAttribute?.('data-exact-list-slack'))) at = at.nextSibling;
+      [b, at] = anchor(at); el.$n = at;
+    } else el.append(a = document.createComment(''), b = document.createComment(''));
     o.fixed[1](el); c.fixed = { a, b, views: [reserveViewId(), reserveViewId()] };
   }
   el.$n = null;
@@ -1273,6 +1266,7 @@ export function vl(el, subject, key, row, o) {
   onEnd(() => { Lists.delete(c.view); SelectionLists.delete(el); });
   let first = true, previousInputs;
   if (o.follow) effect(() => { c.followEnd = !!o.follow(); });
+  if (typeof o.alignEnd === "function") effect(() => { c.alignEnd = !o.x && !!o.alignEnd(); if (!first) untracked(() => syncSlack(c)); });
   // A computed estimate or gap is read again as it changes.
   effect(() => { const e = read(o.est), g = read(o.gap); if (!first) untracked(() => c.resize(e, g)); }).$listPlan = () => ({ arrives: c.sharedSpec() });
   // A changed set mounts its rows and lets the others go after the commit,

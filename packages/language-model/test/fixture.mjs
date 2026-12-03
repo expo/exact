@@ -5,7 +5,6 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ensureShells } from '../../../scripts/app-shells.mjs';
 
 export const here = import.meta.dir, pkg = resolve(here, '..'), root = resolve(pkg, '../..');
 
@@ -27,9 +26,6 @@ export function makeFixture({ model = `file:${pkg}`, dependencies = {} } = {}) {
   manifest.dependencies = { ...manifest.dependencies, '@exact/language-model': model, ...dependencies };
   writeFileSync(join(app, 'package.json'), JSON.stringify(manifest, null, 2));
   run('bun', ['install'], app);
-  // The native workspace written before the build starts: one the build wrote
-  // is newer than the build, and the driver refuses the build as stale.
-  ensureShells(app);
   return { app, id };
 }
 
@@ -42,11 +38,11 @@ export function agentDrives() {
       [script([{ value: { title: 'Rust lifetimes' } }, { toolCalls: [{ name: 'findNotes', arguments: { query: 'lifetimes' } }], text: 'You noted it.' }]),
         'tap create', 'clock data', 'tap make-title', 'clock data', 'tree title', 'tap stream', 'clock data', 'clock +1000', 'clock data', 'tree', 'logs'],
       ['[title] "Rust lifetimes"', '[tool] "findNotes done [{\\"title\\":\\"Borrowing\\"', '[reply] "You noted it."', 'findNotes for response-', 'tool:model:response-']],
-    ['drive 8: a handler prompting its own session fails at once, and one that would download is refused',
-      ['tap prepare', 'clock data', 'prefer extension language-model.languageModelAvailability={"availability":"downloadable"}',
-        script([{ toolCalls: [{ name: 'promptOwn', arguments: {} }, { name: 'startDownload', arguments: {} }], text: 'done' }]),
+    ['drive 8: a handler cannot prompt its own session or create a session',
+      ['tap prepare', 'clock data',
+        script([{ toolCalls: [{ name: 'promptOwn', arguments: {} }, { name: 'createSession', arguments: {} }], text: 'done' }]),
         'tap reenter', 'clock data', 'tree reentered', 'tree availability', 'logs'],
-      ['[reentered] "promptOwn InvalidStateError; startDownload NotAllowedError"', '[availability] "downloadable', 'person-required (tool origin)']],
+      ['[reentered] "promptOwn InvalidStateError; createSession NotAllowedError"', '[availability] "available', 'person-required (tool origin)']],
     ['drive 8: a prompt whose mutation is sent again is cancelled at the implementation',
       [script([{ text: 'A held reply', hold: true }]), 'tap create', 'clock data', 'tap stream', 'clock data', 'tap make-title', 'tap make-title', 'clock data', 'logs'],
       ['cancel language-model.prompt request', 'cancelled: its call (request']],

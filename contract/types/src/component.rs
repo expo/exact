@@ -7,11 +7,75 @@ use super::{
     err, infer, record_source, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types,
 };
 mod derives;
+pub(super) mod subtree;
 
 use crate::calls::CAPTURE;
 use contract_syntax::inline::calls::shown;
-use contract_syntax::{Binding, Component, Expr, Node, Owner, Param, Span, Stmt};
+use contract_syntax::{Binding, Component, Expanded, Expr, Node, Owner, Param, Span, Stmt};
 use std::{collections::BTreeMap, sync::Arc};
+
+/// What expansion adds to the root's declarations and view.
+#[derive(Default)]
+pub(crate) struct Expansion<'a> {
+    pub(crate) owners: Option<&'a [Owner]>,
+    pub(crate) resource_owners: &'a [Owner],
+    pub(crate) mutation_owners: &'a [Owner],
+    pub(crate) mutation_then_args: &'a [Vec<Expr>],
+    pub(crate) task_owners: &'a [Owner],
+    pub(crate) task_args: &'a [Vec<Expr>],
+    pub(crate) curried_args: Option<&'a BTreeMap<String, (Expr, Owner)>>,
+    pub(crate) component_params: Vec<Option<&'a [Ty]>>,
+}
+
+impl<'a> Expansion<'a> {
+    pub(crate) fn of(expanded: &'a Expanded) -> Self {
+        Self {
+            owners: Some(&expanded.owners),
+            resource_owners: &expanded.resource_owners,
+            mutation_owners: &expanded.mutation_owners,
+            mutation_then_args: &expanded.mutation_then_args,
+            task_owners: &expanded.task_owners,
+            task_args: &expanded.task_args,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn checked(
+        expanded: &'a Expanded,
+        file: &'a contract_syntax::File,
+        types: &'a Types,
+    ) -> Self {
+        // Only a parameter its author left unannotated can be typed one way
+        // by its component and another by the root.
+        let inferred =
+            |c: &Component| (c.actions.iter().flat_map(|a| &a.params)).any(|p| p.ty.is_none());
+        let component_params = if file.components.iter().skip(1).any(inferred) {
+            let mut params = std::collections::HashMap::new();
+            for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
+                for (action, action_params) in c.actions.iter().zip(&ct.actions) {
+                    params
+                        .entry((c.name.as_str(), action.name.as_str()))
+                        .or_insert(action_params.as_slice());
+                }
+            }
+            expanded
+                .component_actions()
+                .map(|(instance, name)| {
+                    params
+                        .get(&(instance.component.as_str(), shown(name)))
+                        .copied()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            curried_args: Some(&expanded.curried_args),
+            component_params,
+            ..Self::of(expanded)
+        }
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -31,7 +95,7 @@ fn action_checks_reuse_declarations_and_observe_prior_writes() {
     let c = &file.components[0];
     let mut sink = Sink::default();
     SCOPE_BUILDS.with(|count| count.set(0));
-    let ct = check_component(c, &Types::default(), None, &[], &[], &[], &mut sink);
+    let ct = check_component(c, &Types::default(), &Expansion::default(), &[], &mut sink);
     assert!(sink.errors.is_empty(), "{:?}", sink.errors);
     assert_eq!(ct.slots, vec![Ty::Option(Box::new(Ty::Number)); 2]);
     // Call-parameter refinement still has one scope per action; body checks
@@ -76,12 +140,13 @@ fn expression_let_protects_calls_from_a_prop_named_like_an_app_fn() {
 pub(crate) fn check_component(
     c: &Component,
     types: &Types,
-    owners: Option<&[Owner]>,
-    resource_owners: &[Owner],
-    task_owners: &[Owner],
+    expansion: &Expansion<'_>,
     inferred_params: &[Vec<Ty>],
     sink: &mut Sink,
 ) -> ComponentTypes {
+    let owners = expansion.owners;
+    let resource_owners = expansion.resource_owners;
+    let task_owners = expansion.task_owners;
     let shapes = &types.shapes;
     let mut ct = ComponentTypes {
         name: c.name.clone(),
@@ -255,16 +320,18 @@ pub(crate) fn check_component(
     // Row initializers have just resolved the lifted child slots. Curried
     // action-prop arguments must see those types too, not the earlier scope.
     let scope = types.component_scope(c, &ct);
+    let names = crate::actions::Names::new(c);
     let mut miscounted = Vec::new();
     sink.keep_unit(refine_params_from_view(
         &c.view,
         &scope,
         c,
-        &crate::actions::Names::new(c),
+        &names,
         &mut ct,
         shapes,
         &mut miscounted,
     ));
+    refine_params_from_captures(c, expansion, &scope, &names, &mut ct, types);
     // Then the calls in action bodies (LLP 1089 D8), before any body is checked.
     crate::calls::refine(c, &mut ct, types);
     share_captures(c, &mut ct);
@@ -286,7 +353,24 @@ pub(crate) fn check_component(
         }
     }
     let mut scope = types.component_scope(c, &ct);
-    let names = crate::actions::Names::new(c);
+    let curried = expansion.curried_args.filter(|args| !args.is_empty());
+    let binding_scope = curried.map(|_| scope.clone());
+    let binding_owners: Vec<_> = curried
+        .into_iter()
+        .flat_map(|args| args.values().map(|(_, owner)| *owner))
+        .collect();
+    let binding_arms = checks::owned_scopes(c, &ct, types, &binding_owners);
+    let calls = crate::calls::Bindings {
+        curried: curried
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, (arg, owner))| {
+                let scope = scope_at(*owner, &binding_arms, binding_scope.as_ref()?)?;
+                Some((name.as_str(), (arg, scope)))
+            })
+            .collect(),
+        component_params: &expansion.component_params,
+    };
     for (ai, a) in c.actions.iter().enumerate() {
         scope.push(
             a.params
@@ -302,10 +386,7 @@ pub(crate) fn check_component(
                 .collect(),
         );
         scope.enter_action();
-        // A lifted child action is `name#N` (LLP 1017 P4c).
-        let lifted = a.name.contains('#');
-        let written =
-            crate::actions::check_body(&a.body, &scope, lifted, &names, &mut ct, shapes, sink);
+        let written = crate::actions::check_body(a, &scope, &names, &mut ct, shapes, &calls, sink);
         scope.pop();
         scope.retype_written(c, &ct, &written);
     }
@@ -357,7 +438,7 @@ pub(crate) fn check_component(
             let result = crate::each::answer(r, &ct.resources[i]);
             let own = shapes.widget_sources.contains(&r.source);
             sink.keep_unit(record_source(
-                &mut ct, &r.source, params, result, own, r.span,
+                &mut ct, &r.source, params, result, own, r.span, shapes,
             ));
         }
         // @ref LLP 1048.003 D6 — a placeholder is a source call over values:
@@ -414,7 +495,7 @@ pub(crate) fn check_component(
             let result = crate::each::answer(r, &ct.resources[i]);
             let own = shapes.widget_sources.contains(&p.source);
             sink.keep_unit(record_source(
-                &mut ct, &p.source, params, result, own, p.span,
+                &mut ct, &p.source, params, result, own, p.span, shapes,
             ));
         }
     }
@@ -542,7 +623,15 @@ fn resource_scope<'s>(
     i: usize,
     root: &'s crate::Scope,
 ) -> Option<&'s crate::Scope> {
-    match owners.get(i).copied().unwrap_or(Owner::Root) {
+    scope_at(owners.get(i).copied().unwrap_or(Owner::Root), arms, root)
+}
+
+fn scope_at<'s>(
+    owner: Owner,
+    arms: &'s std::collections::BTreeMap<(u32, u8), Scope>,
+    root: &'s Scope,
+) -> Option<&'s Scope> {
+    match owner {
         Owner::Root | Owner::Instance => Some(root),
         Owner::Arm { tag, arm } => arms.get(&(tag, arm)),
     }
@@ -708,14 +797,13 @@ fn probe_writes(c: &Component, ct: &mut ComponentTypes, types: &Types) -> bool {
                 .collect(),
         );
         scope.enter_action();
-        let lifted = a.name.contains('#');
         let written = crate::actions::check_body(
-            &a.body,
+            a,
             &scope,
-            lifted,
             &names,
             &mut probe,
             &types.shapes,
+            &Default::default(),
             &mut scratch,
         );
         scope.pop();
@@ -786,9 +874,15 @@ fn refine_params_from_view(
                                     return err(
                                         "type-argument",
                                         format!(
-                                            "`{name}` expects `{}`, given `{t}`{}",
+                                            "`{}` expects `{}`, given `{t}`{}{}",
+                                            shown(name),
                                             ct.actions[ai][i],
-                                            super::enums::rejection(&ct.actions[ai][i], arg)
+                                            super::enums::rejection(&ct.actions[ai][i], arg),
+                                            super::records::nominal_note(
+                                                &ct.actions[ai][i],
+                                                &t,
+                                                shapes,
+                                            )
                                         ),
                                         arg.span(),
                                     );
@@ -812,8 +906,8 @@ fn refine_params_from_view(
                             return err(
                                     "type-cannot-infer",
                                     format!(
-                                        "cannot infer what `{}=` carries to `{name}`: this `input`'s `type` is neither a literal nor a choice between text fields' (`shown ? \"text\" : \"password\"`)",
-                                        a.name
+                                        "cannot infer what `{}=` carries to `{}`: this `input`'s `type` is neither a literal nor a choice between text fields' (`shown ? \"text\" : \"password\"`)",
+                                        a.name, shown(name)
                                     ),
                                     attrs
                                         .iter()
@@ -943,7 +1037,7 @@ fn refine_params_from_view(
                                             "type-handler-payload",
                                             format!(
                                                 "declare `{param}: {ty}` in `{}`{keep}: `{}=` passes its captured arguments, then its payload, a `{ty}`, which lands on `{param}`, declared `{declared}`",
-                                                c.actions[ai].name, a.name
+                                                shown(&c.actions[ai].name), a.name
                                             ),
                                             a.span,
                                         );
@@ -957,6 +1051,79 @@ fn refine_params_from_view(
         }
     }
     Ok(())
+}
+
+/// Lifted tasks and mutation `then` hooks call their action with captured
+/// props evaluated at the use site (`Expanded::task_args`,
+/// `mutation_then_args`). Refine untyped capture parameters from those
+/// arguments, matching view handler refinement.
+fn refine_params_from_captures(
+    c: &Component,
+    expansion: &Expansion<'_>,
+    scope: &Scope,
+    names: &crate::actions::Names<'_>,
+    ct: &mut ComponentTypes,
+    types: &Types,
+) {
+    let shapes = &types.shapes;
+    let refine = |ai: usize, args: &[Expr], arg_scope: &Scope, ct: &mut ComponentTypes| {
+        for (j, arg) in args.iter().enumerate() {
+            if j >= ct.actions[ai].len() || ct.actions[ai][j].is_complete() {
+                continue;
+            }
+            if let Ok(t) = infer(arg, arg_scope, shapes) {
+                if !crate::calls::contains_action(&t) {
+                    if let Some(u) = ct.actions[ai][j].unify(&t) {
+                        ct.actions[ai][j] = u;
+                    }
+                }
+            }
+        }
+    };
+    if c.tasks
+        .iter()
+        .zip(expansion.task_args)
+        .any(|(_, args)| !args.is_empty())
+    {
+        let arms = super::checks::owned_scopes(c, ct, types, expansion.task_owners);
+        for (i, (t, args)) in c.tasks.iter().zip(expansion.task_args).enumerate() {
+            if args.is_empty() {
+                continue;
+            }
+            let Some(ai) = names.actions.get(t.timer.1.as_str()).copied() else {
+                continue;
+            };
+            if let Some(arg_scope) = resource_scope(expansion.task_owners, &arms, i, scope) {
+                refine(ai, args, arg_scope, ct);
+            }
+        }
+    }
+    if c.mutations
+        .iter()
+        .zip(expansion.mutation_then_args)
+        .any(|(m, args)| m.then.is_some() && !args.is_empty())
+    {
+        let arms = super::checks::owned_scopes(c, ct, types, expansion.mutation_owners);
+        for (i, (m, args)) in c
+            .mutations
+            .iter()
+            .zip(expansion.mutation_then_args)
+            .enumerate()
+        {
+            let Some((action, _)) = &m.then else {
+                continue;
+            };
+            if args.is_empty() {
+                continue;
+            }
+            let Some(ai) = names.actions.get(action.as_str()).copied() else {
+                continue;
+            };
+            if let Some(arg_scope) = resource_scope(expansion.mutation_owners, &arms, i, scope) {
+                refine(ai, args, arg_scope, ct);
+            }
+        }
+    }
 }
 
 /// Every lifted action of one use takes the same hidden captures, of the
@@ -1040,7 +1207,11 @@ pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| TypeError {
         id: "type-state-initializer",
-        message: super::enums::initializer_error(&s.name, &declared, value, &t),
+        message: format!(
+            "{}{}",
+            super::enums::initializer_error(&s.name, &declared, value, &t),
+            super::records::nominal_note(&declared, &t, shapes)
+        ),
         span: value.span(),
     })
 }
@@ -1171,6 +1342,7 @@ fn first_free(
 /// bound, the rest left to the event; its type is what remains.
 pub(crate) fn action_call(
     name: &str,
+    target: Ref,
     params: &[Ty],
     args: &[Expr],
     span: Span,
@@ -1178,30 +1350,22 @@ pub(crate) fn action_call(
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
     if args.len() > params.len() && !params.is_empty() {
+        // A lifted action's captures lead both lists: the author wrote neither.
+        let captures = scope.action_captures(target);
         return err(
             "type-arity",
             format!(
-                "`{name}` takes at most {} argument(s), given {}{}",
-                params.len(),
-                args.len(),
+                "`{}` takes at most {} argument(s), given {}{}",
+                shown(name),
+                params.len() - captures,
+                args.len() - captures,
                 crate::shadows::note(name, Some(scope.component()), shapes)
             ),
             span,
         );
     }
     for (arg, pt) in args.iter().zip(params.iter()) {
-        let t = infer(arg, scope, shapes)?;
-        if !checks::accepts_expr(pt, arg, &t, scope, shapes) {
-            return err(
-                "type-argument",
-                format!(
-                    "`{name}` expects `{pt}`, given `{t}`{}{}",
-                    super::enums::rejection(pt, arg),
-                    crate::shadows::note(name, Some(scope.component()), shapes)
-                ),
-                arg.span(),
-            );
-        }
+        crate::calls::argument_type(name, arg, pt, scope, shapes, true)?;
     }
     Ok(Ty::Action(
         params.iter().skip(args.len()).cloned().collect(),

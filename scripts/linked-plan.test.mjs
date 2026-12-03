@@ -290,7 +290,7 @@ test.skipIf(process.platform === 'win32')('a linked bake reuses an absent packag
 
 test.skipIf(process.platform === 'win32').each([
   'environment', 'deleted launch module', 'native object', 'legacy cdylib object',
-  'failed bake', 'verbatim archive', 'Cargo clean',
+  'failed bake', 'verbatim archive', 'Cargo clean', 'stale widget plan',
 ])('a separate Android bake follows the Cargo unit (%s)', async change => {
   const {buildAndroidBake, linkedBakeDir} = await import('./linked-plan.mjs');
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/android-linked-env-'));
@@ -311,6 +311,9 @@ test -n "$CARGO_PKG_VERSION" || exit 1
 printf '%s %s: ' "$CARGO_PKG_VERSION" "$EXACT_TYPESCRIPT_PLACEMENT" > "$OUT_DIR/app.plan"
 /bin/cat '${source}' >> "$OUT_DIR/app.plan"
 printf '{"inputs":{}}' > "$OUT_DIR/compat.json"
+${change === 'stale widget plan' ? `mkdir -p "$OUT_DIR/plans"
+printf current > "$OUT_DIR/plans/trains.plan"
+printf '%s' '${JSON.stringify({inputs:{}, embedded:{assets:[{name:'plans/trains.plan', bytes:7, sha256:createHash('sha256').update('current').digest('hex')}]}})}' > "$OUT_DIR/compat.json"` : ''}
 printf '%s' "$EXACT_TYPESCRIPT_PLACEMENT" > "$OUT_DIR/module.rs"
 if test -f '${launch}'; then
   printf '\n%s' '${launch}' >> "$OUT_DIR/module.rs"
@@ -372,6 +375,13 @@ echo "cargo::rustc-env=THEME=$THEME"
       return readFileSync(resolve(selected.dir, 'app.plan'), 'utf8');
     };
     expect(bake('A', '1.0.0', 'worker')).toBe('1.0.0 worker: original');
+    if (change === 'stale widget plan') {
+      const widget = resolve(root, createHash('sha256').update(resolve(dir, 'A/out')).digest('hex'), 'plans/trains.plan');
+      writeFileSync(widget, 'earlier');
+      expect(bake('A', '1.0.0', 'worker')).toBe('1.0.0 worker: original');
+      expect(readFileSync(widget, 'utf8')).toBe('current');
+      return;
+    }
     if (objectDirective || change === 'verbatim archive') {
       const watch = resolve(root, '.cargo-watch'), old = new Date(10_000);
       utimesSync(watch, old, old);
@@ -440,11 +450,16 @@ test('Android splits complete bakes and preserves authored build script outputs'
   try {
     const src_path = resolve(dir, 'build.rs'), entry = resolve(dir, 'lib.rs');
     const pkg = {targets:[{kind:['custom-build'], src_path}, {kind:['cdylib'], src_path:entry}]};
+    const env = {EXACT_BAKE_OUTPUT:resolve(dir, 'bakes'), CARGO_HOME:resolve(dir, 'cargo-home'), EXACT_UPDATE_TRUST:'production'};
+    const app = {dir, name:'fixture', target:dir, manifest:{}};
+    const build = cargoEnv => cargoEnv;
+    const bake = buildEnv => buildAndroidBake(app, pkg, 'target', buildEnv, dir, [], 'libexactbaked.so', build, 'balanced');
     const [, standard] = copiedBuildScripts().android;
     writeFileSync(src_path, standard);
     const stock = authoredCrates(dir, {}, 'test', ['android']).android['src/lib.rs'];
     writeFileSync(entry, stock + 'const PLAN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.plan"));\n');
     expect(androidLinkable(pkg)).toBe(false);
+    expect(bake(env)).toEqual({result:env});
     writeFileSync(entry, stock);
     expect(androidLinkable(pkg)).toBe(true);
     writeFileSync(src_path, standard.replaceAll('\n', '\r\n'));
@@ -460,10 +475,25 @@ test('Android splits complete bakes and preserves authored build script outputs'
     }`);
     writeFileSync(src_path, custom);
     expect(androidLinkable(pkg)).toBe(true);
-    const env = {EXACT_BAKE_OUTPUT:resolve(dir, 'bakes'), CARGO_HOME:resolve(dir, 'cargo-home')};
-    const app = {dir, name:'fixture', manifest:{}};
-    const build = cargoEnv => cargoEnv.EXACT_BAKED;
-    expect(buildAndroidBake(app, pkg, 'target', {...env, EXACT_RUST_BUNDLE:resolve(dir, 'rust')}, dir, [], 'libexactbaked.so', build).dir).toBeUndefined();
+    const withBundle = {...env, EXACT_RUST_BUNDLE:resolve(dir, 'rust')};
+    expect(bake(withBundle)).toEqual({result:withBundle});
+  } finally { rmSync(dir, {recursive:true, force:true}); }
+});
+
+test('a signed Android release refuses a Cargo trust downgrade before building', async () => {
+  const {buildAndroidBake} = await import('./linked-plan.mjs');
+  const dir = mkdtempSync(resolve(import.meta.dir, '../target/android-release-trust-'));
+  try {
+    const config = resolve(dir, '.cargo/config.toml');
+    mkdirSync(dirname(config));
+    writeFileSync(config, '[env]\nEXACT_UPDATE_TRUST = { value = "development", force = true }\n');
+    const app = {dir, name:'fixture', target:dir, manifest:{}};
+    const env = {EXACT_UPDATE_TRUST:'production', CARGO_HOME:resolve(dir, 'cargo-home')};
+    let built = false;
+    const build = () => { built = true; };
+    expect(() => buildAndroidBake(app, {targets:[]}, 'target', env, dir, [], 'libexactbaked.so', build, 'balanced'))
+      .toThrow(/production trust/);
+    expect(built).toBe(false);
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
@@ -1099,6 +1129,43 @@ test('a game\'s generated-product inventory omits tool directories as freshness 
     const products = new Map(generated.products.map(product => [resolve(product.path), product.sha256]));
     expect(watchedNewer(Date.now() + 60_000, [assets], generated.watchedDirectories, products, [resolve(app, 'target')])).toEqual([]);
   } finally { rmSync(dir, {recursive:true, force:true}); }
+});
+
+test('a Linux drive accepts the GPU module its build linked and refuses an edit to the module\'s source', async () => {
+  const {packageDirectories} = await import('./cargo-dep-info.mjs');
+  const {depInfoChanges} = await import('./agent-launch.mjs');
+  const previous = process.env.EXACT_BAKE_OUTPUT;
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'linux-module-')));
+  try {
+    const id = 'com.exact.plain', now = Date.now();
+    const [bin, module, archive, source] = ['plain-linux', 'libplain_gpu.so', 'libplain_gpu.rlib', 'gpu.rs'].map(name => resolve(dir, name));
+    const write = (path, text, seconds) => { const time = new Date(now + seconds * 1000); writeFileSync(path, text); utimesSync(path, time, time); };
+    write(source, '', -30); write(archive, 'archive', -25); write(module, 'linked', -20); write(bin, 'binary', -10);
+    // Names relative to the workspace, which hold no space where the temporary directory's path may.
+    writeFileSync(`${bin}.d`, 'plain-linux: libplain_gpu.so\n');
+    writeFileSync(resolve(dir, 'libplain_gpu.d'), 'libplain_gpu.rlib: gpu.rs\n');
+    const product = path => ({path, sha256:createHash('sha256').update(readFileSync(path)).digest('hex')});
+    // The module's change time follows the build's start, so the inventory holds it `unconfirmed`. On macOS Cargo
+    // copies the module beside the binary on every build, which renews that time though the bytes are the same.
+    const watchedDirectories = packageDirectories([module], [], now - 60_000);
+    expect(watchedDirectories[0].unconfirmed).toBe(true);
+    writeFileSync(resolve(dir, 'linux.build.json'), JSON.stringify({version:1, compat:{inputs:{app:id}}, watchedDirectories, binary:{watchOutputs:[]}, products:[module, archive, bin].map(product)}));
+    process.env.EXACT_BAKE_OUTPUT = dir;
+    const changed = () => depInfoChanges(bin, {id, dir, workspace:dir, target:resolve(dir, 'target')}).map(path => resolve(import.meta.dir, '..', path));
+    expect(changed()).toEqual([]);
+    // A source edited after the first of the module's products was written, though before the binary was linked.
+    write(source, '', -22);
+    expect(changed()).toEqual([source]);
+    write(source, '', -30);
+    // The module linked again without the binary: not the bytes this binary was built beside.
+    write(module, 'relinked', -20);
+    expect(changed()).toEqual([module]);
+    rmSync(module);
+    expect(changed()).toEqual([module]);
+  } finally {
+    if (previous === undefined) delete process.env.EXACT_BAKE_OUTPUT; else process.env.EXACT_BAKE_OUTPUT = previous;
+    rmSync(dir, {recursive:true, force:true});
+  }
 });
 
 test.skipIf(process.platform === 'win32')('a linked inventory excludes a Cargo build directory set by configuration', async () => {

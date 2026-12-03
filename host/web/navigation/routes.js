@@ -2,24 +2,27 @@ import { leaving, live, liveChildren, viewChildren, viewParent } from "./lists.j
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, foldColumns, launched, onFold, launchLocation, launchVisits } from "./environment.js";
 import { contentScroller, offerPage, ownPosition, projected } from "./page-scroll.js";
-import { agentParameters } from "./agent-parameters.js";
+import { agentParameters, editQuery } from "./agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
-import { inspectorColumn, sheetsLeft, slideAway, slidesEnd, stackSheets } from "./sheet-stack.js";
+import { forgetDetent, inspectorColumn, selectedDetent, sheetsLeft, slideAway, slidesEnd, stackSheets, watchSheetDismiss } from "./sheet-stack.js";
 import { placeEdge } from "./split-motion.js";
 import { routePopover } from "./route-popovers.js";
-import { misplaced, placeOf, replaces } from "./history-replace.js";
+import { drop, own } from "./inputs.js";
+import { knowsPopoverOpen } from "./facts.js";
+import { landed, misplaced, placeOf, replaces, restamped } from "./history-replace.js";
 // @ref LLP 1038 D6/D7/D11 — host projection and the last committed URL.
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 // @ref LLP 1047.002 D2.1 — the behaviours that act only on what a plan makes: a tablist's panels and the sidebar, a
 // split's list, a presented route (its frame, its slide down and Escape), a route's app bar, a clear bar. The JS
-// target's build writes false each one its plan cannot make (navigation.flag), and the bundler drops its code. The
-// hourly conformance check fails a page holding what a left-out behaviour acts on (conform-cut.mjs `LEFT_OUT`).
+// target's build writes false each one its plan cannot make (navigation.flag), and the bundler drops its code: what an
+// `if` or `&&` on the constant guards, not the body of a loop over `FLAG ? items : []`, which it keeps. The hourly
+// conformance check fails a page holding what a left-out behaviour acts on (conform-cut.mjs `LEFT_OUT`).
 const TABS = true, SPLITS = true, SHEETS = true, BARS = true, CLEAR_BARS = true;
 let last = null, refused = new WeakMap();
 // The tabpanels each root last hid or showed (one it stops naming shows again); the keys of the stack it last showed.
 let managed = new WeakMap(), shown = new WeakMap();
-let memory = false, written = [], gone = new Set(), cursor = 0, first = null, originIndex = null, echo = null, pop = null, draining = false;
+let memory = false, written = [], gone = new Set(), cursor = 0, first = null, originIndex = null, echo = null, pop = null, draining = false, popping = false;
 const queue = [], waiters = new Set();
 let root, navigate, log, hostBack, hostGo, routeMatches = () => false, canonicalOf = (location) => location;
 let pressedLink = null, heldLink = null, reportedLinkPop = false, duplicateIds = new WeakMap();
@@ -126,39 +129,6 @@ const activationRequired = new WeakSet(), activated = new WeakSet();
 // @ref LLP 1123 D7 — a popover route is a presentation, the web's sheet until it presents popovers of its own
 const shownAs = (route) => route?.getAttribute("navigationPresentation") === "popover" ? "modal" : route?.getAttribute("navigationPresentation");
 const sheet = (route) => ["modal", "fullscreen"].includes(shownAs(route));
-// @ref LLP 1115.000 D4.8 (amended 2026-11-12) — a narrow sheet opens at the height iOS opens it at: the detent
-// `navigationInitialDetent` names, else the first, among the detents UIKit keeps (ModalIOS.swift `keptDetents`: a
-// word it cannot read, and one out of order, are dropped). neutral.css sizes it from `data-exact-detent` and
-// `--exact-sheet-detent`: `medium` is half the tallest sheet and a percentage that share, as UIKit's are, a point
-// height that many pixels, `fit-content` the route's content; `large`, or no detent, is the tallest. The detent is
-// chosen as the sheet is presented and when its detents change, as UIKit selects one, so a change to the initial
-// detent alone does not move an open sheet; it is written again at every projection, since the wasm target's
-// style op replaces a route's whole inline style.
-const sheetDetents = new WeakMap(), TALLEST = "(100% - env(safe-area-inset-top, 0px) - 12px - env(safe-area-inset-bottom, 0px))";
-function keptDetents(said) {
-  const kept = [];
-  for (const word of said.split(" ").filter(Boolean)) {
-    const share = word.endsWith("%") ? Number(word.slice(0, -1)) : NaN, points = Number(word);
-    const [kind, height] = word === "large" ? ["large", 100] : word === "medium" ? ["share", 50] : word === "fit-content" ? ["content", 0]
-      : word.endsWith("%") ? share > 0 && share <= 100 ? share === 100 ? ["large", 100] : ["share", share] : []
-      : Number.isFinite(points) && points > 0 ? ["points", points] : [];
-    const last = kept.at(-1);
-    if (kind && (!last || last.kind !== "large" && (kind === "large" ? !(last.kind === "content" && kept.length > 1) : kind === "content" ? last.kind !== "content" : last.kind === kind && height > last.height))) kept.push({ word, kind, height });
-  }
-  return kept;
-}
-function selectedDetent(route) {
-  const said = route.getAttribute("data-navigationdetent") ?? "";
-  let chosen = sheetDetents.get(route);
-  if (chosen?.said !== said) {
-    const kept = keptDetents(said), initial = route.getAttribute("data-navigationinitialdetent");
-    const { kind = "large", height = 100, word } = kept.find((d) => d.word === initial) ?? kept[0] ?? {};
-    const css = kind === "share" ? `calc(${TALLEST} * ${word === "medium" ? ".5" : height / 100})` : kind === "points" ? `${height}px` : "";
-    const kindAttr = kind === "content" ? "fit-content" : kept.length > 1 && kept.at(-1)?.kind === "content" && css ? "fit-capped" : css ? "height" : null;
-    sheetDetents.set(route, chosen = { said, canGrow: word !== kept.at(-1)?.word, kind: kindAttr, css });
-  }
-  return chosen;
-}
 // Keep the scrim on its stack's parent so it can fade out after the last sheet leaves.
 function setScrim(parent, modal) {
   const value = modal ? "on" : "off", previous = parent.getAttribute("data-exact-scrim");
@@ -206,7 +176,7 @@ function sheetFrame(routes, index, shownIn, inUse, selected) {
   const route = routes[index], at = shownIn[index], pushed = at >= 0 && at !== index;
   // A sheet nothing shown is in forgets its detent, so its next presentation chooses it again.
   if (at === index && !inUse.has(index)) {
-    sheetDetents.delete(route);
+    forgetDetent(route);
   }
   const chosen = inUse.has(at) ? selectedDetent(routes[at]) : null;
   // A sheet presented from a route in a sheet is stacked, and so is a push inside it; a full-screen route between two
@@ -227,7 +197,8 @@ function sheetFrame(routes, index, shownIn, inUse, selected) {
   if (route.style.getPropertyValue("--exact-sheet-detent") !== (chosen?.css ?? "")) {
     route.style.setProperty("--exact-sheet-detent", chosen?.css ?? "");
   }
-  sheetScroller(route, inUse.has(at));
+  // A route the browser shows as a popover has no foot on the window's, though it sits inside a sheet (LLP 1123 D17)
+  sheetScroller(route, inUse.has(at) && !route.hasAttribute("data-exact-route-popover"));
   if (index === routes.length - 1) {
     stackSheets(routes, shownIn, inUse, selected);
   }
@@ -477,13 +448,7 @@ export function historyURL(path) {
   // Carry exactly the drive's launch parameters: a listed name the launch lacks is the app's, which the launch route
   // leaves out (`launchLocation`) and a reload would read as the drive's
   if (AGENT_ADMITTED && ["", "1"].includes(facts?.get("agent"))) {
-    for (const key of agentParameters) {
-      if (facts.has(key)) {
-        url.searchParams.set(key, facts.get(key));
-      } else {
-        url.searchParams.delete(key);
-      }
-    }
+    url.search = editQuery(route.search, agentParameters, agentParameters.filter((key) => facts.has(key)).map((key) => [key, facts.get(key)]));
   }
   return url.href;
 }
@@ -492,7 +457,7 @@ export function historyURL(path) {
 const byPerson = (e, el = e.target) => e.type === "keydown" ? /^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End| )$/.test(e.key) && !el.closest?.("input, textarea, select, [contenteditable]") : e.type !== "pointerdown" || el instanceof Element && ((b) => e.clientX - b.left >= el.clientLeft + el.clientWidth || e.clientY - b.top >= el.clientTop + el.clientHeight)(el.getBoundingClientRect());
 const stamp = (index, op) => ({ exact: index, id: op.top, url: op.url, ...placeOf(op) });
 /** A route's Back control, the selected route's unless named (1035.001 D1: the `id` the root's `navigationBack` names), pressable or not: the route's own, else one in no route at all (a header the routes share), as iOS resolves it (NavigationBack.control); another route's is that route's. */
-const backControl = (nav, route = selectedRoute(nav), name = nav.getAttribute("navigationBack")) => route && name !== null ? route.querySelector(`[id="${CSS.escape(name)}"]`) ?? [...nav.ownerDocument.querySelectorAll(`[id="${CSS.escape(name)}"]`)].find((control) => [null, nav].includes(control.closest("[navigationKey]"))) ?? null : undefined;
+const backControl = (nav, route = selectedRoute(nav), name = nav?.getAttribute("navigationBack") ?? null) => route && name !== null ? route.querySelector(`[id="${CSS.escape(name)}"]`) ?? [...nav.ownerDocument.querySelectorAll(`[id="${CSS.escape(name)}"]`)].find((control) => [null, nav].includes(control.closest("[navigationKey]"))) ?? null : undefined;
 // LLP 1116.000 D4: Back belongs to the header shadow root; bar items proxy the authored controls.
 const BACK = `<style>button{all:unset;display:inline-flex;align-items:center;gap:6px;flex:none;vertical-align:middle;margin-inline:-6px 6px;padding:4px 8px 4px 4px;border-radius:8px;cursor:pointer;white-space:nowrap;-webkit-user-select:none;user-select:none}button[hidden],span[hidden]{display:none}button:focus-visible{outline:2px solid var(--exact-accent,AccentColor);outline-offset:1px}button:active>*{opacity:var(--exact-back-press,.5)}svg{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}button[data-rtl] svg{scale:-1 1}</style><button part="back" type="button"><svg viewBox="4 4 16 16" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span></span></button><slot></slot>`;
 const headerOf = (route) => liveChildren(route).find((child) => child.localName === "header");
@@ -536,8 +501,8 @@ function barItems(route, header) {
       }
       if (child.matches(`[role=tablist], input[type="search"], ${authored}`)) {
         placed++;
-        // The bar has one place for a search field and one for a tablist: a second is unplaced.
-        if (child.matches('input[type="search"]') && searches++ || child.matches("[role=tablist]") && tablists++) unplaced = true;
+        // The bar has one place for a search field and one for a tablist: a second is unplaced. One its author keeps in the page takes neither.
+        if (!child.matches(authored) && (child.matches('input[type="search"]') && searches++ || child.matches("[role=tablist]") && tablists++)) unplaced = true;
         continue;
       }
       // a layer, the bar's segments, its search field, or what its author wrote `appearance: none` on (iOS projects none of it): no item
@@ -593,36 +558,35 @@ const titleOf = (route) => {
   }
   return "";
 };
-let saidTitle = null, appName = null;
+let saidTitle = null, appName = null, title = null;
+// The first navigation root is found by a selector, which the server renderer's DOM answers too (web-js/dom.js): the
+// page's title is settled after every commit, and a walk in script is a millisecond for each 2,500 elements on a phone.
 export function routeTitle(root) {
-  for (const nav of root?.getElementsByTagName("*") ?? []) {
-    if (nav.hasAttribute("navigationBack")) return titleOf(selectedRoute(nav)) || null;
-  }
-  return null;
+  const nav = root?.querySelector("[navigationBack]");
+  return nav ? titleOf(selectedRoute(nav)) || null : null;
 }
 export function pageTitle(said = saidTitle) {
   saidTitle = said;
   appName ??= document.querySelector("meta[property=\"og:site_name\"]")?.content ?? document.title;
-  const title = said ?? routeTitle(root) ?? appName;
+  title = said ?? routeTitle(root) ?? appName;
   if (document.title !== title) {
     document.title = title;
   }
 }
-const clearInset = new WeakMap(), clearBars = new WeakMap(), pendingBars = new Set();
+// What a view's head tags say beside its head's fields (head-tags.js): the page's title as `pageTitle` last set it
+// (`document.title` collapses its spaces), the app's name, and the page's address: the top visit's, which the
+// browser's own lags while it makes a traversal, and with no router the document's.
+export const pageSaid = () => (title ?? pageTitle(), [title, appName, (last?.url ?? location.pathname + location.search).split("#")[0]]);
+const barHeights = new WeakMap(), clearBars = new WeakMap(), pendingBars = new Set();
 let barResized, barFrame = 0;
-function restoreBarInset(route) {
-  const kept = clearInset.get(route);
-  if (kept && route.style.getPropertyValue("--exact-safe-area-inset-top") === kept.css) {
-    if (kept.said) route.style.setProperty("--exact-safe-area-inset-top", kept.said, kept.priority);
-    else route.style.removeProperty("--exact-safe-area-inset-top");
-  }
-}
 /** A route that says `navigationBar="transparent"` lays its bar over its top, clear (neutral.css), as iOS gives the bar
- * a clear scroll-edge appearance and insets no content (NavigationBarIOS.swift `transparentBar`): the route's top inset,
- * `var(--exact-safe-area-inset-top)`, then includes the bar's height, and the bar is `scrolled` while content is under
- * it. A header iOS makes no bar of keeps its place. The height and the scroller's place are read from layout in the
- * frame after the commit, every bar's before any inset is written, and nested insets compose in ancestor order. A
- * ResizeObserver says when to read again, never what the height is: it reports no size for an inline header. */
+ * a clear scroll-edge appearance and insets no content (NavigationBarIOS.swift `transparentBar`): what follows the bar
+ * in the route reads the bar's height, which the route holds as `--exact-bar-height` and which holds the top inset
+ * the bar pads by, or that inset where it is deeper, and the bar reads the route's own (LLP 1123 D17), so the inset
+ * counts once; the bar is `scrolled` while content is under it. A header iOS makes no bar of keeps its place. The
+ * heights and the scrollers' places are read from layout in the frame after the commit, every bar's before any height
+ * is written. A ResizeObserver says when to read again, never what the height is: it reports no size for an inline
+ * header. */
 function clearBar(route) {
   if (!CLEAR_BARS) {
     return;
@@ -639,10 +603,10 @@ function clearBar(route) {
     }
   }
   if (!clear) {
-    if (clearInset.has(route)) {
-      restoreBarInset(route);
-      route.style.removeProperty("--exact-bar-height");
-      clearInset.delete(route);
+    if (barHeights.has(route)) {
+      drop(route, "--exact-bar-height");
+      route.removeAttribute("data-exact-bar-route");
+      barHeights.delete(route);
     }
     pendingBars.delete(route);
     return;
@@ -660,17 +624,8 @@ function clearBar(route) {
   });
 }
 function measureBars() {
-  const queued = new Set([...pendingBars].filter(route => route.isConnected));
+  const routes = [...pendingBars].filter(route => route.isConnected);
   pendingBars.clear();
-  // A nested route's inset includes its ancestors' resolved insets, even when its own bar has not resized.
-  for (const route of [...queued]) {
-    for (const header of route.querySelectorAll('[data-exact-clear]')) {
-      const inner = clearBars.get(header);
-      if (inner) queued.add(inner);
-    }
-  }
-  const routes = [...queued];
-  routes.sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
   const facts = routes.map(route => {
     const header = headerOf(route);
     return clearBars.has(header) ? { route, header, height: header.offsetHeight, scrolled: (contentScroller(route) ?? document.scrollingElement)?.scrollTop > 0 } : null;
@@ -678,14 +633,10 @@ function measureBars() {
   for (const fact of facts) {
     if (!fact) continue;
     const { route, header, height, scrolled } = fact;
-    // Lift only our own inset, after ancestors have published theirs. The author may have replaced it.
-    restoreBarInset(route);
-    const below = getComputedStyle(route).getPropertyValue("--exact-safe-area-inset-top") || "0px", inset = `calc(${below} + ${height}px)`;
-    clearInset.set(route, { css: inset, height,
-      said: route.style.getPropertyValue("--exact-safe-area-inset-top"),
-      priority: route.style.getPropertyPriority("--exact-safe-area-inset-top") });
-    route.style.setProperty("--exact-bar-height", `${height}px`);
-    route.style.setProperty("--exact-safe-area-inset-top", inset);
+    // Owned, so a write of the route's whole inline style keeps it (inputs.js)
+    barHeights.set(route, height);
+    own(route, "--exact-bar-height", `${height}px`);
+    route.setAttribute("data-exact-bar-route", "");
     header.setAttribute("data-exact-clear", scrolled ? "scrolled" : "");
   }
 }
@@ -701,10 +652,10 @@ function watchClearBars() {
   }, { capture: true, passive: true });
   return globalThis.ResizeObserver ? new ResizeObserver((entries) => {
     // A header's first report follows the frame that measured it. A height already written is not measured again:
-    // writing an inset restyles its whole route.
+    // writing one restyles its whole route.
     for (const { target } of entries) {
       const route = clearBars.get(target);
-      if (route?.isConnected && clearInset.get(route)?.height !== target.offsetHeight) {
+      if (route?.isConnected && barHeights.get(route) !== target.offsetHeight) {
         pendingBars.add(route);
       }
     }
@@ -723,13 +674,13 @@ function readProjections(root, log) {
   // any other (a portal moved the control, a header took its place, the route became the root) goes before any read
   const declares = ({ stacks }, k) => stacks.some((routes) => routes.some((route) => route.getAttribute("navigationKey") === k));
   const roots = new Set(projections.filter((p) => declares(p, p.nav.getAttribute("navigationKey")) || (shown.get(p.nav) ?? []).some((k) => declares(p, k))).flatMap(({ stacks }) => stacks.map((routes) => routes[0])));
-  for (const el of BARS ? root.querySelectorAll("[data-exact-bar-back]") : []) {
+  if (BARS) for (const el of root.querySelectorAll("[data-exact-bar-back]")) {
     const header = barOwners.get(el), route = header?.parentElement?.closest("[navigationKey]");
     if (!(header?.contains(el) && route && headerOf(route) === header && !roots.has(route)) && live(el)) {
       el.removeAttribute("data-exact-bar-back");
     }
   }
-  for (const { nav, list } of TABS ? projections : []) placeTabBar(nav, list, wide());
+  if (TABS) for (const { nav, list } of projections) placeTabBar(nav, list, wide());
   // Placing a root's bar restyles the page, so every root is placed before any computed style is read.
   for (const projection of projections) {
     const { nav, panels, stacks } = projection, named = (k) => (route) => route.getAttribute("navigationKey") === k;
@@ -781,7 +732,7 @@ function readProjections(root, log) {
   return projections;
 }
 function appBarBack(nav, routes, index, shown, headerFact, bar) {
-  if (!bar) return;
+  if (!BARS || !bar) return;
   const headerShown = !!headerFact, route = routes[index], { header, pushed, control, inShownHeader } = bar;
   // A header iOS makes no bar of draws Back where its Back control does not show, as the settled marks leave it (iOS draws it either way)
   const items = bar.items !== undefined ? bar.items : headerShown && shown ? barItems(route, header) : null;
@@ -931,7 +882,7 @@ function go(to, from, finish = () => {}) {
     finish();
   }
 }
-function commit(op) {
+function commit(op, carried) {
   for (const id of op.removed) {
     gone.add(id);
   }
@@ -954,7 +905,7 @@ function commit(op) {
   } else if (written[cursor]?.id === op.top && !(pop === null && written[cursor].url !== op.url && written[cursor].url.split("#")[0] === op.url.split("#")[0])) {
     // another fragment on the visit shown, or none, is one more browser entry of it, as a same-document link's is (LLP 1153 D5)
     // and one whose visit now stands elsewhere (a restored router can mint its id again there) is stamped again
-    if (written[cursor].url !== op.url || misplaced(written[cursor], op)) { writeEntry("replaceState", written[cursor] = stamp(cursor, op)); }
+    if (written[cursor].url !== op.url || misplaced(written[cursor], op)) { restamped(navigation.places, cursor, written[cursor].url, op.url); writeEntry("replaceState", written[cursor] = stamp(cursor, op)); }
   } else {
     let j = cursor;
     while (j > first && gone.has(written[j]?.id)) {
@@ -962,6 +913,8 @@ function commit(op) {
       if (written[j]?.id === op.top) {
         const from = cursor;
         cursor = j;
+        navigation.places?.left(from, carried);
+        landed(navigation.places, written[j], j, op.url, false);
         // The entry gone back to takes the top's url when that changed in the same commit (`replace(back(r), u)`).
         // An entry a reload left, or one whose visit a commit placed elsewhere, holds a stale stamp: stamped again.
         return go(j, from, () => {
@@ -973,18 +926,21 @@ function commit(op) {
     if (replaces(op, { written, cursor, memory, traversing: waiters.size > 0 }, canonicalOf)) {
       writeEntry("replaceState", written[cursor] = stamp(cursor, op));
       globalThis.exact?.fragment?.forget(cursor);
+      navigation.places?.renewed(cursor, cursor);
       return;
     }
     for (const index of Object.keys(written)) { if (Number(index) > cursor) { delete written[index]; } }
     written.length = Math.max(0, cursor + 1);
     op.pushed = written[cursor]?.id === op.top;
+    navigation.places?.left(cursor, op.pushed ? navigation.places.sample() : carried);
     written[++cursor] = stamp(cursor, op);
     // `pushed`: an entry of the visit shown, whose place fragment.js keeps
     writeEntry("pushState", written[cursor]);
     globalThis.exact?.fragment?.forget(cursor);
+    navigation.places?.renewed(cursor);
   }
 }
-function popped({ j, state, url, ua }) {
+function popped({ j, state, url, ua, sample = null }) {
   const entry = written[j];
   const owned = entry && state?.exact === j && state.id === entry.id && state.url === entry.url;
   // After a reload a URL-less stamp can outlive the in-memory entry that wrote it.
@@ -994,10 +950,10 @@ function popped({ j, state, url, ua }) {
   const routes = routesOf(nav), selected = routes.indexOf(selectedRoute(nav));
   // A completed pop presses the selected route's Back control; a route with none still goes back by the root's `navigate`
   // with the entry's URL. Unheard, a Back one entry down is the platform's own, as iOS's (NavigationBack.way): the route's
-  // control pressed (disabled, or closedby="none", refuses), else the runner's `back` from the visit the entry left (LLP 1115 D5), however routes are keyed. Any other entry unheard (Forward, or more than one away) is the runner's own `go` there (LLP 1115.000 D4.3). An entry given to `navigate` at the URL already shown, which this page did not write or which holds the visit shown, is accepted though nothing changed: a `replace` can give the only entry a reload wrote the URL of the one beneath it, and refusing would hold Back there. An earlier visit at that URL is still refused: accepting it would leave the visits after it on the stack.
-  const step = owned && j === cursor - 1 && entry.id !== written[cursor]?.id, beneath = step && selected > 0 && routes[selected - 1].getAttribute("navigationKey") === String(entry.id);
+  // control pressed (disabled, or closedby="none", refuses), else the runner's `back` from the visit the entry left (LLP 1115 D5), however routes are keyed. That `back` lands on the visit beneath the one shown in its stack, which is the entry's (`under`) until the app's own `go` drops the entry's visit: then the entry is an address. Any other entry unheard (that one, Forward, or more than one away) is the runner's own `go` there (LLP 1115.000 D4.3). An entry given to `navigate` at the URL already shown, which this page did not write or which holds the visit shown or one the router no longer holds, is accepted though nothing changed: a `replace` can give the only entry a reload wrote the URL of the one beneath it, and refusing would hold Back there. An earlier visit at that URL is still refused: accepting it would leave the visits after it on the stack.
+  const step = owned && j === cursor - 1 && entry.id !== written[cursor]?.id, beneath = step && selected > 0 && routes[selected - 1].getAttribute("navigationKey") === String(entry.id), under = step && placeOf(last ?? {}).beneath?.split(",").at(-1) === String(entry.id);
   let back = beneath && !!backControl(nav), own = false, why = null;
-  pop = { ua, entry: owned ? entry : stamped ? state : null };
+  pop = { ua, target, entry: owned ? entry : stamped ? state : null };
   try {
     if (back) {
       why = pressBack(nav);
@@ -1006,33 +962,36 @@ function popped({ j, state, url, ua }) {
       back = step && (!!backControl(nav) || closedNone(selectedRoute(nav)));
       if (back) {
         why = pressBack(nav);
-      } else if (step) {
+      } else if (under) {
         hostBack?.(written[cursor].id);
       } else {
         hostGo?.(target);
       }
     }
-    const accepted = back ? last?.top === entry.id : (pop.op ?? (!owned || entry.id === last?.top ? last : null))?.url === target;
+    const accepted = back ? last?.top === entry.id : (pop.op ?? (!owned || entry.id === last?.top || !last?.visits?.some(([id]) => id === entry.id) ? last : null))?.url === target;
     if (accepted) {
+      const from = cursor;
       cursor = j ?? cursor;
+      if (cursor !== from) { navigation.places?.left(from, sample); landed(navigation.places, written[cursor], cursor, last.url, true); }
       first = Math.min(first, cursor);
       written[cursor] = stamp(cursor, last);
       go(cursor, j ?? cursor, () => writeEntry("replaceState", written[cursor]));
       if (!pop.op) globalThis.exact?.fragment?.traverse(root, last, navigation, log);
     } else if (pop.op) {
       const op = pop.op;
-      pop = null; // A redirected traversal commits from the restored entry, including in memory.
+      navigation.places?.echoed(op);
+      pop = null; // A redirected traversal commits from the restored entry, including in memory, with its sample.
       if (j !== null && j !== cursor) {
-        go(cursor, j, () => commit(op));
+        go(cursor, j, () => commit(op, sample));
       } else {
         writeEntry("replaceState", written[cursor]);
-        commit(op);
+        commit(op, sample);
       }
     } else {
       if (back) {
         log(`history: Back refused: ${why ?? `pressing the Back control did not select entry ${entry.id}`}; restoring the entry`);
       } else {
-        log(`history: ${own ? `${step ? "Back to" : "navigate"} ${JSON.stringify(target)} refused: the navigation root has no navigate handler (navigate=…), and the runner's own ${step ? `back from visit ${written[cursor].id}` : "go there"} committed no router change` : `${beneath ? `Back to ${JSON.stringify(target)} refused: route ${nav.getAttribute("navigationKey")} has no id="${nav.getAttribute("navigationBack")}" control, and` : `navigate ${JSON.stringify(target)} refused:`} the navigation root's navigate handler (navigate=…) committed no router change, or the root has none`}; restoring the entry`);
+        log(`history: ${own ? `${step ? "Back to" : "navigate"} ${JSON.stringify(target)} refused: the navigation root has no navigate handler (navigate=…), and the runner's own ${under ? `back from visit ${written[cursor].id}` : "go there"} committed no router change` : `${beneath ? `Back to ${JSON.stringify(target)} refused: route ${nav.getAttribute("navigationKey")} has no id="${nav.getAttribute("navigationBack")}" control, and` : `navigate ${JSON.stringify(target)} refused:`} the navigation root's navigate handler (navigate=…) committed no router change, or the root has none`}; restoring the entry`);
       }
       if (j !== null && j !== cursor) {
         go(cursor, j);
@@ -1074,10 +1033,22 @@ export const navigation = {
   samePage(url) { return canonicalOf(url) === navigation.entry?.url.split("#")[0]; },
   personScrolls: 0,
   // the person's scrolls (`byPerson`) from the page's start: one after a navigation asked a fragment's scroll cancels it (fragment.js, LLP 1153 D5)
+  /** The JS target's places of the page by entry (document-scroll.js `Places`), which this owner tells when the page has
+   * left an entry, by a navigation that stands, and when it has come back to one. */
+  places: null,
+  /** Whether a traversal is under way: the browser's own, until the task that dispatched its `popstate` ends, after
+   * which the browser has restored the entry's scroll position, or the echo of one the app made. */
+  get settling() {
+    return popping || echo !== null;
+  },
   /** The Back or Forward being dispatched (`popped`), else null: `ua` when the browser animated it (`hasUAVisualTransition`).
   * A commit made then mirrors its router at once, before a view transition may defer its tree update (router.js `traversal`). */
   get traversing() {
     return pop;
+  },
+  /** Whether the Back or Forward under way lands on its entry: the app answered it with no navigation elsewhere. */
+  get returning() {
+    return !!pop && (!pop.op || pop.op.url === pop.target || pop.op.top === pop.entry?.id);
   },
   // A view transition or module load may defer a click's tree update until after dispatch.
   holdLink() {
@@ -1144,10 +1115,18 @@ export const navigation = {
       if (!last) {
         return;
       }
+      // The browser restores the entry's scroll position once this event is dispatched, in the same task (HTML, "update
+      // document for history step application")
+      popping = true;
+      setTimeout(() => {
+        popping = false;
+        navigation.places?.settle();
+      });
       const index = browserIndex();
       // A browser traversal after writes stopped has no index in the memory stack.
       const j = memory ? null : index !== null && originIndex !== null ? index - originIndex : Number.isInteger(event.state?.exact) ? event.state.exact : null;
       if (echo !== null && j === echo.index) {
+        navigation.places?.echoed();
         const finish = echo.finish;
         echo = null;
         finish();
@@ -1155,11 +1134,14 @@ export const navigation = {
         settled();
         return;
       }
+      // Not an echo of the app's own Back, which has shown its route already: the page's place in the entry it may leave,
+      // before the router hears it and the browser restores the next entry's
       queue.push({
         j,
         state: event.state,
         url: launchLocation(),
-        ua: event.hasUAVisualTransition
+        ua: event.hasUAVisualTransition,
+        sample: navigation.places?.sample() ?? null
       });
       if (echo !== null) {
         const pending = echo;
@@ -1170,28 +1152,13 @@ export const navigation = {
       settled();
     });
     if (SHEETS) {
-      document.addEventListener("keydown", (event) => {
-        // An input method's Escape cancels its composition.
-        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) {
-          return;
-        }
-        if (!root.contains(event.target) && event.target !== document.body && event.target !== document.documentElement) {
-          return;
-        }
-        if (document.querySelector("dialog:modal") || [...document.querySelectorAll(":popover-open")].some((p) => p.popover === "auto" || p.popover === "hint")) {
-          return;
-        }
-        // The innermost shown sheet's Back: its named control, else the app bar's way, as iOS's swipe down (`goBack`).
-        // A route pushed inside a sheet goes Back to the route before it in the sheet, as Android's Back does there.
-        for (const nav of [...root.querySelectorAll("[navigationBack]")].reverse()) {
-          const route = selectedRoute(nav), routes = routesOf(nav), inSheet = route && sheetAt(routes, routes.indexOf(route)) >= 0;
-          if (!(inSheet || sheet(route)) || (route?.getAttribute("data-exact-split") === "inspector" && !route.contains(document.activeElement)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
-            continue;
-          }
-          event.preventDefault();
-          sheetBack(nav, route);
-          return;
-        }
+      watchSheetDismiss(root, {
+        selectedRoute, routesOf, sheetAt, sheet, inertAncestor, closedNone, backControl, sheetBack, navigate,
+        beneathUrl(below) {
+          const id = Number(below?.getAttribute("navigationKey"));
+          if (Number.isFinite(id)) for (let k = cursor - 1; k >= first; k--) if (written[k]?.id === id) return written[k].url.split("#")[0];
+          return null;
+        },
       });
     }
   },
@@ -1282,7 +1249,7 @@ export const navigation = {
       for (const [stack, routes] of stacks.entries()) {
         const { found, headers } = facts[stack];
         detailRows(routes, found);
-        for (const index of BARS ? routes.keys() : []) {
+        if (BARS) for (const index of routes.keys()) {
           bars.set(routes[index], settleBar(nav, routes, index, found.width > 0, !!headers[index]));
         }
       }
@@ -1372,7 +1339,7 @@ export const navigation = {
         }
         // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list
         const alone = routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null;
-        stack === at && offerPage(nav, split && alone === routes[0] ? null : alone, split ? found.detail : 0);
+        stack === at && offerPage(nav, split && alone === routes[0] ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
         if (!SPLITS) {
           continue;
         }

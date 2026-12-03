@@ -137,11 +137,48 @@ impl Queues {
 }
 
 impl<D: DataSource> Runner<D> {
+    /// Whether a send to `source` can be asked now: the source can answer,
+    /// and the host does not hold the module it is addressed to.
+    pub(super) fn send_source_ready(&self, source: &str) -> bool {
+        !self.waits_for_module(source)
+            && (self.source_ready(source) || exact_plan::runner_owned_source(source))
+    }
+
+    /// Whether a `queue` mutation has a send waiting for its source, its
+    /// module or its turn. One behind a request in flight is `has_pending`'s
+    /// to count, which leaves a held request out; a stalled queue waits for
+    /// a change that may never come.
+    pub(super) fn has_waiting_queue_heads(&self) -> bool {
+        self.queues.waiting.iter().enumerate().any(|(m, queue)| {
+            !queue.is_empty()
+                && self.queues.stalled[m].is_none()
+                && !self.queue_request_in_flight(m)
+        })
+    }
+
+    fn queue_request_in_flight(&self, m: usize) -> bool {
+        self.pending.iter().any(|p| p.target == Target::Mutation(m))
+    }
+
+    /// A head armed before the host said it holds its modules waits for
+    /// them: the scan after the hold arms it again (`arm_next`).
+    pub(super) fn disarm_queues_waiting_for_modules(&mut self) {
+        for (m, queue) in self.queues.waiting.iter().enumerate() {
+            if self.queues.next_due[m].is_finite()
+                && queue
+                    .front()
+                    .is_some_and(|w| self.waits_for_module(&w.source))
+            {
+                self.queues.next_due[m] = f64::INFINITY;
+            }
+        }
+    }
+
     /// Whether `m` is free (D3): no request of it in flight, neither its
     /// `then` nor its `next` armed, and not stalled. Checked from state,
     /// never from the kind of commit.
     fn idle(&self, m: usize) -> bool {
-        !self.pending.iter().any(|p| p.target == Target::Mutation(m))
+        !self.queue_request_in_flight(m)
             && !self.then_due[m].is_finite()
             && !self.queues.next_due[m].is_finite()
             && self.queues.stalled[m].is_none()
@@ -253,11 +290,11 @@ impl<D: DataSource> Runner<D> {
             }
             // A head made before the source could answer waits for it, as
             // an unqueued send does (`unsent`); `data_ready` scans again.
-            let ready = self.data.ready()
-                || self.queues.waiting[m].front().is_some_and(|w| {
-                    exact_plan::runner_owned_source(&w.source) || self.source_ready(&w.source)
-                });
-            if self.queues.waits(m) && self.idle(m) && ready {
+            if self.queues.waiting[m]
+                .front()
+                .is_some_and(|w| self.send_source_ready(&w.source))
+                && self.idle(m)
+            {
                 self.queues.next_due[m] = self.armed_at();
             }
         }
@@ -305,9 +342,14 @@ impl<D: DataSource> Runner<D> {
 
     /// A `next` commit (D3): `m`'s head, popped and asked as an action's
     /// send is. Its own ask's refusal drops the head (it can never be
-    /// asked) and the successor is due; any other refusal keeps the head
-    /// and stalls `m` until a standing commit changes the state.
-    pub(super) fn run_next(&mut self, m: usize) -> Result<CommitReceipt, RunnerError> {
+    /// asked), the successor is due, and the refusal comes back beside the
+    /// receipt of the commit that ended the send, when one was made; a
+    /// refusal of that commit comes back instead. Any other refusal keeps
+    /// the head and stalls `m` until a standing commit changes the state.
+    pub(super) fn run_next(
+        &mut self,
+        m: usize,
+    ) -> (Option<CommitReceipt>, Result<(), RunnerError>) {
         self.queues.next_due[m] = f64::INFINITY;
         let name = self.mutation_name(m).to_string();
         let was_poisoned = self.poisoned;
@@ -322,10 +364,7 @@ impl<D: DataSource> Runner<D> {
         // Its `then`, and the commit a refused ask makes, are the queued
         // send's: armed and made under its cause.
         self.as_cause(cause, |r| r.arm_then(result.is_ok()));
-        // The commit that tells the view `pending` ended is the host's to
-        // apply, its refusal the host's to hear, as a failed reply's is (b6
-        // review A4).
-        let mut ended = None;
+        let mut ended = Ok(None);
         if let Err(e) = &result {
             if self.poisoned {
                 self.log_outcome(&format!("{name} next"), &result, was_poisoned);
@@ -335,13 +374,16 @@ impl<D: DataSource> Runner<D> {
                 let shown = self.end_waiting(m, head);
                 self.sync_pending_flags();
                 self.log(format!("{name} queued send refused: {e:?}"));
-                // Nothing waits behind it and nothing is in flight: the
-                // view hears `pending` end, as after a failed reply; and
-                // the resources its write showed in drop it.
+                // As after a failed reply, the view hears `pending` end
+                // when no send waits or is in flight, and the resources
+                // showing the write drop it. The host applies the commit,
+                // and the advance still stops with the ask's refusal.
                 if (was && !self.pending_mut[m]) || shown {
-                    ended = Some(self.as_cause(cause, |r| {
-                        r.commit_again(Vec::new(), "a refused queued send")
-                    }));
+                    ended = self
+                        .as_cause(cause, |r| {
+                            r.commit_again(Vec::new(), "a refused queued send")
+                        })
+                        .map(Some);
                 }
             } else {
                 self.queues.waiting[m]
@@ -357,7 +399,13 @@ impl<D: DataSource> Runner<D> {
             }
         }
         self.arm_next(result.is_ok());
-        ended.unwrap_or(result)
+        let (receipt, outcome) = match (result, ended) {
+            (Ok(receipt), _) => (Some(receipt), Ok(())),
+            (_, Err(e)) => (None, Err(e)),
+            (Err(e), Ok(receipt)) => (receipt, Err(e)),
+        };
+        self.record_ran("queue", self.mutation_row(m).name, was_poisoned, &outcome);
+        (receipt, outcome)
     }
 
     fn next_inner(
@@ -511,6 +559,32 @@ impl<D: DataSource> Runner<D> {
             .map(|(m, w)| (self.mutation_name(m).to_string(), w.len()))
             .collect()
     }
+
+    /// Whether any `queue` mutation has unfinished work: waiting sends, a due
+    /// `next`, an unsent send made before its source was ready, or an admitted
+    /// in-flight request regardless of HTTP method or continuation kind.
+    /// Stalled queues count too so hosts cap them with a bounded hold instead
+    /// of inferring executor liveness.
+    pub(super) fn has_unfinished_queues(&self) -> bool {
+        if self.poisoned {
+            return false;
+        }
+        self.queues.waiting.iter().enumerate().any(|(m, w)| {
+            self.mutation_row(m).mode == MutationMode::Queue
+                && (!w.is_empty() || self.queues.next_due[m].is_finite())
+        }) || self.unsent.iter().any(|u| {
+            u.0.mutation()
+                .is_some_and(|m| self.mutation_row(m).mode == MutationMode::Queue)
+        }) || self.pending.iter().any(|p| {
+            p.in_flight()
+                && p.refusal.is_none()
+                && !p.refused
+                && p.reask_at.is_none()
+                && p.target
+                    .mutation()
+                    .is_some_and(|m| self.mutation_row(m).mode == MutationMode::Queue)
+        })
+    }
 }
 
 /// What asking a send gave: an answer now for the mutation's slot, or a
@@ -554,7 +628,7 @@ impl<D: DataSource> Runner<D> {
         }
         if Self::activity_send(source) {
             self.activity_request(source, args)
-        } else if let Some(outcome) = self.faults.take_source(source) {
+        } else if let Some(outcome) = self.faults.take_source(source, false) {
             self.take_fault_logs();
             match outcome {
                 super::faults::SourceFault::Fail(message) => Err(DataError::Failed(
@@ -623,6 +697,7 @@ impl<D: DataSource> Runner<D> {
         self.take_data_logs();
         if let Err(error @ (DataError::Failed(..) | DataError::Overrun(_))) = &answer {
             let failure = crate::failure::Failure::from_data(error);
+            self.discard_staged_sockets(&staged, &failure.message);
             let name = name(&self.plan);
             let overrun = failure.is_overrun();
             let line = if overrun {
@@ -640,16 +715,27 @@ impl<D: DataSource> Runner<D> {
             self.end_write(target, write);
             return Ok(Asked::Failed);
         }
-        let answer = answer.map_err(|error| RunnerError::Data {
-            resource: name(&self.plan),
-            error,
-        })?;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                let why = crate::failure::Failure::from_data(&error).message;
+                self.discard_staged_sockets(&staged, &why);
+                return Err(RunnerError::Data {
+                    resource: name(&self.plan),
+                    error,
+                });
+            }
+        };
         match answer {
             Answer::Now(v) => {
                 if !self.conforms(&v, ty) {
-                    return Err(self.shape(name(&self.plan), &v, ty));
+                    let err = self.shape(name(&self.plan), &v, ty);
+                    let why = crate::failure::Failure::of(&err).message;
+                    self.discard_staged_sockets(&staged, &why);
+                    return Err(err);
                 }
-                if let Err(why) = self.stage_sockets(m, staged) {
+                if let Err(why) = self.stage_sockets(m, &staged) {
+                    self.discard_staged_sockets(&staged, &why);
                     self.alert(super::lines::send_failed_now(&name(&self.plan), &why));
                     self.end_write(target, write);
                     return Ok(Asked::Failed);
@@ -661,6 +747,7 @@ impl<D: DataSource> Runner<D> {
             }
             Answer::Later(_) if !staged.is_empty() => {
                 let why = "a socket mutation must answer synchronously";
+                self.discard_staged_sockets(&staged, why);
                 self.alert(super::lines::send_failed_now(&name(&self.plan), why));
                 self.end_write(target, write);
                 Ok(Asked::Failed)

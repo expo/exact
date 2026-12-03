@@ -406,7 +406,8 @@ class PlayerTest {
     class GlyphOutlines {
         companion object {
             @JvmStatic @Implementation fun glyph(font: java.nio.ByteBuffer, index: Int, axes: IntArray, id: Int) =
-                intArrayOf(1, 4, 0, 0, 0, 1, 1f.toBits(), 0, 1, 0, 1f.toBits(), 4)
+                if (id == 99) intArrayOf(2, 1f.toBits(), 0, 0, 1, 1, Color.GREEN)
+                else intArrayOf(1, 4, 0, 0, 0, 1, 1f.toBits(), 0, 1, 0, 1f.toBits(), 4)
         }
     }
 
@@ -463,6 +464,65 @@ class PlayerTest {
         val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
         Player(mapOf(1 to font)).apply { width = 24; height = 24 }.replay(Canvas(bitmap), IntBuffer.wrap(ops), 0, ops.size)
         assertEquals(192, Color.alpha(bitmap.getPixel(7, 7)))
+    }
+
+    @Test @Config(sdk = [30], shadows = [GlyphOutlines::class])
+    fun legacyGlyphCacheReusesAlphaMaskAcrossColorsAndFallsBackWhenNeeded() {
+        LegacyGlyphs.clearRastersForTest()
+        val font = android.graphics.fonts.Font.Builder(java.io.File("../../../apps/canvas-gallery/assets/ExposureSansOriginal03-Regular.ttf")).build()
+        val scaled = intArrayOf(1, f(2), 0, 0, f(2), f(4), f(6))
+        val red = intArrayOf(9, 1, f(10), Color.RED, 0, 1, 36, f(1), f(1))
+        val blue = intArrayOf(9, 1, f(10), Color.BLUE, (-0f).toRawBits(), 2, 36, f(14), f(1), 99, f(20), f(1))
+        val ops = scaled + red + blue
+        val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        Player(mapOf(1 to font)).apply { width = 64; height = 48 }.replay(Canvas(bitmap), IntBuffer.wrap(ops), 0, ops.size)
+        // One immutable ALPHA_8 mask, made once, serves both colours and both +0f / -0f skew; the colour glyph
+        // restores the matrix.
+        assertEquals(1, LegacyGlyphs.rasterCountForTest())
+        assertEquals(1, LegacyGlyphs.rastersMadeForTest)
+        assertFalse(LegacyGlyphs.anyMutableRasterForTest())
+        assertEquals(Color.RED, bitmap.getPixel(8, 10))
+        assertEquals(Color.BLUE, bitmap.getPixel(34, 10))
+        assertEquals(Color.GREEN, bitmap.getPixel(48, 12))
+
+        // Rotated, blurred, and oversized runs fall back to Path without caching a raster.
+        LegacyGlyphs.clearRastersForTest()
+        val rotated = intArrayOf(1, 0, f(1), f(-1), 0, f(20), f(2))
+        val blurred = intArrayOf(44, f(2)) + intArrayOf(9, 1, f(10), Color.GREEN, 0, 1, 36, f(2), f(2))
+        val oversized = intArrayOf(9, 1, f(160), Color.BLACK, 0, 1, 36, f(32), f(0))
+        val fallbackOps = rotated + red + identity + blurred + oversized
+        val fb = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        Player(mapOf(1 to font)).apply { width = 64; height = 64 }.replay(Canvas(fb), IntBuffer.wrap(fallbackOps), 0, fallbackOps.size)
+        assertEquals(0, LegacyGlyphs.rasterCountForTest())
+        assertEquals(Color.RED, fb.getPixel(18, 5))
+        assertTrue(Color.green(fb.getPixel(4, 4)) > 0)
+        assertEquals(Color.BLACK, fb.getPixel(35, 5))
+    }
+
+    @Test @Config(sdk = [30], shadows = [GlyphOutlines::class])
+    fun legacyGlyphMaskMatchesItsOutlineUnderUnequalScaleAndSkew() {
+        LegacyGlyphs.clearRastersForTest()
+        val font = android.graphics.fonts.Font.Builder(java.io.File("../../../apps/canvas-gallery/assets/ExposureSansOriginal03-Regular.ttf")).build()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 16f; textSkewX = -0.25f }
+        val scale = android.graphics.Matrix().apply { setScale(2f, 1f) }
+        fun render(asked: android.graphics.Matrix): Bitmap {
+            val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bitmap)
+            c.setMatrix(scale)
+            LegacyGlyphs.draw(c, intArrayOf(36), floatArrayOf(4f, 4f), 1, font, paint, asked)
+            return bitmap
+        }
+        // A matrix the mask refuses sends the glyph to its outline; the canvas draws through `scale` either way.
+        val outline = render(android.graphics.Matrix(scale).apply { postSkew(1e-6f, 0f) })
+        assertEquals(0, LegacyGlyphs.rasterCountForTest())
+        val mask = render(scale)
+        assertEquals(1, LegacyGlyphs.rasterCountForTest())
+        var worst = 0
+        for (y in 0 until 32) for (x in 0 until 64) {
+            worst = maxOf(worst, Math.abs(Color.alpha(outline.getPixel(x, y)) - Color.alpha(mask.getPixel(x, y))))
+        }
+        assertTrue("the mask differs from the outline by alpha $worst", worst <= 8)
+        assertTrue("the glyph drew nothing", (0 until 64).any { x -> (0 until 32).any { y -> Color.alpha(mask.getPixel(x, y)) > 200 } })
     }
 
     @Test fun nestedScrollPortsClipIndependentlyAndRevealWhenOuterScrolls() {
@@ -552,6 +612,65 @@ class PlayerTest {
         m.mapPoints(pt)
         assertEquals(10f, pt[0], 0.5f)
         assertEquals(60f, pt[1], 0.5f)
+    }
+
+    /** #2963: a kept row's coordinates are shifted by ROW_PAD (+138px at 460 dpi), so an opacity group holding
+     * a picture slot (op 23) or unmeasured op (op 29) must never fall back to the viewport window's bounds. */
+    @Test fun keptRowOpacityLayerWithSlotOrUnmeasuredOpIsNotClippedToViewportWindow() {
+        val rowNode = RenderNode("row").apply { setPosition(0, 0, 1356, 383); setClipToBounds(true) }
+        val boundedSlot = RenderNode("slot").apply { setPosition(0, 0, 1356, 383); setClipToBounds(true) }
+        val unboundedSlot = RenderNode("slot").apply { setPosition(0, 0, 1 shl 14, 1 shl 14); setClipToBounds(false) }
+        val drawRight = intArrayOf(2, Color.BLUE, f(1024), f(150), f(136), f(60)) + IntArray(8)
+        val withSlot = identity + intArrayOf(7, 0.9f.toRawBits(), 23, 1) + drawRight + intArrayOf(6)
+        val withLayer = identity + intArrayOf(7, 0.9f.toRawBits(), 29, 1) + drawRight + intArrayOf(6)
+
+        fun capture(ops: IntArray, slotNode: RenderNode?, into: RenderNode?, inGroup: Boolean = false): RectF? {
+            var seen: RectF? = null
+            val canvas = object : Canvas(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)) {
+                override fun saveLayerAlpha(rect: RectF?, alpha: Int): Int {
+                    seen = rect?.let(::RectF)
+                    return super.saveLayerAlpha(rect, alpha)
+                }
+                override fun drawRenderNode(node: RenderNode) {}
+            }
+            Player(emptyMap()).apply {
+                width = 1080; height = 2400; window.set(0f, 0f, 1080f, 2400f)
+                slot = { slotNode }
+            }.replay(canvas, IntBuffer.wrap(ops), 0, ops.size, into = into, inGroup = inGroup)
+            return seen
+        }
+
+        // Bounded slot in a kept row measures the slot + trailing content (1356 wide, well past window.right 1080).
+        val measured = capture(withSlot, boundedSlot, rowNode)
+        assertTrue("expected row-wide bounds, got $measured", measured != null && measured.right >= 1356f)
+
+        // Unbounded slot or animated layer ref in a kept row returns null (delegating to rowNode's own clip), never window (1081).
+        assertEquals(null, capture(withSlot, unboundedSlot, rowNode))
+        assertEquals(null, capture(withLayer, boundedSlot, rowNode))
+
+        // Inside a scroll group, an opacity group wrapping a kept row (op 17) below y=2400 measures the row itself.
+        val tallRow = RenderNode("tall").apply { setPosition(0, 0, 1080, 200) }
+        val groupOps = identity + intArrayOf(7, 0.8f.toRawBits(), 17, 1, f(0), f(3000), 6)
+        var groupBounds: RectF? = null
+        val groupCanvas = object : Canvas(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)) {
+            override fun saveLayerAlpha(rect: RectF?, alpha: Int): Int {
+                groupBounds = rect?.let(::RectF)
+                return super.saveLayerAlpha(rect, alpha)
+            }
+            override fun drawRenderNode(node: RenderNode) {}
+        }
+        Player(emptyMap()).apply {
+            width = 1080; height = 2400; window.set(0f, 0f, 1080f, 2400f)
+            row = { if (it == 1) tallRow else null }
+        }.replay(groupCanvas, IntBuffer.wrap(groupOps), 0, groupOps.size, inGroup = true)
+        assertTrue("expected scrolled row bounds, got $groupBounds", groupBounds != null && groupBounds!!.top <= 3000f && groupBounds!!.bottom >= 3200f)
+
+        // Bounds skips shared definitions (op 50/51) and bounds clipped layer/group refs by their enclosing clip.
+        val clip = intArrayOf(4, f(10), f(20), f(300), f(100)) + IntArray(8)
+        val clipped = identity + clip + intArrayOf(50, 1, 0, 29, 7, 20, 3, 29, 9, 21, 6)
+        val out = RectF()
+        assertTrue(Bounds().measure(IntBuffer.wrap(clipped), 0, clipped.size, out))
+        assertEquals(RectF(8f, 18f, 312f, 122f), out)
     }
 
     @Test fun partialGroupRecordKeepsHostedViewBeyondNominalHeightAndRespectsClipPath() {

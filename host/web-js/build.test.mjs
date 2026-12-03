@@ -305,28 +305,31 @@ test.each([
   const root = resolve(import.meta.dir, '../..');
   mkdirSync(resolve(root, 'target'), { recursive: true });
   const dir = mkdtempSync(resolve(root, 'target/module-grants-')), path = resolve(dir, 'app.module.wasm');
-  writeFileSync(path, new Uint8Array());
+  // The smallest module, its magic and version: it imports nothing, so the import check passes it.
+  writeFileSync(path, new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 1024, bytes = [];
   const u32 = n => bytes.push(n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255);
   const string = s => { const b = new TextEncoder().encode(s); u32(b.length); bytes.push(...b); };
-  u32(12); bytes.push(0); string('test.grants'); string(grants);
+  u32(13); bytes.push(0); string('test.grants'); string(grants);
   new Uint8Array(memory.buffer, out, bytes.length).set(bytes);
   const output = mock(() => out);
-  let abi = 12;
-  const instantiate = spyOn(WebAssembly, 'instantiate').mockResolvedValue({ instance: { exports: {
+  let abi = 13;
+  // Given a compiled module, `instantiate` answers the instance itself.
+  const instantiate = spyOn(WebAssembly, 'instantiate').mockResolvedValue({ exports: {
     memory, exact_logic_abi: () => abi, exact_logic_create: () => 1, exact_logic_alloc: () => 16,
     exact_logic_call(_session, pointer, length) {
       const request = new DataView(memory.buffer, pointer, length);
-      return length === 5 && request.getUint32(0, true) === 12 && request.getUint8(4) === 0 ? 0 : 1;
+      return length === 5 && request.getUint32(0, true) === 13 && request.getUint8(4) === 0 ? 0 : 1;
     },
     exact_logic_output: output, exact_logic_output_len: () => bytes.length,
-  } } });
+  } });
   try {
     const actual = await moduleGrants(path);
+    expect(instantiate.mock.calls[0][0]).toBeInstanceOf(WebAssembly.Module);
     expect(output).toHaveBeenCalledTimes(1);
     expect(actual).toBe(grants);
     abi = 9;
-    await expect(moduleGrants(path)).rejects.toThrow('Rust module ABI 9 is not 12');
+    await expect(moduleGrants(path)).rejects.toThrow('Rust module ABI 9 is not 13');
   } finally {
     instantiate.mockRestore();
     rmSync(dir, { recursive: true, force: true });
@@ -650,11 +653,14 @@ test('the web build refuses undrawn surfaces and routes primary and declared GPU
     rmSync(resolve(dir, 'app.ts'));
     r = build();
     expect(r.status, r.stderr).toBe(0);
-    expect([r.status, /gs\(e\d+,"repel"/.test(readFileSync(resolve(dir, 'dist/.gen/app.js'), 'utf8'))], r.stderr).toEqual([0, true]);
+    // The generator names a canvas's element by how it mounts it (`e0` at the root, `v0` in a shared mount), so the
+    // pattern takes the name `cv` was given.
+    const routes = surface => new RegExp(`cv\\((\\w+)\\);gs\\(\\1,"${surface}"`).test(readFileSync(resolve(dir, 'dist/.gen/app.js'), 'utf8'));
+    expect([r.status, routes('repel')], r.stderr).toEqual([0, true]);
     writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    column\n      canvas surface=repel(1) width=10 height=10\n      canvas surface=spark(1) width=10 height=10\n');
     r = build();
     expect(r.status, r.stderr).toBe(0);
-    expect(readFileSync(resolve(dir, 'dist/.gen/app.js'), 'utf8')).toMatch(/gs\(e\d+,"spark"/);
+    expect([routes('repel'), routes('spark')]).toEqual([true, true]);
     expect(readFileSync(resolve(dir, 'dist/.gen/main.js'), 'utf8')).toContain('gpuModules: {"world":["spark"]}');
     const shipped = readdirSync(resolve(dir, 'dist'));
     expect(shipped).toContain('gpu-glue.js');
@@ -739,7 +745,7 @@ test('web-build --out writes a site that serve.mjs serves by the hosting rule, r
     ]);
     const files = readdirSync(out);
     for (const name of ['index.html', 'shell.html', '404.html', 'routes.json', '.exact-build.json']) expect(files).toContain(name);
-    expect(readdirSync(resolve(out, '.gen')).sort()).toEqual(['page-style.json', 'server.js']);
+    expect(readdirSync(resolve(out, '.gen')).sort()).toEqual(['nodes.json', 'page-style.json', 'server.js']);
     expect(files).not.toContain('app.plan.map.json');
     expect(JSON.parse(readFileSync(resolve(out, '.exact-build.json'), 'utf8')).inputs).toBeUndefined();
     // A site to host is a release, as delivery builds one: no file of it admits agent mode, and its install pages say so.
@@ -808,7 +814,7 @@ test('web-build --out writes a site that serve.mjs serves by the hosting rule, r
     // path when Markdown is preferred, not for the `.md` path asked for first.
     writeFileSync(resolve(out, 'live.md'), '# Live\n');
     const md = await fetch(`http://127.0.0.1:${serve.port}/live`, { headers: { accept: 'text/markdown' } });
-    expect([md.headers.get('content-type'), md.headers.get('vary'), await md.text()]).toEqual(['text/markdown; charset=utf-8', 'Accept', '# Live\n']);
+    expect([md.headers.get('content-type'), md.headers.get('vary'), await md.text()]).toEqual(['text/markdown; charset=utf-8', 'Accept, Accept-Encoding', '# Live\n']);
     const docAsked = await fetch(`http://127.0.0.1:${serve.port}/doc/7`, { headers: { accept: 'text/markdown, text/html;q=0.9' } });
     const docBody = await docAsked.text();
     expect([docAsked.status, docBody.includes('>/doc/7<'), docBody.includes('>/doc/7.md<')]).toEqual([200, true, false]);

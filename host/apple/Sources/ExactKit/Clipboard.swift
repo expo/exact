@@ -33,6 +33,21 @@ extension NodeView {
     /// focusable element hears these (a clipboard event goes to the focus).
     static let focusEvents: Set<String> = ["focus", "blur", "key", "keyup", "copy", "cut", "paste"]
 
+    /// Whether this node's handlers make it focusable. The first root hears
+    /// a key and the clipboard with nothing focused (`Presenter.keyRoot`),
+    /// so those handlers alone do not make it so: as a Tab stop it would
+    /// take the focus at every click on the page's text. Beside a `press`,
+    /// `focus` or `blur` handler they count as on any node, and the root is
+    /// the stop the web's `tab_stop` makes it
+    /// (host/web/src/element_semantic.rs). Not on tvOS, where a node hears
+    /// the remote only as the focus.
+    var hearsFocusEvents: Bool {
+        #if !os(tvOS)
+        if presenter?.keyRoot === self, handlers.isDisjoint(with: ["focus", "blur", "press"]) { return false }
+        #endif
+        return !handlers.isDisjoint(with: Self.focusEvents)
+    }
+
     /// The event an edit action is, and the node that hears it here. A
     /// field's or text area's is its editor's (`fieldClipboard`).
     func clipboardTarget(_ action: Selector) -> (kind: UInt32, node: NodeView)? {
@@ -315,7 +330,7 @@ extension Agent {
             if !v.fieldClipboard(action, text: text ?? "", board: board), edit == "paste" {
                 v.presenter?.fieldSelections.withIntent(v, "insertFromPaste") { v.insertAtFieldSelection(text ?? "") }
             }
-            return ["typed": Int(v.id), "clipboard": edit, "delivery": "recognized", "value": v.fieldText]
+            return ["typed": Int(v.id), "clipboard": edit, "delivery": "recognized", "value": Agent.shownValue(v.fieldText, of: v)]
         }
         v.clipboard(action, text: text ?? "", board: board)
         return ["typed": Int(v.id), "clipboard": edit, "delivery": "recognized"]

@@ -55,6 +55,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     override var bounds: CGRect {
         get { super.bounds }
         set {
+            // An offset given since the layout dropped its heights, by a reader or a write, is the one kept
+            if heldOffset != nil, !laying, newValue.origin != super.bounds.origin { heldOffset = newValue.origin }
             guard Presenter.animationMayBeOpen, let node = owner, let presenter = node.presenter else { return super.bounds = newValue }
             presenter.moveOrPlace(node) { super.bounds = newValue }
         }
@@ -108,10 +110,16 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// (`bounds`) and any view no frame has shown are placed (`Presenter.moveOrPlace`): animated, its self-sizing cells
     /// would grow from their estimated size down the list. A list that showed moves its cells with the animation.
     override func layoutSubviews() {
-        if UIView.inheritedAnimationDuration > 0, let node = owner, let presenter = node.presenter, !presenter.showed(node) {
-            UIView.performWithoutAnimation { super.layoutSubviews() }
-        } else {
-            super.layoutSubviews()
+        layOut()
+        // UIKit's list layout dropped the heights its cells gave and moved the offset while they were estimates
+        // (`GroupedLayout`): they are given back, the list laid out with them, and the offset put back
+        if let held = heldOffset {
+            heldOffset = nil
+            if (collectionViewLayout as? GroupedLayout)?.giveHeights() == true {
+                layOut()
+                let kept = PixelGrid.offset(held, in: self)
+                if !PixelGrid.same(kept, contentOffset, in: self) { UIView.performWithoutAnimation { contentOffset = kept } }
+            }
         }
         if rewriteOwed { rewriteOwed = false; rewrite?() }
         var paintsShadows = hasCardShadowStyle
@@ -120,6 +128,35 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         paintsShadows = paintsShadows || (contact != nil && reorderList?.movingRow != nil)
         #endif
         if paintsShadows { paintCardShadows() }
+    }
+    private func layOut() {
+        laying = true
+        defer { laying = false }
+        if UIView.inheritedAnimationDuration > 0, let node = owner, let presenter = node.presenter, !presenter.showed(node) {
+            UIView.performWithoutAnimation { super.layoutSubviews() }
+        } else {
+            super.layoutSubviews()
+        }
+    }
+    /// The offset as it stood when UIKit's layout dropped the heights its cells gave (`GroupedLayout`), which the next
+    /// layout pass gives back with them; that pass lets it go.
+    private var heldOffset: CGPoint?
+    /// In UIKit's own pass, whose moves of the offset are not a reader's.
+    private var laying = false
+    override init(frame: CGRect, collectionViewLayout layout: UICollectionViewLayout) {
+        super.init(frame: frame, collectionViewLayout: layout)
+        // A size class sets a list section's margins, and the layout measures its rows again: in the background UIKit
+        // flips it for the system's snapshots, the width unchanged (a hand-built list, iPhone Duo simulator, iOS 27.1)
+        registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (view: GroupedCollectionView, _: UITraitCollection) in
+            view.heightsDropped()
+        }
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// UIKit's layout is dropping its heights.
+    func heightsDropped() {
+        if heldOffset == nil { heldOffset = contentOffset }
     }
     /// The safe area at the sides the collection reaches over: the kernel's
     /// side reach once it has given one (LLP 1123 D13), else the list's own

@@ -3,13 +3,14 @@
 // group or base (or a group that always ships with it). documents-glue.js (base) importing storage-environment.js (then storage only) left an app with no
 // storage capability without its drops and pastes on the wasm page (the module 404'd; conform's synthetic-file-drag).
 import { expect, test } from 'bun:test';
-import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { webHostFiles } from './app.mjs';
 import { suiteBrowser } from './agent-launch.mjs';
 import { engineTests } from './coverage.mjs';
-import { buildHostGlue, MODULE_PRELUDE, stageHostGlue } from '../host/web-js/glue.mjs';
+import { buildHostGlue, copyBytes, HOST_WEB_GLUE, MODULE_PRELUDE, stageHostGlue } from '../host/web-js/glue.mjs';
 import { glueDeclarations } from '../host/web/tests/glue-fixture.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +26,56 @@ test('staged JS motion glue links its contact policy without the source tree', a
     stageHostGlue(ROOT, dir);
     const { reorderPress } = await import(join(dir, 'motion-glue.js'));
     expect(reorderPress({ pointerType: 'mouse' }).move()).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the JS glue stages from a read-only checkout, and again over its own copies', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-web-read-only-')), web = join(dir, 'root/host/web'), stage = join(dir, 'stage'), tree = join(dir, 'tree');
+  mkdirSync(web, { recursive: true });
+  try {
+    for (const f of HOST_WEB_GLUE) {
+      copyFileSync(join(ROOT, 'host/web', f), join(web, f));
+      chmodSync(join(web, f), 0o444);
+    }
+    chmodSync(web, 0o555);
+    for (let run = 0; run < 2; run++) stageHostGlue(join(dir, 'root'), stage);
+    expect(readFileSync(join(stage, 'input-glue.js'), 'utf8')).toMatch(/\bWASM_HOST = false\b/);
+    // A read-only directory's copy is one a build can write into, copy over and clear.
+    copyBytes(web, tree);
+    writeFileSync(join(tree, 'added.js'), '');
+    copyBytes(web, tree);
+    expect(readdirSync(tree).sort()).toEqual([...HOST_WEB_GLUE, 'added.js'].sort());
+    rmSync(tree, { recursive: true });
+  } finally {
+    chmodSync(web, 0o755);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a copied tree keeps its links as written and follows none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-web-links-')), tree = join(dir, 'tree'), copy = join(dir, 'copy');
+  mkdirSync(join(tree, 'sub'), { recursive: true });
+  try {
+    writeFileSync(join(dir, 'outside.txt'), 'outside the tree');
+    writeFileSync(join(tree, 'sub/own.js'), 'own');
+    // A link that names nothing, files outside the tree, and the directory above itself.
+    const links = { 'dangling.js': 'nothing-there.js', 'outside.txt': '../outside.txt', 'absolute.txt': join(dir, 'outside.txt'), 'sub/up': '..' };
+    for (const [name, target] of Object.entries(links)) symlinkSync(target, join(tree, name));
+    // Twice: the second copies over the first's links.
+    for (let run = 0; run < 2; run++) copyBytes(tree, copy);
+    expect(Object.keys(links).map(name => lstatSync(join(copy, name)).isSymbolicLink() && readlinkSync(join(copy, name)))).toEqual(Object.values(links));
+    expect(readFileSync(join(copy, 'sub/own.js'), 'utf8')).toBe('own');
+    // A directory replaces a link an earlier copy left in its place, and writes nothing through it.
+    rmSync(join(tree, 'sub/up'));
+    mkdirSync(join(tree, 'sub/up'));
+    writeFileSync(join(tree, 'sub/up/now.js'), 'now');
+    copyBytes(tree, copy);
+    expect([readdirSync(join(copy, 'sub/up')), existsSync(join(copy, 'now.js'))]).toEqual([['now.js'], false]);
+    // The path a caller names is read through a link: its copy is the build's own file.
+    copyBytes(join(tree, 'outside.txt'), join(dir, 'named.txt'));
+    expect([lstatSync(join(dir, 'named.txt')).isFile(), readFileSync(join(dir, 'named.txt'), 'utf8')]).toEqual([true, 'outside the tree']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -108,6 +159,29 @@ export function staticImports(source) {
   const found = new Bun.Transpiler({ loader: 'js' }).scanImports(source);
   return [...new Set(found.filter(i => i.kind === 'import-statement' && i.path.startsWith('./')).map(i => i.path.slice(2)))];
 }
+
+// The module hash of a development build (host/web-js/build.mjs, `--dev`) walks the tree `copyBytes` made.
+test('a development build hashes the files of an app\'s web modules and reads through no link among them', () => {
+  mkdirSync(join(ROOT, 'target'), { recursive: true });
+  const dir = mkdtempSync(join(ROOT, 'target/module-links-')), modules = join(dir, 'modules/web'), out = join(dir, 'dist');
+  try {
+    mkdirSync(modules, { recursive: true });
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Links', app: { id: 'test.links', name: 'Links' } }));
+    writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "links"\n');
+    writeFileSync(join(modules, 'index.js'), 'export const later = () => 1;\n');
+    const logic = () => {
+      const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'links', '--out', out, '--render', 'none', '--dev'], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
+      expect(built.status, built.stdout + built.stderr).toBe(0);
+      return readFileSync(join(out, '.exact-dev-logic.json'), 'utf8');
+    };
+    const plain = logic();
+    // A link that names nothing and one to a directory: the server sends nothing for either, so neither is part of what the page loads.
+    const links = { 'dangling.js': 'nothing-there.js', up: '..' };
+    for (const [name, target] of Object.entries(links)) symlinkSync(target, join(modules, name));
+    expect(logic()).toBe(plain);
+    expect(Object.keys(links).map(name => readlinkSync(join(out, 'modules', name)))).toEqual(Object.values(links));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
 
 test('static imports: import, export and side-effect forms, with comments, not dynamic import()', () => {
   expect(staticImports(`import { a } from './a.js';\nimport './b.js';\nexport { c } from "./c.js";\nconst d = await import('./d.js');`)).toEqual(['a.js', 'b.js', 'c.js']);

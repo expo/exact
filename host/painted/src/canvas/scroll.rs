@@ -124,6 +124,10 @@ impl Painted {
             return None;
         }
         p.scroll_timelines();
+        #[cfg(any(target_os = "android", test))]
+        if p.bar_scroll_changed() {
+            return None;
+        }
         let still = p.still()?;
         let same =
             still == self.still || quiet.is_some_and(|epoch| self.still.same_at(&still, epoch));
@@ -151,8 +155,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// the module under it (thirteen words), and each of those scrollers'
     /// snap ([`crate::presenter::Presenter::reader_snaps`]).
     pub fn under(&mut self, x: f32, y: f32) -> Vec<i32> {
-        let mut words = self.p.reader_under(x, y, self.scale);
-        words.extend(self.p.reader_module(x, y, self.scale));
+        let mut words = self.p.reader_under_and_module(x, y, self.scale);
         let ids: Vec<_> = (0..words[1] as usize)
             .map(|k| words[3 + 11 * k] as exact_kernel::ViewId)
             .collect();
@@ -426,7 +429,9 @@ mod tests {
     /// LLP 1123 D14: a claimed scroller's statement carries its claim's record, as its recording is displaced: a
     /// 100-point port 50 down, reaching 20 above and 30 below with insets of 50 and 30, paints its content 30 short of
     /// its offset, so it is recorded at -30, and its reached port is 30 down and 150 tall. Released, its statement is
-    /// nine words again, recorded at its offset.
+    /// the picture's: the claim's record as painted until a picture shows the release, then that picture's record once,
+    /// at no displacement and its port as laid out, which the reader keeps in place of the reached one; then eleven
+    /// words again, recorded at its offset.
     #[test]
     fn a_claimed_scrollers_statement_carries_its_claims_record() {
         let mut p = boot(&crate::test_plan(
@@ -459,6 +464,19 @@ mod tests {
         );
         assert!(p.reader_places_group(port, 1.));
         assert!(p.set_scroll_claim(port, None));
+        // Until a picture shows the release, the statement is the picture's, which the reader already has
+        assert_eq!(p.reader_scrollers(&painted.groups, 1.), None);
+        paint(&mut p);
+        let painted = Painted::capture(&p).unwrap();
+        let words = p.reader_scrollers(&painted.groups, 1.).unwrap();
+        let f = |i: usize| f32::from_bits(words[i] as u32);
+        assert_eq!(words.len(), 17, "and with the picture that shows it");
+        assert_eq!((f(11), f(12)), (0., 0.), "at no displacement");
+        assert_eq!(
+            [f(13), f(14), f(15), f(16)],
+            [0., 50., 200., 100.],
+            "the port as laid out"
+        );
         paint(&mut p);
         let painted = Painted::capture(&p).unwrap();
         let words = p.reader_scrollers(&painted.groups, 1.).unwrap();

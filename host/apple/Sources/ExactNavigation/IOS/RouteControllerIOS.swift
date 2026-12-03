@@ -32,6 +32,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// as the stack's routes are prepared, before UIKit shows any of them
     /// (`NavigationRules.bar`).
     var pushed = false
+    /// Whether Exact's selection for the top edge waits for the route's first layout in a window (`topSelection`):
+    /// never on iOS 27 or tvOS.
+    private(set) var topSelectionWaits = false
     #if os(iOS)
     var bottomToolbar: BottomToolbarItems?
     #endif
@@ -143,6 +146,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appearing = false
+        #if os(iOS)
+        if #unavailable(iOS 27.0) { finishInitialTitleLayout() }
+        #endif
         appeared?()
     }
     required init?(coder: NSCoder) { nil }
@@ -321,6 +327,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         host?.presenter.owners.publish()
         if scrollEdgesOwed { host?.settleScrollEdges() }
         #if os(iOS)
+        if #unavailable(iOS 27.0) { finishInitialTitleLayout() }
         search?.bindEditor()
         search?.labelScopes()
         // A fold or a width class can move where a filter the bar projects belongs (LLP 1134 and 1135, amended)
@@ -507,8 +514,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         let extent = CGSize(width: max(node.bounds.width, node.style["overflow_x"]?.string == "visible" || node.style["overflow_x"] == nil ? node.content.width : 0),
                             height: max(node.bounds.height, node.style["overflow_y"]?.string == "visible" || node.style["overflow_y"] == nil ? node.content.height : 0))
         // An axis the root does not scroll keeps its extent: CSS `overflow: hidden` still
-        // scrolls programmatically (a fragment, `scrollIntoView`). The person's drag
-        // cannot move it (`scrollViewDidScroll`).
+        // scrolls programmatically (a fragment, `scrollIntoView`). A person's scroll
+        // leaves it (`ScrollView.admitsPan`).
         let size = CGSize(width: max(allocation.width, node.frame.minX + extent.width), height: max(allocation.height, node.frame.minY + extent.height))
         if scroll.contentSize != size { scroll.contentSize = size }
         // Keep drawing under the keyboard while the content clears its occupied area
@@ -521,16 +528,12 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         keyboardInset.apply(overlap, to: scroll)
         if oldSize != scroll.bounds.size || oldContent != size || oldInset != scroll.contentInset {
             let offset = PixelGrid.offset(scroll.contentOffset, in: scroll)
-            if offset != scroll.contentOffset { scroll.contentOffset = offset }
+            if offset != scroll.contentOffset { ScrollView.writingOffset { scroll.contentOffset = offset } }
         }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard let scroll = contentViewport, scrollView === scroll, let presenter = host?.presenter else { return }
-        if let origin = dragOrigin {
-            let held = CGPoint(x: scroll.scrollsX ? scroll.contentOffset.x : origin.x, y: scroll.scrollsY ? scroll.contentOffset.y : origin.y)
-            if held != scroll.contentOffset { scroll.contentOffset = held; return }
-        }
         presenter.owners.publish()
         presenter.stickies.scrolled(node.id)
         #if os(iOS)
@@ -544,22 +547,22 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         node.repaintThrough()
     }
 
-    /// Where the person's drag of the page viewport began, until it comes to rest.
-    private var dragOrigin: CGPoint?
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         host?.presenter.scrollPump.dragBegan(scrollView)
-        if scrollView === contentViewport { dragOrigin = scrollView.contentOffset }
         #if os(iOS)
         host?.presenter.textSelection.scrollWillBeginDragging(scrollView)
         #endif
         host?.presenter.elementScrolls.userScrolled(scrollView)
         if let session = host?.presenter.session { session.frameHealth.beginScroll(scrollView, session: session) }
     }
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard let scroll = contentViewport, scrollView === scroll else { return }
+        scroll.constrainDragEnd(&targetContentOffset.pointee, velocity: velocity)
+    }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { dragOrigin = nil; host?.presenter.session?.frameHealth.endScroll(scrollView); host?.presenter.scrollPump.scrollEnded() }
+        if !decelerate { host?.presenter.session?.frameHealth.endScroll(scrollView); host?.presenter.scrollPump.scrollEnded() }
     }
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        dragOrigin = nil
         host?.presenter.session?.frameHealth.endScroll(scrollView)
         host?.presenter.scrollPump.scrollEnded()
     }
@@ -673,9 +676,67 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// selection stands in for it. An app's native selection holds the edge
     /// until it selects nil, UIKit's automatic selection, again.
     func projectContentScrollView(_ scrollView: UIScrollView?, for edge: NSDirectionalRectEdge) {
+        #if os(iOS)
+        if #unavailable(iOS 27.0), edge == .top {
+            projectTopScrollForInitialTitle(scrollView)
+            return
+        }
+        #endif
         guard nativeContentScrollEdges.intersection(edge).isEmpty else { return }
         select(scrollView, for: edge)
     }
+
+    /// Exact's selection for the top edge: `automaticTopScroll`, or before iOS 27 none while the route waits
+    /// (`topSelection`).
+    var wantedTopScroll: UIScrollView? {
+        #if os(iOS)
+        if #unavailable(iOS 27.0) { return topSelection(for: automaticTopScroll) }
+        #endif
+        return automaticTopScroll
+    }
+
+    #if os(iOS)
+    /// Whether the route is a large-title root not yet laid out in a window with its stack. Before iOS 27, UIKit keeps
+    /// such a root's title inline when its stack is laid out, or its scroller selected, before the stack first enters a
+    /// window (measured on iOS 26.0 and 26.5; iOS 27.0 opens the title either way). A stack that has been laid out in a
+    /// window keeps its open title through a layout out of one: a tab left, a full-screen cover.
+    func waitsForInitialTitleLayout(in nav: UINavigationController?) -> Bool {
+        guard let nav, !pushed, navigationItem.largeTitleDisplayMode == .always, nav.navigationBar.prefersLargeTitles,
+              let stack = host?.stacks[ObjectIdentifier(nav)] else { return false }
+        // A stack first shown with a route pushed over its root is laid out by that route: the root goes on waiting
+        // for its own layout in the window
+        return stack.laidOutInWindow ? topSelectionWaits && viewIfLoaded?.window == nil : nav.viewIfLoaded?.window == nil
+    }
+
+    /// What Exact selects for the top edge when it wants `scrollView` there before iOS 27: none while the route waits
+    /// (`waitsForInitialTitleLayout`), which `topSelectionWaits` then says.
+    func topSelection(for scrollView: UIScrollView?) -> UIScrollView? {
+        let nav = arriving ?? navigationController
+        // A presented stack's root takes its scroller before the presentation: selected at its first layout there, UIKit
+        // restarts the scroll edge effect's animations every frame (iOS 26.5), and nothing settles.
+        topSelectionWaits = scrollView != nil && !nativeContentScrollEdges.contains(.top)
+            && host?.isPresented(nav) != true && waitsForInitialTitleLayout(in: nav)
+        return topSelectionWaits ? nil : scrollView
+    }
+
+    /// Select `topSelection(for:)` for the top edge, which also takes back a selection made before the route waited.
+    /// Returns whether UIKit's selection changed.
+    @discardableResult
+    func projectTopScrollForInitialTitle(_ scrollView: UIScrollView?) -> Bool {
+        let selection = topSelection(for: scrollView)
+        guard !nativeContentScrollEdges.contains(.top) else { return false }
+        let changes = contentScrollView(for: .top) !== selection
+        select(selection, for: .top)
+        return changes
+    }
+
+    /// The route is laid out in a window: its stack has been, and a selection that waited for that is made.
+    func finishInitialTitleLayout() {
+        guard view.window != nil, let nav = navigationController else { return }
+        host?.stacks[ObjectIdentifier(nav)]?.laidOutInWindow = true
+        if topSelectionWaits, projectTopScrollForInitialTitle(automaticTopScroll) { nav.navigationBar.setNeedsLayout() }
+    }
+    #endif
 
     /// An app's selection; Exact's own goes through `projectContentScrollView`.
     override func setContentScrollView(_ scrollView: UIScrollView?, for edge: NSDirectionalRectEdge) {

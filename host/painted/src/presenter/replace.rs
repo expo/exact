@@ -47,6 +47,7 @@ impl<D: DataSource> Presenter<D> {
             hovered,
             pointer_held,
             pointer_path,
+            pointers,
             pads,
             control_bindings,
             control_contact,
@@ -93,7 +94,6 @@ impl<D: DataSource> Presenter<D> {
             assets: _,
             painted: _,
             unshown: _,
-            launch_share: _,
             activation_failed: _,
             display: _,
             // Counts and the ids they give: never given again.
@@ -118,6 +118,7 @@ impl<D: DataSource> Presenter<D> {
             colors: _,
             access: _,
             // The window's, the device's and the session's.
+            pending_launch: _,
             make_text: _,
             start_executor: _,
             live_clock: _,
@@ -220,6 +221,7 @@ impl<D: DataSource> Presenter<D> {
         hovered.clear();
         *pointer_held = None;
         pointer_path.clear();
+        pointers.fingers.clear();
         pads.replaced();
         control_bindings.clear();
         *control_contact = None;

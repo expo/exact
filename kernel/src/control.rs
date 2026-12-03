@@ -426,7 +426,12 @@ pub struct ButtonBadge {
 /// A button's face (LLP 1069.011.000 D1): what every host projection shows
 /// of it — a toolbar item, a tab, a menu row, a swipe action, a shortcut —
 /// read live from its direct children, a custom `button` (`Pressable`) and a
-/// native one (`ControlKind::Button`) alike.
+/// native one (`ControlKind::Button`) alike. A `display: none` child is no
+/// part of it, and neither is a text, an image or a badge that `visibility`
+/// hides inside a custom button; a native button's children are read
+/// whatever their `visibility` (`NodeRef::shows_in_face`).
+/// An `aria-hidden` text is drawn, so it is in the face; leaving it out of a
+/// name is its reader's rule.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PressFace {
     /// Its first `text` child's text, processed by its effective `white-space`
@@ -970,6 +975,13 @@ impl Kernel {
         self.arena().button_face_style(self.arena().slot_of(view)?)
     }
 
+    /// Whether AppKit places this button's title by its Mac menu row insets.
+    pub fn takes_mac_menu_inset(&self, view: crate::NodeKey) -> bool {
+        self.arena().resolve(view).is_some_and(|slot| {
+            self.arena().mac_menu_part(slot) == Some(crate::arena::alert::MacMenuPart::Button)
+        })
+    }
+
     /// The option a select shows: the one whose value its `value` names;
     /// with no `value`, the first enabled option, as an uncontrolled HTML
     /// select starts. `None` when its value names no option.
@@ -992,11 +1004,32 @@ pub fn textarea_value(value: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// The displayed value of a text field whose binding supplies its text.
+/// Whether an input's `type` is one whose value HTML holds as a line of text.
+pub fn is_text_input_type(props: &PropList) -> bool {
+    matches!(
+        props.str(PropId::Type).unwrap_or("text"),
+        "text" | "search" | "url" | "tel" | "email" | "password"
+    )
+}
+
+/// The value a text field shows when its binding supplies its text: its
+/// [`field_value`].
 pub fn bound_field_value(props: &PropList) -> std::borrow::Cow<'_, str> {
-    let value = props.str(PropId::Value).unwrap_or("");
+    field_value(props, props.str(PropId::Value).unwrap_or(""))
+}
+
+/// `value` as a field holds it: a textarea's API value, and a text input's
+/// value without U+000A and U+000D, as HTML's [value sanitization algorithm]
+/// strips them. A number field holds its value as written. The result
+/// borrows `value` where the field holds it as written, so an owned one
+/// differs from it.
+///
+/// [value sanitization algorithm]: https://html.spec.whatwg.org/multipage/input.html#value-sanitization-algorithm
+pub fn field_value<'a>(props: &PropList, value: &'a str) -> std::borrow::Cow<'a, str> {
     if props.str(PropId::SemanticTag) == Some("textarea") {
         textarea_value(value)
+    } else if is_text_input_type(props) && value.contains(['\n', '\r']) {
+        value.replace(['\n', '\r'], "").into()
     } else {
         value.into()
     }
@@ -1004,12 +1037,7 @@ pub fn bound_field_value(props: &PropList) -> std::borrow::Cow<'_, str> {
 
 /// HTML's maxlength applies to text field types and textarea, not number or controls.
 pub fn text_maxlength(props: &crate::PropList) -> Option<usize> {
-    if props.str(PropId::SemanticTag) != Some("textarea")
-        && !matches!(
-            props.str(PropId::Type).unwrap_or("text"),
-            "text" | "search" | "url" | "tel" | "email" | "password"
-        )
-    {
+    if props.str(PropId::SemanticTag) != Some("textarea") && !is_text_input_type(props) {
         return None;
     }
     props
@@ -1039,6 +1067,43 @@ mod tests {
     use super::*;
     use crate::wire::Op;
     use crate::PropValue;
+
+    #[test]
+    fn bound_field_value_follows_the_field_type() {
+        let raw = " a\nb\r\nc\rd ";
+        let stripped = " abcd ";
+        for (tag, kind, value, expected) in [
+            ("input", None, raw, stripped),
+            ("input", Some("text"), raw, stripped),
+            ("input", Some("search"), raw, stripped),
+            ("input", Some("tel"), raw, stripped),
+            ("input", Some("url"), raw, stripped),
+            ("input", Some("email"), raw, stripped),
+            ("input", Some("password"), raw, stripped),
+            ("input", Some("number"), raw, raw),
+            ("input", None, stripped, stripped),
+            ("input", None, "\r\n", ""),
+            ("textarea", None, "a\r\nb\rc", "a\nb\nc"),
+        ] {
+            let mut props = PropList::default();
+            props.set(PropId::SemanticTag, tag.into());
+            props.set(PropId::Value, value.into());
+            if let Some(kind) = kind {
+                props.set(PropId::Type, kind.into());
+            }
+            let shown = bound_field_value(&props);
+            assert_eq!(shown, expected, "{tag} {kind:?}");
+            assert_eq!(
+                matches!(shown, std::borrow::Cow::Borrowed(_)),
+                value == expected,
+                "{tag} {kind:?} {value:?}"
+            );
+        }
+        assert!(matches!(
+            bound_field_value(&PropList::default()),
+            std::borrow::Cow::Borrowed("")
+        ));
+    }
 
     fn select() -> Kernel {
         let mut k = Kernel::with_monospace();

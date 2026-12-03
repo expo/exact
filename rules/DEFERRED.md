@@ -293,10 +293,11 @@ held to Chrome. The reader app's diary is the consumer: pagination and a
 two-page spread from one flow. Unblocks book pagination without a polled
 height or a duplicated chapter. Take: LLP 1043.000 stage 5
 (`shape-outside: <image>`, the dancer's traced silhouette) moves behind
-LLP 1093 stage 2. Still out: `column-span`, regions, `@page` (page size,
-margins and page-margin boxes), `box-decoration-break: clone`, and slicing
-decorated, fixed-height, flex-row and grid boxes (LLP 1093 §5); printing an
-element is LLP 1133.024.
+LLP 1093 stage 2. Inline `box-decoration-break: clone` for wrapped runs is
+admitted (LLP 1093 §5, #2904). Still out: `column-span`, regions, `@page`
+(page size, margins and page-margin boxes), block-box multicol
+`box-decoration-break: clone`, and slicing decorated, fixed-height, flex-row
+and grid boxes (LLP 1093 §5); printing an element is LLP 1133.024.
 
 **Expanded (Charlie, 2026-10-26, "Accept all (Recommended)", waived; LLP
 1133.024 §19 question 6):** printing one element through the platform's
@@ -619,6 +620,14 @@ clone's Carbon registration. Still refused: helper daemons, jump lists
 can fade its window on a chord and restore it on `globalshortcutup`.
 The ruling admits release from Carbon and the desktop Linux GlobalShortcuts portal.
 Windows registers presses only.
+**Expanded (Charlie, 2026-12-02, "recs all good"; 5-model panel 5–0; LLP 1133.025 D4, D6, D7, D14; #2660).**
+The *"Linux cells until a desktop host"* condition is met by the Wayland host (`host/linux/src/window.rs`).
+Admits Wayland status items (`-exact-menu="status"` via `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`
+over `zbus`), `host.linux.window` (`width`, `height`, `minWidth`, `minHeight`, `keepRunning`), `hideWindow()`
+and close-to-tray via destroy-and-recreate (keeping `Presenter` alive), bare `focus()` activation via
+`xdg_activation_v1` (consuming and unsetting startup `XDG_ACTIVATION_TOKEN`), and single-instance
+`org.freedesktop.Application` handoff. Still refused on Linux: `@exact/login-item`, `@exact/dock` attention,
+launch-hidden, X11/XEmbed, helper daemons, window position restoration, and kiosk/DRM status items.
 **Expanded (Daehyeon Mun, 2026-10-28, waived; LLP 1021 §5.3.3; built
 2026-10-28):** File ▸ Close Window's chord, `-exact-menu-keys="close-window=…"`
 on the root, for the T3 Code clone, whose original leaves Close Window without
@@ -680,8 +689,10 @@ and Spotlight's semantic index; `NSUserActivity` and Handoff; long-running
 intents; an App Intents extension; a structured `returns` through a face;
 entities that are not content-index entries; Android's App Actions built-in
 intents; the web's Launch Handler; Windows' and Linux's system search and
-Windows App Actions; a content index larger than 5,000 entries; and remote
-icons.
+Windows App Actions; a content index larger than 5,000 entries; remote
+icons; and automatically generated production agent tools for arbitrary UI
+controls (LLP 1111 D1: an app exposes only the root actions it declares with
+`tool`).
 
 **Standing rule (Charlie, 2026-11-24, "recs ok"; LLP 1133.023 D7a).**
 Host observations of a showing page run as the app's, including a warm
@@ -1785,6 +1796,13 @@ reading. Nothing that isn't HTML is added by it.
   development trust and take development-only app config (AA3, panel 3–1,
   LLP 1133.001 D5 and 1133.021 §9 item 7). SwiftPM dependencies build in
   release configuration and the APK stays non-debuggable.
+  **Expanded (Charlie, 2026-12-02, "recs all good"; 5-model panel 5–0; LLP
+  1133.021; #2576):** structured text-pill marker badges (`MapMarker.badge`
+  with required `label` and optional CSS `backgroundColor`/`color`/
+  `borderColor`/`selected` supporting `light-dark()`) and marker stacking
+  (`MapMarker.zIndex`) across Web, Apple (iOS/macOS/tvOS), and Android.
+  Arbitrary Contract-subtree marker views (LLP 1133.021 §11) and
+  `MapMarker.image` + `anchor` stay refused/deferred.
 - **Expanded (Charlie, 2026-10-26, "Accept r5, services first
   (Recommended)", waived; LLP 1133.033 §13 question 9):** a foreground
   service the host keeps on Android, claimed by a package for a capture
@@ -2226,7 +2244,17 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   beside `press`, `pan` and `contextmenu` and take nothing from them (LLP 1005
   §Events). The Signal Clone's hold-to-record mic is the consumer: recording
   starts the moment the finger lands. Unblocks hold-to-act controls. Take:
-  none offered; waived by Charlie's approval. Still no multi-touch.
+  none offered; waived by Charlie's approval.
+  **Amended (2026-12-03, waived under Charlie's `/goal` delegation; #3002):**
+  `pointerdown`, `pointermove`, `pointerup` and `pointercancel` track multiple
+  simultaneous touch/pen contacts across sibling nodes and on the same node on
+  web (JS and wasm), iOS and Android/painted, each with its own unique active
+  `pointerId` (`>= 2` monotonic on native, DOM `pointerId` on web; mouse stays
+  `1`), held bubbling path and per-contact cancel. Consumer: multi-thumb mobile
+  controls and instruments (#3002). Unblocks simultaneous holdable controls
+  without dropping to a GPU `<canvas>`. Take: none offered; waived under
+  Charlie's delegation. Still out: multi-touch gesture recognizers (`press`,
+  `pan`, `swipe`, `reorder` and scroll stay single-pointer) and a gesture arena.
   **Amended (Charlie, 2026-10-15, option 1 of
   `issues/closed/20261010-pointer-events-reach-ancestors.md`):** both bubble
   to every ancestor that hears them, as `key` and `wheel` do; the innermost
@@ -2519,6 +2547,15 @@ at most `<ms>`, and a miss names the last value it saw. It is for state that a
 stream reaches after its first message, which settlement does not wait for
 (LLP 1016.000 D5).
 
+**Admitted (2026-12-02, panel 5–0; LLP 1158.000, #2899), development builds
+only:** prefix-scoped `hold fetch "<prefix>" [method <M>]` and `release fetch
+"<prefix>" [method <M>]` as a form of `prefer` on native hosts and the web JS
+host (refused on the web wasm host). Parks matching fetches in an orthogonal
+`hold` family without advancing virtual time or holding `clock settle`, while
+preserving `exactTimeout`/`AbortSignal.timeout` on `clock +N`, abort/let-go
+pruning, and FIFO release against the current fault table. Per-ticket network
+holds (`@t`) and request-body matching remain deferred.
+
 **Admitted (Charlie, 2026-11-18; LLP 1012.000, expo/exact#689), local development
 builds only:** an agent attaches to the development app a person already has open, once
 that person enables attach in the app and allows each connection in the window, and reads
@@ -2751,3 +2788,11 @@ and `setAspectRatio(ratio)` (LLP 1178 D1). AppKit saves the resulting frame.
 window, pass clicks through it, fade it over a duration and drag it from
 a page region (LLP 1178 D1, 1069.010 and 1039 D8). Hiding the traffic
 lights and choosing the window backdrop stay in app Swift.
+
+**Async Rust future executor over Exact host transport (panel 5–0, 2026-12-02, expo/exact#2838, expo/exact#2841):**
+Running Rust futures that await Exact's grant-checked host transport (either inside
+a browser Wasm data module / Web Worker or as an in-process native async bridge)
+stays deferred in `exact2` (belonging to `exact3`'s stateful data actor model,
+LLP 1192). On the web, Rust data sources chain host requests across `answer`/`parse`
+and `Store` writes (`docs/recipes/web-rust-data.md`); on linked native hosts,
+blocking/long-lived work uses `Work::Later` independent continuations (LLP 1162 D1).

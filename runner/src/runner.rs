@@ -5,7 +5,7 @@
 //! Kernel validation precedes every write; a refusal leaves the kernel untouched.
 mod admission;
 mod advance;
-pub use advance::{Advanced, Timed};
+pub use advance::{Advanced, DueMode, Timed};
 mod capture;
 mod native_timers;
 mod retirement;
@@ -88,9 +88,10 @@ mod snapshot;
 mod source;
 mod tabs;
 pub use source::{
-    Announce, BackgroundState, DataError, DataSource, DataSourceWrapper, InFlight, Interrupt,
-    Native, NativeCall, NativeHandler, Overlaid, PreloadWake, QueuedSendReplacer, Report, Reporter,
-    ResourceChange, SnapshotModule, Target, Write, BACKGROUND,
+    names_app, Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper,
+    GrantsData, InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
+    QueuedSendReplacer, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
+    BACKGROUND,
 };
 mod delivery;
 mod links;
@@ -146,13 +147,13 @@ mod revalidation;
 mod settlement;
 pub(crate) use settlement::zero;
 mod sockets;
-pub use sockets::{SocketReader, SocketState};
+pub use sockets::{SocketBuffer, SocketPublished, SocketReader, SocketState};
 mod activities;
 mod apply;
 mod live_time;
 pub mod midi;
 mod modules;
-pub use modules::{check_arrival_field, check_source_substitute, AppState};
+pub use modules::{check_arrival_field, check_source_substitute, source_answer_readers, AppState};
 mod calls;
 pub use calls::CallHow;
 mod module_seam;
@@ -262,8 +263,7 @@ enum Seed<'a> {
     Checkpoint(&'a Checkpoint, Option<&'a Carried>),
 }
 
-/// A request the host is running: the ticket its reply carries, what it
-/// answers, and the arguments it was asked with (what `parse` sees).
+/// A request the host is running.
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug))]
 struct PendingReq {
@@ -278,6 +278,7 @@ struct PendingReq {
     target: Target,
     source: String,
     args: Vec<Value>,
+    asked_args: Option<Vec<Value>>, // its source's, once an upload's context moved `args` (D10)
     /// The source's continuation token, when the request is one.
     continuation: Option<u64>,
     /// The module's own ticket for the fetch this request is
@@ -398,8 +399,7 @@ pub struct Runner<D: DataSource> {
     kernel: Kernel,
     generation: u64,
     replacement: Option<carry::Replacement>,
-    /// What a waiting replacement waits for, as the host says
-    /// ([`Runner::set_replacement_pending`]).
+    /// What a waiting replacement waits for ([`Runner::set_replacement_pending`]).
     replacement_pending: Option<&'static str>,
     slots: Vec<Value>,
     derives: Vec<Option<Value>>,
@@ -408,6 +408,7 @@ pub struct Runner<D: DataSource> {
     reorder_owner: Option<exact_kernel::NodeKey>,
     reorder_target: Option<exact_kernel::NodeKey>,
     reorder_ops: Vec<exact_kernel::Op>,
+    pub(crate) patch_pool: Vec<Box<exact_kernel::StyleProps>>,
     /// The wide colours the queued patches hold, kept from the table's sweep.
     reorder_kept: exact_kernel::style::wide::Keep,
     /// The design digest a live batch left (LLP 1121 stage 4); `None`: its plan's own.
@@ -522,13 +523,14 @@ pub struct Runner<D: DataSource> {
     requests: Vec<RequestOut>,
     /// Socket operations of commits that stood, since the last take (D7).
     sockets: Vec<crate::SocketSend>,
+    /// Open sockets whose accepted data frames were discarded (#3003); survives rollback.
+    failed_sockets: Vec<(u64, crate::FailureKind, String)>,
     /// The host's live views of its sockets (D7) and listeners (LLP 1133.005).
     socket_reader: sockets::Readers,
     /// The host's live view of its long polls' backoff waits (D8), if it has one.
     retry_reader: Option<crate::RetryReader>,
     sent_log: queue::SentLog,
-    /// Resources an action asked to re-request; consumed by the next settle
-    /// that can ask them (LLP 1054.000.000 D2).
+    /// Resources an action asked to re-request (LLP 1054.000.000 D2).
     refresh_next: Vec<usize>,
     /// The `late` slots are initialized: a `late` resource settles from now
     /// on (LLP 1035.005.004 D2).
@@ -555,9 +557,9 @@ pub struct Runner<D: DataSource> {
     /// writes since for the host to persist.
     store: Store,
     persist_oversized: std::collections::BTreeMap<usize, String>,
-    /// Topics the source's native module announced since the host last
+    /// Topics the source or its native module announced since the host last
     /// applied them, from any thread ([`Runner::listen`]).
-    announced: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    announced: time::AnnouncedQueue,
     /// The native slot for a source that has none of its own (a Rust source):
     /// the host installs the app module here too (LLP 1067.000 Q9).
     native: Native,
@@ -656,6 +658,7 @@ pub struct Runner<D: DataSource> {
     /// The view whose event is being dispatched, stamped on the commands
     /// its action issues (LLP 1069.003 D3).
     input_source: Option<ViewId>,
+    own_input: Option<ViewId>, // the control whose `input` the last event was (`control_payload`)
     journal_start: usize,
     journal_echoed: std::cell::Cell<usize>,
     flow_warned: exact_kernel::SortedSet<exact_kernel::NodeKey>,
@@ -767,22 +770,9 @@ impl<D: DataSource> Runner<D> {
         }
         // The identity gate (LLP 1023 D5): a plan naming one app against a
         // data crate naming another is a poisoned boot — the seam's names
-        // and shapes cannot be trusted to line up. Unnamed (empty, either
-        // side) matches anything: fixtures and stand-ins stay bootable.
-        if !plan.app_id.is_empty() && !data.app_id().is_empty() && plan.app_id != data.app_id() {
-            return Err(RunnerError::AppMismatch {
-                plan: plan.app_id.clone(),
-                host: data.app_id().to_string(),
-                fix: format!(
-                    "the plan names {plan:?} and this binary's data source {host:?}. If the plan is this app's own \
-                     (baked from its app.json), the data source is wrong: a Rust data crate's `fn app_id` (one copied \
-                     from a sample keeps the sample's) or app.ts's `appId`, its own or one it re-exports from shared \
-                     code, must say {plan:?}, or not be exported, to take app.json's. If the plan came from elsewhere (another app's dev server, \
-                     update or link), the plan is the wrong one: change nothing in the app",
-                    plan = plan.app_id,
-                    host = data.app_id()
-                ),
-            });
+        // and shapes cannot be trusted to line up.
+        if !plan.is_app(data.app_id()) {
+            return Err(RunnerError::app_mismatch(&plan.app_id, data.app_id()));
         }
         let roots = plan
             .nodes
@@ -918,6 +908,7 @@ impl<D: DataSource> Runner<D> {
             reorder_owner: None,
             reorder_target: None,
             reorder_ops: Vec::new(),
+            patch_pool: Vec::new(),
             reorder_kept: Default::default(),
             design: None,
             live: Default::default(),
@@ -939,7 +930,7 @@ impl<D: DataSource> Runner<D> {
             into_view: Vec::new(),
             scrolled: Default::default(),
             resized: Vec::new(),
-            intersections: Vec::new(),
+            intersections: Default::default(),
             into_view_refused: Default::default(),
             surfaces: Vec::new(),
             surface_colors: Default::default(),
@@ -976,6 +967,7 @@ impl<D: DataSource> Runner<D> {
             held_edges: Vec::new(),
             requests: Vec::new(),
             sockets: Vec::new(),
+            failed_sockets: Vec::new(),
             socket_reader: Default::default(),
             retry_reader: None,
             sent_log: Default::default(),
@@ -1045,6 +1037,7 @@ impl<D: DataSource> Runner<D> {
             share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,
+            own_input: None,
             journal_start: 0,
             journal_echoed: Default::default(),
             flow_warned: Default::default(),
@@ -1174,11 +1167,8 @@ impl<D: DataSource> Runner<D> {
     /// Append a line to the journal and nowhere else: an alert, which its
     /// own queue carries to the platform's log.
     pub(crate) fn journal_only(&mut self, line: String) {
-        self.journal.push_back(lines::stamped(self.now_ms, &line));
-        if self.journal.len() > JOURNAL_RING {
-            self.journal.pop_front();
-            self.journal_start += 1;
-        }
+        let (journal, start, now) = (&mut self.journal, &mut self.journal_start, self.now_ms);
+        lines::push_stamped(journal, start, JOURNAL_RING, now, &line);
     }
 
     /// Report unsupported auto-height flow once per leaf per boot.

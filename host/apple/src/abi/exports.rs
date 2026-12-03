@@ -74,17 +74,17 @@ macro_rules! host {
         /// First statement of main; a prewarmed process reads and sends nothing.
         #[no_mangle]
         pub extern "C" fn exact_preloads_begin(prewarm: u32) {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin(prewarm != 0, $new); }
+            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin_plan(prewarm != 0, $plan, $new); }
         }
         /// The app delegate initializer, including after prewarming.
         #[no_mangle]
         pub extern "C" fn exact_preloads_launched() {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::launched($new); }
+            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::launched_plan($plan, $new); }
         }
         /// A foreground launch known to have been opened by a person.
         #[no_mangle]
         pub extern "C" fn exact_preloads_opened() {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::opened($new); }
+            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::opened_plan($plan, $new); }
         }
         /// Number of definitions in the launch marks.
         #[no_mangle]
@@ -147,6 +147,13 @@ macro_rules! host {
         #[no_mangle]
         pub extern "C" fn exact_set_button_measure(rt: u32, measure: Option<$crate::control_text::ButtonMeasureFn>) {
             $crate::abi::with_entry(&EXACT_RUNTIMES, rt, |e| e.bridge.set_button_measure(measure));
+        }
+        /// The size of the segmented control the host draws for a tablist or
+        /// radio group, measured before the layout that places it
+        /// (`TextMeasurer::segmented_size`), with the registered text context.
+        #[no_mangle]
+        pub extern "C" fn exact_set_segmented_measure(rt: u32, measure: Option<$crate::control_text::SegmentedMeasureFn>) {
+            $crate::abi::with_entry(&EXACT_RUNTIMES, rt, |e| e.bridge.set_segmented_measure(measure));
         }
         /// Remeasure the controls after a trait change, through set_env.
         #[no_mangle]
@@ -314,10 +321,10 @@ macro_rules! host {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, true, |b, _| b.location_of(len), |n| n)
         }
 
-        /// The first root's literal viewport-fit, read before boot. Zero len selects the bake.
+        /// The first root's launch viewport flags (bit 0: cover, bit 1: navigation root).
         #[no_mangle]
         pub extern "C" fn exact_plan_covers_viewport(rt: u32, len: usize) -> u32 {
-            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| u32::from(b.plan_covers_viewport(len, $plan)), |_| 0)
+            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| b.plan_launch_viewport_flags(len, $plan), |_| 0)
         }
 
         /// Derive a declared protocol handler location from href, scheme and template.
@@ -553,7 +560,7 @@ macro_rules! host {
         }
 
         /// Prepare an admitted module generation, optionally carrying a delivery token;
-        /// `let_go`: the dev loop's, with requests in flight too (LLP 1007 §6).
+        /// `let_go`: the dev loop's, with requests in flight or sends waiting too (LLP 1007 §6).
         #[no_mangle]
         pub extern "C" fn exact_prepare_module(rt: u32, token: u64, plan: usize, receipt: usize, module: usize, width: f32, height: f32, let_go: u32) -> u32 {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, hooks| {
@@ -752,7 +759,8 @@ macro_rules! host {
         /// A route's header as its bar shows it (LLP 1115.001 D11): the
         /// kernel's rule (`exact_kernel::bars`) over the host's own mirror
         /// of the route, `count` words at `words`. Writes the answer to
-        /// `out` and returns its length; 0 for a route that is not
+        /// `out`: ten fixed words, then the leading items, trailing items,
+        /// buttons and unseen buttons. Returns its length; 0 for a route that is not
         /// header-shaped, or an answer longer than `cap`. No runtime: the
         /// rule reads only what it is handed.
         ///

@@ -1004,17 +1004,24 @@ impl<D: DataSource> Host<D> {
     /// `env(safe-area-inset-*)` resolves to, laid out again when a node
     /// uses one. Whether anything changed.
     pub fn set_safe_area(&mut self, [top, right, bottom, left]: [f32; 4]) -> Result<bool, String> {
-        let kernel = self.runner.kernel_mut();
+        let before = self.runner.kernel().env();
         let env = exact_kernel::Env {
             top,
             right,
             bottom,
             left,
-            ..kernel.env().clone()
+            ..before.clone()
         };
-        let restyled = kernel
+        let mut restyled = self
+            .runner
+            .kernel_mut()
             .set_env(env)
             .map_err(|e| format!("safe area: {e:?}"))?;
+        if self.navigation.bars.room.is_some()
+            && [top, right, bottom, left] != [before.top, before.right, before.bottom, before.left]
+        {
+            restyled |= self.project_bars();
+        }
         match self
             .runner
             .refresh_geometry()
@@ -1047,13 +1054,8 @@ impl<D: DataSource> Host<D> {
         let mut error = None;
         let mut changed = false;
         for (view, size) in sizes {
-            let kernel = self.runner.kernel_mut();
-            let before = kernel
-                .arena()
-                .slot_of(view)
-                .map(|slot| kernel.arena().intrinsic(slot));
-            match kernel.set_intrinsic_size(view, size) {
-                Ok(()) => changed |= before != Some(size),
+            match self.runner.kernel_mut().set_intrinsic_size(view, size) {
+                Ok(owed) => changed |= owed,
                 Err(e) => error = error.or(Some(format!("intrinsic: {e:?}"))),
             }
         }
@@ -1188,7 +1190,7 @@ impl<D: DataSource> Host<D> {
             cols,
             rows,
         };
-        self.set_window_view(None, None, None, Some((fold, rects)))
+        self.set_window_view(None, None, None, None, None, Some((fold, rects)))
             .err()
     }
 
@@ -1266,7 +1268,7 @@ impl<D: DataSource> Host<D> {
                 if let Some(id) = self.keys.remove(key) {
                     self.presented.remove(&id);
                     self.scaled_presented.remove(&id);
-                    self.values.committed(id, None);
+                    self.values.committed(id, |_| false);
                 }
             }
             for node in r
@@ -1274,8 +1276,8 @@ impl<D: DataSource> Host<D> {
                 .iter()
                 .filter_map(|k| self.runner.kernel().node_by_key(*k))
             {
-                let value = node.props.str(exact_kernel::PropId::Value).unwrap_or("");
-                self.values.committed(node.id, Some(value));
+                self.values
+                    .committed(node.id, |at| crate::paint::control::bound_at(&node, at));
             }
             for key in &r.created {
                 if let Some(node) = self.runner.kernel().node_by_key(*key) {
@@ -1291,7 +1293,7 @@ impl<D: DataSource> Host<D> {
                     self.scaled_presented.remove(&id);
                     self.renewed.push(id);
                     self.scroll_anchors.renewed(id, *key);
-                    self.values.committed(id, None);
+                    self.values.committed(id, |_| false);
                 }
             }
             self.media_mounts.commit(self.runner.kernel(), r);

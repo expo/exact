@@ -216,7 +216,7 @@ final class AccessibilityClientMacTests: XCTestCase {
         super.tearDown()
     }
 
-    private func fixture(_ ops: [[String: Any]]) throws -> Presenter {
+    private func serveClients() throws {
         guard AXIsProcessTrusted() else { throw XCTSkip("this process is not trusted for accessibility") }
         // AppKit serves accessibility clients once the application has finished launching.
         if !Self.launched {
@@ -227,20 +227,26 @@ final class AccessibilityClientMacTests: XCTestCase {
         // The system's default, not the machine's: on, ordering the window
         // front would give its first key view (the page's button) the focus.
         KeyboardNavigation.agent = false
+    }
+
+    /// A presenter in a window holding a page button and `ops`, with what the kernel decides AppKit draws for each group in `segments`.
+    private func fixture(_ ops: [[String: Any]], segments: [[String: Any]] = []) throws -> Presenter {
+        try serveClients()
         let p = Presenter()
         p.dialogs.painted = true
         p.menus.painted = true
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = p.viewport
-        p.apply(wireBatch([
+        let page: [[String: Any]] = [
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "button", "handlers": ["press"], "props": ["testId": "page-button", "accessibilityLabel": "More actions"]],
             ["op": "children", "id": 1, "ids": [2]],
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
             ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 100.0, "h": 30.0],
-        ] + ops))
+        ]
+        p.apply(segments.isEmpty ? wireBatch(page + ops) : wireBatch(page + ops, segments: segments))
         p.syncAccessibility()
         window.orderFront(nil)
         return p
@@ -322,7 +328,7 @@ final class AccessibilityClientMacTests: XCTestCase {
             ["op": "children", "id": 31, "ids": [33]], ["op": "children", "id": 32, "ids": [34]],
             ["op": "children", "id": 30, "ids": [31, 32]], ["op": "children", "id": 1, "ids": [2, 30]],
             ["op": "frame", "id": 30, "x": 0, "y": 50, "w": 250, "h": 40],
-        ])
+        ], segments: [segmented(30, [31, 32])])
         let client = AXClient()
         XCTAssertNotNil(client.element("page-button"))
         XCTAssertNotNil(p.segments.control(of: 30))
@@ -957,6 +963,48 @@ final class AccessibilityClientMacTests: XCTestCase {
         _ = set(10, "3 selected", until: 2)
         try client.checkReady()
         XCTAssertEqual(heard().count, 2, "unchanged text is not announced again")
+    }
+
+    /// The `toast` idiom as `contract vocab toast` prints it: its live region
+    /// is mounted before it has words, so the message a press sets is new
+    /// text. A polite region that arrives holding its words says nothing.
+    func testTheToastIdiomsMessageIsAnnounced() throws {
+        try serveClients()
+        let contract = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_CONTRACT"]))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let vocab = Process(), printed = Pipe()
+        vocab.executableURL = contract
+        vocab.arguments = ["vocab", "--json", "toast"]
+        vocab.standardOutput = printed
+        try vocab.run()
+        let answer = try JSONSerialization.jsonObject(with: printed.fileHandleForReading.readDataToEndOfFile()) as? [String: Any]
+        vocab.waitUntilExit()
+        XCTAssertEqual(vocab.terminationStatus, 0)
+        let idiom = try XCTUnwrap(((answer?["concept"] as? [String: Any])?["contract"] as? [String])?.first)
+        try idiom.write(to: dir.appendingPathComponent("app.contract"), atomically: true, encoding: .utf8)
+        let compiler = Process()
+        compiler.executableURL = contract
+        compiler.arguments = ["build", dir.appendingPathComponent("app.contract").path, "-o", dir.appendingPathComponent("app.plan").path]
+        try compiler.run(); compiler.waitUntilExit()
+        XCTAssertEqual(compiler.terminationStatus, 0)
+        let session = ExactApp.shared.makeSession(label: "toast")
+        defer { session.destroy() }
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = session.presenter.viewport
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: dir.appendingPathComponent("app.plan")), size: CGSize(width: 400, height: 300)).error)
+        window.orderFront(nil)
+        XCTAssertEqual(session.presenter.views.values.filter { $0.livePoliteness != nil }.map { $0.props["testId"] }, ["toast"],
+                       "what is announced is the pill's own text")
+        let client = AXClient()
+        try client.listen(["AXAnnouncementRequested"])
+        session.presenter.press(try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "save" }).id)
+        let heard = client.notifications(until: ["AXAnnouncementRequested"]).compactMap { heard in
+            (heard.info["AXAnnouncementKey"] as? String).map { "\($0) \(heard.info["AXPriorityKey"] as? Int ?? -1)" }
+        }
+        XCTAssertEqual(heard, ["Saved \(NSAccessibilityPriorityLevel.low.rawValue)"])
     }
 
     /// A named `region` is AppKit's group with the landmark-region subrole

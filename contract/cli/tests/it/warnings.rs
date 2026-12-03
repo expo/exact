@@ -31,9 +31,9 @@ fn route(header: &str) -> String {
 
 const UNPLACED: &str = "lower-header-unplaced";
 
-/// LLP 1141.004 D5: iOS shows every element outside the heading's box as an
-/// item of its own, and still hides what that box holds beyond the title, a
-/// second search field or tablist, and a button that presses nothing.
+/// LLP 1141.004 D5. iOS hides what the heading's box holds beyond the title,
+/// a second search field or tablist, and a button that presses nothing.
+/// The warning names the hidden element and how to show it.
 #[test]
 fn a_header_node_the_ios_bar_still_hides_is_named_with_its_repair() {
     // A count beside the heading inside its box: the title takes the first
@@ -46,7 +46,7 @@ fn a_header_node_the_ios_bar_still_hides_is_named_with_its_repair() {
     let says = &warnings[0].message;
     assert!(
         says.contains("this text, after the subtitle,")
-            && says.contains("Move it out of the heading's box, so it is an item of its own"),
+            && says.contains("Move it below the `header` into the route's content"),
         "{says}"
     );
     // Nor does a button that presses nothing, in a box or not.
@@ -1120,7 +1120,6 @@ fn a_content_heading_that_says_the_bars_title_is_named_with_its_repair() {
             && m.contains("Drop this heading, or make it say something else"),
         "{m}"
     );
-    // The same bound value in both, and the same words spaced apart.
     let bound = titled(
         "  text q role=\"heading\"",
         "text q role=\"heading\" aria-level=2",
@@ -1134,13 +1133,14 @@ fn a_content_heading_that_says_the_bars_title_is_named_with_its_repair() {
                 .contains("on iOS once in the navigation bar"),
         "{warnings:?}"
     );
-    let spaced = titled(
-        "  text \"Trivia Quiz\" role=\"heading\" aria-level=1",
-        "text \" Trivia  Quiz\" role=\"heading\" aria-level=2",
-    );
-    assert_eq!(warned(&spaced), [(TITLE_TWICE.to_string(), 14)]);
-    // A level with no role is not a heading (LLP 1115.000 D12.5): it is
-    // named for that, and not as a second title.
+    for tag in ["text", "p"] {
+        let spaced = titled(
+            &format!("  {tag} \"Trivia Quiz\" role=\"heading\" aria-level=1"),
+            &format!("{tag} \" Trivia  Quiz\" role=\"heading\" aria-level=2"),
+        );
+        assert_eq!(warned(&spaced), [(TITLE_TWICE.to_string(), 14)]);
+    }
+    // A level with no role is not a heading (LLP 1115.000 D12.5).
     let bare = titled(
         "  text \"Trivia Quiz\" role=\"heading\" aria-level=1",
         "text \"Trivia Quiz\" aria-level=2",

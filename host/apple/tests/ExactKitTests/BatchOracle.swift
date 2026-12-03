@@ -207,7 +207,7 @@ struct OracleInlineText: Decodable {
         func number(_ key: String, _ fallback: Double = 0) -> Double { style[key]?.number ?? fallback }
         let size = Float(number("font_size", 16))
         let height: CGFloat?
-        if let ratio = style["line_height"]?.number { height = CGFloat(Float(ratio) * size) }
+        if let ratio = style["line_height"]?.number { height = TextStyle.lineHeight(ratio: ratio, size: CGFloat(size)) }
         else if let px = style["line_height"]?.string, px.hasSuffix("px"), let value = Float(px.dropLast(2)) { height = CGFloat(value) }
         else { height = nil }
         var run = Run(text: text, size: CGFloat(size), weight: Int(number("font_weight", 400)),
@@ -241,7 +241,7 @@ private struct OracleInlineStyle: Decodable {
         run.family = Int(try c.decodeIfPresent(Double.self, forKey: .font_family) ?? 0)
         run.italic = try c.decodeIfPresent(String.self, forKey: .font_style) == "italic"
         if let height = try c.decodeIfPresent(OracleInlineLineHeight.self, forKey: .line_height) {
-            run.lineHeight = height.pixels.map(CGFloat.init) ?? height.ratio.map { CGFloat($0 * size) }
+            run.lineHeight = height.pixels.map(CGFloat.init) ?? height.ratio.map { TextStyle.lineHeight(ratio: $0, size: CGFloat(size)) }
         }
         run.letterSpacing = CGFloat(Float(try c.decodeIfPresent(Double.self, forKey: .letter_spacing) ?? 0))
         run.decoration = try c.decodeIfPresent(String.self, forKey: .text_decoration_line) ?? ""
@@ -253,10 +253,10 @@ private struct OracleInlineStyle: Decodable {
 
 private struct OracleInlineLineHeight: Decodable {
     var pixels: Float?
-    var ratio: Float?
+    var ratio: Double?
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if let n = try? c.decode(Double.self) { ratio = Float(n) }
+        if let n = try? c.decode(Double.self) { ratio = n }
         else {
             let text = try c.decode(String.self)
             if text.hasSuffix("px") { pixels = Float(text.dropLast(2)) }
@@ -371,6 +371,34 @@ func wireBatch(_ ops: [[String: Any]]) -> Batch {
     return batch
 }
 
+func paragraphWithHiddenRun(_ owner: Int, before: String, hidden: String, after: String, ariaHidden: Bool = true) -> [String: Any] {
+    ["op": "paragraph", "id": owner, "runs": [
+        ["id": owner * 10 + 1, "parent": owner, "paint": true, "props": ["text": before], "style": [:]],
+        ["id": owner * 10 + 2, "parent": owner, "paint": true,
+         "props": ["text": hidden, "accessibilityElementsHidden": ariaHidden ? "true" : "false"], "style": [:]],
+        ["id": owner * 10 + 3, "parent": owner, "paint": true, "props": ["text": after], "style": [:]],
+    ]]
+}
+
+/// A batch of `ops` with what the kernel decides UIKit draws for each group in `segments` (`Batch.segmentGroups`),
+/// as the Apple adapter writes it: `segmented`, `tabBar` or `authored`.
+func wireBatch(_ ops: [[String: Any]], segments: [[String: Any]]) -> Batch {
+    let data = try! JSONSerialization.data(withJSONObject: ["ops": ops, "segmentGroups": segments])
+    let batch = Batch.decode(data)
+    precondition(batch.error == nil && batch.segmentGroups?.count == segments.count, "a test batch did not decode: \(ops)")
+    return batch
+}
+
+/// `group` drawn as its host's segmented control of `members`, in order; `reports` where only the drawn control has
+/// its size.
+func segmented(_ group: UInt32, _ members: [UInt32], reports: Bool = false) -> [String: Any] {
+    ["id": group, "kind": "segmented", "members": members, "reports": reports]
+}
+/// `group` drawn as UIKit's tab bar of `members`, in order.
+func tabBar(_ group: UInt32, _ members: [UInt32]) -> [String: Any] { ["id": group, "kind": "tabBar", "members": members, "reports": true] }
+/// `group`'s members drawn as authored.
+func authored(_ group: UInt32) -> [String: Any] { ["id": group] }
+
 /// A batch with no ops that says a control's viewless contents changed, as
 /// the runner sends when a native button's text or symbol changes: the
 /// presenter reads its buttons' faces again (`ControlsHost.face`).
@@ -465,6 +493,8 @@ struct OracleCollectionSnapshot {
         /// Animate there (LLP 1070.000 §6.2): a smooth `scrollIntoView`, or
         /// a `scroll-behavior: smooth` list following its end.
         var smooth = false
+        /// Anchor directly to the host's live scroll end for an end-following list.
+        var toEnd = false
     }
     let view: UInt32
     /// The main axis (LLP 1070 H1): a row list scrolls on x, and `extent`,
@@ -524,7 +554,7 @@ struct OracleCollectionSnapshot {
         if let raw = value["correction"], !(raw is NSNull) {
             guard let raw = raw as? [String: Any], let seq = Self.uint(raw["scrollSequence"]),
                   let offset = Self.signed(raw["offset"]) else { return nil }
-            correction = Correction(sequence: seq, offset: offset, from: Self.signed(raw["from"]), smooth: raw["smooth"] as? Bool == true)
+            correction = Correction(sequence: seq, offset: offset, from: Self.signed(raw["from"]), smooth: raw["smooth"] as? Bool == true, toEnd: raw["toEnd"] as? Bool == true)
         }
         self.view = view; self.revision = revision; self.sequence = sequence
         self.horizontal = (value["axis"] as? String) == "x"

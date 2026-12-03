@@ -231,6 +231,9 @@ pub struct Projection {
     /// Top bar content heights `(plain, subtitled)` without status bar padding,
     /// used for projected modal sheet headers (LLP 1156.008.001 B5).
     pub(crate) sheet_above: (f32, f32),
+    /// Per-sheet status-bar top overlap for `navigationFullSizeContent="true"`
+    /// modal routes (LLP 1115.001 D10), keyed by the modal route's `NodeKey`.
+    pub(crate) sheet_top_insets: BTreeMap<exact_kernel::NodeKey, f32>,
     /// The navigation root.
     pub root: Option<ViewId>,
     /// Its routes whose header is a bar, in every stack.
@@ -241,6 +244,13 @@ pub struct Projection {
     pub stacks: Vec<Vec<ViewId>>,
     /// What the bars cover of the tree, as the kernel was last told.
     pub(crate) covers: BTreeMap<ViewId, exact_kernel::HostCover>,
+    /// Safe-area insets overlapping the document frame when a window is attached
+    /// (top, right, bottom, left; bottom zeroed while a keyboard resizes content).
+    /// `None` when no window was set, so callers fall back to `kernel.env()`.
+    pub(crate) window_safe: Option<[f32; 4]>,
+    /// True under `viewport-fit="auto"` when a navigation root causes the document
+    /// to cover the whole window while `env()` stays 0 (LLP 1123 D1 rule 3).
+    pub(crate) whole_auto: bool,
     /// Each barred or sheeted route's local insets (LLP 1123 D9), top right
     /// bottom left, as the kernel was last told.
     pub(crate) locals: BTreeMap<ViewId, [f32; 4]>,
@@ -248,6 +258,8 @@ pub struct Projection {
     /// top right bottom left, barred or not: the room its local insets
     /// carry, or the window's insets where it has no bar.
     pub(crate) bands: BTreeMap<ViewId, [f32; 4]>,
+    /// Each stacked route's room its own bars take, top right bottom left, without the window's insets.
+    pub(crate) chrome: BTreeMap<ViewId, [f32; 4]>,
 }
 
 impl Navigation {
@@ -393,6 +405,11 @@ impl Navigation {
                 })
             })
             .collect()
+    }
+
+    /// Hidden and inert for the route `id` as the stacks' projection last left it, before a split speaks for its list.
+    pub(crate) fn projected(&self, id: ViewId) -> (bool, bool) {
+        self.routes.get(&id).copied().unwrap_or_default()
     }
 
     pub fn visibility(&self, kernel: &Kernel, id: ViewId) -> (bool, bool) {

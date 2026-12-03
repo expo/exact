@@ -253,11 +253,14 @@ package final class Shadow {
             shadow.contents = nil
         }
         // A layer Core Animation is animating (an SVG draw-in, a pulse, a
-        // colour: LLP 1055.000) is captured as it shows, not as its model.
-        let shown = layer.animationKeys()?.isEmpty == false ? (layer.presentation() ?? layer) : layer
-        copy(shown, to: shadow)
+        // colour: LLP 1055.000) is captured as it shows, not as its model;
+        // what no animation drives is the model's, as the sublayers walked
+        // below are, so pixels handed between the layer's own contents and a
+        // sublayer in this transaction show once.
+        copy(layer, to: shadow)
+        layer.overlayAnimations(onto: shadow)
         if let node = layer.delegate as? NodeView { node.setPaintPosition(node.paintZPosition) }
-        else { rank(layer, shown.zPosition) }
+        else { rank(layer, layer.zPosition) }
         // An SVG part's mask (a gradient under its shape) comes along; a
         // placed child's own, not the empty one that hides it on screen.
         if let mask = layer.boxMask {
@@ -274,6 +277,7 @@ package final class Shadow {
         // A placed child under the captured root is its surface's to draw.
         else if (layer as? NodeLayer)?.drawnElsewhere == true, !shadow.isHidden { shadow.isHidden = true }
         let view = layer.delegate as? UIView
+        let sublayers = layer.settledSublayers ?? []
         var children: [CALayer] = []
         if let node = view as? NodeView, node.kind == "canvas" {
             // The canvas's own picture, read back from the module — the last
@@ -281,13 +285,13 @@ package final class Shadow {
             let picture = node.canvases?.picture(of: node)
             if (shadow.contents as AnyObject?) !== picture { shadow.contents = picture }
             if shadow.contentsGravity != .resize { shadow.contentsGravity = .resize }
-            for sub in layer.sublayers ?? [] {
+            for sub in sublayers {
                 guard let subView = sub.delegate as? UIView, subView !== node.metal else { continue }
                 if subView === node.overlay, subView.alpha == 0 { continue }
                 children.append(mirror(sub))
             }
         } else {
-            for sub in layer.sublayers ?? [] where !(sub is CAMetalLayer) { children.append(mirror(sub)) }
+            for sub in sublayers where !(sub is CAMetalLayer) { children.append(mirror(sub)) }
         }
         // The sublayers, re-attached only when the list changed: during a
         // scroll nothing here does.

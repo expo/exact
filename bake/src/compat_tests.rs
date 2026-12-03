@@ -568,6 +568,73 @@ fn link_claims_move_the_binaries_that_bake_them() {
     let extended = ids(other);
     let moved = first.0 != extended.0 && first.1 != extended.1;
     assert!(moved, "a claimed host is signed and filtered");
+
+    // LLP 1038 D8 (2026-12-02): multi-prefix link_scopes moves Android on path changes,
+    // ignores order, and leaves iOS unchanged when origins match.
+    let multi_a = ids(
+        r#""link_scopes":[{"origin":"https://n.example","pathPrefixes":["/a/","/b/"],"paths":["/a"]}],"#,
+    );
+    let multi_reordered = ids(
+        r#""link_scopes":[{"origin":"https://N.example:443","pathPrefixes":["/b/","/a/"],"paths":["/a"]}],"#,
+    );
+    let multi_edited = ids(
+        r#""link_scopes":[{"origin":"https://n.example","pathPrefixes":["/a/","/b/","/c/"],"paths":["/a"]}],"#,
+    );
+    assert_eq!(
+        multi_a, multi_reordered,
+        "order and origin casing do not churn compat"
+    );
+    assert_eq!(
+        multi_a.0, multi_edited.0,
+        "Apple compat tracks origins, not AASA paths"
+    );
+    assert_ne!(
+        multi_a.1, multi_edited.1,
+        "Android compat tracks link_scopes paths"
+    );
+
+    // Raw host.android.appLinks moves Android compat even when handle_links is absent.
+    let base_manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let raw = |app_links: serde_json::Value| {
+        let mut json = base_manifest.clone();
+        json["app"]["origin"] = serde_json::json!("https://n.example");
+        json["host"]["android"]["appLinks"] = app_links;
+        std::fs::write(dir.join("app.json"), json.to_string()).unwrap();
+        let m = Manifest::read(&dir).unwrap();
+        let of = |p, t| {
+            compatibility_with_trust(&dir, p, t, &m, Some(""), "development")
+                .unwrap()
+                .id
+        };
+        (
+            of("ios", "aarch64-apple-ios"),
+            of("linux", "aarch64-linux-android"),
+        )
+    };
+    let raw_a = raw(serde_json::json!([
+        {"host": "example.com", "pathPrefixes": ["/a/", "/b/"]},
+        {"host": "www.example.com", "pathPrefixes": ["/a/"]}
+    ]));
+    let raw_reordered = raw(serde_json::json!([
+        {"host": "www.example.com", "pathPrefixes": ["/a/"]},
+        {"host": "EXAMPLE.com", "pathPrefixes": ["/b/", "/a/"]}
+    ]));
+    let raw_edited = raw(serde_json::json!([
+        {"host": "example.com", "pathPrefixes": ["/a/", "/help/"]},
+        {"host": "www.example.com", "pathPrefixes": ["/a/"]}
+    ]));
+    assert_eq!(
+        raw_a, raw_reordered,
+        "host.android.appLinks order does not churn compat"
+    );
+    assert_eq!(
+        raw_a.0, raw_edited.0,
+        "host.android.appLinks does not move Apple compat"
+    );
+    assert_ne!(
+        raw_a.1, raw_edited.1,
+        "host.android.appLinks moves Android compat"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -705,7 +772,7 @@ fn an_executor_is_linked_only_for_a_named_module() {
 
 #[test]
 fn rust_capability_receipts_bind_executor_abi_target_and_module() {
-    assert_eq!(super::RUST_ABI, 12);
+    assert_eq!(super::RUST_ABI, 13);
     let dir = app("rust-capabilities");
     let mut manifest = Manifest::read(&dir).unwrap();
     let mut ids = Vec::new();
@@ -1130,6 +1197,13 @@ fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
     assert_eq!(needs(b"await acknowledgeShare(id)"), 21);
     // LLP 1133.000 §2 (#2380): per-process identity.
     assert_eq!(needs(b"exactProcess().id"), 22);
+    // #2759: encoding streams and disposal well-known symbols.
+    assert_eq!(needs(b"stream.pipeThrough(new TextDecoderStream())"), 23);
+    assert_eq!(needs(b"new TextEncoderStream()"), 23);
+    assert_eq!(needs(b"Symbol.dispose"), 23);
+    assert_eq!(needs(b"Symbol.asyncDispose"), 23);
+    // LLP 1195.000 D5 (#2721): Headers.prototype.getSetCookie().
+    assert_eq!(needs(b"response.headers.getSetCookie()"), 24);
     assert_eq!(
         needs(b"fetch(u, {exactStream: m, exactProtocols: names})"),
         12
@@ -1371,5 +1445,36 @@ fn external_route_policy_enters_compat_cohort_and_blocks_silent_widening() {
     );
     assert_ne!(opt_out.id, plain.id);
     assert_ne!(opt_out.id, reordered.id);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn android_locales_changes_cohort_only_when_set() {
+    let dir = app("android-locales");
+    let base = Manifest::read(&dir).unwrap();
+    let build = |m: &Manifest| {
+        compatibility_with_trust(
+            &dir,
+            "android",
+            "aarch64-linux-android",
+            m,
+            Some(""),
+            "development",
+        )
+        .unwrap()
+    };
+    let absent = build(&base);
+    assert!(absent.inputs.get("androidLocales").is_none());
+    let mut zh = base.clone();
+    zh.json["host"]["android"]["locales"] = serde_json::json!(["en", "zh"]);
+    let zh_id = build(&zh);
+    assert_eq!(
+        zh_id.inputs["androidLocales"],
+        serde_json::json!(["en", "zh"])
+    );
+    assert_ne!(zh_id.id, absent.id);
+    let mut fr = base.clone();
+    fr.json["host"]["android"]["locales"] = serde_json::json!(["en", "fr"]);
+    assert_ne!(build(&fr).id, zh_id.id);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -59,7 +59,7 @@ impl Slots {
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static RESOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static RESOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) fn before_prop(arena: &NodeArena, slot: u32) -> Option<f32> {
@@ -118,10 +118,33 @@ pub(crate) fn resolve(
     touched: &mut Vec<NodeKey>,
     receipt: &mut CommitReceipt,
 ) {
+    host_facts(arena, layout, touched, receipt);
+    queued(arena, layout, touched, receipt);
+}
+
+/// Resolves the queued rows between commits, after the host changes a block,
+/// a bar item or the environment they read, and returns whether layout is
+/// owed. The root font size, display scale and Bold Text the host set wait
+/// for the next commit, whose receipt names the nodes they change.
+pub(crate) fn resolve_queued(arena: &mut NodeArena, layout: &mut dyn LayoutMirror) -> bool {
+    let mut receipt = CommitReceipt::default();
+    queued(arena, layout, &mut Vec::new(), &mut receipt);
+    receipt.layout_invalidated
+}
+
+/// Applies the root font size, display scale and Bold Text the host set
+/// since the last commit.
+fn host_facts(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    touched: &mut Vec<NodeKey>,
+    receipt: &mut CommitReceipt,
+) {
     if let Some(px) = arena.root_font_size_next.take() {
         if px != arena.document_style.font_size {
             arena.relative.invalidate_all();
             arena.document_style.font_size = px;
+            arena.ios_text_styles = Default::default();
             if px == MEDIUM {
                 arena.document_style.mask = arena
                     .document_style
@@ -143,12 +166,23 @@ pub(crate) fn resolve(
                     receipt.layout_invalidated = true;
                     touched.push(arena.key(slot));
                 }
-                if arena.inherited_source(slot, StyleId::FontSize).is_none()
+                let follows_root_size = arena.inherited_source(slot, StyleId::FontSize).is_none()
                     && !arena
                         .control_text_start(slot)
-                        .is_some_and(|s| s.mask.has(StyleId::FontSize))
+                        .is_some_and(|s| s.mask.has(StyleId::FontSize));
+                let changed = if follows_root_size {
+                    rows
+                } else if crate::style::metrics::column() == crate::style::metrics::Column::Ios
+                    && matches!(arena.node_type(slot), NodeType::Text | NodeType::TextInput)
+                    && arena.text_style_source(slot, StyleId::LineHeight).is_some()
                 {
-                    inherited_changed(arena, layout, slot, rows, touched, receipt);
+                    // A fixed-size run can still inherit a text style's changing ratio.
+                    StyleMask::of(StyleId::LineHeight)
+                } else {
+                    StyleMask::EMPTY
+                };
+                if !changed.is_empty() {
+                    inherited_changed(arena, layout, slot, changed, touched, receipt);
                     touched.push(arena.key(slot));
                 }
             }
@@ -221,6 +255,14 @@ pub(crate) fn resolve(
             touched.push(arena.key(slot));
         }
     }
+}
+
+fn queued(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    touched: &mut Vec<NodeKey>,
+    receipt: &mut CommitReceipt,
+) {
     if arena.relative.queue.is_empty() {
         return;
     }

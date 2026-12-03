@@ -6,8 +6,8 @@ use exact_kernel::generated::metric;
 use exact_kernel::style::relative::{text_style, text_style_size, MEDIUM};
 use exact_kernel::{
     AxisOffer, ButtonFaceStyle, ButtonImagePlacement, ButtonMeasure, ButtonMeasureRequest,
-    ControlCornerStyle, ControlSize, Dimension, NodeRef, PropId, StyleId, StyleProps, TextAlign,
-    WhiteSpace,
+    ControlCornerStyle, ControlSize, Dimension, Display, NodeRef, NodeType, PropId, StyleId,
+    StyleProps, TextAlign, WhiteSpace,
 };
 use std::rc::Rc;
 use tiny_skia::Transform;
@@ -15,7 +15,7 @@ use tiny_skia::Transform;
 #[path = "icon_button.rs"]
 mod icon_button;
 #[path = "segment.rs"]
-mod segment;
+pub(super) mod segment;
 #[path = "text_button.rs"]
 mod text_button;
 use icon_button::material_icon;
@@ -109,7 +109,7 @@ fn material_typography(style: &StyleProps, scale: f32) -> StyleProps {
     let mut out = style.clone();
     out.font_family = 0;
     out.font_style = exact_kernel::FontStyle::Normal;
-    out.line_height = exact_kernel::LineHeight::Number(20.0 / 14.0);
+    out.line_height = exact_kernel::LineHeight::Number(f64::from(20.0f32 / 14.0));
     out.letter_spacing = 0.1 * style.font_size / 16.0;
     if !style.mask.has(StyleId::FontSize) {
         out.font_size = style.font_size * 14.0 / 16.0 * scale;
@@ -671,6 +671,7 @@ impl Painter {
         menu_row: bool,
         segment: bool,
         press: super::Presented,
+        walk: &super::Walk<'_, '_>,
         ts: Transform,
     ) -> [u8; 4] {
         use look::{fade, number, role};
@@ -680,7 +681,7 @@ impl Painter {
         let authored = control::accent(node, dark);
         let accent = match authored {
             None if destructive => role("-exact-system-red", dark),
-            _ => look::accents(authored, dark).0,
+            _ => control::accents(authored, dark).color,
         };
         let hover = !disabled && self.feedback.0 == Some(node.id);
         let background = PressBackground::new(node, dark, press.press_background);
@@ -754,7 +755,7 @@ impl Painter {
             return if disabled {
                 role("GrayText", dark)
             } else if node.props.bool(PropId::AccessibilitySelected) == Some(true) {
-                look::accents(authored, dark).0
+                control::accents(authored, dark).color
             } else if hover {
                 label
             } else {
@@ -778,7 +779,7 @@ impl Painter {
         let (fill, edge, wash, ink) = match style {
             "fill" if disabled => (Some(role("-exact-tertiary-fill", dark)), None, None, label),
             "fill" => {
-                let ink = look::ink_on(accent);
+                let ink = look::ink_over(accent, || self.ink_ground(walk, node.id));
                 let alpha = number(metric::BUTTON_PRESSED_ALPHA);
                 let wash = mix_wash(
                     fade(ink, number(metric::BUTTON_HOVER_FILLED)),
@@ -895,7 +896,8 @@ impl Painter {
             c
         };
         let authored_accent = control::accent(node, dark);
-        let (accent, on_accent) = control::accents(authored_accent, dark);
+        let accents = control::accents(authored_accent, dark);
+        let accent = accents.color;
         let accent_paint = |c| if authored_accent.is_some() { c } else { dim(c) };
         let soft = |a| [accent[0], accent[1], accent[2], a];
         let label = if dark { [255; 4] } else { [0, 0, 0, 255] };
@@ -993,7 +995,7 @@ impl Painter {
             }
             _ if icon.is_some() => {
                 let kind = icon.expect("an icon button");
-                self.material_icon_button(node, &shape, kind, accent, on_accent, background, ts)
+                self.material_icon_button(node, &shape, kind, accents, walk, background, ts)
             }
             _ if material.is_some() && !filled => {
                 let kind = material.expect("a Material button");
@@ -1014,7 +1016,7 @@ impl Painter {
             }
             _ if filled => {
                 self.backend.fill(&shape, ground(accent), ts);
-                on_accent
+                accents.ink(|| self.ink_ground(walk, node.id))
             }
             "glass" | "glass-fill" if neutral && disabled => {
                 // The look merges clear and ordinary glass; the authored name
@@ -1042,6 +1044,7 @@ impl Painter {
                     menu_row,
                     segment,
                     press,
+                    walk,
                     ts,
                 )
             }
@@ -1058,7 +1061,7 @@ impl Painter {
             }
             "fill" | "glass-fill" => {
                 self.backend.fill(&shape, ground(accent_paint(accent)), ts);
-                on_accent
+                accents.ink(|| self.ink_ground(walk, node.id))
             }
             "glass" => {
                 self.backend.fill(
@@ -1171,9 +1174,29 @@ impl Painter {
             )
         } else {
             let symbol_left = leading != (rows.button.direction == exact_kernel::Direction::Rtl);
+            let mut ty = by + (ch - layout.text.1) / 2.0;
+            // Center single-line neutral button labels on their cap-height ink
+            // band and snap the baseline to the nearest device pixel (#2572).
+            if neutral
+                && layout.subtitle.is_none()
+                && layout.title_style.text_box_trim == exact_kernel::TextBoxTrim::None
+            {
+                if let Some(p) = &layout.title {
+                    if let Some(cap) = p.single_line_cap_height() {
+                        let scale = self.scale.max(f32::EPSILON);
+                        let ideal_baseline = by + (ch + cap) / 2.0;
+                        let snapped = (ideal_baseline * scale).round();
+                        ty = snapped / scale - p.first_baseline;
+                        // Both CPU (`ink::physical`) and Ink GPU floor `(origin.1 + baseline) * scale`.
+                        if (ty + p.first_baseline) * scale < snapped {
+                            ty = ty.next_up();
+                        }
+                    }
+                }
+            }
             (
                 bx + if symbol_left { sw + layout.gap } else { 0.0 },
-                by + (ch - layout.text.1) / 2.0,
+                ty,
                 bx + if symbol_left {
                     0.0
                 } else {
@@ -1211,10 +1234,8 @@ impl Painter {
             }
         };
         let texts: Vec<_> = if active_ink.is_some() {
-            node.children()
-                .into_iter()
-                .filter_map(|id| walk.scene.kernel.node(id))
-                .filter(|n| n.node_type == exact_kernel::NodeType::Text)
+            node.child_nodes()
+                .filter(|n| n.node_type == NodeType::Text && n.style.display != Display::None)
                 .collect()
         } else {
             Vec::new()
@@ -1276,10 +1297,8 @@ impl Painter {
             .filter(|_| !self.split_hides_symbol(node))
         {
             let image = node
-                .children()
-                .into_iter()
-                .filter_map(|id| walk.scene.kernel.node(id))
-                .find(|n| n.node_type == exact_kernel::NodeType::Image);
+                .child_nodes()
+                .find(|n| n.node_type == NodeType::Image && n.style.display != Display::None);
             let tint = if layout.symbol_style.mask.has(StyleId::TintColor) {
                 layout
                     .symbol_style

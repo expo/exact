@@ -7,7 +7,7 @@
 
 use crate::scratch::Scratch;
 use crate::source::{boxed, NoData, Source};
-use exact_kernel::{Kernel, StyleId};
+use exact_kernel::{Kernel, LineHeight, RowValue, StyleId};
 use exact_plan::Plan;
 use exact_runner::Runner;
 
@@ -126,8 +126,8 @@ fn a_type_token_writes_only_its_longhands() {
     assert!(!body.style.mask.has(StyleId::FontStyle));
     assert!(body.style.written.has(StyleId::LineHeight), "written rows");
     assert_eq!(
-        format!("{:?}", body.computed(StyleId::LineHeight)),
-        "LineHeight(Number(1.35))"
+        body.computed(StyleId::LineHeight),
+        RowValue::LineHeight(LineHeight::Number(f64::from(1.35f32)))
     );
     assert_ne!(
         body.style.font_family, 0,
@@ -151,12 +151,12 @@ fn a_type_token_writes_only_its_longhands() {
     );
     // A token that varies: each text reads its own tuple's.
     assert_eq!(
-        format!("{:?}", node(&r, "dense").computed(StyleId::LineHeight)),
-        "LineHeight(Number(1.2))"
+        node(&r, "dense").text_style().line_height,
+        LineHeight::Number(f64::from(1.2f32))
     );
     assert_eq!(
-        format!("{:?}", node(&r, "roomy").computed(StyleId::LineHeight)),
-        "LineHeight(Number(1.5))"
+        node(&r, "roomy").text_style().line_height,
+        LineHeight::Number(1.5)
     );
     // Bold Text: a system family under a type token steps, an authored
     // weight included; a named family is left alone (D12.3).
@@ -173,17 +173,14 @@ fn a_type_token_writes_only_its_longhands() {
     assert_eq!(set, 3, "size, leading and family of the one text");
     assert!(receipt.layout_invalidated);
     let body = node(&r, "body");
-    assert_eq!(
-        format!("{:?}", body.computed(StyleId::LineHeight)),
-        "LineHeight(Number(1.5))"
-    );
+    assert_eq!(body.text_style().line_height, LineHeight::Number(1.5));
 }
 
 /// A family token resolves to the stack the compiler declared for it, by
 /// its members as the compiler reads them: an undotted name too (never an
 /// installed family named for the token), a quoted generic as a family,
-/// `-apple-system` as `system-ui`. A name computed at run time that varies
-/// is refused on a node whose children would inherit it.
+/// `-apple-system` as its own member kind. A name computed at run time that
+/// varies is refused on a node whose children would inherit it.
 #[test]
 fn a_family_token_is_the_stack_the_compiler_declared() {
     let view = "component App\n  state chosen = \"family.vary\"\n  state choice = \"face\"\n  action flip\n    choice = \"Georgia\"\n  view\n    column\n      button testId=\"flip\" press=flip\n        text \"Flip\"\n      text \"Switch\" testId=\"switch\" color=\"ink2\" font-family=choice\n      text \"Face\" testId=\"face\" font-family=\"face\"\n      text \"Quoted\" testId=\"quoted\" font-family=\"family.quoted\"\n      text \"Apple\" testId=\"apple\" font-family=\"family.apple\"\n      text \"Upper\" testId=\"upper\" font=\"type.upper\"\n      column testId=\"container\" font-family=chosen\n        text \"Inner\"\n      column testId=\"choice\" font-family=chosen\n        if true\n          text \"In a choice\"\n";
@@ -200,7 +197,11 @@ fn a_family_token_is_the_stack_the_compiler_declared() {
         quoted >= 8 && quoted < stacks,
         "a quoted generic is a family: {quoted}"
     );
-    assert_eq!(node(&r, "apple").style.font_family, 0, "system-ui");
+    let apple = node(&r, "apple").style.font_family;
+    assert!(
+        apple >= 8 && apple < stacks && apple != quoted,
+        "`-apple-system` is its own stack: {apple}"
+    );
     assert!(
         node(&r, "upper").style.mask.has(StyleId::FontSize),
         "a text style in capitals"

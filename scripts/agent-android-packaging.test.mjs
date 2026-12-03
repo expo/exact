@@ -5,19 +5,40 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, wr
 import {tmpdir} from 'node:os';
 import {basename, resolve} from 'node:path';
 import {androidJavaEnv, androidSdk, androidSdkPackages, extensionArgs, composeArgs, loadAlignment} from './agent-android.mjs';
-import {manifestFragment} from './android-manifest.mjs';
-import {ANDROID_TARGET, androidBakeLibraryName, androidToolchainEnv, stageAndroidBake} from './android-abi.mjs';
+import {assembleWithManifestPermissions, manifestFragment} from './android-manifest.mjs';
+import {ANDROID_TARGET, androidBakeLibraryName, androidLocaleFilterArgs, androidLocaleFilters, androidSeparateBake, androidToolchainEnv, assertAndroidReleaseReceipt, stageAndroidBake} from './android-abi.mjs';
 
 test('Gradle receives one permission across the app, a grant and a bound package', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-apk-permission-'));
   try {
     const foreground = 'android.permission.FOREGROUND_SERVICE', capture = 'android.permission.DETECT_SCREEN_CAPTURE';
-    const app = { dir, name: 'capture', target: dir, manifest: { host: { android: { permissions: [foreground, capture] } } } };
+    const app = { dir, name: 'capture', target: dir, manifest: { app: { id: 'dev.exact.capture' }, host: { android: { permissions: [foreground, capture] } } } };
     const bound = [{ extension: 'fixture', className: 'fixture.Module', dirs: [dir], manifest: { permissions: [foreground] } }];
     writeFileSync(resolve(dir, 'compat.json'), JSON.stringify({ reach: { android: [foreground] } }));
     const args = extensionArgs(app, dir, [], bound, null, true);
     expect(args.filter(arg => arg.startsWith('-Ppermissions='))).toEqual([`-Ppermissions=${capture},${foreground}`]);
+    expect(args.filter(arg => arg.startsWith('-PlocaleFilters='))).toEqual([]);
+    writeFileSync(resolve(dir, 'compat.json'), JSON.stringify({ reach: { android: [foreground], locales: ['fr', 'zh'] } }));
+    expect(extensionArgs(app, dir, [], bound, null, true).filter(arg => arg.startsWith('-PlocaleFilters=')))
+      .toEqual(['-PlocaleFilters=en,fr,zh,b+zh+CN,b+zh+HK,b+zh+TW']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Android locale filters derive from strings/ plus en, map legacy/Chinese AAPT2 configs, and honour host.android.locales', () => {
+  expect(androidLocaleFilters('en')).toEqual(['en']);
+  expect(androidLocaleFilters('pt-br')).toEqual(['b+pt+BR']);
+  expect(androidLocaleFilters('id')).toEqual(['id', 'in']);
+  expect(androidLocaleFilters('he')).toEqual(['he', 'iw']);
+  expect(androidLocaleFilters('zh')).toEqual(['zh', 'b+zh+CN', 'b+zh+HK', 'b+zh+TW']);
+  expect(androidLocaleFilters('zh-hans')).toEqual(['b+zh+Hans', 'b+zh+CN']);
+  expect(androidLocaleFilters('zh-hant')).toEqual(['b+zh+Hant', 'b+zh+TW', 'b+zh+HK']);
+  expect(androidLocaleFilters('zh-Hans-CN')).toEqual(['b+zh+Hans+CN', 'b+zh+CN']);
+  expect(androidLocaleFilterArgs({}, null)).toEqual([]);
+  expect(androidLocaleFilterArgs({}, { locales: ['en'] })).toEqual(['-PlocaleFilters=en']);
+  expect(androidLocaleFilterArgs({}, { locales: ['en', 'es', 'pt-BR'] })).toEqual(['-PlocaleFilters=en,es,b+pt+BR']);
+  expect(androidLocaleFilterArgs({ host: { android: { locales: ['en', 'zh-CN'] } } }, { locales: ['en', 'fr'] }))
+    .toEqual(['-PlocaleFilters=en,b+zh+CN']);
+  expect(androidLocaleFilterArgs({ host: { android: { locales: [] } } }, { locales: ['en', 'fr'] })).toEqual([]);
 });
 
 test('Compose follows the plan and the Kotlin source directories Gradle compiles', () => {
@@ -45,11 +66,62 @@ test('Compose follows the plan and the Kotlin source directories Gradle compiles
 });
 
 test('only development-trust APKs at the dev profile request shrink-only packaging', async () => {
-  const {developmentApkArgs} = await import('./agent-android.mjs');
+  const {developmentApkArgs, androidProduction} = await import('./agent-android.mjs');
   expect(developmentApkArgs(true, 'host-dev', false)).toEqual(['-PdevelopmentApk=1']);
-  expect(developmentApkArgs(true, 'release', false)).toEqual([]);
+  for (const profile of ['release', 'balanced', 'size']) expect(developmentApkArgs(true, profile, false)).toEqual([]);
   expect(developmentApkArgs(false, 'host-dev', false)).toEqual([]);
   expect(developmentApkArgs(true, 'host-dev', true)).toEqual([]);
+
+  expect(androidProduction({manifest: {}})).toEqual({optimize: 'balanced', profile: 'balanced'});
+  expect(androidProduction({manifest: {host: {android: {optimize: 'speed'}}}})).toEqual({optimize: 'speed', profile: 'release'});
+  expect(androidProduction({manifest: {host: {android: {optimize: 'size'}}}})).toEqual({optimize: 'size', profile: 'size'});
+  expect(androidProduction({manifest: {host: {android: {optimize: 'size'}}}}, 'speed')).toEqual({optimize: 'speed', profile: 'release'});
+  expect(androidProduction({manifest: {game: {entry: 'game.rs'}}})).toEqual({optimize: 'speed', profile: 'release'});
+  expect(() => androidProduction({manifest: {game: {entry: 'game.rs'}}}, 'balanced')).toThrow(/games cannot optimize for balanced/);
+  expect(() => androidProduction({manifest: {game: {entry: 'game.rs'}, host: {android: {optimize: 'size'}}}})).toThrow(/games cannot optimize for size/);
+  expect(() => androidProduction({manifest: {}}, 'fast')).toThrow(/--optimize is speed, size or balanced/);
+});
+
+test('a signed release embeds the bake unless this build requests --split-bake', () => {
+  const release = { EXACT_UPDATE_TRUST: 'production', EXACT_KEYSTORE: 'upload.jks' };
+  for (const profile of ['release', 'balanced', 'size']) {
+    expect(androidSeparateBake(release, profile)).toBe(false);
+    expect(androidSeparateBake(release, profile, true)).toBe(true);
+  }
+  expect(() => androidSeparateBake({ ...release, EXACT_KEYSTORE: undefined }, 'balanced', true)).toThrow('--split-bake');
+  expect(() => androidSeparateBake({ ...release, EXACT_UPDATE_TRUST: 'development' }, 'balanced', true)).toThrow('--split-bake');
+  expect(() => androidSeparateBake(release, 'host-dev', true)).toThrow('--split-bake');
+  expect(androidSeparateBake({}, 'host-dev')).toBe(true);
+});
+
+test('production signing requires a published sequence or explicit genesis after manifest analysis', () => {
+  const analysis = {trust:'production', analysis:true, seq:null, genesis:false, entryDigest:null};
+  const check = (embedded, preliminary = false, level = 'A') => assertAndroidReleaseReceipt({inputs:{store:{L:level}}, embedded}, preliminary);
+  expect(() => check(analysis, true)).not.toThrow();
+  expect(() => check(analysis)).toThrow('authenticated publisher receipt');
+  expect(() => check({...analysis, analysis:false, seq:1})).toThrow('authenticated publisher receipt');
+  expect(() => check({trust:'production', seq:1, entryDigest:'a'.repeat(64)})).not.toThrow();
+  for (const level of ['0', 'A']) expect(() => check({trust:'production', seq:0, genesis:true}, false, level)).not.toThrow();
+  expect(() => check({trust:'production', seq:0, genesis:true, entryDigest:'invalid'})).toThrow('authenticated publisher receipt');
+  expect(() => check({trust:'development', seq:0, genesis:true}, true)).toThrow('production bake');
+});
+
+test('Gradle signs only when every ABI agrees with the manifest and checks the final merge', () => {
+  const manifest = ':app:writeReleaseManifestPermissions', sign = ':app:bundleRelease', calls = [];
+  const gradle = tasks => { calls.push(tasks); return true; };
+  const receipt = (target, permissions) => ({compat:{target, inputs:{androidLinked:{permissions}}}});
+  const internet = ['android.permission.INTERNET'], names = JSON.stringify(internet);
+  const options = { names, mergedPermissions:() => names, bakes:[receipt(ANDROID_TARGET, internet), receipt('x86_64-linux-android', [])] };
+  expect(() => assembleWithManifestPermissions(gradle, sign, options)).toThrow('x86_64-linux-android');
+  expect(calls.splice(0)).toEqual([[manifest]]);
+
+  options.bakes[1] = receipt('x86_64-linux-android', internet);
+  expect(assembleWithManifestPermissions(gradle, sign, {...options, analysis:true})).toBeUndefined();
+  expect(calls.splice(0)).toEqual([[manifest]]);
+  expect(assembleWithManifestPermissions(gradle, sign, options)).toBe(true);
+  expect(calls.splice(0)).toEqual([[manifest], [manifest, sign]]);
+  const merges = [names, '[]'];
+  expect(() => assembleWithManifestPermissions(gradle, sign, {...options, mergedPermissions:() => merges.shift()})).toThrow('changed during packaging');
 });
 
 test('an APK carries each GPU library the bake built, by the name Cargo gave it, unstripped (#306)', async () => {
@@ -86,19 +158,24 @@ test('an APK carries each GPU library the bake built, by the name Cargo gave it,
 
 const releaseJavaEnv = androidJavaEnv(process.env);
 const releaseSdk = androidSdk(process.env);
-test.skipIf(!(process.env.ANDROID_NDK_HOME && existsSync(process.env.ANDROID_NDK_HOME)) && !existsSync(resolve(releaseSdk, 'ndk')))('a development APK data image maps each edited blob at 16-byte alignment', () => {
+test.skipIf(!(process.env.ANDROID_NDK_HOME && existsSync(process.env.ANDROID_NDK_HOME)) && !existsSync(resolve(releaseSdk, 'ndk')))('an Android data image maps each verified blob at 16-byte alignment and refuses stale files', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-android-data-'));
   try {
     mkdirSync(resolve(dir, 'plans'));
-    const blobs = {'app.plan': 'initial contract', 'compat.json': '{"inputs":{"hermesBytecode":99}}',
-      'app.hbc': 'initial module', 'plans/Some-Widget.plan': 'widget plan'};
-    const gpuName = 'libExactBaked.so';
-    const gpu = resolve(dir, gpuName);
+    const widget = 'plans/Some-Widget.plan';
+    const blobs = {'app.plan': 'initial contract', 'app.hbc': 'initial module', [widget]: 'widget plan'};
+    const gpuName = 'libExactBaked.so', gpu = resolve(dir, gpuName);
+    const card = text => ({bytes:Buffer.byteLength(text), sha256:createHash('sha256').update(text).digest('hex')});
+    let compat;
     const link = () => stageAndroidBake(dir, dir, androidToolchainEnv(), ANDROID_TARGET, [{ kind: 'Some-Widget' }],
-      androidBakeLibraryName(existsSync(gpu) ? [gpuName] : []));
+      androidBakeLibraryName(existsSync(gpu) ? [gpuName] : []), compat);
     const stage = () => {
-      blobs['app.module.json'] = JSON.stringify({ module: { file: 'app.hbc', bytes: blobs['app.hbc'].length,
-        sha256: createHash('sha256').update(blobs['app.hbc']).digest('hex') } });
+      blobs['app.module.json'] = JSON.stringify({module:{file:'app.hbc', ...card(blobs['app.hbc'])}});
+      const assets = [widget, 'app.hbc', 'app.module.json'].map(file => ({
+        name:file === widget ? file : 'typescript/' + file, ...card(blobs[file]),
+      }));
+      compat = {inputs:{hermesBytecode:99}, embedded:{plan:card(blobs['app.plan']), assets}};
+      blobs['compat.json'] = JSON.stringify(compat);
       for (const [file, bytes] of Object.entries(blobs)) writeFileSync(resolve(dir, file), bytes);
       return link();
     };
@@ -117,6 +194,12 @@ test.skipIf(!(process.env.ANDROID_NDK_HOME && existsSync(process.env.ANDROID_NDK
     }
     expect(image.includes('initial contract')).toBe(false);
     expect(image.includes('initial module')).toBe(false);
+    for (const file of ['app.plan', widget, 'app.module.json']) {
+      const stale = file === 'app.module.json' ? JSON.stringify({...JSON.parse(blobs[file]), appId:'older'}) : 'x'.repeat(blobs[file].length);
+      writeFileSync(resolve(dir, file), stale);
+      expect(link).toThrow(file + ' differs from the final bake receipt');
+      writeFileSync(resolve(dir, file), blobs[file]);
+    }
     rmSync(resolve(dir, 'app.hbc'));
     expect(link).toThrow('app.hbc');
     rmSync(resolve(dir, 'app.module.json'));
@@ -250,18 +333,19 @@ test.skipIf(process.platform !== 'darwin' || !releaseJavaEnv ||
       def android = gradle.rootProject.project(':app').extensions.getByName('android')
       def release = android.buildTypes.release
       println('EXACT_PACKAGING=' + groovy.json.JsonOutput.toJson([
-        minify: release.minifyEnabled, debuggable: release.debuggable,
-        lint: android.lint.checkReleaseBuilds, rules: release.proguardFiles.collect { it.name }]))
+        minify: release.minifyEnabled, shrinkResources: release.shrinkResources, debuggable: release.debuggable,
+        lint: android.lint.checkReleaseBuilds, locales: android.androidResources.localeFilters.toList().sort(),
+        rules: release.proguardFiles.collect { it.name }]))
     }`);
-    const graph = development => spawnSync(resolve(import.meta.dir, '../host/android/gradlew'), [
+    const graph = (development, extra = []) => spawnSync(resolve(import.meta.dir, '../host/android/gradlew'), [
       '--no-daemon', '--console=plain', '-I', init, '-m', ':app:assembleRelease',
       ...(development ? ['-PdevelopmentApk=1', '-PexactDevelopment=1'] : ['-PexactDevelopment=0']),
       '-PapplicationId=dev.exact.ci', '-PappName=CI', '-Papp=ci', `-PappDir=${dir}`,
-      `-PappBuildDir=${dir}/app`, `-PcanvasBuildDir=${dir}/canvas`, '--project-cache-dir', `${dir}/cache`,
+      `-PappBuildDir=${dir}/app`, `-PcanvasBuildDir=${dir}/canvas`, '--project-cache-dir', `${dir}/cache`, ...extra,
     ], {cwd:resolve(import.meta.dir, '../host/android'), encoding:'utf8', timeout:180000,
       env:{...releaseJavaEnv, ANDROID_HOME:releaseSdk}});
     for (const development of [false, true]) {
-      const result = graph(development);
+      const result = graph(development, development ? [] : ['-PlocaleFilters=en,b+zh+CN']);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(result.stdout).toContain(':app:minifyReleaseWithR8');
       expect(result.stdout).toContain(':canvas:compileReleaseKotlin');
@@ -269,11 +353,16 @@ test.skipIf(process.platform !== 'darwin' || !releaseJavaEnv ||
       else expect(result.stdout).toContain(':app:lintVitalRelease');
       const line = result.stdout.split('\n').find(line => line.startsWith('EXACT_PACKAGING='));
       const config = JSON.parse(line.slice('EXACT_PACKAGING='.length));
-      expect(config).toEqual({minify:true, debuggable:false, lint:!development,
+      expect(config).toEqual({minify:true, shrinkResources:true, debuggable:false, lint:!development,
+        locales: development ? [] : ['b+zh+CN', 'en'],
         rules:[...(development ? ['proguard-development.pro'] : []), expect.stringMatching(/^proguard-android-optimize\.txt(?:-.*)?$/), 'proguard-rules.pro']});
     }
     expect(readFileSync(resolve(import.meta.dir, '../host/android/app/proguard-development.pro'), 'utf8').trim())
       .toBe('-dontoptimize\n-dontobfuscate');
+    const keep = readFileSync(resolve(import.meta.dir, '../host/android/app/src/main/res/raw/exact_keep.xml'), 'utf8');
+    for (const res of ['@drawable/exact_notification', '@drawable/exact_playback_icon', '@raw/exact_activities', '@raw/exact_widgets', '@xml/exact_channels', '@string/exact_channel_*', '@raw/exact_channel_*', '@string/google_app_id']) {
+      expect(keep).toContain(res);
+    }
   } finally { rmSync(dir, {recursive:true, force:true}); }
 }, 600000);
 

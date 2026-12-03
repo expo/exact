@@ -63,18 +63,19 @@ mod trim;
 mod wide;
 
 pub(crate) use block::{apply as apply_block, publication_start, Blocks};
-pub use block::{BlockAxis, BlockMeasure, BlockShown, HostBlock};
+pub use block::{BlockAxis, BlockMeasure, BlockShown, BlockSpace, HostBlock};
 pub(crate) use cover::{
     apply as apply_cover, chain_changed as cover_chain_changed,
     children_changed as cover_children_changed, contributed_padding as cover_padding, is_room,
-    restyle as restyle_cover, room_moves, style_changed as cover_style_changed,
+    layout_hidden, restyle as restyle_cover, room_moves, style_changed as cover_style_changed,
 };
 pub use cover::{credited_edges, HostCover};
 pub use edge_bar::BarEdgeEffect;
 pub use keyboard::{Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, PairedSearch};
 pub use margins::OwnerMargins;
 pub use owner_update::{
-    decode_registration, encode_registration, BarRegion, OwnerChrome, OwnerUpdate, VerticalBarEdge,
+    decode_registration, encode_registration, BarRegion, Overscan, OwnerChrome, OwnerUpdate,
+    VerticalBarEdge,
 };
 pub use provenance::{Contribution, Operation};
 pub use regions::{RegionKind, ReservedRegion};
@@ -199,12 +200,13 @@ impl<'a> NodeRef<'a> {
     /// The node whose own row supplies `id` here: this node when it sets the
     /// row; for a row the schema marks inherited, the nearest logical ancestor
     /// that does; `None` when the initial value applies (LLP 1035.000 D1).
+    /// For line height this also names a text style inherited through a clear.
     /// Which rows have own values stays in `style.mask`, and which declarations the
     /// author wrote in `style.written`; this is where a computed value came
     /// from.
     pub fn source_of(&self, id: StyleId) -> Option<ViewId> {
         self.arena
-            .inherited_source(self.slot, id)
+            .provenance_source(self.slot, id)
             .map(|s| self.arena.local_id(s))
     }
 
@@ -328,44 +330,24 @@ impl<'a> NodeRef<'a> {
         runs
     }
 
-    /// Whether this is an image in a paragraph's text (LLP 1011.002): its
-    /// paragraph measures and places it.
-    pub fn is_inline_image(&self) -> bool {
-        self.arena.is_inline_image(self.slot)
-    }
-
-    /// The box an image in a paragraph's text reserves there, as its run
-    /// carries it (LLP 1011.002); `None` for any other node.
-    pub fn inline_box(&self) -> Option<crate::InlineBox> {
-        self.arena
-            .is_run_image(self.slot)
-            .then(|| crate::text::inline_box::inline_image(self.arena, self.slot).reserved)
-    }
-
-    /// [`Self::text_runs`]' text as it is read and copied (LLP 1011.002
-    /// D4): an image's `aria-label` in its run's place, nothing without one.
-    pub fn read_runs(&self) -> Vec<std::borrow::Cow<'a, str>> {
+    /// The node each of a paragraph's [`Self::text_runs`] is made from, in
+    /// their order: a text leaf, or an image in the text (LLP 1011.002).
+    /// Empty for a text input, whose runs are its own.
+    pub fn text_leaves(&self) -> Vec<ViewId> {
         let mut leaves = Vec::new();
         self.arena.text_leaves(self.slot, &mut leaves);
-        let arena = self.arena;
-        self.text_runs()
-            .into_iter()
-            .zip(leaves)
-            .map(|(run, leaf)| match run.inline {
-                Some(_)
-                    if arena.computed_source(leaf, StyleId::Visibility).visibility
-                        != crate::Visibility::Visible =>
-                {
-                    "".into()
-                }
-                Some(_) => arena
-                    .props(leaf)
-                    .str(PropId::AccessibilityLabel)
-                    .unwrap_or("")
-                    .into(),
-                None => run.text,
-            })
-            .collect()
+        for leaf in &mut leaves {
+            *leaf = self.arena.local_id(*leaf);
+        }
+        leaves
+    }
+
+    /// [`Self::text_runs`]' text as it is read and set in a title
+    /// (LLP 1011.002 D4): an image's `aria-label` in its run's place, and
+    /// nothing for an image that has none, is `aria-hidden` or is not
+    /// `visibility: visible`.
+    pub fn read_runs(&self) -> Vec<std::borrow::Cow<'a, str>> {
+        self.arena.read_runs(self.slot)
     }
 
     /// The scale this paragraph is drawn at, as its last layout chose it
@@ -427,6 +409,9 @@ pub struct Kernel {
     /// before this kernel's measurer measured any: a new one asks about
     /// every symbol again (`measure_symbols`).
     symbol_revision: Option<u64>,
+    /// The measurer's revision the kernel last measured UIKit's segmented controls under
+    /// (`Kernel::measure_segments`): a new one measures every group again.
+    segments_revision: Option<u64>,
     /// Paragraphs whose inline-image box changed outside a commit (`inline_image_resized`).
     pub(crate) inline_image_paragraphs: Vec<NodeKey>,
     /// This kernel as a holder of wide colours, for the table's sweep.
@@ -528,6 +513,7 @@ impl Kernel {
             detached: false,
             awaiting: Default::default(),
             symbol_revision: None,
+            segments_revision: None,
             inline_image_paragraphs: Vec::new(),
             wide: Default::default(),
         }
@@ -554,6 +540,7 @@ impl Kernel {
             self.layout = Some(Box::new(LayoutTree::rebuild(&mut self.arena)));
         }
         self.measure_symbols(true);
+        self.measure_segments();
         self.reopen_whole();
     }
 
@@ -1129,6 +1116,8 @@ impl Kernel {
         // Public arena cloning itself creates a fresh paragraph namespace;
         // rehydration is not the only way callers can fork authored state.
         let mut arena = self.arena.clone();
+        // What this kernel's measurer answered is not the new one's to give
+        arena.segment_measures.clear();
         let layout: Option<Box<dyn LayoutMirror>> = Some(Box::new(LayoutTree::rebuild(&mut arena)));
         let mut selectors = SelectorIndex::new();
         for slot in arena.iter_live() {
@@ -1152,6 +1141,7 @@ impl Kernel {
             detached: self.detached,
             awaiting: Default::default(),
             symbol_revision: None,
+            segments_revision: None,
             inline_image_paragraphs: Vec::new(),
             wide: Default::default(),
         }

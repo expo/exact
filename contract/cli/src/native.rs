@@ -387,9 +387,15 @@ pub fn android_entry(
             r#"include_str!(concat!(env!("OUT_DIR"), "/compat.json"))"#,
         )
     };
+    let admit_agent = std::fs::read_to_string(out_dir.join("compat.json"))
+        .ok()
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+        .is_none_or(|c| c["embedded"]["trust"].as_str() != Some("production"));
     android_source(
         &out_dir.join("baked.rs"),
-        &format!("fn exact_plan() -> &'static [u8] {{ {plan_bytes} }}\nfn exact_compat() -> &'static str {{ {compat_text} }}\n"),
+        &format!(
+            "fn exact_plan() -> &'static [u8] {{ {plan_bytes} }}\nfn exact_compat() -> &'static str {{ {compat_text} }}\nconst ADMIT_AGENT: bool = {admit_agent};\n"
+        ),
     )?;
     let text = match watched_rust_hatches(app_root, manifest, "android")? {
         Some(rust) => format!(
@@ -482,6 +488,25 @@ pub fn android_permissions(
     }
     permissions.sort_unstable();
     permissions
+}
+
+/// All Android permissions required by `plan` beyond `grantCeiling`:
+/// module-name-derived permissions (`android_permissions`) together with
+/// install-time permissions declared in bound Android packages'
+/// `manifest.permissions` and `app.json` `host.android.permissions`, plus the
+/// bound implementation `exact.json` paths read.
+pub fn android_required_permissions(
+    app_root: &Path,
+    plan: &exact_plan::Plan,
+    ceiling: Option<&str>,
+) -> Result<(Vec<String>, Vec<std::path::PathBuf>), String> {
+    let mut permissions: std::collections::BTreeSet<String> =
+        android_permissions(plan, ceiling, &app_text(app_root))
+            .into_iter()
+            .collect();
+    let manifest = packages::android_manifest_permissions(app_root, plan)?;
+    permissions.extend(manifest.permissions);
+    Ok((permissions.into_iter().collect(), manifest.files))
 }
 
 /// What the app's use of its module names declares to `target`'s platform
@@ -610,9 +635,10 @@ pub fn android_write_permissions(
     out
 }
 
-/// The app's source that can call a module name: its `.contract` and
-/// TypeScript files, and its data crate's Rust, where the generated binding
-/// names it in snake case.
+/// The app's source that can call a module name: every `.contract` file in
+/// its tree, its Rust, where the generated binding names it in snake case,
+/// and the scripts its data module imports. A script nothing imports, such
+/// as a stale `dist/*.js`, is not read, so it declares nothing.
 pub fn app_text(app_root: &Path) -> String {
     fn walk(dir: &Path, out: &mut String) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -623,10 +649,7 @@ pub fn app_text(app_root: &Path) -> String {
                 if !(name.starts_with('.') || name == "node_modules" || name == "target") {
                     walk(&path, out);
                 }
-            } else if [".contract", ".ts", ".rs"]
-                .iter()
-                .any(|e| name.ends_with(e))
-            {
+            } else if name.ends_with(".contract") || name.ends_with(".rs") {
                 out.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
                 out.push('\n');
             }
@@ -634,6 +657,7 @@ pub fn app_text(app_root: &Path) -> String {
     }
     let mut out = String::new();
     walk(app_root, &mut out);
+    out.push_str(&crate::sources::data::script_text(app_root));
     out
 }
 

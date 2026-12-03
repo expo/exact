@@ -1,8 +1,9 @@
 // Shared elements on the web (LLP 1013.000 D7): CSS View Transitions, the
 // browser's own, for the commits that hand a `sharedElement` name from one
 // element to another. Loaded after first paint with presence-glue.js, by a
-// plan with a `-exact-layout-transition` (rt.js `pr`), which a pair needs at one
-// end at least; until then a commit cuts.
+// plan that names a `sharedElement`, declares a route's own entrance or exit,
+// or calls `startViewTransition()` (pieces.js `useShared`); until then a
+// commit cuts.
 //
 // Before a commit's flush, the named elements inside each region or list
 // about to rerun are the possible leavers. If there are any, the commit's
@@ -134,7 +135,7 @@ function inspectEach(d) {
   const { a, b, rows, order, pure, list, key, prepared, sh, lazy } = d;
   if (!b) return {};
   // While this list still holds unadopted lazy SSR rows (`!r.s`), never write new item/index
-  // values before `adoptAll()` reads the server-rendered branch; fall back conservatively.
+  // values before its update adopts them (mount.js `each`), reading the server-rendered branch; fall back conservatively.
   if (lazy && [...rows.values()].some(r => !r.s)) return { ranges: [[a, b, false, false]], scopes: [], arrives: 1 };
   const untracked = Link.untracked ?? (f => f());
   const catchUp = Link.catchUp ?? (f => f());

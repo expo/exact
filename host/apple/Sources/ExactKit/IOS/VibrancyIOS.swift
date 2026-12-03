@@ -42,9 +42,18 @@ extension NodeView {
             else { presenter?.materialNodes.insert(id) }
         }
     }
-    func updateMaterial() {
+    /// Updates the material of a node that has one or asks for one (`materialRequest`). `always` updates any node,
+    /// which syncs a glass group's props on a node with no material too.
+    func syncMaterial(always: Bool = false) {
+        let request = materialRequest
+        if always || materialView != nil || request != nil { updateMaterial(request) }
+    }
+
+    func updateMaterial() { updateMaterial(materialRequest) }
+
+    /// `kind` is the node's `materialRequest`, which a caller may have read already
+    func updateMaterial(_ kind: String?) {
         defer { syncGlassSlot(); syncGlassGroup(); settleVibrancy(); syncScrollCorner() }
-        let kind = materialRequest
         let supported = kind != nil
         let interactive = Materials.glass(kind) && glassInteracts
         if materialKind != (supported ? kind : nil) {
@@ -196,6 +205,7 @@ extension NodeView {
         if v.effect != effect { v.effect = effect }
         if v.frame != bounds { v.frame = bounds }
         if isParagraph {
+            promoteTextToBox()
             if let view = specs?.rasterView, view.superview !== v.contentView { v.contentView.addSubview(view) }
         } else if v.contentView.backgroundColor != .white {
             v.contentView.backgroundColor = .white

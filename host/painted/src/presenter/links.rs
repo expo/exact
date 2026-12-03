@@ -11,6 +11,13 @@ pub(super) type UrlOpener = Box<dyn Fn(&str) -> Result<(), String>>;
 pub(super) type FileViewer =
     Box<dyn Fn(&str, &str, Option<&[std::path::PathBuf; 3]>, &str) -> Result<(), String>>;
 
+/// A link that takes a press.
+pub(crate) struct PressLink {
+    pub(crate) owner: ViewId,
+    /// An inert or disabled link takes the press with no destination.
+    pub(crate) href: Option<String>,
+}
+
 impl<D: DataSource> Presenter<D> {
     /// Use the window's default browser, mail app or dialer for external links.
     pub fn set_url_opener(&mut self, open: impl Fn(&str) -> Result<(), String> + 'static) {
@@ -26,60 +33,141 @@ impl<D: DataSource> Presenter<D> {
         self.file_viewer = Some(Box::new(open));
     }
 
-    /// The target a press at `(x, y)` on `hit` follows: the link run under
-    /// the point in a painted paragraph, else the nearest `href` at or above
-    /// the hit node. A link or run that has its own `press` handler runs that
-    /// handler instead of following `href`, as on the web and Apple hosts.
-    pub(crate) fn link_at(&self, hit: ViewId, x: f32, y: f32) -> Option<String> {
+    /// The link under the point in a painted paragraph, else the nearest
+    /// `href` at or above the hit. A link's own handler takes precedence.
+    pub(crate) fn link_at(&self, hit: ViewId, point: Option<(f32, f32)>) -> Option<PressLink> {
         let kernel = self.host.kernel();
         let node = kernel.node(hit)?;
-        if node.node_type == NodeType::Text {
-            if let Some(run) = self.run_link_target(hit, x, y) {
-                return run;
-            }
+        if let Some(run) = point
+            .filter(|_| node.node_type == NodeType::Text)
+            .and_then(|(x, y)| self.run_link_target(hit, x, y))
+        {
+            return run;
         }
         let mut at = Some(hit);
         while let Some(id) = at {
             let node = kernel.node(id)?;
             if let Some(href) = node.props.link() {
-                return (!self
-                    .host
-                    .runner()
-                    .handlers_of(id)
-                    .contains(&EventKind::Press))
-                .then(|| href.to_string());
+                return self
+                    .unhandled_href(id, href)
+                    .map(|href| self.press_link(id, hit, href));
             }
             at = node.parent;
         }
         None
     }
 
+    /// A link activated directly by a key, bar item or accessibility action.
+    pub(super) fn link_on(&self, id: ViewId) -> Option<PressLink> {
+        let node = self.host.kernel().node(id)?;
+        let href = self.unhandled_href(id, node.props.link()?)?;
+        Some(self.press_link(id, id, href))
+    }
+
+    fn unhandled_href<'a>(&self, id: ViewId, href: &'a str) -> Option<&'a str> {
+        (!self
+            .host
+            .runner()
+            .handlers_of(id)
+            .contains(&EventKind::Press))
+        .then_some(href)
+    }
+
+    fn press_link(&self, owner: ViewId, hit: ViewId, href: &str) -> PressLink {
+        let kernel = self.host.kernel();
+        let disabled = std::iter::successors(kernel.node(hit), |node| {
+            node.parent.and_then(|parent| kernel.node(parent))
+        })
+        .any(|node| node.props.bool(PropId::Disabled) == Some(true));
+        let enabled = !disabled && !self.host.authored_visibility(hit).1;
+        PressLink {
+            owner,
+            href: enabled.then(|| href.to_owned()),
+        }
+    }
+
+    /// Whether the press reaches `target` before the link on its listener path.
+    pub(crate) fn link_listener(
+        &self,
+        hit: ViewId,
+        target: ViewId,
+        link: Option<&PressLink>,
+    ) -> bool {
+        let Some(link) = link else {
+            return true;
+        };
+        let kernel = self.host.kernel();
+        // A link run inside the hit paragraph takes the press at the paragraph.
+        if kernel
+            .node(link.owner)
+            .is_some_and(|node| node.node_type == NodeType::Text)
+            && self.is_inside(link.owner, hit)
+        {
+            return false;
+        }
+        let mut at = Some(hit);
+        while let Some(id) = at {
+            if id == link.owner {
+                return false;
+            }
+            if id == target {
+                return true;
+            }
+            at = kernel
+                .node(id)
+                .and_then(|node| self.kernel_listener_parent(&node));
+        }
+        true
+    }
+
+    /// The nearest `press` handler and the link to follow. A link with no
+    /// `press` of its own stops the press from reaching handlers above it on
+    /// the listener path.
+    pub(crate) fn press_targets(
+        &self,
+        hit: ViewId,
+        point: Option<(f32, f32)>,
+    ) -> (Option<ViewId>, Option<PressLink>) {
+        let link = self.link_at(hit, point);
+        let target = self
+            .handler_target(hit, EventKind::Press)
+            .filter(|&target| self.link_listener(hit, target, link.as_ref()));
+        (target, link)
+    }
+
+    pub(crate) fn follow_press_link(
+        &mut self,
+        from: ViewId,
+        link: PressLink,
+        now_ms: f64,
+    ) -> Option<ViewId> {
+        self.follow(from, &link.href?, now_ms);
+        Some(from)
+    }
+
     /// The glyph under a point in `id`'s painted paragraph, and its run's
     /// link: a Markdown run's own target, or an inline run's `href` (its
     /// leaf or an inline ancestor below the paragraph).
     pub(super) fn run_link(&self, id: ViewId, x: f32, y: f32) -> Option<String> {
-        self.run_link_target(id, x, y).flatten()
+        self.run_link_target(id, x, y).flatten()?.href
     }
 
-    fn run_link_target(&self, id: ViewId, x: f32, y: f32) -> Option<Option<String>> {
+    fn run_link_target(&self, id: ViewId, x: f32, y: f32) -> Option<Option<PressLink>> {
         let run = self.inline_run_at(id, x, y)?;
         let kernel = self.host.kernel();
         let node = kernel.node(id)?;
         if node.props.str(PropId::Markup) == Some("markdown") {
             let href = &self.paragraph(id)?.runs().get(run)?.href;
-            return (!href.is_empty()).then(|| Some(href.clone()));
+            return (!href.is_empty()).then(|| Some(self.press_link(id, id, href)));
         }
-        let mut at = inline_sources(&node).get(run).copied();
+        let hit = *node.text_leaves().get(run)?;
+        let mut at = Some(hit);
         while let Some(leaf) = at.filter(|leaf| *leaf != id) {
             let leaf = kernel.node(leaf)?;
             if let Some(href) = leaf.props.link() {
                 return Some(
-                    (!self
-                        .host
-                        .runner()
-                        .handlers_of(leaf.id)
-                        .contains(&EventKind::Press))
-                    .then(|| href.to_string()),
+                    self.unhandled_href(leaf.id, href)
+                        .map(|href| self.press_link(leaf.id, hit, href)),
                 );
             }
             at = leaf.parent;
@@ -114,25 +202,22 @@ impl<D: DataSource> Presenter<D> {
         let (px, py) = (px - content.0 - left, py - content.1);
         // The line whose box the point is in: from a little over the glyphs'
         // ascent above its baseline to their descent below it.
-        Some(
-            paragraph
-                .layout_runs()
-                .zip(paragraph.baselines())
-                .enumerate()
-                .filter(|(i, _)| lines.contains(i))
-                .map(|(_, line)| line)
-                .flat_map(|(line, baseline)| {
-                    line.glyphs
-                        .iter()
-                        .map(move |g| (g, *baseline, line.run_base))
-                })
-                .find(|(g, baseline, _)| {
-                    (g.x..g.x + g.w).contains(&px)
-                        && (baseline - g.font_size * 1.05..baseline + g.font_size * 0.35)
-                            .contains(&py)
-                })
-                .map(|(g, _, base)| g.run(base))?,
-        )
+        paragraph
+            .layout_runs()
+            .zip(paragraph.baselines())
+            .enumerate()
+            .filter(|(i, _)| lines.contains(i))
+            .map(|(_, line)| line)
+            .flat_map(|(line, baseline)| {
+                line.glyphs
+                    .iter()
+                    .map(move |g| (g, *baseline, line.run_base))
+            })
+            .find(|(g, baseline, _)| {
+                (g.x..g.x + g.w).contains(&px)
+                    && (baseline - g.font_size * 1.05..baseline + g.font_size * 0.35).contains(&py)
+            })
+            .map(|(g, _, base)| g.run(base))
     }
 
     pub(super) fn inline_hit(&self, id: ViewId, x: f32, y: f32) -> Option<ViewId> {
@@ -152,19 +237,28 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         let run = self.inline_run_at(id, x, y)?;
-        let mut at = inline_sources(&node).get(run).copied();
+        let mut at = node.text_leaves().get(run).copied();
         while let Some(leaf) = at.filter(|leaf| *leaf != id) {
             let leaf = kernel.node(leaf)?;
             if leaf.computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                 != exact_kernel::PointerEvents::None
                 && crate::paint::paints(kernel, leaf.id, None)
                 && (leaf.props.link().is_some()
+                    || leaf.props.str(PropId::ContextPopover).is_some()
+                    || leaf.props.str(PropId::Popovertarget).is_some()
+                    || exact_kernel::Invocation::of(kernel, &leaf).is_some()
                     || window_drag && leaf.style.mask.has(exact_kernel::StyleId::AppRegion)
-                    || self
-                        .host
-                        .runner()
-                        .handlers_of(leaf.id)
-                        .contains(&EventKind::Press))
+                    || self.host.runner().handlers_of(leaf.id).iter().any(|kind| {
+                        matches!(
+                            kind,
+                            EventKind::Press
+                                | EventKind::Contextmenu
+                                | EventKind::Hover
+                                | EventKind::Dblclick
+                                | EventKind::Pointerdown
+                                | EventKind::Pointerup
+                        )
+                    }))
             {
                 return Some(leaf.id);
             }
@@ -202,6 +296,49 @@ impl<D: DataSource> Presenter<D> {
         let paragraph = self.brush.inline_text.get(&parent)?;
         painted.id = id;
         painted.with_scroll_rect(paragraph.local_frame(id)?)
+    }
+
+    /// Each non-empty wrapped line fragment of inline node `id`, paired with a
+    /// glyph-aligned viewport aim point inside `inline_run_at`'s vertical band.
+    pub(super) fn inline_fragment_boxes(&self, id: ViewId) -> Vec<(PaintedBox, (f32, f32))> {
+        let kernel = self.host.kernel();
+        let Some(node) = kernel.node(id) else {
+            return Vec::new();
+        };
+        if node.node_type != NodeType::Text || !crate::paint::paints(kernel, id, None) {
+            return Vec::new();
+        }
+        let Some(parent) = self.inline_block(id) else {
+            return Vec::new();
+        };
+        let Some(parent_box) = self.boxes.iter().find(|b| b.id == parent) else {
+            return Vec::new();
+        };
+        let Some(paragraph) = self.brush.inline_text.get(&parent) else {
+            return Vec::new();
+        };
+        let font_size = node.computed_row(exact_kernel::StyleId::FontSize, |s| s.font_size);
+        let mapping = parent_box.scroll_mapping();
+        paragraph
+            .local_fragments(id)
+            .into_iter()
+            .filter(|(rect, _)| rect.2 > 0. && rect.3 > 0.)
+            .filter_map(|(local, baseline)| {
+                let mut painted = parent_box.clone();
+                painted.id = id;
+                let frag = painted.with_scroll_rect(local)?;
+                let aim = mapping
+                    .map(|m| {
+                        crate::placement::map(
+                            &m,
+                            local.0 + local.2 * 0.5,
+                            baseline - font_size * 0.35,
+                        )
+                    })
+                    .unwrap_or_else(|| frag.center());
+                Some((frag, aim))
+            })
+            .collect()
     }
 
     /// Follow `href` from `from`: a path naming a declared route navigates
@@ -322,22 +459,6 @@ impl<D: DataSource> Presenter<D> {
             Err(error) => Some(error),
         }
     }
-}
-
-fn inline_sources(node: &exact_kernel::NodeRef<'_>) -> Vec<ViewId> {
-    fn collect(node: &exact_kernel::NodeRef<'_>, out: &mut Vec<ViewId>) {
-        if node.props.str(PropId::Text).is_some() {
-            out.push(node.id);
-        } else {
-            let children = node.child_nodes();
-            for child in children.filter(|n| n.node_type == NodeType::Text && n.is_shown_run()) {
-                collect(&child, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    collect(node, &mut out);
-    out
 }
 
 #[cfg(test)]
@@ -463,10 +584,10 @@ component App
         }
     }
 
-    /// A `display: none` run makes no run: the run after it is its own
-    /// link's, not the hidden one's.
+    /// A `display: none` run makes no run, and an image in the text makes one
+    /// (LLP 1011.002): a link after either is hit as itself.
     #[test]
-    fn a_link_after_a_hidden_run_is_hit_as_itself() {
+    fn links_after_a_hidden_run_and_an_image_are_hit_as_themselves() {
         let (mut p, error) = Presenter::boot_with_fixture_fonts(
             &crate::test_plan(
                 r#"component App
@@ -476,6 +597,9 @@ component App
         text "A " href="/first"
         text "gone " href="/hidden" display="none"
         text "B" href="/second" testId="second"
+        image "app:/x.png" width=16 height=8
+        text "C" href="/third" testId="third"
+        text "D" href="/fourth"
 "#,
             ),
             (),
@@ -489,13 +613,20 @@ component App
         p.frame();
         let k = p.host.kernel();
         let node = k.node_by_key(k.find_by_test_id("line")[0]).unwrap();
-        let second = k.node_by_key(k.find_by_test_id("second")[0]).unwrap().id;
         let paragraph = p.paragraph(node.id).unwrap();
         let line = paragraph.layout_runs().next().unwrap();
-        let g = line.glyphs.iter().find(|g| g.run(line.run_base) == 1);
-        let g = g.unwrap();
-        let (x, y) = (g.x + g.w / 2., paragraph.baselines()[0] - 4.);
-        assert_eq!(p.hit(node.frame.x + x, node.frame.y + y), Some(second));
+        let (line_id, y) = (node.id, node.frame.y + paragraph.baselines()[0] - 4.);
+        // The image is run 2.
+        let links = [(1, "second"), (3, "third")].map(|(run, name)| {
+            let g = line.glyphs.iter().find(|g| g.run(line.run_base) == run);
+            let g = g.unwrap();
+            let id = k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id;
+            (name, id, node.frame.x + g.x + g.w / 2.)
+        });
+        for (name, id, x) in links {
+            assert_eq!(p.hit(x, y), Some(id), "{name}");
+            assert_eq!(p.run_link(line_id, x, y), Some(format!("/{name}")));
+        }
     }
 
     #[test]
@@ -870,6 +1001,171 @@ component App
     }
 
     #[test]
+    fn a_link_takes_the_press_without_notifying_ancestors() {
+        let plan = crate::test_plan(
+            r#"component App
+  state outer = 0
+  state inner = 0
+  state destination = "https://example.com/before-focus"
+  action outside
+    outer = outer + 1
+  action inside
+    inner = inner + 1
+  action checked(v: bool)
+    inner = v ? 1 : 0
+  action moved(dx: number, dy: number)
+    inner = inner + dx
+  action focused
+    destination = "https://example.com/focused"
+  view
+    column
+      text "Actions" aria-actions="plain" testId="actions"
+      column press=outside -exact-press-opacity=0.5
+        link href="https://example.com/plain" id="plain" testId="plain" height=40 -exact-press-opacity=0.5
+          text "Plain"
+        text press=outside
+          text "Inline" href="https://example.com/inline" testId="inline"
+        text "[Markdown](https://example.com/markdown)" markup="markdown" press=outside testId="markdown"
+        link href="https://example.com/wrapped" height=40
+          column press=inside testId="wrapped" height=40 -exact-press-opacity=0.5
+            text "Inside"
+        column disabled=true
+          link href="https://example.com/disabled" testId="disabled" height=40
+            text "Disabled"
+        link href="https://example.com/checkbox"
+          input type="checkbox" change=checked testId="checkbox"
+        button "Button" testId="button" height=40
+        box pan=moved
+          link href=destination focus=focused testId="focused" height=40
+"#,
+        );
+        let mut results = Vec::new();
+        for (name, inputs, expected) in [
+            (
+                "plain",
+                &[
+                    "tap", "point", "finger", "mouse", "Enter", "access", "custom",
+                ][..],
+                (true, 0., 0.),
+            ),
+            (
+                "inline",
+                &["tap", "point", "finger", "mouse", "Enter"][..],
+                (true, 0., 0.),
+            ),
+            (
+                "markdown",
+                &["point", "finger", "mouse"][..],
+                (true, 0., 0.),
+            ),
+            (
+                "wrapped",
+                &["tap", "point", "finger", "mouse"][..],
+                (true, 0., 1.),
+            ),
+            (
+                "disabled",
+                &["tap", "point", "finger", "mouse", "Enter"][..],
+                (false, 0., 0.),
+            ),
+            ("checkbox", &["mouse"][..], (false, 0., 1.)),
+            ("button", &["tap", "point"][..], (false, 1., 0.)),
+            ("focused", &["mouse"][..], (true, 0., 0.)),
+        ] {
+            for &input in inputs {
+                let (mut p, error) = Presenter::boot_with_fixture_fonts(
+                    &plan,
+                    (),
+                    (400., 300.),
+                    1.,
+                    std::path::PathBuf::new(),
+                    PainterChoice::Cpu,
+                )
+                .unwrap();
+                assert!(error.is_none(), "{error:?}");
+                let node = |p: &Presenter<()>, id| {
+                    let k = p.host.kernel();
+                    k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id
+                };
+                let id = node(&p, name);
+                let url = format!("https://example.com/{name}");
+                let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                let seen = opened.clone();
+                p.set_url_opener(move |url| {
+                    seen.borrow_mut().push(url.to_owned());
+                    Ok(())
+                });
+                p.frame();
+                let (x, y) = match name {
+                    "inline" => p.inline_fragment_boxes(id)[0].1,
+                    "markdown" => link(&mut p, name, &url),
+                    _ => p.box_of(id).unwrap().center(),
+                };
+                match input {
+                    "tap" => {
+                        p.tap(id).unwrap();
+                    }
+                    "point" => {
+                        p.press_at(x, y, 0.);
+                    }
+                    "finger" | "mouse" => {
+                        p.agent_finger(input == "finger");
+                        p.pointer_down(x, y, 0.).unwrap();
+                        if name == "focused" {
+                            assert_ne!(p.focus, Some(id));
+                        }
+                        p.pointer_up(x, y, 10.).unwrap();
+                    }
+                    "Enter" => {
+                        p.set_focus(Some(id), 0.);
+                        p.key_down("Enter", 10.);
+                    }
+                    "access" | "custom" => {
+                        p.reader_access(1.0, false).unwrap();
+                        let view = if input == "custom" {
+                            node(&p, "actions")
+                        } else {
+                            id
+                        };
+                        let access = p
+                            .access_told()
+                            .iter()
+                            .find(|n| n.view == view)
+                            .unwrap_or_else(|| {
+                                panic!("{name} via {input}: view {view} is not exposed")
+                            })
+                            .id;
+                        assert!(if input == "custom" {
+                            p.access_custom_action(access, id, 0.)
+                        } else {
+                            p.access_act(access, super::super::access::act::CLICK, 0., 0.)
+                        });
+                    }
+                    _ => unreachable!(),
+                }
+                let opened = opened.borrow();
+                let want: &[_] = if expected.0 {
+                    std::slice::from_ref(&url)
+                } else {
+                    &[]
+                };
+                let run = p.host.runner();
+                if opened.as_slice() != want
+                    || run.slot("outer") != Some(&exact_plan::Value::Number(expected.1))
+                    || run.slot("inner") != Some(&exact_plan::Value::Number(expected.2))
+                {
+                    results.push(format!(
+                        "{name} via {input}: opened {opened:?}, outer {:?}, inner {:?}",
+                        run.slot("outer"),
+                        run.slot("inner"),
+                    ));
+                }
+            }
+        }
+        assert!(results.is_empty(), "{}", results.join("\n"));
+    }
+
+    #[test]
     fn external_route_policy_restricts_open_launch_and_agent_type_but_allows_in_app_links() {
         let source = r#"routes nav external=none fallback=notifUnknown
   home "/"
@@ -946,5 +1242,177 @@ component App
         let refused = p2.open_location("/secret", 10.).expect("refused");
         assert!(refused.contains("route `secret`"), "{refused}");
         assert_eq!(p2.host.router_op().unwrap().url, "/");
+    }
+
+    #[test]
+    fn wrapped_inline_tap_and_contextmenu_aim_at_a_live_line_fragment() {
+        struct NoopSurface;
+        impl super::top::SurfacePainter for NoopSurface {
+            fn record(
+                &mut self,
+                _: (f32, f32),
+                _: f32,
+                _: &mut dyn FnMut(&mut dyn crate::paint::Backend),
+            ) -> Vec<u32> {
+                Vec::new()
+            }
+        }
+
+        // #2712: pressable inline text run that wraps from the end of line 1 to the start of line 2,
+        // leaving its union bounding-box center outside its glyphs.
+        let wrap_tap = r#"component Wraplink
+  state opened = false
+  action open
+    opened = true
+  view
+    column testId="root" padding=24 gap=16 width=320
+      p font-size=14 line-height="18px" margin=0
+        text "Add your details in one step by "
+        text "entering the long link text here" text-decoration="underline" press=open testId="inlineLink"
+        text "."
+      text (opened ? "opened" : "closed") testId="result"
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(wrap_tap),
+            (),
+            (320., 300.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let link = p
+            .host
+            .kernel()
+            .node_by_key(p.host.kernel().find_by_test_id("inlineLink")[0])
+            .unwrap()
+            .id;
+        let frags = p.inline_fragment_boxes(link);
+        assert!(
+            frags.len() >= 2,
+            "expected wrapped link across >=2 lines, got {}",
+            frags.len()
+        );
+        p.tap(link).expect("wrapped inline link tap must succeed");
+        let result = p
+            .host
+            .kernel()
+            .node_by_key(p.host.kernel().find_by_test_id("result")[0])
+            .unwrap()
+            .id;
+        assert_eq!(
+            p.host
+                .kernel()
+                .node(result)
+                .unwrap()
+                .props
+                .str(PropId::Text),
+            Some("opened")
+        );
+
+        // #2692: wrapped inline contextmenu run (both with nested pressable words and standalone
+        // contextmenu-only inline text without press handlers) under Android surface-window mode.
+        let wrap_ctx = r#"component App
+  state held = ""
+  state picked = ""
+  action hold(id: string)
+    held = id
+  action pick(word: string)
+    picked = word
+  view
+    column padding=24 gap=12 width=260 testId="root"
+      text font-size=19 line-height=1.75
+        text contextmenu=hold("s1") testId="sentence"
+          for w, i in ["Maya", "used", "to", "give", "up", "on", "books", "after", "a", "few", "pages"] key=i
+            text w press=pick(w) testId=`w${i}`
+            text " "
+        text " Then a friend told her to read for only ten minutes a day."
+      text font-size=16 line-height=1.6
+        text "Prefix text before a "
+        text "standalone wrapped contextmenu inline run" contextmenu=hold("s2") testId="solo"
+        text " suffix."
+      text held testId="held"
+"#;
+        let (mut p2, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(wrap_ctx),
+            (),
+            (300., 500.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p2.serve_windows(Box::new(NoopSurface));
+        p2.frame();
+
+        let sentence = p2
+            .host
+            .kernel()
+            .node_by_key(p2.host.kernel().find_by_test_id("sentence")[0])
+            .unwrap()
+            .id;
+        assert!(p2.inline_fragment_boxes(sentence).len() >= 2);
+        p2.contextmenu(sentence, None)
+            .expect("wrapped sentence contextmenu must succeed");
+        let held = p2
+            .host
+            .kernel()
+            .node_by_key(p2.host.kernel().find_by_test_id("held")[0])
+            .unwrap()
+            .id;
+        assert_eq!(
+            p2.host.kernel().node(held).unwrap().props.str(PropId::Text),
+            Some("s1")
+        );
+
+        let solo = p2
+            .host
+            .kernel()
+            .node_by_key(p2.host.kernel().find_by_test_id("solo")[0])
+            .unwrap()
+            .id;
+        assert!(p2.inline_fragment_boxes(solo).len() >= 2);
+        p2.contextmenu(solo, None)
+            .expect("standalone wrapped contextmenu inline run must succeed");
+        assert_eq!(
+            p2.host.kernel().node(held).unwrap().props.str(PropId::Text),
+            Some("s2")
+        );
+
+        // A genuinely covered wrapped inline run is still refused.
+        let covered = r##"component Covered
+  state opened = false
+  action open
+    opened = true
+  view
+    box position="relative" width=260 height=200
+      p font-size=14 line-height="18px" margin=0
+        text "Add your details in one step by "
+        text "entering the long link text here" press=open testId="inlineLink"
+        text "."
+      box position="absolute" inset=0 background-color="#000"
+"##;
+        let (mut p3, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(covered),
+            (),
+            (260., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p3.frame();
+        let blocked = p3
+            .host
+            .kernel()
+            .node_by_key(p3.host.kernel().find_by_test_id("inlineLink")[0])
+            .unwrap()
+            .id;
+        let err = p3.tap(blocked).unwrap_err();
+        assert!(err.contains("covered or not hit"), "{err}");
     }
 }

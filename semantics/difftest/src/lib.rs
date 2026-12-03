@@ -104,19 +104,43 @@ pub struct Prepared {
 }
 
 /// Compile a case's program: by its file when it has one (its `use`s
-/// resolve), else as a text.
+/// resolve), else as a text. A file's error is every independent refusal,
+/// one per line, as `contract build` prints them: the first alone can be
+/// a consequence of a later one.
 pub fn compile(case: &Case) -> Result<exact_plan::Plan, String> {
     match &case.path {
-        Some(p) => contract::compile_path_source(p, &case.source),
-        None => contract::compile(&case.source),
+        Some(p) => contract::compile_path_source_all(p, &case.source, false)
+            .map(|(plan, _)| plan)
+            .map_err(|refusals| {
+                let lines: Vec<String> = refusals.iter().map(ToString::to_string).collect();
+                lines.join("\n")
+            }),
+        None => contract::compile(&case.source).map_err(|e| e.to_string()),
     }
-    .map_err(|e| e.to_string())
 }
 
 /// Compile a case, run it on the runner, and emit its Lean half as the
 /// `def` named `p<index>`.
 pub fn prepare(case: &Case, index: usize) -> Result<Prepared, Verdict> {
-    let plan = compile(case).map_err(Verdict::Refused)?;
+    prepare_with(case, index, None)
+}
+
+/// A case's plan: `plan`, which a caller compiled from the case's own
+/// source and path, else that compile.
+pub(crate) fn plan_of(
+    case: &Case,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<exact_plan::Plan, String> {
+    plan.map_or_else(|| compile(case), |plan| Ok(plan.clone()))
+}
+
+/// [`prepare`] over `plan` ([`plan_of`]).
+pub fn prepare_with(
+    case: &Case,
+    index: usize,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<Prepared, Verdict> {
+    let plan = plan_of(case, plan).map_err(Verdict::Refused)?;
     let name = format!("p{index}");
     let program = match &case.path {
         Some(p) => contract::lean::lean_path(p, &name),
@@ -146,9 +170,60 @@ pub fn work_dir() -> PathBuf {
     target.join("difftest")
 }
 
+/// How many threads or processes a phase runs side by side: `DIFFTEST_JOBS`,
+/// default half the cores.
+pub(crate) fn jobs() -> usize {
+    std::env::var("DIFFTEST_JOBS")
+        .ok()
+        .and_then(|j| j.parse::<usize>().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(1)))
+}
+
+/// `f` of each index below `count`, on at most `jobs` threads; the results
+/// in index order, whichever thread made each.
+pub(crate) fn side_by_side<R: Send>(
+    count: usize,
+    jobs: usize,
+    f: impl Fn(usize) -> R + Sync,
+) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<std::sync::Mutex<Option<R>>> =
+        (0..count).map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.clamp(1, count.max(1)) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if i >= count {
+                    break;
+                }
+                *results[i].lock().expect("result slot") = Some(f(i));
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|r| {
+            r.into_inner()
+                .expect("result slot")
+                .expect("every index ran")
+        })
+        .collect()
+}
+
 /// Run `cases` on both sides, `batch` cases per Lean process, the Lean
 /// processes side by side (`DIFFTEST_JOBS`, default half the cores).
 pub fn check(cases: Vec<Case>, batch: usize, tag: &str) -> Result<Vec<Outcome>, String> {
+    check_with(cases, batch, tag, None)
+}
+
+/// [`check`] over `plan`, where every case is the one program it compiles
+/// to ([`plan_of`]).
+pub fn check_with(
+    cases: Vec<Case>,
+    batch: usize,
+    tag: &str,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<Vec<Outcome>, String> {
     struct Batch {
         done: Vec<Option<Verdict>>,
         ready: Vec<Prepared>,
@@ -175,7 +250,7 @@ pub fn check(cases: Vec<Case>, batch: usize, tag: &str) -> Result<Vec<Outcome>, 
                     ready: Vec::new(),
                 };
                 for (i, case) in chunk.iter().enumerate() {
-                    match prepare(case, i) {
+                    match prepare_with(case, i, plan) {
                         Ok(p) => {
                             b.ready.push(p);
                             b.done.push(None);
@@ -555,13 +630,92 @@ pub(crate) fn fold_due(lines: &[String]) -> Vec<String> {
     out
 }
 
-/// Check a corpus case's `expect` lines against the runner's observation.
+/// Check a corpus case's `expect` lines against the runner's live tree and observation.
 pub fn expectations(s: &Scripted) -> Result<(), String> {
     let plan = compile(&s.case)?;
     let oracle = oracle::Oracle::for_case(&plan, &s.case);
-    let (rust, _) = observe::run(plan.clone(), oracle, &s.case.events);
-    expectations_on(s, &plan, &rust)?;
+    let (rust, _, result) = run_with_expectations(s, &plan, oracle);
+    result?;
     property_corpus::check(&s.case, &rust, true)
+}
+
+/// Run `s` on one [`observe::Driver`], returning its canonical observation lines,
+/// its oracle transcript, and the result of checking `s.items`'s `expect` lines
+/// against the live runner tree (for `expect text` / `expect tree`, matching
+/// `scripts/agent-test.mjs` `textOf` / `targetNode`; #3019) and canonical
+/// state lines (for `expect state`).
+pub fn run_with_expectations(
+    s: &Scripted,
+    plan: &exact_plan::Plan,
+    oracle: oracle::Oracle,
+) -> (Vec<String>, oracle::Oracle, Result<(), String>) {
+    let (mut driver, mut out) = observe::Driver::new(plan.clone(), oracle);
+    if s.items.is_empty() && !s.case.events.is_empty() {
+        for e in &s.case.events {
+            out.extend(driver.step(e));
+        }
+        return (out, driver.into_oracle(), Ok(()));
+    }
+    let mut step_range = 0..out.len();
+    let mut k = 0usize;
+    let mut first_err: Option<String> = None;
+    for item in &s.items {
+        match item {
+            Item::Event(e) => {
+                let start = out.len();
+                out.extend(driver.step(e));
+                k += 1;
+                step_range = if out.len() > start {
+                    // When a step emits `== due` followed by the event's own block,
+                    // expectations read the event's own block (as `event_steps` does).
+                    let rel = out[start..]
+                        .iter()
+                        .rposition(|l| l.starts_with("== "))
+                        .unwrap_or(0);
+                    (start + rel)..out.len()
+                } else {
+                    out.len()..out.len()
+                };
+            }
+            Item::Observe(_) => {}
+            Item::Settle { .. } | Item::Until { .. } => {
+                if first_err.is_none() {
+                    first_err = Some("clock step was not expanded".into());
+                }
+            }
+            Item::Expect(e, span) => {
+                if first_err.is_some() {
+                    continue;
+                }
+                let step = &out[step_range.clone()];
+                let ok = match e {
+                    Expect::State(name, comparison, values) => script::state_holds(
+                        crate::state_path::value(plan, step, name),
+                        *comparison,
+                        values,
+                    ),
+                    Expect::Text(id, v) => driver.text_of(id).as_deref() == Some(v.as_str()),
+                    Expect::Tree(id, present) => driver.has_target(id) == *present,
+                };
+                if !ok {
+                    let detail = match e {
+                        Expect::Text(id, _) => match driver.text_of(id) {
+                            Some(got) => format!(" (got {})", observe::quote(&got)),
+                            None => " (absent)".into(),
+                        },
+                        _ => String::new(),
+                    };
+                    first_err = Some(format!(
+                        "line {}:{} after step {k}: {e:?} does not hold{detail}; the runner shows:\n  {}",
+                        span.line,
+                        span.col,
+                        step.join("\n  ")
+                    ));
+                }
+            }
+        }
+    }
+    (out, driver.into_oracle(), first_err.map_or(Ok(()), Err))
 }
 
 /// Check expectations against either evaluator's observation using the compiled shapes.
@@ -716,6 +870,16 @@ pub fn prerendered_variants(cases: Vec<Scripted>) -> Vec<Scripted> {
 /// A script for a program that has none: tap each `testId` the runner
 /// shows at boot, twice, in preorder, then advance the clock.
 pub fn explore(name: &str, source: &str, path: Option<&Path>) -> Scripted {
+    explore_with(name, source, path, None)
+}
+
+/// [`explore`] over `plan` ([`plan_of`]).
+pub fn explore_with(
+    name: &str,
+    source: &str,
+    path: Option<&Path>,
+    plan: Option<&exact_plan::Plan>,
+) -> Scripted {
     let mut events = Vec::new();
     let probe = Case {
         seed: None,
@@ -728,9 +892,10 @@ pub fn explore(name: &str, source: &str, path: Option<&Path>) -> Scripted {
         launch: Default::default(),
         answers: Vec::new(),
     };
-    if let Ok(plan) = compile(&probe) {
-        let oracle = oracle::Oracle::new(&plan, seed_of(name));
-        let (lines, _) = observe::run(plan, oracle, &[]);
+    let plan = plan_of(&probe, plan).ok();
+    if let Some(plan) = &plan {
+        let oracle = oracle::Oracle::new(plan, seed_of(name));
+        let (lines, _) = observe::run(plan.clone(), oracle, &[]);
         let ids: Vec<String> = lines
             .iter()
             .filter_map(|l| l.strip_prefix("view \""))
@@ -756,7 +921,7 @@ pub fn explore(name: &str, source: &str, path: Option<&Path>) -> Scripted {
         items: events.into_iter().map(Item::Event).collect(),
         delivery: Default::default(),
     };
-    if let Err(error) = crate::settle::expand(&mut script, None) {
+    if let Err(error) = crate::settle::expand(&mut script, plan.as_ref()) {
         eprintln!("explore delivery: {error}");
     }
     script
@@ -783,7 +948,7 @@ pub fn collect(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 
 /// Drop chunks of delivery groups, then individual groups, while both engines still diverge.
 pub fn shrink(case: &Case, tag: &str) -> Result<Case, String> {
-    crate::shrink::divergence(case, tag, |_| {}).map(|(case, _)| case)
+    crate::shrink::divergence(case, tag, None, |_| {}).map(|(case, _)| case)
 }
 
 #[cfg(test)]

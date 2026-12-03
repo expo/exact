@@ -137,7 +137,10 @@ fn deliver<D: DataSource>(
         }
         InputEvent::Aux(bit, down) => {
             mouse.previous = None;
-            p.pointer_aux(bit, down, pointer.0, pointer.1, now_ms)
+            let released = p.pointer_aux(bit, down, pointer.0, pointer.1, now_ms);
+            if bit == 2 && released && mouse.held == 0 {
+                p.context_menu_at_point(*pointer);
+            }
         }
         InputEvent::Cancel => {
             mouse.previous = None;
@@ -169,7 +172,9 @@ fn deliver<D: DataSource>(
             if code == "Escape" && down {
                 p.pointer_abandoned(now_ms)?;
             }
-            p.hardware_key(code, key, down, repeat);
+            if !(down && p.context_menu_key(code, key, repeat)) {
+                p.hardware_key(code, key, down, repeat);
+            }
         }
     }
     Ok(())
@@ -698,6 +703,148 @@ component App
                     Some("300")
                 );
             }
+        }
+    }
+
+    #[test]
+    fn right_click_release_and_menu_keys_open_context_menu() {
+        let plan = contract::compile(
+            r#"component App
+  state opens = 0
+  state heard = ""
+  action opened
+    opens = opens + 1
+    heard = `${heard}menu,`
+  action down(e: PointerEvent)
+    heard = `${heard}down ${e.button}:${e.buttons},`
+  action up(e: PointerEvent)
+    heard = `${heard}up ${e.button}:${e.buttons},`
+  view
+    column width=400 height=300
+      button testId="item" width=200 height=60 contextmenu=opened contextPopover="menu" pointerdown=down pointerup=up
+        text "Item"
+      column id="menu" popover="auto" role="menu"
+        button "Copy" press=opened
+      text `${opens}` testId="count"
+      text heard testId="heard"
+"#,
+        )
+        .unwrap();
+        let (mut p, err) = Presenter::boot_with(
+            &plan.encode(),
+            (),
+            (400., 300.),
+            1.,
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(err.is_none(), "{err:?}");
+        p.serve_overlays();
+        p.frame();
+        let mut at = Pointer::new((50., 30.));
+        // Unmatched right-button release opens nothing.
+        dispatch(
+            &mut p,
+            &mut at,
+            ((400., 300.), 1.),
+            InputEvent::Aux(2, false),
+            1.,
+        )
+        .unwrap();
+        assert_eq!(count(&p), "0");
+        assert!(p.surface().is_none());
+
+        // Right press + release opens the context popover and fires contextmenu.
+        dispatch(
+            &mut p,
+            &mut at,
+            ((400., 300.), 1.),
+            InputEvent::Aux(2, true),
+            2.,
+        )
+        .unwrap();
+        assert_eq!(count(&p), "0");
+        dispatch(
+            &mut p,
+            &mut at,
+            ((400., 300.), 1.),
+            InputEvent::Aux(2, false),
+            3.,
+        )
+        .unwrap();
+        assert_eq!(count(&p), "1");
+        let k = p.host().kernel();
+        assert_eq!(
+            k.node_by_key(k.find_by_test_id("heard")[0])
+                .unwrap()
+                .props
+                .str(PropId::Text),
+            Some("down 2:2,up 2:0,menu,"),
+            "the handler follows the button's own events"
+        );
+        assert!(p.surface().is_some());
+        dispatch(&mut p, &mut at, ((400., 300.), 1.), press(1), 4.).unwrap();
+        assert!(p.surface().is_none());
+
+        // Focus the button via Tab and trigger Menu key (KEY_COMPOSE = 127 and KEY_MENU = 139) and Shift+F10.
+        dispatch(&mut p, &mut at, ((400., 300.), 1.), press(15), 5.).unwrap();
+        for (i, code) in [127u16, 139u16].into_iter().enumerate() {
+            dispatch(
+                &mut p,
+                &mut at,
+                ((400., 300.), 1.),
+                press(code),
+                10. + i as f64,
+            )
+            .unwrap();
+            assert!(p.surface().is_some(), "evdev {code}");
+            dispatch(
+                &mut p,
+                &mut at,
+                ((400., 300.), 1.),
+                press(1),
+                20. + i as f64,
+            )
+            .unwrap();
+            assert!(p.surface().is_none(), "evdev {code} escape");
+        }
+        assert_eq!(count(&p), "3");
+
+        dispatch(&mut p, &mut at, ((400., 300.), 1.), press(42), 30.).unwrap();
+        dispatch(
+            &mut p,
+            &mut at,
+            ((400., 300.), 1.),
+            InputEvent::Key {
+                code: 68,
+                shift: true,
+                down: true,
+                repeat: false,
+            },
+            31.,
+        )
+        .unwrap();
+        assert_eq!(count(&p), "4");
+        assert!(p.surface().is_some());
+        dispatch(&mut p, &mut at, ((400., 300.), 1.), press(1), 32.).unwrap();
+        assert!(p.surface().is_none());
+
+        // The middle button's click, a release with the primary button held,
+        // and one after Escape ended the press open none.
+        let primary = InputEvent::MouseDown(std::time::UNIX_EPOCH);
+        for (first, between, after) in [
+            (4, None, None),
+            (2, Some(primary), Some(InputEvent::ButtonUp)),
+            (2, Some(press(1)), None),
+        ] {
+            let down = Some(InputEvent::Aux(first, true));
+            let up = Some(InputEvent::Aux(first, false));
+            for event in [down, between, up, after].into_iter().flatten() {
+                dispatch(&mut p, &mut at, ((400., 300.), 1.), event, 40.).unwrap();
+            }
+            assert_eq!(count(&p), "4");
+            assert!(p.surface().is_none());
         }
     }
 }

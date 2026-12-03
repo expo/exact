@@ -202,6 +202,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadRotateAxis { .. } => "expected an angle, and optionally an axis: `x`, `y`, `z` or three numbers".into(),
         StyleValueError::BadBoxShadow { .. } => "expected none, or shadows separated by commas: `inset? <x> <y> [<blur> [<spread>]] [<colour>|currentcolor]`".into(),
         StyleValueError::BadBackdropFilter { reason, .. } => (*reason).into(),
+        StyleValueError::BadTextDecorationThickness { .. } => "expected `auto`, `from-font`, a non-negative length (`2px`, `0.1em`), or a non-negative percentage (`12%`)".into(),
     }
 }
 /// Whether these rows are one of CSS's `<value>{1,4}` box shorthands or
@@ -224,9 +225,8 @@ fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError> {
     fn reads_scheme(e: &Expr) -> bool {
         match e {
             Expr::Member(_, field, _) if field == "prefersColorScheme" => true,
-            Expr::Member(inner, _, _) | Expr::Unary(_, inner, _) | Expr::Some(inner, _) => {
-                reads_scheme(inner)
-            }
+            Expr::Member(inner, _, _) => reads_scheme(inner),
+            Expr::Unary(_, inner, _) | Expr::Some(inner, _) => reads_scheme(inner),
             Expr::Binary(_, l, r, _) => reads_scheme(l) || reads_scheme(r),
             Expr::Ternary(c, y, n, _) => reads_scheme(c) || reads_scheme(y) || reads_scheme(n),
             Expr::Call(_, args, _) => args.iter().any(reads_scheme),
@@ -715,9 +715,9 @@ fn style_value(
                             Expr::Str(t, _) if rows == [StyleId::PressHaptic] && matches!(t.as_str(), "success" | "warning" | "error") => {
                                 Some(format!("; \"{t}\" is an outcome, which a press has not had at touch-down: play it from the action that has it, `haptic(\"{t}\")`"))
                             }
-                            Expr::Str(t, _) => {
+                            Expr::Str(t, _) => edits::list_style_hint(&a.name, t).or_else(|| {
                                 edits::role_hint(t, false).map(|e| format!("; {}", e.clause()))
-                            }
+                            }),
                             _ => None,
                         };
                         return err(
@@ -1158,7 +1158,7 @@ pub(crate) fn check_prop_value(
         PropId::NavigationEdgeAttachedInCompactHeight => Some((&["true", "false"], "`navigationEdgeAttachedInCompactHeight` takes \"true\" (in a short window, as an iPhone's in landscape, the sheet rests on the screen's bottom edge as it does in a tall one) or \"false\" (the default: the platform's, a sheet that covers the short window's height)")),
         PropId::NavigationWidthFollowsPreferredContentSize => Some((&["true", "false"], "`navigationWidthFollowsPreferredContentSize` takes \"true\" (a sheet on a short window's bottom edge takes its content's preferred width) or \"false\" (the default: the window's width)")),
         PropId::NavigationScrollExpands => Some((&["true", "false"], "`navigationScrollExpands` takes \"true\" (scrolling the sheet's content at its top grows the sheet to its next detent) or \"false\" (the content scrolls and the sheet keeps its height); unsaid, the platform's: it grows on a sheet with several detents")),
-        PropId::NavigationFullSizeContent => Some((&["true", "false"], "`navigationFullSizeContent` takes \"true\" (AppKit's content runs under its chrome: a popover route's under its arrow, the window's root route's under the title bar and toolbar) or \"false\"")),
+        PropId::NavigationFullSizeContent => Some((&["true", "false"], "`navigationFullSizeContent` takes \"true\" (content runs under platform chrome: macOS popover arrow, macOS window title bar/toolbar, or Android full-height modal sheet status bar) or \"false\"")),
         PropId::NavigationPopoverOverlapsSource => Some((&["true", "false"], "`navigationPopoverOverlapsSource` takes \"true\" (the popover may cover its anchor where it cannot fit beside it) or \"false\" (the default: it keeps beside its anchor)")),
         PropId::NavigationPopoverAdaptation => Some((&["sheet", "none"], "`navigationPopoverAdaptation` takes \"sheet\" (the default: in a compact-width window, as an iPhone's in portrait, the popover is a sheet, as the platform adapts it) or \"none\" (a popover there too)")),
         PropId::NavigationSizing => Some((&["page", "form", "automatic"], "`navigationSizing` takes \"automatic\" (the default: the platform's sheet, a form sheet on iPadOS 18 and later and a page sheet before), \"page\" (a page sheet, the window's full width on an iPad) or \"form\" (a form sheet, centred at a standard size in a regular-width window)")),
@@ -1173,11 +1173,17 @@ pub(crate) fn check_prop_value(
         PropId::Wakelock => Some((&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)")),
         PropId::Orientationlock => Some((&["portrait", "landscape", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary", "natural", "any", "current", "none"], "`orientationlock` takes a Screen Orientation API lock type (\"portrait\", \"landscape\", \"portrait-primary\", \"portrait-secondary\", \"landscape-primary\", \"landscape-secondary\", \"natural\", \"any\"), \"current\" (the orientation the window has when the lock begins) or \"none\" (the default)")),
         PropId::AccessibilityLive => Some((&["off", "polite", "assertive"], "`aria-live` takes \"off\", \"polite\" or \"assertive\"")),
+        PropId::TransformDragAxis => Some((crate::transform_drag::AXIS_WORDS, crate::transform_drag::AXIS_MSG)),
         _ => None,
     };
     if let (Some((allowed, why)), Expr::Str(s, _)) = (words, value) {
         if !allowed.contains(&s.as_str()) {
             return err("lower-attr-value", why, span);
+        }
+    }
+    if prop == PropId::TransformDragBounds {
+        if let Expr::Str(s, _) = value {
+            crate::transform_drag::check_bounds_literal(s, span)?;
         }
     }
     // @ref LLP 1053.000 D4 — a material is a name in the schema's table, or

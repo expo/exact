@@ -17,10 +17,11 @@ import { perfDelta } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
 import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
-import { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
+import { NO_FAILURES, failureMark, unarranged, churnLines, leadingFaultStep, runFaultStep } from './agent-launch-facts.mjs';
 export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
-import { macSandboxed } from './agent-build.mjs';
+import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
+import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { onThisMachine, serverUrl } from './app-server.mjs';
 import { backendOrigin } from '../js/bake/src/typescript.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
@@ -171,6 +172,17 @@ async function paintExpectation(s, st, file) {
   return `"${st.target}" at (${st.x}, ${st.y}) is ${actual}, expected ${st.color} within ${st.tolerance} per channel`;
 }
 
+/** Touch mode for an iOS authored test: drags, swipes, and apps with Apple native views open XCTest (`drag`) before launch so native-view taps route through real touches without switching presentation mode (#2722). */
+export function iosTestTouch(host, touch, steps, selected) {
+  if (touch !== 'agent') return touch;
+  if (!['ios', 'host-ios'].includes(host)) return 'agent';
+  const dragged = (list) => list.some((st) => st.op === 'drag' || (st.op === 'tap' && st.form === 'swipe') || (st.steps && dragged(st.steps)));
+  const nativeViews = Boolean(selected?.dir && existsSync(moduleDirectory(selected.dir, 'ios')))
+    || moduleRoster(selected?.manifest?.modules).tagsFor('ios').length > 0
+    || Boolean(selected?.manifest?.hatches?.ios?.length);
+  return dragged(steps) || nativeViews ? 'drag' : 'agent';
+}
+
 /** A press on a disabled control does nothing, and each host said so its own way (the web's silently, a native one in the words of the view
  * that took the touch), so a step that presses one fails the same on every host (LLP 1116.010 D3): the test of a refusal is `expect disabled`.
  * Context requests ignore disabled on containers and links, as HTML does; other non-press forms below bypass this guard. */
@@ -255,11 +267,14 @@ export const pickHint = (host) => host === 'web'
   ? '; first tap the visible file input or a button whose action calls showPicker("<input id>")'
   : '; first tap a button whose action calls showPicker("<input id>"); the file input needs id as well as testId';
 
-/** Where a native host keeps a drive's scratch stores (host/apple and host/painted `configure_storage`), or
- * null where the driver cannot reach them: an iOS simulator's are in its app container and go with the app; a
- * sandboxed Mac build's (`sandboxed`: `mac --sandbox`, LLP 1030.005 D4) are in its container, whose HOME it takes. */
-export function storeBase(appId, host, env = process.env, home = homedir(), sandboxed = false) {
-  if (host === 'macos' || host === 'mac') return resolve(home, ...(sandboxed ? ['Library/Containers', appId, 'Data'] : []), 'Library/Caches/exact', appId, 'agent');
+/** Where a native host keeps a drive's scratch stores (host/apple and host/painted `app_dirs`), or null where the
+ * driver has no path to them: an iOS simulator's or phone's are in the device's containers (`cleanRemoteStore` removes
+ * a simulator's). A sandboxed Mac build's (`sandboxed`: `mac --sandbox`, LLP 1030.005 D4) are in its container, whose
+ * HOME it takes. A Mac build with an App Group (`group`: `macAppGroup`) keeps them in the group's container, which
+ * [macOS puts](https://developer.apple.com/documentation/foundation/filemanager/containerurl(forsecurityapplicationgroupidentifier:))
+ * in `~/Library/Group Containers`. */
+export function storeBase(appId, host, env = process.env, home = homedir(), sandboxed = false, group = null) {
+  if (host === 'macos' || host === 'mac') return resolve(home, ...(group ? ['Library/Group Containers', group] : sandboxed ? ['Library/Containers', appId, 'Data'] : []), 'Library/Caches/exact', appId, 'agent');
   if (host === 'linux') return resolve(env.XDG_CACHE_HOME?.startsWith('/') ? env.XDG_CACHE_HOME : resolve(home, '.cache'), 'exact', appId, 'agent');
   if (host === 'windows') return env.LOCALAPPDATA ? resolve(env.LOCALAPPDATA, 'exact', appId, 'agent') : null;
   return null;
@@ -462,9 +477,6 @@ export function driveNotes(s, { host, storage, origins = [] }) {
       const menu = paintedMenu((await bounded(s.tree(), 3000))?.nodes, reply.tapped);
       if (menu) note('menu', `the tap opened the popover \`${menu}\` as the agent paints it, in the page; the app presents it as UIKit's pull-down menu, which a drive shows under --touch platform`);
     }
-    // The tap is sent inside the app; a person's click goes through the window server, which may take one under a Mac
-    // window's title bar as a drag of the window (expo/exact#2340).
-    if (op === 'tap' && reply?.windowDrag) note('window-drag', 'the tap pressed a node under the window\'s title bar, in the region AppKit gives the window server to move the window by: a person\'s click there may move the window and reach no node. Without a toolbar the title bar is the window\'s; a title row of the page\'s own is "display_override": ["window-controls-overlay"] in app.json (docs/contract-grammar.md, the title-bar area)');
     // A system sheet held for the agent is drawn by no host: a screenshot of it shows the app alone (euxy port).
     if (op === 'screenshot') {
       const ios = ['ios', 'host-ios'].includes(host), real = ios && s.carrier?.touch === 'platform';
@@ -700,15 +712,24 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
+/** The net.fetch grants used to resolve rooted fault prefixes: on web, read the build's grants; under `--url`, read
+ * them only when a build path was explicitly named (`webDist` or `EXACT_WEB_DIST`). */
+export function faultGrants({ host, url, webDist, env = process.env } = {}) {
+  if (host !== 'web') return [];
+  const dist = url ? (webDist ?? env?.EXACT_WEB_DIST) : webDist;
+  return dist ? fetchOrigins(resolve(dist)) : [];
+}
+
 export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax } = {}) {
   const selected = resolveApp(app);
   // The APK carrier runs at the phone's size (agent-stdio.mjs reads `reader` the same way).
   const apk = host === 'android' && (reader ?? !!process.env.EXACT_ANDROID_READER);
   if (apk && size) throw new Error('test android: --size does not reach the APK, which runs at the phone\'s size; --headless takes it');
+  const explicitWebDist = webDist;
   webDist ??= defaultWebDist(selected);
   if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
   // A fetch prefix outside every grant fails nothing (sb4 farm wave 4, lane 070: an origin moved in app.ts only).
-  const granted = host === 'web' && !url ? fetchOrigins(resolve(webDist)) : [];
+  const granted = faultGrants({ host, url, webDist: url ? explicitWebDist : webDist, env: { ...process.env, ...(env ?? {}) } });
   // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
   const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
   const shared = host === 'web' && !url && snapback ? loopbackOrigins(resolve(webDist)) : [];
@@ -737,7 +758,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   // Where the host keeps its stores, as it will see its environment (a drive's env overrides the driver's).
   const launched = { ...process.env, ...(env ?? {}) };
   const id = selected.id, chrome = host === 'web' && (browser ?? launched.EXACT_WEB_BROWSER ?? 'chrome') === 'chrome';
-  const base = device ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(selected));
+  const base = device ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(selected), host === 'macos' || host === 'mac' ? macAppGroup(selected) : null);
   // A run's own names where the driver can remove them; a simulator's (one drive at a time: a launch ends the
   // last) reuse one store a test, emptied at launch, so they cannot pile up in its app container.
   // Android's stores are on the device, out of the driver's reach, but a run's names stay its own there too (LLP 1107).
@@ -775,7 +796,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // Advice beside the verdict, never a failure: a `fail fetch` armed before the app's data first loaded (app farm
     // round 2: six builds read the failed first load as a broken app; a client that must sync once cannot open offline).
     const notes = [], shots = []; // `shots`: the paths of the test's own `screenshot` steps (verify --shots copies them)
-    for (const st of granted.length ? t.steps : []) if (['fail-fetch', 'pass-fetch', 'answer-stream', 'pass-stream'].includes(st.op) && !prefixMatchesGrants(st.prefix, granted)) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
+    for (const st of granted.length ? t.steps : []) if (['fail-fetch', 'pass-fetch', 'hold-fetch', 'release-fetch', 'answer-stream', 'pass-stream'].includes(st.op) && !prefixMatchesGrants(st.prefix, granted)) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
     const early = (st) => notes.push(`line ${st.line}: \`fail fetch ${JSON.stringify(st.prefix)}\` is armed before the app has loaded its data, so every first load to it fails; a client that must sync once before it works offline (Snapback4's) cannot open its data at all. To test going offline after a load, put \`clock data\` before it; a launch with no network is what it tests as written`);
     for (const st of t.steps) {
       if (st.op === 'before-data') beforeData = true;
@@ -783,15 +804,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       else if (st.op === 'signed-in') sessions.push(st);
       else if (st.op === 'secret') secrets.push(st);
       else if (st.op === 'stored') stored.push([st.window ? '#window.' + st.name : st.name, st.json]);
-      else if (st.op === 'fail-fetch') { early(st); facts.failFetch = [facts.failFetch, st.times == null ? st.prefix : `${st.prefix}\t${st.times}`].filter(Boolean).join('\n'); if (st.times != null) armed.set(st.prefix, st.line); }
-      else if (st.op === 'fail-source') {
-        facts.failFetch = [facts.failFetch, faultSpecOf([{ family: 'source', prefix: st.source, ...(st.message != null ? { message: st.message } : {}), times: st.times ?? null, left: st.times ?? null, hits: 0, failureHits: 0, armed: true }])].filter(Boolean).join('\n');
-        if (st.times != null) armedSources.set(st.source, st.line);
-      }
-      else if (st.op === 'answer-source') {
-        facts.failFetch = [facts.failFetch, faultSpecOf([{ family: 'source', prefix: st.source, hasAnswer: true, answer: JSON.parse(st.json), times: null, left: null, hits: 0, failureHits: 0, armed: true }])].filter(Boolean).join('\n');
-      }
-      else if (st.op === 'answer-fetch' || st.op === 'answer-stream') facts.failFetch = [facts.failFetch, faultSpecOf([st.op === 'answer-stream' ? { family: 'stream', prefix: st.prefix, method: st.method, hits: 0, armed: true, stream: st.stream } : { prefix: st.prefix, method: st.method, hits: 0, armed: true, response: st.response }])].filter(Boolean).join('\n');
+      else if (leadingFaultStep(st, facts, armed, armedSources, early)) {}
       else if (st.op === 'size') facts.size = [st.width, st.height];
       else if (st.op === 'at') opensAt = st.value;
       else if (st.op === 'prefer-extension') retainSubstitute(st);
@@ -852,10 +865,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       Object.assign(fresh, fixture, { EXACT_AGENT_STORED: JSON.stringify(stored) });
     }
     const heads = await Promise.all(shared.map((o) => backendHead(o)));
-    // An authored drag uses XCTest on iOS, as does a swipe, a flick (LLP 1057.001 §8.3). Other taps opt in with `--touch platform` (LLP 1080.000 §11).
-    const dragged = (steps) => steps.some((st) => st.op === 'drag' || (st.op === 'tap' && st.form === 'swipe') || (st.steps && dragged(st.steps)));
-    const drags = ['ios', 'host-ios'].includes(host) && dragged(t.steps);
-    const fingers = touch !== 'agent' ? touch : drags ? 'drag' : 'agent';
+    // An authored drag, swipe, or tap on an app's own Apple native view uses XCTest on iOS (LLP 1057.001 §8.3, #2722). Other taps opt in with `--touch platform` (LLP 1080.000 §11).
+    const fingers = iosTestTouch(host, touch, t.steps, selected);
     // The date a relaunch starts at: this launch's date at the clock's zero plus the virtual time the test has reached
     // (every `clock +N`, settle and timer), as the runner reports it; whole milliseconds, which every host takes.
     const first = facts.epoch; // the test's launch date, which a `reload` moves `facts.epoch` on from
@@ -1027,6 +1038,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       const last = Math.max(...t.steps.flatMap((x) => [x.line, ...(x.steps ?? []).map((y) => y.line)]));
       const runStep = async (st, n, at) => {
         atLine?.({ name: t.name, index, line: st.line, last, op: st.op });
+        if (n < leading) return;
         if (INPUTS.has(st.op)) await settleFired();
         if (st.op === 'type') { typed.add(st.target); touched.add(st.target); } else if (INPUTS.has(st.op) || st.op === 'reload') typed.clear();
         switch (st.op) {
@@ -1047,52 +1059,13 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             }
             break;
           case 'prefer': if (n >= leading) await prefer(st); break;
-          // A driver fault (LLP 1103): a leading one was a launch line; a later one arms (or re-arms) now, a `pass` stops it.
-          case 'fail-fetch': {
-            if (n < leading) break;
-            // Under `before data` nothing has loaded until a clock step (or a reload) waits for it.
-            if (beforeData && !loaded) early(st);
-            await unfired(st.prefix);
-            const r = await s.op({ op: 'prefer', faults: { fail: st.prefix, ...(st.times != null ? { times: st.times } : {}) } });
-            if (r?.error) throw new Error(r.error);
-            if (st.times != null) armed.set(st.prefix, st.line);
+          // Driver faults, fixtures and holds (LLP 1103, LLP 1158.000).
+          case 'fail-fetch': case 'answer-fetch': case 'pass-fetch':
+          case 'hold-fetch': case 'release-fetch':
+          case 'fail-source': case 'pass-source': case 'answer-source':
+          case 'answer-stream': case 'pass-stream': case 'drop-stream':
+            await runFaultStep(st, { s, n, leading, beforeData, loaded, host, early, unfired, unfiredSource, armed, armedSources, data });
             break;
-          }
-          case 'answer-fetch': {
-            if (n < leading) break;
-            if (st.method === undefined) await unfired(st.prefix);
-            const r = await s.op({ op: 'prefer', faults: { answer: st.prefix, method: st.method, response: st.response } });
-            if (r?.error) throw new Error(r.error);
-            break;
-          }
-          case 'pass-fetch': { const r = await s.op({ op: 'prefer', faults: { pass: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
-          case 'fail-source': {
-            if (n < leading) break;
-            await unfiredSource(st.source);
-            const r = await s.op({ op: 'prefer', faults: { failSource: st.source, ...(st.message != null ? { message: st.message } : {}), ...(st.times != null ? { times: st.times } : {}) } });
-            if (r?.error) throw new Error(r.error);
-            if (st.times != null) armedSources.set(st.source, st.line);
-            break;
-          }
-          case 'pass-source': { const r = await s.op({ op: 'prefer', faults: { passSource: st.source } }); if (r?.error) throw new Error(r.error); break; }
-          case 'answer-source': {
-            if (n < leading) break;
-            const r = await s.op({ op: 'prefer', faults: { answerSource: st.source, value: JSON.parse(st.json) } });
-            if (r?.error) throw new Error(r.error);
-            if (!beforeData || loaded) await data();
-            break;
-          }
-          case 'answer-stream': { if (n < leading) break; const r = await s.op({ op: 'prefer', faults: { answerStream: st.prefix, method: st.method, stream: st.stream } }); if (r?.error) throw new Error(r.error); break; }
-          case 'pass-stream': { const r = await s.op({ op: 'prefer', faults: { passStream: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
-          case 'drop-stream': {
-            const r = await s.op({ op: 'prefer', faults: { dropStream: st.prefix } }).catch(e => {
-              if (e.reply?.error) throw new Error(e.reply.error);
-              throw e;
-            });
-            if (r?.error) throw new Error(r.error);
-            if (r?.dropped !== true) throw new Error(`drop stream is unavailable on ${host}`);
-            break;
-          }
           case 'scroll': {
             const node = await s.find(st.target);
             await s.reveal(node.id);

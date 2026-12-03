@@ -83,7 +83,7 @@ component App
 ```
 - `select value=v change=set` holds `option "Label" value="x"`. Tabs: a `row role="tablist"` of `button role="tab" aria-controls="panel-x" aria-selected=… press=…`, each panel a `column role="tabpanel" id="panel-x"`; `routes nav`, `tab`, `select(nav, name)`.
 - `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad its ± key.
-- No announce call: a screen reader reads a mounted `text role="status"` (or `"alert"`) as it changes (`vocab live`).
+- Screen readers announce changes to mounted `text role="status"` or `"alert"` (`vocab live`).
 - Not in Contract: abs pow sqrt sort reduce find some every contains padStart parseInt.
 
 ## how
@@ -165,7 +165,7 @@ action add
 text items.join(", ")
 ```
 ### a dated record
-The write reads the clock, not a ticked `now`; `performanceNow()` alone restarts at 0. `"iso"` is the day, compared as text; its label `formatDay(at, now, …)`: Today, Yesterday. Tests pin `epoch` and `time-zone`.
+The write reads the clock, not a ticked `now`; `performanceNow()` alone restarts at 0. `"iso"` is the day, compared as text; `formatDay(at, now, …)` labels it. Tests pin `epoch` and `time-zone`.
 ```contract
 shape Time
   epochAtZero: number

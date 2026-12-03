@@ -1,6 +1,6 @@
 // A drive's session (scripts/agent.mjs `open`): one carrier opened on a host, and the operations a drive performs
 // on it — reads, the clock, screenshots; its input is agent-input.mjs's.
-import { webPort, launchFacts, bakedPlans, launchEnvironment } from './agent-launch.mjs';
+import { webPort, launchFacts, bakedPlans, launchEnvironment, linuxPlanBinary } from './agent-launch.mjs';
 import {
   sourceMapReaders,
   identifyResources,
@@ -38,7 +38,7 @@ import { appShareTarget, driverShare, webShareLocation } from './share-target.mj
 import { attachedClock, heldClock, inFlightNote, untilClock } from './agent-held.mjs';
 import { film } from './agent-film.mjs';
 import { developmentLaunchEnvironment } from '../host/apple/devices.mjs';
-import { bakeOutput, executableName, linuxBinary, resolveApp, webDist as defaultWebDist } from './app.mjs';
+import { bakeOutput, executableName, resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { androidBinary } from './agent-android.mjs';
 import { VIEWPORT, openWeb } from './agent-web.mjs';
 import { openIOS, simulatorOrientation } from './agent-ios.mjs';
@@ -257,7 +257,7 @@ export async function open({
         ? (process.env.EXACT_WINDOWS_BIN ?? resolve(process.env.EXACT_WINDOWS_OUTPUT ?? resolve(a.dir, 'dist-windows'), `${executableName(a)}.exe`))
         : host === 'android'
           ? (process.env.EXACT_ANDROID_BIN ?? androidBinary(a, undefined, reader))
-          : (process.env.EXACT_LINUX_BIN ?? linuxBinary(a));
+          : linuxPlanBinary(a);
     return bakedPlans(bin, bakeOutput(a));
   };
   const sourceMaps = sourceMapReaders(mapLocator ? [mapLocator] : carrier.host !== 'web' ? baked() : []);
@@ -336,7 +336,11 @@ export async function open({
         throw new MalformedOperation(
           `op: the wire's ${req.op} addresses a view by \`id\`, not \`target\`; s.${req.op}(${JSON.stringify(req.target)}, …) finds a target and delivers the input as a person would`,
         );
-      const r = await operationReply(carrier, req);
+      const r = await operationReply(carrier, req).catch(e => {
+        // A refused advance stopped at the clock its reply names (LLP 1012 §2): a later `clock +N` counts from there.
+        if (req.op === 'clock' && Number.isFinite(e.reply?.clock)) s.now = Math.max(s.now, e.reply.clock);
+        throw e;
+      });
       if (req.op === 'tree') s.pendingRequests = r.pending ?? [];
       // A web page's own tap or type acts only for an iframe guest, history, a list's row or a control's value:
       // the carrier's browser input is the rest, which only the methods reach.
@@ -648,6 +652,7 @@ export async function open({
       // fired.
       if (spec === 'data') {
         const r = await s.op({ op: 'clock', data: true });
+        if (Number.isFinite(r.clock)) s.now = Math.max(s.now, r.clock);
         if (r.settled === false)
           r.diagnostic =
             r.reason === 'data'
@@ -910,6 +915,7 @@ export async function open({
       // The input closed the window (the app's `close()`, or `close`'s button): no session is left to land in.
       if (r.closed) return r;
       const l = await carrier.ask({ op: 'clock', land: true });
+      if (Number.isFinite(l.clock)) s.now = Math.max(s.now, l.clock);
       // delivered: not `error`, so neither an agent nor a test sends it again as if refused
       if (l.error) return { ...r, landError: l.error };
       // A sheet the input (or its answer's `then`) opened or closed still moving past the iOS host's bound.
@@ -945,6 +951,7 @@ export async function open({
     async tagged(r) {
       if (r == null || r.generation != null) return r;
       const tags = await s.op({ op: 'tags' });
+      if (Number.isFinite(tags.clock)) s.now = Math.max(s.now, tags.clock);
       for (const key of Object.keys(tags)) if (r[key] === undefined) r[key] = tags[key];
       return r;
     },

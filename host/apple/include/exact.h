@@ -1,4 +1,4 @@
-/* exact.h — the Apple host's C ABI, v10 (LLP 1008 §4; LLP 1031 D2).
+/* exact.h — the Apple host's C ABI (LLP 1008 §4; LLP 1031 D2).
  *
  * Session calls take a runtime handle: exact_create() hands one out (a u32,
  * never 0, never reused) and exact_destroy() frees everything attributable
@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 /* The ABI's version: part of the compatibility id (LLP 1030 D3a). */
-#define EXACT_ABI_VERSION 21
+#define EXACT_ABI_VERSION 24
 
 #ifdef __cplusplus
 extern "C" {
@@ -180,7 +180,7 @@ typedef struct ExactTextRun {
     size_t len;            /* bytes */
     float font_size;       /* points */
     uint16_t font_weight;  /* CSS 100–900 */
-    uint16_t font_family;  /* plan stack id */
+    uint16_t font_family;  /* font stack id, or the control font's */
     uint8_t italic;        /* 1 for italic */
     uint8_t has_line_height; /* 0 normal, 1 explicit used length */
     float line_height;     /* points; zero is a real length */
@@ -204,6 +204,8 @@ typedef struct ExactTextRun {
     /* Its inline boxes' padding, border and margin before its first glyph and after
      * its last, in points, start and end by the paragraph's direction. */
     float inline_start, inline_end;
+    /* Cloned inline-box break insets (box-decoration-break: clone, LLP 1093 §5). */
+    float clone_start, clone_end, join_start, join_end;
 } ExactTextRun;
 
 /* Evidence of the host's local-network fact from @exact/local-network
@@ -334,6 +336,8 @@ typedef struct ExactMeasureRequest {
     const uint8_t *faces; size_t faces_len; /* its `atomFaces` JSON */
     uint8_t natural;       /* 1: natural text (LLP 1060.000 D3): each paragraph's base is
                               exact_text_paragraph_bases's, `direction` its fallback and alignment's */
+    uint8_t has_markup_line_height_ratio; /* 1 if display pieces resolve the source's unitless line height */
+    double markup_line_height_ratio;
 } ExactMeasureRequest;
 
 /* LLP 1045 D3/D4. Markdown source into display pieces, the same for measure and paint. */
@@ -418,14 +422,16 @@ typedef void (*ExactWakeFn)(void *ctx);
 /* Lifecycle. */
 ExactRuntime exact_create(void);
 void exact_destroy(ExactRuntime rt);
-/* LLP 1104: UIKit's body font, installed in the host registry before layout. */
+/* LLP 1104: the platform control font, registered by the host before layout. */
 typedef struct {
     const uint8_t *family; size_t family_len;
-    uint16_t family_id; float size; uint16_t weight; uint8_t italic;
+    float size; uint16_t weight; uint8_t italic;
 } ExactControlFont;
 /* kind: 0 field/textarea, 1 mini, 2 small, 3 medium/default, 4 large button,
- * 5 a plain bar item's title (LLP 1141.004 D3; size 0 where the host has none). */
-typedef ExactControlFont (*ExactControlTextFn)(void *ctx, uint8_t kind);
+ * 5 a plain bar item's title (LLP 1141.004 D3; size 0 where the host has none).
+ * family_id: the font id kernel text carries for the control font; the host
+ * binds it to its kind 0 font. */
+typedef ExactControlFont (*ExactControlTextFn)(void *ctx, uint8_t kind, uint16_t family_id);
 /* kind: 0 field, 1 secure, 2 search, 3 textarea; plus 4 for a field in a
  * grouped list's row (LLP 1116.005 D2), borderless in its cell on iOS. */
 typedef struct {
@@ -435,7 +441,6 @@ typedef struct {
     float top, right, bottom, left, minimum_height; uint8_t provisional;
 } ExactFieldChrome;
 typedef ExactFieldChrome (*ExactFieldChromeFn)(void *ctx, const ExactFieldChromeRequest *request);
-void exact_set_control_text(ExactRuntime rt, ExactControlTextFn text, ExactFieldChromeFn chrome);
 /* LLP 1069.011.001 D11: identical face/row JSON for sizing and drawing. */
 typedef struct {
     const uint8_t *face; size_t face_len; uint8_t width_kind; float width;
@@ -443,6 +448,21 @@ typedef struct {
 typedef struct { float width, height; uint8_t provisional; } ExactButtonMeasure;
 typedef ExactButtonMeasure (*ExactButtonMeasureFn)(void *ctx, const ExactButtonMeasureRequest *request);
 void exact_set_button_measure(ExactRuntime rt, ExactButtonMeasureFn measure);
+/* The segmented control a host draws for a tablist or radio group, measured
+ * before the layout that places it. A segment's kind: 0 words (text), 1 a
+ * native button's symbol (text, its SF Symbol name; empty for a custom icon,
+ * on iOS and tvOS only), 2 a picture (iOS and tvOS only). control_size: 0 mini,
+ * 1 small, 2 medium, 3 large. The answer is the control's narrowest width then
+ * its height in out: 1 when it says, 0 when not. */
+typedef struct {
+    uint8_t kind; const uint8_t *text; size_t text_len;
+} ExactSegment;
+typedef struct {
+    const ExactSegment *segments; size_t count; uint8_t control_size;
+} ExactSegmentedRequest;
+typedef uint8_t (*ExactSegmentedMeasureFn)(void *ctx, const ExactSegmentedRequest *request, float *out);
+void exact_set_segmented_measure(ExactRuntime rt, ExactSegmentedMeasureFn measure);
+void exact_set_control_text(ExactRuntime rt, ExactControlTextFn text, ExactFieldChromeFn chrome);
 uint32_t exact_control_text_changed(ExactRuntime rt);
 /* LLP 1008 §3: the text engine rounds line boxes to another scale; every paragraph is measured again. */
 uint32_t exact_text_scale_changed(ExactRuntime rt);
@@ -536,8 +556,9 @@ uint32_t exact_entry_timeline(ExactRuntime rt, double now_ms, double remaining_m
 /* Gallery-only query: a fresh data seam and scratch store, no host activation. */
 uint32_t exact_refresh_entry(ExactRuntime rt, double now_ms, size_t configuration);
 uint32_t exact_boot_plan(ExactRuntime rt, size_t len, float width, float height);
-/* First root's literal viewport-fit=cover, without settlement. Input plan
- * bytes of length len, or the baked plan when len is zero. */
+/* First root's launch viewport flags without settlement (bit 0: literal
+ * viewport-fit=cover, bit 1: navigation root taking the whole view). Input
+ * plan bytes of length len, or the baked plan when len is zero. */
 uint32_t exact_plan_covers_viewport(ExactRuntime rt, size_t len);
 uint32_t exact_prepare_plan(ExactRuntime rt, uint64_t token, size_t len, float width, float height);
 /* Check every participant and commit in one owner job, without intervening turns. */
@@ -787,14 +808,16 @@ double exact_gesture_constant(uint32_t which);
  * its children. Facts: 1 a heading (a text whose role is heading), 2 an
  * input type="search", 4 a tablist, 8 it hears press, 16 a button that opens a
  * popover, 32 its id is the stack's Back control's, 64 a header, 128
- * display: none, 256 a route that says navigationBar="none"; a heading's
+ * display: none, 256 a route that says navigationBar="none", 1 << 21 CSS
+ * visibility hides the node and its contents; a heading's
  * aria-level (1 to 6, else 0) shifted left 16. flags: 1 the platform's own Back
  * stands for the Back control on this route, 2 the header as the bar is
  * projected from it (none for a route that says no bar, or a hidden header).
- * Writes to out, naming nodes by their place in words: the header, the heading,
- * its level, one more than the pressable around the heading, the search field
- * and the tablist (0: none), the counts of leading items, trailing items and
- * all items, then those three lists. Returns the count written; 0 for a route
+ * Writes to out, naming nodes by their place in words: the header, one more
+ * than the heading (0: none), its level, one more than the pressable around
+ * the heading, the search field and the tablist (0: none), then the counts of
+ * leading items, trailing items, buttons and unseen buttons. The four lists
+ * follow those ten words in order. Returns the count written; 0 for a route
  * that is not header-shaped, or an answer longer than cap. No runtime. */
 uint32_t exact_header_shape(const uint32_t *words, size_t count, uint32_t flags, uint32_t *out, size_t cap);
 /* What a route shows of the platform's bar (LLP 1115.000 D5.2): 0 its header,

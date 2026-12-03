@@ -4,7 +4,8 @@
 // or a clip cuts it, a control and who sized it (UIKit's own controls at
 // their own size are the platform's), what a finger at its middle reaches at
 // rest (a bar, the keyboard, a sheet, a system alert, another node) and whether a scroller
-// could move it clear, a filled box's fill and edge, how far a view runs
+// could move it clear, a control whose hit slop alone takes a touch in the
+// window (its box off the screen, or empty), a filled box's fill and edge, how far a view runs
 // past the viewport's sides, and a percentage width its own padding pushes
 // past its parent (LLP 1116.009 D5). UIKit's own labels (a native button's title, a
 // segment's, a list cell's) are text too. Read from the view tree, never a
@@ -114,7 +115,8 @@ extension Agent {
         func reachable(_ v: UIView, hit: UIView?, above: Bool, by: CGFloat = 0, across: Bool = false) -> Bool {
             var at = v.superview
             while let cur = at {
-                if let sv = cur as? UIScrollView, sv.isScrollEnabled, !sv.isHidden, !(hit.map { movesWith($0, sv) } ?? false) {
+                if let sv = cur as? UIScrollView, sv.isScrollEnabled, !sv.isHidden,
+                   across ? sv.allowsHorizontalScroll : sv.allowsVerticalScroll, !(hit.map { movesWith($0, sv) } ?? false) {
                     let i = sv.adjustedContentInset, now = across ? sv.contentOffset.x : sv.contentOffset.y, start = across ? -i.left : -i.top
                     let end = max(start, across ? sv.contentSize.width + i.right - sv.bounds.width : sv.contentSize.height + i.bottom - sv.bounds.height)
                     let room = max(0.5, by)
@@ -141,8 +143,12 @@ extension Agent {
                 if let sv = cur as? UIScrollView, sv.isScrollEnabled, !sv.isHidden, movesWith(n, sv) {
                     if !(sv is Viewport) { item["scrolls"] = true }
                     let i = sv.adjustedContentInset, o = sv.contentOffset
-                    for (edge, by) in [("top", o.y + i.top), ("bottom", sv.contentSize.height + i.bottom - sv.bounds.height - o.y),
-                                       ("left", o.x + i.left), ("right", sv.contentSize.width + i.right - sv.bounds.width - o.x)] where by > 0.5 {
+                    for (edge, by, allowed) in [
+                        ("top", o.y + i.top, sv.allowsVerticalScroll),
+                        ("bottom", sv.contentSize.height + i.bottom - sv.bounds.height - o.y, sv.allowsVerticalScroll),
+                        ("left", o.x + i.left, sv.allowsHorizontalScroll),
+                        ("right", sv.contentSize.width + i.right - sv.bounds.width - o.x, sv.allowsHorizontalScroll),
+                    ] where allowed && by > 0.5 {
                         room[edge] = max(room[edge] ?? 0, Double(r2(by)))
                     }
                 }
@@ -468,6 +474,7 @@ extension Agent {
             if observing, let n = v as? NodeView {
                 guard !n.inert, !n.cssVisibilityHidden, !presenter.navigation.isInactiveRoute(containing: n), !unjudged.contains(ObjectIdentifier(n)) else { return }
                 let b = box
+                let start = items.count
                 observeScroll(n, b)
                 if b.width > 0, b.height > 0, b.intersects(port) || b.intersects(win.bounds) {
                     var item: [String: Any] = rect(b).merging(["id": Int(n.id)]) { x, _ in x }
@@ -502,12 +509,23 @@ extension Agent {
                     paragraph(n, b, alpha: a, into: &item)
                     if item["text"] != nil { item["squeezed"] = true; items.append(item) }
                 } else if b.width > 0, b.height > 0, b.maxX > port.minX, b.minX < port.maxX {
-                    // Off the screen: only a control out of reach (past its top or bottom, and nothing scrolls to it) is anything.
+                    // Past the screen's top or bottom where nothing scrolls to it: a control out of reach.
                     var item: [String: Any] = rect(b).merging(["id": Int(n.id)]) { x, _ in x }
                     if let layerBelow { item["layer"] = layerBelow }
                     control(n, b, into: &item)
                     var ignored: [String: Any]?
                     if item["control"] != nil, let c = cover(n, b, beneath: &ignored), c["kind"] as? String == "offscreen" { item["cover"] = c; items.append(item) }
+                }
+                // A control with nothing of its box in the window, whose slop may take a touch there
+                // (`tapAreaOnly`): `observeTargetReach` removes it where the hit test gives it none.
+                if b.isEmpty || !b.intersects(win.bounds), !items[start...].contains(where: { $0["control"] != nil }) {
+                    let tapBox = n.convert(n.hitBounds, to: win)
+                    if tapBox != b, !tapBox.isEmpty, tapBox.intersects(win.bounds) {
+                        var item = rect(b).merging(["id": Int(n.id)]) { x, _ in x }
+                        if let layerBelow { item["layer"] = layerBelow }
+                        control(n, b, withBacking: false, into: &item)
+                        if item["control"] != nil { item["tapAreaOnly"] = true; items.append(item) }
+                    }
                 }
                 // What scrolls sideways or clips keeps its children's overflow its own. A scroll view does so only where its
                 // author wrote its `overflow-x`: a vertical one's x is `auto` by CSS's rule, and UIKit neither pans nor shows
@@ -738,7 +756,7 @@ extension Agent {
             }
         }
 
-        func control(_ n: NodeView, _ b: CGRect, into item: inout [String: Any]) {
+        func control(_ n: NodeView, _ b: CGRect, withBacking: Bool = true, into item: inout [String: Any]) {
             let native = n.subviews.first { $0 is UIControl && !($0 is UITextField) }
             guard n.takesPress || n.actsAsButton || n.field != nil || n.textArea != nil || native != nil else { return }
             item["control"] = n.field != nil || n.textArea != nil ? "field" : native.map { String(describing: Swift.type(of: $0)) } ?? (n.kind == "button" ? "button" : "press")
@@ -750,7 +768,7 @@ extension Agent {
             }
             item["sized"] = platform ? "platform" : "author"
             if n.disabled { item["disabled"] = true }
-            if item["on"] == nil, let under = backing(n, b) {
+            if withBacking, item["on"] == nil, let under = backing(n, b) {
                 item["on"] = under.by == Int(n.id) ? "own" : under.by.map { $0 as Any } ?? "page"
                 if under.solid { item["solid"] = true }
             }
@@ -1002,13 +1020,15 @@ extension Agent {
                     return max(0, most - max(0, min(r, hi) - max(l, lo)))
                 }
                 if sx > 0 {
-                    let more = gain(revealable.minX, revealable.maxX, clip.minX, clip.maxX, sx * (offset.x + i.left),
-                                    sx * (sv.contentSize.width + i.right - sv.bounds.width - offset.x))
+                    let back = sv.allowsHorizontalScroll ? offset.x + i.left : 0
+                    let end = sv.allowsHorizontalScroll ? sv.contentSize.width + i.right - sv.bounds.width - offset.x : 0
+                    let more = gain(revealable.minX, revealable.maxX, clip.minX, clip.maxX, sx * back, sx * end)
                     if abs(seen.minX - clip.minX) < 0.01 || abs(seen.maxX - clip.maxX) < 0.01 { dx = max(dx, more) }
                 }
                 if sy > 0 {
-                    let more = gain(revealable.minY, revealable.maxY, clip.minY, clip.maxY, sy * (offset.y + i.top),
-                                    sy * (sv.contentSize.height + i.bottom - sv.bounds.height - offset.y))
+                    let back = sv.allowsVerticalScroll ? offset.y + i.top : 0
+                    let end = sv.allowsVerticalScroll ? sv.contentSize.height + i.bottom - sv.bounds.height - offset.y : 0
+                    let more = gain(revealable.minY, revealable.maxY, clip.minY, clip.maxY, sy * back, sy * end)
                     if abs(seen.minY - clip.minY) < 0.01 || abs(seen.maxY - clip.maxY) < 0.01 { dy = max(dy, more) }
                 }
             }
@@ -1018,6 +1038,7 @@ extension Agent {
                 items[index]["reach"] = reach.map { [$0.minX, $0.minY, $0.maxX, $0.maxY].map(Agent.r2) }
             }
         }
+        items.removeAll { $0["tapAreaOnly"] != nil && ($0["reach"] as? [Any])?.isEmpty != false }
     }
 
     private static func hitStrips(in r: CGRect, edges: [CGRect], curved: [CGRect], takes: (CGPoint) -> Bool) -> [CGRect] {

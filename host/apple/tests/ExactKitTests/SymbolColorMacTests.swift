@@ -72,7 +72,7 @@ final class SymbolColorMacTests: XCTestCase {
             let rep = try XCTUnwrap(Capture.picture(of: page))
             let scale = CGFloat(rep.pixelsWide) / page.bounds.width
             func rgb(_ x: CGFloat) throws -> [Int] {
-                let c = try XCTUnwrap(rep.paintedColorAt(x: Int(x * scale), y: Int(32 * scale))?.usingColorSpace(.sRGB))
+                let c = try XCTUnwrap(rep.paintedColorAt(x: Int(x * scale), y: Int(32 * scale)))
                 return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
             }
             let path = try rgb(32), sf = try rgb(72)
@@ -119,7 +119,7 @@ final class SymbolColorMacTests: XCTestCase {
         NSGraphicsContext.restoreGraphicsState()
         var count = 0, drawn = 0
         for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide {
-            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            guard let c = rep.sRGBColorAt(x: x, y: y) else { continue }
             if c.alphaComponent > 0.3 { drawn += 1 }
             if c.alphaComponent > 0.3, c.greenComponent > 0.6, c.redComponent < 0.35, c.blueComponent < 0.35 { count += 1 }
         } }
@@ -155,7 +155,7 @@ final class SymbolColorMacTests: XCTestCase {
         ops.append(["op": "create", "id": 400, "kind": "image", "props": symbol, "handlers": [], "style": style])
         ops.append(["op": "frame", "id": 400, "x": 0.0, "y": 0.0, "w": 24.0, "h": 24.0])
         ops.append(["op": "children", "id": 1, "ids": [100, 200, 300, 400]])
-        p.apply(wireBatch(ops))
+        p.apply(wireBatch(ops, segments: [segmented(100, [102, 104], reports: true), segmented(200, [202, 204], reports: true)]))
         XCTAssertGreaterThan(pixels(try presentedImage(p, 400)).green, 0, "a page symbol bakes its written green")
         XCTAssertGreaterThan(pixels(try presentedImage(p, 303)).green, 0, "a one-tab tablist stays as authored: its image is the page's")
         for owner: UInt32 in [100, 200] {

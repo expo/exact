@@ -79,6 +79,7 @@ public final class Agent {
         // from launch (`Agent.systemAppearance`). Reduced motion and
         // transparency start at no-preference (`DisplayPreferences.agent`).
         #if os(iOS) || os(tvOS)
+        _ = KeyboardMotion.shared // an attached agent is made with no `startSocket`
         if ExactEnv.agentMode { systemScheme(dark: false) }
         #endif
     }
@@ -116,6 +117,10 @@ public final class Agent {
     #if os(macOS)
     /// The window that received down owns every phase, even without a target id.
     var contactWindow: NSWindow?
+    #if EXACT_INSPECT
+    /// The contact went down where a person's drag moves the window (`TitleBarAreaMac.windowServerMoves`).
+    var contactMovesWindow = false
+    #endif
     /// The held contact's event time, seconds on `systemUptime`'s clock.
     var contactClock: Double = 0
     /// The modifiers held through the contact: its `down`'s, until a
@@ -197,27 +202,42 @@ public final class Agent {
         DispatchQueue.main.async { exitAfterLanding() }
     }
 
-    /// The drive ended: storage an answer started and requests with effects
-    /// land first, as a quit's do (LLP 1097 D10, LLP 1146 D2), within the
-    /// driver's patience (it kills at 2 s).
+    /// The drive ended: storage an answer started, requests with effects and
+    /// unfinished queued writes (including closed sessions removed from
+    /// `routes`) land first, as a quit's do (LLP 1097 D10, LLP 1146 D2),
+    /// within the driver's patience (it kills at 2 s). Repeated quit + EOF
+    /// calls join the existing hold rather than resetting its deadline.
     nonisolated(unsafe) static var exiting: QuitHold?
-    static func exitAfterLanding() {
-        let hold = QuitHold(bound: 1.5, pending: { routes.contains { $0.1.mustFinish } }, end: { exit(0) })
-        if hold.hold() { exiting = hold } else { exit(0) }
+    package static func exitAfterLanding(sessions explicit: [ExactSession]? = nil, bound: TimeInterval = 1.5,
+                                         now: @escaping () -> Date = Date.init,
+                                         terminate: @escaping () -> Void = { exit(0) }) {
+        if exiting?.holding == true { return }
+        var seen = Set<ObjectIdentifier>()
+        let targets = (explicit ?? (routes.map(\.1) + ExactSession.allLiveSessions)).filter {
+            $0.state != .destroyed && seen.insert(ObjectIdentifier($0)).inserted
+        }
+        routes.removeAll()
+        for session in targets { session.beginQuitDrain() }
+        let hold = QuitHold(bound: bound, now: now,
+                            pending: { ExactSession.pumpQuitDrain(targets, includeModuleQuit: true) },
+                            end: { exiting = nil; terminate() })
+        if hold.hold() { exiting = hold } else { terminate() }
     }
 
     /// One line: the session it names (or the default), then its operation.
     static func handle(_ line: String, completed: @escaping () -> Void = {}) {
         var forwarded = false
         defer { if !forwarded { completed() } }
+        if exiting?.holding == true { return }
         guard let data = line.data(using: .utf8),
               let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let op = req["op"] as? String
         else { reply(["malformed": true, "error": "unreadable request: \(line)"]); return }
         if op == "quit" { exitAfterLanding(); return }
         // A slice building off main lands before the agent reads or acts
-        // (LLP 1072 T9); under the agent slices are synchronous, so this is
-        // for a carrier attached to an ordinary run.
+        // (LLP 1072 T9), and the views a reveal took down are removed. Under
+        // the agent's clock both are synchronous, so this is for a carrier on
+        // a run that keeps the platform's timing (`--live`).
         let boundedFrameRead = op == "perf" && req["frames"] as? Bool == true
             && (req["report"] as? Bool == true || req["health"] as? Bool == true || req["capture"] is String || req["track"] is String)
         if !boundedFrameRead { ExactSession.drainAll() }
@@ -346,6 +366,7 @@ public final class Agent {
             // An iframe guest's `open-file` and `save-file` are the arm's, not a document picker's (LLP 1020.002 §10).
             if !session.webviews.answered(answer, request: req) { session.picker.documentAnswered(answer, request: req) }
             session.shareHost.answered(session, answer)
+            session.showFileHost.answered(session, answer)
             listedAnswered(answer)
             emit(tagged(answer))
             return
@@ -469,6 +490,8 @@ public final class Agent {
         case "midi": emit(tagged(midi(req)))
         case "prefer" where (req["faults"] as? [String: Any])?["dropStream"] != nil:
             emit(tagged(dropStream(line)))
+        case "prefer" where (req["faults"] as? [String: Any])?["release"] != nil:
+            emit(tagged(releaseFetch(line)))
         case "prefer" where req["faults"] == nil: emit(tagged(prefer(req)))
         case "screenshot": emit(tagged(screenshot(req)))
         // What is wrong with the presented screen, as observations the driver judges (LLP 1116.003 D8).
@@ -632,9 +655,21 @@ public final class Agent {
 
     /// A field's value as a reply shows it: a password's, when not
     /// empty, is a fixed mark whatever its length — the runner's
-    /// `agent::MASKED`, which its tree already shows.
+    /// `agent::MASKED`, by its rule (`agent::shown_value`).
     static func shownValue(_ value: String, of v: NodeView) -> String {
-        v.props["type"] == "password" && !value.isEmpty ? "•••" : value
+        v.isPasswordField && !value.isEmpty ? "•••" : value
+    }
+
+    /// A field's or a text area's row with its editor's text as its `value`,
+    /// marked text included, as the web's tree reads `input.value` (LLP
+    /// 1069.001 D4). The runner's row has the bound value, which is not what
+    /// the field shows after an edit its `input` action did not assign.
+    func editorValued(_ row: [String: Any]) -> [String: Any] {
+        guard row["type"] as? String == "TextInput", let id = row["id"] as? Int, let v = presenter.views[UInt32(id)], let text = v.editorText else { return row }
+        var row = row, props = row["props"] as? [String: Any] ?? [:]
+        props["value"] = Agent.shownValue(text, of: v)
+        row["props"] = props
+        return row
     }
 
     /// The refusal of `op` where its platform path is private API, which only
@@ -702,6 +737,16 @@ public final class Agent {
         session.apply(batch)
         if let error = batch.error { return ["error": error] }
         return ["dropped": true]
+    }
+
+    private func releaseFetch(_ line: String) -> [String: Any] {
+        let runtime = session.runtime
+        let batch = runtime.on(layout: true) { runtime.read(exact_agent(runtime.rt, runtime.write(line))) }
+        if batch.held { return ["error": "release fetch: the runtime is held"] }
+        session.apply(batch)
+        if let error = batch.error { return ["error": error] }
+        let raw = Data(session.agent("{\"op\":\"prefer\",\"faults\":{}}").utf8)
+        return (try? JSONSerialization.jsonObject(with: raw) as? [String: Any]) ?? ["faults": []]
     }
 
     /// `prefer extension` (LLP 1124 D7) and `prefer permission` (LLP

@@ -22,6 +22,7 @@ import ExactKit
 final class HostedStand: UIView, HoldsBarReadout {
     /// The element's parent in the authored tree.
     weak var parent: NodeView?
+    var barTint: UIColor { (superview as? HostedItemView)?.barTint ?? tintColor }
 
     /// Whatever takes the element out, its item first keeps a picture of it.
     override func willRemoveSubview(_ subview: UIView) {
@@ -30,10 +31,37 @@ final class HostedStand: UIView, HoldsBarReadout {
     }
 }
 
+/// Reads the tint a readout's item has in its bar. Hidden, and never dimmed (`.normal`), so its
+/// `tintColor` is the one the item inherits as it was before UIKit greyed the bar behind an alert.
+private final class BarTintView: UIView {
+    /// In a window, its tint changed or it entered the window.
+    var changed: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        isHidden = true
+        tintAdjustmentMode = .normal
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        if window != nil { changed?() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { changed?() }
+    }
+}
+
 /// A readout's custom view: the element at its laid-out size.
 final class HostedItemView: UIView {
     let stand = HostedStand()
     let node: NodeView
+    private let tint = BarTintView()
+    /// The tint the item has in its bar, undimmed.
+    var barTint: UIColor { tint.tintColor }
     /// The element's laid-out size as last shown: its frame's far edges in
     /// the block. The bridge sends no margins, so a trailing or bottom
     /// margin is not kept (LLP 1141.004 D3).
@@ -59,6 +87,8 @@ final class HostedItemView: UIView {
         NSLayoutConstraint.activate([width, height])
         stand.parent = parent
         addSubview(stand)
+        addSubview(tint)
+        tint.changed = { [weak node] in node?.presenter?.controls.barReadoutChanged() }
         if let presenter = node.presenter { relay = MountRelay(presenter, mount: self) }
         // A bar item stays bar-sized at the accessibility text sizes, where a long press shows it
         // larger (LLP 1141.004 D3); UIKit shows the viewer only at those sizes.
@@ -67,13 +97,12 @@ final class HostedItemView: UIView {
     }
     required init?(coder: NSCoder) { nil }
 
-    /// Follow the element's laid-out size and accessibility. UIKit does not
-    /// see `aria-hidden` and `inert` on logical ancestors past the lift.
+    /// Follow the element's laid-out size, and `aria-hidden` and `inert` on
+    /// its logical ancestors, which UIKit does not see past the lift.
     /// Returns whether the size changed.
     func refit() -> Bool {
-        let hidden = node.inert || node.authoredLine.contains { $0.props["accessibilityElementsHidden"] == "true" }
+        let hidden = node.inert || node.authoredAriaHidden
         if accessibilityElementsHidden != hidden { accessibilityElementsHidden = hidden }
-        updateReadout(hidden: hidden)
         let laid = CGSize(width: max(0, node.frame.maxX), height: max(0, node.frame.maxY))
         guard laid != size else { return false }
         size = laid
@@ -109,24 +138,37 @@ final class HostedItemView: UIView {
         picture = nil
     }
 
-    private func updateReadout(hidden: Bool) {
-        guard !hidden, !node.cssVisibilityHidden, node.props["accessibilityRole"] == "status" else {
-            readout = nil
-            largeContent(nil)
-            return
+    /// What VoiceOver says of the readout: its name, its `aria-label` or the words it shows, and under an
+    /// `aria-label` those words as its value where they differ. A control in it keeps a stop of its own
+    /// (`readoutControls`), so its words are in neither. Nil where VoiceOver finds no readout: `aria-hidden`
+    /// or `inert` takes it out, `visibility` hides all of it, it is itself a control, or it names nothing.
+    private var spoken: (label: String, value: String?)? {
+        guard !node.inert, !node.authoredAriaHidden, !node.hiddenWhole, node.props["accessibilityRole"] == "status" else { return nil }
+        let controls = controlIDs
+        guard !controls.contains(node.id) else { return nil }
+        func words(naming: Bool) -> String {
+            node.exposedContent(naming: naming, excluding: controls).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let authoredLabel = node.authoredLabel
-        let label = authoredLabel ?? node.exposedContentName
-        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        let label = node.authoredLabel ?? words(naming: true)
+        let said = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !said.isEmpty else { return nil }
+        let text = node.authoredLabel == nil ? "" : words(naming: false)
+        return (label, text.isEmpty || text == said ? nil : text)
+    }
+
+    /// The readout's stop and its Large Content Viewer title, from what it holds now; none while a
+    /// picture stands for it (`keepPicture`). A native control in it is made after the batch's ops, or
+    /// once the bar has taken the readout (`ControlHost.sync`, `syncShown`), so this follows those
+    /// (`BarHosted.name`). Returns the readout's name, which is also its overflow entry's title.
+    fileprivate func updateReadout() -> String? {
+        let spoken = spoken
+        guard picture == nil, let (label, value) = spoken else {
             readout = nil
             largeContent(nil)
-            return
+            return spoken?.label
         }
         let element = readout ?? UIAccessibilityElement(accessibilityContainer: self)
         if element.accessibilityLabel != label { element.accessibilityLabel = label }
-        let text = authoredLabel == nil ? "" : node.exposedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = text.isEmpty || text == trimmed ? nil : text
         if element.accessibilityValue != value { element.accessibilityValue = value }
         // The viewer shows what VoiceOver says: the name, then the words where they differ.
         largeContent(value.map { "\(label), \($0)" } ?? label)
@@ -135,6 +177,7 @@ final class HostedItemView: UIView {
             element.accessibilityFrameInContainerSpace = bounds
             readout = element
         }
+        return label
     }
 
     /// The Large Content Viewer's title, or nil for none.
@@ -152,15 +195,35 @@ final class HostedItemView: UIView {
         set { super.accessibilityElements = newValue }
     }
 
+    /// What keeps a stop of its own (`readoutControls`), by id: an inline link's run, a button's node,
+    /// or the node a native control is in. A Markdown atom's element answers its paragraph's id, which
+    /// is not taken: the words around the atom are the readout's. Nor is the readout's own id for a
+    /// UIKit control put straight into its plain box (a native hatch's), which is none of its words.
+    private var controlIDs: Set<UInt32> {
+        Set(Self.readoutControls(in: stand).compactMap { control in
+            guard let view = control as? UIView else {
+                return (control as? InspectionOwned)?.inspectionViewId.flatMap { node.presenter?.views[$0] == nil ? $0 : nil }
+            }
+            guard view.isDescendant(of: stand) else { return nil }
+            for case let owner as NodeView in sequence(first: view, next: \.superview).prefix(while: { $0 !== stand }) {
+                return owner === node && owner !== view && node.kind == "view" ? nil : owner.id
+            }
+            return nil
+        })
+    }
+
     /// The readout speaks for its passive content. Its controls keep their
     /// own stops, in the order their UIKit containers expose them.
     private static func readoutControls(in object: NSObject) -> [NSObject] {
         let view = object as? UIView
         if let view, view.isHidden || view.alpha <= 0.01 || view.accessibilityElementsHidden { return [] }
+        // UIKit's own control or text view is an element only once its accessibility code has loaded, and
+        // one made of parts (a segmented control) holds its elements: it is kept whole, so a readout is
+        // named the same before VoiceOver is on.
+        if object is UIControl || object is UITextView { return [object] }
         if object.isAccessibilityElement {
             let traits: UIAccessibilityTraits = [.button, .link, .adjustable, .toggleButton, .searchField]
-            let control = object is UIControl || object.accessibilityRespondsToUserInteraction
-                || !object.accessibilityTraits.intersection(traits).isEmpty
+            let control = object.accessibilityRespondsToUserInteraction || !object.accessibilityTraits.intersection(traits).isEmpty
             return control ? [object] : []
         }
         let children: [Any]
@@ -260,11 +323,14 @@ final class BarHosted: LiftedNodes {
         name(i.id)
     }
 
-    /// In UIKit's overflow menu a custom view shows nothing: a readout is
-    /// there by its name, dimmed (D3), made again as the name changes.
+    /// Name the readout again: its stop in the bar, and its entry in UIKit's
+    /// overflow menu, where a custom view shows nothing: a readout is there
+    /// by its name, dimmed (D3), made again as the name changes. One
+    /// VoiceOver finds no readout for in the bar (`aria-hidden`, say) has
+    /// no entry: UIKit's menu has no row VoiceOver passes over.
     private func name(_ id: UInt32) {
         guard let entry = hosted[id] else { return }
-        let name = entry.view.node.accessibleName
+        let name = entry.view.updateReadout() ?? ""
         guard name != entry.menu else { return }
         hosted[id]?.menu = name
         entry.item.menuRepresentation = name.isEmpty ? nil : UIAction(title: name, attributes: .disabled) { _ in }
@@ -292,6 +358,8 @@ final class BarHosted: LiftedNodes {
             if room != entry.room { hosted[id]?.room = room; moved = true }
         }
         refit(ids.compactMap { hosted[$0] })
+        // The projection has made the native controls of what it lifted (`ControlHost.syncShown`).
+        for id in ids { name(id) }
         if moved { presenter.owners.publish() }
     }
 
@@ -346,6 +414,8 @@ final class BarHosted: LiftedNodes {
         if node.superview === entry.view.stand {
             if let parent, presenter.views[parent.id] === parent, presenter.views[node.id] === node {
                 putBack(node, into: parent)
+                // A spinner in it is the page's again
+                presenter.controls.barReadoutChanged()
             } else {
                 node.removeFromSuperview()
             }
@@ -407,8 +477,8 @@ final class BarHosted: LiftedNodes {
     /// After a batch: each item follows its element's laid-out size.
     func place() { refit(Array(hosted.values)) }
 
-    /// Name each readout's overflow entry again once the batch is applied.
-    func refreshOverflow() {
+    /// Name each readout again once the batch is applied and its controls are made.
+    func refreshNames() {
         for id in hosted.keys { name(id) }
     }
 

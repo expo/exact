@@ -43,6 +43,9 @@ use taffy::util::{MaybeResolve, ResolveOrZero};
 mod measure;
 #[path = "block_placement.rs"]
 mod placement;
+#[path = "block_space.rs"]
+mod space;
+pub use space::BlockSpace;
 #[path = "reservation.rs"]
 pub(crate) mod reservation;
 pub use measure::BlockMeasure;
@@ -133,8 +136,14 @@ pub enum BlockShown {
     /// As its stack shows it: live when it is the top.
     #[default]
     InStack,
-    /// Beside the top, live: a split's list column beside its detail.
+    /// Beside the top, live: a split's list column beside its detail, which a
+    /// point meets in front of the stack's last route, whose view spans the
+    /// list's column on iOS 26.
     Beside,
+    /// Beside the top, live, in a column of its own that the top's does not
+    /// span: a painted split's list beside its detail's pane, which a point
+    /// meets in its place among its siblings, as the host draws it.
+    Alongside,
     /// Under a pane shown over it, not live though shown: a split's detail
     /// under the list that overlays it, and a split's columns under a sheet.
     Under,
@@ -350,6 +359,12 @@ pub(crate) struct Held {
     /// they were when it was last laid out: what container units below read
     /// (`owner::container_at`, LLP 1123 D16).
     content: [Option<f32>; 2],
+    /// Where its host shows it ([`BlockSpace`]).
+    space: BlockSpace,
+    /// Where its block lay in its parent's space when its root was last
+    /// published: its parent's border box's origin in the document's
+    /// surface, else (0, 0).
+    origin: (f32, f32),
     /// Whether a length was derived since its last layout against a content
     /// root other than `content`, which its next layout derives again.
     read_off: std::cell::Cell<bool>,
@@ -500,6 +515,13 @@ impl Blocks {
         self.list.iter().find(|b| b.slot == slot)
     }
 
+    /// Where `slot`'s block lay in its parent's space when its root was last published, which
+    /// places the block's frames there in the document's surface ([`BlockSpace::Document`]); (0,
+    /// 0) for any other box.
+    pub(crate) fn origin(&self, slot: u32) -> (f32, f32) {
+        self.held(slot).map_or((0.0, 0.0), |h| h.origin)
+    }
+
     fn held_mut(&mut self, slot: u32) -> Option<&mut Held> {
         self.list.iter_mut().find(|b| b.slot == slot)
     }
@@ -507,6 +529,10 @@ impl Blocks {
     fn put(&mut self, slot: u32, given: Option<HostBlock>, implied: Option<HostBlock>) {
         match (self.held_mut(slot), given.or(implied)) {
             (Some(held), Some(block)) => {
+                // A block given anew, or taken back, is its own until its host says where it shows
+                if held.given != given {
+                    held.space = BlockSpace::Own;
+                }
                 (held.block, held.given, held.implied) = (block, given, implied)
             }
             (Some(_), None) => self.list.retain(|b| b.slot != slot),
@@ -524,6 +550,8 @@ impl Blocks {
                 regions: [None; 4],
                 content: [None; 2],
                 read_off: Default::default(),
+                space: BlockSpace::Own,
+                origin: (0.0, 0.0),
             }),
             (None, None) => {}
         }
@@ -586,13 +614,20 @@ fn replaced_above(arena: &NodeArena, slot: u32) -> bool {
 
 /// What publication starts a block's root with: whether an ancestor hides
 /// it, whether its whole subtree is published (it took or lost a block, or
-/// what hides it or its content root's place changed), and where its
-/// content root is in the block's space. None of them for a root without a
-/// block.
+/// what hides it, its content root's place or, in the document's surface,
+/// the block's place changed), and where its content root starts: in the
+/// block's space, or for a block in the document's surface
+/// ([`BlockSpace::Document`]) in its parent's, which is published before
+/// it. None of them for a root without a block.
 pub(crate) fn publication_start(arena: &mut NodeArena, root: u32) -> (bool, bool, (f32, f32)) {
     let hidden =
         hidden_above(arena, root) || arena.cover(root).is_some_and(super::HostCover::replaces);
     let whole = arena.flags(root).has(NodeFlags::ATTACHED);
+    // A block in the document's surface lies at its parent's border box, published before it
+    let parent = arena.parent(root).map_or((0.0, 0.0), |p| {
+        let f = arena.frame(p);
+        (f.x, f.y)
+    });
     let Some(held) = arena.blocks.held_mut(root) else {
         // A root the window's aspect-fit guide places starts at the guide's origin (LLP 1123 D16)
         let key = arena.key(root);
@@ -600,8 +635,17 @@ pub(crate) fn publication_start(arena: &mut NodeArena, root: u32) -> (bool, bool
         return (false, moved, origin);
     };
     let was = std::mem::replace(&mut held.hidden, hidden);
+    let origin = match held.space {
+        BlockSpace::Own => (0.0, 0.0),
+        BlockSpace::Document => parent,
+    };
+    let moved = std::mem::replace(&mut held.origin, origin) != origin;
     let [top, _, _, left] = held.cleared;
-    (hidden, whole || was != hidden, (left, top))
+    (
+        hidden,
+        whole || was != hidden || moved,
+        (left + origin.0, top + origin.1),
+    )
 }
 
 /// A block's part of its root's engine style. A root holds the absolutely
@@ -802,6 +846,32 @@ impl Kernel {
         Ok(changed)
     }
 
+    /// Why [`Kernel::set_host_block`] would refuse `block` for the box `slot`: nonfinite or
+    /// negative lengths, a root, an inline run, or an ordinary box while a content region is
+    /// registered.
+    pub(super) fn check_host_block(&self, slot: u32, block: HostBlock) -> Result<(), KernelError> {
+        let lengths = [block.width.length(), block.height.length()];
+        if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
+            return Err(LayoutError::InvalidOffer.into());
+        }
+        let refused = if self.arena.is_root(slot) {
+            Some("a root is laid out in its offer")
+        } else if self.arena.in_paragraph(slot) {
+            Some("an inline run or image has no box of its own")
+        } else if self.region.is_some()
+            && !self.arena.top_layer_slots.contains(slot)
+            && self.arena.props(slot).str(crate::PropId::SemanticTag) != Some("dialog")
+        {
+            Some("only a top-layer or dialog block while a content region is registered")
+        } else {
+            None
+        };
+        match refused {
+            Some(why) => Err(LayoutError::HostBlock(why).into()),
+            None => Ok(()),
+        }
+    }
+
     /// Give `view` a containing block, or take it back (`None`): at the next
     /// layout its subtree is laid out in the block, or in its parent again
     /// (in the viewport for a top-layer box, the block the kernel implies).
@@ -818,25 +888,7 @@ impl Kernel {
             .slot_of(view)
             .ok_or(LayoutError::UnknownView(view))?;
         if let Some(b) = block {
-            let lengths = [b.width.length(), b.height.length()];
-            if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
-                return Err(LayoutError::InvalidOffer.into());
-            }
-            let refused = if self.arena.is_root(slot) {
-                Some("a root is laid out in its offer")
-            } else if self.arena.in_paragraph(slot) {
-                Some("an inline run or image has no box of its own")
-            } else if self.region.is_some()
-                && !self.arena.top_layer_slots.contains(slot)
-                && self.arena.props(slot).str(crate::PropId::SemanticTag) != Some("dialog")
-            {
-                Some("only a top-layer or dialog block while a content region is registered")
-            } else {
-                None
-            };
-            if let Some(why) = refused {
-                return Err(LayoutError::HostBlock(why).into());
-            }
+            self.check_host_block(slot, b)?;
         }
         let before = self.arena.blocks.get(slot);
         let hosted = self.arena.hosted_readout(slot);
@@ -860,9 +912,8 @@ impl Kernel {
             }
         }
         self.block_changed(slot, before);
-        // A box its host gave a block is skipped in the walk for the scroller at a covered box's
-        // bottom (`cover.rs`), being out of its parent's layout, so the covered box above lays its
-        // bottom out again when this box gains such a block or gives it back
+        // Gaining a host block or giving it back can change which child ends a covered box
+        // (`cover.rs`), so the covered box above lays its bottom out again
         if was_owner != owns(&self.arena, slot) {
             if let Some(layout) = self.layout.as_deref_mut() {
                 super::cover::chain_changed(&self.arena, layout, slot);
@@ -1001,8 +1052,7 @@ impl Kernel {
         if queued {
             let mut unmirrored = crate::layout::Unmirrored;
             let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
-            let mut receipt = crate::CommitReceipt::default();
-            crate::txn::relative::resolve(&mut self.arena, layout, &mut Vec::new(), &mut receipt);
+            crate::txn::relative::resolve_queued(&mut self.arena, layout);
         }
     }
 
@@ -1044,8 +1094,7 @@ impl Kernel {
         let mut unmirrored = crate::layout::Unmirrored;
         let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
         crate::arena::bar_text::bar_type_changed(&mut self.arena, layout, slot);
-        let mut receipt = crate::CommitReceipt::default();
-        crate::txn::relative::resolve(&mut self.arena, layout, &mut Vec::new(), &mut receipt);
+        crate::txn::relative::resolve_queued(&mut self.arena, layout);
     }
 
     /// `slot`'s block root styled again, as its block or what is above it
@@ -1279,11 +1328,14 @@ impl Kernel {
     fn blocks_under(&mut self, root: u32) -> Vec<(u32, Offer)> {
         let arena = &self.arena;
         let under = |b: &&Held| b.slot != root && arena.is_ancestor(root, b.slot);
-        let clears: Vec<_> = (arena.blocks.list.iter().enumerate())
+        // Outer blocks first: a block in the document's surface lies where its parent was published
+        let depth = |slot: u32| std::iter::successors(Some(slot), |&s| arena.parent(s)).count();
+        let mut clears: Vec<_> = (arena.blocks.list.iter().enumerate())
             .filter(|(_, b)| under(b))
-            .map(|(i, b)| (i, cleared(arena, b)))
+            .map(|(i, b)| (depth(b.slot), i, cleared(arena, b)))
             .collect();
-        let clears = clears.into_iter();
+        clears.sort_by_key(|&(depth, i, _)| (depth, i));
+        let clears = clears.into_iter().map(|(_, i, clear)| (i, clear));
         clears
             .map(|(i, clear)| self.clear_block(i, clear))
             .collect()

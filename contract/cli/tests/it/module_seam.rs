@@ -3,8 +3,11 @@
 //! implementation the test plays as the host's native slot (LLP 1133.002
 //! D14; LLP 1133.008 D8; LLP 1133.009 D10).
 
-use crate::source::{boxed, Source};
-use exact_runner::{CallOrigin, Dispatch, Outcome, Reply, Response, Runner, Work};
+use crate::source::{boxed, Read, Source};
+use exact_runner::{
+    Answer, CallOrigin, DataError, DataSource, Dispatch, Event, Outcome, Reply, Request, Response,
+    Runner, Store, Value, Work,
+};
 use serde_json::{json, Value as Json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -128,6 +131,312 @@ const LISTENER_APP: Fixture = Fixture {
     app: LISTENING,
     grants: "device.microphone purpose.microphone\ndevice.speech-recognition purpose.transcribe\n",
 };
+
+const SHOP: Fixture = Fixture {
+    package: "@fixture/browser",
+    grants: "net.fetch https:",
+    interface: r#"{
+      "kind": "interface",
+      "name": "@fixture/browser",
+      "version": "1.0.0",
+      "substitute": "implementation",
+      "shapes": { "BrowserResult": { "action": "enum<dismissed|opened>" } },
+      "names": [
+        { "send": "openBrowser", "request": true, "origin": "app", "foreground": true,
+          "options": { "url": "string" }, "answers": "BrowserResult" }
+      ]
+    }"#,
+    app: r#"use openBrowser, BrowserResult from "@fixture/browser"
+
+shape Endpoint
+  url: string
+
+shape Home
+  loaded: bool
+
+component App
+  mutation configured as shape Endpoint
+  derive api = match configured { case some(e) => e.url, case none => "" }
+  resource home = loadHome(api) as shape Home else empty(loaded=false)
+  mutation browsed as shape BrowserResult
+  task configure mount
+    after(1, configure)
+  action configure
+    send configured = shopEndpoint()
+  action checkout
+    send browsed = openBrowser(url=api)
+  view
+    column
+      text `${home.loaded}`
+      button "Check out" press=checkout testId="checkout"
+"#,
+};
+
+const SHOP_ENDPOINT: &str = "https://shop.example.test";
+
+#[derive(Default)]
+struct ShopSource {
+    ready: bool,
+    asks: Vec<String>,
+}
+
+impl DataSource for ShopSource {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(&mut self, _: &mut Store, source: &str, args: &[Value]) -> Result<Answer, DataError> {
+        let arg = args.first().map(|arg| arg.as_str().unwrap()).unwrap_or("");
+        self.asks.push(format!("{source}({arg})"));
+        match source {
+            "shopEndpoint" => Ok(Answer::Now(Value::record(vec![Value::str(SHOP_ENDPOINT)]))),
+            "loadHome" => Ok(Answer::Later(Request::get(arg))),
+            _ => self.query(source, args).map(Answer::Now),
+        }
+    }
+
+    fn parse(
+        &mut self,
+        _: &mut Store,
+        _: &str,
+        args: &[Value],
+        _: Outcome,
+    ) -> Result<Answer, DataError> {
+        Ok(Answer::Now(Value::record(vec![Value::Bool(
+            !args[0].as_str().unwrap().is_empty(),
+        )])))
+    }
+
+    fn grants(&self) -> &str {
+        SHOP.grants
+    }
+
+    fn ready(&self) -> bool {
+        self.ready
+    }
+}
+
+#[test]
+fn a_held_source_sends_and_loads_home_once_at_activation() {
+    let app = App::new("shop", &SHOP);
+    let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        boxed(ShopSource::default()),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let calls: Calls = Arc::default();
+    let seen = calls.clone();
+    r.native_slot().host(Some(Arc::new(move |body, reply| {
+        seen.lock()
+            .unwrap()
+            .push(serde_json::from_slice(&body).unwrap());
+        reply.send(Outcome::Response(Response {
+            status: 200,
+            headers: Vec::new(),
+            body: br#"{"action":"opened"}"#.to_vec(),
+        }));
+    })));
+
+    r.hold_source();
+    r.source::<ShopSource>().ready = true;
+    r.advance(2.0).unwrap();
+    let asks = &r.source_ref::<ShopSource>().asks;
+    assert!(asks.is_empty(), "asks before activation: {asks:?}");
+    assert!(r.take_requests().is_empty());
+
+    r.data_ready().unwrap();
+    assert_eq!(
+        r.source_ref::<ShopSource>().asks,
+        ["shopEndpoint()", &format!("loadHome({SHOP_ENDPOINT})")],
+    );
+    let requests = r.take_requests();
+    let [home] = requests.as_slice() else {
+        panic!("expected one request for home, journal: {}", logs(&r));
+    };
+    assert_eq!(home.target, "home");
+    assert_eq!(home.request.url, SHOP_ENDPOINT);
+    r.fulfill(
+        home.ticket,
+        Outcome::Response(Response {
+            status: 200,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        r.resource("home"),
+        Some(&Value::record(vec![Value::Bool(true)]))
+    );
+
+    r.bind_extensions(&["browser"], &[]);
+    let k = r.kernel();
+    let view = k.node_by_key(k.find_by_test_id("checkout")[0]).unwrap().id;
+    r.dispatch(view, Event::Press).unwrap();
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(sent(&calls, "openBrowser"), 1, "{}", logs(&r));
+}
+
+const REVIEW: Fixture = Fixture {
+    package: "@fixture/review",
+    grants: "",
+    interface: r#"{
+      "kind": "interface",
+      "name": "@fixture/review",
+      "version": "1.0.0",
+      "names": [
+        { "send": "requestReview", "request": true, "origin": "app", "foreground": true,
+          "answers": null, "substitute": { "implementationTargets": ["ios"],
+          "played": { "state": "reviews" } } },
+        { "send": "saveReview", "origin": "app", "answers": "bool",
+          "substitute": { "default": false } }
+      ]
+    }"#,
+    app: r#"use requestReview, saveReview from "@fixture/review"
+
+component App
+  mutation saved as shape bool
+  mutation queued as shape bool queue
+  action ask
+    requestReview()
+  action save
+    send saved = saveReview()
+  action queueSave
+    send queued = saveReview()
+  view
+    column
+      button "Ask" press=ask testId="ask"
+      button "Save" press=save testId="save"
+      button "Queue" press=queueSave testId="queue"
+      if pending(saved) or pending(queued)
+        text "Saving" testId="saving"
+"#,
+};
+
+fn press(r: &mut Runner<Source>, id: &str) {
+    let k = r.kernel();
+    let view = k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id;
+    r.dispatch(view, Event::Press).unwrap();
+}
+
+fn reviews(r: &Runner<Source>) -> Json {
+    let state: Json = serde_json::from_str(&r.extensions_json().unwrap()).unwrap();
+    state["review"]["reviews"].clone()
+}
+
+#[test]
+fn a_statement_waits_and_reaches_the_bound_module_once() {
+    let (_app, mut r, calls) = boot_with("held-statement", &REVIEW, REVIEW.grants);
+    r.set_module_target("ios");
+    r.hold_modules();
+    press(&mut r, "ask");
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(sent(&calls, "requestReview"), 0);
+    assert_eq!(reviews(&r), Json::Null);
+    assert!(r.holds_replacement());
+    assert!(!r.has_pending());
+    let waiting = "send requestReview: waits until its module is bound";
+    assert_eq!(logs(&r).matches(waiting).count(), 1);
+
+    r.bind_extensions(&["review"], &[]);
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(sent(&calls, "requestReview"), 1, "{}", logs(&r));
+    assert!(!r.holds_replacement());
+    r.data_ready().unwrap();
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(sent(&calls, "requestReview"), 1);
+    assert_eq!(reviews(&r), Json::Null);
+}
+
+#[test]
+fn releasing_an_unbound_module_plays_its_statement_once() {
+    let (_app, mut r, calls) = boot_with("unbound-statement", &REVIEW, REVIEW.grants);
+    r.set_module_target("ios");
+    r.hold_modules();
+    press(&mut r, "ask");
+    assert!(r.holds_replacement());
+    assert_eq!(reviews(&r), Json::Null);
+    press(&mut r, "save");
+    assert_eq!(r.mutation_requests(), 0);
+
+    r.data_ready().unwrap();
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(reviews(&r), json!([{ "origin": "app" }]));
+    assert_eq!(r.slot("saved"), Some(&Value::some(Value::Bool(false))));
+    assert!(!r.holds_replacement());
+
+    r.release_modules();
+    assert_eq!(reviews(&r), json!([{ "origin": "app" }]));
+    assert_eq!(r.mutation_requests(), 1);
+    assert_eq!(sent(&calls, "requestReview"), 0);
+}
+
+#[test]
+fn a_statement_with_no_implementation_here_uses_its_substitute_immediately() {
+    let (_app, mut r, calls) = boot_with("unsupported-statement", &REVIEW, REVIEW.grants);
+    r.set_module_target("web");
+    r.hold_modules();
+    press(&mut r, "ask");
+    assert!(logs(&r).contains("requestReview: refused: NotSupportedError"));
+    assert!(!r.holds_replacement());
+    r.bind_extensions(&["review"], &[]);
+    assert_eq!(sent(&calls, "requestReview"), 0);
+    assert_eq!(
+        logs(&r)
+            .matches("requestReview: refused: NotSupportedError")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn sends_wait_for_their_module_or_data_source_until_activation() {
+    for (button, slot) in [("save", "saved"), ("queue", "queued")] {
+        for module in [true, false] {
+            let (_app, mut r, calls) = boot_with(button, &REVIEW, REVIEW.grants);
+            let until = if module {
+                r.hold_modules();
+                "its module is bound"
+            } else {
+                r.bind_extensions(&["review"], &[]);
+                r.hold_source();
+                "the data source is ready"
+            };
+            press(&mut r, button);
+            r.advance(1.).unwrap();
+            assert!(r.take_requests().is_empty());
+            assert_eq!(sent(&calls, "saveReview"), 0);
+            assert_eq!(r.kernel().find_by_test_id("saving").len(), 1);
+            assert!(r.holds_replacement());
+            assert!(!r.has_pending());
+            // A queued send waiting for the data source has no journal line.
+            if module || button == "save" {
+                assert!(logs(&r).contains(&format!("send {slot}: waits until {until}")));
+            }
+
+            if module {
+                r.bind_extensions(&["review"], &[]);
+                assert!(r.take_requests().is_empty());
+            }
+            r.data_ready().unwrap();
+            if button == "queue" {
+                assert!(r.holds_replacement());
+                assert!(!r.has_pending());
+            }
+            r.advance(2.).unwrap();
+            pump(&mut r, &mut Vec::new());
+            assert_eq!(sent(&calls, "saveReview"), 1, "{}", logs(&r));
+            assert_eq!(r.slot(slot), Some(&Value::some(Value::Bool(true))));
+            assert!(r.kernel().find_by_test_id("saving").is_empty());
+            assert!(!r.holds_replacement());
+            assert!(!r.has_pending());
+        }
+    }
+}
 
 struct App(PathBuf);
 impl App {
@@ -405,6 +714,7 @@ fn boot_with(name: &str, fixture: &Fixture, grants: &'static str) -> (App, Runne
                 (Some("level"), _) => {
                     json!({ "id": v["args"]["track"], "level": 0.5, "muted": false })
                 }
+                (_, Some("saveReview")) => json!(true),
                 (_, Some(_)) => json!({ "id": "t1", "level": 0, "muted": false }),
                 _ => json!({}),
             };

@@ -35,7 +35,10 @@ extension NodeView {
     package func acceptRaster(_ lease: any ImageLease, generation: Int) -> CGSize? {
         guard loadGeneration == generation, let presenter, presenter.views[id] === self else { return nil }
         raster = lease; ImageLink.animated?.attach(self); applyImageLayer()
-        self.setNeedsDisplay()
+        if imageLayer == nil || boxDrawn || boxExtension != nil || shadowCaster != nil
+            || style["box_shadow"] != nil || layer.contents != nil || firstDraw != nil {
+            self.setNeedsDisplay()
+        }
         if let c = canvasAbove { c.needsCapture = true; canvases?.scheduleCapture() }
         presenter.boxFilters?.changed(self)
         if drawnByBar { presenter.navigation.barPictureArrived(self) }

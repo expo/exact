@@ -80,7 +80,12 @@ final class TextField: UITextField {
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { ResignTrace.detached(self, node: owner?.id) }
+        if window == nil {
+            #if os(iOS)
+            owner?.presenter?.editorDetached(self)
+            #endif
+            ResignTrace.detached(self, node: owner?.id)
+        }
     }
     /// The hardware key whose handlers ran in `pressesBegan`: UIKit's own
     /// Backspace or Return for it does not run them again.
@@ -402,7 +407,12 @@ package final class TextArea: UITextView {
     }
     package override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { ResignTrace.detached(self, node: owner?.id) }
+        if window == nil {
+            #if os(iOS)
+            owner?.presenter?.editorDetached(self)
+            #endif
+            ResignTrace.detached(self, node: owner?.id)
+        }
     }
     package override var keyCommands: [UIKeyCommand]? {
         #if os(tvOS)
@@ -451,11 +461,15 @@ package final class TextArea: UITextView {
         return super.canPerformAction(action, withSender: sender)
     }
     #endif
-    // Keep TextKit's lines the authored CSS line boxes (`setLineHeight`), and the
+    // Keep TextKit's lines in their computed CSS line boxes (`setLineHeight`), and the
     // node's `direction` the base (LLP 1001 §1). Updating storage attributes
     // preserves the value and selected range; replacing attributedText would
     // reset a selection (including a read-only one).
     func applyLineHeight(_ height: CGFloat?, direction: NSWritingDirection) {
+        // A fixed pitch already includes leading. TextKit must not add the font's again.
+        if let manager = textLayoutManager, manager.usesFontLeading != (height == nil) {
+            manager.usesFontLeading = height == nil
+        }
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = textAlignment
         paragraph.baseWritingDirection = direction
@@ -632,10 +646,10 @@ extension NodeView {
             f.atomsChanged()
         }
     }
-    func applyTextArea() {
+    func applyTextArea(value: String?) {
         guard let f = textArea else { return }
         configureMarkup()
-        writeValue(props["value"] ?? "", into: f)
+        if let value { writeValue(value, into: f) }
         restyleMarkupProps()
         restyleDecorations()
         #if !os(tvOS)
@@ -822,7 +836,7 @@ extension NodeView {
     }
     package func textViewDidEndEditing(_ textView: UITextView) { presenter?.collections.pinsChanged();
         if presenter?.editing === self { presenter?.editing = nil }
-        presenter?.commitEdit(id, textView.text ?? "", change: handlers.contains("change"))
+        presenter?.commitEdit(id, textView.text ?? "", change: handlers.contains("change"), endingEditing: true)
         presenter?.blur(id)
     }
 }

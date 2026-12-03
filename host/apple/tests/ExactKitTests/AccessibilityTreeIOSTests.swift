@@ -5,8 +5,8 @@ import XCTest
 
 /// `tree --ax` on UIKit (LLP 1080.002 §3 stage 2): the walk reports what
 /// UIKit exposes after the host's own assignments, joins each element to
-/// its view, excludes only by documented properties, and flags a modal
-/// view's leak by UIKit's rule. UIKit, so a simulator runs it:
+/// its view, and flags a modal view's leak by UIKit's rule. UIKit, so a
+/// simulator runs it:
 ///   bun host/apple/build.mjs --test --ios
 final class AccessibilityTreeIOSTests: XCTestCase {
     private var window: UIWindow!
@@ -212,6 +212,26 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         XCTAssertEqual(control.accessibilityLabel, "Email me")
     }
 
+    /// A name read from another element goes with its reference, and a role that later shows the view to VoiceOver
+    /// shows it with no name left from it
+    func testANameReadFromAnotherElementGoesWithItsReference() throws {
+        let p = try fixture()
+        p.apply(wireBatch([
+            ["op": "create", "id": 20, "kind": "view", "props": ["accessibilityLabelledBy": "notify"]],
+            ["op": "create", "id": 21, "kind": "text", "props": ["id": "notify", "text": "Notify me"]],
+            ["op": "children", "id": 4, "ids": [5, 20, 21]],
+            ["op": "frame", "id": 20, "x": 110.0, "y": 0.0, "w": 100.0, "h": 22.0],
+            ["op": "frame", "id": 21, "x": 220.0, "y": 0.0, "w": 100.0, "h": 22.0],
+        ]))
+        let view = try XCTUnwrap(p.views[20])
+        XCTAssertEqual(view.accessibilityLabel, "Notify me")
+        p.apply(wireBatch([["op": "props", "id": 20, "clear": ["accessibilityLabelledBy"]]]))
+        XCTAssertEqual(view.accessibilityLabel ?? "", "", "the name goes with its reference")
+        p.apply(wireBatch([["op": "props", "id": 20, "set": ["accessibilityRole": "button"]]]))
+        XCTAssertTrue(view.isAccessibilityElement, "a button VoiceOver reads")
+        XCTAssertEqual(view.accessibilityLabel ?? "", "", "with no name left from the reference")
+    }
+
     func testImageExposureFollowsItsReferencedCaptionsArrivalAndRemoval() throws {
         let p = try fixture()
         p.apply(wireBatch([
@@ -362,7 +382,7 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         XCTAssertNil(p.segments.control(of: 30))
         XCTAssertFalse(tab.isHidden)
         reads("as authored")
-        p.apply(wireBatch([["op": "props", "id": 30, "set": ["accessibilityRole": "tablist"]]]))
+        p.apply(wireBatch([["op": "props", "id": 30, "set": ["accessibilityRole": "tablist"]]], segments: [segmented(30, [31, 32])]))
         XCTAssertNotNil(p.segments.control(of: 30))
         XCTAssertTrue(tab.isHidden)
         reads("drawn by the segmented control")
@@ -380,7 +400,7 @@ final class AccessibilityTreeIOSTests: XCTestCase {
             ["op": "children", "id": 31, "ids": [33]], ["op": "children", "id": 32, "ids": [34]],
             ["op": "children", "id": 30, "ids": [31, 32]], ["op": "children", "id": 1, "ids": [2, 3, 4, 30]],
             ["op": "frame", "id": 30, "x": 0, "y": 220, "w": 250, "h": 40],
-        ]))
+        ], segments: [segmented(30, [31, 32])]))
         let control = try XCTUnwrap(p.segments.control(of: 30))
         control.layoutIfNeeded()
         func projected() -> [[String: Any]] { elements(p.axElements(roots: [p.viewport])).filter { ($0["name"] as? String).map(["One", "Two"].contains) == true } }
@@ -448,7 +468,7 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         let row = try XCTUnwrap(p.views[40])
         XCTAssertEqual(row.accessibilityLabel, "Signal WhatsApp Ada")
         XCTAssertEqual(element(p.axElements(roots: [p.viewport]), "row")?["name"] as? String, "Signal WhatsApp Ada", "`tree --ax` reads the same name")
-        XCTAssertEqual(row.accessibleText, "Ada", "its words are the text it shows")
+        XCTAssertEqual(row.drawnContent, "Ada", "its words are the text it shows")
     }
 
     func testElementsAreUIKitsAnswersJoinedToTheirViews() throws {
@@ -510,6 +530,21 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         }
         holder.bounds.size = CGSize(width: 1, height: 1)
         XCTAssertNotNil(element(p.axElements(roots: [p.viewport]), "inside"), "a point on both axes is enough")
+    }
+
+    /// UIKit's accessibility enters an empty view that tells it to ignore its frame, as SwiftUI's containers do.
+    func testAnEmptyContainerThatHasUIKitIgnoreItsFrameKeepsItsSubtree() throws {
+        let p = try fixture()
+        let holder = InvalidFrameContainer(frame: CGRect(x: 0, y: 100, width: 0, height: 0))
+        holder.addSubview(try XCTUnwrap(p.views[5]))
+        p.viewport.addSubview(holder)
+        holder.ignoresInvalidFrames = true
+        XCTAssertNotNil(element(p.axElements(roots: [p.viewport]), "inside"))
+        holder.clipsToBounds = true
+        XCTAssertNil(element(p.axElements(roots: [p.viewport]), "inside"), "an empty view that clips shows nothing under it")
+        holder.clipsToBounds = false
+        holder.ignoresInvalidFrames = false
+        XCTAssertNil(element(p.axElements(roots: [p.viewport]), "inside"), "an empty view that does not is out with its subtree")
     }
 
     func testAZeroScaleOrFullyTransparentContainerIsAbsentFromTheSettledTree() throws {
@@ -857,6 +892,12 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         else { XCTAssertFalse((ax["observes"] as? [String])?.contains("expanded") == true) }
     }
 }
+
+private final class InvalidFrameContainer: UIView {
+    var ignoresInvalidFrames = false
+    @objc func _accessibilityOverridesInvalidFrames() -> Bool { ignoresInvalidFrames }
+}
+
 /// Each input's field has a `UITextField`'s traits: no adjustable trait for
 /// a number input, as the Mac's fields offer a stepper's actions only on one
 /// (`FieldAccessibilityOfferMacTests`).

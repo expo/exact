@@ -11,21 +11,53 @@ test "the Fold screen says the posture, flat"
 test "flat and wide, the list and its detail take a book fold's halves" on web
   size 951x669
   expect layout "pane-list" left == 0
-  expect layout "pane-list" right == 455.5 within 0.5
-  expect layout "pane-detail" left == 495.5 within 0.5
+  expect layout "pane-list" right == 475.5 within 0.5
+  expect layout "pane-detail" left == 475.5 within 0.5
   expect layout "pane-detail" right == 951
   expect layout "pane-detail" top == layout "pane-list" top
+  expect layout "pane-list" right == layout "pane-detail" left
+  // The scrollers reach the line and the display's edges; inside them the content rests off the band a fold would
+  // make, 455.5 to 495.5
+  expect layout "item-list" left == 0
+  expect layout "item-list" right == 475.5 within 0.5
+  expect layout "detail-scroll" right == 951
+  expect layout "fold-readout" right == 443.5 within 0.5
+  expect layout "detail-title" left == 512 within 1
+  // The line is a point just left of the detail, drawn by its right border, and each scroller meets its pane's edge at
+  // the line
+  expect layout "pane-line" right == layout "pane-detail" left
+  expect layout "pane-line" top == layout "pane-detail" top
+  expect layout "pane-line" bottom == layout "pane-detail" bottom
+  expect layout "item-list" right == layout "pane-list" right
+  expect layout "detail-scroll" left == layout "pane-detail" left
 
-// Upright, 669 points wide, as a laptop fold stacks them, so that fold moves neither
+// Laid out by the app's CSS, Panes' panes meet at a line between them, side by side and stacked
+test "the panes meet at a line" on web
+  size 951x669
+  tap "tab-panes"
+  expect layout "panes-workspace-pane" right == layout "panes-divider" left
+  expect layout "panes-divider" right == layout "panes-activity-pane" left
+  resize 466x678
+  clock settle
+  expect layout "panes-workspace-pane" bottom == layout "panes-divider" top
+  expect layout "panes-divider" bottom == layout "panes-activity-pane" top
+
+// Upright, 669 points wide, as a laptop fold stacks them, the panes meeting halfway down
 test "flat and upright or narrow, the list sits above its detail" on web
   size 466x678
   expect layout "pane-list" width == 466
   expect layout "pane-detail" width == 466
-  expect layout "pane-list" bottom <= layout "pane-detail" top
+  expect layout "pane-list" bottom == layout "pane-detail" top
   resize 669x951
   clock settle
   expect layout "pane-list" width == 669
-  expect layout "pane-list" bottom <= layout "pane-detail" top
+  expect layout "pane-list" bottom == layout "pane-detail" top
+  // Stacked, the line is a point just above the detail's top, drawn by its bottom border, and the scrollers meet there
+  expect layout "pane-line" bottom == layout "pane-detail" top
+  expect layout "pane-line" left == layout "pane-detail" left
+  expect layout "pane-line" right == layout "pane-detail" right
+  expect layout "item-list" bottom == layout "pane-list" bottom
+  expect layout "detail-scroll" top == layout "pane-detail" top
 
 test "each claim's link opens the screen that shows it"
   tap "item-2"
@@ -62,14 +94,21 @@ test "each claim's link opens the screen that shows it"
   expect tree has "keyboard-checks"
 
 // On the web every route's header is one row of Back, the title and the bar's buttons, as tall as `Head`'s floor of
-// 3.5rem (56 points at the default text size), so going between two screens with headers keeps the content's top in place
+// 3.5rem (56 points at the default text size), so going between two screens with headers keeps the content's top in place.
+// Fold, which has no bar, draws its title in a row as tall, its readout below it where another tab's content starts.
 test "every route's header is the same height" on web
   size 466x678
+  expect layout "fold-header" height == 56
+  expect layout "fold-readout" top == 56
   tap "tab-panes"
   expect layout "panes-header" height == 56
+  // A bar's button stands at its end, inside its 16-point padding
+  expect layout "panes-next" right == 450
   tap "panes-next"
   clock settle
   expect layout "pushed-header" height == 56
+  // Its bar's Back is its only one
+  expect tree missing "pushed-next"
   back
   clock settle
   tap "tab-arrangement"
@@ -102,6 +141,7 @@ test "every route's header is the same height" on web
   tap "keyboard-open-form"
   clock settle
   expect layout "keyboard-form-header" height == 56
+  expect layout "keyboard-focus-first" right == 450
 
 // The link under the sheet takes a tap again only once Done has closed it
 test "the sheet claim opens a sheet that Done closes"

@@ -41,10 +41,10 @@
 // shape. The row's other views park; the leaf is destroyed as any destroy
 // goes, before they park, and the next row's leaf is built fresh by its
 // create op. A material's effect view is dropped at park and made again
-// from the next row's props (§4.1). Nothing heavy is reused. A native
-// button is a control but not heavy: at rest it parks with its `UIButton`,
-// which the next row's sync takes back and configures only where its face
-// differs (`ControlHost.parks`).
+// from the next row's props and style (§4.1). Nothing heavy is reused. A
+// native button is a control but not heavy: at rest it parks with its
+// `UIButton`, which the next row's sync takes back and configures only
+// where its face differs (`ControlHost.parks`).
 // What makes a view ineligible instead of reset: a kind other than plain
 // boxes, text, images, buttons, `svg`s, waiting scrolls and heavy leaves; a
 // live UIScrollView other than an inner list or carousel at rest (LLP 1068
@@ -202,7 +202,7 @@ final class NodePool {
         let container = view.container
         func own(_ sub: UIView) -> Bool {
             sub === view.symbolView || sub === view.materialView || sub === view.clipBox || sub === view.glassGroupView || sub === view.glassSlot
-                || sub === view.specs?.rasterView || sub === view.boxExtension?.view
+                || sub === view.textView || sub === view.boxExtension?.view
         }
         if container !== view {
             guard view.subviews.allSatisfy({ own($0) || ($0 === container) }) else { return nil }
@@ -542,8 +542,9 @@ extension NodeView {
     /// Parked (`NodePool`): what `forget` drops, except the view's presenter
     /// and its empty text hierarchy or symbol glyph view, which the next row reuses.
     func recycle() {
+        resetScrollSnap()
         layoutHits = nil
-        ControlBars.detach(self)
+        ControlBars.left(self)
         trackClipboardHandlers(false)
         trackIntersections(listening: false)
         holdGone() // a held state goes with its node, parked under its row (HeldState.swift)
@@ -555,9 +556,9 @@ extension NodeView {
         extras?.reportingIndirectPinch?.resetForRecycle()
         if let scroll = scrollView { PinchLift.clear(for: scroll) }
         #endif
-        presenter?.forgetParagraph(self)
+        if isParagraph { presenter?.forgetParagraph(self) }
         cancelSurfaceControls()
-        invalidateText()
+        if isParagraph || cachedTextLayout != nil || textRaster != nil { invalidateText() }
         cachedTextLayout = nil
         if columnRecord != nil {
             columnRecord = nil
@@ -565,10 +566,10 @@ extension NodeView {
         }
         if let marker = proseMarker { marker.removeFromSuperlayer(); proseMarker = nil }
         removeGroupedSeparator()
-        parkTextRaster()
+        if textRasterLayer != nil || textBoxLayer != nil || textRaster != nil { parkTextRaster() }
         liveText = nil
         loadGeneration += 1
-        presenter?.session?.rasters?.cancel(id)
+        if kind == "image" || imageSource != nil { presenter?.session?.rasters?.cancel(id) }
         // A symbol keeps its glyph and key: the same symbol again costs no
         // image, and `finishReuse` reports its size under the new id.
         buttonRasterView = nil
@@ -589,10 +590,13 @@ extension NodeView {
         if layer.contents != nil { layer.contents = nil }
         drewFallbackText = false
         // Nor an extension: the next node's is set for it (`setExtension`)
-        setExtension(.zero)
-        // Its material goes, its children back in the node (LLP 1068 §4.1):
-        // the next row's props make a new one.
-        if materialView != nil { props["backgroundMaterial"] = nil; props["defaultSurface"] = nil; updateMaterial() }
+        if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }
+        // Its material goes, whichever ask made it, its children back in the
+        // node (LLP 1068 §4.1): the next row's props and style make a new one.
+        if materialView != nil {
+            props["backgroundMaterial"] = nil; props["defaultSurface"] = nil; style["backdrop_filter"] = nil
+            updateMaterial()
+        }
         // `glassGroupAuto` with it: a row recycled onto a numeric group must
         // not report the old one's `auto` (LLP 1053.000.000.000).
         if glassGroupView != nil { props["glassGroup"] = nil; props["glassGroupAuto"] = nil; syncGlassGroup() }
@@ -604,6 +608,7 @@ extension NodeView {
     /// list's scroll, with its delegate detached while it resets.
     func recycleScroll() {
         guard let sv = scroll else { return }
+        resetScrollSnap()
         dropZoom()
         let delegate = sv.delegate
         sv.delegate = nil
@@ -643,20 +648,24 @@ extension NodeView {
         if presenter?.pressHandoff?.control === self { presenter?.pressHandoff = nil } // another node's view now
         // UIKit's setters are not free, even to the same value.
         if isHidden { isHidden = false }
-        if alpha != 1 || boxFilter != nil { presentOpacity(1) }
+        if presentedOpacity != 1 || alpha != 1 || boxFilter != nil { presentOpacity(1) }
         translatePx = .zero; translatePercent = .zero; layoutOffset = .zero; stickyOffset = .zero; zoomFactor = 1; zoomShift = .zero; layoutResize = .zero; endSurface(); scale = CGPoint(x: 1, y: 1); rotate = 0; rotationAxis = [0, 0, 0]; stopPressEase(); press = PressFeedback(); dropPressPaint()
         if !transform.isIdentity { transform = .identity }
         if !isUserInteractionEnabled { isUserInteractionEnabled = true }
         // With assistive technology's runtime loaded every accessibility
-        // getter is UIKit's to answer, and costly. The label, identifier and
-        // hidden-elements are left to the create op's `applyProps`, which
-        // compares each with the new props and sets what differs.
-        if isAccessibilityElement { isAccessibilityElement = false }
-        if accessibilityTraits != [] { accessibilityTraits = [] }
-        if accessibilityValue != nil { accessibilityValue = nil }
-        if accessibilityHint != nil { accessibilityHint = nil }
-        if accessibilityViewIsModal { accessibilityViewIsModal = false }
-        props = [:]
+        // getter is UIKit's to answer, and costly. Plain views that never
+        // touched accessibility skip these ObjC associated-object lookups.
+        if a11yTouched {
+            if heldAccessibilityElement { isAccessibilityElement = false }
+            if accessibilityTraits != [] { accessibilityTraits = [] }
+            if accessibilityValue != nil { accessibilityValue = nil }
+            if accessibilityHint != nil { accessibilityHint = nil }
+            if accessibilityViewIsModal { accessibilityViewIsModal = false }
+            if #available(iOS 18, tvOS 18, *), accessibilityExpandedStatus != .unsupported { accessibilityExpandedStatus = .unsupported }
+        }
+        // The last node's summary of its actions (`childrenWithActions`), which the next one's actions make again
+        actionSummary = nil
+        clearPropsForRebind()
         layoutHits = nil
         // The presenter's indexes for the new id (LLP 1068 §4.0): each is
         // filled by a property observer a rebind does not fire.

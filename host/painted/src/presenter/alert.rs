@@ -22,7 +22,7 @@ impl Kind {
 }
 pub(super) struct Open {
     kind: Kind,
-    modal: bool,
+    pub(super) modal: bool,
     invoker: Option<ViewId>,
     anchor: Option<Rect4>,
     reading_anchor: bool,
@@ -132,7 +132,13 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn page_inert(&self) -> bool {
         self.shape_surface_open() || self.alert_inert()
     }
-    fn open_holds_key(&self, key: NodeKey, id: ViewId) -> bool {
+    /// Whether `id` is inert under an open top-layer surface: either a native
+    /// shape surface covers the whole view, or a modal box covers the page and
+    /// `id` lies outside the topmost modal box.
+    pub(crate) fn top_inert(&self, id: ViewId) -> bool {
+        self.shape_surface_open() || !self.alert_allows(id)
+    }
+    pub(super) fn open_holds_key(&self, key: NodeKey, id: ViewId) -> bool {
         let mut at = self.host.kernel().node(id);
         while let Some(node) = at {
             if node.key == key {
@@ -331,11 +337,9 @@ impl<D: DataSource> Presenter<D> {
         self.dirty = true;
         // An attached display still has the page's previous boxes. Initial
         // dialog focus follows its new layout before that picture is acknowledged.
-        let mut boxed: BTreeSet<ViewId> = self
-            .host
-            .preorder()
-            .into_iter()
-            .filter(|id| self.open_holds_key(key, *id) && !self.alert_message(*id))
+        let inside = self.host.kernel().preorder_where(&[id], |_, _| true);
+        let mut boxed: BTreeSet<ViewId> = (inside.iter().copied())
+            .filter(|id| !self.alert_message(*id))
             .filter(|id| {
                 self.host
                     .kernel()
@@ -343,7 +347,7 @@ impl<D: DataSource> Presenter<D> {
                     .is_some_and(|n| n.frame.width > 0. && n.frame.height > 0.)
             })
             .collect();
-        let autofocus = self.host.preorder().into_iter().find(|id| {
+        let autofocus = inside.iter().copied().find(|id| {
             boxed.contains(id)
                 && self.focusable(*id)
                 && self.focus_refusal(*id).is_none()
@@ -359,7 +363,11 @@ impl<D: DataSource> Presenter<D> {
                 // The dialog is the fallback, even when Windows makes its
                 // scroll container a Tab stop.
                 boxed.remove(&id);
-                self.move_focus_in(false, now, &boxed)
+                // HTML's focus delegate of a dialog: its first sequentially
+                // focusable descendant in tree order. A positive `tabindex`,
+                // the focus and a fragment's starting point do not move it.
+                let first = (inside.iter().copied()).find(|id| self.tabbable(*id, &boxed));
+                first.and_then(|first| self.set_focus(Some(first), now))
             }
             None => None,
         };
@@ -402,13 +410,14 @@ impl<D: DataSource> Presenter<D> {
         }
     }
     pub(super) fn alert_close_key(&mut self, key: NodeKey, now: f64) {
-        // Removed before the cancel: its pointerup can remove, replace or reopen
-        // the dialog, and the commit's sync must find nothing left to close.
+        // Removed before the cancel: a `pointercancel` handler can remove, replace
+        // or reopen the dialog, and the commit's sync must find nothing left to
+        // close. Its picture stays through the cancel: a held node hears
+        // `pointercancel` only while it has a rectangle (`record_for`).
         let Some(pos) = self.alerts.iter().position(|a| a.key == key) else {
             return;
         };
         let open = self.alerts.remove(pos);
-        self.brush.alerts.retain(|p| p.key != open.key);
         let mark_before_cancel = self.surface_mark();
         self.update_hosted_back();
         self.queue_surface_closed(open.key, open.modal);
@@ -420,6 +429,9 @@ impl<D: DataSource> Presenter<D> {
         }
         let reopened = self.alerts.iter().any(|new| new.key == open.key);
         if !reopened {
+            self.brush.alerts.retain(|p| p.key != open.key);
+            // A frame painted during the cancel still shows it.
+            self.dirty = true;
             if let Some(node) = self.host.kernel().node_by_key(open.key) {
                 let id = node.id;
                 let k = self.host.runner_mut().kernel_mut();
@@ -440,6 +452,9 @@ impl<D: DataSource> Presenter<D> {
             if let Err(e) = self.sync_shown_popovers() {
                 self.host.log(e);
             }
+        }
+        if !reopened && self.brush.has_native_output() {
+            self.host.row_dirty.node(key);
         }
         // A new opening triggered during pointer cancel owns its own paint and focus.
         if self.surface_mark() != mark_before_cancel {
@@ -734,6 +749,10 @@ impl<D: DataSource> Presenter<D> {
             *existing = picture;
         } else {
             self.brush.alerts.push(picture);
+            // The row it is authored in stops naming its players, though none of its boxes moved.
+            if self.brush.has_native_output() {
+                self.host.row_dirty.node(key);
+            }
         }
         // Keep painter pictures in the exact top-layer open order of `self.alerts`.
         let order: Vec<NodeKey> = self.alerts.iter().map(|a| a.key).collect();
@@ -877,7 +896,7 @@ impl<D: DataSource> Presenter<D> {
             "End" => (0., bounds.max.1 - bounds.min.1),
             _ => return false,
         };
-        self.scroll_container_by(id, bounds, dx, dy);
+        self.scroll_container_by(id, bounds, dx, dy, false);
         true
     }
 
@@ -1015,7 +1034,7 @@ impl<D: DataSource> Presenter<D> {
     }
     /// Whether `open` is a manual popover: no light dismiss, no close
     /// request, no focus back. Read as its node is now.
-    fn manual_popover(&self, open: &Open) -> bool {
+    pub(super) fn manual_popover(&self, open: &Open) -> bool {
         !open.modal
             && (self.host.kernel().node_by_key(open.key))
                 .is_some_and(|n| n.props.str(PropId::Popover) == Some("manual"))

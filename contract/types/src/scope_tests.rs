@@ -215,9 +215,7 @@ fn a_parameter_shadows_a_state_in_a_large_component() {
     let ct = crate::component::check_component(
         &file.components[0],
         &Types::default(),
-        None,
-        &[],
-        &[],
+        &crate::component::Expansion::default(),
         &[],
         &mut sink,
     );
@@ -380,6 +378,27 @@ fn incomplete_derive_diagnostics_keep_cycles_and_independent_causes() {
         assert!(errors[0].message.contains("in `first`"), "{errors:?}");
         assert!(errors[1].message.contains("of `picked`"), "{errors:?}");
     }
+}
+
+#[test]
+fn a_rejected_enum_initializer_is_independent_of_another_state_error() {
+    let file = contract_syntax::parse(
+        r#"component App
+  state bad: number = "wrong"
+  state mode: enum<"on", "off"> = "`?`"
+  view
+    text "ok"
+"#,
+    )
+    .unwrap();
+    let errors = crate::check_all(&file, false, |_| false, None)
+        .err()
+        .expect("expected initializer refusals");
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_eq!(errors[1].id, "type-state-initializer");
+    assert!(errors[1]
+        .message
+        .contains(r#""`?`" is not a declared member"#));
 }
 
 #[test]
@@ -751,9 +770,7 @@ fn a_derive_dependency_in_a_let_initializer_is_outside_its_binding() {
         crate::component::check_component(
             &file.components[0],
             &Types::default(),
-            None,
-            &[],
-            &[],
+            &crate::component::Expansion::default(),
             &[],
             &mut sink,
         );

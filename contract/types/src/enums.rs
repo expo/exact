@@ -183,7 +183,7 @@ pub(super) fn operand(
 ) -> Result<Ty, TypeError> {
     let ty = match (e, opposite) {
         (Expr::List(items, _), Expr::List(others, _)) => {
-            super::lists::literal(items, |i, item| match others.get(i) {
+            super::lists::literal(items, shapes, |i, item| match others.get(i) {
                 Some(other) => operand(item, other, scope, shapes),
                 None => infer(item, scope, shapes),
             })?
@@ -250,9 +250,10 @@ pub(super) fn check_authored_root(
         super::component::check_component(
             &root,
             types,
-            expanded.owners.get(..root.states.len()),
-            &[],
-            &[],
+            &super::component::Expansion {
+                owners: expanded.owners.get(..root.states.len()),
+                ..Default::default()
+            },
             &types.components[0].actions,
             &mut source,
         );

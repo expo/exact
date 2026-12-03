@@ -13,11 +13,12 @@ mod sized;
 #[path = "element_svg.rs"]
 mod svg;
 #[path = "element_symbol.rs"]
-mod symbol;
+pub(super) mod symbol;
+pub use button_css::{button_size_words, is_native_button};
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};
-pub use semantic::{attributes_by_data, tags_by_data};
+pub use semantic::{as_popover_position, attributes_by_data, tab_stop, tags_by_data};
 pub(super) use svg::svg_props;
 pub use svg::{attribute_rows, svg_props_of};
 
@@ -291,9 +292,10 @@ pub(super) fn host_css_with_assets(
             css.push(';');
         }
     }
+    semantic::popover_position(node, &mut css);
     if node.node_type == NodeType::Canvas {
         if !(css.starts_with("position:") || css.contains(";position:")) {
-            css.push_str("position:relative;");
+            css.push_str(semantic::host_position(node));
         }
         if !node.style.mask.has(StyleId::Isolation) {
             css.push_str("isolation:isolate;");
@@ -322,33 +324,17 @@ pub(super) fn host_css_with_assets(
     if node.is_root && node.style.position_type == exact_kernel::PositionType::Static {
         css.push_str("position:relative;");
     }
-    // A raster image with a `-exact-tint-color` is a template (LLP 1011 §3): its
-    // alpha masks the tint, fitted and positioned in the content box as
-    // `object-fit` fits the picture, which moves out of the box, where the
-    // replaced element's own clip hides it. `scale-down` needs the natural
-    // size, which only the page knows: the glue sets `--exact-tint-fit`.
-    // This masks the box paint too (declared in LLP 1001 §1). An img cannot
-    // paint a ::before/::after layer; keep its replaced-element sizing.
-    if node.node_type == NodeType::Image && node.style.mask.has(StyleId::TintColor) {
-        if let Some(source) = node
-            .props
-            .str(PropId::ImageSource)
-            .filter(|s| !s.starts_with("symbol:"))
-        {
-            if !node.style.mask.has(StyleId::ObjectPosition) {
-                css.push_str("--exact-object-position:50% 50%;");
-            }
-            if !node.style.mask.has(StyleId::ObjectFit) {
-                css.push_str("--exact-tint-size:100% 100%;");
-            }
-            let source = match assets {
-                Some(assets) => super::document::rewrite_media_asset(assets, "img", "src", source),
-                None => std::borrow::Cow::Borrowed(source),
-            };
-            css.push_str("background-color:var(--exact-tint);mask-image:url(");
-            css.push_str(&crate::css::css_string(&source));
-            css.push_str(");mask-size:var(--exact-tint-size);mask-repeat:no-repeat;mask-position:var(--exact-object-position,50% 50%);mask-origin:content-box;mask-clip:content-box;--exact-tint-offset:-100000px 0;object-position:var(--exact-tint-offset,var(--exact-object-position));");
-        }
+    // A tinted raster's own file (`symbol::tinted_raster`). The mask covers the
+    // box's paint too (declared in LLP 1001 §1): an img cannot paint a
+    // ::before/::after layer, and keeps its replaced-element sizing.
+    if let Some(source) = symbol::tinted_raster(node) {
+        let source = match assets {
+            Some(assets) => super::document::rewrite_media_asset(assets, "img", "src", source),
+            None => std::borrow::Cow::Borrowed(source),
+        };
+        css.push_str("mask-image:url(");
+        css.push_str(&crate::css::css_string(&source));
+        css.push_str(");");
     }
     // @ref LLP 1053.000 D4 — linked when the plan names a material.
     if let (Some(name), Some(material)) = (
@@ -438,8 +424,8 @@ pub(super) fn in_button(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
 }
 
 /// A link's `rel`: the author's tokens, then each of `need` it lacks,
-/// compared ASCII case-insensitively as HTML's link types are (rt.js
-/// `linkRel` writes the same as a bound `href`, `target` or `rel` changes).
+/// compared ASCII case-insensitively as HTML's link types are (links.js
+/// `written` writes the same as a bound `href`, `target` or `rel` changes).
 pub(super) fn link_rel(authored: Option<&str>, need: &[&str]) -> String {
     let mut tokens: Vec<&str> = authored
         .unwrap_or_default()
@@ -1273,20 +1259,8 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             }
         }
     }
-    // Mark authored size and padding so neutral.css can remove the platform
-    // minimum on that axis; CSS minimums otherwise outrank the author's size
-    if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
-        use StyleId::{Height, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, Width};
-        let written = |ids: &[StyleId]| ids.iter().any(|id| node.style.written.has(*id));
-        let said: Vec<&str> = [
-            (written(&[Width]), "width"),
-            (written(&[Height]), "height"),
-            (written(&[PaddingLeft, PaddingRight]), "padding-inline"),
-            (written(&[PaddingTop, PaddingBottom]), "padding-block"),
-        ]
-        .into_iter()
-        .filter_map(|(on, word)| on.then_some(word))
-        .collect();
+    if is_native_button(node.node_type, node.props) {
+        let said: Vec<&str> = button_size_words(node.style.written).collect();
         if !said.is_empty() {
             out.insert("data-exact-said".into(), said.join(" "));
         }
@@ -1302,6 +1276,27 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             _ => "height".to_string(),
         };
         out.insert("data-exact-said".into(), words);
+    }
+    // A tablist says what of its own style keeps it from being its root's tab bar: a
+    // position its author wrote that takes it out of the flow, or a direction that is
+    // no row (tab-bar.js `place`). Before the runtime places that bar, the sheet finds
+    // it by the page's structure (neutral.css), which says neither. A JS build sees
+    // only a literal value here.
+    if node.props.str(PropId::AccessibilityRole) == Some("tablist") {
+        use exact_kernel::FlexDirection::{Column, ColumnReverse};
+        let positioned = node.style.written.has(StyleId::PositionType)
+            && node.style.position_type.is_out_of_flow();
+        let turned = matches!(node.style.flex_direction, Column | ColumnReverse);
+        for (_, word) in [(positioned, "position"), (turned, "flex-direction")]
+            .into_iter()
+            .filter(|(on, _)| *on)
+        {
+            let words = match out.get("data-exact-said") {
+                Some(said) if !said.is_empty() => format!("{said} {word}"),
+                _ => word.to_string(),
+            };
+            out.insert("data-exact-said".into(), words);
+        }
     }
     // @ref LLP 1075.003 §9.10 — what else its author wrote `appearance: none`
     // on says so too: in a route's header it is no bar item (navigation.js),
@@ -1322,17 +1317,18 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         out.get_or_insert_with("type".into(), || "button".into());
     }
     // A native button's look, its default named too (LLP 1069.011 D8).
-    if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
+    if is_native_button(node.node_type, node.props) {
         out.get_or_insert_with("data-button-style".into(), || "bordered".into());
         out.insert("data-native".into(), String::new());
     }
     if node.node_type == NodeType::Image {
         symbol::image_marks(&mut out, node);
     }
+    semantic::popover_insets(&mut out, node);
     // A link to an absolute URL leaves the app, as natively (the system
     // browser): a new browsing context, unless the author named a `target`
     // (chat F11, hn-reader F3). `external` marks the default, which the JS
-    // target's runtime recomputes as a bound `href` changes (rt.js `P`).
+    // target's runtime recomputes as a bound `href` changes (links.js).
     // The tokens a new browsing context needs join the author's `rel`
     // (`noreferrer`, say), which keeps its own (LLP 1141.002 D1).
     if element(node) == "a" {

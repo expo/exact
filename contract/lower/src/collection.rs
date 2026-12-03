@@ -4,6 +4,7 @@
 use super::{err, values::numeric_literal, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use contract_types::{Scope, Ty};
+use std::sync::Arc;
 
 fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Attr> {
     attrs.iter().find(|a| a.name == name)
@@ -12,6 +13,24 @@ fn string(a: &Attr) -> Option<&str> {
     match &a.value {
         Expr::Str(s, _) => Some(s),
         _ => None,
+    }
+}
+fn attr_style_name(name: &str) -> &str {
+    contract_syntax::state::state_of(name)
+        .map(|(_, row)| row)
+        .or_else(|| contract_syntax::media::media_of(name).map(|(_, row)| row))
+        .unwrap_or(name)
+}
+fn valid_align_content(expr: &Expr, row: bool) -> bool {
+    match expr {
+        Expr::None(_) => true,
+        Expr::Str(s, _) if row => s == "normal",
+        Expr::Str(s, _) => matches!(
+            s.as_str(),
+            "normal" | "start" | "flex-start" | "end" | "flex-end"
+        ),
+        Expr::Ternary(_, t, f, _) => valid_align_content(t, row) && valid_align_content(f, row),
+        _ => false,
     }
 }
 
@@ -125,6 +144,7 @@ impl Lowerer<'_> {
         children: &[Node],
         span: Span,
         scope: &Scope,
+        panel: bool,
     ) -> Result<(), LowerError> {
         let virtualized = tag == "list"
             && attrs
@@ -151,7 +171,8 @@ impl Lowerer<'_> {
             }
             self.check_kept_keys(keep, children, scope)?;
         }
-        if let Some(reorder) = attrs.iter().find(|a| a.name == "reorderdrop") {
+        let reorder = literal(attrs, "reorderdrop");
+        if let Some(reorder) = reorder {
             if !virtualized && !(tag == "list" && literal(attrs, "listStyle").is_some()) {
                 return err("lower-reorder-collection", format!("`reorderdrop` needs a vertical virtualized list or a grouped settings list. On `{tag}`, write `list virtualized=true` with one keyed `for`, or `list appearance=\"auto\"` with sections; name the list's id with `reorderFor`"), reorder.span);
             }
@@ -178,8 +199,7 @@ impl Lowerer<'_> {
                 } = child
                 {
                     if tag == "list"
-                        && (literal(attrs, "listStyle").is_some()
-                            && literal(attrs, "reorderdrop").is_some()
+                        && (literal(attrs, "listStyle").is_some() && reorder.is_some()
                             || literal(inner, "reorderdrop").is_some()
                                 && crate::grouped::style(tag, &self.with_class_rows(inner))?
                                     .is_some())
@@ -189,18 +209,28 @@ impl Lowerer<'_> {
                 }
             }
         }
-        self.check_group(tag, virtualized, attrs, children, scope)?;
-        let Some(opt) = attrs.iter().find(|a| a.name == "virtualized") else {
-            return Ok(());
-        };
-        if tag != "list" || !matches!(opt.value, Expr::Bool(..)) {
+        self.check_group(tag, virtualized, attrs)?;
+        if let Some(opt) = literal(attrs, "virtualized")
+            .filter(|opt| tag != "list" || !matches!(opt.value, Expr::Bool(..)))
+        {
             return err(
                 "lower-collection-opt-in",
                 "`virtualized` requires a literal boolean on `list`",
                 opt.span,
             );
         }
-        if matches!(opt.value, Expr::Bool(false, _)) {
+        if !virtualized {
+            if reorder.is_some() {
+                let mut inner;
+                let scope = if panel {
+                    inner = scope.clone();
+                    inner.push_none();
+                    &inner
+                } else {
+                    scope
+                };
+                self.check_grouped_reorder_keys(attrs, children, scope)?;
+            }
             return Ok(());
         }
         // A class's rows are its literals: a percentage there is refused too.
@@ -221,7 +251,7 @@ impl Lowerer<'_> {
         self.collection_inset(&own, row, scope)?;
         self.collection_flow(attrs, Some(row))?;
         let mut rows = children.iter().filter(|n| matches!(n, Node::Each { .. }));
-        let Some(Node::Each { body, .. }) = rows.next() else {
+        let Some(each @ Node::Each { body, key, .. }) = rows.next() else {
             return err(
                 "lower-collection-template",
                 "a virtualized list needs one direct keyed `for`; put its data rows in that `for`",
@@ -282,7 +312,15 @@ impl Lowerer<'_> {
                 span,
             );
         }
-        self.collection_flow(&self.with_class_rows(attrs), None)
+        self.collection_flow(&self.with_class_rows(attrs), None)?;
+        if reorder.is_some() {
+            let [inner, _] =
+                contract_types::view_frames(each, &Arc::new(scope.clone()), &self.types.shapes);
+            if let Some(inner) = inner {
+                self.check_reorder_key(key, &inner)?;
+            }
+        }
+        Ok(())
     }
 
     /// An element's attributes followed by its class's rows. An unknown
@@ -296,19 +334,11 @@ impl Lowerer<'_> {
     }
 
     /// `reorderGroup` (@ref LLP 1094 D1): lists that share one exchange rows,
-    /// so each takes the drop (`reorderdrop`), is named by its `id` in the
-    /// drop's `ReorderEvent`, and keys its rows by strings, the keys a row
-    /// carries from one list to another. A row list and a nested list are
-    /// refused by their own reorder rules, and a grouped list, which builds
-    /// every row and reorders within itself, joins none (LLP 1094 §7).
-    fn check_group(
-        &self,
-        tag: &str,
-        virtualized: bool,
-        attrs: &[Attr],
-        children: &[Node],
-        scope: &Scope,
-    ) -> Result<(), LowerError> {
+    /// so each takes the drop (`reorderdrop`) and is named by its `id` in the
+    /// drop's `ReorderEvent`. A row list and a nested list are refused by
+    /// their own reorder rules, and a grouped list, which builds every row
+    /// and reorders within itself, joins none (LLP 1094 §7).
+    fn check_group(&self, tag: &str, virtualized: bool, attrs: &[Attr]) -> Result<(), LowerError> {
         let Some(group) = attrs.iter().find(|a| a.name == "reorderGroup") else {
             if let Some(event) = attrs.iter().find(|a| a.name == "reordertargetchange") {
                 return err(
@@ -327,27 +357,91 @@ impl Lowerer<'_> {
         if !virtualized || !has("reorderdrop") || !has("id") {
             return err("lower-reorder-group", "`reorderGroup` joins lists that take a drop: give this `list virtualized=true` a `reorderdrop` and an `id`", group.span);
         }
-        let Some(Node::Each {
-            var,
-            index,
-            list,
-            key,
-            ..
-        }) = children.iter().find(|n| matches!(n, Node::Each { .. }))
+        Ok(())
+    }
+
+    /// `reorderdrop`'s action takes the dragged row's key and the key it
+    /// lands before as strings, and a host lifts no row keyed otherwise.
+    fn check_reorder_key(&self, key: &Expr, scope: &Scope) -> Result<(), LowerError> {
+        match contract_types::infer(key, scope, &self.types.shapes) {
+            Ok(ty) if !ty.is_string() && ty.is_complete() => err(
+                "lower-reorder-key",
+                format!("`reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `{ty}`"),
+                key.span(),
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// A grouped settings list's reorder rows: a row is an element in a
+    /// section's card, keyed by the nearest `for` inside that card, and it
+    /// reorders when it holds a grip naming this list. A `reorderFor` that
+    /// is not constant may name it.
+    fn check_grouped_reorder_keys(
+        &self,
+        attrs: &[Attr],
+        children: &[Node],
+        scope: &Scope,
+    ) -> Result<(), LowerError> {
+        let name = |a: &Attr| crate::routes::constant_text(&a.value);
+        let Some(id) = literal(attrs, "id")
+            .map(name)
+            .filter(|id| id.as_deref() != Some(""))
         else {
             return Ok(());
         };
-        let shapes = &self.types.shapes;
-        let item = match contract_types::infer(list, scope, shapes) {
-            Ok(Ty::List(item)) => *item,
-            _ => Ty::Unknown,
-        };
-        let mut inner = scope.clone();
-        inner.push_each(var, index.as_deref(), item);
-        match contract_types::infer(key, &inner, shapes) {
-            Ok(t) if !t.is_string() && t.is_complete() => err("lower-reorder-group", format!("a grouped list's rows move between lists by their keys, so its `for` is keyed by a string, not a {t}: key it by the item's string id"), key.span()),
-            _ => Ok(()),
+        #[derive(Clone)]
+        enum Place<'a> {
+            List,
+            Section,
+            Card(Option<(&'a Expr, Arc<Scope>)>),
         }
+        let shapes = &self.types.shapes;
+        let nodes = Node::walk_with(
+            children,
+            (Arc::new(scope.clone()), Place::List),
+            |node, (scope, place)| {
+                if let Node::Element { tag, .. } = node {
+                    // `grouped::sections` wraps the rows in the section's column.
+                    let next = match (place, tag.as_str()) {
+                        (Place::List, "section") => Place::Section,
+                        (Place::Section, "column") => Place::Card(None),
+                        _ => return [None, None],
+                    };
+                    let [inner, _] = contract_types::view_frames(node, scope, shapes);
+                    return [inner.map(|inner| (inner, next)), None];
+                }
+                contract_types::view_frames(node, scope, shapes).map(|inner| {
+                    inner.map(|inner| {
+                        let place = match (place, node) {
+                            (Place::Card(_), Node::Each { key, .. }) => {
+                                Place::Card(Some((key, inner.clone())))
+                            }
+                            _ => place.clone(),
+                        };
+                        (inner, place)
+                    })
+                })
+            },
+        );
+        for (row, (_, place)) in nodes {
+            let (Node::Element { .. }, Place::Card(Some((key, scope)))) = (row, place) else {
+                continue;
+            };
+            if Node::walk(std::slice::from_ref(row)).any(|node| {
+                let Node::Element { attrs, .. } = node else {
+                    return false;
+                };
+                literal(attrs, "reorderFor").is_some_and(|grip| match (name(grip), &id) {
+                    (Some(grip), Some(id)) => grip == *id,
+                    (Some(grip), None) => !grip.is_empty(),
+                    (None, _) => true,
+                })
+            }) {
+                self.check_reorder_key(key, &scope)?;
+            }
+        }
+        Ok(())
     }
 
     /// `keep-mounted`'s keys are the `for`'s key type: a number never names
@@ -473,15 +567,36 @@ impl Lowerer<'_> {
             }
         }
         if !row {
+            for a in attrs {
+                let base = attr_style_name(&a.name);
+                if base == "justify-content" && !matches!(a.value, Expr::None(_)) {
+                    return err(
+                        "lower-collection-flow",
+                        "`justify-content` on a vertical virtualized list: it is a block, where CSS ignores `justify-content`; use `align-content=\"end\"` to bottom-align a short vertical list",
+                        a.span,
+                    );
+                }
+                if base == "align-content"
+                    && (a.name != "align-content" || !valid_align_content(&a.value, false))
+                {
+                    return err(
+                        "lower-collection-flow",
+                        "`align-content` on a vertical virtualized list accepts only `normal`, `start`, `flex-start`, `end` or `flex-end` (as a literal)",
+                        a.span,
+                    );
+                }
+            }
             return Ok(());
         }
         if !literal(attrs, "height").is_some_and(|a| self.points(&a.value, scope, true)) {
             return err("lower-collection-cross", "a virtualized row list needs a `height` in points, a literal or a computed number: an auto height would be its tallest mounted item, which changes as items mount", span);
         }
         for a in attrs {
-            let refusal = match a.name.as_str() {
+            let base = attr_style_name(&a.name);
+            let refusal = match base {
                 "flex-wrap" if string(a) != Some("nowrap") => Some("a wrapping virtualized list is a grid, which is not windowed"),
                 "justify-content" if !matches!(string(a), Some("flex-start" | "normal")) => Some("main-axis alignment would move the items' starts; space items with a margin on the row root"),
+                "align-content" if !valid_align_content(&a.value, true) => Some("a single-line flex row ignores `align-content`; align items across the row with `align-items`"),
                 "direction" if string(a) == Some("rtl") => Some("a right-to-left virtualized row list is not windowed yet; its `scrollLeft` counts from the right edge"),
                 _ => None,
             };

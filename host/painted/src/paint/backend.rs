@@ -263,6 +263,12 @@ pub trait Backend {
     fn supports_blend(&self) -> bool {
         true
     }
+    /// The largest side, in device pixels, of an SVG island it is handed: a
+    /// blended element's ([`Self::island_image`]) or a mask's
+    /// ([`Self::surface_image`]). The painter scales a larger one down.
+    fn max_island_side(&self) -> u32 {
+        crate::raster::MAX_FRAME_SIDE
+    }
     /// An SVG island's pixels over `dst` in `ts`'s space, blended by `mode`.
     fn island_image(&mut self, pixels: Arc<Pixmap>, dst: Rect4, ts: Transform, mode: u8);
     /// Draw through a row-major projective matrix until `plane_end`. A backend
@@ -330,7 +336,13 @@ pub trait Backend {
     fn window_overlay_rows(&self) -> Option<(u32, u32)> {
         None
     }
+    /// Whether this backend's reader hosts native elements.
+    fn hosts_native_elements(&self) -> bool {
+        false
+    }
     /// A platform element (`paint/native.rs`) in `shape`; `props` is JSON.
+    /// True when the backend's clips cull the element and the frame does
+    /// not name it.
     fn native(
         &mut self,
         _id: ViewId,
@@ -339,13 +351,13 @@ pub trait Backend {
         _ts: Transform,
         _props: &str,
         _direct: bool,
-    ) {
+    ) -> bool {
+        false
     }
-    /// An element alive and shown nowhere: a video in a hidden `portal`
-    /// mover (LLP 1013.002 D5), whose player a reader that hosts players
-    /// keeps, or a module view that paints nothing (`Painter::unpainted`).
+    /// Keep an unpainted module view or a hidden `portal` mover's video alive
+    /// with an empty box (LLP 1013.002 D5 for the mover).
     fn held(&mut self, _id: ViewId, _kind: NativeKind, _props: &str) {}
-    /// An audio player whose element has no visible controls to place.
+    /// Keep an audio player alive with an empty box.
     fn boxless_audio(&mut self, id: ViewId, props: &str) {
         self.native(
             id,
@@ -394,7 +406,7 @@ pub trait Backend {
     /// The frame's pixels.
     fn finish(&mut self) -> Result<Pixmap, String>;
     /// Rotate a retained GPU target before readback, when this backend supports it.
-    /// Other backends return pixels for the output's GPU blit.
+    /// The output turns another backend's finished pixels.
     fn finish_rotated(&mut self, _rotation: exact_ink::Rotation) -> Option<Result<Pixmap, String>> {
         None
     }
@@ -447,9 +459,14 @@ pub trait Backend {
     fn row_local(&self) -> bool {
         true
     }
-    /// Whether a retained recording remains usable at this viewport origin.
+    /// Whether a retained recording is usable at the origin `row_begin` would
+    /// receive, zero for a row walked in its own coordinates.
     fn row_reusable(&self, _id: u32, _origin: (f32, f32)) -> bool {
         true
+    }
+    /// Whether a retained row's recording already names this native element.
+    fn row_names_native(&self, _row: u32, _id: ViewId) -> bool {
+        false
     }
     /// Whether an existing recording may stay in cache while fully clipped,
     /// even when it would have to be recorded again to draw at this origin.

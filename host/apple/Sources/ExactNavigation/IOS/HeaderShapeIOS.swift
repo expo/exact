@@ -74,16 +74,32 @@ struct HeaderShape: Equatable {
         /// A readout (LLP 1141.004 D1): an item nothing presses, whose
         /// custom view holds the element's own views (BarHostedIOS.swift).
         let hosted: Bool
-        /// The font UIKit draws a plain bar item's title in, which it does
-        /// not publish: the system font at 17 pt, medium in the 26 design and
-        /// bold under Bold Text (both measured on iOS 27,
-        /// `testTheUnsaidTitleFontIsUIKits`); regular before it, semibold
-        /// under Bold Text. A row its author left unsaid keeps this one's
-        /// size or weight; the kernel has stepped the weights it sends.
-        static func titleFont(bold: Bool) -> UIFont {
-            if #available(iOS 26.0, *), LinkedDesign.liquidGlass { return .systemFont(ofSize: 17, weight: bold ? .bold : .medium) }
-            return .systemFont(ofSize: 17, weight: bold ? .semibold : .regular)
+        /// The font UIKit draws a plain bar item's title in at `traits`, which
+        /// it does not publish: the system font at the body style's size, the
+        /// text size held between Large and extra-extra-large
+        /// (`TextEngine.inlineBarPointSize`); medium in the 26 design and bold
+        /// under Bold Text, as `testTheUnsaidTitleFontIsUIKits` reads them
+        /// from a laid-out bar; regular in the design before it, which no test
+        /// links, and semibold under Bold Text. A row its author left unsaid
+        /// keeps this one's size or weight; the kernel has stepped the weights
+        /// it sends.
+        static func titleFont(_ traits: UITraitCollection) -> UIFont {
+            let bold = traits.legibilityWeight == .bold, size = TextEngine.inlineBarPointSize(traits)
+            if #available(iOS 26.0, *), LinkedDesign.liquidGlass { return .systemFont(ofSize: size, weight: bold ? .bold : .medium) }
+            return .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
         }
+        #if os(iOS)
+        /// `font` for the face of `button`: a bar item's, and UIKit's Back title's for the named Back control.
+        static func authoredTitleFont(_ face: ButtonFace?, of button: NodeView) -> UIFont? {
+            guard let rows = face?.rows.title, rows["font_size"] != nil || rows["font_weight"] != nil else { return nil }
+            // At the page's traits, as the kernel's control text is (`controlTextChanged`): the batch a text size
+            // change sends is applied before UIKit gives the button its new traits, and a covered route's button is
+            // in no window to be given them
+            let traits = button.presenter?.session?.view?.traitCollection ?? button.traitCollection
+            return ButtonConfigurationIOS.font(titleFont(traits), rows: rows)
+        }
+        #endif
+
         init(_ button: NodeView, hosted: Bool = false) {
             var symbol: String?, text = "", ink: (NodeView, String)?
             // A native button's children are its face, not views (LLP 1069.011.000 D1).
@@ -105,7 +121,7 @@ struct HeaderShape: Equatable {
                         if child.kind == "image", !child.cssVisibilityHidden, let name = child.faceSymbol {
                             if symbol == nil { symbol = name; ink = (child, "text_color") }
                         } else if child.isParagraph, child.accessibilityExposed, text.isEmpty {
-                            text = child.accessibleText; ink = ink ?? (child, "text_color")
+                            text = child.drawnContent; ink = ink ?? (child, "text_color")
                         }
                         else { walk(child, skip: nil) }
                     }
@@ -155,7 +171,8 @@ struct HeaderShape: Equatable {
             menuOrder = menu ? button.props["menuOrder"] ?? "" : ""
             self.symbol = symbol
             title = text
-            label = hosted ? nil : button.props["accessibilityLabel"] ?? face?.label
+            let contentName = hosted || face != nil ? "" : button.exposedContent(naming: true)
+            label = hosted ? nil : button.authoredLabel ?? face?.label ?? (contentName.isEmpty ? nil : contentName)
             // An inert button is no enabled item, as in the page.
             disabled = button.disabled || button.inert
             accessibilityDisabled = button.ariaUnavailable
@@ -167,9 +184,7 @@ struct HeaderShape: Equatable {
             // tvOS's bar title font is not measured: its own stays.
             font = nil
             #else
-            let rows = face?.rows.title ?? [:]
-            font = rows["font_size"] != nil || rows["font_weight"] != nil
-                ? ButtonConfigurationIOS.font(Self.titleFont(bold: button.traitCollection.legibilityWeight == .bold), rows: rows) : nil
+            font = Self.authoredTitleFont(face, of: button)
             #endif
             // The platform's tint unless the author said otherwise (LLP
             // 1115.000 D2): a `color` written on the symbol, else on the title's
@@ -277,6 +292,9 @@ struct HeaderShape: Equatable {
     /// The readouts the bar shows in views of their own (LLP 1141.004 D1),
     /// lifted out of the header rather than hidden with it.
     let hosted: [NodeView]
+    /// The buttons and links `visibility` hides whole, which have no item: the agent's
+    /// tap on one is refused.
+    let unseen: [NodeView]
     /// Explicit opt-outs stay in the authored header with their descendants.
     let authored: [NodeView]
     let authoredBack: Bool
@@ -289,13 +307,14 @@ struct HeaderShape: Equatable {
         guard let rule = HeaderRule(route: route, back: back, backIsPlatforms: backIsUIKits, projected: projected) else { return nil }
         // Every role the header rule assigns can remain authored. In
         // particular the title's tap target is not one of its bar items.
-        let roles = rule.items + rule.hosted + [rule.heading, rule.tap, rule.search, rule.segments].compactMap { $0 }
+        let buttons = rule.items + rule.unseen
+        let roles = buttons + rule.hosted + [rule.heading, rule.tap, rule.search, rule.segments].compactMap { $0 }
         let keeps = { (node: NodeView) in node.wrote("appearance") && node.style["appearance"]?.string == "none" }
         // Any other element its author keeps (a text, a box) stays in the page
         // too, and is not the title's: the outermost such in the header,
         // outside the bar's own parts (a tab that keeps its look is still
         // the tablist's).
-        let parts = rule.items + rule.hosted + [rule.heading, rule.search, rule.segments].compactMap { $0 }
+        let parts = buttons + rule.hosted + [rule.heading, rule.search, rule.segments].compactMap { $0 }
         func kept(in node: NodeView) -> [NodeView] {
             NodeView.committed(node.container.subviews).flatMap { child -> [NodeView] in
                 if parts.contains(where: { $0 === child }) { return [] }
@@ -309,7 +328,12 @@ struct HeaderShape: Equatable {
         authoredBack = back != nil && roles.contains { $0.props["id"] == back && !projects($0) }
         let heading = rule.heading.flatMap { projects($0) ? $0 : nil }, titleProjects = heading != nil
         self.heading = heading
+        #if os(tvOS)
+        // tvOS's bar has no search field: none placed.
+        let search: NodeView? = nil
+        #else
         let search = rule.search.flatMap { projects($0) ? $0 : nil }
+        #endif
         let segments = rule.segments.flatMap { projects($0) ? $0 : nil }
         let tap = rule.tap.flatMap { projects($0) ? $0 : nil }
         header = rule.header
@@ -321,14 +345,14 @@ struct HeaderShape: Equatable {
         self.family = family
         // A heading of only white space names nothing (accname trims it);
         // UIKit would take it as a title and show a pair of quotes
-        let text = heading?.accessibleText ?? ""
+        let text = heading?.drawnContent ?? ""
         title = text.unicodeScalars.allSatisfy(\.properties.isWhitespace) ? "" : text
         level = titleProjects ? rule.level : 0
         // The title decides first, with the buttons, readouts, search field
         // and tablist apart from it. What the author keeps in the page is not
         // the title's to read either.
         let readouts = rule.readouts.filter(projects)
-        let apart = rule.items + rule.readouts + [rule.search, rule.segments].compactMap { $0 } + authored
+        let apart = buttons + rule.readouts + [rule.search, rule.segments].compactMap { $0 } + authored
         let group = heading.flatMap { HeaderTitle(header: rule.header, heading: $0, tap: tap, apart: apart, kept: authored, family: family) }
         #if os(tvOS)
         // tvOS's bar has no item that focus passes by undimmed: none hosted.
@@ -341,10 +365,12 @@ struct HeaderShape: Equatable {
         self.hosted = hosted
         let item = { (node: NodeView) -> Item? in
             if hosted.contains(where: { $0 === node }) { return Item(node, hosted: true) }
-            return rule.hosted.contains(where: { $0 === node }) ? nil : Item(node)
+            guard !rule.hosted.contains(where: { $0 === node }) else { return nil }
+            return Item(node)
         }
         leading = rule.leading.filter(projects).compactMap(item)
         trailing = rule.trailing.filter(projects).compactMap(item)
+        unseen = rule.unseen.filter(projects)
         self.search = search
         self.segments = segments
         self.group = group
@@ -352,7 +378,7 @@ struct HeaderShape: Equatable {
         // The title's pressable wrapper goes with the title it holds, unless
         // it holds an opted-out node, which stays where it is.
         let wrapper = titleProjects ? tap.flatMap { tap in authored.contains { Self.inside($0, tap) } ? nil : tap } : nil
-        placed = ([rule.heading].compactMap { $0 } + rule.items.filter { item in !hosted.contains { $0 === item } } + [search, tablist, wrapper].compactMap { $0 }
+        placed = ([rule.heading].compactMap { $0 } + buttons + [search, tablist, wrapper].compactMap { $0 }
                   + (HeaderShape.presented(group, segments: segments)?.placed ?? [])).filter(projects)
     }
 

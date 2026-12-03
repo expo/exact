@@ -324,6 +324,51 @@ fn a_textfield_appearance_is_native_and_marked_for_the_page() {
         .contains("input[data-exact-textfield]::-webkit-inner-spin-button"));
 }
 
+/// Every case of link_cases.tsv, which links.js reads too: the two write one
+/// `target` and `rel` for the same authored props.
+#[test]
+fn a_link_writes_the_shared_cases() {
+    let field = |f: &str| match f {
+        "-" => None,
+        "\"\"" => Some(String::new()),
+        f => Some(f.to_owned()),
+    };
+    let mut wrong = Vec::new();
+    for line in include_str!("link_cases.tsv").lines() {
+        if line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = line.split('\t').collect();
+        let style = StyleProps::default();
+        let mut props = PropList::new();
+        props.set(PropId::Href, PropValue::Str(f[0].into()));
+        if let Some(t) = field(f[1]) {
+            props.set(PropId::Target, PropValue::Str(t.into()));
+        }
+        if let Some(r) = field(f[2]) {
+            props.set(PropId::Rel, PropValue::Str(r.into()));
+        }
+        if let Some(role) = f.get(5) {
+            props.set(PropId::AccessibilityRole, PropValue::Str((*role).into()));
+        }
+        let out = super::props_of(&NodeFacts {
+            id: 1,
+            node_type: NodeType::Pressable,
+            style: &style,
+            props: &props,
+            is_root: false,
+            inline_run: false,
+            symbol_color: false,
+            has_looks: false,
+        });
+        let wrote = (out.get("target").cloned(), out.get("rel").cloned());
+        if wrote != (field(f[3]), field(f[4])) {
+            wrong.push(format!("{line}: wrote {wrote:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A link to an absolute URL opens outside the app, as natively, unless
 /// its `target` is authored; a path stays (chat F11, hn-reader F3).
 #[test]
@@ -544,7 +589,7 @@ fn svg_geometry_attributes_preserve_css_lengths() {
             has_looks: false,
         };
         let mut out = super::SortedMap::new();
-        super::svg_props_of(&|_, _| None, &facts, &mut out);
+        super::svg_props_of(&|_, _| None, &facts, &mut out, true);
         assert_eq!(
             out.get("height").map(String::as_str),
             Some(expected),
@@ -594,7 +639,7 @@ fn complex_svg_geometry_attributes_take_the_initial_value() {
                 has_looks: false,
             };
             let mut out = super::SortedMap::new();
-            super::svg_props_of(&|_, _| None, &facts, &mut out);
+            super::svg_props_of(&|_, _| None, &facts, &mut out, true);
             assert!(out.get(name).is_none(), "{kind:?}: {length}");
         }
     }
@@ -681,8 +726,8 @@ fn custom_properties_reach_the_browser_as_declarations() {
     );
 }
 
-/// A content owner's local inset (LLP 1123 D9) reaches the browser as the
-/// registered custom property it reads, alone or in a calculation.
+/// An owner's inset (LLP 1123 D9, D17) reaches the browser as the custom
+/// property it reads, alone or in a calculation.
 #[test]
 fn a_local_inset_is_the_browsers_custom_property() {
     use exact_kernel::{StyleId, StyleValue};
@@ -708,8 +753,9 @@ fn a_local_inset_is_the_browsers_custom_property() {
         assert!(out.contains(css), "{text}: {out}");
     }
     // An author's own value is the custom property on the element, which
-    // its subtree inherits (D9); the opt-out of a clearance the browser
-    // never makes writes nothing, and is no row skipped (D4).
+    // its subtree inherits (D17); main's opt-out of a route clearance the web
+    // never makes writes nothing and is no row skipped, and D4's ignore, which
+    // the browser has no counterpart for, writes nothing and is skipped.
     let mut style = StyleProps::default();
     let own = StyleValue::Text("calc(var(--exact-safe-area-inset-top) + 8px)".into());
     style.set_dynamic(StyleId::LocalInsetBottom, &own).unwrap();
@@ -721,7 +767,7 @@ fn a_local_inset_is_the_browsers_custom_property() {
     style
         .set_dynamic(StyleId::SafeAreaIgnoreAlign, &align)
         .unwrap();
-    // Nor does a reservation yet (D11)
+    // Nor does a reservation (D11)
     let reserved = [
         StyleId::AdditionalSafeAreaTop,
         StyleId::AdditionalSafeAreaRight,
@@ -735,7 +781,7 @@ fn a_local_inset_is_the_browsers_custom_property() {
     for row in reserved {
         style.set_dynamic(row, &StyleValue::Number(20.0)).unwrap();
     }
-    // Nor do reach, extension and a scroller's insets and edge effects yet (D13, D14)
+    // Nor do reach, extension and a scroller's insets and edge effects (D13, D14)
     let scroll_lengths = [
         StyleId::ScrollContentInsetTop,
         StyleId::ScrollContentInsetRight,
@@ -777,7 +823,19 @@ fn a_local_inset_is_the_browsers_custom_property() {
     let (out, skipped) = crate::css::css_text(&style, &[]);
     let own = "--exact-safe-area-inset-bottom:calc(8px + var(--exact-safe-area-inset-top));";
     assert_eq!(out, own);
-    assert!(skipped.is_empty(), "{skipped:?}");
+    let browserless = [StyleId::SafeAreaIgnore, StyleId::SafeAreaIgnoreAlign]
+        .into_iter()
+        .chain(reserved)
+        .chain(scroll_lengths)
+        .chain(scroll_words.map(|(row, _)| row));
+    let mut expected: Vec<_> = browserless.collect();
+    let mut rows: Vec<_> = skipped.iter().map(|s| s.row).collect();
+    expected.sort_by_key(|row| *row as u16);
+    rows.sort_by_key(|row| *row as u16);
+    assert_eq!(rows, expected);
+    assert!(skipped
+        .iter()
+        .all(|s| s.reason == crate::css::NO_BROWSER_FORM));
     // A clear of the ignore, row 256, past a `u8` style id, writes nothing
     // too, nor does a reservation's
     let ignore = [StyleId::SafeAreaIgnore, StyleId::SafeAreaIgnoreAlign];

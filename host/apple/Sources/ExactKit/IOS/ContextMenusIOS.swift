@@ -13,7 +13,6 @@
 // menu when no authored menu answers. While the agent paints, this host is
 // off and the popover opens painted (D4, `MenuHost.agentContext`).
 #if os(iOS)
-import AVFoundation
 import UIKit
 
 final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditMenuInteractionDelegate {
@@ -46,6 +45,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         let inlineID: UInt32?
         /// The URL the host's own link menu copies and shares, resolved at the press; nil for an authored popover
         let linkURL: URL?
+        /// A painted list's row as the finger landed, which the menu's preview shows (`lift`), as UIKit's preview stands in for it
+        var rowPicture: UIImage?
         var isLink: Bool { linkURL != nil }
         /// Whether a bar's title opened it: it stands while the bar shows that
         /// title for the source, never on the page's terms, as the page hides
@@ -100,6 +101,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         }
     }
     private(set) var open: Open?
+    var needsBatchSync: Bool { open != nil || parkedViews.anyObject != nil || projected.values.contains { $0.view == nil } }
     /// The menu that set focus aside, until dismissal finishes or its interaction comes off
     private var focusOwner: (configuration: NSObject, interaction: UIInteraction)?
     /// Each presentation's lift, by its configuration, until the presentation ends (`willEndFor`): an authored close
@@ -462,6 +464,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         if let run, let container = LiftTarget.container(of: source), let lines = RunLines(run, in: source, over: container) {
             owner.runPreview = Self.runPreview(lines, of: source)
         }
+        if run == nil, presenter?.rowCells.liftCell(of: source) != nil { owner.rowPicture = Self.picture(of: source, in: presenter) }
         let configuration = UIContextMenuConfiguration(identifier: NSNumber(value: run?.id ?? source.id), previewProvider: { [weak self, weak owner] in
             guard let self, let owner else { return nil }
             return self.lift(owner)
@@ -556,7 +559,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         menus?.layOut(pop)
         let rows = pop.container.subviews.compactMap { $0 as? NodeView }.filter { $0.props["contextPreview"] == "true" }
         guard rows.count <= 1 else { log("context menu \(owner.name) refused a preview: \(rows.count) contextPreview rows; at most one"); return nil }
-        guard let row = rows.first, !row.isHidden, !row.cssVisibilityHidden, row.bounds.width > 0, row.bounds.height > 0 else { return nil }
+        guard let row = rows.first, !row.isHidden, !row.cssVisibilityHidden, row.bounds.width > 0, row.bounds.height > 0
+        else { return owner.rowPicture.map(Self.preview(showing:)) }
         let controller = PreviewController()
         owner.homePopover = pop
         owner.container = pop.container; owner.inPopover = true
@@ -658,7 +662,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         }
         // A painted list's row shows its press's ground inside it while UIKit's preview stands in for it
         if shown === source { presenter?.rowCells.lifting(source) }
-        let parameters = LiftTarget.parameters(of: shown, source: source)
+        let parameters = liftParameters(of: shown, source: source)
         // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
         // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
         // cards) and a stage can take its parent's space
@@ -687,9 +691,16 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
               // view inside a cell may stand for another row by then, which its node cannot tell, and UIKit's own return serves it
               view === source || (view as? GroupedMenuSurface)?.menuSource === source || lift.lifted.map({ $0.node === view && $0.still(view) }) == true else { return nil }
         // Where a stage can no longer carry it, where the highlight would stand without one (`LiftStage.carries`)
-        let parameters = LiftTarget.parameters(of: view, source: source), around = parameters.visiblePath?.bounds
+        let parameters = liftParameters(of: view, source: source), around = parameters.visiblePath?.bounds
         guard let target = LiftStage.carries(view) ? LiftTarget.target(view, around: around, on: lift.stage) : LiftTarget.target(view, around: around) else { return nil }
         return UITargetedPreview(view: view, parameters: parameters, target: target)
+    }
+
+    /// `view` lifted as its own preview, or, as a painted list's row that is the menu's node, as its cell (`RowCells.liftCell`)
+    private func liftParameters(of view: UIView, source: NodeView) -> UIPreviewParameters {
+        let parameters = LiftTarget.parameters(of: view, source: source)
+        if view === source, let cell = presenter?.rowCells.liftCell(of: source) { parameters.visiblePath = UIBezierPath(rect: cell) }
+        return parameters
     }
 
     /// Whether a title's menu lifts its avatar alone: its popover holds no
@@ -938,16 +949,16 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// and in the dynamic range it shows them in. Pixels are shared, not
     /// copied; template coverage is colorized into temporary profiled pixels under the run. Nil where the paragraph shows its words
     /// otherwise (a shadow, an HDR shadow's cast, vibrancy, rolling numerals,
-    /// a drawing of its own), in a transition (`transitioning`), which a copy
-    /// cannot show, or not upright in the container, and the caller takes the
-    /// screen's.
+    /// a drawing of its own), clips them during a resize, or draws them at
+    /// an angle in the container. The caller then takes the screen's picture.
     private static func words(_ lines: RunLines, in runArea: CGRect, of source: NodeView) -> CALayer? {
         let space = lines.container.layer
-        guard source.layer.contents == nil, source.vibrancyView == nil, let ink = source.textRasterLayer, ink.superlayer != nil, ink.textCast == nil,
+        guard source.layer.contents == nil, source.vibrancyView == nil, source.textBoxLayer?.lines?.masksToBounds != true,
+              let ink = source.textRasterLayer, ink.superlayer != nil, ink.textCast == nil,
               ink.shadowOpacity == 0, ink.sublayers?.isEmpty ?? true,
               ink.filters == nil, ink.compositingFilter == nil, ink.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1), !ink.bounds.isEmpty else { return nil }
         guard (ink.delegate as? CoverageImageView)?.coverage != nil || ink.contents != nil,
-              !transitioning(ink), !(ink.superlayer.map(transitioning) ?? false) else { return nil }
+              !transitioning(ink) else { return nil }
         // Upright: the ink's axes land on the container's
         let o = ink.convert(CGPoint.zero, to: space), x = ink.convert(CGPoint(x: 1, y: 0), to: space), y = ink.convert(CGPoint(x: 0, y: 1), to: space)
         guard abs(x.y - o.y) < 0.001, abs(y.x - o.x) < 0.001 else { return nil }
@@ -1073,7 +1084,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
             if inside {
                 if past { over = replica(of: layer, paragraph: paragraph) } else { under = replica(of: layer, paragraph: paragraph) }
             }
-            guard layer !== paragraph, let sublayers = layer.sublayers, !sublayers.isEmpty, inside || !layer.masksToBounds else { return (under, over) }
+            guard layer !== paragraph, let sublayers = layer.settledSublayers, !sublayers.isEmpty, inside || !layer.masksToBounds else { return (under, over) }
             let local = space.convert(area, to: layer)
             for sublayer in composited(sublayers) {
                 let held = walk(sublayer, around: local)
@@ -1168,8 +1179,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         case layers(material: UIVisualEffectView?)
         /// What only a snapshot of the screen shows: something only the render
         /// server draws (`drawnByRenderServer`), vibrancy, a second material,
-        /// contents a copy must not share (`shareable`), or text in a
-        /// transition (`transitioning`)
+        /// contents a copy must not share (`shareable`), text in a
+        /// transition (`transitioning`), or text its box clips in a resize
         case screen
     }
 
@@ -1191,8 +1202,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         // `around` is the area in the superlayer's coordinates, where `frame` holds the layer's bounds.
         func visit(_ layer: CALayer, around: CGRect, opacity: Float) -> Bool {
             guard !layer.isHidden, layer.shownOpacity > 0 else { return true }
-            // Wherever its old lines lay, which no current frame says
             if transitioning(layer) { return false }
+            if (layer as? TextBoxLayer)?.lines?.masksToBounds == true { return false }
             let alpha = opacity * layer.opacity, inside = layer.frame.intersects(around)
             // An effect view: only what it holds walked, a material shown live (`padding`)
             if let view = layer.delegate as? UIVisualEffectView {
@@ -1213,7 +1224,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 paint(layer, opacity: alpha)
             }
             if layer === paragraph { return true }
-            guard let sublayers = layer.sublayers, !sublayers.isEmpty, inside || !layer.masksToBounds else { return true }
+            guard let sublayers = layer.settledSublayers, !sublayers.isEmpty, inside || !layer.masksToBounds else { return true }
             let local = space.convert(area, to: layer)
             return composited(sublayers).allSatisfy { visit($0, around: local, opacity: alpha) }
         }
@@ -1248,11 +1259,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         isBitmap(layer.contents) && (layer.mask.map(bitmapsOnly) ?? true) && (layer.sublayers ?? []).allSatisfy(bitmapsOnly)
     }
 
-    /// Whether a paragraph's ink, lines or shadow cast is in a transition (a
-    /// numeral roll, a fade between two layouts of its lines), which shows the
-    /// old text and the new at once, the old where no current frame says: a
-    /// copy holds only the new. A fade of colours elsewhere (a press's) ends
-    /// in what the copy shows.
+    /// A numeral roll shows two sets of digits. A layer copy holds only the
+    /// current ink or cast.
     private static func transitioning(_ layer: CALayer) -> Bool {
         (layer is InkLayer || layer is TextCastLayer || layer.delegate is CoverageImageView) &&
             (layer.animationKeys() ?? []).contains { layer.animation(forKey: $0) is CATransition }
@@ -1281,7 +1289,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// effect view's own filters never get here (`effect(of:)`).
     private static func drawnByRenderServer(_ layer: CALayer) -> Bool {
         if let node = layer.delegate as? NodeView, ["iframe", "native", "video"].contains(node.kind) { return true }
-        return layer is CAMetalLayer || layer is AVPlayerLayer || layer is AVSampleBufferDisplayLayer || layer is AVCaptureVideoPreviewLayer
+        return layer is CAMetalLayer || MediaLink.isRenderServerMediaLayer?(layer) == true
             || layer.filters?.isEmpty == false || layer.backgroundFilters?.isEmpty == false || layer.compositingFilter != nil
             || !CATransform3DIsAffine(layer.transform)
     }

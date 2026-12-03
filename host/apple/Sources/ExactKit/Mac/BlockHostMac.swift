@@ -93,9 +93,16 @@ package final class BlockHost {
     /// A block's used size changed: a sheet sizes its window from it.
     var onUsed: ((UInt32, CGSize) -> Void)?
     /// Each owner's update (LLP 1123 D2), sampled with its block and at each pass of its container's layout while
-    /// `samplesOwners`, which activation sends (stage 5) and tests turn on: the update last taken, and those taken since
-    /// `takeUpdates`. A released or destroyed owner's goes.
-    package var samplesOwners = false
+    /// `samplesOwners`: the update last taken, and those taken since `takeUpdates`. A released or destroyed owner's goes.
+    /// A session made with the owner layout samples them and sends them with the blocks (`reports`); a test can set it
+    /// either way.
+    package var samplesOwners: Bool {
+        get { sampling ?? (presenter?.session?.ownerLayout == true) }
+        set { sampling = newValue }
+    }
+    private var sampling: Bool?
+    /// The session's update as last sent (`reports`).
+    private var toldSession: SessionUpdateWire?
     package private(set) var toldUpdates: [UInt32: OwnerUpdateWire] = [:]
     package private(set) var pending: [UInt32: OwnerUpdateWire] = [:]
     package func takeUpdates() -> [UInt32: OwnerUpdateWire] {
@@ -124,6 +131,15 @@ package final class BlockHost {
     package func parent(of node: NodeView) -> NSView? {
         guard let entry = entries[node.id], entry.node === node else { return node.superview }
         return entry.home
+    }
+
+    /// The authored parent of a subtree in a container changed while it was there: `release` puts it under
+    /// `home`, after `siblings`.
+    func moveHome(of node: NodeView, to home: NSView?, after siblings: ArraySlice<NodeView> = []) {
+        guard owns(node) else { return }
+        entries[node.id]?.home = home
+        entries[node.id]?.before = siblings.map { Sibling(node: $0) }
+        entries[node.id]?.next = nil
     }
 
     /// The node children `home` holds, with the subtrees that left it for a
@@ -168,12 +184,23 @@ package final class BlockHost {
             presenter.topLayerChanged()
         }
         tellInsets(node, in: container)
-        // A container the node has since left samples it no more: a later layout of it is no update of this owner's
-        (container as? BlockView)?.laidOut = { [weak self, weak node, weak container] in
-            guard let self, let node, let container, self.entries[node.id]?.node === node, node.superview === container else { return }
-            self.sample(node, in: container)
+        // Sample all owners residing in `container` (e.g. stacked routes in a shared split detail pane)
+        // and rewrite any scrollers in `container` whose band or owner moved.
+        (container as? BlockView)?.laidOut = { [weak self, weak container] in
+            guard let self, let container else { return }
+            var any = false
+            for entry in self.entries.values where entry.node.superview === container {
+                any = true
+                self.sample(entry.node, in: container)
+            }
+            guard any else { return }
+            if self.presenter?.session?.ownerLayout == true {
+                if !self.pending.isEmpty { self.tell([]) }
+                self.presenter?.ownerTerms.rewrite(in: container)
+            }
         }
         tell([(node.id, block)], placements: [(node.id, placement)], shows: placeholder ? [(node.id, true)] : [])
+        if presenter.session?.ownerLayout == true { presenter.ownerTerms.rewrite(in: container) }
     }
 
     /// @ref LLP 1123 D3, D9 — an owner's local insets: its container's safe
@@ -189,6 +216,8 @@ package final class BlockHost {
         guard entries[node.id]?.insets != insets else { return }
         entries[node.id]?.insets = insets
         presenter?.session?.localInsets([(node.id, insets)])
+        // Under the owner layout its update carries the band, which its content root clears (D3): no cover pads it
+        guard presenter?.session?.ownerLayout != true else { return }
         let edges = HostCover.Edges(top: safe.top, right: safe.right, bottom: safe.bottom, left: safe.left)
         presenter?.covers.report("owner \(node.id)", insets.allSatisfy { $0 == 0 } ? [:] : [node.id: .edges(edges)])
     }
@@ -216,13 +245,16 @@ package final class BlockHost {
         guard owns(node), entries[node.id]?.block != block || entries[node.id]?.placement != placement else { return }
         entries[node.id]?.block = block
         entries[node.id]?.placement = placement
-        if let container = node.superview { tellInsets(node, in: container) }
+        let container = node.superview
+        if let container { tellInsets(node, in: container) }
         tell([(node.id, block)], placements: [(node.id, placement)])
+        if presenter?.session?.ownerLayout == true, let container { presenter?.ownerTerms.rewrite(in: container) }
     }
 
     /// Give the subtree back to the page, where its authored parent has it.
     package func release(_ node: NodeView) {
         guard owns(node), let entry = entries[node.id] else { return }
+        let oldContainer = node.superview
         let siblings = entry.home.map { authored(NodeView.structural($0.subviews), in: $0) } ?? []
         let following = siblings.drop { $0 !== node }.dropFirst().first { $0.superview === entry.home }
         entries[node.id] = nil
@@ -239,7 +271,11 @@ package final class BlockHost {
             else { home.addSubview(node) }
             presenter?.topLayerChanged()
         } else { node.removeFromSuperview() }
+        if let oldBlock = oldContainer as? BlockView, !entries.values.contains(where: { $0.node.superview === oldBlock }) {
+            oldBlock.laidOut = nil
+        }
         tell([(node.id, nil)], shows: entry.placeholder ? [(node.id, false)] : [])
+        if presenter?.session?.ownerLayout == true { presenter?.ownerTerms.rewrite(in: node) }
     }
 
     /// The batch's `block` op: a block's used size.
@@ -260,8 +296,8 @@ package final class BlockHost {
     }
 
     /// A subtree's root is being destroyed, its view still in its container:
-    /// a sheet keeps what it showed while it leaves (RouteSheetMac.swift).
-    package var onDestroyed: ((NodeView) -> Void)?
+    /// a sheet keeps what it showed while it leaves (SheetsMac.swift).
+    var onDestroyed: ((NodeView) -> Void)?
 
     /// The runtime is replaced: every hosted block leaves its container and no state carries over.
     func reset() {
@@ -275,6 +311,7 @@ package final class BlockHost {
         rects.removeAll()
         toldUpdates.removeAll()
         pending.removeAll()
+        toldSession = nil
         turns = 0
     }
 
@@ -293,10 +330,25 @@ package final class BlockHost {
 
     private func tell(_ blocks: [(UInt32, HostBlock?)], placements: [(UInt32, BlockPlacement?)] = [], shows: [(UInt32, Bool)] = []) {
         guard let session = presenter?.session else { return }
-        session.whenIdle(bound: true) { [weak session] in
-            guard let session else { return }
-            session.apply(session.runtime.blocks(blocks, placements: placements, shows: shows))
+        session.whenIdle(bound: true) { [weak self, weak session] in
+            guard let self, let session else { return }
+            let reports = self.reports(session)
+            if reports.isEmpty { session.apply(session.runtime.blocks(blocks, placements: placements, shows: shows)) }
+            else { session.apply(session.runtime.blocks(Runtime.blockRecords(blocks, placements: placements, shows: shows) + reports)) }
         }
+    }
+
+    /// Under the owner layout, the owners' updates taken since the last telling and the session's update where it
+    /// changed, framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2). Without the owner
+    /// layout no update is sent: an owner's cover still pads its root, so its band would be cleared twice.
+    private func reports(_ session: ExactSession) -> Data {
+        guard samplesOwners, session.ownerLayout, let presenter else { return Data() }
+        let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
+        let wire = session.view.map { presenter.sessionUpdate(of: $0) }
+        let changed = wire != nil && wire != toldSession
+        if changed { toldSession = wire }
+        guard !updates.isEmpty || changed else { return Data() }
+        return Runtime.reportRecords(updates: updates, registrations: [], session: changed ? wire?.encode() : nil)
     }
 }
 #endif

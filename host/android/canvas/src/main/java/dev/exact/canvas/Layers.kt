@@ -186,14 +186,22 @@ internal class Layers(
     private fun again(l: Layer, ops: IntArray) {
         recording = true
         try {
+            recordingRow = l.row
             record(l.node, ops, l.ox, l.oy, l.memo, l.recordedScale)
             while (lost.isNotEmpty()) {
                 val next = lost.removeAt(0)
                 val kept = next.ops
-                if (kept != null && !next.node.hasDisplayList()) record(next.node, kept, next.ox, next.oy, next.memo, next.recordedScale)
+                if (kept != null && !next.node.hasDisplayList()) {
+                    recordingRow = next.row
+                    record(next.node, kept, next.ox, next.oy, next.memo, next.recordedScale)
+                }
             }
-        } finally { recording = false; lost.clear() }
+        } finally { recording = false; recordingRow = 0; lost.clear() }
     }
+
+    /** The owning row id of the layer currently passed to [record], or 0 for page-owned layers. */
+    var recordingRow = 0
+        private set
 
     /** Layer [id]'s drawing is one filled shape ([Layer.flat]). */
     fun flat(id: Int, flat: Boolean) { layers[id]?.flat = flat }
@@ -267,7 +275,7 @@ internal class Layers(
         l.dashAt = if (dash in 0 until len - HEADER_WORDS) dash else -1
         contents(l, b, at + HEADER_WORDS, at + len)
         l.recordedScale = 1f
-        l.ops = IntArray(len - HEADER_WORDS) { b.get(at + HEADER_WORDS + it) }
+        l.ops = b.copyRange(at + HEADER_WORDS, len - HEADER_WORDS)
         l.glyphColors = null; l.backgroundAt = -1; l.runs = null; l.textSampled = false
         if (recolored) colors(l)
         l.memo = PathMemo()
@@ -341,7 +349,7 @@ internal class Layers(
             c.setMatrix(r.matrix)
             runPaint.textSize = r.size; runPaint.textSkewX = r.skew
             if (android.os.Build.VERSION.SDK_INT >= 31) c.drawGlyphs(r.ids, 0, r.positions, 0, r.ids.size, r.font, runPaint)
-            else LegacyGlyphs.draw(c, r.ids, r.positions, r.ids.size, r.font, runPaint)
+            else LegacyGlyphs.draw(c, r.ids, r.positions, r.ids.size, r.font, runPaint, r.matrix)
         }
         l.node.endRecording()
     }

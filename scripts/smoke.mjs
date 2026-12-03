@@ -6,15 +6,15 @@
 // -p <app>-linux. The web builds here. --app-only skips bare-plan host fixtures and their
 // all-capabilities web build (LLP 1047 D7), keeping the app drive and its Contract tests.
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { browserDiagnosticNoise, open as openAgent, render, runTests as runAgentTests } from './agent.mjs';
-import { driveStore, pollUntil } from './agent-launch.mjs';
+import { pollUntil } from './agent-launch.mjs';
 import { HOST_DEV, authoredTests, resolveApp, withAppFixture } from './app.mjs';
-import { agree, explainNode, hostSections, httpFrameSmoke, formControlsSmoke, poolingDrive, messageKeys, rebooted, replacementGenerations, isDeckURL, webSmokeBuild, webSmokeSweep } from './smoke-inspect.mjs';
+import { agree, appDriveStore, explainNode, hostSections, httpFrameSmoke, formControlsSmoke, poolingDrive, messageKeys, rebooted, replacementGenerations, isDeckURL, webSmokeBuild, webSmokeSweep } from './smoke-inspect.mjs';
 import { DirectoryOrigin, parseWebRoot, webReleasePath, webRootPath } from './origin.mjs';
 import { jsTargetBuild, readStaticFile, serveStatic } from '../host/web/serve.mjs';
 import { canonicalBytes, readAssetIndex, webRelease } from './deploy.mjs';
@@ -507,18 +507,17 @@ if (host === 'web') {
   ({ selectedWebDist, fixtureWebDist, fixtureOptions } = webSmokeBuild(app, argv.includes('--app-only')));
 }
 
-// A fresh named store admits app storage without sharing another drive's profile or port.
-const appDrive = host === 'web' ? { storage: `smoke-${randomUUID()}`, env: { EXACT_AGENT_EPHEMERAL_PORT: '1' } } : app.name === 'messages' ? { storage: `smoke-${randomUUID()}`, touch: host === 'ios' ? 'platform' : 'agent' } : app.name === 'recorder' ? { storage: `smoke-${randomUUID()}` } : {};
-const s = await open({ host, browser: 'chrome', ...appDrive });
+const appDrive = appDriveStore(app, host);
+const s = await open({ host, browser: 'chrome', ...appDrive.options, ...(app.name === 'messages' && host === 'ios' ? { touch: 'platform' } : {}) }).catch(async (error) => { await appDrive.remove().catch((kept) => console.error(`the app drive's store stays: ${kept.message}`)); throw error; });
 // A web artifact's staged capabilities (LLP 1047.000 §9): the page boots
 // without them, and the first agent call loads inspection before it asks.
 const stages = async () => host === 'web' && !jsTargetBuild(selectedWebDist) ? JSON.parse(await s.carrier.evaluate('JSON.stringify(exact.stages())')) : {};
-const staged = await stages();
-check(Object.values(staged).every((state) => state === 'staged'), `the page booted with a stage already loaded: ${JSON.stringify(staged)}`);
 let caltrainFixture = false;
 let deckFixture = false;
 let appCoversViewport = false;
 try {
+  const staged = await stages();
+  check(Object.values(staged).every((state) => state === 'staged'), `the page booted with a stage already loaded: ${JSON.stringify(staged)}`);
   // 1. Every resolved app must produce a tree and a rendered root. A
   // `caltrain-main` root admits Caltrain's fixture; once admitted, every
   // landmark its later steps need is required rather than silently skipped.
@@ -761,12 +760,12 @@ try {
     check(inside, `the aurora's title ${JSON.stringify(title)} is not inside the aurora ${JSON.stringify(aurora)}`);
   }
 
-  // 7. The journal: a boot, the presses, the change, the timers — no refusal,
-  // no host error.
+  // 7. The journal: a boot, the presses, the change, the timers — no refusal, no host error.
+  // The boot's line follows what the boot itself says: its asks, its kept answers.
   journal ??= await s.logs();
   const logs = await s.logs();
   const lines = [...journal.lines, ...logs.lines];
-  check(lines[0]?.includes('boot: '), 'no boot line in the journal');
+  check(lines.some((l) => /^t=\S+ boot: \d+ nodes, epoch \d+/.test(l)), `no boot line in the journal, which opens ${JSON.stringify(lines.slice(0, 3))}`);
   check(journal.dropped === 0 && logs.dropped === 0, 'the journal ring dropped lines in a short run');
   const bad = lines.filter((l) => /refused|poisoned/.test(l));
   check(bad.length === 0, 'refusals in the journal:\n    ' + bad.join('\n    '));
@@ -777,8 +776,7 @@ try {
   // A driver refusal is one finding; the rest of the smoke still runs.
   failures.push(`the ${app.name} drive stopped: ${error.message}`);
 } finally {
-  await s.close();
-  if (appDrive.storage) rmSync(driveStore(app, appDrive.storage, appDrive.env).profile, { recursive: true, force: true });
+  try { await s.close(); } finally { await appDrive.remove(s).catch((kept) => failures.push(`the app drive's store stays: ${kept.message}`)); }
 }
 // 8. The nested case (LLP 1010, the scroll fixture): a scroll node that
 // overflows on a page that overflows. A wheel over the node scrolls it; at
@@ -873,8 +871,8 @@ else {
     check((await f.clock('settle')).settled === true, 'the chained scroll settled');
     l = await f.layout();
     const limit = box(l, 'rows').sy;
-    // 652 is a parity number: the fixture's rows under each host's text
-    // metrics. If it moves on one host, the hosts have parted.
+    // 652 is a parity number: the fixture's rows at the line height it pins.
+    // If it moves on one host, the hosts have parted.
     check(limit === 652, `the scroll node stops at ${limit}, not 652 (the same limit on both hosts)`);
     check(box(l, 'root').y < 0, `a scroll node at its edge (${limit}) did not chain to the page (root at ${box(l, 'root').y})`);
     check(box(l, 'rows').sy === limit, 'the scroll node moved past its edge');

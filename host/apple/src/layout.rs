@@ -105,6 +105,7 @@ impl<D: DataSource> Host<D> {
         batch.must_finish = self.finish_moved();
         batch.delivery_hold = self.delivery_hold_moved();
         self.navigation_shapes(&mut batch);
+        self.segment_groups(&mut batch);
         // A package view's displayed state, by the same rule, now the
         // presenter's covers are set (LLP 1133.008 D8 item 2).
         self.runner.report_views();
@@ -412,9 +413,7 @@ impl<D: DataSource> Host<D> {
     /// the presenter last heard them.
     fn emit_layout(&mut self, batch: &mut Batch) -> Result<(), String> {
         self.emit_flat_hits(batch);
-        if let Some(motion) = self.turn.motion {
-            (motion.list_moves)(self);
-        }
+        self.judge_list_moves();
         // Preserve publication order without a tree insertion for each touch.
         self.queue_flat_descendants();
         let mut pending: Vec<_> = std::mem::take(&mut self.pending_layout)
@@ -425,6 +424,7 @@ impl<D: DataSource> Host<D> {
         // fit-content routes above them (`emit_fitted`).
         let mut visited: Vec<ViewId> = Vec::new();
         let mut moved: IdSet<ViewId> = IdSet::default();
+        let mut prop_buf = String::new();
         for key in pending {
             let Some(node) = self.runner.kernel().node_by_key(key) else {
                 continue;
@@ -487,32 +487,16 @@ impl<D: DataSource> Host<D> {
                     ("spellcheck", node.spellcheck()),
                     ("writingSuggestions", node.writing_suggestions()),
                 ] {
-                    let next = hint.map(|value| value.to_string());
-                    if m.props.get(name) != next.as_ref() {
-                        if let Some(value) = next {
-                            batch.props(id, &[(name, value.clone())], &[]);
-                            m.props.insert(name, value);
-                        } else {
-                            batch.props(id, &[], &[name]);
-                            m.props.remove(name);
-                        }
-                    }
+                    m.derived_prop_str(
+                        id,
+                        name,
+                        hint.map(|v| if v { "true" } else { "false" }),
+                        batch,
+                    );
                 }
             }
             // A fitted paragraph's scale moves with its layout (LLP 1116.001 D1.4).
-            let fit = fit_scale(&node);
-            if m.props.get("fitScale") != fit.as_ref() {
-                match fit {
-                    Some(scale) => {
-                        batch.props(id, &[("fitScale", scale.clone())], &[]);
-                        m.props.insert("fitScale", scale);
-                    }
-                    None => {
-                        batch.props(id, &[], &["fitScale"]);
-                        m.props.remove("fitScale");
-                    }
-                }
-            }
+            m.derived_prop(id, "fitScale", fit_scale(&node), batch);
             self.emit_separators(id, batch);
             let kernel = self.runner.kernel();
             let Some(node) = kernel.node(id) else {
@@ -536,49 +520,61 @@ impl<D: DataSource> Host<D> {
             let grows = (column
                 && node.style.flex_grow >= 1.0
                 && !node.style.mask.has(exact_kernel::StyleId::MaxHeight))
-            .then(|| "true".to_string());
-            m.derived_prop(id, "flexGrows", grows, batch);
+            .then_some("true");
+            m.derived_prop_str(id, "flexGrows", grows, batch);
             let (fixed_host, fixed_hidden) = closed::fixed_props(&node, kernel);
             m.derived_prop(id, "fixedHost", fixed_host, batch);
             m.derived_prop(id, "fixedHidden", fixed_hidden, batch);
             // The anonymous text item's placement within its content box.
             let offset = kernel.text_line_offset(&node);
             let item = kernel.text_item_box(&node);
-            for (name, value) in [
-                ("textOffset", (offset != 0.0).then_some(offset)),
-                ("textLeft", item.map(|item| item.x)),
-                ("textWidth", item.map(|item| item.width)),
-            ] {
-                let offset = value.map(crate::style::num);
-                if m.props.get(name) != offset.as_ref() {
-                    match offset {
-                        Some(value) => {
-                            batch.props(id, &[(name, value.clone())], &[]);
-                            m.props.insert(name, value);
-                        }
-                        None => {
-                            batch.props(id, &[], &[name]);
-                            m.props.remove(name);
-                        }
-                    }
-                }
-            }
+            m.derived_prop_f32(
+                id,
+                "textOffset",
+                (offset != 0.0).then_some(offset),
+                &mut prop_buf,
+                batch,
+            );
+            m.derived_prop_f32(
+                id,
+                "textLeft",
+                item.map(|item| item.x),
+                &mut prop_buf,
+                batch,
+            );
+            m.derived_prop_f32(
+                id,
+                "textWidth",
+                item.map(|item| item.width),
+                &mut prop_buf,
+                batch,
+            );
             // The edges it names to mirror on, for the host to size where the kernel has no band (`Presenter.sideExtension`)
-            m.derived_prop(
-                id,
-                "boxExtendEdges",
-                kernel
-                    .extension_edges(key)
-                    .map(|edges| edges.map(|on| if on { "1" } else { "0" }).join(" ")),
-                batch,
-            );
-            let extension = kernel.extension(key).filter(|edges| *edges != [0.0; 4]);
-            m.derived_prop(
-                id,
-                "boxExtension",
-                extension.map(|edges| edges.map(crate::style::num).join(" ")),
-                batch,
-            );
+            let extend_edges = kernel.extension_edges(key).map(|edges| {
+                prop_buf.clear();
+                for (i, on) in edges.into_iter().enumerate() {
+                    if i > 0 {
+                        prop_buf.push(' ');
+                    }
+                    prop_buf.push(if on { '1' } else { '0' });
+                }
+                prop_buf.as_str()
+            });
+            m.derived_prop_str(id, "boxExtendEdges", extend_edges, batch);
+            let extension = kernel
+                .extension(key)
+                .filter(|edges| *edges != [0.0; 4])
+                .map(|edges| {
+                    prop_buf.clear();
+                    for (i, v) in edges.into_iter().enumerate() {
+                        if i > 0 {
+                            prop_buf.push(' ');
+                        }
+                        crate::style::push_num(&mut prop_buf, v);
+                    }
+                    prop_buf.as_str()
+                });
+            m.derived_prop_str(id, "boxExtension", extension, batch);
             let field_content = published_content_box(&node, kernel);
             let field_cell = node.is_cell_field();
             if self.layout_withheld
@@ -652,8 +648,11 @@ impl<D: DataSource> Host<D> {
         }
         let mut mounted = Vec::new();
         for head in self.runner.collections_shallow() {
-            // A list still opening, restoring or new rides nothing: its rows have not shown settled yet (LLP 1010 §6.12)
-            if !self.runner.collection_live(head.view) {
+            // A list still opening, restoring or new, or whose data and row
+            // sizes did not change (`settled`: only its own spacer shifted
+            // rows along the list), rides nothing (LLP 1010 §6.12).
+            if !self.runner.collection_live(head.view) || self.presence.settled.contains(&head.view)
+            {
                 continue;
             }
             self.runner.collection_mounted(head.view, &mut mounted);
@@ -664,7 +663,8 @@ impl<D: DataSource> Host<D> {
     }
 
     /// Commits from an entry where only the commits move the tree
-    /// (`inert_entry`): a list's feedback, an event's action, an advance.
+    /// (`inert_entry`): a list's feedback, an event's action, an advance, a
+    /// pump of replies, a module's event.
     /// The flag ends with the commit, even when a panic unwinds through it
     /// to a caller that keeps the host.
     pub(super) fn in_inert_entry<T>(&mut self, commit: impl FnOnce(&mut Self) -> T) -> T {
@@ -700,9 +700,7 @@ impl<D: DataSource> Host<D> {
             return self.layout(batch);
         }
         if !self.height_layout_if_needed(batch)? && committed {
-            if let Some(motion) = self.turn.motion {
-                (motion.list_moves)(self);
-            }
+            self.judge_list_moves();
             self.emit_collections(batch)?;
         }
         Ok(())
@@ -874,13 +872,21 @@ pub(super) fn published_content_box(
             padding: None,
         });
     }
-    let (x, y, width, height) = exact_kernel::svg::scene::content_box(kernel, node);
+    let (mut x, mut y, mut width, mut height) = exact_kernel::svg::scene::content_box(kernel, node);
+    // A segmented control or tab bar drawn in a group's place sits below a cover, where layout reserved its content
+    if let Some([left, top, right, bottom]) = kernel.segment_clearance(node.key) {
+        (x, y) = (x + left, y + top);
+        (width, height) = (
+            (width - left - right).max(0.0),
+            (height - top - bottom).max(0.0),
+        );
+    }
     let f = node.frame;
     let (left, top, right, bottom) = kernel.resolved_padding(node.key).unwrap_or_default();
     let button = exact_kernel::ControlKind::of(node.node_type, node.props)
         == Some(exact_kernel::ControlKind::Button);
-    // A list's row inset is a side the host places the title by too (LLP 1138).
-    let row = button && kernel.takes_row_inset(node.key);
+    // A list's row inset (LLP 1138) and a Mac menu row's (LLP 1021 D4) are sides the host places the title by too.
+    let row = button && (kernel.takes_row_inset(node.key) || kernel.takes_mac_menu_inset(node.key));
     let side = |id: exact_kernel::StyleId, value: f32, inset: bool| {
         (!button || node.style.mask.has(id) || inset).then_some(value)
     };

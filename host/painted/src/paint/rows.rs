@@ -152,6 +152,9 @@ struct Row {
     /// What its subtree lets escape into its list's painting, while nothing
     /// in it changed ([`Painter::refresh_ranks`]).
     order: Option<exact_kernel::paint_order::Potentials>,
+    /// The marker its list gave it ([`prose::marker`]), and the kernel epoch
+    /// it was last read in.
+    marker: (Option<String>, u64),
 }
 
 impl Row {
@@ -285,6 +288,12 @@ pub(super) struct Rows {
 }
 
 impl Rows {
+    pub(super) fn pinned(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pins
+            .iter()
+            .filter_map(|(&id, pin)| (pin.strong_count() > 0).then_some(id))
+    }
+
     /// Whether the last walk kept rows.
     pub(super) fn active(&self) -> bool {
         self.active
@@ -416,7 +425,7 @@ impl Painter {
         self.invalidate_rows(kernel, dirty);
     }
 
-    fn invalidate_rows(&mut self, kernel: &Kernel, mut dirty: Dirty) {
+    pub(super) fn invalidate_rows(&mut self, kernel: &Kernel, mut dirty: Dirty) {
         if self.rows.kept.is_empty() {
             return;
         }
@@ -927,6 +936,11 @@ impl Painter {
         }
     }
 
+    /// Whether the painter is currently recording a retained row.
+    pub(super) fn row_recording(&self) -> bool {
+        self.rows.recording.is_some()
+    }
+
     /// What a recording row cannot keep (a caret, a canvas, a 3D island).
     pub(super) fn row_refuse(&mut self) {
         if let Some(c) = &mut self.rows.recording {
@@ -1099,6 +1113,15 @@ impl Painter {
             }
             return;
         }
+        // An item's number counts its siblings: one entering or leaving the
+        // numbering changes no node in the rows after it.
+        let kernel = walk.scene.kernel;
+        let kept = self.rows.kept.get_mut(&node.key);
+        if let Some(row) = kept.filter(|row| row.marker.1 != kernel.epoch()) {
+            let marker = prose::marker(&mut self.markers, kernel, &node);
+            row.stale |= row.marker.0.as_deref() != marker;
+            row.marker.1 = kernel.epoch();
+        }
         let drawn = self.drawn(&node);
         let r = self.drawn_rect(&node, offset);
         let origin = (ts.sx * r.0 + ts.tx, ts.sy * r.1 + ts.ty);
@@ -1110,9 +1133,9 @@ impl Painter {
             !split_sections || row.can_translate_geometry_to(walk.scene.kernel, origin, shown)
         });
         let suspect = self.rows.suspect.contains(&node.key);
+        let at = kept.map_or(origin, |row| if row.local { (0., 0.) } else { origin });
         let can_draw = !geometry
-            && kept
-                .is_some_and(|row| !row.paint_stale && self.backend.row_reusable(row.id, origin));
+            && kept.is_some_and(|row| !row.paint_stale && self.backend.row_reusable(row.id, at));
         let metadata_only = !can_draw
             && !suspect
             && kept.is_some_and(|row| {
@@ -1366,6 +1389,10 @@ impl Painter {
                 seen: frame,
                 stale: false,
                 order,
+                marker: (
+                    prose::marker(&mut self.markers, kernel, &node).map(str::to_owned),
+                    kernel.epoch(),
+                ),
             },
         );
     }

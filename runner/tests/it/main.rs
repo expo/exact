@@ -50,6 +50,7 @@ mod owned;
 mod owned_sends;
 mod owned_tasks;
 mod page_geometry_facts;
+mod queue_drain;
 mod queued_then_origin;
 mod reach_margin;
 mod reorder_codec;
@@ -67,3 +68,8 @@ mod uses;
 mod viewport;
 
 mod wait_timers;
+
+/// Erase the source type so fixtures share one runner instantiation (`docs/testing.md`).
+fn boxed(source: impl exact_runner::DataSource + 'static) -> Box<dyn exact_runner::DataSource> {
+    Box::new(source)
+}

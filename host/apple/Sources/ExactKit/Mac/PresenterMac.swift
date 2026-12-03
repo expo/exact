@@ -69,7 +69,7 @@ package final class Presenter {
     func settleTips() {
         for id in pendingTips {
             guard let view = views[id] else { continue }
-            let tip = view.props["title"] ?? (view.accessibleText.isEmpty ? view.authoredLabel : nil)
+            let tip = view.props["title"] ?? (view.drawnContent.isEmpty ? view.authoredLabel : nil)
             view.setToolTip(tip)
         }
         pendingTips.removeAll()
@@ -93,6 +93,8 @@ package final class Presenter {
     let glassGroups = GlassGroups()
     /// Views with an authored offset waiting for their frames.
     var pendingScrolls: Set<UInt32> = []
+    /// Scrollers that may owe a re-snap (`settleOwedSnaps`).
+    var snapOwed: Set<UInt32> = []
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     /// Transform and height drag handles, which the Drag module keeps.
@@ -124,6 +126,8 @@ package final class Presenter {
     package lazy var dialogs = DialogHost(self)
     /// Subtrees shown in a native container's view (LLP 1115.002 D8.2).
     package lazy var blocks = BlockHost(self)
+    /// Under the owner layout, the kernel's reach and scroll terms (LLP 1123 D13, D14).
+    package lazy var ownerTerms = OwnerTermsMac(self)
     /// Lists whose rows a table holds (LLP 1115.002 D5, stage 3a).
     package lazy var tables = TableHost(self)
     lazy var dataTables = DataTableHost(self)
@@ -188,6 +192,9 @@ package final class Presenter {
         viewport.personScrolled = { [weak self] in self?.personScrolls += 1 }
         viewport.pointerTracking = { [weak self] event in self?.trackPointer(event) }
         viewport.lostKey = { [weak self] in self?.windowLostKey() }
+        // The window server moves the window by a drag from a box the page paints under the title bar.
+        // The box stays under the pointer, so the release would land inside it and press it (LLP 1039 D8).
+        viewport.windowMoved = { [weak self] in self?.endPresses(in: self?.viewport.window) }
         viewport.modalAccessibilityChildren = { [weak self] in
             self?.macModalAccessibilityChildren
         }
@@ -407,14 +414,19 @@ package final class Presenter {
     struct ListTravel {
         var top: CGFloat, time: TimeInterval, velocity: Double = 0, step: Double = 0
     }
+    #if DEBUG
+    var listClock: () -> TimeInterval = CACurrentMediaTime
+    #else
+    @inline(__always) private func listClock() -> TimeInterval { CACurrentMediaTime() }
+    #endif
     var listTravel: [UInt32: ListTravel] = [:]
     package func listVelocity(_ id: UInt32) -> Double {
         guard !ExactEnv.agentFreezes, let travel = listTravel[id],
-              CACurrentMediaTime() - travel.time < 0.15 else { return 0 }
+              listClock() - travel.time < 0.15 else { return 0 }
         return travel.velocity
     }
     private func sampleListTravel(only: UInt32? = nil) {
-        let now = CACurrentMediaTime()
+        let now = listClock()
         for (id, list) in listViews where only == nil || only == id {
             guard let scroll = list.scroll else { continue }
             // Animating to a smooth correction: no travel, and none read
@@ -424,11 +436,23 @@ package final class Presenter {
             // Along the list's own axis (LLP 1070 H3): a row list travels on x.
             let horizontal = collections.snapshot(id)?.horizontal == true
             let at = horizontal ? port.minX : port.minY
+            let length = horizontal ? port.width : port.height
             var travel = listTravel[id] ?? ListTravel(top: at, time: now)
+            // Elastic overscroll past either end returns to the edge it left:
+            // neither the bounce nor the frame that lands back on the edge
+            // is travel for the fill to lead.
+            if let document = scroll.documentView {
+                let insets = scroll.contentInsets
+                let first = horizontal ? -insets.left : -insets.top
+                let last = max(first, (horizontal ? document.frame.width + insets.right : document.frame.height + insets.bottom) - length)
+                if at < first - 0.5 || at > last + 0.5 || travel.top < first - 0.5 || travel.top > last + 0.5 {
+                    listTravel[id] = ListTravel(top: at, time: now)
+                    continue
+                }
+            }
             let delta = at - travel.top, elapsed = now - travel.time
             // A step longer than the port that the travel so far doesn't
             // predict is a jump, not travel (as ScrollPumpIOS.sample).
-            let length = horizontal ? port.width : port.height
             let predicted = CGFloat((travel.velocity != 0 ? travel.velocity : travel.step) * max(elapsed, 0))
             if abs(delta) > length && abs(delta - predicted) > length {
                 listTravel[id] = ListTravel(top: at, time: now, step: elapsed > 0 ? Double(delta) / max(elapsed, refreshInterval / 2) : 0)
@@ -787,6 +811,7 @@ package final class Presenter {
         // A view made later may have this one's identifier: its `autofocus` is its own to offer.
         if let view = views[id] { autofocusProcessed.remove(ObjectIdentifier(view)) }
         let gone = views.removeValue(forKey: id)
+        ownerTerms.forget(id)
         if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id) }
         // Only a scroller reports what covers it.
         if scrollers.remove(id) != nil || gone?.scroll != nil { covers.report("scroller-\(id)", [:]) }
@@ -823,17 +848,21 @@ package final class Presenter {
     /// A native button's click being sent as a press (`activateNative`): its
     /// point only, since its focus is AppKit's button's, not `pressMount`'s.
     var nativeClick: NSEvent?
+    /// Where a synthetic agent inline tap landed in the window when no `NSEvent` exists.
+    var pressWindowPoint: CGPoint?
     /// Where that click was in the viewport, its `MouseEvent`'s `clientX`/`clientY`
     /// (LLP 1021 D2); none for a key's or VoiceOver's press, which DOM puts at 0, 0.
     var pressPoint: CGPoint? {
-        guard let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) else { return nil }
-        return client(NodeView.point(click, in: viewport.window))
+        if let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) {
+            return client(NodeView.point(click, in: viewport.window))
+        }
+        return pressWindowPoint.map(client)
     }
     /// The row of the split's list the press being sent is (`press`), which its batch carries (`Batch.splitPress`).
     var pressSplitRow: (row: UInt32, list: UInt32)?
     /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`).
-    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, splitList: UInt32? = nil) {
-        pressHeld = held; defer { pressHeld = "" } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
+    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, at: CGPoint? = nil, splitList: UInt32? = nil) {
+        pressHeld = held; pressWindowPoint = at; defer { pressHeld = ""; pressWindowPoint = nil } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
               fromNativeMenu || (segments.shown(node) ?? sidebar.shows(node) ?? dataTables.shows(node) ?? !node.isHiddenOrHasHiddenAncestor) || toolbar.contains(node) else { return }
         fieldSelections.flush(); commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)
@@ -849,7 +878,8 @@ package final class Presenter {
             popover?()
             return
         }
-        if node.isButton, !node.handlers.contains("press") { dispatchButtonAncestor(node, click: click ?? pressClick) }
+        // A link takes its press, whether it is followed, follows nothing or invokes: no `press` above it hears
+        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, click: click ?? pressClick) } }
         else if (command == nil && popover == nil) || node.handlers.contains("press") { pressClick = click ?? pressClick; onPress?(id); pressClick = nil }
         guard views[node.id] === node else { return }
         guard node !== menus.invocationOwner else { return }
@@ -1036,21 +1066,22 @@ package final class Presenter {
         let pressChanged = pressPaintChanges(batch)
         // Keep the surface's explicit transactions inside the batch: a top-level
         // commit can submit its size before the following sibling transforms.
-        CATransaction.begin()
-        defer { CATransaction.commit() }
+        SheetTransitions.batchBegan()
+        defer { SheetTransitions.batchEnded() }
         session?.fieldChrome.presented(batch.layoutProvisional)
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); toolbar.languageApplied(batch); applyWakeLock(batch); applyOrientationLock(batch) }
         if let inspectors = batch.routeInspectors {
             routeInspectors = Dictionary(inspectors.map { ($0.route, $0) }, uniquingKeysWith: { first, _ in first })
         }
-        takeRootTabs(batch)
+        takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin()
         let post = Self.signposts.beginInterval("apply", "\(batch.ops.count) ops"), phase = HostPhases.shared.begin(.apply)
         defer { Self.signposts.endInterval("apply", post); HostPhases.shared.end(phase) }
         let keepFit = preservesDocumentFit(batch) && viewport.hasCurrentDocumentFit
         if !keepFit { viewport.invalidateDocumentFit() }
         collections.beginBatch(batch)
+        let snapKinds = snapKindsBefore(batch)
         let stage = revealing?.revealCount == batch.ops.count ? revealing : nil
         let bulkRetired = stage?.retiredPlainSet
         // The window's bar is read again only by a batch that touches what it read (`WindowToolbarHost.concerns`),
@@ -1081,7 +1112,7 @@ package final class Presenter {
         // What may now lie under a resting pointer: boxes made, moved, gone or transformed.
         let relaid = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.create, .renew, .frame, .children, .roots, .destroy, .present, .style, .props, .rank, .sticky, .fragments, .exit].contains($0.op) }
         defer {
-            collections.endBatch()
+            collections.endBatch(); settleOwedSnaps(outermost)
             collections.observeKnobDrags()
             collections.limitPrepared()
             PaintOrder.end()
@@ -1102,6 +1133,8 @@ package final class Presenter {
                 ShadowStand.followAll()
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
+                // A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does
+                canvas2d.landFirstPixels { views[$0].map(textIsVisible) == true }
             }
             // Only scheduled: the hit-test is the next display frame's, and so is a drag's look after a commit (LLP 1094.000 D18).
             if relaid { followPointer() }
@@ -1140,6 +1173,7 @@ package final class Presenter {
                 fragmentOffsetsWritten(op)
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
                 views[id]?.applyProps(set: op.props, clear: op.clear)
+                if op.props["value"] != nil { controls.valueWritten(id) }
                 elements.propsChanged(id)
             case .flow:
                 views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])
@@ -1149,6 +1183,7 @@ package final class Presenter {
                 v.applyStyle(v.presented(op.style))
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
+                if views[id] === v { ownerTerms.styleChanged(id, from: old, to: v.style) }
                 if v.surface != nil { v.applySurface() }
                 // Paint motion re-sends a style per frame (LLP 1055.000 D6);
                 // a view that paints in an appearance of its own says so
@@ -1157,7 +1192,7 @@ package final class Presenter {
             case .children: placeChildren(op, reparented: &reparented, leaving: stage?.destroyed)
             case .surface:
                 if let v = views[id] { subsystemTracked.insert(id); session?.canvases.surface(view: v, name: op.payload["name"] as? String ?? "", values: op.payload["values"] as? Data ?? Data("[]".utf8)) }
-            case .canvas2d: if let v = views[id] { subsystemTracked.insert(id); canvas2d.apply(id, op.payload, layer: v.layer) }
+            case .canvas2d: if session?.drainingForQuit != true, let v = views[id] { subsystemTracked.insert(id); canvas2d.apply(id, op.payload, layer: v.layer) }
             case .svg: if let v = views[id] { subsystemTracked.insert(id); svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint) }
             case .animations:
                 subsystemTracked.insert(id)
@@ -1177,7 +1212,7 @@ package final class Presenter {
             case .sticky: subsystemTracked.insert(id); stickies.apply(id, op.payload)
             case .fragments: views[id]?.applyColumns(op.payload)
             case .table: subsystemTracked.insert(id); tableGrid.apply(id, op.payload)
-            case .unknown: subsystemTracked.insert(id); blocks.applied(op)
+            case .unknown: subsystemTracked.insert(id); blocks.applied(op); ownerTerms.applied(op)
             case .renew: renew(id)
             case .destroy: destroyOne(id, stage: stage, retired: &retired)
             case .roots:
@@ -1215,7 +1250,7 @@ package final class Presenter {
         if let stage { retirePlainDescendants(stage, retiring: &retired) }
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
-        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone) }
+        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone) }
         fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
         for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })
@@ -1241,6 +1276,7 @@ package final class Presenter {
         // Unset, the platform's window background (LLP 1115 D2).
         paintCanvas(canvasColor())
         insetScrollersFromChrome()
+        ownerTerms.writeScrollers(geometryChanged: structureChanged || stage != nil || batch.ops.contains { $0.op == .frame })
         let first = root.subviews.first as? NodeView
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }
@@ -1251,6 +1287,7 @@ package final class Presenter {
         let names = Set(session?.pendingElementScrolls ?? [])
         let authored = (names.isEmpty ? [] : views.values.filter { $0.props["id"].map(names.contains) == true })
             + scrollers.union(pendingScrolls).compactMap { views[$0] }.filter { $0.pendingScrollTop != nil || $0.pendingScrollLeft != nil }
+        noteSnapTypeChanges(snapKinds)
         for id in scrollers.union(pendingScrolls) {
             guard let node = views[id] else { continue }
             if !collections.owns(node.id) { node.restoreScrollPosition(authored: authored.contains { $0.isDescendant(of: node) }) }

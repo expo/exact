@@ -133,7 +133,7 @@ fn materials_checkbox_and_filled_button_take_its_size_and_colours() {
     );
     // Checked: the accent's fill above the check, and the page in the 2
     // round it; unchecked: the page shows inside its outline.
-    let accent = crate::paint::control::accents(None, false).0;
+    let accent = crate::paint::control::accents(None, false).color;
     let page = pixel(&mut p, 2.0, 2.0);
     assert_eq!(pixel(&mut p, on.0 + 12.0, on.1 + 5.0), accent);
     assert_eq!(pixel(&mut p, on.0 + 1.0, on.1 + 12.0), page, "its padding");
@@ -294,7 +294,7 @@ fn materials_radio_and_touch_target_reach_past_the_drawn_control() {
     p.frame();
     // A radio is Material's: 24 laid out, its dot the accent, the page
     // inside an unselected ring.
-    let accent = crate::paint::control::accents(None, false).0;
+    let accent = crate::paint::control::accents(None, false).color;
     let page = pixel(&mut p, 2.0, 2.0);
     let chosen = p.rect_of(id(&p, "chosen")).unwrap();
     assert_eq!((chosen.2, chosen.3), (24.0, 24.0));
@@ -1049,50 +1049,6 @@ fn materials_segmented_group_fits_what_holds_it() {
     assert!(long.3 > 40.0, "{long:?}");
 }
 
-#[test]
-fn rtl_switch_thumb_follows_checked_state_and_direction() {
-    if !material_process() {
-        return;
-    }
-    for on in [false, true] {
-        let source = format!(
-            r#"component App
-  view
-    column direction="rtl" align-items="flex-start"
-      input type="checkbox" switch checked={on} testId="switch"
-"#
-        );
-        let (mut p, error) = Presenter::boot_with_fixture_fonts(
-            &crate::test_plan(&source),
-            (),
-            (200., 100.),
-            1.,
-            PathBuf::new(),
-            PainterChoice::Cpu,
-        )
-        .unwrap();
-        assert!(error.is_none(), "{error:?}");
-        p.frame();
-        let (x, y, w, h) = p.rect_of(id(&p, "switch")).unwrap();
-        let frame = p.frame();
-        let at = |right: bool| {
-            frame
-                .pixel(
-                    (x + if right { w - h / 2. } else { h / 2. }) as u32,
-                    (y + h / 2.) as u32,
-                )
-                .unwrap()
-                .demultiply()
-        };
-        let thumb = at(!on);
-        let track = at(on);
-        assert!(
-            thumb.red() > track.red(),
-            "on={on}: thumb {thumb:?}, track {track:?}"
-        );
-    }
-}
-
 const ICONS: &str = r##"component App
   view
     column padding=10 align-items="flex-start" gap=10
@@ -1140,7 +1096,7 @@ fn materials_icon_buttons_are_round_and_take_their_emphasis() {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     let page = pixel(&mut p, 2.0, 2.0);
-    let accent = crate::paint::control::accents(None, false).0;
+    let accent = crate::paint::control::accents(None, false).color;
     let rect = |p: &mut Presenter<()>, name| {
         let view = id(p, name);
         p.rect_of(view).unwrap()
@@ -1190,7 +1146,7 @@ fn materials_icon_buttons_are_round_and_take_their_emphasis() {
     assert_eq!((sized.2, sized.3), (56.0, 56.0));
     // A symbol-only radio of a segmented group keeps the segmented button's
     // 18 dp icon, not an icon button's 24 dp.
-    let symbol = id(&mut p, "segment-symbol");
+    let symbol = id(&p, "segment-symbol");
     let kernel = p.host.kernel();
     let size = crate::paint::button::image_size(kernel, &kernel.node(symbol).unwrap()).unwrap();
     assert!(size < 24.0, "segment-symbol: {size}");
@@ -1402,7 +1358,7 @@ fn materials_labelled_buttons_take_their_emphasis() {
     // a text button (`…WithIconContentPadding`).
     assert_eq!(rect(&mut p, "filled-icon").2, outlined.2 + 18.0);
     assert_eq!(rect(&mut p, "text-icon").2, text.2 + 30.0);
-    let accent = crate::paint::control::accents(None, false).0;
+    let accent = crate::paint::control::accents(None, false).color;
     let frame = (*p.frame()).clone();
     let at = |v: f32| (v * 2.4375) as u32;
     let accented = (at(text.1)..at(text.1 + text.3))

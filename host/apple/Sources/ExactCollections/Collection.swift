@@ -379,12 +379,14 @@ final class CollectionHost: ListHosting {
                 guard let self, self.animationSerial[view] == serial, self.animating.remove(view) != nil else { return }
                 self.animationTargets[view] = nil; self.animationSerial[view] = nil
                 self.landAnimation(view)
+                self.presenter?.views[view]?.finishPendingSnap()
                 self.dirty.insert(view)
                 self.schedule()
             }
             return
         }
         stopAnimation(view)
+        if !dragging { presenter?.views[view]?.finishPendingSnap() }
         dirty.insert(view)
         schedule()
     }
@@ -474,7 +476,7 @@ final class CollectionHost: ListHosting {
             batchLeaving = presenter.map { Set($0.leaving.keys) } ?? []
             #endif
             for (view, entry) in entries {
-                entry.batchInsets = portInsets(view); entry.batchStart = batchOffset(view)
+                entry.batchInsets = batchPortInsets(view); entry.batchStart = batchOffset(view)
                 #if os(iOS) || os(tvOS)
                 (entry.batchRows, entry.batchShown) = rowsAtBegin(view)
                 #endif
@@ -589,7 +591,7 @@ final class CollectionHost: ListHosting {
             // together they put an opened transcript's end an inset short.
             // Where the port starts stays (CSS's scrollTop), before any
             // correction lands; a list resting at its end keeps its end.
-            if !keptEnd, let start = entry.batchStart, let insets = entry.batchInsets, insets != portInsets(view) {
+            if !keptEnd, let start = entry.batchStart, let insets = entry.batchInsets, let nowInsets = batchPortInsets(view), insets != nowInsets {
                 correcting = true
                 keepStart(view, at: start)
                 correcting = false
@@ -633,9 +635,9 @@ final class CollectionHost: ListHosting {
                 correcting = true
                 #if os(iOS) || os(tvOS)
                 // A list riding the batch takes its new place at once: its rows move from where they showed
-                correct(view, top: correction.offset, extent: entry.snapshot.extent, smooth: correction.smooth && !riding.contains(view), authored: entry.authored)
+                correct(view, top: correction.offset, extent: entry.snapshot.extent, smooth: correction.smooth && !riding.contains(view), authored: entry.authored, toEnd: correction.toEnd)
                 #else
-                correct(view, top: correction.offset, extent: entry.snapshot.extent, smooth: correction.smooth, authored: entry.authored)
+                correct(view, top: correction.offset, extent: entry.snapshot.extent, smooth: correction.smooth, authored: entry.authored, toEnd: correction.toEnd)
                 #endif
                 correcting = false
             }
@@ -951,23 +953,27 @@ final class CollectionHost: ListHosting {
         dirty.formUnion(entries.keys)
         schedule()
     }
-    func pinsChanged() {
+    func pinsChanged() { pinsChanged(recheckResponder: true) }
+    private func pinsChanged(recheckResponder: Bool) {
         #if os(iOS) || os(tvOS)
         focusFound = nil
         #endif
         guard !entries.isEmpty else { return }
         dirty.formUnion(entries.keys)
-        // Responder callbacks may precede AppKit/UIKit committing the new
-        // first responder. Recheck once after that native event completes.
-        refreshPins = true
-        schedule()
+        if recheckResponder {
+            // Responder callbacks may precede AppKit/UIKit committing the new
+            // first responder. Recheck once after that native event completes.
+            refreshPins = true
+            schedule()
+        }
         if batchDepth == 0 { flushIfNeeded() }
+        if !dirty.isEmpty { schedule() }
     }
     func pointer(_ view: UInt32?) {
         gestureContact = nil
         contactSequence &+= 1
         interaction = view
-        pinsChanged()
+        pinsChanged(recheckResponder: false)
     }
     package func holdPointer(_ view: UInt32) -> UInt64 {
         pointer(view)

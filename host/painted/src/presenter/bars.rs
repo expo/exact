@@ -36,12 +36,13 @@
 use super::top::shape;
 use super::top::SurfacePainter;
 use super::*;
+use crate::paint::look::over;
 
 mod badge;
 pub(super) mod look;
 use crate::paint::ripple::Ripple;
 pub use look::{Badge, BadgePicture, Bottom, Button, Tab, Target, Top, What};
-use look::{BarColors, Inputs, Layout, Lit};
+use look::{BarColors, Inputs, Layout, Lit, TitleOpacity};
 
 /// The top app bar, as the shell names it.
 pub const TOP: i32 = 1;
@@ -75,6 +76,14 @@ struct Seen {
 /// A bar's picture and its frame in the window.
 pub(super) type BarPicture = (std::rc::Rc<crate::paint::tape::Tape>, crate::paint::Rect4);
 
+type SheetBarAccess = (
+    Top,
+    [f32; 4],
+    Vec<Target>,
+    Vec<(ViewId, Rect4)>,
+    TitleOpacity,
+);
+
 /// What the presenter keeps of its shell's bars.
 #[derive(Default)]
 pub(super) struct State {
@@ -94,6 +103,7 @@ pub(super) struct State {
     /// The scroller the top bar's "on scroll" colour follows.
     scroller: Option<ViewId>,
     top: Option<Shown<Top>>,
+    title_opacity: TitleOpacity,
     bottom: Option<Shown<Bottom>>,
     /// The top open modal sheet's projected bar, in window coordinates.
     sheet_top: Option<(ViewId, Shown<Top>)>,
@@ -119,6 +129,7 @@ impl State {
         self.read = None;
         self.pictures.clear();
         self.scroller = None;
+        self.title_opacity = TitleOpacity::OPAQUE;
         self.sheet_top = None;
         self.pressed = None;
         self.focused = None;
@@ -163,7 +174,11 @@ impl<D: DataSource> Presenter<D> {
     /// painting both in the page.
     pub fn serve_bars(&mut self, painter: Box<dyn SurfacePainter>) -> Option<String> {
         self.bars.painter = Some(painter);
-        self.fit_bars()
+        if self.window().is_some() {
+            self.fit_window()
+        } else {
+            self.fit_bars()
+        }
     }
 
     /// Whether a shell shows bars.
@@ -212,22 +227,20 @@ impl<D: DataSource> Presenter<D> {
         self.bars.painter.as_ref()?;
         let (window, safe, frame) = self.bar_window();
         let scale = self.bar_font_scale();
-        let sheet_above = (
+        let sheet = (
             look::top_content_height(scale, false),
             look::top_content_height(scale, true),
         );
-        let above = (safe[0] + sheet_above.0 - frame[1]).max(0.0);
-        let above_subtitled = (safe[0] + sheet_above.1 - frame[1]).max(0.0);
-        let nav = look::nav_height(scale);
-        let below = (frame[1] + frame[3] - (window.1 - safe[2] - nav)).max(0.0);
-        // A sheet's foot reaches under the system's bar (`stage.rs`).
-        let foot = (frame[1] + frame[3] - (window.1 - safe[2])).max(0.0);
-        match self
-            .host
-            .set_bar_rooms(Some((above, below, foot)), above_subtitled, sheet_above)
-        {
+        let rooms = Some((
+            (safe[0] + sheet.0 - frame[1]).max(0.0),
+            (frame[1] + frame[3] - (window.1 - safe[2] - look::nav_height(scale))).max(0.0),
+            (frame[1] + frame[3] - (window.1 - safe[2])).max(0.0),
+        ));
+        let (subtitled, rooms_before) =
+            ((safe[0] + sheet.1 - frame[1]).max(0.0), self.owner_rooms());
+        match self.host.set_bar_rooms(rooms, subtitled, sheet) {
             Ok(true) => self.after_commit(),
-            Ok(false) => None,
+            Ok(false) => self.sync_owners_if_rooms_moved(rooms_before),
             Err(e) => Some(e),
         }
     }
@@ -293,7 +306,7 @@ impl<D: DataSource> Presenter<D> {
             let ground = if paint[3] == 255 {
                 paint
             } else {
-                look::ink::over(paint, self.window_background())
+                over(paint, self.window_background())
             };
             look::BarFill { paint, ground }
         });
@@ -383,27 +396,25 @@ impl<D: DataSource> Presenter<D> {
 
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn bar_scroll_changed(&self) -> bool {
+        let staged = self.stage_draws_bars();
         self.bars.painter.is_some()
-            && self.bars.told.map(|(_, _, scrolled)| scrolled)
-                != Some(self.reader_bar_scrolled(self.stage_draws_bars()))
+            && (self.bars.told.map(|(_, _, scrolled)| scrolled)
+                != Some(self.reader_bar_scrolled(staged))
+                || (!staged && self.bars.title_opacity != self.current_top_title_opacity()))
     }
 
-    /// The nearest node at or above a bar item's node that hears `press`, as
-    /// `handler_target` finds it in the page. The bar shows the node, so the
-    /// page's hit regions and the header the bar lifts out do not decide.
-    fn bar_listener(&self, id: ViewId) -> Option<ViewId> {
-        let kernel = self.host.kernel();
-        let mut at = Some(id);
-        while let Some(n) = at {
-            if kernel.node(n)?.props.bool(PropId::Disabled) == Some(true) {
-                return None;
-            }
-            if (self.host.runner().handlers_of(n)).contains(&EventKind::Press) {
-                return Some(n);
-            }
-            at = self.listener_parent(kernel, n);
-        }
-        None
+    fn route_title_opacity(&self, r: &crate::navigation::RouteBar) -> TitleOpacity {
+        TitleOpacity::resolve(
+            self.host.kernel(),
+            r,
+            |node, ancestor| self.is_inside(node, ancestor),
+            |id| self.host.presented(id).opacity,
+        )
+    }
+
+    pub(super) fn current_top_title_opacity(&self) -> TitleOpacity {
+        self.bar_header()
+            .map_or(TitleOpacity::OPAQUE, |r| self.route_title_opacity(r))
     }
 
     /// A header's button as the top bar shows it.
@@ -448,51 +459,57 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// Keep lifted top-bar badge pictures loading while their header is outside
-    /// the page, and return their decoded bitmap identities so a load replaces
-    /// the fallback face in place.
+    /// Keep lifted top-bar badge pictures loading while their header is outside the page, and
+    /// return their decoded bitmap identities so a load replaces the fallback face in place.
     fn sync_bar_badge_images(&mut self) -> Vec<(ViewId, usize)> {
         let side = (badge::BADGE_SIZE * self.brush.scale.max(1.0))
             .round()
             .max(1.0) as u32;
         let mut sizes = BTreeMap::new();
-        let sheet_header = self
-            .top_sheet()
-            .and_then(|(route, _)| self.sheet_route_header(route));
-        for r in self.bar_header().into_iter().chain(sheet_header) {
-            let kernel = self.host.kernel();
-            for id in r
-                .shape
-                .leading
-                .iter()
-                .chain(&r.shape.trailing)
-                .filter(|id| r.shape.items.contains(id))
-            {
-                if let Some(pic_id) = kernel.header_badge(*id).and_then(|b| b.picture) {
-                    if let Some(pic_node) = kernel.node(pic_id) {
-                        sizes.insert(pic_id, (side, crate::paint::object_fit_of(&pic_node)));
-                    }
+        let (_, _, sheets, crossing) = self.sheet_bar_slots();
+        let k = self.host.kernel();
+        let sheet_h = |key| {
+            k.node_by_key(key)
+                .and_then(|n| self.sheet_route_header(n.id))
+        };
+        let mut headers: Vec<_> = self.bar_header().into_iter().collect();
+        headers.extend(
+            sheets
+                .into_iter()
+                .map(|(_, s)| s)
+                .chain(crossing)
+                .filter_map(sheet_h),
+        );
+        for r in headers {
+            for id in r.shape.leading.iter().chain(&r.shape.trailing) {
+                let pic = if r.shape.items.contains(id) {
+                    k.header_badge(*id)
+                        .and_then(|b| b.picture)
+                        .and_then(|p| k.node(p))
+                } else {
+                    None
+                };
+                if let Some(p) = pic {
+                    sizes.insert(p.id, (side, crate::paint::object_fit_of(&p)));
                 }
             }
         }
         if self.images.bar_sizes != sizes {
-            self.images.bar_sizes = sizes;
-            self.images.settled = None;
+            (self.images.bar_sizes, self.images.settled) = (sizes, None);
             if let Some(error) = self.sync_images() {
                 self.host.log(error);
             }
         }
+        let bitmaps = &self.images.bitmaps;
+        let ptr = |id| {
+            bitmaps
+                .get(id)
+                .map_or(0, |b| std::sync::Arc::as_ptr(b) as usize)
+        };
         self.images
             .bar_sizes
             .keys()
-            .map(|id| {
-                let ptr = self
-                    .images
-                    .bitmaps
-                    .get(id)
-                    .map_or(0, |b| std::sync::Arc::as_ptr(b) as usize);
-                (*id, ptr)
-            })
+            .map(|id| (*id, ptr(id)))
             .collect()
     }
 
@@ -698,6 +715,9 @@ impl<D: DataSource> Presenter<D> {
             colors,
         };
         let pictures = self.sync_bar_badge_images();
+        let title_opacity = self.current_top_title_opacity();
+        let title_opacity_changed = self.bars.title_opacity != title_opacity;
+        self.bars.title_opacity = title_opacity;
         let read = (epoch, self.bar_scrolled());
         // The same look as before: a bar that says the same is not
         // measured again, so a commit elsewhere in the tree shapes no text.
@@ -710,6 +730,9 @@ impl<D: DataSource> Presenter<D> {
             && self.bars.read == Some(read)
             && self.bars.pictures == pictures
         {
+            if title_opacity_changed {
+                self.bars.revision += 1;
+            }
             self.sync_sheet_bar();
             return;
         }
@@ -835,7 +858,7 @@ impl<D: DataSource> Presenter<D> {
         self.bars.authored = authored;
         self.bars.seed = seed;
         self.sync_sheet_bar();
-        if repaint_top || repaint_bottom {
+        if repaint_top || repaint_bottom || title_opacity_changed {
             self.bars.revision += 1;
         }
     }
@@ -863,8 +886,16 @@ impl<D: DataSource> Presenter<D> {
             })
             .flatten();
         let text = self.text.clone();
+        let title_opacity = self
+            .sheet_route_header(route)
+            .map_or(TitleOpacity::OPAQUE, |r| self.route_title_opacity(r));
         Some(crate::paint::stage::picture(|backend| {
-            shown.layout.paint(backend, &mut text.borrow_mut(), lit)
+            shown.layout.paint_with_title_opacity(
+                backend,
+                &mut text.borrow_mut(),
+                lit,
+                title_opacity,
+            )
         }))
     }
 
@@ -879,7 +910,7 @@ impl<D: DataSource> Presenter<D> {
                 .node_by_key(shown)
                 .map(|n| n.id)
                 .and_then(|id| self.sheet_bar_picture(id, width, top_modal == Some(modal)));
-            self.set_sheet_bar(modal, bar);
+            self.set_sheet_bar(modal, shown, bar);
         }
         let mut out = BTreeMap::new();
         for key in crossing {
@@ -930,16 +961,18 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The active modal sheet's bar plan and geometry for accessibility.
-    pub(super) fn sheet_bar_access(
-        &mut self,
-    ) -> Option<(Top, [f32; 4], Vec<Target>, Vec<(ViewId, Rect4)>)> {
+    pub(super) fn sheet_bar_access(&mut self) -> Option<SheetBarAccess> {
         self.sync_bars();
-        let (_, shown) = self.bars.sheet_top.as_ref()?;
+        let (route, shown) = self.bars.sheet_top.as_ref()?;
+        let opacity = self
+            .sheet_route_header(*route)
+            .map_or(TitleOpacity::OPAQUE, |r| self.route_title_opacity(r));
         Some((
             shown.plan.clone(),
             shown.frame,
             shown.layout.targets.clone(),
             shown.layout.texts(),
+            opacity,
         ))
     }
 
@@ -964,15 +997,23 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn bar_pictures(&mut self) -> (Option<BarPicture>, Option<BarPicture>) {
         self.sync_bars();
         let text = self.text.clone();
-        let picture = |layout: &Layout| {
+        let title_opacity = self.bars.title_opacity;
+        let picture = |layout: &Layout, opacity: TitleOpacity| {
             crate::paint::stage::picture(|backend| {
-                layout.paint(backend, &mut text.borrow_mut(), None)
+                layout.paint_with_title_opacity(backend, &mut text.borrow_mut(), None, opacity)
             })
         };
         let rect = |f: [f32; 4]| (f[0], f[1], f[2], f[3]);
         (
-            (self.bars.top.as_ref()).map(|s| (picture(&s.layout), rect(s.frame))),
-            (self.bars.bottom.as_ref()).map(|s| (picture(&s.layout), rect(s.frame))),
+            (self.bars.top.as_ref()).map(|s| (picture(&s.layout, title_opacity), rect(s.frame))),
+            (self.bars.bottom.as_ref()).map(|s| {
+                (
+                    crate::paint::stage::picture(|backend| {
+                        s.layout.paint(backend, &mut text.borrow_mut(), None)
+                    }),
+                    rect(s.frame),
+                )
+            }),
         )
     }
 
@@ -1033,6 +1074,7 @@ impl<D: DataSource> Presenter<D> {
             }
         };
         let px = |v: f32| (v * scale).round() as i32;
+        let title_opacity = self.bars.title_opacity;
         let painter = self.bars.painter.as_mut()?;
         let mut out = vec![0];
         let shown = [
@@ -1047,7 +1089,16 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             };
             let stream = painter.record(layout.size, scale, &mut |backend| {
-                layout.paint(backend, &mut text.borrow_mut(), lit(which))
+                if which == TOP {
+                    layout.paint_with_title_opacity(
+                        backend,
+                        &mut text.borrow_mut(),
+                        lit(which),
+                        title_opacity,
+                    )
+                } else {
+                    layout.paint(backend, &mut text.borrow_mut(), lit(which))
+                }
             });
             out[0] += 1;
             out.extend([
@@ -1130,30 +1181,11 @@ impl<D: DataSource> Presenter<D> {
                     self.invoke(node, now_ms, true);
                     return;
                 }
-                // A link with its own `press` runs that handler instead of following `href`,
-                // matching the web and Apple hosts; a link without its own `press` notifies an
-                // enclosing listener first and then follows `href` (LLP 1141.004 D1).
-                let kernel = self.host.kernel();
-                let own_press = self
-                    .host
-                    .runner()
-                    .handlers_of(node)
-                    .contains(&EventKind::Press);
-                let href = (!own_press)
-                    .then(|| {
-                        kernel
-                            .node(node)
-                            .and_then(|n| n.props.link().map(str::to_owned))
-                    })
-                    .flatten()
-                    .filter(|_| !self.host.authored_visibility(node).1);
-                match (href, self.bar_listener(node)) {
-                    (Some(href), None) => self.follow(node, &href, now_ms),
-                    (Some(href), Some(target)) => {
-                        self.press_then_follow(target, now_ms, true);
-                        self.follow(node, &href, now_ms);
-                    }
-                    (None, _) => self.activate(node, now_ms),
+                // A handlerless link takes the item's press (LLP 1141.004 D1).
+                if let Some(link) = self.link_on(node) {
+                    self.follow_press_link(node, link, now_ms);
+                } else {
+                    self.activate(node, now_ms);
                 }
             }
             What::Tab(node) => {
@@ -1291,12 +1323,7 @@ impl<D: DataSource> Presenter<D> {
                     .filter(|i| !shape.leading.contains(i) && !shape.trailing.contains(i))
                     .any(|i| stands(*i))
             });
-        let channels: &[i32] = if sheet_open {
-            &[SHEET_TOP]
-        } else {
-            &[TOP, BOTTOM]
-        };
-        channels.iter().copied().find_map(|which| {
+        self.bar_channels().iter().copied().find_map(|which| {
             let (targets, _) = self.bar_targets(which)?;
             (targets.iter().copied())
                 .find(|t| match t.what {
@@ -1328,16 +1355,19 @@ impl<D: DataSource> Presenter<D> {
     /// D4): each enabled header button and destination, by its authored
     /// node, with its box in the page's coordinates. The Up arrow has no
     /// node; Back does what it does.
+    fn bar_channels(&self) -> &'static [i32] {
+        if self.sheet_open() {
+            &[SHEET_TOP]
+        } else {
+            &[TOP, BOTTOM]
+        }
+    }
+
     pub(super) fn bar_stops(&mut self) -> Vec<(ViewId, Rect4)> {
         self.sync_bars();
         let page = self.page_origin();
         let mut stops = Vec::new();
-        let channels: &[i32] = if self.sheet_open() {
-            &[SHEET_TOP]
-        } else {
-            &[TOP, BOTTOM]
-        };
-        for which in channels.iter().copied() {
+        for which in self.bar_channels().iter().copied() {
             let Some((targets, frame)) = self.bar_targets(which) else {
                 continue;
             };
@@ -1354,17 +1384,13 @@ impl<D: DataSource> Presenter<D> {
     /// Light the bar target the focus is on, and tell the shell the bar
     /// again when that changed.
     fn sync_bar_focus(&mut self) {
-        let channels: &[i32] = if self.sheet_open() {
-            &[SHEET_TOP]
-        } else {
-            &[TOP, BOTTOM]
-        };
         let focused = self.focus.filter(|_| self.remote()).and_then(|id| {
-            channels.iter().copied().find_map(|which| {
+            self.bar_channels().iter().copied().find_map(|which| {
                 let (targets, _) = self.bar_targets(which)?;
-                (targets.iter())
-                    .position(|t| matches!(t.what, What::Item(n) | What::Tab(n) if n == id))
-                    .map(|index| (which, index))
+                let at = targets
+                    .iter()
+                    .position(|t| matches!(t.what, What::Item(n) | What::Tab(n) if n == id))?;
+                Some((which, at))
             })
         });
         if focused != self.bars.focused {
@@ -1386,8 +1412,7 @@ impl<D: DataSource> Presenter<D> {
         if !target.enabled {
             return Some(Err(format!("view {id} is disabled in the {name} bar")));
         }
-        let now = self.host.now();
-        self.bar_choose(target.what, now);
+        self.bar_choose(target.what, self.host.now());
         Some(Ok(format!("{{\"tapped\":{id},\"bar\":\"{name}\"}}")))
     }
 

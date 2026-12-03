@@ -697,8 +697,11 @@ impl Painter {
                 return;
             }
         }
+        let prev_clip = self.svg_clip;
         if clips {
             self.backend.push_clip(&content, ts);
+            let box_bounds = island::bounds(ts, content.rect);
+            self.svg_clip = Some(prev_clip.map_or(box_bounds, |c| intersect(c, box_bounds)));
         }
         let origin = ts.pre_translate(content.rect.0, content.rect.1);
         let space = origin.pre_concat(affine(
@@ -707,6 +710,7 @@ impl Painter {
         for item in &scene.items {
             self.svg_item(item, space, origin);
         }
+        self.svg_clip = prev_clip;
         if clips {
             self.backend.pop_clip();
         }
@@ -863,14 +867,11 @@ impl Painter {
             self.layer_close(layer);
             return;
         }
-        // @ref LLP 1055.000 D19 — a blended element is drawn alone into an
-        // island over the frame, then blended onto what is below it.
         if item.blend != 0 {
             // The reader does not play a blended element (`crate::host::lower`):
             // a layer opened for one anyway closes, and the island draws the
             // element at its values.
             self.layer_close(layer);
-            let (vw, vh) = self.viewport;
             let mut plain = item.clone();
             plain.blend = 0;
             if !self.backend.supports_blend() {
@@ -879,23 +880,36 @@ impl Painter {
                 self.svg_item(&plain, ts, origin);
                 return;
             }
-            if let Some(pixels) = self.island((0.0, 0.0, vw, vh), |p, shift| {
-                p.svg_item(&plain, shift.pre_concat(ts), shift.pre_concat(origin));
-            }) {
-                let rect = (0.0, 0.0, vw, vh);
-                self.backend.island_image(
-                    std::sync::Arc::new(pixels),
-                    rect,
-                    Transform::identity(),
-                    item.blend,
-                );
-            } else {
-                static SAID: std::sync::Once = std::sync::Once::new();
-                SAID.call_once(|| {
-                    eprintln!("exact style-undrawn: mix-blend-mode on SVG #{} could not allocate its picture; the element draws unblended", item.id);
-                });
-                self.svg_item(&plain, ts, origin);
+            // @ref LLP 1055.000 D19 — a blended element is drawn alone into
+            // an island, then blended onto what is below it. An island covers
+            // what its element can show, in the painter's space: its paint
+            // bounds (the active clip when they are unknown), cut to the SVG
+            // clip and, outside a recording, to the viewport. A kept row or
+            // drawing holds the whole element. The backend places the island
+            // by the transform it records with.
+            let area = island::blend_bounds(self, std::slice::from_ref(item), ts, origin)
+                .or_else(|| self.active_svg_clip());
+            if let Some(area) = area {
+                let Some(island) = self.blended_island(area) else {
+                    return;
+                };
+                if let Some(pixels) = island.paint(self, |p, map| {
+                    p.svg_item(&plain, map.pre_concat(ts), map.pre_concat(origin));
+                }) {
+                    self.backend.island_image(
+                        std::sync::Arc::new(pixels),
+                        island.rect,
+                        Transform::identity(),
+                        item.blend,
+                    );
+                    return;
+                }
             }
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                eprintln!("exact style-undrawn: mix-blend-mode on SVG #{} could not make its picture; the element draws unblended", item.id);
+            });
+            self.svg_item(&plain, ts, origin);
             return;
         }
         let isolate = item.isolate && opacity >= 1.0;
@@ -905,15 +919,19 @@ impl Painter {
         if opacity < 1.0 {
             self.backend.push_opacity(opacity);
         }
-        let clips = item
-            .clip
-            .as_ref()
-            .map_or(0, |c| self.backend.push_svg_clip(c, own));
+        let prev_clip = self.svg_clip;
+        let clips = item.clip.as_ref().map_or(0, |c| {
+            let cb = island::clip_bounds(c, own);
+            self.svg_clip = Some(prev_clip.map_or(cb, |p| intersect(p, cb)));
+            self.backend.push_svg_clip(c, own)
+        });
         match &item.mask {
-            // @ref LLP 1055.000 D10 — a mask is an island.
+            // @ref LLP 1055.000 D10 — a mask is an island by D19's rule, within
+            // the scene's budget for one.
             Some(mask) => self.svg_masked(item, mask, own, origin),
             None => self.svg_effects(item, own, origin),
         }
+        self.svg_clip = prev_clip;
         for _ in 0..clips {
             self.backend.pop_clip();
         }
@@ -941,13 +959,17 @@ impl Painter {
                 children,
             } => {
                 if let Some(view) = view {
+                    let prev_clip = self.svg_clip;
                     if *clip {
                         self.backend.push_clip(&Shape::rect(*rect), own);
+                        let vb = island::bounds(own, *rect);
+                        self.svg_clip = Some(prev_clip.map_or(vb, |p| intersect(p, vb)));
                     }
                     let inner = own.pre_concat(affine(*view));
                     for child in children {
                         self.svg_item(child, inner, origin);
                     }
+                    self.svg_clip = prev_clip;
                     if *clip {
                         self.backend.pop_clip();
                     }

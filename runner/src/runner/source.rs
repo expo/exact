@@ -1,7 +1,33 @@
 //! Data-source boundary (LLP 1004 D4, LLP 1027 D4–D5).
+pub use super::time::Changed;
 use crate::request::{Answer, Dispatch, Outcome, Placement, Work};
 use crate::store::Store;
 use exact_plan::{Plan, Value};
+
+/// Whether a data source whose own id is `named` (a Rust `fn app_id`, app.ts's
+/// `appId`) is the app `app` (LLP 1030.008 D2): it names none, the app, or
+/// under a selected variant its `base`, the unsuffixed `app.id`. Such a
+/// source takes `app` as its id; any other id is another app's. The web
+/// build's rule is `namesApp` (scripts/variants.mjs), held to this one by the
+/// cases they share.
+pub fn names_app(named: &str, app: &str, base: Option<&str>) -> bool {
+    named.is_empty() || named == app || base == Some(named)
+}
+
+#[cfg(test)]
+#[test]
+fn rust_and_javascript_share_app_identity_cases() {
+    let cases: serde_json::Value =
+        serde_json::from_str(include_str!("../../../scripts/fixtures/app-identity.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let id = |key: &str| case[key].as_str();
+        assert_eq!(
+            names_app(id("named").unwrap(), id("app").unwrap(), id("base")),
+            case["namesApp"].as_bool().unwrap(),
+            "{case}"
+        );
+    }
+}
 
 /// Selects the resources to refresh after a host announcement.
 #[derive(Clone, Copy)]
@@ -91,6 +117,40 @@ pub struct NativeSlots {
     hosted_call: std::sync::Mutex<Option<NativeCall>>,
     announce: std::sync::Mutex<Option<Announce>>,
     sync: std::sync::Mutex<Option<SyncAnswers>>,
+    background: std::sync::Mutex<BackgroundClock>,
+}
+
+/// Cumulative wall time this runner's page spent backgrounded or frozen:
+/// excluded from a data-module turn's wall backstop so OS process suspension
+/// in the background never refuses work within its CPU budget (#2654).
+#[derive(Default)]
+struct BackgroundClock {
+    total: std::time::Duration,
+    since: Option<std::time::Instant>,
+}
+
+impl BackgroundClock {
+    fn set(&mut self, in_background: bool, now: std::time::Instant) {
+        match (self.since, in_background) {
+            (None, true) => self.since = Some(now),
+            (Some(start), false) => {
+                self.total = self
+                    .total
+                    .saturating_add(now.saturating_duration_since(start));
+                self.since = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn elapsed_at(&self, now: std::time::Instant) -> std::time::Duration {
+        match self.since {
+            Some(start) => self
+                .total
+                .saturating_add(now.saturating_duration_since(start)),
+            None => self.total,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -133,6 +193,30 @@ impl Native {
     /// Cumulative mapping time on the calling thread, independent of its source.
     pub fn library_load_time() -> std::time::Duration {
         LIBRARY_LOAD_TIME.with(std::cell::Cell::get)
+    }
+
+    /// Record whether this runner's page is backgrounded or frozen so its data
+    /// turns exclude OS-suspended wall intervals from their wall backstop (#2654).
+    pub fn set_background(&self, in_background: bool) {
+        self.set_background_at(in_background, std::time::Instant::now());
+    }
+
+    fn set_background_at(&self, in_background: bool, now: std::time::Instant) {
+        self.0
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set(in_background, now);
+    }
+
+    /// Cumulative wall time this runner's page has spent backgrounded or frozen
+    /// up to `now`, including an ongoing background interval.
+    pub fn background_time_at(&self, now: std::time::Instant) -> std::time::Duration {
+        self.0
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed_at(now)
     }
 
     /// Fill the slot (activation) or empty it (unload).
@@ -846,6 +930,13 @@ data_source! {
         let _ = wake;
     }
 
+    /// Receive a handle for announcing topic changes from any thread
+    /// (LLP 1016.002). Called once the host installs a wake on the runner.
+    /// A source that wraps another forwards this to its inner source(s).
+    fn changes(&mut self, changed: Changed) {
+        let _ = changed;
+    }
+
     /// Activate deferred logic after first pixel; binary-bound sources do nothing.
     fn activate(&mut self) -> Result<(), DataError> {
         Ok(())
@@ -994,10 +1085,17 @@ data_source! {
         None
     }
 
-    /// The plan this source answers for — once, at boot, after the identity
-    /// gate and before any answer (LLP 1027 D2). An executor that marshals
-    /// by the plan's declared shapes reads the `sources` table here; a Rust
-    /// crate has nothing to learn and ignores it.
+    /// The plan this source answers for: at each boot, after the identity
+    /// gate ([`Plan::is_app`]) and before any answer (LLP 1027 D2). An
+    /// executor that marshals by the plan's declared shapes reads the
+    /// `sources` table here; a Rust crate has nothing to learn and ignores it.
+    ///
+    /// A source can be bound more than once. A host that loads one ahead of
+    /// its boot binds it first, behind the same gate, so what a module reads
+    /// of the plan as it loads is what its boot binds; a source kept from one
+    /// boot to the next is bound at each. So binding replaces what an earlier
+    /// binding learned, and binding the plan a source already holds changes
+    /// nothing.
     fn bind(&mut self, plan: &Plan) {
         let _ = plan;
     }
@@ -1101,11 +1199,11 @@ data_source! {
     /// Run one draw request (LLP 1056 D4). The runner keeps one Rust
     /// recorder per canvas generation and passes it as `ctx`; the default
     /// draws with [`DataSource::draw_2d`] into it and answers now. A source
-    /// with its own recorders (TypeScript) records with its own, keyed by
-    /// the request's canvas and generation, and may answer
-    /// [`super::Drawn::Later`], delivering through
-    /// [`super::Runner::canvas_reply`]. A source that forwards forwards this
-    /// too.
+    /// with its own recorders keys them by canvas and generation. It may
+    /// answer [`super::Drawn::Later`] and deliver the reply through
+    /// [`super::Runner::canvas_reply`]. If the source lost the requested
+    /// recorder, [`super::Drawn::Lost`] tells the runner to retire that
+    /// generation and start a fresh one.
     fn draw(
         &mut self,
         request: &super::DrawRequest<'_>,
@@ -1279,6 +1377,56 @@ mod native_tests {
         assert_eq!(run(slot.extension_handler()), "another host");
         slot.host(None);
         assert!(slot.handler().is_none());
+    }
+
+    #[test]
+    fn background_time_tracks_completed_and_ongoing_intervals() {
+        use std::time::{Duration, Instant};
+        let slot = super::Native::default();
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(2);
+        let t2 = t0 + Duration::from_secs(7);
+        let t3 = t0 + Duration::from_secs(10);
+        let t4 = t0 + Duration::from_secs(14);
+        assert_eq!(slot.background_time_at(t1), Duration::ZERO);
+        slot.set_background_at(true, t1);
+        // Repeated entry is idempotent; an in-flight read counts up to `now`.
+        slot.set_background_at(true, t1 + Duration::from_secs(1));
+        assert_eq!(slot.background_time_at(t2), Duration::from_secs(5));
+        // A clone (e.g. a worker module's slot) observes the same interval.
+        let worker = slot.clone();
+        assert_eq!(worker.background_time_at(t2), Duration::from_secs(5));
+        slot.set_background_at(false, t2);
+        slot.set_background_at(false, t3);
+        assert_eq!(slot.background_time_at(t3), Duration::from_secs(5));
+        // A second interval adds to the first.
+        slot.set_background_at(true, t3);
+        assert_eq!(slot.background_time_at(t4), Duration::from_secs(9));
+    }
+}
+
+/// A data source that answers no application queries, carrying only an app's
+/// identity and grants. Used by production embedded builds whose `app.ts`
+/// reaches no TypeScript code, allowing the linker to strip the JS engine.
+#[derive(Clone, Default)]
+pub struct GrantsData {
+    /// App identity for runtime grants and storage scoping.
+    pub app: String,
+    /// Declared grants string for the embedded app.
+    pub grants: String,
+}
+
+impl DataSource for GrantsData {
+    fn app_id(&self) -> &str {
+        &self.app
+    }
+    fn grants(&self) -> &str {
+        &self.grants
+    }
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::Unavailable(format!(
+            "{source}: no application data source is linked"
+        )))
     }
 }
 

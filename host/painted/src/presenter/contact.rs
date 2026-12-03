@@ -427,6 +427,7 @@ impl<D: DataSource> Presenter<D> {
         // A finger of an earlier touch whose up never came.
         #[cfg(any(target_os = "android", test))]
         self.cancel_fingers(now_ms);
+        super::pointer::cancel_all(self, now_ms);
         self.touched();
         if self.stage_down(x, y, now_ms, event_ms) {
             return Ok(true);
@@ -682,9 +683,7 @@ impl<D: DataSource> Presenter<D> {
             });
             return Ok(true);
         }
-        // A link with no `press` shows its press too (LLP 1121 D8, as amended),
-        // and is followed by the lift's hit as before.
-        let pressed = view.and_then(|view| self.press_target(view));
+        let pressed = view.and_then(|view| self.press_target(view, (x, y)));
         // `-exact-press-haptic` plays at the press, the host's own as the
         // scale and paint below are (LLP 1077 D14; LLP 1061 D7).
         if let Some(id) = pressed {
@@ -870,7 +869,7 @@ impl<D: DataSource> Presenter<D> {
                 contact.candidate = contact.candidate.filter(takes_move);
                 rest.retain(takes_move);
             }
-            let mut queue = contact.candidate.into_iter().chain(rest);
+            let mut queue = contact.candidate.take().into_iter().chain(rest);
             while let Some(next) = queue
                 .find(|c| c.accepts(dx, dy) && self.starts_toward(c, contact.retained.as_ref(), dx))
             {
@@ -884,6 +883,7 @@ impl<D: DataSource> Presenter<D> {
                     return Ok(true);
                 };
                 contact = back;
+                contact.candidate = None;
             }
         }
         if let Some(Candidate::Pan(key)) = contact.candidate {
@@ -963,7 +963,9 @@ impl<D: DataSource> Presenter<D> {
                 Some(Candidate::Arrange(binding)) if dy.abs() > dx.abs() => {
                     self.begin_arrange(binding, now_ms)
                 }
-                Some(Candidate::Transform(binding)) => {
+                Some(Candidate::Transform(binding))
+                    if Candidate::Transform(binding).accepts(dx, dy) =>
+                {
                     self.begin_transform_drag(binding, now_ms, event_ms)
                 }
                 Some(Candidate::Height { handle, target }) if dy.abs() > dx.abs() => {
@@ -1310,12 +1312,15 @@ impl<D: DataSource> Presenter<D> {
                         self.focus_for_press(hit, (x, y), now_ms, self.contact_is_direct());
                     }
                     self.press_point = Some((x, y));
-                    // Read before the press, whose handler may remove it: a
-                    // link is followed after its press, as `press_at` has it.
-                    let link = self.link_at(hit, x, y);
-                    self.activate(id, now_ms);
-                    if let Some(href) = link {
-                        self.follow(hit, &href, now_ms);
+                    let link = self.link_at(hit, Some((x, y)));
+                    if self.link_listener(hit, id, link.as_ref())
+                        || link.as_ref().is_some_and(|link| link.owner == id)
+                            && self.top_invoker(id) == Some(id)
+                    {
+                        self.activate(id, now_ms);
+                    }
+                    if let Some(link) = link {
+                        self.follow_press_link(hit, link, now_ms);
                     }
                 }
             }
@@ -1424,6 +1429,7 @@ impl<D: DataSource> Presenter<D> {
     fn pointer_abandon(&mut self, now_ms: f64) -> Result<(), String> {
         #[cfg(any(target_os = "android", test))]
         self.cancel_fingers(now_ms);
+        super::pointer::cancel_all(self, now_ms);
         let contact = if self.contact.is_some() {
             self.pointer_sample(0., 0., now_ms)?;
             self.contact.take()

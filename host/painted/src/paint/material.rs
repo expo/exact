@@ -517,6 +517,7 @@ pub(super) fn on_grid(v: f32, ts: Transform, vertical: bool, scale: f32) -> f32 
 /// three points. An authored size draws it across the whole box, and a
 /// disabled one keeps an authored accent at 38 %. Its 48 dp touch size is
 /// [`touch_box`]'s, not drawn.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn checkbox(
     backend: &mut dyn super::Backend,
     node: &NodeRef<'_>,
@@ -525,6 +526,7 @@ pub(super) fn checkbox(
     dark: bool,
     on: bool,
     scale: f32,
+    ground: impl FnOnce() -> [u8; 4],
 ) {
     let Some((left, top, w, h)) = centred(content, drawn(node, metric::CHECKBOX_SIZE), ts, scale)
     else {
@@ -536,7 +538,6 @@ pub(super) fn checkbox(
         c[3] = (f32::from(c[3]) * opacity(metric::CHECKBOX_DISABLED_OPACITY)).round() as u8;
         c
     };
-    let (accent, on_accent) = super::control::accents(super::control::accent(node, dark), dark);
     let stroke = |backend: &mut dyn super::Backend, d: String, color: [u8; 4], cap: u8| {
         let path = exact_kernel::svg::parse_d(&d);
         let paint = super::SvgPaint {
@@ -590,7 +591,10 @@ pub(super) fn checkbox(
             faded(look::role("CanvasText", dark)),
             look::role("Canvas", dark),
         ),
-        (false, _) => (accent, on_accent),
+        (false, _) => {
+            let accent = super::control::accents(authored, dark);
+            (accent.color, accent.ink(ground))
+        }
     };
     backend.fill(&whole, fill, ts);
     let at = |fx: f32, fy: f32| (left + w * fx, top + h * fy);
@@ -653,7 +657,7 @@ pub(super) fn radio(
             c[3] = (f32::from(c[3]) * opacity(metric::RADIO_DISABLED_OPACITY)).round() as u8;
             c
         }
-        (false, true) => super::control::accents(authored, dark).0,
+        (false, true) => super::control::accents(authored, dark).color,
         (false, false) => look::role("-exact-secondary-label", dark),
     };
     let circle = |radius: f32| {
@@ -683,6 +687,147 @@ pub(super) fn radio(
         let dot = (dp(metric::RADIO_DOT) / 2.0 - width / 2.0).min(r).max(0.0);
         let shape = Shape::new((cx - dot, cy - dot, 2.0 * dot, 2.0 * dot), [dot; 4]);
         backend.fill(&shape, ink, ts);
+    }
+}
+
+/// Source-over composite of `src` at `alpha` over `dst` (`Color.compositeOver`
+/// in Compose `Switch.kt`).
+fn composite_over(src: [u8; 4], alpha: f32, dst: [u8; 4]) -> [u8; 4] {
+    let sa = (f32::from(src[3]) / 255.0) * alpha;
+    let da = f32::from(dst[3]) / 255.0;
+    let out_a = sa + da * (1.0 - sa);
+    if out_a <= 0.0 {
+        return [0; 4];
+    }
+    let mix = |s: u8, d: u8| {
+        ((f32::from(s) * sa + f32::from(d) * da * (1.0 - sa)) / out_a)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    [
+        mix(src[0], dst[0]),
+        mix(src[1], dst[1]),
+        mix(src[2], dst[2]),
+        (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+/// Where a Material 3 switch's thumb centre sits in `content`.
+pub(super) fn switch_thumb_center(node: &NodeRef<'_>, content: Rect4, on: bool) -> (f32, f32) {
+    let (x, y, w, h) = content;
+    let rtl = node.computed_row(StyleId::Direction, |s| s.direction) == Direction::Rtl;
+    let end = (h / 2.0).min(w / 2.0);
+    let cx = if on != rtl { x + w - end } else { x + end };
+    (cx, y + h / 2.0)
+}
+
+/// Material 3's switch in `content` (`Switch.kt` at the pinned version): a
+/// `switch-width` × `switch-height` (52 × 32 dp) pill track with a
+/// `switch-thumb-on` (24 dp) thumb when checked and a `switch-thumb-off`
+/// (16 dp) thumb inside a `switch-outline` (2 dp) `outline` border on a
+/// `surfaceContainerHighest` track when unchecked. Checked, the track is
+/// `primary` (an authored `accent-color` wins) and the thumb `onPrimary`
+/// (or the ink that reads on an authored accent). Disabled, the colours follow
+/// `SwitchDefaults.colors` (`compositeOver(surface)` at the
+/// `switch-disabled-track` 12 % and `switch-disabled-thumb` 38 % opacities),
+/// keeping an authored accent faded when checked. Its 48 dp touch size is
+/// [`touch_box`]'s, not drawn.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn switch(
+    backend: &mut dyn super::Backend,
+    node: &NodeRef<'_>,
+    content: Rect4,
+    ts: Transform,
+    dark: bool,
+    on: bool,
+    scale: f32,
+    ground: impl FnOnce() -> [u8; 4],
+) {
+    let (x, y, w, h) = content;
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let grid = |v, vertical| on_grid(v, ts, vertical, scale);
+    let (left, top) = (grid(x, false), grid(y, true));
+    let (w, h) = (grid(x + w, false) - left, grid(y + h, true) - top);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let rect = (left, top, w, h);
+    let radius = w.min(h) / 2.0;
+    let track = Shape::new(rect, [radius; 4]);
+    let off = disabled(node);
+    let surface = look::role("Canvas", dark);
+    let on_surface = look::role("CanvasText", dark);
+    let authored = super::control::accent(node, dark);
+    let outline = crate::presenter::material(crate::presenter::Material::Outline, dark)
+        .unwrap_or_else(|| look::role("-exact-secondary-label", dark));
+    let container = look::role("Field", dark);
+    let (track_fill, border, thumb_fill) = match (off, on) {
+        (false, true) => {
+            let accent = super::control::accents(authored, dark);
+            (accent.color, None, accent.ink(ground))
+        }
+        (false, false) => (container, Some(outline), outline),
+        (true, true) => (
+            composite_over(
+                authored.unwrap_or(on_surface),
+                opacity(metric::SWITCH_DISABLED_TRACK),
+                surface,
+            ),
+            None,
+            surface,
+        ),
+        (true, false) => (
+            composite_over(container, opacity(metric::SWITCH_DISABLED_TRACK), surface),
+            Some(composite_over(
+                on_surface,
+                opacity(metric::SWITCH_DISABLED_TRACK),
+                surface,
+            )),
+            composite_over(on_surface, opacity(metric::SWITCH_DISABLED_THUMB), surface),
+        ),
+    };
+    backend.fill(&track, track_fill, ts);
+    let ratio = h / dp(metric::SWITCH_HEIGHT);
+    if let Some(line) = border {
+        // Compose's `Modifier.border` rounds the outline up to whole pixels.
+        let width = ((dp(metric::SWITCH_OUTLINE) * ratio) * scale)
+            .ceil()
+            .max(1.0)
+            / scale;
+        if w.min(h) <= 2.0 * width {
+            backend.fill(&track, line, ts);
+        } else {
+            let d = super::button::segment::outline_path(rect, [radius; 4], width / 2.0);
+            let path = exact_kernel::svg::parse_d(&d);
+            let paint = super::SvgPaint {
+                path: &path,
+                fill: None,
+                even_odd: false,
+                stroke: Some(super::Ink::Solid(line)),
+                order: [0, 1, 2],
+                width,
+                cap: 0,
+                join: 0,
+                miter: 4.0,
+                dash: Vec::new(),
+                phase: 0.0,
+            };
+            backend.svg_path(&paint, ts);
+        }
+    }
+    let thumb_metric = if on {
+        metric::SWITCH_THUMB_ON
+    } else {
+        metric::SWITCH_THUMB_OFF
+    };
+    let d = (dp(thumb_metric) * ratio).min(w.min(h));
+    if d > 0.0 {
+        let (cx, cy) = switch_thumb_center(node, rect, on);
+        let r = d / 2.0;
+        let thumb = Shape::new((cx - r, cy - r, d, d), [r; 4]);
+        backend.fill(&thumb, thumb_fill, ts);
     }
 }
 

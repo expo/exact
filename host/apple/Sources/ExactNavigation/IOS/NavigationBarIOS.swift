@@ -60,7 +60,8 @@ final class RouteNavigationBar: UINavigationBar {
         #endif
         guard appearance.backgroundEffect == nil, appearance.backgroundImage == nil,
               (appearance.backgroundColor?.resolvedColor(with: traitCollection).cgColor.alpha ?? 0) == 0 else { return hit }
-        if let title = item.titleView, !title.isHidden, title.alpha >= 0.01,
+        if let title = item.titleView, !title.isHidden,
+           ((title as? HeaderTitleView)?.visibleOpacity ?? title.alpha) >= 0.01,
            title.bounds.contains(title.convert(point, from: self)) { return hit }
         if ((item.leftBarButtonItems ?? []) + (item.rightBarButtonItems ?? [])).contains(where: { item in
             guard let view = item.customView, view.window != nil, view.window === self.window,
@@ -166,7 +167,8 @@ final class BarPress: NSObject {
     var activeForeground: SavedForeground?
     init(_ id: UInt32, _ host: NavigationHost) { self.id = id; self.hostRef = host }
     @objc func press() {
-        guard let host, let node = host.presenter.views[id] else { return }
+        // An item `visibility` has hidden since its bar was projected (a transition holds the projection) presses nothing.
+        guard let host, let node = host.presenter.views[id], !node.hiddenWhole else { return }
         // A popover that is no menu, named with no press of its own, opens
         // from the item (`MenuHost.openFromBar`); with a press, after it
         // (`MenuHost.invoke`).
@@ -205,12 +207,28 @@ final class NavigationStack {
     let order: Int
     let label: String
     var observesHeaderFonts = false
+    var barPrepared = false
     var hatched = false
     var barTint: UIColor?, hatchTintsBar = false
+    #if os(iOS)
+    /// Whether a route of the stack has been laid out in a window, which `RouteController.finishInitialTitleLayout`
+    /// records before iOS 27.
+    var laidOutInWindow = false
+    #endif
     init(showsBar: Bool, order: Int) { (self.showsBar, self.order, label) = (showsBar, order, "#\(order)") }
 }
 
 extension NavigationHost {
+    /// Lay a stack out now, unless its root's large title waits for the stack's first layout in a window
+    /// (`RouteController.waitsForInitialTitleLayout`).
+    func layoutNavigation(_ stack: UIViewController) {
+        #if os(iOS)
+        if #unavailable(iOS 27.0), let nav = stack as? UINavigationController,
+           let top = nav.topViewController as? RouteController, top.waitsForInitialTitleLayout(in: nav) { return }
+        #endif
+        stack.view.layoutIfNeeded()
+    }
+
     /// Whether a stack's routes may show the bar: they may, unless the app's
     /// hatch chose otherwise, and never under the agent's own chrome, where
     /// the authored header paints (LLP 1075.003 §3.4). Whether one route
@@ -294,12 +312,16 @@ extension NavigationHost {
         let bottom = false
         let dialogs: [RouteController] = []
         #endif
+        // A button `visibility` hides whole has no item in its bar (`HeaderShape.unseen`): nothing takes the
+        // tap, as in the page. Asked again after the tap's pointer handlers, which can hide it.
+        let unseen = { node.hiddenWhole && self.barLeavesOut(node, of: shown) }
+        if unseen() { return ["error": "bar item #\(id) is hidden by `visibility`: its bar shows no item to tap"] }
         guard bottom || shown.contains(where: { c in
             c.barPresses.contains { $0.id == node.id }
                 || c.barNodes.contains { $0 === node }
                 || c.lifted.map { node === $0 || node.isDescendant(of: $0) } == true
         }) || dialogs.contains(where: { bar in bar.barPresses.contains { $0.id == node.id } }) else { return nil }
-        guard !node.disabled, !node.inert, before(nil), !node.disabled, !node.inert, presenter.views[node.id] === node else { return ["error": "bar item #\(id) is unavailable"] }
+        guard !node.disabled, !node.inert, before(nil), !node.disabled, !node.inert, presenter.views[node.id] === node, !unseen() else { return ["error": "bar item #\(id) is unavailable"] }
         // An item whose button only opens a menu is UIKit's pull-down, which
         // no public API opens: under the agent's painted popovers it opens
         // painted (`agentOpen(barItem:)`); under UIKit's menus a real touch opens it.
@@ -360,7 +382,7 @@ extension NavigationHost {
     func retheme() {
         var seen = Set<ObjectIdentifier>()
         for nav in [primaryNavigation, split?.detail].compactMap({ $0 }) + presentedNavigations + tabStacks.values.compactMap({ $0 as? UINavigationController })
-        where seen.insert(ObjectIdentifier(nav)).inserted { titleInk(nav) }
+        where seen.insert(ObjectIdentifier(nav)).inserted && stacks[ObjectIdentifier(nav)]?.barPrepared != false { titleInk(nav) }
         #if os(iOS)
         for bar in dialogBars.values { if let nav = bar.navigationController { titleInk(nav) } }
         #endif
@@ -370,14 +392,28 @@ extension NavigationHost {
         }
     }
 
-    func makeNavigation(first: NodeView?) -> UINavigationController {
-        let nav = UINavigationController(navigationBarClass: RouteNavigationBar.self, toolbarClass: nil)
-        let stack = registerStack(nav)
+    /// Materialize `nav.navigationBar` once when a stack gets routes, shows, or runs a hatch.
+    /// Leaving empty unselected tabs untouched avoids constructing their UIKit bar chrome at launch.
+    func prepareBar(_ nav: UINavigationController) {
+        guard let stack = stacks[ObjectIdentifier(nav)], !stack.barPrepared else { return }
+        stack.barPrepared = true
+        nav.navigationBar.addSubview(stack.faceTint)
         #if !os(tvOS)
         nav.navigationBar.prefersLargeTitles = true
         #endif
         titleInk(nav)
-        if presenter.session?.natives.hatchesConnected == true {
+    }
+
+    func makeNavigation(first: NodeView?, lazy: Bool = false) -> UINavigationController {
+        let nav = UINavigationController(navigationBarClass: RouteNavigationBar.self, toolbarClass: nil)
+        let stack = registerStack(nav)
+        let hatches = presenter.session?.natives.hatchesConnected == true
+        if lazy, first == nil, !hatches {
+            stack.hidBar = true
+            return nav
+        }
+        prepareBar(nav)
+        if hatches {
             stack.showsBar = hatching(nav) { presenter.session?.natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) } ?? stack.showsBar
             stack.hatched = true
         }
@@ -402,7 +438,6 @@ extension NavigationHost {
         stack.faceTint.changed = { [weak self, weak presenter = livePresenter, weak nav] in
             if presenter != nil, let nav { self?.retintBarFaces(in: nav) }
         }
-        nav.navigationBar.addSubview(stack.faceTint)
         return stack
     }
 
@@ -420,6 +455,7 @@ extension NavigationHost {
     func hatchNavigation(_ nav: UINavigationController) {
         guard nav !== more, let natives = presenter.session?.natives, natives.hatchesConnected,
               let stack = stacks[ObjectIdentifier(nav)], !stack.hatched else { return }
+        prepareBar(nav)
         let before = barShows(nav)
         stack.showsBar = hatching(nav) { natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) }
         stack.hatched = true
@@ -445,8 +481,11 @@ extension NavigationHost {
         let nav = stack as? UINavigationController
         if let nav {
             hatchNavigation(nav)
+            if !routes.isEmpty { prepareBar(nav) }
             #if os(iOS)
-            presenter.menus.focus.watch(nav.navigationBar) // a bar item's menu (MenuFocusIOS), every stack, rebuilt or not
+            // A bar item's menu (MenuFocusIOS): the next touch on the page under the bar, a sheet's included, restores
+            // the focus it set aside
+            if stacks[ObjectIdentifier(nav)]?.barPrepared == true { presenter.menus.focus.watch(nav.navigationBar) }
             #endif
         }
         followTablist(routes, in: stack)
@@ -526,7 +565,7 @@ extension NavigationHost {
             segmentedTitle(shows ? shape?.segments : nil, in: c)
             richTitle(shows ? shape : nil, in: c)
             #if os(iOS)
-            let fonts = shows ? NavigationTitleInk.fonts(of: shape?.heading, level: shape?.level ?? 0, traits: c.traitCollection) : nil
+            let fonts = shows ? barFonts(of: shape, in: c) : nil
             #else
             let fonts: NavigationTitleInk.Fonts? = nil // tvOS's bar title font is not measured: its own stays.
             #endif
@@ -585,6 +624,17 @@ extension NavigationHost {
         case .installed: return columns.showsDetail ? columns.detailRoutes.first : nil
         case .incoming(let detail): return detail
         }
+    }
+
+    /// Whether `node` is a button the bar of a shown route or dialog gives no item, `visibility` hiding
+    /// it whole (`HeaderShape.unseen`).
+    private func barLeavesOut(_ node: NodeView, of shown: [RouteController]) -> Bool {
+        var shapes = shown.map { barShape(of: $0, in: $0.navigationController).0 }
+        #if os(iOS)
+        let dialogs = shownDialogBars
+        shapes += dialogBars.map { id, bar in dialogs.contains { $0 === bar } ? presenter.views[id].flatMap(HeaderShape.dialogBar) : nil }
+        #endif
+        return shapes.contains { $0?.unseen.contains { $0 === node } == true }
     }
 
     /// The header shape and the bar a route shows in its stack
@@ -840,7 +890,7 @@ extension NavigationHost {
         // otherwise its label (LLP 1116 D6), as in the content's segments.
         let titles = tabs.map { tab in
             if case .title(let words)? = tab.segmentFace { return words }
-            return tab.accessibleName
+            return tab.drawnName
         }
         if control.numberOfSegments != titles.count {
             control.removeAllSegments()
@@ -855,7 +905,9 @@ extension NavigationHost {
         if control.selectedSegmentIndex != selected, !pending { control.selectedSegmentIndex = selected }
         if control.selectedSegmentIndex == selected { segments.press.settled = selected }
         control.accessibilityIdentifier = list?.props["testId"]
-        control.segmentLabels = tabs.map(LabelledSegmentedControl.segmentLabel)
+        control.segmentLabels = zip(tabs, titles).map { tab, title in
+            LabelledSegmentedControl.segmentLabel(tab, fallbackTitle: title)
+        }
         control.segmentIDs = tabs.map { $0.props["testId"] }
         control.segmentOwners = tabs.map(\.id)
         control.segmentUnavailable = tabs.map { $0.disabled || $0.ariaUnavailable }
@@ -913,10 +965,7 @@ extension NavigationHost {
         search.scope(c.scoped)
         search.dress()
         search.ink()
-        // The Contract's value wins, as an input's does (`writeValue`): a
-        // value the app wrote since the last sync is shown even while the
-        // reader types (a Clear Search button empties the field it is typing
-        // in); between such writes, and while text is marked, the typing stands.
+        // A write of the same text reaches the bar by `valueWritten`.
         search.setValue(field.props["value"] ?? "")
         search.item = c.navigationItem
         if !searching(c) { search.applyHiding() }
@@ -1032,7 +1081,9 @@ extension NavigationHost {
         shown?.contentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) ? .never : .automatic
         // …and is there before UIKit is handed it: a bar handed a
         // scroller that far from its top closes an open large title.
-        if atStart, let sv = shown, sv.contentOffset.y != -sv.adjustedContentInset.top { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
+        if atStart, let sv = shown, sv.contentOffset.y != -sv.adjustedContentInset.top {
+            ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
+        }
         c.projectContentScrollView(c.automaticTopScroll, for: .top)
         // The scroller left behind gets the page's offsets back only once the
         // bar follows the new one: UIKit reads its inset taken away while the
@@ -1042,7 +1093,9 @@ extension NavigationHost {
             // The bottom edge's scroller stays UIKit's to inset (`reachBottom`).
             if old !== c.edgeScroll || sv !== old.scrollView { sv.contentInsetAdjustmentBehavior = .never }
             old.scrollOrigin = 0
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top - old.scrollTopInset(sv)), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+            ScrollView.writingOffset {
+                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top - old.scrollTopInset(sv)), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+            }
         }
         // UIKit keeps a pushed route's large title inside the scroller the bar
         // follows and moves it only on the bar's next layout, which handing
@@ -1064,7 +1117,7 @@ extension NavigationHost {
     /// Select the top edge's scroller again where the route's selection differs (an app gave the edge back with nil), as
     /// `reachBottom` does for the bottom edge, and lay the bar out for a pushed large title (`collapse`).
     private func reselectTop(_ c: RouteController) {
-        guard c.contentScrollView(for: .top) !== c.automaticTopScroll else { return }
+        guard c.contentScrollView(for: .top) !== c.wantedTopScroll else { return }
         c.projectContentScrollView(c.automaticTopScroll, for: .top)
         c.navigationController?.navigationBar.setNeedsLayout()
     }
@@ -1225,6 +1278,9 @@ extension NavigationHost {
 
     /// What a bar item says of its control besides its face.
     private func configure(_ item: UIBarButtonItem, _ i: HeaderShape.Item, image: UIImage?, press: BarPress) -> UIBarButtonItem {
+        // `aria-hidden` on a button is not followed (LLP 1141.004 D3): UIKit takes an item's control from VoiceOver
+        // only by `accessibilityElementsHidden` on the control's view, which the item does not give, and an item
+        // that is no accessibility element leaves its symbol or title a stop under UIKit's name for it.
         item.accessibilityLabel = i.label ?? (i.title.isEmpty ? nil : i.title)
         item.accessibilityIdentifier = i.testId
         item.isEnabled = !i.disabled

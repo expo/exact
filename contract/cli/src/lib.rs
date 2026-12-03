@@ -89,6 +89,7 @@ pub use contract_types::strings::Strings;
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_runner::DataSource;
 mod preload;
+mod rerun;
 pub use logic::{
     apple_linked, linux_entry, native_storage_constructor, rust_entry, rust_entry_composed,
     rust_entry_naming, web_linked, web_rust_mode,
@@ -98,6 +99,7 @@ pub use manifest::{Control, ControlAction};
 pub use map::{compile_for_comparison, plan_digest, ComparisonInput, SourceMap};
 pub use module_rust::{build_module_rust, module_rust, module_rust_path};
 pub use preload::preload_expression;
+pub use rerun::{rerun_if_changed, watch_native_build, watch_sources, NativeWatch};
 pub use resolve::Origin;
 pub use rust::{build_rust, compile_path_for_rust, rust, write_output};
 pub use sources::{
@@ -383,6 +385,7 @@ pub fn compile_warned(src: &str) -> (Result<Plan, CompileError>, Vec<CompileErro
                     &contract_lower::WarningSelection::new(contract_lower::MAX_WARNINGS, [src]),
                     &mut warned,
                 )),
+                None,
             )
             .map(|(plan, _)| plan)
             .map_err(first)
@@ -493,15 +496,20 @@ pub fn source_graph(path: &Path) -> SourceGraph {
 /// [`source_graph`]'s Contract half ([`sources::GraphBase`]), which reads no design file, or its refusal (the root
 /// unreadable) as the whole graph: the design server's walk keeps it across a design-only edit.
 pub fn source_graph_base(path: &Path) -> Result<GraphBase, SourceGraph> {
-    graph_base_for(path, None)
+    graph_base_for(path, None, contract_lower::image_svg_paths)
 }
 
 /// The inputs to a web frame built in its owning app.
 pub fn frame_source_graph(path: &Path, frame: &Path) -> SourceGraph {
-    graph_base_for(path, Some(frame)).map_or_else(|refused| refused, |base| base.tail())
+    graph_base_for(path, Some(frame), contract_lower::image_svg_paths)
+        .map_or_else(|refused| refused, |base| base.tail())
 }
 
-fn graph_base_for(path: &Path, frame: Option<&Path>) -> Result<GraphBase, SourceGraph> {
+fn graph_base_for(
+    path: &Path,
+    frame: Option<&Path>,
+    image_paths: impl FnOnce(&File) -> Vec<String>,
+) -> Result<GraphBase, SourceGraph> {
     // The server's planned text of the root, where it has one (stage 8 D).
     let refused = |message: String| SourceGraph {
         sources: Vec::new(),
@@ -526,7 +534,13 @@ fn graph_base_for(path: &Path, frame: Option<&Path>) -> Result<GraphBase, Source
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     match source_root.canonicalize() {
-        Ok(app_root) => Ok(sources::graph_base(path, &src, &app_root, frame)),
+        Ok(app_root) => Ok(sources::graph_base(
+            path,
+            &src,
+            &app_root,
+            frame,
+            image_paths,
+        )),
         Err(e) => Err(refused(format!("{}: {e}", source_root.display()))),
     }
 }
@@ -596,70 +610,6 @@ pub fn fix_uses(path: &Path) -> Result<(Vec<WrittenUses>, Vec<CompileError>), Ve
         }
     }
     Ok((written, Vec::new()))
-}
-
-/// For a build script: `cargo:rerun-if-changed` for every source compiling
-/// `path` reads, and each package's `package.json` (LLP 1091 D10), so an
-/// edit to a used file or a library rebuilds the plan, not only an edit to
-/// the root.
-pub fn rerun_if_changed(path: &Path) {
-    // The builder also detects restored bytes whose mtime predates the bake.
-    println!("cargo:rerun-if-env-changed=EXACT_BAKE_INPUTS");
-    println!("cargo:rerun-if-env-changed=EXACT_BAKE_PACKAGE_DIR");
-    println!("cargo:rerun-if-changed={}", path.display());
-    let graph = source_graph(path);
-    for source in &graph.sources {
-        if source.path.is_absolute() {
-            println!("cargo:rerun-if-changed={}", source.path.display());
-        }
-    }
-    // Cargo reruns a script whose path is missing on every build. The bake
-    // builder tracks its selected package's optional designs by existence;
-    // a linked bake records them before Cargo. Dependencies and direct Cargo
-    // watch the existing parent so an unchanged package stays warm.
-    let managed = std::env::var_os("EXACT_BAKE_PACKAGE_DIR")
-        .zip(std::env::var_os("CARGO_MANIFEST_DIR"))
-        .is_some_and(|(selected, current)| {
-            std::fs::canonicalize(selected)
-                .ok()
-                .zip(std::fs::canonicalize(current).ok())
-                .is_some_and(|(selected, current)| selected == current)
-        });
-    for consulted in graph.consulted.iter().filter(|path| path.exists()) {
-        println!("cargo:rerun-if-changed={}", consulted.display());
-    }
-    // A nearer `node_modules` an install could create or fill: installing
-    // edits the `package.json` and lockfile beside it, which exist.
-    for consulted in graph.consulted.iter().filter(|path| !path.exists()) {
-        // A package design or bundled SVG image not there yet.
-        if consulted
-            .extension()
-            .is_some_and(|e| e == "forma" || e.eq_ignore_ascii_case("svg"))
-        {
-            println!(
-                "cargo:metadata=exact-optional-input={}",
-                consulted.display()
-            );
-            if !managed {
-                if let Some(dir) = consulted.ancestors().skip(1).find(|dir| dir.is_dir()) {
-                    println!("cargo:rerun-if-changed={}", dir.display());
-                }
-            }
-            continue;
-        }
-        let Some(modules) = consulted
-            .ancestors()
-            .find(|a| a.file_name().is_some_and(|n| n == "node_modules"))
-        else {
-            continue;
-        };
-        for file in ["package.json", "bun.lock", "package-lock.json"] {
-            let beside = modules.with_file_name(file);
-            if beside.is_file() {
-                println!("cargo:rerun-if-changed={}", beside.display());
-            }
-        }
-    }
 }
 
 /// Canvas surface arguments checked against a game's emitted declaration
@@ -887,6 +837,11 @@ fn compile_path_checked(
     compile_path_warned(path, src, mapped, surfaces, profile, None, None, None)
 }
 
+enum CompileCapture<'a> {
+    Swift(&'a mut Option<String>),
+    Watch(rerun::WatchOutput),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compile_path_warned(
     path: &Path,
@@ -896,7 +851,7 @@ fn compile_path_warned(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
     frame: Option<&Path>,
-    swift: Option<&mut Option<String>>,
+    capture: Option<CompileCapture<'_>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let app_root = app_root(path)?;
     // A file's syntax refusals do not stop the passes after it: they check
@@ -905,14 +860,19 @@ fn compile_path_warned(
     let loaded = sources::load_partial_with(path, src, &app_root, &mut refused, None, frame);
     let mut own = Vec::new();
     let compiled = loaded.and_then(|(file, sources)| {
-        if let Some(output) = swift {
-            *output = forma_gen::swift_names(&file);
-        }
+        let watch = match capture {
+            Some(CompileCapture::Swift(output)) => {
+                *output = forma_gen::swift_names(&file);
+                None
+            }
+            Some(CompileCapture::Watch(output)) if refused.errors.is_empty() => Some(output),
+            _ => None,
+        };
         let warned = warned
             .is_some()
             .then_some((contract_lower::MAX_WARNINGS, &mut own));
         compile_loaded(
-            path, &app_root, file, sources, mapped, surfaces, profile, warned,
+            path, &app_root, file, sources, mapped, surfaces, profile, warned, watch,
         )
     });
     // A warning about a program some of which was refused may be about what
@@ -933,6 +893,7 @@ fn compile_loaded(
     surfaces: bool,
     profile: contract_lower::Profile,
     warned: Option<(usize, &mut Vec<CompileError>)>,
+    watch: Option<rerun::WatchOutput>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let views = native::check(&file, app_root, profile).map_err(|all| {
         all.into_iter()
@@ -994,6 +955,7 @@ fn compile_loaded(
         mapped,
         profile,
         selection.as_ref().map(|selection| (selection, &mut own)),
+        watch,
     );
     if let Some((_, warned)) = warned {
         warned.extend(own.into_iter().map(|e| sources.resolve(e)));
@@ -1043,7 +1005,7 @@ fn compile_file_output(
     mapped: impl Into<SourceOutput>,
     profile: contract_lower::Profile,
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
-    compile_file_warned(file, asset_root, strings, mapped, profile, None)
+    compile_file_warned(file, asset_root, strings, mapped, profile, None, None)
 }
 
 /// [`compile_file_output`], adding to `warned`, when given, the warnings of
@@ -1058,6 +1020,7 @@ fn compile_file_warned(
     mapped: impl Into<SourceOutput>,
     profile: contract_lower::Profile,
     warned: Option<(&contract_lower::WarningSelection, &mut Vec<CompileError>)>,
+    watch: Option<rerun::WatchOutput>,
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
     // Each pass runs on what the one before it accepted, and reports all of
     // its own refusals.
@@ -1112,6 +1075,10 @@ fn compile_file_warned(
             fresh
         }
     };
+    if let Some(watch) = watch {
+        let images = contract_lower::image_svg_paths_from_view(&checked.expanded.root.view);
+        let _ = watch.send((file.clone(), images));
+    }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let result = match analysis {

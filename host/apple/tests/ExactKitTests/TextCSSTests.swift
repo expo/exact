@@ -56,7 +56,9 @@ final class TextCSSTests: XCTestCase {
     func testFontCacheBoundsPlatformControlVariants() {
         let engine = TextEngine(resolve: { _ in nil })
         let base = engine.font(size: 16, weight: 400, family: 0, italic: false)
-        let family = Int(engine.registerControlFont(base))
+        let controlID: UInt16 = 9
+        engine.registerControlFont(base, family: controlID)
+        let family = Int(controlID)
         var peak = 0
         for i in 0..<1024 {
             autoreleasepool {
@@ -111,7 +113,7 @@ final class TextCSSTests: XCTestCase {
                 rows.withUnsafeMutableBufferPointer { buffer in
                     var catalog = ExactFontCatalog()
                     catalog.faces = UnsafePointer(buffer.baseAddress); catalog.count = buffer.count
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
@@ -377,7 +379,7 @@ final class TextCSSTests: XCTestCase {
                 faces.withUnsafeMutableBufferPointer { rows in
                     var catalog = ExactFontCatalog()
                     catalog.faces = UnsafePointer(rows.baseAddress); catalog.count = rows.count
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
@@ -462,7 +464,7 @@ final class TextCSSTests: XCTestCase {
                 var catalog = ExactFontCatalog()
                 withUnsafePointer(to: &face) { row in
                     catalog.faces = row; catalog.count = 1
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
@@ -508,7 +510,7 @@ final class TextCSSTests: XCTestCase {
                 var catalog = ExactFontCatalog()
                 withUnsafePointer(to: &face) { row in
                     catalog.faces = row; catalog.count = 1
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
@@ -595,7 +597,7 @@ final class TextCSSTests: XCTestCase {
             rows.withUnsafeMutableBufferPointer { buffer in
                 var catalog = ExactFontCatalog()
                 catalog.faces = UnsafePointer(buffer.baseAddress); catalog.count = buffer.count
-                withUnsafePointer(to: &catalog) { engine.install($0) }
+                engine.install(TextEngine.FontCatalog(catalog))
             }
         }
         // The kernel's FontVariantLigatures bits: 1 common-ligatures,

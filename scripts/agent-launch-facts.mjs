@@ -1,5 +1,6 @@
 // Launch facts shared by the agent CLI, programmatic driver and test runner.
-import { fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
+import { faultSpecOf, fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
+import { editQuery } from '../host/web/navigation/agent-parameters.js';
 
 export const AGENT_EPOCH = '2026-01-01T00:00:00Z';
 /** The executor names `exactPage().platform` reports (`runner/src/page.rs` `Platform::name`). */
@@ -12,7 +13,9 @@ export function faultSpec(spec) {
     const [prefix, ...fields] = line.split('\t'), counts = fields.slice(0, 4);
     if (fields[4]) {
       const o = JSON.parse(fields[4]);
-      if (o && typeof o === 'object' && o.source === true) {
+      if (o && typeof o === 'object' && o.hold === true) {
+        if (fields[6] !== undefined && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(fields[6])) throw new Error('hold fetch: method must be an HTTP token');
+      } else if (o && typeof o === 'object' && o.source === true) {
         if (o.message !== undefined && o.message !== null && typeof o.message !== 'string') throw new Error('fail source: message must be a string');
       } else {
         const st = o && typeof o === 'object' && o.stream !== undefined && o.status === undefined;
@@ -31,11 +34,11 @@ export function faultSpec(spec) {
  * whose sign-in URLs a held request shows whole (LLP 1146 D4), its storage, and hatches off when the drive turns them
  * off (LLP 1075.003.000.001 §2.6). */
 export function agentPage(address, { facts, storage, env }) {
-  address.searchParams.set('agent', '1');
-  for (const [key, value] of Object.entries(facts)) if (key !== 'failFetch' && key !== 'substitutes' && key !== 'restoreSubstitutes') address.searchParams.set(key, value);
-  if (env?.EXACT_AUTH_FIXTURE) address.searchParams.set('authFixture', env.EXACT_AUTH_FIXTURE);
-  if (storage !== undefined) address.searchParams.set('storage', storage);
-  if ((env?.EXACT_HATCHES ?? process.env.EXACT_HATCHES) === 'off') address.searchParams.set('hatches', 'off');
+  const set = [['agent', '1'], ...Object.entries(facts).filter(([key]) => key !== 'failFetch' && key !== 'substitutes' && key !== 'restoreSubstitutes')];
+  if (env?.EXACT_AUTH_FIXTURE) set.push(['authFixture', env.EXACT_AUTH_FIXTURE]);
+  if (storage !== undefined) set.push(['storage', storage]);
+  if ((env?.EXACT_HATCHES ?? process.env.EXACT_HATCHES) === 'off') set.push(['hatches', 'off']);
+  address.search = editQuery(address.search, set.map(([key]) => key), set);
   address.href = withFaults(address.href, facts.failFetch); return address;
 }
 
@@ -44,7 +47,7 @@ export function withFaults(href, failFetch) {
   if (failFetch === undefined) return href;
   failFetch = faultSpec(failFetch);
   const url = new URL(href);
-  if (failFetch) url.searchParams.set('failFetch', '1'); else url.searchParams.delete('failFetch');
+  url.search = editQuery(url.search, ['failFetch'], failFetch ? [['failFetch', '1']] : []);
   return url.href;
 }
 
@@ -52,7 +55,7 @@ export function withFaults(href, failFetch) {
 export function withEpoch(href, epoch) {
   if (epoch === undefined) return href;
   const url = new URL(href);
-  url.searchParams.set('epoch', String(epoch));
+  url.search = editQuery(url.search, ['epoch'], [['epoch', epoch]]);
   return url.href;
 }
 
@@ -116,12 +119,13 @@ export function unsupportedPlatformView(nodes, manifest, scope, preferred, line,
 /** What had failed when a test launched: nothing (LLP 1146 D4). */
 export const NO_FAILURES = Object.freeze({ failures: {}, failed: {}, mutations: {}, faults: {}, sourceFaultMessages: {}, journal: 0 });
 
-const faultMarkKey = (f) => f.family === 'stream' || f.family === 'source' || f.method !== undefined
+const faultMarkKey = (f) => f.family === 'stream' || f.family === 'source' || f.family === 'hold' || f.method !== undefined
   ? JSON.stringify([f.family ?? 'fetch', f.prefix, f.method ?? null])
   : f.prefix;
 
 const faultFailureCount = (f) => f.failureHits ?? (
-  f.family === 'source' ? f.hits
+  f.family === 'hold' ? 0
+    : f.family === 'source' ? f.hits
     : f.stream ? (f.stream.body !== undefined && f.stream.status >= 400 ? f.hits : 0)
     : !f.response || f.response.status >= 400 ? f.hits : 0
 );
@@ -173,4 +177,95 @@ export function unarranged(was, now, { refusals = [], churn = [] } = {}) {
 /** The runner's churn alerts in journal lines (`query.rs` `count_churn`), without their time stamps. */
 export function churnLines(lines) {
   return (Array.isArray(lines) ? lines : []).map(String).filter((l) => / was asked \d+ times in a second/.test(l)).map((l) => l.replace(/^t=\S+\s+/, ''));
+}
+
+/** Leading fault/fixture/hold launch step into `facts.failFetch`. Returns true if handled. */
+export function leadingFaultStep(st, facts, armed, armedSources, early) {
+  const add = (line) => { facts.failFetch = [facts.failFetch, line].filter(Boolean).join('\n'); };
+  if (st.op === 'fail-fetch') {
+    early(st);
+    add(st.times == null ? st.prefix : `${st.prefix}\t${st.times}`);
+    if (st.times != null) armed.set(st.prefix, st.line);
+    return true;
+  }
+  if (st.op === 'fail-source') {
+    add(faultSpecOf([{ family: 'source', prefix: st.source, ...(st.message != null ? { message: st.message } : {}), times: st.times ?? null, left: st.times ?? null, hits: 0, failureHits: 0, armed: true }]));
+    if (st.times != null) armedSources.set(st.source, st.line);
+    return true;
+  }
+  if (st.op === 'answer-source') {
+    add(faultSpecOf([{ family: 'source', prefix: st.source, hasAnswer: true, answer: JSON.parse(st.json), times: null, left: null, hits: 0, failureHits: 0, armed: true }]));
+    return true;
+  }
+  if (st.op === 'answer-fetch' || st.op === 'answer-stream') {
+    add(faultSpecOf([st.op === 'answer-stream' ? { family: 'stream', prefix: st.prefix, method: st.method, hits: 0, armed: true, stream: st.stream } : { prefix: st.prefix, method: st.method, hits: 0, armed: true, response: st.response }]));
+    return true;
+  }
+  if (st.op === 'hold-fetch') {
+    add(faultSpecOf([{ family: 'hold', prefix: st.prefix, ...(st.method != null ? { method: st.method } : {}), hits: 0, failureHits: 0, armed: true }]));
+    return true;
+  }
+  return false;
+}
+
+/** Mid-test fault/fixture/hold step dispatch for `scripts/agent-test.mjs`. */
+export async function runFaultStep(st, { s, n, leading, beforeData, loaded, host, early, unfired, unfiredSource, armed, armedSources, data }) {
+  const send = async (faults) => {
+    const r = await s.op({ op: 'prefer', faults });
+    if (r?.error) throw new Error(r.error);
+    return r;
+  };
+  switch (st.op) {
+    case 'fail-fetch':
+      if (n < leading) return;
+      if (beforeData && !loaded) early(st);
+      await unfired(st.prefix);
+      await send({ fail: st.prefix, ...(st.times != null ? { times: st.times } : {}) });
+      if (st.times != null) armed.set(st.prefix, st.line);
+      return;
+    case 'answer-fetch':
+      if (n < leading) return;
+      if (st.method === undefined) await unfired(st.prefix);
+      await send({ answer: st.prefix, method: st.method, response: st.response });
+      return;
+    case 'pass-fetch':
+      await send({ pass: st.prefix });
+      return;
+    case 'hold-fetch':
+      if (n < leading) return;
+      await send({ hold: st.prefix, ...(st.method != null ? { method: st.method } : {}) });
+      return;
+    case 'release-fetch':
+      await send({ release: st.prefix, ...(st.method != null ? { method: st.method } : {}) });
+      return;
+    case 'fail-source':
+      if (n < leading) return;
+      await unfiredSource(st.source);
+      await send({ failSource: st.source, ...(st.message != null ? { message: st.message } : {}), ...(st.times != null ? { times: st.times } : {}) });
+      if (st.times != null) armedSources.set(st.source, st.line);
+      return;
+    case 'pass-source':
+      await send({ passSource: st.source });
+      return;
+    case 'answer-source':
+      if (n < leading) return;
+      await send({ answerSource: st.source, value: JSON.parse(st.json) });
+      if (!beforeData || loaded) await data();
+      return;
+    case 'answer-stream':
+      if (n < leading) return;
+      await send({ answerStream: st.prefix, method: st.method, stream: st.stream });
+      return;
+    case 'pass-stream':
+      await send({ passStream: st.prefix });
+      return;
+    case 'drop-stream': {
+      const r = await s.op({ op: 'prefer', faults: { dropStream: st.prefix } }).catch(e => {
+        if (e.reply?.error) throw new Error(e.reply.error);
+        throw e;
+      });
+      if (r?.error) throw new Error(r.error);
+      if (r?.dropped !== true) throw new Error(`drop stream is unavailable on ${host}`);
+    }
+  }
 }

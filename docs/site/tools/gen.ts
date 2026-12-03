@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
-import { agentRows, sections, tabs, type NavPage } from '../constants/navigation.ts';
+import { agentRows, headTitles, searchSuggestions, sections, tabs, type NavPage } from '../constants/navigation.ts';
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { decode, descriptionOf, plain, sectionDescriptionProblems } from './descriptions.ts';
@@ -46,6 +46,7 @@ type Doc = { nav: NavPage; title: string; description: string; intro: Token[]; s
 type SitePage = { route: string; path: string; title: string; description: string; source: string; tokens: Token[]; part: boolean; hidden: boolean; landing: boolean };
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
+const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800' }, [THEMES.dark]: { '#6a737d': '#8b949e' } };
 const contractGrammar = JSON.parse(readFileSync(join(REPO, 'editors/vscode/syntaxes/exact-contract.tmLanguage.json'), 'utf8'));
 const highlighter = await createHighlighter({
   themes: [THEMES.light, THEMES.dark],
@@ -248,7 +249,7 @@ function render(page: SitePage): { blocks: Block[]; toc: TocItem[] } {
           }
           const shiki = LANG[lang];
           const raw = shiki
-            ? highlighter.codeToTokens(t.text, { lang: shiki, themes: THEMES, defaultColor: false }).tokens
+            ? highlighter.codeToTokens(t.text, { lang: shiki, themes: THEMES, defaultColor: false, colorReplacements: WCAG_AA_COLORS }).tokens
             : t.text.split('\n').map(line => [{ content: line, htmlStyle: {} as Record<string, string> }]);
           const color = (style: Record<string, string> | undefined) => (style?.['--shiki-light'] && style?.['--shiki-dark'] ? `light-dark(${style['--shiki-light']}, ${style['--shiki-dark']})` : '');
           const lines = raw.map(line => ({ id: next(), mark: '', tokens: line.map(tok => ({ id: next(), text: tok.content, color: color(tok.htmlStyle as Record<string, string>) })) }));
@@ -409,6 +410,7 @@ const dateOf = (source: string) => {
 const none: Link = { title: '', href: '' };
 const prompt = (url: string) => encodeURIComponent(`Read this documentation page, so I can ask questions about it:\n\n${url}`);
 const listed = pages.filter(p => !p.hidden);
+const headTitleOf = (p: SitePage) => headTitles[p.path] ?? p.title;
 const firstPage = (section: (typeof sections)[number]) => section.pages.find(p => !p.hidden && !p.landing);
 const AGENT_INTRO = 'Give your coding agent these docs, or let it read any page as Markdown.';
 const agentLinks = agentRows.map((r, i) => ({ id: `${i}`, title: r.title, detail: r.detail, href: `/agents#${r.anchor}` }));
@@ -419,15 +421,18 @@ const homeMarkdown = () => {
   const rows = agentRows.map(r => `- [${r.title}](${md('/agents', r.anchor)}): ${r.detail}.`);
   return `\n## Explore the docs\n\n${cards.join('\n')}\n\n## For AI agents\n\n${AGENT_INTRO} [See all agent resources](${md('/agents')}).\n\n${rows.join('\n')}\n`;
 };
+const [homeTab] = tabs;
 const trailOf = (page: (typeof pages)[number]) => {
   const section = sections.find(s => s.pages.some(n => n.source === page.source));
   if (!section || page.route === 'home') return [];
   const tab = tabs.find(t => t.id === section.tab)!;
   const entry = section.pages.find(n => n.source === page.source)!;
+  const label = (title: string) => ({ title, path: '', icon: '' });
   return [
-    { title: tab.title, path: sections.find(s => s.tab === tab.id)!.pages[0].path, icon: tab.icon, linked: true },
-    ...(section.title === tab.title ? [] : [{ title: section.title, path: (firstPage(section) ?? entry).path, icon: '', linked: false }]),
-    ...(entry.route === page.route ? [] : [{ title: bySource.get(page.source)!.title, path: entry.path, icon: '', linked: true }]),
+    { title: homeTab.title, path: sections.find(s => s.tab === homeTab.id)!.pages[0].path, icon: homeTab.icon },
+    ...(tab === homeTab ? [] : [label(tab.title)]),
+    ...(section.title === tab.title ? [] : [label(section.title)]),
+    ...(entry.route === page.route ? [] : [{ title: bySource.get(page.source)!.title, path: entry.path, icon: '' }]),
   ];
 };
 const groups = sections.filter(section => section.pages.some(p => !p.hidden && !p.landing)).map((section, g) => ({
@@ -466,12 +471,13 @@ pages.forEach(page => {
   const data = {
     slug: page.route,
     path: page.path,
+    canonical: ORIGIN ? ORIGIN + page.path : '',
     movedFrom: Object.entries(redirects).filter(([, to]) => to === page.path).map(([from]) => from),
     section: sections.find(x => x.pages.some(n => n.source === page.source))?.title ?? '',
-    crumbs: trailOf(page).map(({ title, path, icon, linked }) => ({ title, href: linked ? path : '', icon })),
+    crumbs: trailOf(page).map(({ title, path, icon }) => ({ title, href: path, icon })),
     title: page.title,
+    headTitle: headTitleOf(page),
     description: page.description,
-    subtitle: page.part ? '' : page.description,
     updated: dateOf(page.source),
     prev,
     next,
@@ -496,6 +502,7 @@ const nav = {
   year: `${new Date().getUTCFullYear()}`,
   shareImage: ORIGIN ? ORIGIN + site.shareImage : '',
   siteName: site.name,
+  homeTitle: site.homeTitle,
   agentIntro: AGENT_INTRO,
   startPrompt: START_PROMPT,
   startLabel: 'docs/start-here.md',
@@ -505,18 +512,27 @@ const nav = {
     return { ...tab, href: sections.find(s => s.tab === tab.id)!.pages[0].path, routes: pages.filter(x => sources.has(x.source)).map(x => x.route) };
   }),
   groups,
+  suggestions: searchSuggestions.map(({ title, routes }) => ({
+    title,
+    items: routes.map(route => {
+      const item = groups.flatMap(group => group.items).find(each => each.route === route);
+      if (!item) throw new Error(`searchSuggestions in constants/navigation.ts names ${route}, which no sidebar item has`);
+      return item;
+    }),
+  })),
 };
 writeFileSync(join(OUT, 'nav.ts'), `export default ${JSON.stringify(nav)};\n`);
 writeFileSync(join(OUT, 'index.ts'), `export const pages: Record<string, () => Promise<{ default: unknown }>> = {\n${pages.map(p => `  ${p.route}: () => import('./${p.route}.ts'),`).join('\n')}\n};\n`);
 
 const paths = new Set(pages.map(p => p.path));
+for (const path of Object.keys(headTitles)) if (!paths.has(path)) throw new Error(`headTitles in constants/navigation.ts names ${path}, which is no page`);
 const badRedirects = Object.entries(redirects).flatMap(([from, to]) => [
   ...(paths.has(from) ? [`redirect from ${from}: a page lives there`] : []),
   ...(paths.has(to) ? [] : [`redirect ${from} -> ${to}: no page lives at ${to}`]),
 ]);
 for (const e of badRedirects) console.error(e);
 writeFileSync(join(OUT, 'redirects.ts'), `const moved: { origin: string; redirects: Record<string, string>; pages: { path: string; title: string; route: string }[] } = ${JSON.stringify({ origin: ORIGIN, redirects, pages: listed.map(p => ({ path: p.path, title: p.title, route: p.route })) })};\nexport default moved;\n`);
-writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listed.map(p => ({ path: p.path, route: p.route, title: p.title, description: p.description, source: p.source, section: sections.find(x => x.pages.some(n => n.source === p.source))?.title ?? '', updated: isoDateOf(p.source), breadcrumbs: trailOf(p).map(({ title, path }) => ({ name: title, path })) })), null, 2));
+writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listed.map(p => ({ path: p.path, route: p.route, title: p.title, headTitle: headTitleOf(p), description: p.description, source: p.source, section: sections.find(x => x.pages.some(n => n.source === p.source))?.title ?? '', updated: isoDateOf(p.source), breadcrumbs: trailOf(p).filter(c => c.path).map(({ title, path }) => ({ name: title, path })) })), null, 2));
 
 const app = readFileSync(APP, 'utf8');
 const begin = app.indexOf(ROUTES_BEGIN), end = app.indexOf(ROUTES_END);

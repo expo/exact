@@ -55,10 +55,10 @@ final class KeyboardFormIOSTests: XCTestCase {
             && abs(scroll.adjustedContentInset.bottom - window.bounds.maxY + bottom) < 0.5
     }
 
-    private func fixture(_ plan: String = "EXACT_KEYBOARD_PLAN") throws -> ExactSession {
+    private func fixture(_ plan: String = "EXACT_KEYBOARD_PLAN", ownerLayout: Bool = false) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment[plan], "build.mjs --test --ios compiles \(plan)")
         ExactGroupedLists.install()
-        let session = ExactApp.shared.makeSession(label: "keyboard-form")
+        let session = ExactApp.shared.makeSession(label: "keyboard-form", ownerLayout: ownerLayout)
         self.session = session
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -261,6 +261,31 @@ final class KeyboardFormIOSTests: XCTestCase {
         }
     }
 
+    /// Under the owner layout the room a field at the end takes above a bar pinned over its scroller is a held term of
+    /// D14's writer while the keys are up, given back when they go (LLP 1116.008 D8; LLP 1123, "What it replaces"). The
+    /// bar is measured by its laid-out box, which its background reaches past to the screen's edge (D13).
+    func testUnderTheOwnerLayoutAFieldAtTheEndIsShownAboveABarPinnedOverItsScroller() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "keyboard ownership requires the hosted app responder chain")
+        }
+        let session = try fixture(ownerLayout: true)
+        let p = session.presenter
+        _ = Agent(session: session).tap(["id": Int(try node("tab-pinned").id)])
+        let memo = try node("pinned-memo"), bar = try node("pinned-bar"), list = try node("pinned-scroll")
+        let scroll = try XCTUnwrap(list.scrollView as? ScrollView)
+        waitFor("the pinned tab is written") { memo.window != nil && bar.window != nil && scroll.writtenWhole }
+        let base = scroll.contentInset.bottom
+        let cover = { bar.convert(bar.laidOutBox, to: nil) }
+        memo.textFieldDidBeginEditing(try XCTUnwrap(memo.field))
+        setKeyboard(p, top: keys)
+        waitFor("Memo clears the pinned bar") { self.box(memo).maxY <= cover().minY + 0.5 && scroll.contentInset.bottom > base }
+        XCTAssertGreaterThan(list.extras?.pinnedRoom ?? 0, 0, "the writer holds the room")
+        XCTAssertTrue(hit(atCenterOf: memo)?.isDescendant(of: memo) == true, "memo takes a touch at its middle")
+        memo.field?.resignFirstResponder()
+        setKeyboard(p, top: nil)
+        waitFor("the room goes with the keys") { list.extras?.pinnedRoom == 0 }
+    }
+
     func testTheFocusedFieldIsShownAboveABarPinnedOverItsScroller() throws {
         guard hostedWindowScene() != nil else {
             throw missing("scene", "keyboard ownership requires the hosted app responder chain")
@@ -454,9 +479,9 @@ final class KeyboardFormIOSTests: XCTestCase {
         let safe = p.insets
         XCTAssertGreaterThan(safe.bottom, 0)
         let window = session.screenSize ?? p.viewportSize
-        if #available(iOS 27.1, *) {
-            waitFor("UIKit reports the device's fold") { p.hingeReported }
-        }
+        waitFor("UIKit reports the simulator's hinge") { foldKnown(p) }
+        // The hinge's report asks for the layout that reads the fold's regions
+        view.layoutIfNeeded()
         if p.hasFold {
             let fold = p.fold
             for policy in ["resizes-content", "resizes-visual", "overlays-content"] {

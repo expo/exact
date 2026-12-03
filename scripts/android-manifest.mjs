@@ -34,14 +34,16 @@
 // answers that library's action, and the library's `<provider>`, which would run at every process start, is removed.
 // An alias is guarded by `START_VIEW_PERMISSION_USAGE`, which only the system holds. A permission is only one whose
 // protection level is `normal`, on `NORMAL_PERMISSIONS` (LLP 1133.031 D12 item 1), which the system grants at install
-// and asks nothing for; a runtime permission comes only from a grant line, which derives its prompt (LLP 1133.002 D6).
+// and asks nothing for. Runtime permissions require a grant line, and some also require use of a module name
+// (LLP 1133.002 D6, LLP 1133.008 D6, LLP 1133.008.000 D5).
 // There is no `<provider>` but a library's removed one, and no `android:process`.
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { grantLines } from './grant-advice.mjs';
+import { grantBeside } from './grant-advice.mjs';
 import { implementationFor, moduleInterfaces } from '../js/bake/src/typescript.mjs';
 import { EXACT_PATHS, androidAuthCallbacks } from './links.mjs';
+import { mavenRepositoryProblems, normalizeMavenRepositories } from './android-maven.mjs';
 
 /** The broadcasts a package's receiver may name: the boot, the package replaced, the clock and zone, the exact-alarm
  * switch (LLP 1133.030 D9). */
@@ -85,8 +87,8 @@ export const mlKitInitializer = bound => defersMlKit(bound) ? ['', `object Exact
 }`] : [];
 
 /** The packages a fragment may make visible (`<queries>`): Health Connect's provider on Android 13 and earlier (LLP
- * 1133.026 D19 item 3). */
-export const QUERY_PACKAGES = new Set(['com.google.android.apps.healthdata']);
+ * 1133.026 D19 item 3) and WeChat for mainland-China Open SDK login (LLP 1133.030 D9, #2828). */
+export const QUERY_PACKAGES = new Set(['com.google.android.apps.healthdata', 'com.tencent.mm']);
 
 /** The service intent actions a fragment may make visible (`<queries>`): speech recognition and synthesis on apps
  * targeting API 30 and later (LLP 1133.012 D12 item 3). */
@@ -128,6 +130,52 @@ export const PRIVATE_ACTIVITY_THEMES = new Map([
   ['translucent', '@style/ExactTranslucent'],
   ['opaque', '@style/ExactLaunch'],
 ]);
+
+/** Closed allow-list of SDK-mandated explicit-component callback roles (LLP 1133.030 D9, #2828).
+ * Each role maps to the `${applicationId}`-prefixed component name the external app starts. */
+export const CALLBACK_ROLES = new Map([
+  ['wechat-entry', 'wxapi.WXEntryActivity'],
+  ['wechat-pay', 'wxapi.WXPayEntryActivity'],
+]);
+
+const CALLBACK_FIELDS = new Set(['role', 'class']);
+const RESERVED_APP_CALLBACK_PREFIXES = /^(?:dev\.exact|android|androidx)\./;
+
+/** Validate `host.android.callbacks` or a bound package's `manifest.callbacks` (LLP 1133.030 D9). */
+export function callbackProblems(list, { owner = null, ownPackage = null } = {}) {
+  const label = owner ? `${owner}: its manifest fragment callbacks` : 'app.json host.android.callbacks';
+  const suffix = ' (LLP 1133.030 D9\'s allow-list)';
+  if (!Array.isArray(list)) return [`${label} is not a list${suffix}`];
+  const problems = [], roles = new Set(), allowed = [...CALLBACK_ROLES.keys()].join(', ');
+  for (const c of list) {
+    if (c == null || typeof c !== 'object' || Array.isArray(c)) { problems.push(`${label} gives a callback that is not an object${suffix}`); continue; }
+    let badKey = false;
+    for (const key of Object.keys(c)) {
+      if (!CALLBACK_FIELDS.has(key)) { problems.push(`${label} gives a callback "${key}", which the list does not allow${suffix}`); badKey = true; }
+    }
+    if (badKey) continue;
+    const role = Object.hasOwn(c, 'role') ? c.role : undefined;
+    const cls = Object.hasOwn(c, 'class') ? c.class : undefined;
+    if (typeof role !== 'string' || !CALLBACK_ROLES.has(role)) {
+      problems.push(`${label} gives callback role ${JSON.stringify(role)}, which is not on the list (${allowed})${suffix}`);
+      continue;
+    }
+    if (roles.has(role)) { problems.push(`${label} declares callback role ${JSON.stringify(role)} twice${suffix}`); continue; }
+    roles.add(role);
+    if (typeof cls !== 'string' || !/^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$/.test(cls)) {
+      problems.push(`${label} gives ${role} an invalid class name ${JSON.stringify(cls)}${suffix}`);
+      continue;
+    }
+    if (ownPackage !== null) {
+      if (!ownPackage || cls.slice(0, cls.lastIndexOf('.')) !== ownPackage) {
+        problems.push(`${label} names ${JSON.stringify(cls)}, not a class in ${ownPackage}${suffix}`);
+      }
+    } else if (RESERVED_APP_CALLBACK_PREFIXES.test(cls)) {
+      problems.push(`${label} names reserved class ${JSON.stringify(cls)}; app callbacks must live outside dev.exact.*, android.*, and androidx.*${suffix}`);
+    }
+  }
+  return problems;
+}
 
 /** An alias's action and category: Android 14's permission-usage entry for Health (LLP 1133.026 D19 item 3). */
 export const ALIAS_ACTIONS = new Set(['android.intent.action.VIEW_PERMISSION_USAGE']);
@@ -183,7 +231,7 @@ function androidPermissionGrant(permission, appDir) {
     }
   }
   hints.sort((a, b) => Number(a.writes) - Number(b.writes) || a.count - b.count || a.grant.localeCompare(b.grant));
-  const lines = grant => grantLines([grant], table)[0].map(line => `\`${line}\``).join(' beside ');
+  const lines = grant => grantBeside(grant, table);
   if (hints.length) return `Use ${lines(hints[0].grant)}${hints[0].writes ? ' with a package call that writes under this grant' : ''}.`;
 
   // The app can install an interface outside Exact. Resolve it as the builder
@@ -314,26 +362,35 @@ export function removeProviderProblems(list, bound = [], source = 'app.json host
   return problems;
 }
 
-/** Validate `host.android` declarations checked outside JSON schema (permissions, backup exclusions, removed providers). */
+/** Validate `host.android` declarations checked outside JSON schema (permissions, backup exclusions, removed providers, callbacks, mavenRepositories). */
 export function androidHostProblems(android, appDir) {
   if (!android || typeof android !== 'object') return [];
   return [
     ...(Array.isArray(android.permissions) ? permissionProblems(android.permissions, appDir) : []),
     ...(Array.isArray(android.backupExclude) ? backupExcludeProblems(android.backupExclude) : []),
     ...(Array.isArray(android.removeProviders) ? removeProviderProblems(android.removeProviders) : []),
+    ...(Array.isArray(android.callbacks) ? callbackProblems(android.callbacks) : []),
+    ...(android.mavenRepositories !== undefined ? mavenRepositoryProblems(android.mavenRepositories) : []),
   ];
 }
 
 /** Native source comparisons use the app's declarations. The installed names come from Gradle's merge. */
-export function androidHostMetadata({ permissions = [], backupExclude = [], removeProviders = [], ...host } = {}) {
+export function androidHostMetadata({ permissions = [], backupExclude = [], removeProviders = [], callbacks = [], mavenRepositories = [], ...host } = {}) {
   const excludes = [...new Map(backupExclude.filter(e => !(e?.domain === BUILTIN_BACKUP_EXCLUDE.domain && e?.path === BUILTIN_BACKUP_EXCLUDE.path))
     .map(e => [`${e.domain}\0${e.path}`, { domain: e.domain, path: e.path }])).values()]
     .sort((a, b) => a.domain.localeCompare(b.domain) || a.path.localeCompare(b.path));
+  const sortedCallbacks = [...callbacks]
+    .filter(c => c && typeof c.role === 'string' && typeof c.class === 'string')
+    .map(c => ({ role: c.role, class: c.class }))
+    .sort((a, b) => a.role.localeCompare(b.role) || a.class.localeCompare(b.class));
+  const repos = normalizeMavenRepositories(mavenRepositories);
   return {
     ...host,
     ...(permissions.length ? { permissions: [...new Set(permissions)].sort() } : {}),
     ...(excludes.length ? { backupExclude: excludes } : {}),
     ...(removeProviders.length ? { removeProviders: [...new Set(removeProviders)].sort() } : {}),
+    ...(sortedCallbacks.length ? { callbacks: sortedCallbacks } : {}),
+    ...(repos.length ? { mavenRepositories: repos } : {}),
   };
 }
 
@@ -435,14 +492,42 @@ function addQueries(queries, list, refuse) {
 
 /** Merge the app's and bound implementations' visibility queries with the packages' application entries.
  * A refused entry names its source. A rationale activity carries the app's privacy policy as meta-data. */
-export function manifestFragment(bound, { privacyPolicy = null, appQueries = [], appRemoveProviders = [] } = {}) {
-  const lines = [], queries = new Set(), names = new Set(), removed = new Set();
+export function manifestFragment(bound, { privacyPolicy = null, appQueries = [], appRemoveProviders = [], appCallbacks = [], applicationId = null } = {}) {
+  const lines = [], queries = new Set(), names = new Set(), removed = new Set(), claimedRoles = new Map();
   let hasWorkManagerService = false;
   if (defersMlKit(bound)) removed.add('com.google.mlkit.common.internal.MlKitInitProvider');
   addQueries(queries, appQueries, (what) => { throw new Error(`app.json host.android.queries: ${what} (LLP 1133.030 D9's allow-list)`); });
   const appRemoved = removeProviderProblems(appRemoveProviders, bound);
   if (appRemoved.length) throw new Error(appRemoved.join('\n'));
   for (const p of appRemoveProviders) removed.add(p);
+  const addCallbacks = (list, owner, ownPackage) => {
+    const ps = callbackProblems(list, { owner, ownPackage });
+    if (ps.length) throw new Error(ps.join('\n'));
+    const label = owner ? `${owner}: its manifest fragment callbacks` : 'app.json host.android.callbacks';
+    for (const c of list) {
+      if (claimedRoles.has(c.role)) throw new Error(`${label} claims callback role ${JSON.stringify(c.role)}, already claimed by ${claimedRoles.get(c.role)} (LLP 1133.030 D9's allow-list)`);
+      claimedRoles.set(c.role, owner ?? 'app.json host.android.callbacks');
+      const suffix = CALLBACK_ROLES.get(c.role);
+      const callbackPlaceholder = `\${applicationId}.${suffix}`;
+      const resolvedCallback = applicationId ? `${applicationId}.${suffix}` : callbackPlaceholder;
+      const direct = !!applicationId && c.class === resolvedCallback;
+      if (names.has(c.class)) throw new Error(`${label} declares ${c.class} twice (LLP 1133.030 D9's allow-list)`);
+      names.add(c.class);
+      if (!direct) {
+        if (names.has(resolvedCallback)) throw new Error(`${label} declares ${resolvedCallback} twice (LLP 1133.030 D9's allow-list)`);
+        names.add(resolvedCallback);
+        lines.push(
+          `        <activity android:name="${c.class}" android:exported="false" android:launchMode="singleTask" android:taskAffinity="\${applicationId}" android:theme="@style/ExactTranslucent" android:excludeFromRecents="true" android:allowTaskReparenting="false" tools:node="replace" />`,
+          `        <activity-alias android:name="${callbackPlaceholder}" android:targetActivity="${c.class}" android:exported="true" tools:node="replace" />`,
+        );
+      } else {
+        lines.push(
+          `        <activity android:name="${callbackPlaceholder}" android:exported="true" android:launchMode="singleTask" android:taskAffinity="\${applicationId}" android:theme="@style/ExactTranslucent" android:excludeFromRecents="true" android:allowTaskReparenting="false" tools:node="replace" />`,
+        );
+      }
+    }
+  };
+  if (appCallbacks != null && (!Array.isArray(appCallbacks) || appCallbacks.length)) addCallbacks(appCallbacks, null, null);
   const car = carAppService(bound);
   if (car) {
     names.add(car.name);
@@ -483,7 +568,8 @@ export function manifestFragment(bound, { privacyPolicy = null, appQueries = [],
         for (const p of list) removed.add(p);
         continue;
       }
-      if (!Object.hasOwn(FIELDS, kind)) refuse(`names "${kind}"; only ${[...Object.keys(FIELDS), 'carAppService', 'permissions', 'backupExclude', 'removeProviders'].join(', ')} are allowed`);
+      if (kind === 'callbacks') { addCallbacks(list, who, own); continue; }
+      if (!Object.hasOwn(FIELDS, kind)) refuse(`names "${kind}"; only ${[...Object.keys(FIELDS), 'carAppService', 'permissions', 'backupExclude', 'removeProviders', 'callbacks'].join(', ')} are allowed`);
       if (!Array.isArray(list)) refuse(`has ${kind} that is not a list`);
       for (const c of list) {
         for (const key of Object.keys(c ?? {})) if (!FIELDS[kind].has(key)) refuse(`gives a ${ONE[kind]} "${key}", which the list does not allow`);
@@ -633,17 +719,30 @@ export function withAppLinks(fragment, filters = []) {
   if (!filters.length) return fragment;
   const group = (allow, data) => [`                <uri-relative-filter-group${allow ? '' : ' android:allow="false"'}>`, `                    <data ${data} />`, '                </uri-relative-filter-group>'];
   const pathData = (p) => p.endsWith(EXACT_PATHS) ? `android:pathPrefix="${escape(p)}"` : `android:path="${escape(p)}"`;
-  const lines = filters.flatMap(({ host, pathPrefix, exclude, allow }) => [
-    '            <intent-filter android:autoVerify="true">',
-    '                <action android:name="android.intent.action.VIEW" />',
-    '                <category android:name="android.intent.category.DEFAULT" />',
-    '                <category android:name="android.intent.category.BROWSABLE" />',
-    '                <data android:scheme="https" />',
-    `                <data android:host="${escape(host)}" />`,
-    ...(pathPrefix ? [`                <data android:pathPrefix="${escape(pathPrefix)}" />`] : []),
-    ...(exclude.length ? [...exclude.flatMap((p) => group(false, pathData(p))), ...group(true, `android:pathPrefix="${escape(allow)}"`)] : []),
-    '            </intent-filter>',
-  ]);
+  const lines = filters.flatMap(({ host, pathPrefix, pathPrefixes = [], paths = [], exclude, allow, allowPrefixes = [], allowPaths = [] }) => {
+    const outer = [
+      ...(pathPrefix ? [`                <data android:pathPrefix="${escape(pathPrefix)}" />`] : []),
+      ...pathPrefixes.map((p) => `                <data android:pathPrefix="${escape(p)}" />`),
+      ...paths.map((p) => `                <data android:path="${escape(p)}" />`),
+    ];
+    const groups = exclude.length ? [
+      ...exclude.flatMap((p) => group(false, pathData(p))),
+      ...(allow ? group(true, `android:pathPrefix="${escape(allow)}"`) : []),
+      ...allowPrefixes.flatMap((p) => group(true, `android:pathPrefix="${escape(p)}"`)),
+      ...allowPaths.flatMap((p) => group(true, `android:path="${escape(p)}"`)),
+    ] : [];
+    return [
+      '            <intent-filter android:autoVerify="true">',
+      '                <action android:name="android.intent.action.VIEW" />',
+      '                <category android:name="android.intent.category.DEFAULT" />',
+      '                <category android:name="android.intent.category.BROWSABLE" />',
+      '                <data android:scheme="https" />',
+      `                <data android:host="${escape(host)}" />`,
+      ...outer,
+      ...groups,
+      '            </intent-filter>',
+    ];
+  });
   return onMainActivity(fragment, lines);
 }
 
@@ -698,4 +797,19 @@ export function androidLibraryArgs(app, bound, uses, env, liveVideo = false) {
   return [...composeArgs(uses, app.dir, bound, env), ...(uses.includes('video') || liveVideo ? ['-Pvideo=1'] : []),
     ...(uses.includes('videoPictureInPicture') || liveVideo ? ['-PvideoPictureInPicture=1'] : []),
     ...(systemWidgets(app.manifest).length ? ['-Pwidgets=1'] : []), `-PcarAppService=${carAppService(bound)?.name ?? ''}`];
+}
+
+/** A changed manifest needs a new bake. Once it matches, every ABI must agree before Gradle signs the package. */
+export function assembleWithManifestPermissions(gradle, task, {names, mergedPermissions, bakes, analysis}) {
+  const manifest = ':app:writeReleaseManifestPermissions';
+  if (!gradle([manifest])) return false;
+  if (mergedPermissions() !== names || analysis) return undefined;
+  for (const {compat} of bakes) {
+    if (JSON.stringify(compat.inputs.androidLinked?.permissions) !== names) {
+      throw new Error(`Android permissions for ${compat.target} differ from the merged manifest; rebuild before signing`);
+    }
+  }
+  if (!gradle([manifest, task])) return false;
+  if (mergedPermissions() !== names) throw new Error('Android manifest permissions changed during packaging; rebuild the APK');
+  return true;
 }

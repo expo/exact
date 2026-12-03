@@ -303,9 +303,14 @@ export let Pres = null,
   Presence = null,
   Present = null,
   Leave = null,
-  // shared.js, loaded with presence-glue.js, runs the commits that hand on a shared element's name in a view transition
-  // (LLP 1013.000 D7)
+  // shared.js runs a commit's tree update in a view transition (LLP 1013.000 D7), in a plan that links it (`useShared`)
   Sh = null;
+let loadShared = null;
+/** Link shared.js, which then loads with the presence piece: for a plan that names a `sharedElement`, declares a
+ * route's own entrance or exit, or calls `startViewTransition()` (emit.rs). No other plan's commits need it. */
+export function useShared() {
+  loadShared = () => import('./shared.js').then(m => { Sh = m; });
+}
 /** The after-paint pieces on their way (the agent waits for them before an
  * operation, as glue.js's `agentSettled` waits for `pieces.pending()`). */
 export const pieces = () =>
@@ -336,12 +341,7 @@ export function pr(e) {
   Presence = new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
     .then(() => {
       globalThis.exact ??= {};
-      return Promise.all([
-        import('./presence-glue.js'),
-        import('./shared.js').then(m => {
-          Sh = m;
-        }),
-      ]);
+      return Promise.all([import('./presence-glue.js'), loadShared?.()]);
     })
     .then(() => {
       const x = globalThis.exact;
@@ -669,6 +669,7 @@ export function input() {
       });
       // the stack as it stands, for the focus to follow (LLP 1115.000 D4.2)
       Input.arrive();
+      Input.replayShortcuts?.(x.keys?.() ?? []);
     }), err => say(`input: ${err.message}`)).finally(() => inflight.n--));
 }
 // A view leaving with its exit animation stays where it was until it ends

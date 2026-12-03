@@ -292,6 +292,18 @@ fn bound_font_smoothing_writes_the_prefixed_property() {
     assert!(writes[1].map.unwrap().contains("grayscale"));
 }
 
+/// LLP 1093 §5: bound `box-decoration-break` writes both the `-webkit-` and
+/// unprefixed CSS properties.
+#[test]
+fn bound_box_decoration_break_writes_both_spellings() {
+    let writes = style_writes(StyleId::BoxDecorationBreak as u16, false, true).unwrap();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0].name, "-webkit-box-decoration-break");
+    assert_eq!(writes[0].map, None);
+    assert_eq!(writes[1].name, "box-decoration-break");
+    assert_eq!(writes[1].map, None);
+}
+
 /// The write of `property` on the node with test id `v` in `view`, a view
 /// line under `state s = ""`.
 fn bound_write(view: &str, property: &str) -> String {
@@ -806,7 +818,7 @@ fn svg_children_emit_basic_clip_css_on_both_web_targets() {
 
 #[test]
 fn llp_1123_rows_write_nothing_on_the_js_target() {
-    // @ref LLP 1123 D17 — not CSS, and not written until the web's owners, as on the web host
+    // @ref LLP 1123 D17 — the forms the browser has no counterpart for, as on the web host
     let prefixes = [
         "SafeAreaIgnore",
         "AdditionalSafeArea",
@@ -865,4 +877,39 @@ fn a_class_that_writes_opacity_carries_the_dim_exclusion_marker() {
         .collect();
     // A bound opacity is the element's own style, which the dim check reads directly.
     assert_eq!(marked, ["opaque", "faded"]);
+}
+
+/// The static tree holds no bound `popover`, so its node's implied position
+/// (LLP 1074 T1) is asked for as a popover's; a box that binds none keeps
+/// `position: relative`.
+#[test]
+fn a_bound_popovers_implied_position_is_written_as_a_popovers() {
+    let plan = contract::compile(
+        r#"component App
+  state on = false
+  view
+    column
+      column id="drawer" popover=(on ? some("auto") : none) backdrop-filter="blur(8px)" testId="drawer"
+        view position="absolute" top=8 right=8 width=20 height=20
+      column id="placed" popover=(on ? some("auto") : none) position="relative" backdrop-filter="blur(8px)" testId="placed"
+        view position="absolute" top=8 right=8 width=20 height=20
+      column backdrop-filter="blur(8px)" testId="box"
+        view position="absolute" top=8 right=8 width=20 height=20
+"#,
+    )
+    .unwrap();
+    let sites = crate::emit::Sites::new(&plan).unwrap();
+    let parts = crate::style::project(&plan, &sites, &mut Vec::new()).unwrap();
+    let css = |id: &str| {
+        let part = parts
+            .iter()
+            .flatten()
+            .find(|part| part.props.get("data-testid").map(String::as_str) == Some(id));
+        part.unwrap().css.clone()
+    };
+    let held = "position:var(--exact-popover-position,relative);";
+    assert!(css("drawer").contains(held), "{}", css("drawer"));
+    for id in ["placed", "box"] {
+        assert!(css(id).contains("position:relative;"), "{}", css(id));
+    }
 }

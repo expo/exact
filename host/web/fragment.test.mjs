@@ -14,6 +14,8 @@ class El {
   }
   get id() { return this.attrs.get('id') ?? ''; }
   getAttribute(k) { return this.attrs.get(k) ?? null; }
+  // As an element's: its `data-*` attributes by camel-cased name
+  get dataset() { return Object.fromEntries([...this.attrs].filter(([k]) => k.startsWith('data-')).map(([k, v]) => [k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v])); }
   hasAttribute(k) { return this.attrs.has(k); }
   setAttribute(k, v) { this.attrs.set(k, v); }
   removeAttribute(k) { this.attrs.delete(k); }
@@ -82,13 +84,15 @@ test("the hold while pictures load ends at the app's own scroll, a newer navigat
 test('a page that arrives with no fragment starts each scroller over, and leaves a manual one', () => {
   const r = new El({ navigationKey: '9' }, root);
   r.querySelector = () => null;
-  const plain = new El({}, r), authored = new El({}, r), kept = new El({ scrollRestoration: 'manual' }, r), list = new El({}, r);
-  for (const e of [plain, authored, kept, list]) Object.assign(e, { scrollHeight: 2000, clientHeight: 400, scrollTop: 700 });
+  const plain = new El({}, r), authored = new El({}, r), kept = new El({ 'data-scrollrestoration': 'manual' }, r), list = new El({}, r);
+  const wasmList = new El({ 'data-scrollstart': 'end' }, r);
+  for (const e of [plain, authored, kept, list, wasmList]) Object.assign(e, { scrollHeight: 2000, clientHeight: 400, scrollTop: 700 });
   authored.$scrollTop = 120;
   list.$list = { manual: false, opensAtEnd: true };
   f.arm(root, { top: 9, fragment: '', activation: 20, since: person.personScrolls }, person);
   f.scroll(root, 9, '', log, 20);
-  expect([plain.scrollTop, authored.scrollTop, kept.scrollTop, list.scrollTop, r.aligned]).toEqual([0, 120, 700, 2000, 1]);
+  expect([plain.scrollTop, authored.scrollTop, kept.scrollTop, list.scrollTop, wasmList.scrollTop, r.aligned])
+    .toEqual([0, 120, 700, 2000, 2000, 1]);
   r.isConnected = false;
   root.children.splice(root.children.indexOf(r), 1);
 });
@@ -134,9 +138,10 @@ const wasmProperties = `
 const root = document.getElementById('root'), host = { fragmentTurn: 0 }, presence = {}, views = new Map([[1, document.getElementById('port')]]);
 const retiredViews = new WeakSet(), followedScrolls = new Map(), pendingScrolls = new Map(), lists = new WeakSet();
 const agentMode = false, agentKeepsStore = false, log = () => {};
-const prepareContexts = log, syncMedia = log, refreshSymbols = log, syncLists = log, focusAutofocus = log, positionContexts = log, markScrollDocument = log;
+const prepareContexts = log, syncMedia = log, syncMarkup = log, refreshSymbols = log, syncLists = log, focusAutofocus = log, positionContexts = log, markScrollDocument = log;
 const collections = { restyled: log }, navigation = { project: log, apply: op => history.replaceState({ exact: op.top, id: op.top, url: op.url }, '') };
 const loadAfterPaint = () => import('/fragment.js');
+let headOp = null, headTitle, headAddress; const pageSaid = () => [];
 const viewFor = (_, id) => views.get(id);
 ${glueDeclarations(hostFixtureFile(new URL('./wasm/views.js', import.meta.url), 'utf8'), ['applyProps'])}
 ${glueDeclarations(hostFixtureFile(new URL('./wasm/commit.js', import.meta.url), 'utf8'), ['apply'])}
@@ -182,6 +187,8 @@ async function inBrowser(run, { html = '<!doctype html><main id="root"></main>',
 test('the JS router scrolls after obsolete data, keeps a pending activation through scrollBy, and yields to scrollIntoView', () => inBrowser(async page => {
   expect(await page.evaluate(async () => {
     const rt = await import('/host/web-js/rt.js'), { navigation } = await import('/host/web-js/navigation.js');
+    const { installDocumentScroll } = await import('/host/web-js/document-scroll.js');
+    installDocumentScroll();
     rt.clock.agent = true;
     rt.routes([['home', '/', null, true, false]]);
     const nav = rt.sig(rt.launch('/#moves')), arg = rt.sig(0), replies = [];

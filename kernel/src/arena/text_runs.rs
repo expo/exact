@@ -1,9 +1,11 @@
 //! The text runs a box's leaves make (LLP 1064 D5, LLP 1011.002): their text as shown, their
 //! leaves in order, and a reservation's text.
 
+use std::borrow::Cow;
+
 use super::NodeArena;
-use crate::generated::{FieldSizing, NodeType, PropId, StyleId};
-use crate::text::TextRun;
+use crate::generated::{FieldSizing, NodeType, PropId, StyleId, Visibility};
+use crate::text::{RunRows, TextRun};
 
 impl NodeArena {
     pub(crate) fn reservation_text<'a>(
@@ -11,8 +13,8 @@ impl NodeArena {
         slot: u32,
         text: &'a str,
     ) -> std::borrow::Cow<'a, str> {
-        let rows = crate::text::RunRows::from_rows(self.style(slot), |rows, take| {
-            self.copy_inherited(slot, rows, take)
+        let rows = RunRows::from_rows(self.style(slot), |rows, take| {
+            self.copy_inherited(slot, rows, take);
         });
         rows.hyphens.shown(crate::text::case::shown(
             rows.transform,
@@ -24,8 +26,8 @@ impl NodeArena {
     /// [`Self::text_runs`] at `scale` of their size (a fit's measurement).
     pub(crate) fn text_runs_at<'a>(&'a self, slot: u32, scale: f32, out: &mut Vec<TextRun<'a>>) {
         let start = out.len();
-        let rows = crate::text::RunRows::from_rows(&self.styles[slot as usize], |rows, take| {
-            self.copy_inherited(slot, rows, take)
+        let rows = RunRows::from_rows(&self.styles[slot as usize], |rows, take| {
+            self.copy_inherited(slot, rows, take);
         });
         self.text_runs_after(
             slot,
@@ -37,6 +39,7 @@ impl NodeArena {
             for run in &mut out[start..] {
                 run.style = run.style.scaled(scale);
                 run.edges = run.edges.scaled(scale);
+                run.clone_edges = run.clone_edges.scaled(scale);
             }
         }
     }
@@ -44,7 +47,7 @@ impl NodeArena {
     fn text_runs_after<'a>(
         &'a self,
         slot: u32,
-        rows: crate::text::RunRows,
+        rows: RunRows,
         out: &mut Vec<TextRun<'a>>,
         boundary: &mut crate::text::case::WordBoundary,
     ) {
@@ -120,6 +123,21 @@ impl NodeArena {
                                     out[first].edges.start += edges.start;
                                     let last = out.len() - 1;
                                     out[last].edges.end += edges.end;
+                                    if self.styles[*child as usize].rare.box_decoration_break
+                                        == crate::BoxDecorationBreak::Clone
+                                    {
+                                        for (i, run) in out[first..=last].iter_mut().enumerate() {
+                                            let at = first + i;
+                                            run.clone_edges.start += edges.start;
+                                            run.clone_edges.end += edges.end;
+                                            if at > first {
+                                                run.clone_edges.join_start += edges.start;
+                                            }
+                                            if at < last {
+                                                run.clone_edges.join_end += edges.end;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             // Its alignment reads its parent's font (CSS 2
@@ -129,6 +147,7 @@ impl NodeArena {
                                     text: boundary.inline_box(),
                                     style: rows.style(),
                                     edges: Default::default(),
+                                    clone_edges: Default::default(),
                                     inline: Some(
                                         crate::text::inline_box::inline_image(self, *child)
                                             .reserved,
@@ -212,5 +231,28 @@ impl NodeArena {
                 _ => {}
             }
         }
+    }
+
+    /// [`crate::NodeRef::read_runs`] of the paragraph at `slot`.
+    pub(crate) fn read_runs(&self, slot: u32) -> Vec<Cow<'_, str>> {
+        let (mut runs, mut leaves) = (Vec::new(), Vec::new());
+        self.text_runs(slot, &mut runs);
+        self.text_leaves(slot, &mut leaves);
+        runs.into_iter()
+            .zip(leaves)
+            .map(|(run, leaf)| {
+                if run.inline.is_none() {
+                    return run.text;
+                }
+                let props = self.props(leaf);
+                if props.bool(PropId::AccessibilityElementsHidden) == Some(true)
+                    || self.computed_source(leaf, StyleId::Visibility).visibility
+                        != Visibility::Visible
+                {
+                    return "".into();
+                }
+                props.str(PropId::AccessibilityLabel).unwrap_or("").into()
+            })
+            .collect()
     }
 }

@@ -80,6 +80,14 @@ pub struct CRun {
     pub inline_start: f32,
     /// See `inline_start`.
     pub inline_end: f32,
+    /// Cloned inline-box break insets (`TextRun::clone_edges`, LLP 1093 §5).
+    pub clone_start: f32,
+    /// See `clone_start`.
+    pub clone_end: f32,
+    /// See `clone_start`.
+    pub join_start: f32,
+    /// See `clone_start`.
+    pub join_end: f32,
 }
 
 /// One request, as the callback sees it.
@@ -158,6 +166,10 @@ pub struct CRequest {
     /// first strong character's (`exact_text_paragraph_bases`), `direction`
     /// where it has none; `direction` still resolves alignment.
     pub natural: u8,
+    /// Whether the Markdown source gives its pieces a unitless line height.
+    pub has_markup_line_height_ratio: u8,
+    /// That ratio, resolved at each piece's font size rather than the source's.
+    pub markup_line_height_ratio: f64,
 }
 
 /// What the callback returns.
@@ -250,7 +262,8 @@ pub fn install_fonts(plan: &Plan, runtime: &[String], callback: FontsFn, ctx: *m
             let (name, family) = if let Some(id) = member.family {
                 (plan.str(plan.familie(id).name), Some(plan.familie(id)))
             } else {
-                (member.kind.name(), None)
+                // The catalogue knows a generic by its native kind's name.
+                (member.kind.native().name(), None)
             };
             if family.is_none_or(|f| f.faces.len == 0) {
                 faces.push(CFontFace {
@@ -296,19 +309,15 @@ pub fn install_fonts(plan: &Plan, runtime: &[String], callback: FontsFn, ctx: *m
         })
         .collect();
     for (member, stack) in &runtime_members {
-        let name = &member.name;
-        let generic = !member.quoted
-            && matches!(
-                name.to_ascii_lowercase().as_str(),
-                "system-ui"
-                    | "ui-sans-serif"
-                    | "sans-serif"
-                    | "ui-serif"
-                    | "serif"
-                    | "ui-monospace"
-                    | "monospace"
-                    | "ui-rounded"
-            );
+        // As a compiled member is sent: `-apple-system` under `system-ui`'s name.
+        let kind = (!member.quoted)
+            .then(|| exact_plan::StackMemberKind::generic(&member.name))
+            .flatten();
+        let generic = kind.is_some();
+        let name = match kind {
+            Some(kind) if kind.native() != kind => kind.native().name(),
+            _ => member.name.as_str(),
+        };
         faces.push(CFontFace {
             family: name.as_ptr(),
             family_len: name.len(),
@@ -335,6 +344,7 @@ pub struct CallbackMeasurer {
     time_format: Option<crate::time::TimeFormatFn>,
     field_chrome: Option<crate::control_text::FieldChromeFn>,
     button_measure: Option<crate::control_text::ButtonMeasureFn>,
+    segmented_measure: Option<crate::control_text::SegmentedMeasureFn>,
     measure_revision: Option<std::rc::Rc<std::cell::Cell<u64>>>,
     lines: Option<LinesFn>,
     /// Each inline box's origin (LLP 1011.002 D2), with `ctx`.
@@ -360,6 +370,7 @@ impl CallbackMeasurer {
             time_format: None,
             field_chrome: None,
             button_measure: None,
+            segmented_measure: None,
             measure_revision: None,
             lines,
             inline_boxes: None,
@@ -394,6 +405,10 @@ fn c_run_of(text: &str, run: &exact_kernel::TextRun<'_>) -> CRun {
     CRun {
         inline_start: run.edges.start,
         inline_end: run.edges.end,
+        clone_start: run.clone_edges.start,
+        clone_end: run.clone_edges.end,
+        join_start: run.clone_edges.join_start,
+        join_end: run.clone_edges.join_end,
         ..c_run(text, run.style, run.inline)
     }
 }
@@ -414,6 +429,10 @@ pub(crate) fn c_run(text: &str, style: exact_kernel::TextStyle, inline: Option<I
         box_shift: b.shift,
         inline_start: 0.0,
         inline_end: 0.0,
+        clone_start: 0.0,
+        clone_end: 0.0,
+        join_start: 0.0,
+        join_end: 0.0,
         text: text.as_ptr(),
         len: text.len(),
         font_size: style.font_size,
@@ -492,6 +511,16 @@ impl CallbackMeasurer {
         self
     }
 
+    /// Measure the host's segmented controls with `callback`
+    /// (`TextMeasurer::segmented_size`).
+    pub fn with_segmented_measure(
+        mut self,
+        callback: Option<crate::control_text::SegmentedMeasureFn>,
+    ) -> Self {
+        self.segmented_measure = callback;
+        self
+    }
+
     /// The runtime bumps this when measuring traits change, even if fonts do not.
     pub(crate) fn with_measure_revision(
         mut self,
@@ -542,6 +571,14 @@ impl CallbackMeasurer {
             &owned
         };
         let shapes = crate::textflow::Shapes::new(request.exclusions);
+        let markup = request.paragraph.markup == exact_kernel::Markup::Markdown;
+        let ratio = match (
+            markup,
+            request.runs.first().map(|run| run.style.line_height),
+        ) {
+            (true, Some(exact_kernel::LineHeight::Number(n))) => Some(n),
+            _ => None,
+        };
         let c = CRequest {
             view: stamp.map_or(0, ParagraphStamp::view),
             node_index: stamp.map_or(0, |s| s.owner().index),
@@ -569,7 +606,7 @@ impl CallbackMeasurer {
             direction: request.paragraph.direction as u8,
             exclusions: shapes.flat.as_ptr(),
             exclusion_count: shapes.flat.len(),
-            markup: u8::from(request.paragraph.markup == exact_kernel::Markup::Markdown),
+            markup: u8::from(markup),
             text_indent: request.paragraph.text_indent,
             hyphens: c_hyphens(request.paragraph.hyphens),
             lang: self.language.as_ptr(),
@@ -583,6 +620,8 @@ impl CallbackMeasurer {
             faces: request.atoms.faces.as_ptr(),
             faces_len: request.atoms.faces.len(),
             natural: u8::from(request.paragraph.natural),
+            has_markup_line_height_ratio: u8::from(ratio.is_some()),
+            markup_line_height_ratio: ratio.unwrap_or_default(),
         };
         // The one foreign call: the app's function, with the structs above
         // alive for its duration and read-only.
@@ -662,6 +701,11 @@ impl TextMeasurer for CallbackMeasurer {
     ) -> Option<exact_kernel::ButtonMeasure> {
         self.button_measure
             .map(|f| crate::control_text::button_measure(f, self.ctx, request))
+    }
+
+    fn segmented_size(&mut self, request: &exact_kernel::SegmentedRequest) -> Option<(f32, f32)> {
+        let f = self.segmented_measure?;
+        crate::control_text::segmented_size(f, self.ctx, request)
     }
 
     fn symbol_size(&mut self, request: &exact_kernel::SymbolRequest<'_>) -> Option<(f32, f32)> {

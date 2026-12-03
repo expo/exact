@@ -16,11 +16,11 @@ extension NodeView {
     package override var accessibilityLabel: String? {
         get {
             let said = super.accessibilityLabel
-            if said?.isEmpty ?? true, isTableCellElement { return accessibleText }
-            guard said?.isEmpty ?? true, actsAsButton, !isNativeButton, authoredLabel == nil else { return said }
+            if said?.isEmpty ?? true, isTableCellElement { return spokenContent }
+            guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
             return onlySymbol?.image?.accessibilityLabel ?? said
         }
-        set { super.accessibilityLabel = newValue }
+        set { super.accessibilityLabel = newValue; if newValue != nil { a11yTouched = true } }
     }
     /// Its one shown symbol, when it holds no words and no other picture.
     private var onlySymbol: UIImageView? {
@@ -59,76 +59,6 @@ extension NodeView {
     }
     #endif
 
-    /// Its words: the text it shows, its descendants' joined.
-    package var accessibleText: String { contentText(naming: false) }
-    package var exposedText: String { contentText(naming: false, exposedOnly: true) }
-    package var exposedContentName: String { contentText(naming: true, exposedOnly: true) }
-    /// `naming`: accname's name from content (step 2F), in which a
-    /// descendant's own label stands for its content, so a labelled image
-    /// inside a link counts in the link's name, as on the web.
-    /// `unshown`: the words of a subtree CSS or `aria-hidden` hides are read
-    /// too, which only an explicit reference to it asks for (`labelledBy`).
-    private func contentText(naming: Bool, unshown: Bool = false, exposedOnly: Bool = false) -> String {
-        if !exposedOnly || accessibilityExposed {
-            // A Markdown text reads as the words it draws, its syntax hidden (LLP 1045,
-            // "Accessibility"), each inline atom its accessible name (LLP 1045.000 D8).
-            if let text = props["text"], props["markup"] == "markdown", let plain = MarkdownLink.installed?.plain(text, range: nil, atoms: props["atoms"] ?? "", faces: props["atomFaces"] ?? "", spoken: true) { return plain }
-            if let text = props["text"] { return text }
-            // A native button's children are its face, not views (LLP 1069.011 D5),
-            // read from the kernel, current on its first batch (LLP 1069.011.000 D1).
-            if isNativeButton { return face?.title ?? "" }
-            if isParagraph { return visibleParagraphText }
-        }
-        // accname step 2A: a child that is not rendered, or is `aria-hidden`, names
-        // nothing (habits F16: a tab's icon glyph). One the host hides still
-        // names: a native control draws its words (a grouped list's sections,
-        // a segmented control's tabs).
-        let children = childNodes.filter { unshown || !$0.leftOut }
-        return children.compactMap { child in
-            let words: String
-            if naming, !exposedOnly || child.accessibilityExposed, let label = child.authoredLabel {
-                words = label
-            } else {
-                words = child.contentText(naming: naming, unshown: unshown, exposedOnly: exposedOnly)
-            }
-            return words.isEmpty ? nil : words
-        }.joined(separator: " ")
-    }
-    /// Not rendered (`display: none`) or left out of the accessibility tree (`aria-hidden`).
-    private var leftOut: Bool { style["display"]?.string == "none" || props["accessibilityElementsHidden"] == "true" }
-    /// HTML ID references split at the five ASCII whitespace bytes, even before a combining mark.
-    package static func idRefs(_ names: String) -> [String] {
-        names.utf8.split { $0 == 0x20 || $0 == 0x09 || $0 == 0x0a || $0 == 0x0c || $0 == 0x0d }
-            .map { String(decoding: $0, as: UTF8.self) }
-    }
-    /// Its `aria-labelledby` text, else its `aria-label`, unless empty
-    /// (accname: an empty label names nothing).
-    package var authoredLabel: String? { labelledBy ?? props["accessibilityLabel"].flatMap { $0.isEmpty ? nil : $0 } }
-    /// accname's step 2B (ledger2 Rough 3): the text of the elements
-    /// `aria-labelledby` names, in order — each by its own label or content,
-    /// never its own `aria-labelledby`, as accname does not recurse. An
-    /// element that is itself hidden, or is inside a hidden one, still names:
-    /// all its words are read, shown or not (step 2A's exception for a hidden
-    /// node the relation references directly). Hidden by CSS or `aria-hidden`,
-    /// never by a host that draws the element some other way.
-    var labelledBy: String? { referencedLabel(props["accessibilityLabelledBy"]) }
-    func referencedLabel(_ refs: String?) -> String? {
-        guard let refs, let presenter else { return nil }
-        let text = Self.idRefs(refs).compactMap { ref -> String? in
-            guard let id = presenter.chrome.accessibilityID(ref), let named = presenter.textHost(id) else { return nil }
-            let run = presenter.inlineText(id)
-            if let label = (run?.props ?? named.props)["accessibilityLabel"], !label.isEmpty { return label }
-            let hidden = sequence(first: named as PlatformView, next: \.superview).contains { ($0 as? NodeView)?.leftOut == true }
-            if let run {
-                let source = named.inlineText.lazy.filter(\.paints).map(\.text).joined() as NSString
-                if hidden || run.hidden || presenter.inlineHiddenFromAccessibility(run) { return source.substring(with: run.range) }
-                return named.visibleInlineText(in: run.range, source: source)
-            }
-            return named.contentText(naming: false, unshown: hidden)
-        }.filter { !$0.isEmpty }.joined(separator: " ")
-        return text.isEmpty ? nil : text
-    }
-    package var accessibleName: String { authoredLabel ?? contentText(naming: true) }
     #if !os(macOS)
     /// Referenced labels can arrive or disappear without an image props update.
     func updateImageAccessibility() {
@@ -173,6 +103,12 @@ extension NodeView {
         let menuItem = false
         #endif
         return kind == "button" || (kind == "view" || kind == "native") && (["button", "link", "checkbox", "radio", "switch"].contains(props["accessibilityRole"] ?? "") || menuItem)
+    }
+    /// Named as a button is, by its label or else its content. A plain grip is
+    /// named whether or not its list takes its keys; a native button's control
+    /// is its accessibility element (LLP 1069.011 D4).
+    var usesButtonName: Bool {
+        (actsAsButton || props["accessibilityRole"] == "button" || isPlainReorderGrip) && !isNativeButton
     }
     /// ARIA's menu item roles, each AppKit's `AXMenuItem` (Core-AAM).
     static let menuItemRoles: Set<String> = ["menuitem", "menuitemcheckbox", "menuitemradio"]
@@ -278,7 +214,7 @@ extension NodeView {
         // `aria-hidden` in the authored tree, which a node UIKit holds in
         // another container (a bar's hosted item, LLP 1141.004 D3; a painted
         // popover) still has above it.
-        return accessibilityVisible && !authoredLine.contains { $0.props["accessibilityElementsHidden"] == "true" }
+        return accessibilityVisible && !authoredAriaHidden
         #endif
     }
     #if os(macOS)
@@ -378,9 +314,11 @@ extension NodeView {
         let description = accessibleDescription
         #if os(macOS)
         // A control's typed values are what AppKit serves its cell.
-        let target: NSView = field ?? presenter?.controls.controls[id] ?? textArea as NSView? ?? self
+        let control = presenter?.controls.controls[id]
+        let target: NSView = field ?? control ?? textArea as NSView? ?? self
         let required = props["accessibilityRequired"] == "true"
-        let enabled = !disabled && !ariaUnavailable
+        // A control a hatch disabled reads disabled, as AppKit reports one.
+        let enabled = !disabled && !ariaUnavailable && control?.isEnabled != false
         if target === self {
             // The host owns these values on the node; native controls still
             // read their cell's values below.
@@ -577,7 +515,8 @@ extension NodeView {
                   declaresActions,
                   hasReferencedAction() || lastAccessibilityWrite.actionGroup {
             setAccessibilityElement(true)
-            if accessibilityRole() != .group { setAccessibilityRole(.group) }
+            // The stored role: both of this view's own getters answer button for a grip.
+            if super.accessibilityAttributeValue(.role) as? String != NSAccessibility.Role.group.rawValue { setAccessibilityRole(.group) }
             lastAccessibilityWrite.actionGroup = true
             let name = accessibleName
             if accessibilityLabel() != name { setAccessibilityLabel(name) }
@@ -815,12 +754,13 @@ extension NodeView {
             if let title = face.title, face.symbol == nil { return .title(title) }
             return nil
         }
-        let children = childNodes
-        // An `aria-hidden` child (an icon glyph) is drawn but not named: no
-        // segment shows one thing and is named another (habits F16).
+        // A child leaving keeps its place for its exit, but shows in no segment
+        let children = stayingChildNodes
+        // An `aria-hidden` child (an icon glyph) is drawn and not named, and a title read from
+        // the tab's texts leaves it out: the authored rendering stays (habits F16).
         if children.contains(where: { $0.props["accessibilityElementsHidden"] == "true" }) { return nil }
         if children.count == 1, children[0].kind == "image" { return .image(children[0]) }
-        let text = accessibleText
+        let text = drawnContent(staying: true)
         guard !children.isEmpty, !text.isEmpty, children.allSatisfy(\.isParagraph) else { return nil }
         return .title(text)
     }
@@ -841,7 +781,7 @@ extension Presenter {
     /// name is read from content.
     func prepareAccessibility(_ node: NodeView) -> Bool {
         guard node.livePoliteness == nil, node.props["autofocus"] != "true" else { return false }
-        guard !(node.actsAsButton || node.props["accessibilityRole"] == "button") || node.isNativeButton else { return false }
+        guard !node.usesButtonName else { return false }
         node.applyFormAccessibility()
         return true
     }
@@ -922,17 +862,18 @@ extension Presenter {
         }
         for node in nodes {
             node.applyFormAccessibility()
-            // A native button's control is its accessibility element (LLP 1069.011 D4).
-            if (node.actsAsButton || node.props["accessibilityRole"] == "button") && !node.isNativeButton {
+            if node.usesButtonName {
                 #if os(macOS)
                 let name = node.accessibleName
                 if node.accessibilityLabel() != name { node.setAccessibilityLabel(name) }
+                node.lastAccessibilityWrite.hasButtonName = true
                 #else
                 node.accessibilityLabel = node.accessibleName
+                node.a11yTouched = true
                 #endif
             }
             if let live = node.livePoliteness {
-                let text = node.accessibleText
+                let text = node.spokenContent
                 if node.liveSpeaks(text, launching: launchAutofocusPending) {
                     #if os(macOS)
                     NSAccessibility.post(element: node.liveAnnouncementView ?? node.paragraphOwner, notification: .announcementRequested,
@@ -1234,10 +1175,10 @@ extension Presenter {
     #endif
 }
 
-/// A restart with carried state (a dev reload, a delivered update) replaces
-/// every view. Focus follows the focused node's place in the runner's tree —
-/// its index among its siblings at each level, and its type — and the
-/// restarted tree autofocuses nothing; a node mounted later still may.
+/// A restart with carried state (a dev reload, a delivered update) that keeps
+/// its views, as on macOS, keeps the focus with them (LLP 1029.000.002 D6).
+/// One that replaces every view puts the focus back at the focused node's place
+/// in the runner's tree: its index among its siblings at each level, and its type.
 struct FocusPlace: Equatable {
     let path: [Int]
     let type: String
@@ -1312,11 +1253,16 @@ extension Presenter {
         }
     }
 
-    func restoreFocus(_ kept: FocusPlace?, tree json: String) {
-        // A restart that finds a focus ends the launch autofocus. One that finds none before the release leaves it pending.
-        if kept != nil { launchAutofocusReleased = true }
+    /// `autofocus` does not run at a restart, whether its views are new or kept (LLP 1029.000.002 D6); a node
+    /// mounted later still may. A restart that finds a focus ends a pending launch autofocus too, even when
+    /// that focus is lost with its view. One that finds none leaves it pending.
+    func restarted(foundFocus: Bool) {
+        if foundFocus { launchAutofocusReleased = true }
         if launchAutofocusReleased { for node in views.values where node.props["autofocus"] == "true" { autofocusProcessed.insert(ObjectIdentifier(node)) } }
-        guard let kept, let id = FocusTree(json)?.view(at: kept), let node = views[id], node.accessibilityVisible,
+    }
+
+    func restoreFocus(_ kept: FocusPlace, tree json: String) {
+        guard let id = FocusTree(json)?.view(at: kept), let node = views[id], node.accessibilityVisible,
               !node.disabled, node.bounds.width > 0, node.bounds.height > 0 else { return }
         #if os(macOS)
         let target = keyView(of: node)
@@ -1401,12 +1347,21 @@ extension Agent {
         var reply = reply
         reply["pending"] = pendingRequests()
         let focus = (stateSections()["focus"] as? [String: Any])?["logical"] as? Int
+        #if os(macOS)
+        // Under a full-screen route's cover nothing else is a target (LLP 1115.002 D7.6).
+        let hasCover = presenter.navigation.stackSplit.blockingCoverPane != nil
+        #endif
         #if os(iOS) || os(tvOS)
         // A header node the navigation bar leaves out (LLP 1116 D2).
         let unshown = presenter.navigation.unshownByBar()
         #endif
         reply["nodes"] = (reply["nodes"] as? [[String: Any]] ?? []).map { row in
-            var row = row
+            var row = editorValued(row)
+            #if os(macOS)
+            if hasCover, let id = row["id"] as? Int, let node = presenter.textHost(UInt32(id)), presenter.coverBlocks(node) {
+                row["inactive"] = true
+            }
+            #endif
             if let id = row["id"] as? Int, let node = presenter.views[UInt32(id)] {
                 row["focused"] = focus == id
                 if row["type"] as? String == "NativeView" {

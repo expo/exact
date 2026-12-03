@@ -2,6 +2,25 @@
 use super::*;
 
 impl<D: DataSource> Host<D> {
+    /// Fill `out` with the event kinds `view` handles, reusing its buffer.
+    pub(super) fn handlers_into(&self, view: ViewId, out: &mut Vec<EventKind>) {
+        out.clear();
+        let Some(node) = self
+            .runner
+            .plan_site_of(view)
+            .filter(|_| self.runner.kernel().node(view).is_some())
+        else {
+            return;
+        };
+        let plan = self.runner.plan();
+        out.extend(
+            plan.node(node)
+                .handlers
+                .iter()
+                .map(|h| plan.handler(h).event),
+        );
+    }
+
     /// [`crate::link::TurnMotion`]'s commit: what Core Animation can play
     /// of the motion a commit's sync started, and the rest resampled.
     pub(crate) fn lower_committed_motion(&mut self, sync: &MotionSync) {
@@ -61,18 +80,13 @@ impl<D: DataSource> Host<D> {
         // A commit that changed no node cannot move a route's overflow; marking
         // it would wake a reply pump after every firing of an idle timer.
         self.route_overflow.dirty |= receipts.iter().any(|t| !unchanged(&t.receipt));
-        let bulk_handlers = (receipts
-            .iter()
-            .map(|t| t.receipt.created.len())
-            .sum::<usize>()
-            > 1)
-        .then(|| self.runner.handlers());
         self.close_new_top_layer(receipts);
         if receipts.iter().any(|t| !unchanged(&t.receipt)) {
             self.prepare_flat(&mut batch);
         }
         let mut repaint = Vec::new();
         let mut omitted_gone = IdSet::default();
+        let mut handlers = Vec::new();
         for t in receipts {
             let r = &t.receipt;
             // Flights capture their leavers before an exit takes them
@@ -110,10 +124,7 @@ impl<D: DataSource> Host<D> {
             for key in &r.created {
                 if let Some(node) = self.runner.kernel().node_by_key(*key) {
                     let id = node.id;
-                    let handlers = bulk_handlers.as_ref().map_or_else(
-                        || self.runner.handlers_of(id),
-                        |all| all.get(&id).cloned().unwrap_or_default(),
-                    );
+                    self.handlers_into(id, &mut handlers);
                     self.create(id, &handlers, &mut batch);
                 }
             }
@@ -213,23 +224,22 @@ impl<D: DataSource> Host<D> {
         self.repaint_renewed(&repaint, &mut batch);
         let seek = self.engine.advance(self.engine_time(self.now_ms));
         debug_assert!(seek.is_ok(), "the clock never runs backwards here");
-        // A route the commits show in place of another waits for the block its host gives it once the platform has
-        // placed its controller, so it is laid out once, in that block (LLP 1123, "A route in place of another")
+        // A route the commits show in place of another, or present, waits for the block its host gives it once the
+        // platform has placed its controller, so it is laid out once, in that block (LLP 1123, "A route in place of
+        // another", "a presented owner waits for its block")
         if !receipts.is_empty() {
-            let keys = |pick: fn(&CommitReceipt) -> &Vec<NodeKey>| {
-                receipts
-                    .iter()
-                    .flat_map(|t| pick(&t.receipt).iter().copied())
-                    .collect::<Vec<_>>()
-            };
-            let (created, touched) = (keys(|r| &r.created), keys(|r| &r.touched));
-            self.runner.kernel_mut().hold_in_place(&created, &touched);
+            let created: Vec<NodeKey> = (receipts.iter())
+                .flat_map(|t| t.receipt.created.iter().copied())
+                .collect();
+            self.runner.kernel_mut().hold_in_place(&created);
+            self.runner.kernel_mut().hold_presented(&created);
         }
-        // An advance, a list's feedback or an action whose commits changed no
-        // node (state nothing shows; a `sent` reader answered at each MIDI
-        // message's time, LLP 1125 D6, read by nothing on screen; a scroll
-        // that mounted no row) lays out only what such a commit can move
-        // (`inert_layout`), not a whole layout and paint order walk.
+        // An advance, a list's feedback, an action, a pump of replies or a
+        // module's event whose commits changed no node (state nothing shows;
+        // a `sent` reader answered at each MIDI message's time, LLP 1125 D6,
+        // read by nothing on screen; a scroll that mounted no row) lays out
+        // only what such a commit can move (`inert_layout`), not a whole
+        // layout and paint order walk.
         let inert = self.inert_entry && receipts.iter().all(|t| unchanged(&t.receipt));
         let layout_error = if height_target_error.is_some() {
             self.layout_owed = true;
@@ -252,13 +262,19 @@ impl<D: DataSource> Host<D> {
         if let Some(canvas) = self.turn.canvas {
             (canvas.turn)(self, &mut batch);
         }
-        for s in self.runner.take_surface_updates() {
-            batch.surface(&s);
+        let surfaces = self.runner.take_surface_updates();
+        if !self.holds_told.quit_drain {
+            for s in surfaces {
+                batch.surface(&s);
+            }
         }
         // The capabilities the actions called, after their commits, in order.
         self.emit_router(&mut batch);
-        for c in self.runner.take_commands() {
-            batch.command(&c.name, &c.args, c.source);
+        let commands = self.runner.take_commands();
+        if !self.holds_told.quit_drain {
+            for c in commands {
+                batch.command(&c.name, &c.args, c.source);
+            }
         }
         batch.timed(&mut self.runner, false);
         (batch, error.or(layout_error))

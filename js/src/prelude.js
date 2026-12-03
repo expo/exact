@@ -11,7 +11,7 @@
 (function (global) {
   "use strict";
   // (op, a, b) -> string | undefined, js/src/door.rs's ops: 1 a request, 2-4 and 18-20 the store, 5 storage,
-  // 6 native, 7 pure, 8 secure randomness drawn, 9/10 canvas, 11 the agent's random bytes, 12 auth, 13 a journal line,
+  // 6 native, 7 pure, 8 secure randomness drawn, 9/10 canvas, 11 the agent's random bytes, 12 auth and a render's locale, 13 a journal line,
   // 16 a request withdrawn unsent, 21 the runner's clock as the call began, 22 module work's state (module-work.js), 23
   // a handed-out request the app aborted, 27 a native request/call id, 28 a setting's value from the launch (launch.js).
   var host = global.__exact_host;
@@ -45,14 +45,12 @@
   var tracker = global.HermesInternal;
   time.virtualClock(
     tracker,
-    function (kind) {
-      return host(30, kind || "wall", "");
-    },
+    function (kind) { return host(30, kind || "wall", ""); },
     host(12, "bake", "") === "1",
-    function () {
-      return overlaying;
-    }
+    function () { return overlaying; },
+    tracker ? host(12, "timeZone", "") : undefined
   );
+  if (tracker && host(12, "locale", "") !== undefined) global.__exact_locale = function () { return host(12, "locale", ""); };
   // What the runtime itself says through `console`: natively a line that is
   // not the app's, so no host writes it to the platform's log
   // (js/src/console.js, LLP 1027.009 D1); in a browser realm, its console.
@@ -401,7 +399,7 @@
       },
     })
   );
-  var responses = binary.responses(blobHelpers),
+  var responses = binary.responses(blobHelpers, function () { return host(12, "locale", "") === undefined; }),
     Response = responses.Response,
     hostReply = responses.reply,
     hostHeaders = responses.headers;
@@ -712,7 +710,7 @@
         if (p.call === call && p.claimed && !p.module) inFlight = true;
       });
       if (moduleWide && inFlight) return JSON.stringify({ tag: 1, call: call.id, ticket: 0, waiting: true });
-      if (call.status === "done") handSocketOps(call);
+      if (call.socketOps) handSocketOps(call);
       try {
         var body =
           call.status === "done"
@@ -944,8 +942,12 @@
         e = new Error(SOCKET_AND_FETCH);
       }
       // A refused socket mutation makes no fetch later either: its
-      // continuation's are refused as the second effect.
-      if (call.socketOps) call.socketConflict = true;
+      // continuation's are refused as the second effect. Hand discarded staged
+      // ops so the runner latches any socket whose accepted data frames were dropped (#3003).
+      if (call.socketOps) {
+        call.socketConflict = true;
+        handSocketOps(call);
+      }
       call.socketOps = null;
       call.status = "failed";
       call.error = e;
@@ -1136,14 +1138,7 @@
         lastEventId: "",
         coalesced: 0,
       };
-    else if (o.message)
-      event = {
-        type: o.message.event || "message",
-        data: binary.messageData(o.message),
-        lastEventId: o.message.id,
-        coalesced: o.message.coalesced,
-        protocol: o.message.protocol,
-      };
+    else if (o.message) event = binary.messageEvent(o.message);
     else if (o.closed)
       event = {
         type: "close",
@@ -1213,7 +1208,7 @@
         : null;
     var turn = (mapping =
       socket && o.message && socket.state === 1 && (!socket.listen || own)
-        ? { owner: socket, connection: own, socketOps: null, overload: null }
+        ? { owner: socket, connection: own, socketOps: null }
         : null);
     try {
       var value = !socket
@@ -1223,7 +1218,6 @@
           : call.stream(event, socket.handle);
       if (value && typeof value.then === "function" && mine === call)
         throw new Error("exactStream answers each event now on this target; it cannot await");
-      if (turn && turn.overload) throw turn.overload;
       if (!value || typeof value.then !== "function") {
         if (mine !== call) {
           mine.status = "done";

@@ -355,7 +355,8 @@ final class BoxExtensionIOSTests: XCTestCase {
 
     /// While a layout transition's surface paints the box, its border with its picture, the strip is hidden and the
     /// picture's own layers, a fitted image's among them, go back on the box over the surface; when it ends the strip
-    /// shows again with the picture in it; and an extension that ends meanwhile leaves the image over the surface.
+    /// shows again with the picture in it; an extension that ends meanwhile leaves the image over the surface; and a
+    /// mirror lets the picture go with its lease.
     func testALayoutTransitionHidesTheStripUntilItEnds() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the extension view draws in a scene's window") }
         guard #available(iOS 26, *) else { throw XCTSkip("UIBackgroundExtensionView needs iOS 26") }
@@ -409,6 +410,15 @@ final class BoxExtensionIOSTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(after.firstIndex { $0 === surface2 }), try XCTUnwrap(after.firstIndex { $0 === fitted }), "still over the surface")
         image.layoutResize = .zero
         image.applySurface()
+        // A mirror lets the picture go with its lease
+        image.setExtension(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        image.layer.displayIfNeeded()
+        let mirror = try XCTUnwrap(image.boxExtension?.view as? ExtensionView)
+        image.raster = nil
+        let shot = try XCTUnwrap(Bitmap.blank(width: 80, height: 60))
+        mirror.layer.render(in: shot.context)
+        let bytes = try XCTUnwrap(shot.bytes).assumingMemoryBound(to: UInt8.self)
+        XCTAssertFalse((0..<(80 * 60)).contains { bytes[$0 * 4] > 128 && bytes[$0 * 4 + 3] > 128 }, "no red of the picture left in the mirror")
     }
 
     /// An image mirrors itself in Exact's own view, placed in the transaction that places the image: through an
@@ -508,20 +518,19 @@ final class BoxExtensionIOSTests: XCTestCase {
             let strips = (mirror?.sublayers?.first?.sublayers ?? []).map(shown)
             return (shown(view.content.layer), strips.map(\.minX).min() ?? .infinity, strips.map(\.maxX).max() ?? 0, shown(view.layer).maxX, strips.count)
         }
-        // Each frame the display draws, from the animation's first
-        final class Frames: NSObject { var each: () -> Void = {}; @objc func tick() { each() } }
-        let frames = Frames(), link = CADisplayLink(target: frames, selector: #selector(Frames.tick))
+        // Committed, so the presentation tree holds the animation, then as Core Animation shows it at each moment until
+        // the picture lands: a display link of a test host's clone may tick rarely on a loaded Mac
+        CATransaction.flush()
         var seen: [CGFloat] = []
-        frames.each = {
+        let end = Date(timeIntervalSinceNow: 5)
+        repeat {
             let (box, near, far, edge, strips) = edges()
             seen.append(box.maxX)
             XCTAssertEqual(strips, 10, "the mirror is cut into strips to reach further than the picture is wide")
             XCTAssertEqual(near, box.maxX, accuracy: 0.5, "the strips meet the picture's edge, the picture ending at \(box.maxX)")
             XCTAssertGreaterThanOrEqual(far, edge - 0.5, "and reach the extension's edge")
-        }
-        link.add(to: .main, forMode: .common)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.7))
-        link.invalidate()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.008))
+        } while seen.last.map({ abs($0 - 250) > 0.01 }) ?? true && Date() < end
         XCTAssertTrue(seen.contains { $0 > 251 && $0 < 299 }, "the picture was seen between its two widths: \(seen)")
     }
 

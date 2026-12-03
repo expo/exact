@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { absent, analyze, inside, planRules, select, tokens, written } from './page-style.mjs';
 
 // The same sheet and documents as page_style.rs's test: the two renderers select alike (LLP 1048.007 D4).
@@ -12,7 +13,32 @@ test('a page keeps the rules its markup can meet, and the custom properties they
   expect(select(rules, tokens('<b class="c9">'))).toBe('.c9{x:1}');
 });
 
-// LLP 1047.003 D1 (page-style.mjs `inside`).
+// A page's tokens are read from its root on, and its `<html>`, which is before that, has a `dir` and a `lang`.
+test("a page keeps the rules that read its document's direction and language", () => {
+  const rules = analyze(':where([dir="rtl"]){--x:1}[lang="ar"] p{x:2}[dir="rtl"] q{x:3}');
+  expect(select(rules, tokens('<p>x</p>'))).toBe(':where([dir="rtl"]){--x:1}[lang="ar"] p{x:2}');
+});
+
+test('the shell gives symbol paint and sizing rules only to pages with symbols, and the forced-colours ink to a page with a symbol or a tinted raster', () => {
+  const shell = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const rules = analyze(shell.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, ''));
+  const page = image => select(rules, tokens(`<div id="exact-root">${image}</div>`));
+  const raster = page('<img src="raster.png">');
+  expect(raster).not.toContain('img[data-symbol-path]');
+  expect(raster).not.toContain('img[data-symbol-file]');
+  const symbol = page('<img data-symbol-path="M0 0h1v1H0Z">');
+  expect(symbol).toContain('--exact-tint: currentColor');
+  expect(symbol).toContain('width: calc(1em * var(--exact-symbol-scale, 1))');
+  expect(symbol).toContain('aspect-ratio: 1');
+  expect(symbol).toContain('mask-size: var(--exact-symbol-fit, var(--exact-tint-size))');
+  expect(symbol).toContain('mask-position: var(--exact-symbol-position, var(--exact-object-position))');
+  const forced = '#exact-root#exact-root img:is([data-exact-tinted], [data-symbol-path])';
+  expect(symbol).toContain(forced);
+  expect(page('<img data-exact-tinted src="raster.png">')).toContain(forced);
+  expect(raster).not.toContain(forced);
+  expect(page('<img data-symbol-file src="icon.svg">')).toContain('img[data-symbol-file]');
+});
+
 test("a plan's sheet leaves out the rules that need, inside the root, a tag or an attribute nothing writes", () => {
   expect([
     '#exact-root dialog', '#exact-root>div input', '#exact-root a~[data-x]', ':where(#exact-root dialog)::backdrop',
@@ -35,4 +61,17 @@ test("a plan's sheet leaves out the rules that need, inside the root, a tag or a
   // A page of that plan selects from the plan's sheet as from the whole one.
   const page = tokens('<div id="exact-root"><select role="tab"></select></div>');
   expect(select(planRules(rules, without), page)).toBe(select(rules, page));
+});
+
+// A site that renders its pages holds the build's analyzed sheet. Without it a page would carry the whole sheet, so
+// no page renders, and the error names the file.
+test('a renderer needs the analyzed sheet', async () => {
+  const { renderer } = await import('./render.mjs');
+  const files = { 'shell.html': '<html><head><title>T</title><meta name="viewport" content="width=device-width">\n</head><body><div id="exact-root"></div></body></html>', '.gen/server.js': '' };
+  const read = path => { if (!(path in files)) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' }); return Buffer.from(files[path]); };
+  expect(() => renderer('', { read })).toThrow('.gen/page-style.json');
+  files['.gen/page-style.json'] = '{';
+  expect(() => renderer('', { read })).toThrow('.gen/page-style.json');
+  files['.gen/page-style.json'] = '[]';
+  expect(typeof renderer('', { read })).toBe('function');
 });

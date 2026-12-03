@@ -194,6 +194,35 @@ final class BoxLayerMacTests: XCTestCase {
         XCTAssertNil(FlatPaint(style), "percentage geometry cannot use a fixed-radius flat leaf")
     }
 
+    /// A photo the pixel grid draws larger or smaller than layout's box fills
+    /// the drawn box: clipped at layout's size, a larger box left its last
+    /// device pixel bare, a hairline between two photos that meet.
+    func testAnImageFillsItsBoxAsTheGridDrawsIt() throws {
+        _ = NSApplication.shared
+        let context = try XCTUnwrap(CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 240,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:]))
+        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: URL(fileURLWithPath: NSTemporaryDirectory()))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        let n = NodeView(id: 1, kind: "image", presenter: p)
+        defer { loader.shutdown(); n.raster = nil; window.close(); withExtendedLifetime(resolver) {} }
+        p.views[1] = n; p.viewport.addSubview(n)
+        n.applyStyle(["object_fit": .string("cover")])
+        // 37.3 points is no whole number of device pixels at any scale
+        p.applyFrame(n, CGRect(x: 0.25, y: 0.25, width: 37.3, height: 37.3))
+        XCTAssertNotEqual(n.bounds.width, 37.3, accuracy: 1e-6)
+        n.loadGeneration = 1
+        loader.load(n, source: "data:image/png;base64," + png.base64EncodedString(), resolver: resolver)
+        let end = Date(timeIntervalSinceNow: 30)
+        while n.raster == nil && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+        n.display()
+        let clip = try XCTUnwrap(n.imageLayer)
+        XCTAssertEqual(clip.frame, n.bounds, "the picture's layer is the drawn box, not layout's 37.3 points")
+    }
+
     /// A content box layout sends with no frame or style change (a
     /// percentage padding whose containing block widened) repaints an
     /// image by the new one: a radius over a padded content box draws, so
@@ -452,7 +481,7 @@ final class BoxLayerMacTests: XCTestCase {
         /// What a capture of the scroller painted at a point: "none", the red child, the blue ground under it, or the
         /// half green border over that ground. The child covers the whole box, so it shows wherever nothing clips it.
         func ink(_ x: Int, _ y: Int) throws -> String {
-            let c = try XCTUnwrap(try XCTUnwrap(Capture.picture(of: node, scale: 1)).colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            let c = try XCTUnwrap(try XCTUnwrap(Capture.picture(of: node, scale: 1)).sRGBColorAt(x: x, y: y))
             guard c.alphaComponent > 0.5 else { return "none" }
             return c.redComponent > 0.3 ? "child" : c.greenComponent > 0.45 ? "border" : "ground"
         }
@@ -740,6 +769,50 @@ final class BoxLayerMacTests: XCTestCase {
         XCTAssertTrue(rounded.taken, "a wheel takes the scroller from a smooth scroll")
         XCTAssertEqual(rounded.wheels, 8, "and each wheel event counts as the person's")
         XCTAssertEqual(rounded, square, "as a scroller with no clip of its own does")
+    }
+
+    func testFractionalBordersSnappingToSamePixelsStayOnLayer() throws {
+        // At 2x, 0.4 pt and 0.5 pt both snap to one device pixel (0.5 pt), so
+        // the box has one uniform border and stays off the drawn backing-store path.
+        let n = node([
+            "background_color": [255, 255, 255, 255],
+            "border_width_top": 0.4,
+            "border_width_right": 0.5,
+            "border_width_bottom": 0.4,
+            "border_width_left": 0.5,
+            "border_color_top": [0, 0, 0, 255],
+            "border_color_right": [0, 0, 0, 255],
+            "border_color_bottom": [0, 0, 0, 255],
+            "border_color_left": [0, 0, 0, 255],
+        ], size: CGSize(width: 80, height: 40))
+        n.layer?.contentsScale = 2
+        n.applyBoxLayer()
+        XCTAssertTrue(n.wantsUpdateLayer, "snapped equal borders keep the layer path without a backing store")
+        XCTAssertEqual(n.boxBorder?.borderWidth, 0.5)
+    }
+
+    func testBackingScaleChangeInvalidatesLayerPaintCache() throws {
+        // At 1x, 0.4 pt and 1.2 pt both snap to 1 pt (layer path); at 2x they
+        // snap to 0.5 pt and 1.0 pt (drawn path). Changing backing properties
+        // must drop the cached answer so wantsUpdateLayer updates immediately.
+        let n = node([
+            "background_color": [255, 255, 255, 255],
+            "border_radius": 8,
+            "border_width_top": 0.4,
+            "border_width_right": 1.2,
+            "border_width_bottom": 0.4,
+            "border_width_left": 1.2,
+            "border_color_top": [0, 0, 0, 255],
+            "border_color_right": [0, 0, 0, 255],
+            "border_color_bottom": [0, 0, 0, 255],
+            "border_color_left": [0, 0, 0, 255],
+        ], size: CGSize(width: 80, height: 40))
+        n.layer?.contentsScale = 1
+        n.applyBoxLayer()
+        XCTAssertTrue(n.wantsUpdateLayer, "at 1x both widths snap to 1 pt")
+        n.layer?.contentsScale = 2
+        n.viewDidChangeBackingProperties()
+        XCTAssertFalse(n.wantsUpdateLayer, "at 2x the widths diverge and require drawing")
     }
 }
 #endif

@@ -14,12 +14,13 @@
 //   list reaches there, the same when it is selected, shown and taken away
 //   with no animation of its own; text keeps its colours; the separators
 //   above and below a highlighted or selected row are hidden;
-// - a row's menu lifts the row, grey while the press holds and on the
-//   preview's own ground once the menu shows, and UIKit rounds its corners
-//   as it lifts it. Its ground is the row's own box: the collection view's
-//   cell lifts whole, with its part under a side's safe area, which the
-//   platter shows as empty room past the content (folded iPhone Duo, iOS
-//   27.1), and Exact's row leaves that part out;
+// - a row's menu lifts the whole cell, grey while the press holds, and
+//   morphs it into the menu's preview, a platter UIKit rounds as it goes.
+//   The collection view's preview is its cell scaled down, its part under a
+//   side's safe area as empty room past the content (folded iPhone Duo, iOS
+//   27.1); Exact's is a picture of the row's own box without its
+//   disclosure chevron, taken as the finger lands, before UIKit's preview
+//   stands in for the row;
 // - a tapped row stays selected while the screen it pushed is up, and
 //   fades as the reader comes back, clocked by the pop's progress; with no
 //   transition to ride, it fades as a spring of 0.3 s (no bounce), and the
@@ -297,6 +298,7 @@ final class RowCells: RowCellsHosting {
     }
 
     private func isSpacer(_ row: NodeView) -> Bool { row.props["accessibilityElementsHidden"] == "true" }
+    private func isSlackSpacer(_ row: NodeView) -> Bool { row.props["dataset"] == #"{"exact-list-slack":""}"# }
     private func wroteBottom(_ row: NodeView) -> Bool { row.authoredRow.map { $0.wrote("border_width_bottom") || $0.wrote("border_style_bottom") } ?? false }
     private func wroteTop(_ row: NodeView) -> Bool { row.authoredRow.map { $0.wrote("border_width_top") || $0.wrote("border_style_top") } ?? false }
     /// The list's rows as they stand, in order: its children that show. A
@@ -335,8 +337,10 @@ final class RowCells: RowCellsHosting {
             let from = max(0, min(lead, bounds.width)), to = bounds.width - inset[1]
             func line(at y: CGFloat) { if to > from { path.addRect(CGRect(x: from, y: y, width: to - from, height: Self.thickness)) } }
             // The first row has one above it too, in its own top point: the
-            // first of the list, so not after a windowed list's spacer.
-            if index == 0, !isSpacer(row), !wroteTop(row), row !== lit { line(at: 0) }
+            // first of the list, so not after a scrolled window spacer (an
+            // underflow slack spacer still precedes row 0).
+            let firstRow = index == 0 || (index == 1 && isSlackSpacer(rows[0]))
+            if firstRow, !isSpacer(row), !wroteTop(row), row !== lit { line(at: 0) }
             // A highlighted or selected row hides the one above it and its own.
             if separated(row, next: next), row !== lit, next == nil || next !== lit { line(at: bounds.height - Self.thickness) }
             let key = ObjectIdentifier(row)
@@ -480,16 +484,26 @@ final class RowCells: RowCellsHosting {
         return CGRect(x: port.minX, y: row.frame.minY, width: port.width, height: row.frame.height)
     }
 
+    /// The cell a menu on `node` lifts, in `node`'s space, when `node` is a row's press that a cell's ground shows: the
+    /// row across its list (`cell`), as a collection view lifts its cell
+    func liftCell(of node: NodeView) -> CGRect? {
+        #if os(iOS)
+        guard let (row, list) = node.rowCell.map({ ($0.row, $0.list) }), usesGround(node, in: row) else { return nil }
+        return node.convert(cell(of: row, in: list), from: list.container)
+        #else
+        return nil
+        #endif
+    }
+
     /// UIKit's preview of a menu is about to stand in for `node`, and it draws only what `node` holds: where `node` is
-    /// the press of a row whose ground shows, a copy of the ground goes into `node` until the press ends, as a cell's
-    /// preview draws its highlighted background. The preview is the row's own box, which UIKit rounds as it lifts it;
-    /// the list's ground covers the rest of the cell in place.
+    /// the press of a row whose ground shows, a copy of the ground across the cell goes into `node` until the press
+    /// ends, as a cell's preview draws its highlighted background.
     func lifting(_ node: NodeView) {
         #if os(iOS)
-        guard let row = node.rowCell?.row, let held = shown, held.row === row, !held.selected, usesGround(node, in: row),
-              lifted?.superview !== node else { return }
+        guard let row = node.rowCell?.row, let held = shown, held.row === row, !held.selected, lifted?.superview !== node,
+              let cell = liftCell(of: node) else { return }
         lifted?.removeFromSuperview()
-        let ground = RowGroundView(frame: node.bounds)
+        let ground = RowGroundView(frame: cell)
         node.insertSubview(ground, at: 0)
         lifted = ground
         #endif

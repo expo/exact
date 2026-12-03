@@ -44,15 +44,20 @@ impl Kernel {
     /// minimum (LLP 1059); a form control takes it as its size, with no ratio
     /// (LLP 1069.001 D3), as does a native module (LLP 1024 D4). A column header
     /// takes its native header cell’s dimensions as its automatic minimum.
+    /// Returns whether the next layout owes the report anything: not for a
+    /// size the view has already, nor for a symbol the kernel measures itself.
     pub fn set_intrinsic_size(
         &mut self,
         view: ViewId,
         size: Option<(f32, f32)>,
-    ) -> Result<(), KernelError> {
+    ) -> Result<bool, KernelError> {
         let slot = self
             .arena
             .slot_of(view)
             .ok_or(LayoutError::UnknownView(view))?;
+        if crate::segmented::native_group(&self.arena, slot) {
+            return self.report_segments(slot, size);
+        }
         if self.arena.intrinsic(slot) == size {
             // The same size again, perhaps now as another kind: withdrawn from
             // the kind it was reported as, and reported as the kind it is now.
@@ -64,9 +69,10 @@ impl Kernel {
                     if now.is_some() {
                         self.mark_reported(slot, size);
                     }
+                    return Ok(true);
                 }
             }
-            return Ok(());
+            return Ok(false);
         }
         let tablist = matches!(
             self.arena
@@ -94,7 +100,7 @@ impl Kernel {
             }
         }
         if self.measures_symbol(slot) {
-            return Ok(());
+            return Ok(false);
         }
         if size.is_none() {
             self.mark_withdrawn(slot);
@@ -102,11 +108,11 @@ impl Kernel {
         self.note_mark_report(slot, size);
         if size.is_some_and(|size| self.mark_reported(slot, size)) {
             self.arena.set_intrinsic(slot, size);
-            return Ok(());
+            return Ok(false);
         }
         self.arena.set_intrinsic(slot, size);
         self.intrinsic_changed(slot);
-        Ok(())
+        Ok(true)
     }
 
     /// A host reported `size` for `slot`. A mark with no size of its own yet
@@ -258,6 +264,150 @@ impl Kernel {
             && self.symbol_revision == Some(self.measurer.measure_revision())
     }
 
+    /// Decide each group whose inputs changed (`NodeArena::apple_group`), before the layout that places it, and
+    /// ask the measurer about each segmented control the decision describes: on iOS and tvOS one height at its
+    /// control size whatever its segments, which its host measured for the session's traits; on the Mac its
+    /// segments, which AppKit's control is as wide as. A new measuring revision measures every group again. A
+    /// group the decision does not describe is the size its host reports: a tab bar, as it takes the bottom
+    /// safe area where it sits there, and on the Mac a segment whose words or picture only the drawn control
+    /// has.
+    pub(crate) fn measure_segments(&mut self) {
+        use crate::style::metrics::{self, Column};
+        if !matches!(metrics::column(), Column::Ios | Column::Mac) {
+            return;
+        }
+        let revision = self.measurer.measure_revision();
+        if self.segments_revision != Some(revision) {
+            self.segments_revision = Some(revision);
+            let groups = self.arena.segment_groups.clone();
+            for slot in groups.iter() {
+                self.arena.segments_dirty.insert(slot);
+            }
+        }
+        if self.arena.segments_dirty.is_empty() {
+            return;
+        }
+        let dirty: Vec<u32> = self.arena.segments_dirty.iter().collect();
+        self.arena.segments_dirty.clear();
+        for slot in dirty {
+            if !self.arena.is_live(slot) {
+                continue;
+            }
+            let group = crate::segmented::native_group(&self.arena, slot)
+                .then(|| self.arena.apple_group(slot))
+                .flatten();
+            let before = self.arena.segment_size(slot);
+            let request = group.as_ref().and_then(|g| g.request.clone());
+            if self.arena.apple_groups.get(&slot) != group.as_ref() {
+                self.arena.apple_changed.insert(slot);
+                // A report is of the kind of control its host drew
+                if self.arena.apple_groups.get(&slot).map(|g| g.kind)
+                    != group.as_ref().map(|g| g.kind)
+                {
+                    self.arena.segment_reports.remove(&slot);
+                }
+                match group {
+                    Some(group) => drop(self.arena.apple_groups.insert(slot, group)),
+                    None => drop(self.arena.apple_groups.remove(&slot)),
+                }
+            }
+            match request {
+                Some(request) => {
+                    let known = self.arena.segment_measures.get(&slot);
+                    if !known.is_some_and(|k| k.revision == revision && k.request == request) {
+                        let size = (self.measurer.segmented_size(&request)).filter(|(w, h)| {
+                            w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0
+                        });
+                        let measure = crate::segmented::SegmentMeasure {
+                            request,
+                            revision,
+                            size,
+                        };
+                        self.arena.segment_measures.insert(slot, measure);
+                    }
+                }
+                None => drop(self.arena.segment_measures.remove(&slot)),
+            }
+            if self.arena.segment_size(slot) != before {
+                self.intrinsic_changed(slot);
+            }
+        }
+    }
+
+    /// The groups whose decision changed since this was last asked
+    /// (`measure_segments`), each with what its Apple host draws for it, or
+    /// `None` for its members as authored. The host reads it with each
+    /// batch, and draws exactly that.
+    pub fn take_apple_groups(&mut self) -> Vec<(ViewId, Option<crate::segmented::AppleDraw>)> {
+        if self.arena.apple_changed.is_empty() {
+            return Vec::new();
+        }
+        let changed: Vec<u32> = self.arena.apple_changed.iter().collect();
+        self.arena.apple_changed.clear();
+        let arena = &self.arena;
+        let mut said: Vec<_> = (changed.into_iter())
+            .filter(|&slot| arena.is_live(slot))
+            .map(|slot| {
+                let draw = (arena.apple_groups.get(&slot)).map(|g| crate::segmented::AppleDraw {
+                    kind: g.kind,
+                    members: g.members.iter().map(|&m| arena.local_id(m)).collect(),
+                    reports: g.request.is_none(),
+                });
+                (arena.local_id(slot), draw)
+            })
+            .collect();
+        said.sort_unstable_by_key(|(id, _)| *id);
+        said
+    }
+
+    /// A host's report of the segmented control it draws for `slot`, a
+    /// tablist or radio group (`None`: it draws none): the least the group's
+    /// content box can be, which may be none (`segmented::apply_size`). It
+    /// stands from then on. Whether the next layout owes it anything:
+    /// nothing for the size the group has already, the kernel's measurement
+    /// included, nor for a group under a box its host replaced, which takes
+    /// no space.
+    fn report_segments(
+        &mut self,
+        slot: u32,
+        size: Option<(f32, f32)>,
+    ) -> Result<bool, KernelError> {
+        if let Some((w, h)) = size {
+            if !(w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0) {
+                return Err(LayoutError::InvalidIntrinsicSize(self.arena.local_id(slot)).into());
+            }
+        }
+        // A host reports only the size layout cannot know: a tab bar's, a segment's only the drawn control has, and
+        // a control a hatch's look sizes. It stands while the kernel draws the group as that kind of control.
+        let decided = self.arena.apple_groups.contains_key(&slot);
+        let before = self.arena.segment_size(slot);
+        match size {
+            Some(size) if decided => drop(self.arena.segment_reports.insert(slot, size)),
+            _ => drop(self.arena.segment_reports.remove(&slot)),
+        }
+        if self.arena.segment_size(slot) == before {
+            return Ok(false);
+        }
+        self.intrinsic_changed(slot);
+        Ok(!super::block::replaced_over(&self.arena, slot))
+    }
+
+    /// Mark `views` as handling a press, as their plan sites do, which never
+    /// change: an Apple host draws only those as a segmented control's
+    /// segments (`NodeArena::apple_group`). A view it does not hold is
+    /// passed over.
+    pub fn set_presses(&mut self, views: &[ViewId]) {
+        for &view in views {
+            if let Some(slot) = self.arena.slot_of(view) {
+                self.arena.presses.insert(slot);
+                // Its group, whose members are the buttons that handle a press, is decided again
+                if let Some(group) = self.arena.parent(slot) {
+                    self.arena.segments_dirty.insert(group);
+                }
+            }
+        }
+    }
+
     /// Whether the next layout would size a symbol first (`measure_symbols`
     /// with `laid_out_only`): a new measurer or traits, or one owed outside
     /// a box a host replaced.
@@ -358,6 +508,10 @@ pub(crate) fn apply_projection(arena: &NodeArena, slot: u32, s: &mut taffy::styl
     {
         return;
     }
+    // A group an Apple host draws as its segmented control has its size last (`segmented::apply_size`)
+    if crate::segmented::native_group(arena, slot) {
+        return;
+    }
     let Some((width, height)) = arena.intrinsic(slot) else {
         return;
     };
@@ -374,5 +528,234 @@ pub(crate) fn apply_projection(arena: &NodeArena, slot: u32, s: &mut taffy::styl
     }
     if s.min_size.width.is_auto() {
         s.min_size.width = length(width);
+    }
+}
+
+#[cfg(test)]
+mod image_intrinsic_tests {
+    use super::super::owner::tests::{children, create, style as set_style};
+    use crate::id::Offer;
+    use crate::{Kernel, NodeType, Op, StyleId};
+
+    #[test]
+    fn clipped_flex_image_recomputes_its_automatic_minimum_after_decode() {
+        use StyleId::*;
+        let mut ops = create([1, 2]);
+        ops.extend([
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            set_style(1, &[(Display, "flex"), (Width, "100")]),
+            set_style(2, &[(Width, "70"), (FlexShrink, "0")]),
+            set_style(
+                3,
+                &[
+                    (Width, "80"),
+                    (Height, "40"),
+                    (OverflowX, "clip"),
+                    (OverflowY, "clip"),
+                ],
+            ),
+            children(1, &[2, 3]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        assert_image_width_after_decode(&ops, 3, 100.0, "clipped image");
+    }
+
+    #[test]
+    fn percent_image_resizes_its_centered_auto_width_column_after_decode() {
+        use StyleId::*;
+        let mut ops = create([1, 2]);
+        ops.extend([
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            set_style(
+                1,
+                &[
+                    (Display, "flex"),
+                    (FlexDirection, "column"),
+                    (AlignItems, "center"),
+                    (Width, "320"),
+                ],
+            ),
+            set_style(2, &[(Display, "flex"), (FlexDirection, "column")]),
+            set_style(3, &[(Width, "100%"), (Height, "40"), (FlexShrink, "0")]),
+            children(1, &[2]),
+            children(2, &[3]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        assert_image_width_after_decode(&ops, 2, 320.0, "centered column");
+    }
+
+    #[test]
+    fn image_decode_restores_its_minimum_in_a_column_stretched_by_a_scrolling_row() {
+        use StyleId::*;
+        let mut ops = create([1, 2]);
+        ops.extend([
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            set_style(1, &[(Display, "flex"), (Height, "50"), (OverflowY, "auto")]),
+            set_style(2, &[(Display, "flex"), (FlexDirection, "column")]),
+            set_style(3, &[(Width, "80"), (Height, "80")]),
+            children(1, &[2]),
+            children(2, &[3]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let offer = Offer::definite(100.0, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(2).unwrap().frame.height, 50.0);
+        assert_eq!(kernel.node(3).unwrap().frame.height, 50.0);
+
+        let changed = kernel.set_intrinsic_size(3, Some((80.0, 80.0))).unwrap();
+        if changed {
+            kernel.compute_layout(1, offer).unwrap();
+        }
+        assert_eq!(kernel.node(3).unwrap().frame.height, 80.0);
+    }
+
+    #[test]
+    fn image_decode_survives_a_parent_only_change() {
+        use StyleId::*;
+        let mut ops = create([1, 2]);
+        ops.extend([
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            set_style(1, &[(Display, "block")]),
+            set_style(2, &[(Display, "flex"), (FlexDirection, "column")]),
+            set_style(3, &[(Width, "80"), (Height, "40")]),
+            children(1, &[2]),
+            children(2, &[3]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let offer = Offer::definite(100.0, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(3).unwrap().frame.width, 80.0);
+
+        let natural = Some((80.0, 80.0));
+        if kernel.set_intrinsic_size(3, natural).unwrap() {
+            kernel.compute_layout(1, offer).unwrap();
+        }
+        let parent_change = [set_style(2, &[(FlexDirection, "row"), (Width, "30")])];
+        kernel.apply(1, 2, &parent_change).unwrap();
+        kernel.compute_layout(1, offer).unwrap();
+
+        let mut fresh = Kernel::with_monospace();
+        fresh.apply(0, 1, &ops).unwrap();
+        fresh.apply(1, 2, &parent_change).unwrap();
+        fresh.set_intrinsic_size(3, natural).unwrap();
+        fresh.compute_layout(1, offer).unwrap();
+        assert_eq!(fresh.node(3).unwrap().frame.width, 40.0);
+        assert_eq!(kernel.node(3).unwrap().frame, fresh.node(3).unwrap().frame);
+    }
+
+    #[test]
+    fn percent_image_decode_widens_an_auto_table_cell() {
+        use StyleId::*;
+        let mut ops = create([1, 2, 3, 4]);
+        ops.extend(
+            [(2, "table"), (3, "tr"), (4, "td")].map(|(id, tag)| Op::SetProp {
+                id,
+                prop: crate::PropId::SemanticTag,
+                value: tag.into(),
+            }),
+        );
+        ops.extend([
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::Image,
+            },
+            set_style(4, &[(Width, "30"), (PaddingLeft, "0"), (PaddingRight, "0")]),
+            set_style(5, &[(Width, "100%"), (Height, "40")]),
+            children(1, &[2]),
+            children(2, &[3]),
+            children(3, &[4]),
+            children(4, &[5]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let offer = Offer::definite(320.0, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(4).unwrap().frame.width, 30.0);
+
+        let changed = kernel.set_intrinsic_size(5, Some((80.0, 40.0))).unwrap();
+        if changed {
+            kernel.compute_layout(1, offer).unwrap();
+        }
+        assert_eq!(kernel.node(4).unwrap().frame.width, 80.0);
+        assert_eq!(kernel.node(5).unwrap().frame.width, 80.0);
+    }
+
+    fn assert_image_width_after_decode(ops: &[Op], measured: u32, width: f32, name: &str) {
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, ops).unwrap();
+        let offer = Offer::definite(width, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        let before = kernel.node(measured).unwrap().frame.width;
+        let changed = kernel.set_intrinsic_size(3, Some((80.0, 40.0))).unwrap();
+        if changed {
+            kernel.compute_layout(1, offer).unwrap();
+        }
+        assert_eq!(
+            kernel.node(measured).unwrap().frame.width,
+            80.0,
+            "{name} started at {before}pt and decode requested layout: {changed}"
+        );
+    }
+
+    #[test]
+    fn fixed_image_uses_its_decoded_ratio_when_height_becomes_auto() {
+        use StyleId::*;
+        let mut ops = create([1]);
+        ops.extend([
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::Image,
+            },
+            set_style(1, &[(Display, "flex"), (AlignItems, "start")]),
+            set_style(
+                2,
+                &[
+                    (Width, "40"),
+                    (Height, "40"),
+                    (MinWidth, "0"),
+                    (MinHeight, "0"),
+                ],
+            ),
+            children(1, &[2]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let offer = Offer::definite(100.0, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        assert!(kernel.set_intrinsic_size(2, Some((120.0, 60.0))).unwrap());
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(2).unwrap().frame.height, 40.0);
+
+        kernel
+            .apply(
+                1,
+                2,
+                &[Op::ClearStyle {
+                    id: 2,
+                    mask: crate::StyleMask::of(Height),
+                    written: false,
+                }],
+            )
+            .unwrap();
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(2).unwrap().frame.height, 20.0);
     }
 }

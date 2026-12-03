@@ -2,8 +2,9 @@
 //! the hosts' shared wire form.
 use super::*;
 use crate::kernel::{
-    BarRegion, Contribution, Keyboard, KeyboardReport, Operation, OwnerChrome, OwnerMargins,
-    OwnerUpdate, PairedSearch, RegionKind, ReservedRegion, VerticalBarEdge, WindowMap,
+    BarRegion, Contribution, Keyboard, KeyboardReport, Operation, Overscan, OwnerChrome,
+    OwnerMargins, OwnerUpdate, PairedSearch, RegionKind, ReservedRegion, VerticalBarEdge,
+    WindowMap,
 };
 use crate::style::env::{Rect, SegmentGrid};
 
@@ -18,8 +19,9 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
 
 /// An update with every field: a 47-point top band holding a 10-point contribution, a
 /// navigation controller (20) above the owner's own (10) and its window (44, with its frame), margins, a
-/// docked keyboard, two columns, a bottom bar region, chrome with a trailing vertical bar and no
-/// sidebar, and a window map scaled and sheared 62 points down its window, its terms each another.
+/// docked keyboard, two columns, a bottom bar region, chrome with a trailing vertical bar, no
+/// sidebar and the screen's bounds inset for overscan, and a window map scaled and sheared 62
+/// points down its window, its terms each another.
 fn full() -> OwnerUpdate {
     let mut targets = controller(1, 10.0);
     targets.chain.push(entry(2, 20.0, Some(Kind::Navigation)));
@@ -65,6 +67,7 @@ fn full() -> OwnerUpdate {
             sidebar_available: Some(false),
             auxiliary_top_left: Some([0.0, 0.0, 120.0, 32.0]),
             auxiliary_top_right: None,
+            overscan: Some(Overscan::InsetBounds),
         }),
         window_map: Some(WindowMap([0.9, 0.1, 0.2, 0.8, 5.0, 62.0])),
         configuration: Some(7),
@@ -105,13 +108,18 @@ fn an_owner_update_round_trips_and_a_malformed_one_is_refused() {
     assert!(OwnerUpdate::decode(&presence).is_err());
     // An operation past the six, at the contribution's byte 25, a relation past the seven, at the
     // first relation's byte 120, a vertical bar edge past the three, before the sidebar's two
-    // bytes, the auxiliary areas' 18, the window map's 25, the configuration's 9, the regions' 47,
-    // the paired search's 18 and the editor's 1, a region's kind past the two, 53 bytes from the
-    // end, and an editor byte past 1
+    // bytes, the auxiliary areas' 18, the overscan's 2, the window map's 25, the configuration's 9,
+    // the regions' 47, the paired search's 18 and the editor's 1, a region's kind past the two, 53
+    // bytes from the end, and an editor byte past 1
+    assert_eq!(
+        bytes[bytes.len() - 123],
+        2,
+        "the trailing vertical bar edge"
+    );
     for (at, unknown) in [
         (25, 6),
         (120, 7),
-        (bytes.len() - 121, 3),
+        (bytes.len() - 123, 3),
         (bytes.len() - 53, 2),
         (bytes.len() - 1, 2),
     ] {
@@ -119,6 +127,14 @@ fn an_owner_update_round_trips_and_a_malformed_one_is_refused() {
         bad[at] = unknown;
         assert!(OwnerUpdate::decode(&bad).is_err(), "byte {at}");
     }
+    // An overscan mode past UIKit's three, before the window map's 25 bytes and those after it,
+    // is one this kernel does not know: none, the rest of the update standing
+    let overscan = |b: &[u8]| OwnerUpdate::decode(b).map(|u| u.chrome.and_then(|c| c.overscan));
+    let at = bytes.len() - 101;
+    assert_eq!(overscan(&bytes), Ok(Some(Overscan::InsetBounds)));
+    let mut later = bytes.clone();
+    later[at] = 3;
+    assert_eq!(overscan(&later), Ok(None));
     // The keyboard's state, at an empty update's byte 14: unreported, dismissed, and none past
     // shown
     let mut empty = OwnerUpdate::default().encode();
@@ -206,10 +222,12 @@ fn an_owner_updates_wire_form_is_the_one_hosts_write() {
     f(&mut w, &[24.0, 16.0, 8.67]);
     w.push(0);
     // The chrome: a trailing vertical bar, its raw value 2, a sidebar that is not available, an
-    // auxiliary area at the top left and none reported at the top right; then the window map
+    // auxiliary area at the top left, none reported at the top right, and the screen's bounds
+    // inset for overscan, its raw value 1; then the window map
     w.extend([1, 1, 2, 1, 0, 1]);
     f(&mut w, &[0.0, 0.0, 120.0, 32.0]);
     w.push(0);
+    w.extend([1, 1]);
     w.push(1);
     f(&mut w, &[0.9, 0.1, 0.2, 0.8, 5.0, 62.0]);
     // and the configuration's identity, then the one region
@@ -562,6 +580,95 @@ fn an_observed_max_reader_keeps_the_largest_band_of_its_configuration() {
         50.0,
         "with no configuration it reads the band live"
     );
+}
+
+#[test]
+fn an_owner_weighed_in_another_allocation_takes_its_update_there_and_keeps_its_own() {
+    // 3, 10 points tall, pads by its top observation under `observed-max` in 2, whose height
+    // follows it in a block of at most 844. Configuration 1 holds 100 while the band is 50; in a
+    // copy with configuration 2 and a 20-point band it pads by 20, and with configuration 1 by
+    // the 100 that configuration holds; the owner keeps its own, and nothing is reported. A cover in
+    // the copy and a box weighed from no block of its own change nothing either
+    let mut ops = create(3..=3);
+    let track = [
+        (StyleId::Height, "10"),
+        (StyleId::SafeAreaTrack, "observed-max"),
+    ];
+    ops.push(style(
+        3,
+        vec![(StyleId::PaddingTop, observed(Edge::Top, None))],
+        &track,
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let band = |top: f32, configuration: u64| OwnerUpdate {
+        band: Some([top, 0.0, 0.0, 0.0]),
+        configuration: Some(configuration),
+        ..OwnerUpdate::default()
+    };
+    k.update_owner(2, band(100.0, 1)).unwrap();
+    k.update_owner(2, band(50.0, 1)).unwrap();
+    lay_out(&mut k);
+    assert_eq!(top(&k, 3), 100.0);
+    let revision = k.facts_revision();
+    let candidate = block(BlockAxis::Is(320.0), BlockAxis::AtMost(844.0));
+    let elsewhere = k.measure_owner(2, candidate, band(20.0, 2), &[]).unwrap();
+    assert_eq!(
+        elsewhere.border.1, 30.0,
+        "its configuration starts from its band"
+    );
+    let here = k.measure_owner(2, candidate, band(20.0, 1), &[]).unwrap();
+    assert_eq!(here.border.1, 110.0, "the owner's holds its largest");
+    // Its covers too, and a box that holds no block yet, which the copy gives one
+    let covered = k.measure_owner(
+        2,
+        candidate,
+        band(20.0, 2),
+        &[(3, Some(crate::HostCover::Whole))],
+    );
+    assert_eq!(
+        covered.unwrap().border.1,
+        0.0,
+        "a box the cover replaces takes no room"
+    );
+    let unblocked = k.measure_owner(
+        3,
+        block(BlockAxis::Is(200.0), BlockAxis::AtMost(844.0)),
+        band(20.0, 3),
+        &[],
+    );
+    assert_eq!(unblocked.unwrap().border.0, 200.0);
+    assert_eq!(k.host_block(3), None, "and keeps none");
+    assert_eq!(k.facts_revision(), revision, "nothing is reported");
+    lay_out(&mut k);
+    assert_eq!(top(&k, 3), 100.0, "the owner keeps its own");
+    assert_eq!(k.observation(3).map(|o| o[0]), Some(Some(50.0)));
+}
+
+#[test]
+fn an_owner_weighed_from_no_block_reads_its_own_band_not_its_holders() {
+    // 3, at 0 in 2, is 300 points wide plus its left observation, which 2's 40-point band gives
+    // it: 340. Weighed in a block of its own with a band of 0 it is 300, its reading of 2's band
+    // gone with 2 as its holder
+    let width = Node::Sum(vec![px(300.0), observed(Edge::Left, None)]);
+    let mut ops = create(3..=3);
+    ops.push(style(
+        3,
+        vec![(StyleId::Width, width)],
+        &[(StyleId::Height, "10")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let band = |left: f32| OwnerUpdate {
+        band: Some([0.0, 0.0, 0.0, left]),
+        ..OwnerUpdate::default()
+    };
+    k.update_owner(2, band(40.0)).unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 3).2, 340.0);
+    let candidate = block(BlockAxis::Is(320.0), BlockAxis::AtMost(844.0));
+    let weighed = k.measure_owner(3, candidate, band(0.0), &[]).unwrap();
+    assert_eq!(weighed.border.0, 300.0);
 }
 
 #[test]

@@ -654,6 +654,83 @@ final class TextRasterIOSTests: XCTestCase {
         XCTAssertEqual(render(boxed), render(boxedRef), "boxDrawn paragraph shows only 8.30% with no stale 8.90% overlap")
     }
 
+    /// A batch that resizes a visible paragraph's box paints it for the batch's frame (`paintVisibleText` once a frame
+    /// moved, #2471), as UIKit draws a label's new size in the commit that sets it: the frame never shows the old pixels
+    /// stretched into the new box.
+    func testAParagraphABatchResizesIsPaintedBeforeTheCommit() throws {
+        let session = ExactApp.shared.makeSession(label: "text-batch-resize")
+        defer {
+            session.destroy()
+            RegionTextExecutor.queue.isSuspended = false
+            window?.isHidden = true
+        }
+        let p = session.presenter
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        // Hold workers so only painting during the batch can supply pixels.
+        RegionTextExecutor.queue.isSuspended = true
+        p.textRasters.dropKept()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "text",
+             "props": ["text": "Why a magazine measures first and draws second"], "style": ["font_size": 16.0]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 16.0, "y": 40.0, "w": 360.0, "h": 30.0],
+        ]))
+        let node = try XCTUnwrap(p.views[2])
+        let first = try XCTUnwrap(node.textRasterKey, "the new paragraph is painted in its batch")
+        p.apply(wireBatch([
+            ["op": "frame", "id": 2, "x": 16.0, "y": 40.0, "w": 200.0, "h": 60.0],
+        ]))
+        let resized = try XCTUnwrap(node.textRasterKey, "the resized paragraph is painted in its batch")
+        XCTAssertNotEqual(resized.size, first.size)
+        XCTAssertEqual(resized.size, node.paragraphBox().size)
+        XCTAssertTrue(node.textRasterReady)
+    }
+
+    /// A paragraph a native fade reveals, with no batch or scroll, paints on the main thread as its layer displays, as
+    /// any visible paragraph does, rather than waiting for a worker as if it were off screen
+    func testAParagraphANativeFadeRevealsPaintsWhenItDisplays() throws {
+        let session = ExactApp.shared.makeSession(label: "text-native-fade")
+        defer {
+            session.destroy()
+            RegionTextExecutor.queue.isSuspended = false
+            window?.isHidden = true
+        }
+        let p = session.presenter
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        // Hold workers so only main-thread painting can supply pixels
+        RegionTextExecutor.queue.isSuspended = true
+        p.textRasters.dropKept()
+        // The paragraph's parent presented transparent, as a fade starts
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "style": ["background_color": [255, 255, 255, 255]]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "Faded in"], "style": ["font_size": 16.0]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "children", "id": 2, "ids": [3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 3, "x": 16.0, "y": 40.0, "w": 360.0, "h": 30.0],
+            ["op": "present", "id": 2, "property": "opacity", "x": 0.0, "y": 0.0],
+        ]))
+        let wrapper = try XCTUnwrap(p.views[2], "the paragraph's parent")
+        let paragraph = try XCTUnwrap(p.views[3], "the paragraph")
+        XCTAssertEqual(wrapper.alpha, 0)
+        XCTAssertFalse(paragraph.textRasterReady, "hidden by its parent's alpha, it is not painted")
+        wrapper.alpha = 1
+        XCTAssertTrue(p.textIsVisible(paragraph))
+        paragraph.layer.setNeedsDisplay()
+        paragraph.layer.displayIfNeeded()
+        XCTAssertTrue(paragraph.textRasterReady, "shown, it paints as it displays")
+    }
+
     /// #2471: when a batch moves a scroll offset (such as a following list shifting
     /// to its measured end) or moves frames while `applying`, previously offscreen
     /// paragraphs newly inside the viewport must paint before the frame commits.
@@ -720,6 +797,75 @@ final class TextRasterIOSTests: XCTestCase {
         XCTAssertTrue(p.textIsVisible(movedNode))
         XCTAssertTrue(movedNode.textRasterReady, "frame-moved node 6 must paint before batch commits")
         XCTAssertNotNil(movedNode.textRaster)
+    }
+
+    /// A fast scroll expands discovery beyond one viewport (`abs(velocity) / 4`):
+    /// a tall banded paragraph discovered in that lead must prepare a clamped
+    /// band at the edge the reader reaches first rather than an empty clip that
+    /// latches `textRasterFailed`, and an out-of-reach `ensure` must skip it
+    /// cleanly instead of failing it.
+    func testFastScrollAheadOfTallParagraphPreparesBandWithoutFailing() throws {
+        let session = ExactApp.shared.makeSession(label: "text-fast-tall-band")
+        defer { session.destroy(); RegionTextExecutor.queue.isSuspended = false; window?.isHidden = true }
+        let p = session.presenter
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 800))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        let words = Array(repeating: "Why a magazine measures first and draws second.", count: 600).joined(separator: " ")
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": words], "style": ["font_size": 16.0]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 800.0, "h": 11000.0],
+            // 1,200 pt below the 800 pt viewport: past one viewport, within velocity 10,000 pt/s reach (2,500 pt).
+            ["op": "frame", "id": 2, "x": 0.0, "y": 2000.0, "w": 800.0, "h": 6000.0],
+        ]))
+        window.layoutIfNeeded()
+        p.viewport.contentSize = CGSize(width: 800, height: 11000)
+        p.scrollPump.reset()
+        p.textRasters.slotFreed = nil
+        let node = try XCTUnwrap(p.views[2])
+        node.dropTextRaster()
+
+        // Downward fling: discovers node at distance 1,200 (< reach 2,500) and prepares its top edge.
+        p.refreshVisibleText(velocity: 10000)
+        drain(p)
+        XCTAssertFalse(node.textRasterFailed, "fast-scroll lead must not latch textRasterFailed")
+        XCTAssertTrue(node.canRasterText)
+        XCTAssertTrue(node.textRasterReady, "lead band should finish rendering")
+        XCTAssertNotNil(node.textRaster)
+        let downClip = try XCTUnwrap(node.textRasterKey?.clip)
+        XCTAssertLessThanOrEqual(downClip.minY, 0, "downward lead prepares from the paragraph's top edge")
+        XCTAssertLessThanOrEqual(downClip.height, 1600 + 1, "clamped preparation stays within a bounded band")
+
+        // Scrolling into view keeps using the rasterizer.
+        p.viewport.contentOffset.y = 2000
+        p.paintVisibleText()
+        XCTAssertFalse(node.textRasterFailed)
+        XCTAssertTrue(node.textRasterReady)
+        XCTAssertNotNil(node.textRaster)
+
+        // Upward fling from below: paragraph [2000, 8000] sits 1,200 pt above viewport [9200, 10000].
+        p.viewport.contentOffset.y = 9200
+        node.dropTextRaster()
+        p.refreshVisibleText(velocity: -10000)
+        drain(p)
+        XCTAssertFalse(node.textRasterFailed, "upward fast-scroll lead must not latch textRasterFailed")
+        XCTAssertTrue(node.textRasterReady)
+        let upClip = try XCTUnwrap(node.textRasterKey?.clip)
+        XCTAssertGreaterThanOrEqual(upClip.maxY, 6000, "upward lead prepares the paragraph's bottom edge")
+        XCTAssertLessThanOrEqual(upClip.height, 1600 + 1, "upward lead stays within a bounded band")
+
+        // Direct ensure while completely out of reach skips cleanly without failing the paragraph.
+        p.viewport.contentOffset.y = 0
+        node.dropTextRaster()
+        RegionTextExecutor.queue.isSuspended = true
+        XCTAssertTrue(p.textRasters.ensure(node, urgent: false))
+        XCTAssertEqual(p.textRasters.inFlight, 0, "out-of-reach banded paragraph submits no empty job")
+        XCTAssertFalse(node.textRasterFailed)
+        XCTAssertTrue(node.canRasterText)
     }
 }
 #endif

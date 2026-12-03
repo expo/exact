@@ -46,17 +46,33 @@ extension NodeView {
         if !canRasterText { setNeedsDisplay() }
         #endif
     }
-    // Accessibility needs the source, not a colour-resolved layout specification.
+    // The source, whose UTF-16 offsets the runs' ranges index; selection reads it.
     package var paragraphText: String {
         props["text"] ?? inlineText.lazy.filter(\.paints).map(\.text).joined()
     }
-    /// What is spoken: hidden inline runs are omitted. `paragraphText` stays
-    /// the source, which selection still reads.
-    var visibleParagraphText: String {
-        // A Markdown text reads as its words (`accessibleText`), not its source.
-        if props["markup"] == "markdown", props["text"] != nil { return accessibleText }
+    /// What a face draws of it: the runs `visibility` hides are left out, and an `aria-hidden` run is kept.
+    var drawnParagraphText: String {
+        if props["markup"] == "markdown", props["text"] != nil { return drawnContent }
         guard !inlineText.isEmpty else { return paragraphText }
-        return inlineText.filter { $0.paints && ($0.lightRun.box != nil || !$0.run(dark: drawsDark).hidden) }.map(\.spoken).joined()
+        return inlineText.lazy.filter { $0.paints && $0.isVisibleForReading }.map(\.readingText).joined()
+    }
+
+    /// What is spoken of it: `drawnParagraphText` without the runs `aria-hidden` takes out or
+    /// `excluding` names, each with the runs inside it.
+    var spokenParagraphText: String { spokenParagraphText(excluding: []) }
+
+    func spokenParagraphText(excluding: Set<UInt32>) -> String {
+        if props["markup"] == "markdown", props["text"] != nil { return spokenContent }
+        guard inlineText.contains(where: { $0.props["accessibilityElementsHidden"] == "true" || excluding.contains($0.id) }) else {
+            return drawnParagraphText
+        }
+        return inlineText.lazy.filter { $0.paints && self.spokenRun($0, excluding: excluding) }.map(\.readingText).joined()
+    }
+
+    private func spokenRun(_ run: InlineText, excluding: Set<UInt32> = []) -> Bool {
+        guard run.isVisibleForReading else { return false }
+        return !(presenter?.inlineHiddenFromAccessibility(run, excluding: excluding)
+            ?? (run.props["accessibilityElementsHidden"] == "true" || excluding.contains(run.id)))
     }
 
     /// `text`, the slice of this paragraph's shaped text (`paragraphSpec`)
@@ -72,7 +88,7 @@ extension NodeView {
         let selection = NSRange(location: start, length: slice.length)
         var replacements: [(NSRange, String)] = []
         if hasBoxes {
-            var labels = inlineText.filter { $0.lightRun.box != nil }.map(\.spoken).makeIterator()
+            var labels = inlineText.lazy.filter { $0.lightRun.box != nil }.map { $0.boxShown ? $0.readingText : "" }.makeIterator()
             var at = 0
             for run in runs {
                 defer { at += run.text.utf16.count }
@@ -94,10 +110,14 @@ extension NodeView {
         return slice as String
     }
 
-    func visibleInlineText(in range: NSRange, source: NSString) -> String {
-        inlineText.filter { $0.paints && !$0.run(dark: drawsDark).hidden }.compactMap { run in
-            let visible = NSIntersectionRange(run.range, range)
-            return visible.length > 0 ? source.substring(with: visible) : nil
+    /// The spoken words in `range` of `source`, an image in the text left out. `unshown`: every
+    /// painted run in it, an image as its label, for a hidden target a relation names (`referencedLabel`).
+    func spokenInlineText(in range: NSRange, source: NSString, unshown: Bool = false) -> String {
+        inlineText.lazy.filter { $0.paints && (unshown || (!$0.hidden && self.spokenRun($0))) }.compactMap { run -> String? in
+            let drawn = NSRange(location: run.range.location, length: run.text.utf16.count)
+            let overlap = NSIntersectionRange(drawn, range)
+            guard overlap.length > 0 else { return nil }
+            return run.lightRun.box == nil ? source.substring(with: overlap) : run.readingText
         }.joined()
     }
     /// A heading's level, 1–6, which is what assistive technology is told:
@@ -121,12 +141,12 @@ extension NodeView {
     /// label, or where the label is the same words.
     var spokenValue: String? {
         guard let label = props["accessibilityLabel"], !label.isEmpty else { return nil }
-        let shown = visibleParagraphText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return shown.isEmpty || shown == label ? nil : shown
+        let words = spokenParagraphText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty || words == label ? nil : words
     }
     func updateTextAccessibility() {
         guard isParagraph else { return }
-        let label = props["accessibilityLabel"] ?? visibleParagraphText
+        let label = props["accessibilityLabel"] ?? spokenParagraphText
         #if os(macOS)
         // A live-region or dialog role is a group holding these words (`updateRoleAccessibility`).
         guard groupSubrole == nil else { setAccessibilityElement(true); lastAccessibilityWrite.text = nil; return }
@@ -159,12 +179,7 @@ extension NodeView {
         // UIKit does not visit a container's children when it is itself an
         // accessibility element. Expose the paragraph plus its link/atom targets.
         // An image in the text is read in its words (LLP 1011.002 D4): no run of its own.
-        let hasInline = inlineText.contains { run in
-            run.lightRun.box == nil && (!(run.props["href"] ?? "").isEmpty || !run.handlers.isEmpty || run.props["accessibilityLabel"] != nil
-                || ["link", "button"].contains(run.props["accessibilityRole"] ?? "")
-                || run.props["accessibilityActions"] != nil && hasReferencedAction(from: run.id))
-        }
-        isAccessibilityElement = !hasInline && !hasReaderAtoms
+        isAccessibilityElement = interactiveRuns.isEmpty && !hasReaderAtoms
         accessibilityTraits.insert(.staticText)
         // A heading says so, as on the web and macOS (found by `tree --ax` parity, LLP 1080.002).
         if headingLevel != nil { accessibilityTraits.insert(.header) } else { accessibilityTraits.remove(.header) }
@@ -191,7 +206,7 @@ extension NodeView {
         let children: [Any] = inlineElements() + readerAtomElements()
         guard !children.isEmpty else { return nil }
         let paragraph = ParagraphAccessibility(owner: self)
-        paragraph.accessibilityLabel = props["accessibilityLabel"] ?? visibleParagraphText
+        paragraph.accessibilityLabel = props["accessibilityLabel"] ?? spokenParagraphText
         paragraph.accessibilityValue = spokenValue
         paragraph.accessibilityLanguage = presenter?.documentLanguage
         paragraph.accessibilityTraits = headingLevel != nil ? [.staticText, .header] : .staticText
@@ -199,8 +214,10 @@ extension NodeView {
         return [paragraph] + children
         #endif
     }
+    /// The runs that are elements of their own: shown, pressing or named, and not taken out by
+    /// `aria-hidden` on the run or on a run around it.
     private var interactiveRuns: [InlineText] {
-        inlineText.filter { !$0.run(dark: drawsDark).hidden && (!($0.props["href"] ?? "").isEmpty || !$0.handlers.isEmpty || $0.props["accessibilityLabel"] != nil || $0.props["accessibilityActions"] != nil && hasReferencedAction(from: $0.id) || ["link", "button"].contains($0.props["accessibilityRole"] ?? "") || ownsMenu($0)) }
+        inlineText.filter { !$0.run(dark: drawsDark).hidden && (!($0.props["href"] ?? "").isEmpty || !$0.handlers.isEmpty || $0.props["accessibilityLabel"] != nil || $0.props["accessibilityActions"] != nil && hasReferencedAction(from: $0.id) || ["link", "button"].contains($0.props["accessibilityRole"] ?? "") || ownsMenu($0)) && presenter?.inlineHiddenFromAccessibility($0) != true }
     }
     /// A run with its own `contextPopover` is an element on macOS, whose
     /// show menu opens it (X77), as one with its own `contextmenu` is.
@@ -222,25 +239,25 @@ extension NodeView {
     /// unless its role is a group, then its text when it has no runs.
     private var inlineAccessibilityKey: String? {
         guard isParagraph, groupSubrole != nil else { return nil }
-        return inlineText.isEmpty ? visibleParagraphText : ""
+        return inlineText.isEmpty ? spokenParagraphText : ""
     }
     /// A paragraph whose role is a group (`updateRoleAccessibility`) holds
     /// its words as WebKit's does: a static text for each stretch between
     /// its links and the links themselves, in reading order, so no word is
     /// read twice.
     private func groupElements() -> [NSAccessibilityElement] {
-        guard !inlineText.isEmpty else { return [ParagraphWords(owner: self, text: visibleParagraphText, runs: [])] + readerAtomElements() }
+        guard !inlineText.isEmpty else { return [ParagraphWords(owner: self, text: spokenParagraphText, runs: [])] + readerAtomElements() }
         let text = paragraphText as NSString
         let links = Set(interactiveRuns.map(\.id))
         var children: [NSAccessibilityElement] = [], words: [InlineText] = []
         func stretch() {
-            let said = words.map(\.spoken).joined()
+            let said = words.map(\.readingText).joined()
             if !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { children.append(ParagraphWords(owner: self, text: said, runs: words)) }
             words = []
         }
         for run in inlineText {
             if links.contains(run.id) { stretch(); children.append(InlineAccessibility(owner: self, run: run, text: text)) }
-            else if run.paints, run.lightRun.box != nil || !run.run(dark: drawsDark).hidden { words.append(run) }
+            else if run.paints, spokenRun(run) { words.append(run) }
         }
         stretch()
         return children

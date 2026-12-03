@@ -20,6 +20,44 @@ final class MaterialTableIOSTests: XCTestCase {
         XCTAssertEqual(Materials.platform("sidebar")?.standIn, true, "an AppKit material draws a stand-in")
     }
 
+    /// Each way a node asks for a material makes one through a batch, and the material goes when the ask does: a
+    /// style's `backdrop-filter` at creation and from a later style op, the `backgroundMaterial` prop, and a popover's
+    /// default surface, which a props-only op starts by giving its radius or, alone, by dropping its menu role.
+    func testEachWayANodeAsksForAMaterialMakesOneThroughABatch() throws {
+        let p = Presenter()
+        let blur: [String: Any] = ["backdrop_filter": [["blur": 12.0]]]
+        let popover = ["popover": "auto", "defaultSurface": "true"]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": blur],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 4, "kind": "view", "props": popover.merging(["id": "radius"]) { a, _ in a }],
+            ["op": "create", "id": 5, "kind": "view",
+             "props": popover.merging(["id": "role", "defaultSurfaceRadius": "30", "accessibilityRole": "menu"]) { a, _ in a }],
+            ["op": "roots", "ids": [1, 2, 3, 4, 5]],
+        ]))
+        let views = try [1, 2, 3, 4, 5].map { try XCTUnwrap(p.views[$0]) }
+        XCTAssertTrue(views[0].materialView is BackdropEffectView, "a backdrop-filter at creation")
+        XCTAssertNil(views[3].materialView, "a default surface with no radius")
+        XCTAssertNil(views[4].materialView, "a menu draws no default surface")
+        p.apply(wireBatch([
+            ["op": "style", "id": 2, "style": blur],
+            ["op": "props", "id": 3, "set": ["backgroundMaterial": "thin"]],
+            ["op": "props", "id": 4, "set": ["defaultSurfaceRadius": "30"]],
+            ["op": "props", "id": 5, "clear": ["accessibilityRole"]],
+        ]))
+        XCTAssertTrue(views[1].materialView is BackdropEffectView, "a backdrop-filter a later style op adds")
+        XCTAssertEqual(views[2].materialKind, "thin", "the material prop")
+        XCTAssertEqual(views[3].materialKind, "glass", "the popover's default surface once it has a radius")
+        XCTAssertEqual(views[4].materialKind, "glass", "the popover's default surface once it is no menu")
+        p.apply(wireBatch([
+            ["op": "style", "id": 1, "style": [String: Any]()], ["op": "style", "id": 2, "style": [String: Any]()],
+            ["op": "props", "id": 3, "clear": ["backgroundMaterial"]], ["op": "props", "id": 4, "clear": ["defaultSurfaceRadius"]],
+            ["op": "props", "id": 5, "set": ["accessibilityRole": "menu"]],
+        ]))
+        for view in views { XCTAssertNil(view.materialView, "node \(view.id) asks for none") }
+    }
+
     func testSaturationKeepsTheDeclaredMaterialApproximation() {
         let p = Presenter()
         let node = NodeView(id: 1, kind: "view", presenter: p)
@@ -84,7 +122,7 @@ final class MaterialTableIOSTests: XCTestCase {
         func check(_ phase: String, children: Bool = false) throws {
             p.textRasters.settleVisible([node])
             XCTAssertNotNil(node.textRasterLayer, phase)
-            let box = try XCTUnwrap(node.textBoxLayer, phase)
+            let box = try XCTUnwrap(node.textView?.layer, phase)
             let material = try XCTUnwrap(node.glassSlot ?? node.materialView, phase)
             let layers = try XCTUnwrap(node.layer.sublayers, phase)
             let inkIndex = try XCTUnwrap(layers.firstIndex { $0 === box }, phase)
@@ -135,9 +173,9 @@ final class MaterialTableIOSTests: XCTestCase {
             p.apply(wireBatch([["op": "children", "id": 2, "ids": [3, 4, 5]]]))
             XCTAssertTrue(node.container === node, "\(kind) leaves its children beside the material")
             try check("\(kind), children before ink", children: true)
-            let raster = try XCTUnwrap(node.specs?.rasterView)
+            let raster = try XCTUnwrap(node.textView)
             p.apply(wireBatch([["op": "children", "id": 2, "ids": [5, 3, 4]]]))
-            XCTAssertTrue(node.specs?.rasterView === raster, "the second batch places children around mounted ink")
+            XCTAssertTrue(node.textView === raster, "the second batch places children around mounted ink")
             try check("\(kind), children placed again", children: true)
             XCTAssertEqual(node.subviews.compactMap { ($0 as? NodeView)?.id }, [5, 3, 4])
         }

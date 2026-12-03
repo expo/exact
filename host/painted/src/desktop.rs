@@ -76,12 +76,17 @@ impl<T> Drop for SettingsWatch<T> {
 #[cfg(target_os = "linux")]
 pub type Appearance = SettingsWatch<Option<bool>>;
 
+/// The bound on each wait a window makes at startup for the settings portal: its connection's, then its first
+/// reading's.
+#[cfg(target_os = "linux")]
+const SETTINGS_STARTUP: std::time::Duration = std::time::Duration::from_millis(30);
+
 /// Report the initial dark or light preference and subsequent portal changes.
 /// A value of `None` restores the host default.
 #[cfg(target_os = "linux")]
 pub fn watch_appearance(changed: impl Fn(Option<bool>) + Send + 'static) -> Option<Appearance> {
     let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok()?;
-    crate::portal::watch_settings(&address, |s| s.dark, changed)
+    crate::portal::watch_settings(&address, SETTINGS_STARTUP, |s| s.dark, changed)
 }
 
 /// Report the colour scheme and cursor preferences together on the window's subscription.
@@ -90,7 +95,7 @@ pub fn watch_window_settings(
     changed: impl Fn(WindowSettings) + Send + 'static,
 ) -> Option<SettingsWatch<WindowSettings>> {
     let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok()?;
-    crate::portal::watch_settings(&address, |s| s, changed)
+    crate::portal::watch_settings(&address, SETTINGS_STARTUP, |s| s, changed)
 }
 
 /// Why a chord is not registered, in `@exact/global-shortcuts`' words.
@@ -346,7 +351,7 @@ type Watcher = (String, Box<dyn Fn() + Send>);
 thread_local! {
     static SERVICES: RefCell<Option<Rc<dyn Services>>> = const { RefCell::new(None) };
     static DISPLAYS: RefCell<Option<Rc<dyn Displays>>> = const { RefCell::new(None) };
-    static SURFACE: Cell<Surface> = Cell::new(Surface { viewport: (0., 0.), scale: 0., pointer: None });
+    static SURFACE: Cell<Surface> = const { Cell::new(Surface { viewport: (0., 0.), scale: 0., pointer: None }) };
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
     static ACTIVATIONS: RefCell<Vec<Activation>> = const { RefCell::new(Vec::new()) };
 }

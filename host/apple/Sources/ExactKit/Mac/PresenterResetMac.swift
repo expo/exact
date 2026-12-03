@@ -32,7 +32,7 @@ extension Presenter {
                 if NSCursor.current === NSCursor.iBeam { NSCursor.arrow.set() }
             }
             keyCommand = nil; pressSplitRow = nil; lastWheel = nil; composedChord = nil
-            pressClick = nil; nativeClick = nil; pressHeld = ""
+            pressClick = nil; nativeClick = nil; pressWindowPoint = nil; pressHeld = ""
             defaultPrevented = false; propagationStopped = false
             mouseChain.bubbledPress?.cancel()
             mouseChain.early = nil; mouseChain.reported = []; mouseChain.heldUp = nil; mouseChain.releaseAfterBubbling = false
@@ -62,6 +62,7 @@ extension Presenter {
             sidebar.reset()
             statusItems.reset()
             blocks.reset()
+            ownerTerms.reset()
             shortcuts.reset()
             covers.reset()
             segments.reset()
@@ -85,7 +86,7 @@ extension Presenter {
             AriaCarriers.forget(presenter: self)
             scrollers.removeAll()
             subsystemTracked.removeAll()
-            pendingScrolls.removeAll()
+            pendingScrolls.removeAll(); snapOwed.removeAll()
             pendingTips.removeAll()
             regionsUntold.removeAll()
             regionMeasures = PositionArea.MeasureCache()

@@ -115,7 +115,10 @@ package final class Presenter {
     package func carrying(_ key: String) -> [NodeView] { chrome.ids(key).sorted().compactMap { views[$0] } }
     package func takeChangedNames() -> Set<String> { chrome.takeChangedNames() }
     var scrollers: Set<UInt32> = []
+    /// Each scroller's offset, held while the scene is in the background (`holdScrollPlaces`)
+    var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
     var pendingScrolls: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
+    var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     var materialNodes: Set<UInt32> = []
@@ -218,7 +221,7 @@ package final class Presenter {
     /// (LLP 1014 D4 d), and what the keyboard reveals.
     weak package var editing: NodeView?
     #if os(iOS)
-    /// The focus a batch carries across a move (CarriedFocusIOS.swift).
+    /// The focus carried across a batch's move or UIKit's move of a tab (CarriedFocusIOS.swift).
     var carriedFocus: CarriedFocus?
     #endif
     /// The first root's `viewportFit` prop (`"cover"` or nothing), as of the
@@ -227,6 +230,12 @@ package final class Presenter {
     var onViewportFit: (() -> Void)?
     /// The first root's `interactiveWidget` prop, as written (`keyboardPolicy` is what applies).
     private(set) var interactiveWidget: String?
+    #if os(tvOS)
+    /// The first root's `overscan` prop, as of the last batch (OverscanTV.swift).
+    var overscanWord: String?
+    /// The screen the session asked for `overscanWord`'s compensation, while it asks (OverscanTV.swift).
+    weak var overscanScreen: UIScreen?
+    #endif
     /// Keyboard avoidance defaults to resizing the editing route's layout block,
     /// or the viewport of an ordinary page. Visual resizing instead insets its
     /// scrollport; overlays-content leaves layout to keyboard toolbars.
@@ -254,8 +263,8 @@ package final class Presenter {
     /// or a hinge — in which case `prefer posture`/`segments` is refused:
     /// the device decides (LLP 1078 D7).
     var hasFold = false
-    /// Whether `UIHingeInteraction` has reported once (a hinge or none):
-    /// before that, a 27.1 device's fold is unknown (LLP 1078 D7).
+    /// Whether `UIHingeInteraction` has reported: before that, a 27.1 device's fold is
+    /// unknown (LLP 1078 D7). On a device with no hinge UIKit never reports.
     var hingeReported = false
     /// The keyboard's overlap with the viewport before avoidance, derived by `ExactView.fit`.
     package var keyboardInset: CGFloat = 0
@@ -387,6 +396,9 @@ package final class Presenter {
     /// the view each went down on takes no focus from it (LLP 1005 §3;
     /// `keepsFocus(from:)`).
     let preventedTouches = NSHashTable<UITouch>.weakObjects()
+    /// Monotonic DOM `pointerId` for touch and pen contacts across all recognizers (mouse is 1; #3002).
+    private var nextTouchId = 1
+    func issueTouchId() -> Int { nextTouchId += 1; return nextTouchId }
     /// An action's `focus()` (or the agent's) is being delivered: a prevented
     /// touch's view takes it all the same, as on the web and the Mac.
     var authoredFocus = false
@@ -590,6 +602,7 @@ package final class Presenter {
             guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
             let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
             #if os(iOS)
+            cancelFocusForTabMove(of: target)
             if let search = target.headerSearch, responder.isFirstResponder || search.presenting { search.resign(); return }
             #endif
             if responder.isFirstResponder { _ = responder.resignFirstResponder() }
@@ -665,9 +678,11 @@ package final class Presenter {
         let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
         defer { finishActivation?() }
         pressHeld = held; pressPoint = at.map(client); defer { pressHeld = ""; pressPoint = nil }
-        if let node = views[id], let url = node.defaultLink, node.activateLink(url, bubbled: bubbled) { return }
         let original = views[id]
-        dispatchPressHandler(id, from: original)
+        // A link takes its press, followed or not: no `press` above it hears
+        if let original, let url = original.defaultLink {
+            if original.activateLink(url, bubbled: bubbled) { return }
+        } else { dispatchPressHandler(id, from: original) }
         if let original, views[id] === original { menus.invoke(original, bubbled: bubbled) }
     }
     package func change(_ id: UInt32, _ value: String) { send(id) { [self] in onChange?(id, value) } }
@@ -684,9 +699,9 @@ package final class Presenter {
             if input { fieldSelections.input(id, value) }
         }
     }
-    package func commitEdit(_ id: UInt32, _ value: String, change: Bool) {
+    package func commitEdit(_ id: UInt32, _ value: String, change: Bool, endingEditing: Bool = false) {
         #if os(iOS)
-        if carriesFocus(id) { carriedFocus?.commit = (value, change); return }
+        if endingEditing, carriesFocus(id) { carriedFocus?.commit = (value, change); return }
         #endif
         guard edited == id, !menus.preservesFocus(id) else { return }
         edited = nil
@@ -790,8 +805,8 @@ package final class Presenter {
     package func afterBatch(_ work: @escaping () -> Void) { if applying { waiting.append((nil, work, {})) } else { work() } }
     /// Symbols and projected controls report after the batch that creates
     /// them: all sizes from a turn reach the runner under one layout.
-    struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
-    var intrinsicSizes: [QueuedIntrinsic] = []
+    package struct QueuedIntrinsic { package weak var view: NodeView?; let generation: Int; let size: CGSize? }
+    package var intrinsicSizes: [QueuedIntrinsic] = []
     package func queueIntrinsicSize(_ view: NodeView, generation: Int, _ size: CGSize?) {
         if intrinsicSizes.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.flushIntrinsicSizes() }
@@ -816,24 +831,25 @@ package final class Presenter {
     /// and makes its correction without the presenter's whole finalization
     /// pass, unless work waits on a batch (a focus, a callback, a scroll).
     private func applySnapshots(_ batch: Batch) -> Bool {
-        guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
+        guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, batch.segmentGroups == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
               waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil else { return false }
         collections.beginBatch(batch)
-        collections.endBatch()
+        collections.endBatch(); settleOwedSnaps()
         return true
     }
     func apply(_ batch: Batch) {
         NodeView.scrollLayoutEpoch &+= 1
         defer { NodeView.scrollLayoutEpoch &+= 1 }
         let pressChanged = pressPaintChanges(batch)
-        // Keep the surface's explicit transactions inside the batch: a top-level
-        // commit can submit its size before the following sibling transforms.
-        CATransaction.begin()
+        // Keep a GPU surface's explicit transactions inside the batch so capture reads
+        // committed state; without GPU surfaces, let Core Animation's run-loop transaction coalesce.
+        let wrapTransaction = SurfacesLink.installed != nil && (session?.canvases.isEmpty == false || batch.ops.contains { $0.op == .surface })
+        if wrapTransaction { CATransaction.begin() }
         defer {
-            CATransaction.commit()
-            // The GPU capture renders what Core Animation has committed, and
-            // a transaction still open would give it the previous batch.
-            if !applying { session?.canvases.captureIfNeeded() }
+            if wrapTransaction {
+                CATransaction.commit()
+                if !applying { session?.canvases.captureIfNeeded() }
+            }
         }
         session?.fieldChrome.presented(batch.layoutProvisional)
         let outerWaiting = fieldsWaiting; fieldsWaiting = menus.waitingFields(batch)
@@ -843,7 +859,7 @@ package final class Presenter {
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
         if applySnapshots(batch) { return }
-        takeRootTabs(batch)
+        takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin(); let schemes = ColorSchemes.begin(); defer { schemes.end() }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil
         let phase = HostPhases.shared.begin(.apply)
@@ -854,11 +870,13 @@ package final class Presenter {
         collections.beginBatch(batch)
         let rowsOnly = onlyListRows(batch)
         var rowFill = rowsOnly && onlyRowFill(batch)
+        let skipRowsPasses = rowsOnly && !batch.ops.isEmpty
+        var menusNeedSync = !skipRowsPasses || menus.needsBatchSync || rowBatchTouchesMenus(batch, dependencies: listRowDependencies)
         #if os(iOS)
         let statusBarOwed = !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty
         #endif
-        if !rowFill { listRowDependencies = nil }
-        defer { if !rowFill { listRowDependencies = nil } }
+        if !rowFill || (skipRowsPasses && menusNeedSync) { listRowDependencies = nil }
+        defer { if !rowFill || (skipRowsPasses && menusNeedSync) { listRowDependencies = nil } }
         if !applying { flats.begin(batch) }
         pool.begin(batch)
         swipeActions.prepare(batch)
@@ -889,6 +907,7 @@ package final class Presenter {
         // undone its additions before the pool looks at their rows; inside
         // the batch, so what a hatch clicks waits for it (`afterBatch`).
         elements.begin(batch)
+        let snapKinds = snapKindsBefore(batch)
         var moved = false // create, frame or content ops: rows may have come or moved (`HeavyLeaves.batchApplied`)
         defer {
             collections.endBatch()
@@ -896,7 +915,9 @@ package final class Presenter {
             // Restore and author offsets after collection inset compensation,
             // before deferred callbacks can replace the captured positions.
             finishScrollPositions(restoring: capturedScrolls)
+            noteSnapTypeChanges(snapKinds)
             if moved { for id in scrollers where !rowFill || collections.owns(id) { views[id]?.resnap() } }
+            settleOwedSnaps(outermost)
             pool.end()
             PaintOrder.end()
             if outermost {
@@ -906,15 +927,15 @@ package final class Presenter {
                     if let node = textViews[id] { noteOwedText(node) }
                 }
                 reaimFixedGradients()
-                ApplyProfile.time("pass.text") { paintPresentedText() }
-                paintChangedText()
+                ApplyProfile.time("pass.text") { paintPresentedText(); paintChangedText() }
+                landShownCanvases()
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
                 videoVisibility?.changed()
                 let q = waiting
                 waiting = []
                 for (id, f, dropped) in q { if id.map({ textHost($0) != nil }) ?? true { f() } else { dropped() } }
-                scrollPump.batchApplied(moved: moved)
+                ApplyProfile.time("pass.pump") { scrollPump.batchApplied(moved: moved) }
                 ApplyProfile.time("pass.leaves") { leaves?.batchApplied(moved: moved) }
                 #if os(iOS)
                 if !rowFill || statusBarOwed || !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty { resolveStatusBar() }
@@ -935,7 +956,7 @@ package final class Presenter {
         let animating = Presenter.animationMayBeOpen
         if outermost { placedAnew.removeAll(keepingCapacity: true) } // a flat leaf promoted between batches
         let anewFrom = placedAnew.count
-        if batch.controls { controls.facesChanged() }
+        if let reads = batch.controlReads { controls.took(reads) } else if batch.controls { controls.facesChanged() }
         #if os(iOS)
         var contextReferencesChanged = batch.ops.contains {
             let source = views[$0.id] ?? leaving[$0.id]?.view
@@ -988,6 +1009,7 @@ package final class Presenter {
                 if flats.isFlat(id) { if flats.props(id, op) { return }; flats.promote(id) }
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
                 views[id]?.applyProps(set: op.props, clear: op.clear)
+                if op.props["value"] != nil { controls.valueWritten(id) }
                 elements.propsChanged(id)
             case .flow:
                 views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])
@@ -1015,7 +1037,7 @@ package final class Presenter {
                 placeChildren(parent, op.ids)
             case .surface:
                 if let v = views[id] { session?.canvases.surface(view: v, name: op.payload["name"] as? String ?? "", values: op.payload["values"] as? Data ?? Data("[]".utf8)) }
-            case .canvas2d: if let v = views[id] { canvas2d.apply(id, op.payload, layer: v.layer) }
+            case .canvas2d: if session?.drainingForQuit != true, let v = views[id] { canvas2d.apply(id, op.payload, layer: v.layer) }
             case .svg: if views[id] != nil { applyGeometry(op) }
             case .animations:
                 if flats.isFlat(id) { flats.promote(id) }
@@ -1062,6 +1084,7 @@ package final class Presenter {
                 views[id]?.applyColumns(op.payload)
             case .table: tableGrid.apply(id, op.payload)
             case .destroy:
+                owners.applied(op)
                 if let v = viewport as? Viewport { v.authoredBars[id] = nil; v.scrollportBars.remove(id); v.childLists[id] = nil }
                 listRowDependencies?.rows.removeValue(forKey: id)
                 listRowDependencies?.rowOwners.removeValue(forKey: id)
@@ -1104,7 +1127,7 @@ package final class Presenter {
                 case "layout": v.layoutOffset = CGPoint(x: x, y: CGFloat(op.y)); v.layoutResize = CGSize(width: CGFloat(op.w), height: CGFloat(op.h)); v.applyTransform(); v.applySurface()
                 case "scale": v.scale = CGPoint(x: x, y: CGFloat(op.y)); v.applyTransform()
                 case "rotate": v.rotate = x; v.rotationAxis = [op.y, op.w, op.h]; v.applyTransform()
-                case "opacity": v.presentOpacity(x)
+                case "opacity": v.presentOpacity(x); navigation.presentOpacity(id, x)
                 case "flight": flightHost.present(id, x)
                 default: break
                 }
@@ -1116,8 +1139,12 @@ package final class Presenter {
             let opBegan = ApplyProfile.on ? CACurrentMediaTime() : 0
             defer { if ApplyProfile.on { ApplyProfile.add("op.\(kind)", since: opBegan) } }
             switch kind {
-            case .create, .props, .style, .children, .paragraph, .flow: touchedIDs.append(op.id); reshapedIDs.append(op.id); controls.faceChanged(op.id)
-            case .frame: touchedIDs.append(op.id); controls.faceChanged(op.id)
+            case .create, .props, .style, .children, .paragraph, .flow:
+                touchedIDs.append(op.id); reshapedIDs.append(op.id)
+                if batch.controlReads == nil { controls.faceChanged(op.id) }
+            case .frame:
+                touchedIDs.append(op.id)
+                if batch.controlReads == nil { controls.faceChanged(op.id) }
             default: break
             }
             if kind == .props || kind == .style { restyledIDs.append(op.id) }
@@ -1145,6 +1172,7 @@ package final class Presenter {
         #if os(iOS)
         // A reference changes default corners and shadow even when the material stays the same.
         if contextReferencesChanged {
+            menusNeedSync = true
             for popover in carrying("popover") where popover.props["defaultSurface"] == "true" {
                 popover.updateMaterial()
                 popover.setNeedsDisplay()
@@ -1173,6 +1201,9 @@ package final class Presenter {
         }
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }
+        #if os(tvOS)
+        if first?.props["overscan"] != overscanWord { overscanWord = first?.props["overscan"]; compensateOverscan() }
+        #endif
         // A new aspect fit lays the session's view out again, which claims the window's guide at it (`AspectFitIOS`)
         if first?.style["safe_area_aspect_fit"]?.string != aspectFitWord { aspectFitWord = first?.style["safe_area_aspect_fit"]?.string; session?.view?.setNeedsLayout() }
         session?.canvases.cancelMovedControls()
@@ -1190,7 +1221,7 @@ package final class Presenter {
         menuKey.sync()
         playPauseKey.sync()
         #endif
-        ApplyProfile.time("pass.segments") { segments.sync() }
+        if !skipRowsPasses { ApplyProfile.time("pass.segments") { segments.sync() } }
         // A batch that changes a control's contents (a select's options, a
         // button's face) reads every control again. At or above a control,
         // only props and style reach it (a disabled box, a closing one), and
@@ -1198,14 +1229,15 @@ package final class Presenter {
         // whose rows a scroll replaced leave the controls of the rows it
         // kept as they were. Every checkbox in a list of tasks was
         // configured again each batch.
-        ApplyProfile.time("pass.controls") { controls.sync(contents: false, changed: batch.controls ? nil : changed, touched: Set(restyledIDs + placedAnew[anewFrom...])) }
+        let controlsChanged: Set<UInt32>? = batch.controlReads.map { changed.union($0.keys) } ?? (batch.controls ? nil : changed)
+        ApplyProfile.time("pass.controls") { controls.sync(contents: false, changed: controlsChanged, touched: Set(restyledIDs + placedAnew[anewFrom...])) }
         #if os(tvOS)
         // A remembered node's replacement owns focus only after its native
         // control exists, so retarget guides in this same batch after sync.
         focusGuides.sync()
         #endif
         attachRegionPopovers()
-        ApplyProfile.time("pass.menus") { menus.sync(); menus.updateKeptMenu() }
+        if menusNeedSync { ApplyProfile.time("pass.menus") { menus.sync(); menus.updateKeptMenu() } }
         #if os(iOS)
         ApplyProfile.time("pass.dragOut") { dragOut?.sync() }
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
@@ -1225,7 +1257,7 @@ package final class Presenter {
         let named = touchedAndAbove(batch.ops.compactMap { [.create, .props, .style, .children, .paragraph, .flow].contains($0.op) ? $0.id : nil })
         // Finish controls and frames before UIKit synchronously lays out the destination.
         if navigation.syncOwed { rowFill = false; listRowDependencies = nil }
-        navigation.batchApplied(batch, rowsOnly: rowsOnly)
+        ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.sync() }
         owners.writeScrollers() // and what the batch's later passes asked for
@@ -1250,22 +1282,33 @@ package final class Presenter {
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.remove(id) }
         #endif
-        listRowDependencies?.rows.removeValue(forKey: id)
-        listRowDependencies?.rowOwners.removeValue(forKey: id)
+        if listRowDependencies != nil {
+            listRowDependencies?.rows.removeValue(forKey: id)
+            listRowDependencies?.rowOwners.removeValue(forKey: id)
+        }
         focusEvents.removed(id)
-        session?.canvases.destroy(view: id)
-        if !exiting { svg?.forget(id) }
+        if session?.canvases.isEmpty == false { session?.canvases.destroy(view: id) }
+        let view = views[id]
+        if !exiting, view?.kind == "svg" { svg?.forget(id) }
         boxAnimations.forget(id)
-        canvas2d.forget(id)
-        if let view = views[id] { autofocusProcessed.remove(ObjectIdentifier(view)); leaving(view) }
-        listViews.removeValue(forKey: id)
-        textViews.removeValue(forKey: id)
-        owedText.remove(id)
-        movingText.remove(id)
+        if view?.kind == "canvas2d" { canvas2d.forget(id) }
+        if let view {
+            if !autofocusProcessed.isEmpty { autofocusProcessed.remove(ObjectIdentifier(view)) }
+            leaving(view)
+        }
+        if !listViews.isEmpty, view == nil || view?.kind == "list" { listViews.removeValue(forKey: id) }
+        if view == nil || view?.isParagraph == true {
+            if !textViews.isEmpty { textViews.removeValue(forKey: id) }
+            if !owedText.isEmpty { owedText.remove(id) }
+            if !movingText.isEmpty { movingText.remove(id) }
+        }
         scrollPump.forget(id)
         drags.retire(id)
         chrome.forget(id)
-        scrollers.remove(id); pendingScrolls.remove(id); materialNodes.remove(id); contextNodes.remove(id)
+        if !scrollers.isEmpty { scrollers.remove(id) }
+        if !pendingScrolls.isEmpty { pendingScrolls.remove(id) }
+        if !materialNodes.isEmpty { materialNodes.remove(id) }
+        if !contextNodes.isEmpty { contextNodes.remove(id) }
         return views.removeValue(forKey: id)
     }
 
@@ -1302,7 +1345,7 @@ package final class Presenter {
         }
         let contained = NodeView.keepingGhosts(want.filter { !fixedOverlay.isLifted($0) && !heldByArrangement($0) && !navigation.ownsContainment(of: $0, under: parent) && !menus.lifted($0) && !flightHost.isFlying($0) && navigation.lifted?.holds($0, under: parent) != true }, in: container)
         // Keep paragraph coverage below authored children when UIKit owns its view
-        let text = parent.specs?.rasterView
+        let text = parent.textView
         if let text, text.superview === container, container.subviews.first !== text {
             container.sendSubviewToBack(text)
             parent.insertBoxSublayer(text.layer)
@@ -1447,5 +1490,9 @@ extension NodeView {
         sequence(first: self as UIView, next: { [weak presenter] in presenter?.authoredParent(of: $0) ?? $0.superview })
             .lazy.compactMap { $0 as? NodeView }
     }
+
+    /// `aria-hidden` on the node or above it in the authored tree, which UIKit does not see
+    /// past a node it holds in another container (a bar's item, a painted popover).
+    package var authoredAriaHidden: Bool { authoredLine.contains { $0.props["accessibilityElementsHidden"] == "true" } }
 }
 #endif

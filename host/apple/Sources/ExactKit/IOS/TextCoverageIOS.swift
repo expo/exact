@@ -6,7 +6,15 @@ final class TextCoverage {
     let mask: CGImage
     let color: CGColor
     let drawing: TextDrawing?
+    private var cachedTemplate: (scale: CGFloat, image: UIImage)?
     var bytes: Int { mask.bytesPerRow * mask.height }
+
+    func templateImage(scale: CGFloat) -> UIImage {
+        if let cached = cachedTemplate, cached.scale == scale { return cached.image }
+        let made = UIImage(cgImage: mask, scale: scale, orientation: .up).withRenderingMode(.alwaysTemplate)
+        cachedTemplate = (scale, made)
+        return made
+    }
 
     convenience init(_ mask: CGImage, color: CGColor) {
         self.init(mask, color: color, drawing: nil)
@@ -108,7 +116,7 @@ final class CoverageImageView: UIImageView {
         }
         self.coverage = coverage
         if image?.cgImage !== coverage.mask || image?.scale != scale {
-            image = UIImage(cgImage: coverage.mask, scale: scale, orientation: .up).withRenderingMode(.alwaysTemplate)
+            image = coverage.templateImage(scale: scale)
         }
     }
 
@@ -118,7 +126,8 @@ final class CoverageImageView: UIImageView {
     }
 }
 
-/// Preserve the text box's resize and the lines' fade clock in a matching UIView hierarchy.
+/// A UIKit hierarchy for the text's box and the layer that clips its ink and
+/// cast while UIKit resizes the box.
 final class TextBoxView: UIView {
     private final class LinesView: UIView {
         override class var layerClass: AnyClass { InkLayer.self }

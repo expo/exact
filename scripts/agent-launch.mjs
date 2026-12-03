@@ -1,7 +1,7 @@
 import { AGENT_EPOCH, AGENT_PLATFORMS, agentPage, faultSpec, launchEnvironment, launchFacts, withEpoch, withFaults } from './agent-launch-facts.mjs';
 export { AGENT_EPOCH, AGENT_PLATFORMS, agentPage, faultSpec, launchEnvironment, launchFacts, unsupportedPlatformView, withEpoch, withFaults } from './agent-launch-facts.mjs';
 export { faultSpecOf } from '../host/web/faults.js';
-import {gameNonInput, proofInputFiles, executionInputFiles} from '../game/inputs.mjs';
+import {gameNonInput, proofInputFiles, executionInputFiles, proofInputBytes} from '../game/inputs.mjs';
 export {gameNonInput} from '../game/inputs.mjs';
 import {readStatus, formatStatus} from '../game/status.mjs';
 // Session setup shared by the agent CLI and its programmatic driver.
@@ -16,7 +16,7 @@ import { chromeHere, slashRelative, systemChrome, within } from './paths.mjs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { types as utilTypes } from 'node:util';
-import { filesystemLock } from './filesystem.mjs';
+import { cacheLockRoot, filesystemLock } from './filesystem.mjs';
 import { webPackageBindingChanged } from '../js/bake/src/package-config.mjs';
 import { boundSettings, isSettingInput, settingInputs, sourceInputChanges } from '../js/bake/src/__exact_env.mjs';
 export { bakedSettingChanges, builtSettingLines } from '../js/bake/src/__exact_env.mjs';
@@ -24,6 +24,7 @@ import { backendOriginSelection, literalBackendOrigin, selectBackendOrigin } fro
 import { besidePattern } from '../host/web/beside.mjs';
 import { chooseSimulator, phone, simulatorLaunch, simulatorTempDirectory } from '../host/apple/devices.mjs';
 import { androidDevice } from './agent-android.mjs';
+import { findLinuxBin } from './app-shells.mjs';
 import { bakeOutput, gpuModules, linuxBinary, moduleDirectory, pendingBuildInputs, readBuilds, resolveApp, windowsFile, shaderWatchRoots, webDist } from './app.mjs';
 import { directoryInputSnapshot, missingInputChanges, outputRoots, packageTests, sameWatchedDirectory, sameWatchedFile, watchedTree, watchLinkTrace, watchOutput } from './cargo-dep-info.mjs';
 import { HOST_CRATES } from './cargo-check.mjs';
@@ -253,14 +254,17 @@ export function noteDefaultStore({ host, device, appId, dir }, root = resolve(ho
  * the drive names it (`device`: a simulator, a phone, an Android device, or this machine), the app's id and the store,
  * so a second drive is refused while the first is open. The OS releases the lock if the driver dies. */
 export async function exclusiveNativeStore({ host, device, appId, storage }, launch, root = resolve(homedir(), '.cache/exact/agent-store-locks')) {
-  const part = (s) => String(s).replace(/[^\w.-]/g, '_');
-  mkdirSync(root, { recursive: true });
+  const part = (s) => String(s).replace(/[^\w.-]/g, '_'), lock = `${[host, device, appId, storage].map(part).join('/')}/.lock`;
+  root = cacheLockRoot(root);
   let release, acquired;
   const ready = new Promise((done) => { acquired = done; });
   const lifetime = new Promise((done) => { release = done; });
-  const holding = filesystemLock(root, `${[host, device, appId, storage].map(part).join('/')}/.lock`, async () => { acquired(); await lifetime; });
+  const holding = filesystemLock(root, lock, async () => { acquired(); await lifetime; });
   try { await Promise.race([ready, holding]); }
-  catch (error) { throw new Error(`--storage ${storage}: another drive of this store is open on ${device} (${error.message}); close it, or name another store`); }
+  catch (error) {
+    if (error.message.includes('stream is locked by another publisher')) throw new Error(`--storage ${storage}: another drive of this store is open on ${device}; close it, or name another store`);
+    throw new Error(`--storage ${storage}: its lock ${resolve(root, lock)} was not taken (${error.message})`, { cause: error });
+  }
   const unlock = async () => { release(); await holding; };
   try {
     const carrier = await launch(), close = carrier.close.bind(carrier);
@@ -302,12 +306,12 @@ function refuseBrowserOwner(profile, lock, readOwner) {
 export async function exclusiveWebStore(options, launch) {
   if (options.storage === undefined || options.browser !== 'chrome') return launch(options);
   const app = resolveApp(options.app), store = driveStore(app, options.storage, options.env);
-  const owner = resolve(store.base + '-locks', options.storage, 'browser-owner');
   mkdirSync(store.base, {recursive: true});
+  const locks = cacheLockRoot(store.base + '-locks'), owner = resolve(locks, options.storage, 'browser-owner');
   let release, acquired;
   const ready = new Promise(resolve => { acquired = resolve; });
   const lifetime = new Promise(resolve => { release = resolve; });
-  const holding = filesystemLock(store.base + '-locks', `${options.storage}/.lock`, async () => { acquired(); await lifetime; });
+  const holding = filesystemLock(locks, `${options.storage}/.lock`, async () => { acquired(); await lifetime; });
   try { await Promise.race([ready, holding]); }
   catch (error) { throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`); }
   const unlock = async () => { release(); await holding; };
@@ -821,8 +825,21 @@ export function depInfoChanges(bin, app = null) {
   const products = new Map((build?.products ?? []).map(product => [resolve(product.path), product.sha256]));
   const outputs = build?.binary?.watchOutputs ?? (app ? [app.target, bakeOutput(app)] : []);
   const sources = build?.typescriptSources ?? boundSettings(bin)?.typescriptSources;
-  return [...new Set([...depInfoNewer(statSync(bin).mtimeMs, bin, undefined, app?.workspace, directories, products, outputs),
-    ...sourceInputChanges(sources).map(shown)])];
+  // A product linked on its own (the GPU module) names its sources in the dep-info beside it, not in the binary's:
+  // they are read against the oldest product that dep-info describes.
+  const built = new Map([[`${resolve(bin)}.d`, statSync(bin).mtimeMs]]);
+  for (const path of products.keys()) {
+    let linked; try { linked = statSync(path).mtimeMs; } catch { continue; }
+    const info = `${path.replace(/\.[^./\\]+$/, '')}.d`;
+    if (path !== resolve(bin)) built.set(info, Math.min(linked, built.get(info) ?? Infinity));
+  }
+  // A product the build wrote and then read (the module, which the binary's build script reads) postdates the build's
+  // start, so its inventory row cannot vouch for it. The bytes the record holds decide, as in `receiptChanges`.
+  const newer = [...built].flatMap(([info, since]) => depInfoNewer(since, null, info, app?.workspace, directories, products, outputs))
+    .filter(path => !products.has(resolve(ROOT, path)));
+  const replaced = [...built.keys()].flatMap(info => depInfoInputs(null, info, app?.workspace))
+    .filter(path => products.has(path) && fileDigest(path) !== products.get(path)).map(shown);
+  return [...new Set([...newer, ...replaced, ...sourceInputChanges(sources).map(shown)])];
 }
 
 /** A packaged Windows app keeps compiler provenance in the private bake cache.
@@ -858,9 +875,16 @@ function packagedProductChanges(build, directory, app) {
 
 /** The plans a development bake of this app left a source map beside (LLP 1012.001.000 D6), as `sourceMapReader` locators: the Linux binary's own (its dep-info names the plan in OUT_DIR) and each platform's in the bake output (Apple, web). Which one describes the running plan is the reply's digest's to say. */
 export function bakedPlans(linuxBin, bakeDir) {
-  const out = depInfoInputs(linuxBin).filter(p => /[\\/]out[\\/]app\.plan$/.test(p));
+  const out = linuxBin ? depInfoInputs(linuxBin).filter(p => /[\\/]out[\\/]app\.plan$/.test(p)) : [];
   try { for (const f of readdirSync(bakeDir)) if (f.endsWith('.plan.map.json')) out.push(resolve(bakeDir, f.slice(0, -'.map.json'.length))); } catch {}
   return out.filter(p => existsSync(p + '.map.json'));
+}
+
+/** The Linux binary `bakedPlans` reads, or null for an app with no Linux host: a drive of another host still finds that host's maps. */
+export function linuxPlanBinary(a, env = process.env) {
+  if (env.EXACT_LINUX_BIN !== undefined) return env.EXACT_LINUX_BIN;
+  const bin = findLinuxBin(a);
+  return bin === null ? null : linuxBinary(a, bin);
 }
 
 /** Where a trace's source map may be (LLP 1079 D5), when it carries none:
@@ -871,7 +895,7 @@ export function traceLocators(appName) {
   try {
     const a = resolveApp(appName);
     if (a.outside) out.push(resolve(webDist(a), 'app.plan'));
-    out.push(...bakedPlans(process.env.EXACT_LINUX_BIN ?? linuxBinary(a), bakeOutput(a)));
+    out.push(...bakedPlans(linuxPlanBinary(a), bakeOutput(a)));
   } catch {}
   return out;
 }
@@ -1402,7 +1426,7 @@ export function proofProductChanges(receipt, bin, app, root = ROOT) {
   const files = executionInputFiles(root,app.dir);
   for (const file of new Set([...files,...Object.keys(record.inputs)])) {
     const path = resolve(root,file);
-    if (!files.includes(file) || !existsSync(path) || createHash('sha256').update(readFileSync(path)).digest('hex') !== record.inputs[file]) changed.push(file);
+    if (!files.includes(file) || !existsSync(path) || createHash('sha256').update(proofInputBytes(path, app.dir)).digest('hex') !== record.inputs[file]) changed.push(file);
   }
   for (const [path,hash] of Object.entries(record.products))
     if (!existsSync(path) || createHash('sha256').update(readFileSync(path)).digest('hex') !== hash) changed.push(path);

@@ -1,25 +1,30 @@
 // The web JS target's half of a differential run (`difftest --js`): each
-// case's program compiled by `exact-web-js` (host/web-js, LLP 1071), the
-// module bundled with its runtime and run headless under Bun, in a fresh VM
-// context per case over the render DOM (host/web-js/dom.js) given event
+// program compiled once by `exact-web-js` (host/web-js, LLP 1071) and its
+// module bundled with its runtime; each case run headless under Bun, in a
+// fresh VM context over the render DOM (host/web-js/dom.js) given event
 // listeners, its data sources answered synchronously from the runner's
 // oracle transcript, and its state printed as `Contract.Observe` prints it
 // (semantics/Contract/Observe.lean).
 //
+//   bun semantics/difftest/js/drive.mjs --prepare <programs.json>
 //   bun semantics/difftest/js/drive.mjs <batch.json>
 //
-// The batch: { compiler, work, cases: [{ file, events, hostSources: [name…], launchAnswers?: [name…],
-// answers: [[revision, source, [arg…], answer]…], facts: {resource: value} }] }, every
-// number as {"$": "<16 hex digits of IEEE bits>"}. Prints one JSON line per
-// case: {lines} (the observation), {outside} (exact-web-js refused the
-// program: outside the JS target) or {error} (the driver failed).
+// `--prepare` takes { compiler, work, files: [file…] }, lays out the runtime
+// under `work` and prints one JSON line per file: {file, bundle, css} (the
+// bundle and sheet it wrote under `work`), {file, outside} (exact-web-js
+// refused the program: outside the JS target) or {file, error} (the driver
+// failed). A batch compiles nothing: { programs: [those lines…], cases:
+// [{ file, events, hostSources: [name…], launchAnswers?: [name…], answers:
+// [[revision, source, [arg…], answer]…], facts: {resource: value} }] }, every
+// number as {"$": "<16 hex digits of IEEE bits>"}. It prints one JSON line
+// per case: {lines} (the observation), or its program's {outside} or {error}.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { createCSS, createDocument } from '../../../host/web-js/dom.js';
-import { bundleHostModule, driverRuntime, localImports } from '../../../host/web-js/glue.mjs';
+import { bundleHostModule, copyBytes, driverRuntime, localImports } from '../../../host/web-js/glue.mjs';
 import { stageHostHelpers } from '../../../host/web/tests/stand-ins.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -57,13 +62,9 @@ const untyped = v => typeof v === 'number' ? number(v) : typeof v === 'string' ?
   : v == null ? 'none' : Array.isArray(v) ? `[${v.map(untyped).join(',')}]` : `?${String(v)}`;
 
 // ---------------------------------------------------------------- the DOM
-// dom.js renders pages; a drive also needs listeners and the few element
-// reads rt.js's handlers make.
-const probe = createDocument();
-const ElementProto = Object.getPrototypeOf(probe.createElement('div'));
-const NodeProto = Object.getPrototypeOf(ElementProto);
 const captureListener = options => options === true || options?.capture === true;
-Object.assign(NodeProto, {
+/** A node's listeners, kept apart by phase as `fire` runs them. */
+export const listening = {
   addEventListener(type, f, options) {
     const table = captureListener(options) ? (this.$captures ??= {}) : (this.$listeners ??= {});
     (table[type] ??= []).push(f);
@@ -72,44 +73,54 @@ Object.assign(NodeProto, {
     const listeners = (captureListener(options) ? this.$captures : this.$listeners)?.[type];
     if (listeners?.includes(f)) listeners.splice(listeners.indexOf(f), 1);
   },
-  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
-  getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; },
-  getElementsByClassName(names) {
-    const classes = names.split(/\s+/).filter(Boolean), found = [];
-    const walk = n => { for (const c of n.childNodes) { if (c.nodeType === 1 && classes.every(k => c.classList.contains(k))) found.push(c); walk(c); } };
-    walk(this); return found;
-  },
-});
-Object.defineProperty(NodeProto, 'ownerDocument', {
-  get() { const r = this.getRootNode(); return r.nodeType === 9 ? r : null; },
-  configurable: true,
-});
-Object.defineProperties(ElementProto, {
-  type: { get() { return this.getAttribute('type') ?? ''; }, configurable: true },
-  children: { get() { return this.childNodes.filter(c => c.nodeType === 1); }, configurable: true },
-  parentElement: { get() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }, configurable: true },
-});
-Object.assign(ElementProto, {
-  querySelectorAll(sel) { return this.getElementsByTagName('*').filter(el => el.matches(sel)); },
-  closest(sel) { for (let e = this; e; e = e.parentElement) if (e.matches(sel)) return e; return null; },
-  focus() {}, blur() {}, click() {}, scrollTo() {},
-  getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }; },
-  getClientRects() { return []; },
-});
-// A `<style>`'s sheet, as much as lower.js's arms sheet uses: each rule one nested
-// rule's declarations, kept unread, since a drive observes no style.
-const Declarations = probe.createElement('i').style.constructor;
-Object.defineProperty(ElementProto, 'sheet', {
-  get() {
-    if (this.localName !== 'style') return undefined;
-    return this.$sheet ??= {
-      cssRules: [],
-      insertRule(_, at) { this.cssRules.splice(at, 0, { cssRules: [{ style: new Declarations() }] }); return at; },
-      deleteRule(at) { this.cssRules.splice(at, 1); },
-    };
-  },
-  configurable: true,
-});
+};
+// dom.js renders pages; a drive also needs listeners and the few element
+// reads rt.js's handlers make. They go on dom.js's prototypes, which every
+// document of the process shares, so only a process that drives installs them.
+function installDOM() {
+  const probe = createDocument();
+  const ElementProto = Object.getPrototypeOf(probe.createElement('div'));
+  const NodeProto = Object.getPrototypeOf(ElementProto);
+  Object.assign(NodeProto, listening, {
+    contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
+    getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; },
+    getElementsByClassName(names) {
+      const classes = names.split(/\s+/).filter(Boolean), found = [];
+      const walk = n => { for (const c of n.childNodes) { if (c.nodeType === 1 && classes.every(k => c.classList.contains(k))) found.push(c); walk(c); } };
+      walk(this); return found;
+    },
+  });
+  Object.defineProperty(NodeProto, 'ownerDocument', {
+    get() { const r = this.getRootNode(); return r.nodeType === 9 ? r : null; },
+    configurable: true,
+  });
+  Object.defineProperties(ElementProto, {
+    type: { get() { return this.getAttribute('type') ?? ''; }, configurable: true },
+    children: { get() { return this.childNodes.filter(c => c.nodeType === 1); }, configurable: true },
+    parentElement: { get() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }, configurable: true },
+  });
+  Object.assign(ElementProto, {
+    querySelectorAll(sel) { return this.getElementsByTagName('*').filter(el => el.matches(sel)); },
+    closest(sel) { for (let e = this; e; e = e.parentElement) if (e.matches(sel)) return e; return null; },
+    focus() {}, blur() {}, click() {}, scrollTo() {},
+    getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }; },
+    getClientRects() { return []; },
+  });
+  // A `<style>`'s sheet, as much as lower.js's arms sheet uses: each rule one nested
+  // rule's declarations, kept unread, since a drive observes no style.
+  const Declarations = probe.createElement('i').style.constructor;
+  Object.defineProperty(ElementProto, 'sheet', {
+    get() {
+      if (this.localName !== 'style') return undefined;
+      return this.$sheet ??= {
+        cssRules: [],
+        insertRule(_, at) { this.cssRules.splice(at, 0, { cssRules: [{ style: new Declarations() }] }); return at; },
+        deleteRule(at) { this.cssRules.splice(at, 1); },
+      };
+    },
+    configurable: true,
+  });
+}
 // A date, time or datetime-local input holds HTML's value format, within its
 // `min` and `max` compared as the times they name, or nothing: the runner's
 // checks (runner/src/runner/control.rs `control_payload`) on the kernel's
@@ -171,7 +182,8 @@ function fireKey(target, type, key) {
     }
   }
 }
-const fire = (e, type) => { for (const f of [...(e.$listeners?.[type] ?? [])]) f({ type, target: e, currentTarget: e, composedPath() { const path = []; for (let n = e; n; n = n.parentNode) path.push(n); return path; }, stopPropagation() {}, preventDefault() {}, key: '' }); };
+// A click, an input or a change at `e` alone: its capture listeners, then its others, as a browser runs them at a target.
+export const fire = (e, type) => { for (const f of [...(e.$captures?.[type] ?? []), ...(e.$listeners?.[type] ?? [])]) f({ type, target: e, currentTarget: e, composedPath() { const path = []; for (let n = e; n; n = n.parentNode) path.push(n); return path; }, stopPropagation() {}, preventDefault() {}, key: '' }); };
 
 // ---------------------------------------------------------------- the runtime
 // Every file the bundle may reach, as host/web-js/build.mjs lays them out.
@@ -181,7 +193,7 @@ async function runtime(dir) {
   for (const f of driverRuntime(root)) {
     if (f.startsWith('host/web/navigation/') || ['host/web/navigation.js', 'host/web/grant-admission.js'].includes(f)) continue;
     if (f.startsWith('host/web-js/')) writeFileSync(resolve(dir, basename(f)), localImports(readFileSync(resolve(root, f), 'utf8')));
-    else cpSync(resolve(root, f), resolve(dir, basename(f)));
+    else copyBytes(resolve(root, f), resolve(dir, basename(f)));
   }
   stageHostHelpers(dir);
   writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true }));
@@ -231,7 +243,7 @@ async function build(compiler, dir, file) {
 }
 
 // ---------------------------------------------------------------- one case
-async function drive(code, c, hostSources, css = '') {
+async function drive(script, c, hostSources, css = '') {
   const document = createDocument(css);
   const hiddenClasses = new Set();
   for (const rule of css.matchAll(/\.([\w-]+)\{([^}]+)\}/g)) {
@@ -286,7 +298,7 @@ async function drive(code, c, hostSources, css = '') {
     return Math[f](x);
   };
   ctx.__trig = { sin: x => answer('sin', x), cos: x => answer('cos', x) };
-  vm.runInContext(code, ctx, { filename: 'app.js' });
+  script.runInContext(ctx);
   const { app, names, types, data, journal, clock, advance, advanceBeforeInput, Hosts, Mutations, Sounds, Resources, sourceChanged, commit } = ctx.__drive;
   const notes = [];
   // The runner's transcript answers every call; one it never made is a divergence.
@@ -506,17 +518,40 @@ async function drive(code, c, hostSources, css = '') {
   return { lines: [...out, ...notes], asked: [...asked] };
 }
 
-// A loaded piece the drive does not carry (the Markdown wasm, a fetch)
-// fails after its case: never the process.
-process.on('unhandledRejection', () => {});
 const quiet = process.env.DIFFTEST_JS_DEBUG ? console : { ...console, error() {}, warn() {} };
-const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-await runtime(batch.work);
-for (const c of batch.cases) {
-  let result;
-  try {
-    const b = await build(batch.compiler, batch.work, c.file);
-    result = b.outside !== undefined ? b : await drive(b.code, c, c.hostSources, b.css);
-  } catch (e) { result = { error: String(e?.stack ?? e) }; }
-  process.stdout.write(JSON.stringify(result) + '\n');
+if (import.meta.main && process.argv[2] === '--prepare') {
+  const { compiler, work, files } = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+  const dir = resolve(work, 'runtime');
+  await runtime(dir);
+  for (const [i, file] of files.entries()) {
+    let result;
+    try {
+      const b = await build(compiler, dir, file);
+      if (b.outside !== undefined) result = b;
+      else {
+        result = { bundle: resolve(work, `${i}.js`), css: resolve(work, `${i}.css`) };
+        writeFileSync(result.bundle, b.code);
+        writeFileSync(result.css, b.css);
+      }
+    } catch (e) { result = { error: String(e?.stack ?? e) }; }
+    process.stdout.write(JSON.stringify({ file, ...result }) + '\n');
+  }
+} else if (import.meta.main) {
+  // A loaded piece the drive does not carry (the Markdown wasm, a fetch)
+  // fails after its case: never the process.
+  process.on('unhandledRejection', () => {});
+  installDOM();
+  const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  const programs = new Map(batch.programs.map(p => [p.file, p]));
+  // A program's bundle, compiled at its first case for every context that runs it, and its sheet.
+  const loaded = p => p.loaded ??= { script: new vm.Script(readFileSync(p.bundle, 'utf8'), { filename: 'app.js' }), css: readFileSync(p.css, 'utf8') };
+  for (const c of batch.cases) {
+    let result;
+    try {
+      const p = programs.get(c.file);
+      if (p.bundle === undefined) result = p.outside !== undefined ? { outside: p.outside } : { error: p.error };
+      else result = await drive(loaded(p).script, c, c.hostSources, loaded(p).css);
+    } catch (e) { result = { error: String(e?.stack ?? e) }; }
+    process.stdout.write(JSON.stringify(result) + '\n');
+  }
 }

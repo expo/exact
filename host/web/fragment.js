@@ -123,6 +123,8 @@ export function scroll(root, visit, fragment, log, activation) {
       if (!r.isConnected || entry() !== at || !shows(visit, fragment) || was.person?.personScrolls !== since) { h.abort(); return false; }
       for (const [ref, [top, left]] of place) {
         const el = ref.deref();
+        // Skip the page's own place where the JS target's runtime puts it back (document-scroll.js `Places`)
+        if (el === document.scrollingElement && was.person?.places?.owns()) continue;
         if (el?.isConnected && (el === document.scrollingElement || r.contains(el) || el.contains(r))) el.scrollTo({ top, left, behavior: "instant" });
       }
       return true;
@@ -163,11 +165,11 @@ export function scroll(root, visit, fragment, log, activation) {
 /** No fragment (D5.1): each scroller in the route starts over, at the offsets its `scrollTop` and `scrollLeft` give
  * (`$scrollTop`, which tree.js and the wasm host's views.js keep), the end of a list that opens there, else its start;
  * one under `scroll-restoration="manual"` stays where it is. A page that scrolls the document starts it over the same
- * way; any other route is brought into view, as for `#top`. A JS target's list says its options on `$list`, the wasm
- * host's on its attributes. */
+ * way; any other route is brought into view, as for `#top`. A JS target's list says its options on `$list`; every other
+ * scroller, the wasm host's list too, as `data-scrollrestoration` and `data-scrollstart`. */
 function arrive(r) {
-  const manual = el => (el.$list ? el.$list.manual : el.getAttribute("scrollRestoration") === "manual");
-  const atEnd = el => (el.$list ? el.$list.opensAtEnd : el.getAttribute("scrollStart") === "end");
+  const manual = el => (el.$list ? el.$list.manual : el.dataset?.scrollrestoration === "manual");
+  const atEnd = el => (el.$list ? el.$list.opensAtEnd : el.dataset?.scrollstart === "end");
   for (const el of inside(r)) {
     if (manual(el)) continue;
     if (atEnd(el)) el.scrollTo({ top: el.scrollHeight, behavior: "instant" });

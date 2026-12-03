@@ -97,6 +97,18 @@ export function webToolchainEnv(env, { linksWasm = false, recheck = false } = {}
   return cargoEnvironment({ ...env, RUSTUP_TOOLCHAIN: WEB_TOOLCHAIN, EXACT_WEB_SIZE: WEB_SIZE });
 }
 
+/** Check that the pinned stable toolchain carries `llvm-tools` on macOS: `withHostDeployment()` runs
+ * Cargo through `/bin/sh` (`exact-rustc`), which SIP strips `DYLD_FALLBACK_LIBRARY_PATH` from, so
+ * `rust-objcopy` aborts with `SIGABRT` unless `lib/rustlib/<host>/lib/libLLVM.dylib` is installed. */
+export function stableLlvmToolsFault(channel, env = process.env, execute = spawnSync) {
+  const printed = execute('rustc', [`+${channel}`, '--print', 'sysroot', '--print', 'host-tuple'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (printed.status !== 0) return null;
+  const [sysroot, host = ''] = printed.stdout.trim().split('\n');
+  if (!sysroot || !host.endsWith('-apple-darwin')) return null;
+  if (existsSync(resolve(sysroot, 'lib/rustlib', host, 'lib/libLLVM.dylib'))) return null;
+  return `${channel} lacks llvm-tools (rust-objcopy needs libLLVM.dylib under exact-rustc): rustup component add llvm-tools --toolchain ${channel}`;
+}
+
 /** Cargo's unused-patch diagnostics for the patches every outside workspace must carry (LLP 1036.001 D2).
  * Match both package and canonical path; an author's patch with the same name still needs attention.
  * Cargo shares one help block across consecutive unused patches, so keep it if any of them is the author's. */
@@ -277,7 +289,7 @@ export const shellsDir = (dir) => resolve(dir, '.exact/shells');
 export const gpuShellsDir = (dir) => resolve(dir, '.exact/gpu');
 /** What a crate beside app.json writes as `package.workspace` to join each generated workspace (LLP 1153.003 D1.1). */
 export const MEMBER_OF = { host: '../.exact/shells', gpu: '../.exact/gpu' };
-const readToml = (path) => { try { return Bun.TOML.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+export const readToml = (path) => { try { return Bun.TOML.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 /** The host crates an app writes beside app.json: each one only its host's build reads. */
 export const HOST_CRATES = ['apple', 'ios', 'macos', 'linux', 'web', 'windows', 'android'];
 /** The crates one level below app.json, each `{ dir, manifest, name, joins }`: `joins` is `host` or `gpu` for a crate
@@ -555,12 +567,16 @@ export function appleCargo(command, arguments_, options = {}, platform = process
  * before r28 align to 4 KB. */
 export const ANDROID_PAGE_SIZE = '-Clink-arg=-Wl,-z,max-page-size=16384';
 
+/** Compact relative relocations into `.relr.dyn` (supported from API 28; Exact's minSdk is 29), shrinking `.rela.dyn`
+ * and speeding up dynamic linking at launch. */
+export const ANDROID_RELR = '-Clink-arg=-Wl,--pack-dyn-relocs=android+relr';
+
 /** C++ exception support for C++ that a build script compiles (`CXXSTDLIB_aarch64_linux_android`, `androidToolchainEnv`):
  * the NDK's libc++_static.a leaves `__cxa_throw` and the `std` exceptions' typeinfo to libc++abi.a, and a shared library
  * links with them undefined, so the device refuses to load it. An archive, so a library without C++ takes nothing. */
 const ANDROID_CXXABI = '-Clink-arg=-lc++abi';
 
-/** A Cargo run for an Android target with ANDROID_PAGE_SIZE and ANDROID_CXXABI added to every rustflags source
+/** A Cargo run for an Android target with ANDROID_PAGE_SIZE, ANDROID_RELR and ANDROID_CXXABI added to every rustflags source
  * it may use, and none made: CARGO_ENCODED_RUSTFLAGS or RUSTFLAGS when set, the target's own variable when set, and `build.rustflags`
  * through `--config`, which Cargo joins with the configuration's array and CARGO_BUILD_RUSTFLAGS. A new target source
  * would displace `build.rustflags` (a game's `-fp-contract=off`), and a variable would reach the host Cargo runs that
@@ -569,13 +585,13 @@ export function androidCargo(command, arguments_, options = {}) {
   const target = arguments_.find((value, index) => value.startsWith('--target=') || arguments_[index - 1] === '--target')?.replace(/^--target=/, '');
   if (command !== 'cargo' || !target?.endsWith('-linux-android')) return [command, arguments_, options];
   const environment = { ...(options.env ?? process.env) };
-  const add = (value, separator) => [value, ...[ANDROID_PAGE_SIZE, ANDROID_CXXABI].filter((flag) => !value.split(separator).includes(flag))].filter(Boolean).join(separator);
+  const add = (value, separator) => [value, ...[ANDROID_PAGE_SIZE, ANDROID_RELR, ANDROID_CXXABI].filter((flag) => !value.split(separator).includes(flag))].filter(Boolean).join(separator);
   if (environment.CARGO_ENCODED_RUSTFLAGS !== undefined) environment.CARGO_ENCODED_RUSTFLAGS = add(environment.CARGO_ENCODED_RUSTFLAGS, '\x1f');
   else if (environment.RUSTFLAGS !== undefined) environment.RUSTFLAGS = add(environment.RUSTFLAGS.trim(), ' ');
   const own = `CARGO_TARGET_${target.toUpperCase().replaceAll('-', '_')}_RUSTFLAGS`;
   if (environment[own] !== undefined) environment[own] = add(environment[own].trim(), ' ');
   const separator = arguments_.indexOf('--'), at = separator < 0 ? arguments_.length : separator;
-  return [command, [...arguments_.slice(0, at), '--config', `build.rustflags=${JSON.stringify([ANDROID_PAGE_SIZE, ANDROID_CXXABI])}`, ...arguments_.slice(at)], { ...options, env: environment }];
+  return [command, [...arguments_.slice(0, at), '--config', `build.rustflags=${JSON.stringify([ANDROID_PAGE_SIZE, ANDROID_RELR, ANDROID_CXXABI])}`, ...arguments_.slice(at)], { ...options, env: environment }];
 }
 
 /** Statically link the MSVC C/C++ runtime into Windows release binaries that do not link Hermes

@@ -46,6 +46,7 @@ mod modes_tests;
 mod module_tests;
 #[cfg(test)]
 mod navigation_tests;
+mod node_table;
 #[cfg(test)]
 mod owned_tests;
 mod paint;
@@ -57,7 +58,6 @@ mod presence_tests;
 #[cfg(test)]
 mod reader_tests;
 mod reads;
-mod safe_area;
 mod sized;
 mod style;
 mod svg_lengths;
@@ -679,17 +679,10 @@ fn main() -> ExitCode {
                 ("app.css", &out_files.css),
                 ("names.js", &out_files.names),
                 ("pages.json", &out_files.pages),
+                ("nodes.json", &out_files.nodes),
             ] {
                 if let Err(e) = std::fs::write(dir.join(name), text) {
                     eprintln!("{name}: {e}");
-                    return ExitCode::from(1);
-                }
-            }
-            let nodes_path = dir.join("nodes.json");
-            let _ = std::fs::remove_file(&nodes_path);
-            if let Some(nodes) = &out_files.nodes {
-                if let Err(e) = std::fs::write(&nodes_path, nodes) {
-                    eprintln!("nodes.json: {e}");
                     return ExitCode::from(1);
                 }
             }
@@ -846,6 +839,7 @@ fn main() -> ExitCode {
             if let Some(meta) = &out_files.viewport {
                 let _ = std::fs::write(dir.join("viewport.txt"), meta);
             }
+            let warned = web_warnings(std::mem::take(&mut warned));
             let (web, rest): (Vec<_>, Vec<_>) = warned.iter().partition(|w| contract::web_only(w));
             for w in rest {
                 eprintln!("{w}");
@@ -1046,4 +1040,32 @@ fn drag_roles(plan: &exact_plan::Plan) -> serde_json::Map<String, serde_json::Va
         roles.insert(role.name.to_ascii_lowercase(), css.into());
     }
     roles
+}
+
+/// The compiler's warnings a web build prints: all but `lower-env-in-owner`, as on the web `env()` is the browser's own
+/// form, read where a box meets the edge (LLP 1123 D17).
+fn web_warnings(mut warned: Vec<contract::CompileError>) -> Vec<contract::CompileError> {
+    warned.retain(|w| w.id != "lower-env-in-owner");
+    warned
+}
+
+#[cfg(test)]
+mod web_warnings_tests {
+    /// A route that reads the window's `env()` is warned for by the compiler, and not by a web build.
+    #[test]
+    fn a_web_build_leaves_env_in_a_route_unwarned() {
+        let dir = std::env::temp_dir().join(format!("exact-web-warnings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.contract");
+        std::fs::write(&path, "routes nav\n  home \"/\"\n\ncomponent App\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"back\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}`\n          header\n            text \"Home\" role=\"heading\" aria-level=1\n          column padding-top=\"env(safe-area-inset-top)\"\n").unwrap();
+        let (_, warned) = contract::compile_path_all_with_warnings(&path, false);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            warned.iter().any(|w| w.id == "lower-env-in-owner"),
+            "{warned:?}"
+        );
+        assert!(!super::web_warnings(warned)
+            .iter()
+            .any(|w| w.id == "lower-env-in-owner"));
+    }
 }

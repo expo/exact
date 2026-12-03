@@ -2,13 +2,85 @@
 use super::*;
 
 #[test]
+fn projected_rows_omit_hidden_face_children_and_keep_referenced_text() {
+    let source = r#"component App
+  view
+    main direction="rtl"
+      button id="row" appearance="none"
+        text "Debug" visibility="hidden" direction="rtl"
+        image "symbol:settings" visibility="collapse"
+        text "Save" direction="ltr"
+      button id="nested" appearance="none"
+        box visibility="hidden"
+          text "Hidden"
+          text "Visible" visibility="visible"
+      button id="hidden-row" appearance="none" visibility="hidden"
+        text "Hidden row"
+      button id="stacked" appearance="none" display="flex" flex-direction="column"
+        text "Title"
+        text "Debug" visibility="hidden"
+        text "Subtitle" direction="ltr"
+      text id="ref" visibility="hidden" "Saved boards"
+      box id="section" role="group" aria-labelledby="ref"
+      dialog id="confirm" role="alertdialog"
+        text "Hidden line" visibility="hidden"
+        text "Removed line" display="none"
+        text "Visible title"
+        text "Visible message" direction="ltr"
+        button commandfor="confirm" command="close"
+          text "OK"
+"#;
+    let (p, error) = crate::presenter::Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (300., 600.),
+        1.,
+        Default::default(),
+        crate::presenter::PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let kernel = p.host.kernel();
+    let node = |id| kernel.node_by_key(kernel.find_by_id(id)[0]).unwrap();
+    for item in [row(kernel, &node("row"), false), p.menu_row(&node("row"))] {
+        assert_eq!(item.title, "Save");
+        assert_eq!(item.subtitle, None);
+        assert_eq!(item.symbol, None);
+        assert_eq!(item.direction, Direction::Ltr);
+    }
+    for (id, title) in [("nested", "Visible"), ("hidden-row", "Hidden row")] {
+        let node = node(id);
+        assert_eq!(row(kernel, &node, false).title, title);
+        assert_eq!(p.menu_row(&node).title, title);
+    }
+    let stacked = p.menu_row(&node("stacked"));
+    assert_eq!(stacked.title, "Title");
+    assert_eq!(stacked.subtitle, Some(("Subtitle".into(), Direction::Ltr)));
+    let Some(Plan::Alert { title, message, .. }) =
+        alert(kernel, node("confirm").id, &|_| false, true)
+    else {
+        panic!("expected an alert");
+    };
+    assert_eq!(title.as_deref(), Some("Visible title"));
+    assert_eq!(message.as_deref(), Some("Visible message"));
+    assert!(text_of(&node("ref"), false).is_empty());
+    assert_eq!(
+        section_title(kernel, &node("section")).as_deref(),
+        Some("Saved boards")
+    );
+}
+
+#[test]
 fn projected_title_direction_follows_its_text_or_its_own_label() {
     let source = r#"component App
   state blank = ""
   view
     main direction="rtl"
       button id="child" aria-label="Accessible label"
+        text "Debug" display="none" direction="rtl"
         text "Visible title" direction="ltr"
+      button id="hidden" appearance="none"
+        text "Debug" display="none"
       button id="empty" aria-label="Fallback label" width=100 height=40
         text blank direction="ltr"
       button id="label" aria-label="Own label" direction="ltr" width=100 height=40
@@ -26,6 +98,7 @@ fn projected_title_direction_follows_its_text_or_its_own_label() {
     let kernel = p.host.kernel();
     for (id, title, direction) in [
         ("child", "Visible title", Direction::Ltr),
+        ("hidden", "", Direction::Rtl),
         ("empty", "Fallback label", Direction::Rtl),
         ("label", "Own label", Direction::Ltr),
     ] {
@@ -162,6 +235,74 @@ fn the_reader_crosses_an_alerts_part_boxes_only_when_they_hold_their_parts() {
         ]),
         None
     );
+}
+
+#[test]
+fn an_alert_reads_an_image_in_its_message_or_a_buttons_title_as_its_label() {
+    use exact_kernel::Op;
+    use NodeType::{Image, Pressable, Text, View};
+
+    let set = |id, prop, value: &str| Op::SetProp {
+        id,
+        prop,
+        value: value.into(),
+    };
+    let create = |id, node_type| Op::CreateView { id, node_type };
+    let children = |id, children: &[u32]| Op::SetChildren {
+        id,
+        children: children.to_vec(),
+    };
+    let mut ops = vec![
+        create(1, View),
+        set(1, PropId::SemanticTag, "dialog"),
+        set(1, PropId::Id, "dialog"),
+        set(1, PropId::AccessibilityRole, "alertdialog"),
+        set(1, PropId::AccessibilityLabel, "Confirm"),
+        create(3, Pressable),
+        set(3, PropId::Commandfor, "dialog"),
+        set(3, PropId::Command, "close"),
+    ];
+    for (paragraph, before, image, after) in [(2, 5, 6, 7), (4, 8, 9, 10)] {
+        ops.extend([
+            create(paragraph, Text),
+            create(before, Text),
+            set(before, PropId::Text, "One "),
+            create(image, Image),
+            create(after, Text),
+            set(after, PropId::Text, " two"),
+            children(paragraph, &[before, image, after]),
+        ]);
+    }
+    ops.extend([
+        children(3, &[4]),
+        children(1, &[2, 3]),
+        Op::AttachRoot { id: 1 },
+    ]);
+    let mut k = Kernel::with_monospace();
+    k.apply(0, 1, &ops).unwrap();
+    // The message, then each row's title.
+    let read = |k: &Kernel| {
+        let Some(Plan::Alert { message, rows, .. }) = alert(k, 1, &|_| false, true) else {
+            panic!("expected an alert");
+        };
+        let titles: Vec<String> = rows.into_iter().map(|r| r.title).collect();
+        (message.unwrap(), titles)
+    };
+    let words = |message: &str, title: &str| (message.to_owned(), vec![title.to_owned()]);
+    assert_eq!(read(&k), words("One two", "One two"), "no label");
+    let labels = [
+        set(6, PropId::AccessibilityLabel, "star"),
+        set(9, PropId::AccessibilityLabel, "moon"),
+    ];
+    k.apply(0, 2, &labels).unwrap();
+    assert_eq!(read(&k), words("One star two", "One moon two"));
+    let hidden = [6, 9].map(|id| Op::SetProp {
+        id,
+        prop: PropId::AccessibilityElementsHidden,
+        value: true.into(),
+    });
+    k.apply(0, 3, &hidden).unwrap();
+    assert_eq!(read(&k), words("One two", "One two"), "aria-hidden");
 }
 
 #[test]

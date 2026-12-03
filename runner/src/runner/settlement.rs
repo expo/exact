@@ -31,6 +31,8 @@ struct Progress<'a> {
     resource_changed: &'a [bool],
     pending_res: &'a [bool],
     current_res: &'a [bool],
+    // Lazily cached slot equivalence against `settled`: 0 = unknown, 1 = same, 2 = changed
+    slot_unchanged: &'a [std::cell::Cell<u8>],
 }
 
 enum RequestEffect {
@@ -148,15 +150,20 @@ impl<D: DataSource> Runner<D> {
             // A refused pass hands nothing out: the `Later` answers it
             // collected are dropped, and their sources forget the calls
             // (LLP 1027.002 D3, the cleanup of rolled-back calls).
-            for effect in effects {
-                if let RequestEffect::Later { requests, .. } = effect {
-                    for request in &requests {
-                        self.discard_request(request);
-                    }
-                }
+            for effect in &mut effects {
+                self.replace_effect(effect, RequestEffect::None);
             }
         }
         result
+    }
+
+    /// Set the effect, discarding any replaced `Later` requests the host never received.
+    fn replace_effect(&mut self, effect: &mut RequestEffect, next: RequestEffect) {
+        if let RequestEffect::Later { requests, .. } = std::mem::replace(effect, next) {
+            for request in &requests {
+                self.discard_request(request);
+            }
+        }
     }
 
     /// Whether every input `reads` names has settled in this pass to the
@@ -171,7 +178,15 @@ impl<D: DataSource> Runner<D> {
             return false;
         };
         self.sites.deps().inputs(reads).all(|input| match input {
-            Input::Slot(k) => crate::compare::equivalent(&base.slots[k], &self.slots[k]),
+            Input::Slot(k) => match now.slot_unchanged[k].get() {
+                1 => true,
+                2 => false,
+                _ => {
+                    let same = crate::compare::equivalent(&base.slots[k], &self.slots[k]);
+                    now.slot_unchanged[k].set(if same { 1 } else { 2 });
+                    same
+                }
+            },
             Input::Derive(j) => now.derives[j].is_some() && !now.derive_changed[j],
             Input::Resource(r) => {
                 now.resources[r]
@@ -215,7 +230,7 @@ impl<D: DataSource> Runner<D> {
         // published with the rest only when the pass succeeds.
         let mut force = std::mem::take(&mut self.refresh_next);
         // A later store pass must keep the first ask's refresh policy and overrun streak.
-        let refreshing = force.clone();
+        let mut refreshing = force.clone();
         // Work on a copy of the committed resource states; publish only when
         // the whole pass succeeds, so a failure leaves every cache as it was.
         let mut states: Vec<Option<ResourceState>> =
@@ -225,19 +240,20 @@ impl<D: DataSource> Runner<D> {
         // Which resources took their compiled value in this settlement: each
         // source is told once it is published (LLP 1027 D11).
         let mut adopted = vec![false; states.len()];
-        let mut resource_args = vec![Vec::new(); states.len()];
-        // What `current(x)` reads in this pass, set as each resource settles.
-        let mut current_res = vec![false; states.len()];
-        // Over a list (`each.rs`): each family's members in its list's
-        // order, and the members whose elements left.
-        let mut lists = std::collections::BTreeMap::<usize, Vec<usize>>::new();
-        let mut leaving = Vec::new();
-        let mut passes = 0usize;
+        let mut retired = super::writes::Retired::new();
+        let mut passes = 0;
+        let mut limit = None;
+        let slot_unchanged = vec![std::cell::Cell::new(0u8); self.slots.len()];
+        let mut scratch = vm::Scratch::default();
         loop {
             passes += 1;
-            if passes > self.resources.len() + 1 {
-                return Err(RunnerError::Cycle);
-            }
+            // Over a list (`each.rs`), read anew in each pass: each family's
+            // members in its list's order, and the members no element keys.
+            let mut lists = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+            let mut leaving = Vec::new();
+            let mut resource_args = vec![Vec::new(); states.len()];
+            // What `current(x)` reads in this pass, set as each resource settles.
+            let mut current_res = vec![false; states.len()];
             let mut derives: Vec<Option<Value>> = vec![None; self.plan.derives.len()];
             let mut derive_store_dependent = vec![false; self.plan.derives.len()];
             let mut resources: Vec<Option<Held>> = vec![None; self.resources.len()];
@@ -278,6 +294,7 @@ impl<D: DataSource> Runner<D> {
                         resource_changed: &resource_changed,
                         pending_res: &pending_res,
                         current_res: &current_res,
+                        slot_unchanged: &slot_unchanged,
                     };
                     if self.derives[i].is_some()
                         && self.unchanged(&self.sites.deps().derives[i], &now)
@@ -319,7 +336,7 @@ impl<D: DataSource> Runner<D> {
                                 |row| &row.store_reader,
                             ),
                         };
-                        vm::eval(self.plan.code(code), &env, &[])
+                        vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                     };
                     match result {
                         Ok(o) => {
@@ -386,12 +403,14 @@ impl<D: DataSource> Runner<D> {
                             Some(order) => order.contains(&i),
                         };
                         if !listed {
-                            // Leaving: let go when this settlement stands.
-                            states[i] = None;
-                            self.resources[i].store_reader = false;
+                            // One let go earlier holds nothing, whatever a reply to
+                            // its child's ticket brought. One only unlisted keeps its
+                            // answer and request: a later pass may list it.
+                            if gone {
+                                states[i] = None;
+                                self.resources[i].store_reader = false;
+                            }
                             settled_res[i] = true;
-                            current_res[i] =
-                                self.is_current(i, states[i].as_ref(), &resource_args[i]);
                             progress = true;
                             continue;
                         }
@@ -509,16 +528,17 @@ impl<D: DataSource> Runner<D> {
                             settled_res[m] = false;
                             resource_changed[m] = false;
                         }
-                        // A refresh of the list refreshes each element.
+                        // A refresh of the list refreshes each element, once, in
+                        // whichever pass first lists it.
                         if force.contains(&i) {
-                            force.retain(|f| *f != i);
-                            force.extend(order.iter().filter(|m| !refreshing.contains(m)));
-                        }
-                        for m in gone {
-                            if !leaving.contains(&m) {
-                                leaving.push(m);
+                            for &m in &order {
+                                if !refreshing.contains(&m) {
+                                    refreshing.push(m);
+                                    force.push(m);
+                                }
                             }
                         }
+                        leaving.extend(gone);
                         lists.insert(i, order);
                         all = false;
                         progress = true;
@@ -568,7 +588,7 @@ impl<D: DataSource> Runner<D> {
                                         |row| &row.store_reader,
                                     ),
                                 };
-                                vm::eval(self.plan.code(code), &env, &[])
+                                vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                             };
                             match result {
                                 Ok(o) => o.value == Value::Bool(true),
@@ -603,13 +623,7 @@ impl<D: DataSource> Runner<D> {
                         } else {
                             RequestEffect::Answered
                         };
-                        if let RequestEffect::Later { requests, .. } =
-                            std::mem::replace(&mut effects[i], idle)
-                        {
-                            for request in &requests {
-                                self.discard_request(request);
-                            }
-                        }
+                        self.replace_effect(&mut effects[i], idle);
                         pending_res[i] = upload;
                         self.resources[i].failed_args = None;
                         awaiting[i] = false;
@@ -648,7 +662,7 @@ impl<D: DataSource> Runner<D> {
                             }
                         };
                         let args = state.answered_args().to_vec();
-                        let shown = self.shown(i, &args, &state.value, state.origin);
+                        let shown = self.shown(i, &args, &state.value, state.origin, &mut retired);
                         resource_changed[i] = !matches!(
                             &self.resources[i].value,
                             Some(old) if Held::same(old, &shown)
@@ -677,6 +691,7 @@ impl<D: DataSource> Runner<D> {
                         resource_changed: &resource_changed,
                         pending_res: &pending_res,
                         current_res: &current_res,
+                        slot_unchanged: &slot_unchanged,
                     };
                     let kept_args = self
                         .settled
@@ -720,7 +735,7 @@ impl<D: DataSource> Runner<D> {
                                     |row| &row.store_reader,
                                 ),
                             };
-                            vm::eval(self.plan.code(code), &env, &[])
+                            vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                         };
                         match result {
                             Ok(o) => {
@@ -808,7 +823,7 @@ impl<D: DataSource> Runner<D> {
                         .failed_args
                         .as_ref()
                         .is_some_and(failed_for);
-                    // A ticket kept for other arguments (LLP 1054.000.000 D3) takes these, joined.
+                    // The mark lets these arguments share the pending upload.
                     if let Some(super::UploadEnd::Sent(t)) = &mark {
                         self.keep_upload_context(i, *t, &args);
                     }
@@ -986,13 +1001,7 @@ impl<D: DataSource> Runner<D> {
                             let obs_before = self.store.observations();
                             // Asked again in a later pass: an earlier
                             // `Later` answer was never handed out.
-                            if let RequestEffect::Later { requests, .. } =
-                                std::mem::replace(&mut effects[i], RequestEffect::None)
-                            {
-                                for request in &requests {
-                                    self.discard_request(request);
-                                }
-                            }
+                            self.replace_effect(&mut effects[i], RequestEffect::None);
                             pending_res[i] = self.resources[i].pending;
                             self.store.take_topics();
                             let reconciling = self.reconciling.contains(&i);
@@ -1058,6 +1067,7 @@ impl<D: DataSource> Runner<D> {
                                         state.answered_args(),
                                         &state.value,
                                         state.origin,
+                                        &mut retired,
                                     );
                                     resource_changed[i] = !matches!(
                                         &self.resources[i].value,
@@ -1293,6 +1303,7 @@ impl<D: DataSource> Runner<D> {
                         answered_for.as_deref().unwrap_or(&value_args),
                         &value,
                         origin,
+                        &mut retired,
                     );
                     resource_changed[i] = !matches!(
                         &self.resources[i].value,
@@ -1344,17 +1355,28 @@ impl<D: DataSource> Runner<D> {
             // does not refresh itself, and only live readers can ask again
             // (LLP 1161.002 D2).
             let stale_store_reader = states.iter().enumerate().any(|(i, state)| {
-                self.asks_on_store_change(i)
-                    && !self.settles_to_nothing(i)
+                resources[i].is_some()
+                    && self.asks_on_store_change(i)
                     && !self.asks_again_after_reply(i)
                     && state
                         .as_ref()
                         .is_none_or(|state| !state.asleep && state.store_revision != revision)
             });
             if stale_store_reader {
+                // Bounded by the first pass's rows, so passes that each add rows end.
+                if passes >= *limit.get_or_insert(self.resources.len() + 1) {
+                    return Err(RunnerError::Cycle);
+                }
                 continue;
             }
 
+            // A list's refresh went to its members, and a member that leaves is owed
+            // none; what a pass asked of it is never handed out.
+            force.retain(|i| !lists.contains_key(i) && !leaving.contains(i));
+            for &m in &leaving {
+                self.replace_effect(&mut effects[m], RequestEffect::None);
+                states[m] = None;
+            }
             self.settled = Some(Settled {
                 slots: self.slots.clone(),
                 now_ms: self.now_ms,
@@ -1384,6 +1406,7 @@ impl<D: DataSource> Runner<D> {
             }
             self.adopt(&adopted);
             self.let_go_members(&leaving);
+            self.retire_writes(&retired, &leaving);
             for (i, effect) in effects.iter().enumerate() {
                 if matches!(effect, RequestEffect::Answered) {
                     self.forget(Target::Resource(i));

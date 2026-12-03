@@ -53,7 +53,7 @@ For an SDK-named folder such as `exact`, `--name Everbloom` supplies the crate p
 a prefix that still collides gains `-app`. The prefix stays in `package.json`'s `name` across
 updates and directory renames. Authored host crates keep their own names.
 `bun <exact2>/scripts/exact.mjs setup` takes a few minutes, a first macOS or iOS build ten to fifteen on a laptop, later builds a minute or two.
-A machine without Rust can check a Contract and TypeScript app and build it for the web with matching prebuilt tools. From the app directory, `bun <exact2>/scripts/exact.mjs setup --check --platform web` reports the tools available for this checkout. Native builds and apps containing Rust need the Rust toolchain.
+A machine without Rust can check a Contract and TypeScript app and build it for the web with matching prebuilt tools. From the app directory, `bun <exact2>/scripts/exact.mjs setup --platform web` installs what the web needs, and with `--check` reports it. Native builds and apps containing Rust need the Rust toolchain.
 Before a platform's first build, `bun <exact2>/scripts/exact.mjs setup --check --platform ios` (or `macos`, `android`, …) names what it lacks, the Xcode it needs among them: `exact new`'s table shows the web's rows alone. On a booted iOS simulator, the check also reports accessibility settings that slow [app launches](recipes/porting-and-release.md). A build for a phone (`share`, `ios --device`) needs more than a simulator's: add `--device`.
 Run each once and let it finish, in the background with a completion notification if your tool has one, rather than polling its log.
 
@@ -489,18 +489,18 @@ On iOS, `layout` measures the navigation bar for a projected `header`, its place
    button there says `"bordered"`, and Cancel or Edit says nothing. A field on its own is
    the platform's bordered one; a document's own text (a note's title and body, as Notes
    draws them) says `border="none"`, and a chat's composer is `chat-thread`'s.
-2. **A `header` holds a heading (`h1 "Title"`), one text after it (the subtitle) and
-   buttons** (or a search field, a `tablist`). On iOS that is a closed set: a button or
-   link of one symbol, one text or both (its children writing only their size; `color`
-   goes on the button), a one-part badge, and a readout (`role="status"`) of words,
+2. **A `header` holds a heading (`h1 "Title"`), a text with words after it (the subtitle)
+   and buttons** (or a search field, a `tablist`). On iOS a button or link holds one
+   symbol, one text or both, directly or in plain layout boxes. Write `color` on the
+   button. The bar also holds a one-part badge and a readout (`role="status"`) of words,
    symbols, dots and one spinner, drawn as written with no glass. Anything else (a
-   spinner or a picture alone, a second text, a switch, a button with a dot beside its
-   label) fails the build of an app that ships iOS (`lower-header-item`, naming the
-   repair): put it below the `header`, or say `navigationBar="none"` and draw the header
-   yourself. Inside a box around the heading, only the title shows. Android's top app
-   bar and tvOS's bar leave out a readout, Android the subtitle, the avatar and the tap
-   on the title too, and the Mac draws the header in the page for a readout holding a
-   spinner; `header-item-left-out` names each, but the title's own parts, for the
+   spinner or a picture alone, a second text with words, a switch, a button with a dot
+   beside its label) fails the build of an app that ships iOS (`lower-header-item`).
+   Put it below the `header`, or say `navigationBar="none"` and draw the header yourself. Inside a box around the heading, only the title shows. Android's top app
+   bar and tvOS's bar leave out a readout. Android projects a plain-text subtitle but
+   leaves out glyph-line subtitles, the avatar and the tap on the title. The Mac draws
+   the header in the page for a readout holding a spinner. `header-item-left-out` names
+   each, but the title's own parts, for the
    targets you ship. A readout's automatic size is at most a third of the bar's width
    and 44 points high, a trailing or bottom margin is not kept, and it takes the page's
    type and colour (write the `font-size` and `color` you want). Desktop Linux and the

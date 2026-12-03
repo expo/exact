@@ -2,9 +2,10 @@
 use exact_kernel::{
     ControlFont, ControlTextStyles, FieldChrome, FieldChromeRequest, FieldKind, FontStyle,
 };
+use exact_plan::HOST_FONT_STACK;
 use std::ffi::c_void;
 
-/// The registered platform body font, returned after the plan catalog is installed.
+/// A platform control font, the host's answer to [`ControlTextFn`].
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CControlFont {
@@ -12,8 +13,6 @@ pub struct CControlFont {
     pub family: *const u8,
     /// Byte length of `family`.
     pub family_len: usize,
-    /// Font registry id carried by computed text runs.
-    pub family_id: u16,
     /// Logical points.
     pub size: f32,
     /// CSS font weight.
@@ -21,8 +20,10 @@ pub struct CControlFont {
     /// Nonzero for italic.
     pub italic: u8,
 }
-/// Ask the host for its registered control font before layout.
-pub type ControlTextFn = extern "C" fn(*mut c_void, u8) -> CControlFont;
+/// Ask the host for a control font before layout. The third argument is the
+/// font id kernel text carries for the control font. The host binds it to its
+/// kind 0 font.
+pub type ControlTextFn = extern "C" fn(*mut c_void, u8, u16) -> CControlFont;
 
 /// The kernel's resolved field chrome request.
 #[repr(C)]
@@ -61,11 +62,10 @@ pub struct CFieldChrome {
 /// provisional answer is laid out again before the batch is presented.
 pub type FieldChromeFn = extern "C" fn(*mut c_void, *const CFieldChromeRequest) -> CFieldChrome;
 
-pub(crate) fn text_styles(f: ControlTextFn, ctx: *mut c_void) -> ControlTextStyles {
-    let f = f(ctx, 0);
-    let font = ControlFont {
+fn control_font(f: CControlFont) -> ControlFont {
+    ControlFont {
         family: crate::app_module::text(f.family, f.family_len),
-        family_id: f.family_id,
+        family_id: HOST_FONT_STACK,
         size: f.size,
         weight: f.weight,
         style: if f.italic == 0 {
@@ -73,7 +73,11 @@ pub(crate) fn text_styles(f: ControlTextFn, ctx: *mut c_void) -> ControlTextStyl
         } else {
             FontStyle::Italic
         },
-    };
+    }
+}
+
+pub(crate) fn text_styles(f: ControlTextFn, ctx: *mut c_void) -> ControlTextStyles {
+    let font = control_font(f(ctx, 0, HOST_FONT_STACK));
     ControlTextStyles {
         field: font.clone(),
         textarea: font.clone(),
@@ -83,34 +87,11 @@ pub(crate) fn text_styles(f: ControlTextFn, ctx: *mut c_void) -> ControlTextStyl
 /// A plain bar item title's font (kind 5), which a readout the bar hosts takes
 /// for what it leaves unsaid (LLP 1141.004 D3); `None` where the host has none.
 pub(crate) fn bar_item_font(f: ControlTextFn, ctx: *mut c_void) -> Option<ControlFont> {
-    let f = f(ctx, 5);
-    (f.size.is_finite() && f.size > 0.0).then(|| ControlFont {
-        family: crate::app_module::text(f.family, f.family_len),
-        family_id: f.family_id,
-        size: f.size,
-        weight: f.weight,
-        style: if f.italic == 0 {
-            FontStyle::Normal
-        } else {
-            FontStyle::Italic
-        },
-    })
+    let f = f(ctx, 5, HOST_FONT_STACK);
+    (f.size.is_finite() && f.size > 0.0).then(|| control_font(f))
 }
 pub(crate) fn button_fonts(f: ControlTextFn, ctx: *mut c_void) -> exact_kernel::ButtonFonts {
-    let font = |size| {
-        let f = f(ctx, size);
-        Some(ControlFont {
-            family: crate::app_module::text(f.family, f.family_len),
-            family_id: f.family_id,
-            size: f.size,
-            weight: f.weight,
-            style: if f.italic == 0 {
-                FontStyle::Normal
-            } else {
-                FontStyle::Italic
-            },
-        })
-    };
+    let font = |kind| Some(control_font(f(ctx, kind, HOST_FONT_STACK)));
     exact_kernel::ButtonFonts {
         mini: font(1),
         small: font(2),
@@ -165,6 +146,65 @@ pub struct CButtonMeasure {
     /// Nonzero on a cache miss, requiring silent relayout.
     pub provisional: u8,
 }
+/// One segment of a segmented control to measure (`SegmentedMeasureFn`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CSegment {
+    /// 0 words, 1 a native button's symbol, 2 a picture (on iOS and tvOS).
+    pub kind: u8,
+    /// The words, or the symbol's SF Symbol name: UTF-8, not NUL-terminated,
+    /// borrowed for the call.
+    pub text: *const u8,
+    /// `text`'s length in bytes.
+    pub text_len: usize,
+}
+
+/// A segmented control to measure, borrowed for the call.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CSegmentedRequest {
+    /// Its segments, in order.
+    pub segments: *const CSegment,
+    /// How many.
+    pub count: usize,
+    /// Its `-exact-control-size`: 0 mini, 1 small, 2 medium, 3 large.
+    pub control_size: u8,
+}
+
+/// The segmented control's size its host draws for a request, its narrowest
+/// width then its height in `out`: 1 when it says, 0 when it cannot. Called
+/// on the runtime's thread with the text engine context.
+pub type SegmentedMeasureFn =
+    extern "C" fn(*mut c_void, *const CSegmentedRequest, out: *mut f32) -> u8;
+
+pub(crate) fn segmented_size(
+    f: SegmentedMeasureFn,
+    ctx: *mut c_void,
+    r: &exact_kernel::SegmentedRequest,
+) -> Option<(f32, f32)> {
+    let segments: Vec<CSegment> = (r.segments.iter())
+        .map(|segment| {
+            let (kind, text) = match segment {
+                exact_kernel::SegmentFace::Title(words) => (0, words.as_str()),
+                exact_kernel::SegmentFace::Symbol(role) => (1, role.as_str()),
+                exact_kernel::SegmentFace::Picture => (2, ""),
+            };
+            CSegment {
+                kind,
+                text: text.as_ptr(),
+                text_len: text.len(),
+            }
+        })
+        .collect();
+    let request = CSegmentedRequest {
+        segments: segments.as_ptr(),
+        count: segments.len(),
+        control_size: r.control_size as u8,
+    };
+    let mut out = [0f32; 2];
+    (f(ctx, &request, out.as_mut_ptr()) == 1).then_some((out[0], out[1]))
+}
+
 /// Optional native button measure callback, with the text engine context.
 pub type ButtonMeasureFn =
     extern "C" fn(*mut c_void, *const CButtonMeasureRequest) -> CButtonMeasure;

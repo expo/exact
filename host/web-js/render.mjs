@@ -17,8 +17,10 @@ import vm from 'node:vm';
 import { brotliCompressSync, createBrotliCompress, constants } from 'node:zlib';
 import { createCSS, createDocument, esc } from './dom.js';
 import { cachingFetch, directives, FRESH } from './http-cache.mjs';
-import { canonical, matchPattern, mountedHref, withBase } from './route-pattern.js';
+import { canonical, documentPath, matchPattern, mountedHref, withBase } from './route-pattern.js';
 import { select, tokens } from './page-style.mjs';
+import { headTags } from './head-tags.js';
+import { lightDarkHalves } from './theme-color.js';
 import { buildPageFiles, pageRoute, writeCrawlerFiles } from '../web/crawl.mjs';
 import { buildBase, generationOf, treeAt, withGenerationBase } from '../web/generations.mjs';
 import { lockHeld } from '../web/build-lock.mjs';
@@ -43,6 +45,7 @@ const unhandledRejection = (error, promise) => {
   if (report) report(error);
   // Installing a listener disables Bun's default fatal handling. Keep that handling for rejections outside a render
   // when no other listener handles them. Disposed realms still own theirs, so they cannot affect another request.
+  // Under `serve` the throw ends the thread its renders run in, not the server (`workerPages`).
   else if (process.listenerCount('unhandledRejection') === 1) throw error;
 };
 const realmPrototypes = new vm.Script('[Promise.prototype, Error.prototype]');
@@ -115,14 +118,6 @@ const builtMarkdown = (shell, seen) => {
 const UNAVAILABLE = "<title>Unavailable</title>\n<p>This page couldn't be rendered.</p>\n";
 const unesc = s => s.replace(/&(amp|lt|gt|quot);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e]);
 
-/** `url` if it navigates (document_url.rs `navigable`), made absolute against the manifest's origin (page.rs `absolute`). */
-function crawlable(url, origin, base = "/") {
-  url = url.replace(/^[\0- ]+|[\0- ]+$/g, '').replace(/[\t\n\r]/g, '');
-  try { if (!['http:', 'https:', 'mailto:', 'tel:'].includes(new URL(url, 'https://render.invalid/').protocol)) return null; } catch { return null; }
-  if (base !== '/') url = mountedHref(/^[?#]/.test(url) ? '/' + url : url, base);
-  if (!origin || /^[a-z0-9+.-]+:/i.test(url) || url.startsWith('//')) return url;
-  return origin.replace(/\/+$/, '') + (url.startsWith('/') ? '' : '/') + url;
-}
 // Use Place's default zone inside each realm, keeping Intl prototypes and exceptions local to that render.
 // A render that formats in the default zone notes it: its page then waits for no interaction (\`infer\`).
 const utcIntl = new vm.Script(`{
@@ -169,7 +164,7 @@ function infer(out) {
 /** The renderer for one built dist: its server bundle compiled once. */
 /** The answers a waiting page names rather than holds (LLP 1048.007 D10), by their hash: kept for the reader's first
  * act, most recently made or asked last, within 512 checkpoints and 64 MB. A checkpoint no longer kept is a 404, and
- * the runtime then builds the page afresh. One store for the process, whichever build made them. */
+ * the runtime then builds the page afresh. One store for the thread that renders, whichever build made them. */
 const Deferred = new Map();
 let deferredBytes = 0;
 const deferAnswers = checkpoint => {
@@ -210,11 +205,6 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation'))
     : cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
   const name = unesc(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
-  const lightDarkHalves = raw => {
-    const m = /^\s*light-dark\((.*)\)\s*$/i.exec(raw); if (!m) return null;
-    let depth = 0; for (let i = 0; i < m[1].length; i++) { const c = m[1][i]; if (c === '(') depth++; else if (c === ')') depth--; else if (c === ',' && !depth) return [m[1].slice(0, i).trim(), m[1].slice(i + 1).trim()]; }
-    return null;
-  };
   const themeColorTags = (raw, kind) => {
     const t = String(raw ?? '').trim();
     if (!t || /var\(|-exact-/i.test(t)) return [];
@@ -228,20 +218,11 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     const stripped = media ? tag.replace(/\smedia="[^"]*"/i, '') : tag;
     return stripped.replace(/>$/, ` data-exact-media="${media ? media[1] : ''}" media="not all">`);
   });
-  // The head's fields a crawler reads after the title and viewport, as page.rs `page_head` writes them.
-  const crawled = (out, location, themeTags = '') => {
-    const meta = (key, n, v) => `<meta ${key}="${n}" content="${esc(v, true)}">`, title = out.title ?? name;
-    const canonical = out.canonical ? crawlable(out.canonical, out.origin, base) : null, image = out.image ? crawlable(out.image, out.origin, base) : null;
-    const url = canonical ?? (out.origin ? crawlable(location, out.origin) : null);
-    return (out.description ? meta('name', 'description', out.description) : '') + (out.robots ? meta('name', 'robots', out.robots) : '')
-      + themeTags
-      + (canonical ? `<link rel="canonical" href="${esc(canonical, true)}">` : '')
-      + meta('property', 'og:type', 'website') + meta('property', 'og:site_name', name) + meta('property', 'og:title', title)
-      + (out.description ? meta('property', 'og:description', out.description) : '') + (url ? meta('property', 'og:url', url) : '')
-      + (image ? meta('property', 'og:image', image) : '')
-      + meta('name', 'twitter:card', image ? 'summary_large_image' : 'summary') + meta('name', 'twitter:title', title)
-      + (out.description ? meta('name', 'twitter:description', out.description) : '') + (image ? meta('name', 'twitter:image', image) : '');
-  };
+  // The view's head tags after the title and viewport, as page.rs `page_head` writes them: each `data-exact-head`,
+  // the mark by which the runtime knows the tags it keeps from any other a server or the app wrote (document.js).
+  const mounted = base === '/' ? null : url => mountedHref(url, base);
+  const crawled = (out, location) => headTags(out, out.title ?? name, name, location, out.origin, mounted)
+    .map(([key, n, v]) => key === 'rel' ? `<link rel="canonical" href="${esc(v, true)}" data-exact-head>` : `<meta ${key}="${n}" content="${esc(v, true)}" data-exact-head>`).join('');
   // The shell's places, as page.rs `head_js`/`body_js` compose them: what
   // comes before anything the render decides (the head a server flushes as
   // a request arrives), then the head's fields, the document and its
@@ -262,16 +243,19 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const htmlTag = language => language ? `<html lang="${esc(language[0], true)}" dir="${language[1]}">` : `<html lang="${shellLang}" dir="ltr">`;
   // A fixed `userInterfaceStyle` (the shell's `<meta name="color-scheme">`, look.mjs) is the system scheme a page renders in.
   const fixedScheme = /<meta name="color-scheme" content="(light|dark)">/.exec(seen)?.[1];
-  // The shell's sheet as rules, when the build analyzed it: a page then carries only those its document can match, after
-  // its render, and the head sent before the render carries none (page-style.mjs, LLP 1048.007 D4).
-  let rules = null;
-  try { rules = JSON.parse(read('.gen/page-style.json').toString('utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const sheet = rules ? /<style>[\s\S]*?<\/style>\n?/ : /(?!)/;
+  // The shell's sheet as rules, as the build analyzed it: a page carries only those its document can match, after its
+  // render, and the head sent before the render carries none (page-style.mjs, LLP 1048.007 D4). A site that lacks the
+  // file, or holds one that does not parse, is incomplete: its pages would carry the whole sheet, so none renders.
+  const analyzed = read('.gen/page-style.json').toString('utf8');
+  let rules;
+  try { rules = JSON.parse(analyzed); } catch (error) { throw new Error(`.gen/page-style.json: ${error.message}`); }
+  const sheet = /<style>[\s\S]*?<\/style>\n?/;
   const rebase = head => generation ? withGenerationBase(head, generation, base) : head;
   // A rendered page paints without the runtime, which only adopts it, so its preloads are low priority (page.rs `push_low`).
   const headOf = (preload, language) => rebase(shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language)) + `<script>${capture}</script>\n`
-    // The TypeScript seam's line is the shell's alone: a page loads the seam at its first ask (LLP 1047.003 D6).
-    + shell.slice(stop, early).replace(/<link rel="modulepreload" href="[^"]*" data-exact-asks>\n/g, '').replace(/(<link rel="modulepreload" href="[^"]*")>\n/g, preload ? '$1 fetchpriority="low">\n' : '')
+    // The TypeScript seam's line is the shell's alone: a page loads the seam at its first ask (LLP 1047.003 D6). So is
+    // symbols.js's: a page that shows a symbol asks for it as its entry starts (image-source.js).
+    + shell.slice(stop, early).replace(/<link rel="modulepreload" href="[^"]*" data-exact-asks>\n/g, '').replace(/<link rel="preload" as="image" [^>]*data-exact-launch>\n/g, '').replace(/(<link rel="modulepreload" href="[^"]*")>\n/g, preload ? '$1 fetchpriority="low">\n' : '')
     + shell.slice(early, root).replace(sheet, ''));
   const preloads = (shell.slice(stop, early).match(/<link rel="modulepreload" href="[^"]*">\n/g) ?? []).map(l => l.replace('>', ' fetchpriority="low">')).join('');
   // A realm for one render: a document, a context with the server bundle run in it, and its location, which `begin`
@@ -308,7 +292,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     };
     // `SubtleCrypto`'s own operations, the calls `salted` judges; what it inherits, such as `toString`, passes through
     const operations = new Set(Object.getOwnPropertyNames(SubtleCrypto.prototype).filter(name => name !== 'constructor'));
-    const owner = new AbortController(), timers = new Set(), errors = [];
+    const owner = new AbortController(), timers = new Set(), errors = [], missingOrigin = new Set();
     let disposed = false;
     const dispose = () => { disposed = true; owner.abort(); for (const timer of timers) clearTimeout(timer); timers.clear(); };
     const failedCallback = error => { if (!disposed) errors.push(`callback: ${error?.message ?? error}`); };
@@ -333,8 +317,10 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
           const value = String(input);
           try { input = new URL(value, document.URL).href; }
           catch (error) {
-            if (!document.URL && URL.canParse(value, 'https://render.invalid/'))
+            if (!document.URL && URL.canParse(value, 'https://render.invalid/')) {
+              missingOrigin.add(value);
               throw Object.assign(new TypeError("relative fetch has no page origin: set app.origin in app.json, pass an absolute HTTP(S) page URL to the renderer, or write an absolute fetch URL"), {kind: 'Refused'});
+            }
             throw error;
           }
         }
@@ -415,7 +401,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       matchMedia: media => ({ media, matches: prefers.has(media.replace(/\s+/g, '')), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
       setTimeout: later, clearTimeout: stopTimer, queueMicrotask: fn => queueMicrotask(() => callback(fn)),
       performance, console, Request: PageRequest, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
-      ReadableStream, WritableStream, TransformStream, CountQueuingStrategy, ByteLengthQueuingStrategy, CompressionStream, DecompressionStream,
+      ReadableStream, WritableStream, TransformStream, CountQueuingStrategy, ByteLengthQueuingStrategy, CompressionStream, DecompressionStream, TextEncoderStream, TextDecoderStream,
       fetch: fetchOwned,
       crypto: { subtle: new Proxy(crypto.subtle, { get: (subtle, name) => !operations.has(name) ? Reflect.get(subtle, name) : (...a) => {
         const made = subtle[name](...a);
@@ -459,7 +445,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     };
     const mount = new URL(base, 'http://render.invalid');
     at(mount.pathname + mount.search);
-    return { ctx, at, read, prefers, dispose, errors };
+    return { ctx, at, read, prefers, dispose, errors, missingOrigin };
   };
   // The next render's realm, made once the last render is done and nothing waits (`render.ahead` false turns it off).
   let ahead = null, making = false;
@@ -478,7 +464,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     try { url = made.at(location); } catch (error) { made.dispose(); throw error; }
     Object.assign(made.ctx, { innerWidth: viewport.width, innerHeight: viewport.height });
     made.prefers.clear();
-    for (const [on, query] of [[fixedScheme ? fixedScheme === 'dark' : viewport.dark, '(prefers-color-scheme:dark)'], [viewport.reducedMotion, '(prefers-reduced-motion:reduce)'], [viewport.reducedTransparency, '(prefers-reduced-transparency:reduce)']]) if (on) made.prefers.add(query);
+    made.missingOrigin.clear();
+    for (const [on, query] of [[fixedScheme ? fixedScheme === 'dark' : viewport.dark, '(prefers-color-scheme:dark)'], [viewport.reducedMotion, '(prefers-reduced-motion:reduce)'], [viewport.reducedTransparency, '(prefers-reduced-transparency:reduce)'], [viewport.touch, '(pointer:coarse)'], [viewport.touch, '(hover:none)']]) if (on) made.prefers.add(query);
     // The capture script imports the entry by the policy; an interaction
     // page drops the head's modulepreloads, and an undeclared one adds them
     // after its head once its render chose `eager` (page.rs `head_js`).
@@ -498,17 +485,21 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const headTheme = out.themeColor ? themeColorTags(out.themeColor, 'head') : [];
         const canvasTheme = !out.themeColor && !shellHasManifestTheme ? themeColorTags(canvas || staticCanvas, 'canvas') : [];
         const themeTags = (headTheme.length ? headTheme : canvasTheme).join('');
-        const fields = `<title>${esc(out.title ?? name)}</title><meta name="viewport" content="${viewportMeta}">${crawled(out, url.pathname + url.search, themeTags)}`;
+        const fields = `<title>${esc(out.title ?? name)}</title><meta name="viewport" content="${viewportMeta}">${crawled(out, url.pathname + url.search)}${themeTags}`;
         const revalidate = info.activate !== 'never' && (out.outstanding || out.continuing);
-        const checkpoint = `{"location":${JSON.stringify(url.pathname + url.search)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
+        const checkpointLocation = url.pathname + url.search;
+        // The page's path as the runtime compares it with the browser's (page-checkpoint.js `read`), for the capture
+        // script, which starts the runtime at once where the two differ.
+        const path = esc(documentPath(canonical(checkpointLocation)), true);
+        const checkpoint = `{"location":${JSON.stringify(checkpointLocation)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
-        const style = rules ? `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n` : '';
+        const style = `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n`;
         // A page made per request that waits for the reader names its answers past 1 KB rather than holding them: they
         // are needed only once the reader acts, and the capture script fetches them with the runtime (LLP 1048.007 D10).
         const deferred = faults === undefined && activate === 'interaction' && (info.policy === 'request' || info.policy === 'cached') && checkpoint.length > 1024;
         const src = deferred ? ` data-src="${base}.exact/checkpoint/${deferAnswers(checkpoint)}.json"` : '';
         const body = late => `${fields}\n${late}${style}${out.hero}<div id="exact-root"${rootAttrs}>${out.root}</div>${shell.slice(root + ROOT[0].length, entry)}`
-          + `<script type="application/vnd.exact.checkpoint" data-digest="${digest}" data-activate="${activate}" data-entry="${entryURL}"${wake}${src}>${deferred ? '' : checkpoint.replace(/</g, '\\u003c')}</script>${shell.slice(entryEnd)}`;
+          + `<script type="application/vnd.exact.checkpoint" data-digest="${digest}" data-activate="${activate}" data-path="${path}" data-entry="${entryURL}"${wake}${src}>${deferred ? '' : checkpoint.replace(/</g, '\\u003c')}</script>${shell.slice(entryEnd)}`;
         // A complete page marks html and names the preloads in its head; a streamed head has gone already, so the rest
         // marks it before the body and names them after the head's fields, as page.rs does.
         const whole = headTheme.length && shellHasManifestTheme ? disableManifestThemeColors(late ? headOf(true, info.language) : head) : (late ? headOf(true, info.language) : head);
@@ -530,7 +521,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // at most 60 s (LLP 1048.007 D8).
         const drew = read.random || read.moduleRandom, clocked = read.clock || read.moduleClock;
         const keep = status === 200 && settled && !out.failed?.length && out.activation?.kept === false && !out.rust && !drew && !clocked && read.fresh > 0 && read.fresh < Infinity ? Math.min(read.fresh, 60000) : 0;
-        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin };
+        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], missingOrigin: [...made.missingOrigin], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin };
       } finally { made.dispose(); }
     } };
   }
@@ -586,7 +577,7 @@ const refusedLine = ([name, api]) => `resource ${name} is pending: ${api} needs 
 const PAGE = { width: 390, height: 844 }, DESKTOP = { width: 1280, height: 800 };
 /** The viewport a request is rendered at, as the render host chooses it (LLP 1048.006 D2, viewport.rs `Hints`): its client
  * hints, else the class its user agent names — a desktop browser's 1280×800, a phone's or a client that says nothing the
- * page viewport. */
+ * page viewport. A phone's primary input is its touch screen (`touch`): a coarse pointer that cannot hover. */
 export function viewportOf(header) {
   const get = name => header(name)?.trim().replace(/^"|"$/g, '');
   const size = v => { const n = Number(v); return v && n >= 100 && n <= 10000 ? n : null; };
@@ -594,15 +585,21 @@ export function viewportOf(header) {
   const mobile = said === '?1' || phoneUA === true ? true : said === '?0' || phoneUA === false ? false : null;
   const at = mobile === false ? DESKTOP : PAGE;
   return { width: size(get('sec-ch-viewport-width') ?? get('viewport-width')) ?? at.width, height: size(get('sec-ch-viewport-height')) ?? at.height,
-    dark: get('sec-ch-prefers-color-scheme') === 'dark', reducedMotion: get('sec-ch-prefers-reduced-motion') === 'reduce', reducedTransparency: get('sec-ch-prefers-reduced-transparency') === 'reduce' };
+    dark: get('sec-ch-prefers-color-scheme') === 'dark', reducedMotion: get('sec-ch-prefers-reduced-motion') === 'reduce', reducedTransparency: get('sec-ch-prefers-reduced-transparency') === 'reduce', touch: mobile === true };
 }
 // What a page laid out by the viewport asks for and varies by (LLP 1048.006 D3).
 const HINTS = 'Sec-CH-Viewport-Width, Sec-CH-Viewport-Height, Sec-CH-Prefers-Color-Scheme, Sec-CH-Prefers-Reduced-Motion, Sec-CH-Prefers-Reduced-Transparency';
+// The request headers `serve`'s page is made from: laid out for the viewport the request tells (`viewportOf`, LLP
+// 1048.006), a navigation's head sent before the render (`sec-fetch-dest`), and uncompressed (no `accept-encoding`),
+// since `serve` compresses what it sends.
+const PAGE_HEADERS = ['x-exact-faults', 'cache-control', 'user-agent', 'sec-fetch-dest', 'viewport-width', 'sec-ch-ua-mobile',
+  'sec-ch-viewport-width', 'sec-ch-viewport-height', 'sec-ch-prefers-color-scheme', 'sec-ch-prefers-reduced-motion', 'sec-ch-prefers-reduced-transparency'];
 
 export function pageServer(dist, render = renderer(dist), log = console.log) {
   const cache = new Map();
   // Whether the plan reads the viewport, from its first render: then a page asks for the hints and varies by them.
-  let reads = false;
+  // And whether it reads the primary input (`pointer`, `hover`): only then is a phone's page kept apart for it.
+  let reads = false, input = false;
   const brotli = header => /\bbr\b/.test(header('accept-encoding') ?? '');
   const varies = extra => ({ vary: `Accept-Encoding${reads ? `, ${HINTS}, Sec-CH-UA-Mobile, User-Agent` : ''}`, ...(reads ? { 'accept-ch': HINTS } : {}), ...extra });
   const send = (header, html, status, cacheControl) => {
@@ -614,7 +611,7 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   const shared = page => page.policy === 'cached' && !page.drew && !page.clocked;
   return async function page(location, header) {
     // Laid out for the reader's viewport (LLP 1048.006), and kept per viewport.
-    const viewport = viewportOf(header), key = `${location} ${JSON.stringify(viewport)}`;
+    const viewport = viewportOf(header), key = () => `${location} ${JSON.stringify({ ...viewport, touch: input && viewport.touch })}`;
     const query = new URL(location, 'http://render.invalid').searchParams;
     const driven = render.production === false && ['', '1'].includes(query.get('agent')) && query.get('failFetch') === '1';
     let faults;
@@ -626,18 +623,19 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
         parseFaults(faults);
       } catch { return send(header, 'Invalid fetch fixtures.\n', 400, 'no-store'); }
     }
-    const t = performance.now(), hit = !driven && cache.get(key);
+    const t = performance.now(), hit = !driven && cache.get(key());
     const asked = directives(header('cache-control')), revalidate = asked.has('no-cache') || asked.has('no-store') || Number(asked.get('max-age')) === 0;
     if (hit && hit.until > Date.now() && !revalidate) return send(header, hit.html, hit.status, hit.cacheControl);
     const begun = await render.begin(location, viewport, faults);
     reads = !!begun.readsViewport;
+    input = !!begun.readsInput;
     const keep = page => {
       // Keep a `cached` route's page 60 s and share it, unless its render drew randomness: a draw is the device's (LLP
       // 1069.005 D2), and a shared page gives every reader the same one. Keep a `request` route's page as long as what
       // it was made of (`keep`). Keep nothing for a request that asks no cache to store its response (RFC 9111
       // §5.2.1.5), as the render host does.
       const ms = driven || page.status !== 200 || asked.has('no-store') ? 0 : shared(page) ? 60000 : page.policy === 'request' ? page.keep : 0;
-      if (ms > 0) { if (cache.size >= 64) cache.delete(cache.keys().next().value); cache.set(key, { html: page.html, status: page.status, until: Date.now() + ms, cacheControl: shared(page) ? 'public, max-age=0, s-maxage=60' : 'no-store' }); }
+      if (ms > 0) { if (cache.size >= 64) cache.delete(cache.keys().next().value); cache.set(key(), { html: page.html, status: page.status, until: Date.now() + ms, cacheControl: shared(page) ? 'public, max-age=0, s-maxage=60' : 'no-store' }); }
       log(`render ${page.location} ${page.status} ${(performance.now() - t).toFixed(1)}ms bytes=${page.html.length}${page.flushed ? ' flushed' : ''}`);
       for (const failure of page.failed) log(`  ${page.location}: resource ${failure}`);
       for (const refused of page.refused) log(`  ${page.location}: ${refusedLine(refused)}`);
@@ -674,6 +672,8 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   };
 }
 
+// A checkpoint no longer kept (LLP 1048.007 D10).
+const UNKEPT = { status: 404, body: "These answers are no longer kept; the page builds itself afresh.\n" };
 /** `serve`'s pages for the JS-target build at `dist`: `(id, location, header)`, the page for `location` rendered from
  * build generation `id` (servedFile's), its base that generation's. Every file the renderer reads, as it is made or
  * during a render, is read from wherever that generation is at that moment (`dist`, or `<dist>.gen/<id>` once another
@@ -714,9 +714,7 @@ export function sitePages(dist, { pageServer: makeServer = (read, id) => pageSer
     return servers.get(id);
   };
   const pages = async (id, location, header) => {
-    // Uncompressed (no `accept-encoding`): `serve` compresses what it sends. Laid out for the viewport the request
-    // tells (`viewportOf`, LLP 1048.006), and a navigation's head sent before the render (`sec-fetch-dest`).
-    const asked = name => name === 'x-exact-faults' || name === 'cache-control' || name === 'user-agent' || name === 'sec-fetch-dest' || name.startsWith('sec-ch-') || name === 'viewport-width' ? header(name) : undefined;
+    const asked = name => PAGE_HEADERS.includes(name) ? header(name) : undefined;
     try {
       const render = serverOf(id ?? null), page = render && await render(location, asked);
       if (!page) return null;
@@ -733,8 +731,97 @@ export function sitePages(dist, { pageServer: makeServer = (read, id) => pageSer
     const hash = deferredPath(path);
     if (!hash) return null;
     const body = deferredAnswers(hash);
-    return body === undefined ? { status: 404, body: "These answers are no longer kept; the page builds itself afresh.\n" } : { status: 200, body };
+    return body === undefined ? UNKEPT : { status: 200, body };
   };
+  return pages;
+}
+
+// How long a thread that holds a request may say nothing (LLP 1153.001 D9). A healthy thread is silent while a render
+// waits out its deadline for an API, and while the renders an API answered together compute, which they do as one task.
+const SILENCE = DEADLINE + 7000;
+
+/** `sitePages` for `serve`, held in a worker thread (LLP 1153.001 D9). The thread has every generation's page server, so
+ * the HTTP cache of its renders' fetches, the pages it keeps, the deferred answers and the realm made ahead are the
+ * thread's. Two things end the thread, not the server: a rejection no render owns, and saying nothing for `SILENCE`
+ * while it holds a request, as it does when a render never yields. Each page the thread held is then refused, which
+ * `serve` answers with a 500, a navigation whose head had gone ends as a failed render's does, and another thread
+ * starts. What the ended thread kept is gone: a checkpoint it deferred is a 404, and its page builds itself afresh. */
+export function workerPages(dist) {
+  let thread = null, asked = 0;
+  const lost = (request, error) => {
+    if (!request.out) return request.reject(error);
+    // A navigation's head has gone: without the rest of its page it ends as a failed render's does (`pageServer`).
+    if (!request.rest) request.out.enqueue(new TextEncoder().encode(UNAVAILABLE));
+    request.out.close();
+    console.error(`render ${request.location}: ${error.message}`);
+  };
+  const start = () => {
+    // The global Worker: a `node:worker_threads` one sends its output through this thread's `process.stdout`, whose
+    // write throws here, uncaught, once a reader of the log has closed its pipe (Bun 1.4.2).
+    const worker = new Worker(new URL('./render-worker.mjs', import.meta.url), { workerData: dist });
+    const requests = new Map(), started = thread = { post, requests };
+    let ready = false, held = 0, timer;
+    const end = why => {
+      if (thread !== started) return;
+      thread = null;
+      clearTimeout(timer);
+      worker.terminate();
+      const error = new Error(`the render thread ended: ${why}`);
+      for (const request of requests.values()) lost(request, error);
+      requests.clear();
+      // A thread that ended before it was ready would end so again: the next request starts one.
+      if (ready) warm();
+    };
+    // The thread is ended for its silence while it holds a request, not for a page's lateness: it takes up every
+    // request waiting for it, saying `begun` at each, before it answers one, so a healthy thread answers a page later
+    // the more are asked with it. The last second is a wait of its own: when this process has been stopped, the first
+    // wait may be over as it resumes, and a healthy thread says something within the second.
+    const silent = () => end(`it held a request and said nothing for ${SILENCE / 1000} s`);
+    const watch = () => {
+      clearTimeout(timer);
+      if (held) timer = setTimeout(() => { timer = setTimeout(silent, 1000).unref(); }, SILENCE - 1000).unref();
+    };
+    function post(message) {
+      worker.postMessage(message);
+      if (++held === 1) watch();
+    }
+    worker.addEventListener('error', event => end(event.message || 'an uncaught error'));
+    worker.addEventListener('close', event => end(`exit code ${event.code}`));
+    worker.addEventListener('message', ({ data: { type, id, value } }) => {
+      if (thread !== started) return;
+      // Counted by the thread's last message for a request: a navigation whose reader left is in `requests` no more,
+      // and its render is still the thread's.
+      if (type === 'result' || type === 'end' || type === 'error') held--;
+      watch();
+      if (type === 'ready') { ready = true; return; }
+      if (type === 'begun') return;
+      const request = requests.get(id);
+      if (!request) return;
+      if (type === 'rest') { request.rest = true; request.out.enqueue(value); return; }
+      // A navigation: its fields come with its head, so the page `serve` answers 200 for has one.
+      if (type === 'head') {
+        const stream = new ReadableStream({ start(out) { request.out = out; out.enqueue(value.head); }, cancel() { requests.delete(id); } });
+        request.resolve({ ...value.fields, stream });
+        return;
+      }
+      requests.delete(id);
+      if (type === 'end') request.out.close(); else if (type === 'error') lost(request, new Error(value)); else request.resolve(value);
+    });
+    // The server's sockets hold the process; its render thread does not.
+    worker.unref();
+    return started;
+  };
+  // A thread that cannot be started is logged here; a request that needs one is refused with the same error.
+  const warm = () => { try { start(); } catch (error) { console.error(`render thread: ${error.message}`); } };
+  const ask = message => new Promise((resolve, reject) => {
+    const { post, requests } = thread ?? start();
+    post({ ...message, id: asked });
+    requests.set(asked++, { resolve, reject, location: message.location });
+  });
+  if (existsSync(resolve(dist, '.gen/server.js'))) warm();
+  const pages = (generation, location, header) => ask({ type: 'page', generation, location, headers: Object.fromEntries(PAGE_HEADERS.map(name => [name, header(name)])) });
+  // A file's path asks the thread nothing, and with no thread no answers are kept.
+  pages.answers = path => deferredPath(path) === null ? null : thread ? ask({ type: 'answers', path }) : UNKEPT;
   return pages;
 }
 
@@ -745,7 +832,7 @@ if (import.meta.main) {
   if (args.includes('--serve')) {
     const port = Number(opt('--port', 8830));
     const { serve } = await import('../web/serve.mjs');
-    process.exitCode = await serve([dist, '--port', String(port), '--loopback'], { js: true, sitePages });
+    process.exitCode = await serve([dist, '--port', String(port), '--loopback'], { js: true, workerPages });
   } else {
     const buildRoutes = args.includes('--build') ? JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')) : null;
     const render = renderer(dist, { buildOrigin: buildRoutes?.origin });
@@ -779,9 +866,9 @@ if (import.meta.main) {
         // Write no page whose render drew randomness or read the ambient clock (LLP 1048.000 D7, LLP 1069.005 D2, LLP 1195.000 D2.4)
         if (page.drew || page.clocked) {
           failed = true;
-          const why = page.drew && page.clocked ? 'drew randomness and read the ambient clock'
-            : page.drew ? 'drew randomness' : 'read the ambient clock';
-          console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
+          // A draw is LLP 1069.005 D2's to refuse; `Math.random()`, which is one, and the clock are LLP 1195.000 D2.4's.
+          const why = [page.drew && 'drew randomness', page.clocked && 'read the ambient clock'].filter(Boolean).join(' and ');
+          console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (${page.drew ? 'LLP 1069.005 D2, ' : ''}LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
           continue;
         }
         const routeName = pageRoute(p, routes)?.name ?? p.location;
@@ -796,6 +883,9 @@ if (import.meta.main) {
         writeFileSync(resolve(dist, file), page.html);
         console.log(`${p.location} → ${file} (${page.html.length} B${page.settled ? '' : ', at the deadline'})`);
         for (const failure of page.failed) console.log(`  ${p.location}: resource ${failure}`);
+        if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
+          console.log(`  ${p.location}: relative fetch (${page.missingOrigin.join(', ')}) had no page origin at build; set app.origin in app.json or answer from local data when the request fails`);
+        }
         for (const refused of page.refused) console.log(`  ${p.location}: ${refusedLine(refused)}`);
       }
       if (failed) process.exitCode = 1;
@@ -803,6 +893,9 @@ if (import.meta.main) {
     } else for (const location of args.slice(1)) {
       const page = await render(withBase(location, buildBase(dist)));
       for (const failure of page.failed) console.error(`${location}: resource ${failure}`);
+      if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
+        console.error(`${location}: relative fetch (${page.missingOrigin.join(', ')}) had no page origin at build; set app.origin in app.json or answer from local data when the request fails`);
+      }
       process.stdout.write(page.html);
     }
   }
