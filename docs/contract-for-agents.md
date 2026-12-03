@@ -5510,6 +5510,15 @@ JSON-LD. A page's own title and metas stay its `head` element's.
   under `script-src 'self'` add each one's hash, which the browser's refusal names
   (`'sha256-…'`), or the page stays as rendered.
 
+A rendered page carries its view's title, and its description, robots, canonical, Open
+Graph and Twitter tags, each of them marked `data-exact-head`. The runtime keeps the title
+and the marked tags, in any order, as the view's while the page moves between routes. A server that
+writes a view's crawler tags itself keeps the mark on each, and the view's `head` states
+what the server serves, the title included (`if page.platform == "web"`, with `page` an
+`exactPage()` resource, gives the web a title of its own). A tag without the mark is the
+server's, and Exact never writes or removes it: where a server takes the mark off, the
+runtime writes the view's tags beside the unmarked ones.
+
 ## Time, motion, graphics, and platform facts
 
 Desktop stills use `@exact/screen-capture`. On macOS, pass the `ScreenDetailed` from
@@ -8296,6 +8305,9 @@ device's under `viewport-fit="cover"` and 0 under `auto`, even on iOS when a roo
 `tablist` or navigation stack takes the whole screen; there a box at the root that
 pads with them stays under the status bar
 ([pitfall](agent-pitfalls.md#native-presentation-and-navigation-ios)).
+On the web JS target the root element's `viewport-fit` and `interactive-widget` are
+literals: the page's HTML fixes the viewport policy before the app runs, so the build
+refuses a computed one (`interactive-widget=(open ? "resizes-content" : "resizes-visual")`).
 `var(--exact-safe-area-inset-top|right|bottom|left)` is the safe area where the box
 is, a term in the same places as `env()` (LLP 1123 D9). Inside a route, a tab, a
 sheet or an arranged pane it is that container's own, as UIKit's `safeAreaInsets` has
