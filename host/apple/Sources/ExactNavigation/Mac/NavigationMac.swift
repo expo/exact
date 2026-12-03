@@ -50,7 +50,8 @@ final class NavigationHost {
     /// (RoutePopoverMac.swift).
     var poppedRoute: (base: NodeView, route: NodeView)?
     var routePopover: RoutePopover?
-    /// The popover routes AppKit declined to show beside their anchors, which stay window sheets from then on
+    /// The presentations (their base routes) whose popover AppKit declined to show beside its anchor, which stay window
+    /// sheets while they are presented
     var declinedPopovers: Set<ObjectIdentifier> = []
     var keptSheets: [UInt32: String] = [:]
     /// A batch that can have changed a header came since the sheets last showed theirs.
@@ -172,7 +173,9 @@ final class NavigationHost {
                 // The stack's root route says whether the window's content is full size (LLP 1123 D16)
                 let stackRoot = found.flatMap { stacks.indices.contains($0) ? stacks[$0].first : nil }
                 presenter.rootFullSizeContent = stackRoot?.props["navigationFullSizeContent"].map { $0 == "true" }
-                // The top presentation, a popover route with its anchor in the window, is an `NSPopover`, not a sheet
+                // The top presentation, a popover route with its anchor in the window, is an `NSPopover`, not a sheet;
+                // a refusal lasts as long as its presentation does
+                declinedPopovers = declinedPopovers.filter { id in sheeted.contains { ObjectIdentifier($0.base) == id } }
                 poppedRoute = popoverRoute(of: sheeted)
                 sheets = poppedRoute == nil ? sheeted : Array(sheeted.dropLast())
             }

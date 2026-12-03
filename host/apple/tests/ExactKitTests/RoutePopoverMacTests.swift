@@ -117,6 +117,23 @@ final class RoutePopoverMacTests: XCTestCase {
         XCTAssertTrue(anchor.visibleRect.height >= anchor.bounds.height - 0.5, "the anchor in view: \(anchor.visibleRect)")
     }
 
+    func testARefusedPopoverStaysASheetUntilItsPresentationEnds() throws {
+        let f = try make()
+        try f.press("open-pick")
+        let navigation = f.presenter.navigationHost
+        XCTAssertNotNil(navigation.routePopover)
+        // As AppKit's refusal leaves it: the presentation is the window sheet while it lasts
+        navigation.declinedPopovers.insert(ObjectIdentifier(try f.node("pick")))
+        navigation.resync()
+        f.settle()
+        XCTAssertNil(navigation.routePopover)
+        XCTAssertNotNil(f.window.attachedSheet, "the window sheet")
+        try f.press("pick-done")
+        XCTAssertTrue(navigation.declinedPopovers.isEmpty, "the refusal ends with its presentation")
+        try f.press("open-pick")
+        XCTAssertNotNil(navigation.routePopover, "a new presentation is a popover again")
+    }
+
     func testAPopoverRouteWhoseAnchorIsNowhereIsTheWindowSheet() throws {
         let f = try make()
         try f.press("open-loose")

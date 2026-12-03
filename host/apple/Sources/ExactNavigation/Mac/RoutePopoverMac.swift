@@ -94,7 +94,7 @@ extension NavigationHost {
     /// page's window: an `NSPopover`, not a sheet.
     func popoverRoute(of sheeted: [(base: NodeView, route: NodeView, header: SheetHeader?)]) -> (base: NodeView, route: NodeView)? {
         guard let top = sheeted.last, top.base.props["navigationPresentation"] == "popover",
-              !declinedPopovers.contains(ObjectIdentifier(top.route)),
+              !declinedPopovers.contains(ObjectIdentifier(top.base)),
               RoutePopover.anchor(of: top.base, in: presenter) != nil else { return nil }
         return (top.base, top.route)
     }
@@ -122,7 +122,7 @@ extension NavigationHost {
         shown.popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: RoutePopover.edge(wanted.base.props["navigationPopoverArrows"]))
         guard shown.popover.isShown else {
             // AppKit showed none: the route is the window sheet, and stays one, so the next projection does not ask again
-            declinedPopovers.insert(ObjectIdentifier(wanted.route))
+            declinedPopovers.insert(ObjectIdentifier(wanted.base))
             shown.closing = true
             shown.finish()
             poppedRoute = nil

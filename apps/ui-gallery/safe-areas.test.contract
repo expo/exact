@@ -2,6 +2,7 @@
 // browser's insets 47 at the top, 16 at the right, 34 at the bottom and 24 at the left, a pushed route reads all four, as does a
 // full-screen cover; a narrow sheet starts below the status bar, so it reads 0 at its top
 test "the safe areas section opens its scenarios, each with its safe area" on web
+  size 390x844
   prefer safe-area "47 16 34 24"
   at "/demo/safe-areas"
   clock settle
@@ -45,6 +46,12 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   expect tree has "safe-row-18"
   expect tree has "safe-row-19"
   expect tree missing "safe-row-2"
+  expect tree missing "safe-row-3"
+  expect tree missing "safe-row-4"
+  expect tree missing "safe-row-5"
+  expect tree missing "safe-row-6"
+  expect tree missing "safe-row-7"
+  expect tree missing "safe-row-8"
   expect tree missing "safe-row-9"
   expect tree missing "safe-row-20"
   expect no failures
@@ -78,6 +85,7 @@ test "a scenario's address opens over its page, and a section replaces both" on 
   tap "gallery-nav" history -1
   clock settle
   expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
   expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/toolbar"
   tap "gallery-nav" history 1
   clock settle
