@@ -86,6 +86,8 @@ pub(crate) struct Media {
     pub(crate) held: Vec<ViewId>,
 }
 
+// `players` is true on Android, which a derive would lose.
+#[allow(clippy::derivable_impls)]
 impl Default for Media {
     fn default() -> Self {
         Self {
@@ -570,7 +572,7 @@ impl Painter {
             NodeType::Canvas => (NativeKind::Surface, serde_json::json!({})),
             _ => return,
         };
-        self.backend.native(
+        let culled = self.backend.native(
             node.id,
             kind,
             edge,
@@ -578,6 +580,10 @@ impl Painter {
             &props.to_string(),
             self.gpu_canvases.get(&node.id) == Some(&true),
         );
+        // A video its clips cull is released; an audio plays on unseen.
+        if culled && is_audio(node) {
+            self.record_boxless_audio(node);
+        }
     }
 }
 
