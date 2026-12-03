@@ -5536,6 +5536,17 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   `navigationDetent="medium large" navigationInitialDetent="large"` opens tall with a
   half-height stop (React Navigation's `sheetInitialDetentIndex`). It is read when
   the detents are set, so changing it alone does not move an open sheet.
+- A route holds its sheet at one of its `navigationDetent` words with
+  `navigationSelectedDetent`. The sheet moves there whenever the value changes, and
+  between changes the person drags it where they like:
+  `navigationDetent="medium large" navigationSelectedDetent=(expanded ? "large" : "medium")`.
+  Unsaid, the sheet opens at `navigationInitialDetent` or its first height. iOS only.
+- `navigationEdgeAttachedInCompactHeight="true"` makes a sheet rest on the screen's
+  bottom edge in a short window, such as an iPhone's in landscape. `"false"`, the default,
+  is the platform's: the sheet covers the short window's height.
+  `navigationScrollExpands="true"` makes scrolling the sheet's content at its top grow
+  the sheet to its next height; `"false"` keeps its height. Unsaid, the platform's: it
+  grows on a sheet with several detents. Both are iOS only.
 - A sheet's grabber is the platform's unless the route says `navigationGrabber`:
   iOS draws one on a sheet with several detents, which it resizes, and none on a
   sheet of one height; `"visible"` or `"hidden"` says otherwise (UIKit's
