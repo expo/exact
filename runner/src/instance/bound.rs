@@ -283,10 +283,9 @@ impl NodeInst {
 impl NodeInst {
     /// True when a `TranslatePercent`/`TranslateZ` row shares its bytecode with
     /// this node's `Translate` row (`dup_translate`), `Translate` already set
-    /// its patch on this pass, and both the prior and new raw strings are
-    /// verified 2D pixel literals (`<number>px` or `0`), so percent and z stay
-    /// `(0, 0)` / `0` with their mask bits already set and no theme tokens to
-    /// unregister.
+    /// its patch on this pass, and both the prior and new raw strings are 2D
+    /// pixel translates, so percent and z stay `(0, 0)` / `0` with their mask
+    /// bits already set and no theme tokens to unregister.
     pub(super) fn skip_zero_translate(
         &self,
         fresh: bool,
@@ -307,53 +306,23 @@ impl NodeInst {
                     .and_then(Value::as_str)
                     .is_some_and(is_plain_2d_translate)
             });
-        #[cfg(debug_assertions)]
+        #[cfg(test)]
         if skip {
-            if let Some(text) = value.as_str() {
-                if let Some((_, pct)) = exact_kernel::style::space::translate(text) {
-                    debug_assert_eq!(pct, exact_kernel::style::Vec2::default());
-                }
-            }
+            tests::SKIPPED.with(|n| n.set(n.get() + 1));
         }
         skip
     }
 }
 
-/// True when `tok` is a finite `<number>px` literal or unitless `0`.
-fn is_plain_px_token(tok: &str) -> bool {
-    let bytes = tok.as_bytes();
-    let (num_str, has_px) =
-        if bytes.len() >= 2 && bytes[bytes.len() - 2..].eq_ignore_ascii_case(b"px") {
-            (&tok[..tok.len() - 2], true)
-        } else {
-            (tok, false)
-        };
-    let num_bytes = num_str.as_bytes();
-    if num_bytes.is_empty()
-        || !num_bytes
-            .iter()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'))
-    {
-        return false;
-    }
-    match num_str.parse::<f32>() {
-        Ok(v) if v.is_finite() => has_px || v == 0.0,
-        _ => false,
-    }
-}
-
-/// True when `s` is 1 or 2 plain 2D pixel literals (`<number>px` or `0`),
-/// rejecting `%`, `calc(...)`, 3D translates, keywords (`unset`, `none`),
-/// theme tokens, platform metrics, and invalid values.
+/// True when `s` is one or two lengths the kernel parses as pixels alone: no
+/// percentage, no math function, no z. The kernel's own parser decides, so a
+/// spelling it refuses (`1.px`, a keyword, a token or metric name) is never
+/// taken for one.
 pub(super) fn is_plain_2d_translate(s: &str) -> bool {
-    let mut tokens = 0u32;
-    for tok in s.split_ascii_whitespace() {
-        tokens += 1;
-        if tokens > 2 || !is_plain_px_token(tok) {
-            return false;
-        }
-    }
-    tokens >= 1
+    !s.contains('(')
+        && (1..=2).contains(&s.split_ascii_whitespace().count())
+        && exact_kernel::style::space::translate(s)
+            .is_some_and(|(_, percent)| percent == exact_kernel::style::Vec2::default())
 }
 
 /// The string node `n`'s `prop` is bound to, when that binding is a literal.
@@ -370,6 +339,11 @@ pub(super) fn literal_str(plan: &Plan, n: NodesId, prop: exact_kernel::PropId) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    std::thread_local! {
+        /// The rows `skip_zero_translate` left alone on this thread.
+        pub(super) static SKIPPED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
 
     #[test]
     fn plain_2d_translate_classifier_rejects_empty_percent_calc_and_3d() {
@@ -390,6 +364,8 @@ mod tests {
         assert!(!is_plain_2d_translate("shift"));
         assert!(!is_plain_2d_translate("-exact-grouped-section-width"));
         assert!(!is_plain_2d_translate("10 20"));
+        assert!(!is_plain_2d_translate("1.px"));
+        assert!(!is_plain_2d_translate("1e-50"));
     }
 
     #[test]
@@ -410,7 +386,7 @@ mod tests {
                 r#"
 component App
   state step = {init_step}
-  derive tx = step == 0 ? "10px 20px" : step == 1 ? "30px 40px" : step == 2 ? "50% 0px" : step == 3 ? "5px 6px" : step == 4 ? "bad-value" : step == 5 ? "12px 14px" : step == 6 ? "unset" : "18px 22px"
+  derive tx = step == 0 ? "10px 20px" : step == 1 ? "30px 40px" : step == 2 ? "50% 0px" : step == 3 ? "5px 6px" : step == 4 ? "bad-value" : step == 5 ? "12px 14px" : step == 6 ? "unset" : step == 7 ? "18px 22px" : step == 8 ? "1.px" : "20px 24px"
 
   action next
     step = step + 1
@@ -448,6 +424,9 @@ component App
             r.dispatch(go_id, Event::Press).unwrap();
             r.last_instance_work()
         };
+        // Percent and z rows the shortcut left alone since the last call.
+        let skipped = || SKIPPED.with(|n| n.replace(0));
+        skipped();
 
         // 0 -> 1: px -> px: 1 evaluation (Translate/TranslatePercent/TranslateZ deduped),
         // TranslatePercent/TranslateZ skipped, scalar patch box recycled into patch_pool.
@@ -455,6 +434,7 @@ component App
         assert_eq!(work.bindings_evaluated, 1);
         assert_eq!(box_style(&r), box_style(&boot_at(1)));
         assert_eq!(box_style(&r).translate, Vec2 { x: 30.0, y: 40.0 });
+        assert_eq!(skipped(), 2);
         assert!(!r.patch_pool.is_empty());
 
         // Pin that the next update reuses the recycled patch box from `patch_pool`
@@ -467,6 +447,7 @@ component App
         assert_eq!(work.bindings_evaluated, 1);
         assert_eq!(box_style(&r), box_style(&boot_at(2)));
         assert_eq!(box_style(&r).translate_percent, Vec2 { x: 50.0, y: 0.0 });
+        assert_eq!(skipped(), 0);
         assert_eq!(r.patch_pool.len(), pool_len_before);
         assert_eq!(&*r.patch_pool[0] as *const StyleProps, pool_ptr);
 
@@ -489,6 +470,17 @@ component App
         let work = press(&mut r);
         assert_eq!(work.bindings_evaluated, 1);
         assert_eq!(box_style(&r), box_style(&boot_at(7)));
+        assert_eq!(skipped(), 0, "`unset` is not a pixel translate");
+
+        // 7 -> 8: `1.px`, which the kernel refuses, clears the rows; 8 -> 9:
+        // the percent and z rows are set again, as a fresh mount sets them.
+        let _ = press(&mut r);
+        assert!(!box_style(&r)
+            .mask
+            .has(exact_kernel::StyleId::TranslatePercent));
+        let _ = press(&mut r);
+        assert_eq!(box_style(&r), box_style(&boot_at(9)));
+        assert_eq!(skipped(), 0);
     }
 
     #[test]
