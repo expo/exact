@@ -8045,6 +8045,9 @@ prefix as `self`, `self/<path>` or `/<path>` for the page's own origin; `--fail-
 takes only `/<path>`. `/<path>` is refused as ambiguous when the app also grants an
 `http` or `https` origin: write `self/<path>` then. Native hosts have no page origin
 and refuse `self` prefixes.
+With only a `net.fetch loopback` grant, a prefix written as a literal loopback URL
+(`http://127.0.0.1:8080/api`) matches. `backend` and `/<path>` are refused,
+because that grant names no port: write the literal URL.
 
 Each HTTP attempt of a long poll can take a matching fault, including an
 attempt with its updated cursor. It retries as after a network failure;
