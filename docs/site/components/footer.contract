@@ -14,7 +14,7 @@ component ThemeButton
     button press=choose(value) appearance="none" role="radio" aria-checked=(theme == value) aria-label=label title=label
       padding=6 border-radius="var(--radius-full)" testId=`theme-${value}`
       background-color=(theme == value ? "var(--color-background-element)" : "transparent")
-      image icon alt=label aria-hidden=true font-size="var(--text-sm)" color=(theme == value ? "var(--color-text-default)" : "var(--color-icon-tertiary)")
+      image icon aria-hidden=true font-size="var(--text-sm)" color=(theme == value ? "var(--color-text-default)" : "var(--color-icon-tertiary)")
 
 component Footer
   props
@@ -30,11 +30,11 @@ component Footer
           text "Expo" href="https://expo.dev" color="var(--color-text-secondary)" text-decoration="underline" testId="copyright-expo"
         link href="https://github.com/expo/exact" class=Hit
           row align-items="center" gap=6
-            image "symbol:icon.github" alt="GitHub logo" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
+            image "symbol:icon.github" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
             text "GitHub" class=FooterLink
         link href="/llms.txt" target="_blank" class=Hit testId="footer-llms"
           row align-items="center" gap=6
-            image "symbol:document" alt="Document" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
+            image "symbol:document" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
             text "View llms.txt" class=FooterLink
       row role="radiogroup" aria-label="Theme" gap=4 padding=4 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)"
         ThemeButton(value="system", label="System theme", icon="symbol:icon.desktop", theme=theme, choose=choose)

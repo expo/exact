@@ -19,10 +19,10 @@ component PageLink
     link href=link.href flex="1 1 14rem" display="flex" flex-direction="column" align-items=(end ? "flex-end" : "flex-start") gap=4 padding=24 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)" testId=`page-${label.toLowerCase()}`
       row gap=4 align-items="center"
         if not end
-          image "symbol:back" alt="Chevron left" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-tertiary)"
+          image "symbol:back" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-tertiary)"
         text label text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 letter-spacing="-0.5px" color="var(--color-text-secondary)"
         if end
-          image "symbol:back" alt="Chevron right" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
+          image "symbol:back" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
       text link.title font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-default)" text-align=(end ? "end" : "start")
 
 style Vote
@@ -46,12 +46,12 @@ component Breadcrumbs
             link href=c.href padding="2px 6px" border-radius=4 testId=`crumb-${c.title}`
               row align-items="center" gap=4
                 if c.icon != ""
-                  image c.icon alt=c.title aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+                  image c.icon aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
                 text c.title class=CrumbText
           else
             view padding="2px 6px" testId=`crumb-${c.title}`
               text c.title class=CrumbText
-          image "symbol:icon.chevronright" alt="Chevron right" aria-hidden=true width=12 height=12 color="var(--color-text-tertiary)"
+          image "symbol:icon.chevronright" aria-hidden=true width=12 height=12 color="var(--color-text-tertiary)"
         text title class=CurrentCrumb testId="crumb-current"
 
 component NotFound
@@ -77,7 +77,7 @@ component NotFound
             for s in suggestions key=s.href
               link href=s.href
                 row align-items="center" gap=8
-                  image "symbol:document" alt="Document" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-tertiary)"
+                  image "symbol:document" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-tertiary)"
                   text s.title font-size="var(--text-base)" color="var(--color-text-default)" text-decoration="underline"
         text "Or start from" class=Eyebrow
         row flex-wrap="wrap" gap=12
@@ -151,7 +151,7 @@ component Article
           else
             if from != ""
               row gap=8 align-items="center" margin-bottom=20 padding="8px 12px" border-radius="var(--radius-lg)" background-color="var(--color-background-element)" testId="redirected"
-                image "symbol:info" alt="Info" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
+                image "symbol:info" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
                 text `You were redirected from ${from}.` font-size="var(--text-sm)" color="var(--color-text-secondary)"
             if page.crumbs.length > 0
               Breadcrumbs(crumbs=page.crumbs, title=page.title)

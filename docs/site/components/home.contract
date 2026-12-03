@@ -9,14 +9,13 @@ style Grid
 
 component Avatar
   props
-    name: string
     icon: string
     fill: string
     ink: string
     first: bool
   view
     view display="flex" align-items="center" justify-content="center" width=20 height=20 flex-shrink=0 border-radius="50%" border="1px solid var(--color-background-default)" background-color=fill margin-left=(first ? 0 : -4)
-      image icon alt=name aria-hidden=true width=12 height=12 color=ink
+      image icon aria-hidden=true width=12 height=12 color=ink
 
 component Card
   props
@@ -25,7 +24,7 @@ component Card
   view
     link href=item.href padding=24 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)" background-color="var(--color-background-default)" testId=`card-${item.route}`
       column gap=4
-        image icon alt=item.title aria-hidden=true width=24 height=24 margin-bottom=44 color="var(--color-icon-default)"
+        image icon aria-hidden=true width=24 height=24 margin-bottom=44 color="var(--color-icon-default)"
         text item.title font-size="var(--text-base)" font-weight=600 line-height=1.4 color="var(--color-text-default)"
         text item.description font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
 
@@ -40,7 +39,7 @@ component AgentRow
         row flex=1 min-width=0 flex-wrap="wrap" align-items="baseline" column-gap=10 row-gap=2
           text title font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
           text detail font-size="var(--text-sm)" color="var(--color-text-secondary)"
-        image "symbol:back" alt="Chevron right" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
+        image "symbol:back" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
 
 style Prompt
   font-family="var(--font-mono)" font-size="var(--text-sm)" line-height=1.4 letter-spacing="-0.42px" white-space="pre-wrap" color="var(--color-text-default)"
@@ -80,16 +79,16 @@ component Home
   view
     column testId="home-page"
       column align-items="center" text-align="center" padding="clamp(16px, 6vw, 56px) 0 8px" data-home-section="hero"
-        image "symbol:icon.exactmark" alt="Exact logo" aria-hidden=true width="5.125rem" height="3rem" margin-bottom=24 color="var(--color-text-default)"
+        image "symbol:icon.exactmark" aria-hidden=true width="5.125rem" height="3rem" margin-bottom=24 color="var(--color-text-default)"
         h1 font-size="var(--text-4xl)" font-weight=600 letter-spacing="-2px" line-height=1.1 color="var(--color-text-default)"
           text page.title
         text page.description margin-top=24 max-width=562 text-wrap="balance" font-size="var(--text-base)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
         row margin-top=24 flex-wrap="wrap" justify-content="center" align-items="center" column-gap=8 row-gap=2 min-height=48 box-sizing="border-box" padding="0 10px 0 16px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-subtle)" max-width="100%" testId="agent-pill"
           row flex-shrink=0 aria-hidden=true
-            Avatar(name="Claude logo", icon="symbol:icon.claude", fill="light-dark(#D77655, #D77655)", ink="light-dark(#FFFFFF, #FFFFFF)", first=true)
-            Avatar(name="Codex logo", icon="symbol:icon.codex", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
-            Avatar(name="OpenAI logo", icon="symbol:icon.openai", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
-            Avatar(name="Cursor logo", icon="symbol:icon.cursor", fill="light-dark(#000000, #000000)", ink="light-dark(#FFFFFF, #FFFFFF)", first=false)
+            Avatar(icon="symbol:icon.claude", fill="light-dark(#D77655, #D77655)", ink="light-dark(#FFFFFF, #FFFFFF)", first=true)
+            Avatar(icon="symbol:icon.codex", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
+            Avatar(icon="symbol:icon.openai", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
+            Avatar(icon="symbol:icon.cursor", fill="light-dark(#000000, #000000)", ink="light-dark(#FFFFFF, #FFFFFF)", first=false)
           text "Teach your agent how to use Exact:" font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-secondary)"
           text nav.startLabel font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-default)" white-space="nowrap"
           CopyButton(id="start-prompt", source=nav.startPrompt, copiedId=copiedId, copyBlock=copyBlock)
@@ -113,7 +112,7 @@ component Home
             link href="/agents" class=Hit testId="all-agent-resources"
               row align-items="center" gap=6
                 text "See all agent resources" font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
-                image "symbol:back" alt="Chevron right" aria-hidden=true font-size="var(--text-xs)" color="var(--color-icon-default)" transform="rotate(180deg)"
+                image "symbol:back" aria-hidden=true font-size="var(--text-xs)" color="var(--color-icon-default)" transform="rotate(180deg)"
           text nav.agentIntro margin-top=4 font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
           view display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 24rem), 1fr))" column-gap=32 margin-top=8
             for r in nav.agents key=r.id

@@ -24,9 +24,9 @@ component Helpful
       if voted == ""
         row gap=4 padding="4px 0"
           button press=vote("yes") appearance="none" aria-label="Yes" class=Round testId=`helpful-yes${place}`
-            image "symbol:icon.check" alt="Checkmark" aria-hidden=true width=14 height=14 color="var(--color-icon-default)"
+            image "symbol:icon.check" aria-hidden=true width=14 height=14 color="var(--color-icon-default)"
           button press=vote("no") appearance="none" aria-label="No" class=Round testId=`helpful-no${place}`
-            image "symbol:icon.xclose" alt="Cross" aria-hidden=true width=14 height=14 color="var(--color-icon-default)"
+            image "symbol:icon.xclose" aria-hidden=true width=14 height=14 color="var(--color-icon-default)"
       else
         column gap=4 padding="4px 0"
           text (voted == "yes" ? "Thanks for the feedback." : "Sorry about that.") font-size="var(--text-sm)" color="var(--color-text-secondary)" testId=`helpful-thanks${place}`
@@ -49,51 +49,51 @@ component PageActions
     row gap=4 align-items="center" flex-shrink=0 margin-left=-12 testId="page-actions"
       link href=page.editUrl target="_blank" padding="4px 12px" border-radius="var(--radius-full)" testId="edit-page"
         row align-items="center" gap=4
-          image "symbol:icon.edit" alt="Pencil" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+          image "symbol:icon.edit" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
           text "Edit page" class=ActionText
       row align-items="center" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)"
         button press=copyLink appearance="none" display="flex" align-items="center" gap=4 padding="4px 2px 4px 12px" border-radius="var(--radius-full) 0 0 var(--radius-full)" testId="copy-link"
-          image (linked ? "symbol:checkmark" : "symbol:icon.copy") alt=(linked ? "Checkmark" : "Copy") aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+          image (linked ? "symbol:checkmark" : "symbol:icon.copy") aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
           text (linked ? "Copied" : "Copy link") class=ActionText
         button popovertarget="page-menu" appearance="none" display="flex" align-items="center" padding="4px 12px 4px 2px" border-radius="0 var(--radius-full) var(--radius-full) 0" aria-label="More page actions" testId="actions"
-          image "symbol:icon.chevrondown" alt="Chevron down" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+          image "symbol:icon.chevrondown" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
       column id="page-menu" popover="auto" role="menu" aria-label="Page actions" position="absolute" position-area="bottom span-left" margin="4px 0 0" padding=4 gap=4 min-width=200 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)" background-color="var(--color-background-default)" box-shadow="0 2px 4px rgba(0, 0, 0, 0.07), 0 3px 6px rgba(0, 0, 0, 0.08)" testId="actions-menu"
         button press=copyMarkdown appearance="none" class=Item testId="copy-markdown"
-          image (copied ? "symbol:checkmark" : "symbol:icon.copy") alt=(copied ? "Checkmark" : "Copy") aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+          image (copied ? "symbol:checkmark" : "symbol:icon.copy") aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
           text (copied ? "Copied" : "Copy markdown") class=ActionText
         link href=page.markdownPath target="_blank" class=Item testId="view-markdown"
           row align-items="center" gap=4
-            image "symbol:icon.file" alt="File" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+            image "symbol:icon.file" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
             text "View markdown" class=ActionText
         link href=page.chatgptUrl target="_blank" class=Item testId="open-chatgpt"
           row align-items="center" gap=4
-            image "symbol:icon.openai" alt="OpenAI logo" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+            image "symbol:icon.openai" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
             text "Open in ChatGPT" class=ActionText
         button press=openApp(page.codexUrl) appearance="none" class=Item testId="open-codex"
-          image "symbol:icon.codex" alt="Codex logo" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+          image "symbol:icon.codex" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
           text "Open in Codex" class=ActionText
         link href=page.claudeUrl target="_blank" class=Item testId="open-claude"
           row align-items="center" gap=4
-            image "symbol:icon.claude" alt="Claude logo" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+            image "symbol:icon.claude" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
             text "Open in Claude" class=ActionText
         button press=openApp(page.claudeCodeUrl) appearance="none" class=Item testId="open-claude-code"
-          image "symbol:icon.claude" alt="Claude logo" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+          image "symbol:icon.claude" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
           text "Open in Claude Code" class=ActionText
         link href=page.cursorUrl target="_blank" class=Item testId="open-cursor"
           row align-items="center" gap=4
-            image "symbol:icon.cursor" alt="Cursor logo" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+            image "symbol:icon.cursor" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
             text "Open in Cursor" class=ActionText
         link href=page.t3Url target="_blank" class=Item testId="open-t3"
           row align-items="center" gap=4
-            image "symbol:messages" alt="Messages" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+            image "symbol:messages" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
             text "Open in T3 Chat" class=ActionText
         link href=page.grokUrl target="_blank" class=Item testId="open-grok"
           row align-items="center" gap=4
-            image "symbol:icon.grok" alt="Grok logo" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+            image "symbol:icon.grok" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
             text "Open in Grok" class=ActionText
         link href=page.metaUrl target="_blank" class=Item testId="open-meta"
           row align-items="center" gap=4
-            image "symbol:icon.metaai" alt="Meta AI logo" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+            image "symbol:icon.metaai" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
             text "Open in Meta AI" class=ActionText
 
 component Rail
