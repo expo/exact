@@ -7987,6 +7987,8 @@ lines — `size 1200x800`, `epoch "2026-09-21T12:00:00Z"`, `time-zone
 names, and `fresh` (the Snapback dev server emptied first, `fresh
 "seed.json"` seeded from a file; [Snapback tests](recipes/snapback-tests.md)) —
 written first in the test or, for every test, at the top of the file.
+`secret "<name>" "<value>"`, a launch line, seeds a plain `secret.keep <name>` value in
+the test's store. The app must grant that name, and a presence-locked name is refused.
 
 `prefer prefers-color-scheme dark` sets a media preference before the first
 observation. It can lead the test or the file, or appear later to change the
