@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appleAssets, appleAssetCatalogInventory, appleAssetsKey, appleRefusals, composerFallback, rasterIconAssets, iosAssets, iosExecutableRefusal, launchImageFiles, launchImageInventory, launchScreen, nativeResourceMappings, plistFile, RESERVED_RESOURCE_ROOTS } from './assets.mjs';
+import { appleAssets, appleAssetCatalogInventory, appleAssetsKey, bakedAssetInputs, appleRefusals, composerFallback, rasterIconAssets, iosAssets, iosExecutableRefusal, launchImageFiles, launchImageInventory, launchScreen, nativeResourceMappings, plistFile, RESERVED_RESOURCE_ROOTS } from './assets.mjs';
 import { pngPixels } from './image.mjs';
 import { encodePng } from '../../scripts/png.mjs';
 import { alternateIcons } from '../../scripts/app-icons.mjs';
@@ -56,8 +56,12 @@ test.skipIf(process.platform !== 'darwin')('the launch imageset selects a dark p
       assert.ok(slots.some(a => a.Scale === scale && a.PixelWidth === scale * 40 && a.PixelHeight === scale * 40 && !a.Appearance));
     }
     const previous = launchImageInventory(variant);
+    const baked = bakedAssetInputs({}, { launchImage: previous });
+    const baseKey = appleAssetsKey(variant, { device: true, ...baked });
     setNight(90);
-    assert.throws(() => iosAssets(variant, again, true, { expectedLaunchImage: previous }), /launch image changed after the bake/);
+    assert.throws(() => appleAssetsKey(variant, { device: true, ...baked }), /launch image changed after the bake/);
+    assert.throws(() => iosAssets(variant, again, true, { kept, ...baked }), /launch image changed after the bake/);
+    assert.notEqual(appleAssetsKey(variant, { device: true }), baseKey);
     assert.notEqual(iosAssets(variant, again, true).UILaunchScreen.UIImageName, both.UILaunchScreen.UIImageName);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60000);

@@ -1,22 +1,22 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { RepackRefused } from '../../scripts/repack-refusal.mjs';
 import { machOType } from './assets.mjs';
 import { validateIOSArchive } from './bundle.mjs';
 import { moduleSourceDigest } from './module-sources.mjs';
-import { assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, linkerInputs, swiftProductInputs } from './repack-inputs.mjs';
+import { assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, sealHostInputs, linkerInputs, swiftProductInputs } from './repack-inputs.mjs';
 
 function fixture(run) {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-evidence-'));
   try { run(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-test.skipIf(process.platform !== 'darwin')('an app module importing a C header outside the staged inputs requires a full archive', () => fixture(dir => {
+test.skipIf(process.platform !== 'darwin')('Swift resolves Make-escaped module paths and refuses headers outside the staged inputs', () => fixture(dir => {
   const sdk = execFileSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], { encoding: 'utf8' }).trim();
-  const includes = resolve(dir, 'include'), source = resolve(dir, 'Client.swift'), output = resolve(dir, 'build');
+  const includes = resolve(dir, 'include'), source = resolve(dir, 'Client $$5 #2.swift'), output = resolve(dir, 'build');
   mkdirSync(includes);
   writeFileSync(resolve(includes, 'module.modulemap'), 'module OrderConfig { header "OrderConfig.h" export * }\n');
   writeFileSync(resolve(includes, 'OrderConfig.h'), 'enum { orderLimit = 31 };\n');
@@ -98,6 +98,7 @@ test('the final link selects capability and header dependencies and rejects an u
   const collect = () => {
     const state = { files: {}, targets: {} };
     swiftProductInputs(state, { bin, product: 'ExactIOS', sdk });
+    sealHostInputs(state, Date.now());
     return state;
   };
   record('ExactMarkdown.o');
@@ -108,6 +109,25 @@ test('the final link selects capability and header dependencies and rejects an u
   expect(() => checkHostInputs(receipt)).toThrow(header);
   record('NewCapability.o');
   expect(collect).toThrow(/no compiler dependency output/);
+}));
+
+test.skipIf(process.platform !== 'darwin')('a base receipt cannot attest Swift edited after compilation, even with its mtime restored', () => fixture(dir => {
+  const checkout = realpathSync(dir), target = 'host/apple/Sources/Store', file = target + '/Limit.swift';
+  const source = resolve(checkout, file);
+  mkdirSync(resolve(checkout, target), { recursive: true });
+  writeFileSync(source, 'public let orderLimit = 31');
+  const before = statSync(source);
+  const sdk = execFileSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], { encoding: 'utf8' }).trim();
+  const started = Date.now(), inputs = { files: { [file]: null }, targets: { [target]: null } };
+  execFileSync('xcrun', ['swiftc', '-target', 'arm64-apple-ios17.0', '-sdk', sdk, '-c', source, '-o', resolve(checkout, 'Limit.o')]);
+  sealHostInputs(inputs, started, checkout);
+  expect(inputs.files[file]).toMatch(/^[a-f0-9]{64}$/);
+
+  writeFileSync(resolve(checkout, target, 'New.swift'), 'public let newLimit = 47');
+  expect(() => sealHostInputs(inputs, started, checkout)).toThrow(target);
+  writeFileSync(source, 'public let orderLimit = 47');
+  utimesSync(source, before.atime, before.mtime);
+  expect(() => sealHostInputs(inputs, started, checkout)).toThrow(file);
 }));
 
 test('a partial linker dependency record cannot authorize a repack', () => fixture(dir => {

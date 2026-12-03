@@ -7,7 +7,7 @@ import { moduleFrameworks } from './arms.mjs';
 import { copyMatchingSymbols } from './link.mjs';
 import { frameworkInfo, plistFile } from './assets.mjs';
 import { EXTENSION_KINDS } from './extensions.mjs';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { nativeExtras, repackBase, repackFrameworkInputs, stageRepackFrameworks, requireLinkedPlan, reservedPlan } from './native-extras.mjs';
@@ -107,6 +107,7 @@ let exactModule: ExactModule.Type = FixtureModule.self
     manifest.id = manifest.app.id = targetId;
     manifest.name = manifest.app.name = 'Second Activity';
     manifest.host.ios.associatedDomains = ['applinks:after.example.invalid'];
+    manifest.host.ios.launchImage = { src: 'assets/icon.png', width: 40 };
     manifest.protocol_handlers[0].protocol = targetId + '.callback';
     writeFileSync(manifestPath, JSON.stringify(manifest));
     const repackArgs = ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, app];
@@ -126,6 +127,10 @@ let exactModule: ExactModule.Type = FixtureModule.self
     const group = 'group.' + targetId, keychain = 'SIMULATORX.' + targetId;
     expect(info).toMatchObject({ ExactBuildKind: 'archive', CFBundleVersion: '3', NSSupportsLiveActivities: true,
       CFBundleIdentifier: targetId, ExactAppIdentifier: targetId, ExactAppGroup: group, ExactKeychainAccessGroup: keychain });
+    const launchImage = info.UILaunchScreen.UIImageName;
+    expect(launchImage).toBeTruthy();
+    expect(plist(before).UILaunchScreen?.UIImageName).toBeUndefined();
+    expect(existsSync(resolve(after, launchImage + '@2x.png'))).toBe(true);
     expect(info.CFBundleURLTypes.flatMap(type => type.CFBundleURLSchemes)).toContain(targetId + '.callback');
     expect(extension).toMatchObject({ CFBundleVersion: '3', CFBundleIdentifier: targetId + '.widgets',
       ExactAppIdentifier: targetId, ExactAppGroup: group, ExactKeychainAccessGroup: keychain, ExactWidgetGeneration: info.ExactWidgetGeneration });
@@ -201,6 +206,13 @@ let exactModule: ExactModule.Type = FixtureModule.self
     expect(disclosure.status).toBe(3);
     expect(disclosure.stderr).toContain("the app's privacy manifest changed");
     rmSync(privacy);
+
+    // Adding a streamed entry makes a valid ZIP64 while preserving the signed app and its dSYMs.
+    expect(spawnSync('zip', ['-q', base, '-'], { input: 'fixture' }).status).toBe(0);
+    const zip64 = command(process.execPath, withOutput(rejected), '4');
+    expect(zip64.status).toBe(3);
+    expect(zip64.stderr).toContain('ZIP64');
+    for (const name of ['refused.ipa', 'refused.dSYM', 'refused.dSYMs']) expect(existsSync(resolve(dir, name))).toBe(false);
     const slice = readdirSync(vendorInput).find(entry => entry.startsWith('ios-'));
     const sharedHeader = resolve(vendorInput, 'shared.h'), sliceHeader = resolve(vendorInput, slice, 'shared.h');
     writeFileSync(sharedHeader, 'int shared(void);\n');

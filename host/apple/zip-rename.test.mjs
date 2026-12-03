@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { RepackRefused } from '../../scripts/repack-refusal.mjs';
 import { renameZipPrefix } from './zip-rename.mjs';
 
 test('a prefix is renamed with every entry\'s compressed bytes and contents kept, and the copy is a valid ZIP', () => {
@@ -23,5 +24,17 @@ test('a prefix is renamed with every entry\'s compressed bytes and contents kept
     // Not a ZIP: refused, so the caller archives in full.
     writeFileSync(resolve(dir, 'bad.ipa'), 'not a zip');
     expect(() => renameZipPrefix(resolve(dir, 'bad.ipa'), resolve(dir, 'o2.ipa'), 'a', 'b')).toThrow();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a valid ZIP64 archive returns the full-build refusal when the app is renamed', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'zip64-rename-'));
+  try {
+    const base = resolve(dir, 'base.ipa'), target = resolve(dir, 'next.ipa');
+    // Info-ZIP uses ZIP64 for a stream whose size is unknown.
+    expect(spawnSync('zip', ['-q', base, '-'], { input: 'fixture' }).status).toBe(0);
+    expect(spawnSync('unzip', ['-tq', base]).status).toBe(0);
+    expect(() => renameZipPrefix(base, target, 'Payload/Base.app/', 'Payload/Next.app/')).toThrow(RepackRefused);
+    expect(existsSync(target)).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

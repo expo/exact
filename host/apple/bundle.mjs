@@ -2,7 +2,7 @@ import { writePrivacyManifest } from './privacy.mjs';
 // Apple bundle assembly. The build owns compilation and artifact publication.
 // @ref LLP 1126 D2/D8 — an extension is packaged inside its app's cohort.
 import { refuse } from '../../scripts/repack-refusal.mjs';
-import { assertImageInventory, bundleImages } from './repack-inputs.mjs';
+import { assertImageInventory, bundleImages, sealHostInputs } from './repack-inputs.mjs';
 import { machOType } from './assets.mjs';
 import { packageActivityArm, assertActivityRefusals } from './activities.mjs';
 import { packageWidgets, packageAlarmExtension, widgetId, entryProfiles, activityEntries, platformWidgetEntries, macWidgetGroup, macWidgetEntitlements, widgetGroup, widgetAppKeys } from './widgets.mjs';
@@ -241,7 +241,7 @@ export function placeMacLibraries(frameworks, { library, moduleLibraries = [] },
   });
 }
 
-export function assembleIOS({intents, shared, library, moduleLibraries = [], packageLibraries = [], packageResources = [], serviceDylibs, triple, app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm = null, notification = null, watch = false}, {runApple, appleArtifacts, macInfoPlist, copyAppleStaticTrees, writeUsageStrings, receipt, shippedReceipt, assertAppleIdentity, placeAppleArtifact, infoPlist, distributionKeys, copyAppleGpuProducts, entitlements, appClip}) {
+export function assembleIOS({compileStarted, intents, shared, library, moduleLibraries = [], packageLibraries = [], packageResources = [], serviceDylibs, triple, app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm = null, notification = null, watch = false}, {runApple, appleArtifacts, macInfoPlist, copyAppleStaticTrees, writeUsageStrings, receipt, shippedReceipt, assertAppleIdentity, placeAppleArtifact, infoPlist, distributionKeys, copyAppleGpuProducts, entitlements, appClip}) {
   const libraries = [library, ...moduleLibraries, ...packageLibraries, shared && { placed: shared.framework }].filter(Boolean);
   assertLibraryNames(libraries);
   // The bundle, assembled from scratch (new inodes, see above), with the app's assets (a phone reads no other
@@ -265,10 +265,11 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
   // `host.ios.resources`, before anything is signed: `bundle:/` (LLP 1133.007 D6).
   copyNativeResources(app, resolve(bundle, IOS_RESOURCE_ROOT), buildReceipt.binary.metadata.nativeResources ?? [], 'ios');
   verifyBakeFiles(bakedCompat, bakedPlan, listAssets(bundle, true, ['typescript']));
-  const assetKeys = iosAssets(app, bundle, device, { tv, catalog: production, requireIcon: distribution, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(buildReceipt.graph), expected: buildReceipt.binary.metadata.appleAssetCatalogs ?? [], ...(tv ? {} : { expectedLaunchImage: buildReceipt.binary.metadata.launchImage ?? null }) });
+  const assetInputs = bakedAssetInputs(buildReceipt.graph, buildReceipt.binary.metadata, tv);
+  const assetKeys = iosAssets(app, bundle, device, { tv, catalog: production, requireIcon: distribution, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...assetInputs });
   // Experimental: a development archive records what its icons were made from and the keys they gave Info.plist, so a
   // repack (repack.mjs) whose icon inputs are the same takes the base's icons instead of drawing them again.
-  if (repackBase({ ios: true, tv, device, ipa, developmentArchive: args.includes('--development'), distribution: distribution || production, productionBase: args.includes('--repack-base') })) buildReceipt.assets = { key: appleAssetsKey(app, { platform: 'ios', device, catalog: production, stamp: swiftc, ...bakedAssetInputs(buildReceipt.graph) }), keys: assetKeys, stamp: swiftc };
+  if (repackBase({ ios: true, tv, device, ipa, developmentArchive: args.includes('--development'), distribution: distribution || production, productionBase: args.includes('--repack-base') })) buildReceipt.assets = { key: appleAssetsKey(app, { platform: 'ios', device, catalog: production, stamp: swiftc, ...assetInputs }), keys: assetKeys, stamp: swiftc };
   if (buildReceipt.productionRepack) {
     buildReceipt.compiledBake = buildReceipt.linkedPlan && compiledBakeInputs(buildReceipt.linkedPlan)?.key;
     buildReceipt.privacyManifest = privacyDigest(buildReceipt.binary.privacyManifests[0]);
@@ -438,6 +439,7 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
       const names = [...looseArms.filter(([has]) => has).map(a => a[3]), ...(hasSvg ? ['ExactSvg'] : []), ...(canvasGpuBuilt ? ['ExactCanvasGpu'] : []),
         ...(modulesBuilt ? ['ExactModules'] : []), ...moduleLibraries.map(lib => basename(lib.placed, '.framework')), ...[...serviceDylibs, ...packageLibraries].map(p => p.framework),
         ...(shared ? ['ExactCore', 'ExactWidgetReload'] : []), ...(shared && activityEntries(app).length ? ['ExactActivity'] : [])];
+      sealHostInputs(buildReceipt.appleInputs, compileStarted);
       buildReceipt.appleInputs.images = bundleImages(executable, names, !!shared);
       assertImageInventory(assembled, buildReceipt.appleInputs.images, machOType);
     }

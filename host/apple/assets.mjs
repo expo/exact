@@ -341,9 +341,20 @@ export function iosAssets(app, dir, device, options = {}) {
   return appleAssets(app, dir, { ...options, device, platform: options.tv ? 'tvos' : 'ios' });
 }
 /** The bake graph's inputs to an app's icons and launch assets, as appleAssets and appleAssetsKey take them. */
-export const bakedAssetInputs = (graph) => ({ icons: graph.appleIcons ?? [], launch: graph.launchBackground, ground: graph.launchGround });
+export const bakedAssetInputs = (graph, metadata, tv = false) => ({
+  icons: graph.appleIcons ?? [], launch: graph.launchBackground, ground: graph.launchGround,
+  ...(metadata && { expected: metadata.appleAssetCatalogs ?? [], ...(!tv && { expectedLaunchImage: metadata.launchImage ?? null }) }),
+});
+
+function checkBakedAssets(catalogs, launchImage, expected, expectedLaunchImage) {
+  if (expected !== undefined && JSON.stringify(catalogs) !== JSON.stringify(expected))
+    throw new Error('Apple asset catalogs changed after the bake; rebuild before packaging');
+  if (expectedLaunchImage !== undefined && JSON.stringify(launchImage) !== JSON.stringify(expectedLaunchImage))
+    throw new Error('the launch image changed after the bake; rebuild before packaging');
+}
 /** What an app's compiled icons and launch assets are made from: the key of their kept compile. */
-export function appleAssetsKey(app, { platform = 'ios', device = false, catalog = false, launch = 'system', ground = null, stamp = null, icons = [], catalogs = appleAssetCatalogInventory({ ...app, appleIcons: icons }, platform), launchImage = platform === 'ios' ? launchImageInventory(app) : null } = {}) {
+export function appleAssetsKey(app, { platform = 'ios', device = false, catalog = false, launch = 'system', ground = null, stamp = null, icons = [], catalogs = appleAssetCatalogInventory({ ...app, appleIcons: icons }, platform), launchImage = platform === 'ios' ? launchImageInventory(app) : null, expected, expectedLaunchImage } = {}) {
+  checkBakedAssets(catalogs, launchImage, expected, expectedLaunchImage);
   const minimum = platform === 'watchos' ? WATCH_MINIMUM_OS : app.manifest.host?.[platform === 'tvos' ? 'ios' : platform]?.minimumOS ?? (platform === 'macos' ? '14.0' : '17.0');
   return createHash('sha256').update(JSON.stringify([catalogs, iconDigests(app.manifest, app.dir), schemeColours(app.manifest, 'background_color'), app.manifest.userInterfaceStyle ?? null, launch, ground, launchImage,
     minimum, platform, device, catalog, stamp,
@@ -358,11 +369,8 @@ export function appleAssets(app, dir, { platform = 'macos', device = false, cata
   const minimum = platform === 'watchos' ? WATCH_MINIMUM_OS : app.manifest.host?.[platform === 'tvos' ? 'ios' : platform]?.minimumOS ?? (platform === 'macos' ? '14.0' : '17.0');
   const catalogs = appleAssetCatalogInventory({ ...app, appleIcons: icons }, platform);
   const selected = primaryProject(catalogs);
-  if (expected !== undefined && JSON.stringify(catalogs) !== JSON.stringify(expected))
-    throw new Error('Apple asset catalogs changed after the bake; rebuild before packaging');
   const launchImage = platform === 'ios' ? launchImageInventory(app) : null;
-  if (expectedLaunchImage !== undefined && JSON.stringify(launchImage) !== JSON.stringify(expectedLaunchImage))
-    throw new Error('the launch image changed after the bake; rebuild before packaging');
+  checkBakedAssets(catalogs, launchImage, expected, expectedLaunchImage);
   const refused = ICON_REFUSALS[platform]?.(app, catalogs, requireIcon);
   if (refused) throw new Error(refused);
   if (platform === 'macos' && !catalogs.length) { rmSync(resolve(dir, 'Assets.car'), { force: true }); return {}; }

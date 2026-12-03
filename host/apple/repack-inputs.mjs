@@ -1,9 +1,9 @@
 // Evidence for the native images retained by a production iOS repack.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { compilerPaths } from '../../scripts/cargo-dep-info.mjs';
+import { compilerPaths, watchLinkTrace } from '../../scripts/cargo-dep-info.mjs';
 import { refuse } from '../../scripts/repack-refusal.mjs';
 import { isPathSensitive } from './arms.mjs';
 
@@ -76,16 +76,45 @@ export function linkerInputs(path) {
 function hostInput(state, path) {
   const name = relative(root, path);
   if (!inside(root, path) || name.includes('/.build/') || name.startsWith('target/')) refuse(`untracked native input ${basename(path)}`);
-  if (state.files[name]) return;
-  const bytes = expectedFile(path);
-  state.files[name] = hash(bytes);
-  // SwiftPM discovers new sources in a target's directory.
-  if (name.startsWith('host/apple/Sources/')) {
-    const target = name.split('/').slice(0, 4).join('/');
-    state.targets[target] ??= sourceRoster(resolve(root, target));
-  }
+  state.files[name] = null;
+  // SwiftPM also discovers new sources in each selected target directory.
+  if (name.startsWith('host/apple/Sources/')) state.targets[name.split('/').slice(0, 4).join('/')] = null;
 }
-const sourceRoster = dir => hash(JSON.stringify(files(dir).map(f => relative(dir, f)).sort()));
+
+function sourceRoster(dir, checkDirectory) {
+  const names = [];
+  function visit(at) {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const path = resolve(at, entry.name);
+      if (entry.isDirectory()) visit(path); else names.push(relative(dir, path));
+    }
+    checkDirectory?.(at);
+  }
+  visit(dir);
+  return hash(JSON.stringify(names.sort()));
+}
+
+/** Compiler dependency records contain names, not bytes. Seal the receipt after
+ * the last link, accepting only inputs that predate the first compile. */
+export function sealHostInputs(state, since, checkout = root) {
+  function unchanged(path) {
+    const info = statSync(path, { throwIfNoEntry: false });
+    if (!info || !(info.ctimeMs < since)) refuse(`native compiler input changed during the build: ${path}`);
+    const target = realpathSync(path);
+    if (target === path) return;
+    // A replaced symlink can point to a file whose change time predates the compile.
+    const links = JSON.parse(watchLinkTrace(path) ?? '[]');
+    if (!inside(checkout, target) || links.some(([link]) => lstatSync(link).ctimeMs >= since))
+      refuse(`untracked or changed native compiler input link: ${path}`);
+  }
+  for (const name of Object.keys(state.files)) {
+    const path = resolve(checkout, name);
+    state.files[name] = hash(expectedFile(path));
+    unchanged(path);
+  }
+  for (const name of Object.keys(state.targets)) state.targets[name] = sourceRoster(resolve(checkout, name), unchanged);
+}
+
 export function checkHostInputs(state) {
   if (!state || !Object.keys(state.files ?? {}).length || !Object.keys(state.targets ?? {}).length) refuse('missing Apple compiler inputs');
   for (const name of Object.keys(state.absentFrameworks ?? {})) {
@@ -112,13 +141,16 @@ function linkedFiles(state, record, developer, generatedDirectories) {
   }
   return inputs;
 }
+// Swift and Clang escape a literal dollar as $$ in Make dependency rules. Rust leaves it alone.
+const appleCompilerPaths = text => compilerPaths(text.replaceAll('$$', '$'), root);
+
 function compilerReads(state, dep, options) {
   const { scratch, developer, generated, visited, imported } = options;
   if (visited.has(dep)) return;
   visited.add(dep);
   const text = expectedFile(dep).toString();
   const rule = /^(?:[^\n]*\\\r?\n)*[^\n]*/.exec(text)[0];
-  for (const file of compilerPaths(rule, root)) {
+  for (const file of appleCompilerPaths(rule)) {
     if (systemPath(file, developer) || generated.has(file)) continue;
     if (inside(scratch, file) && file.endsWith('.pcm')) {
       compilerReads(state, file.slice(0, -4) + '.d', options);
@@ -224,7 +256,7 @@ export function assertModuleDependencies(map, sdk, sources, stagedDirectories) {
   const known = new Set(sources.map(file => realpathSync(file)));
   const staged = stagedDirectories.filter(existsSync).map(dir => realpathSync(dir));
   for (const { dependencies } of Object.values(map)) {
-    for (const input of compilerPaths(expectedFile(dependencies).toString(), root)) {
+    for (const input of appleCompilerPaths(expectedFile(dependencies).toString())) {
       if (known.has(input)) continue;
       const path = realpathSync(input);
       if (!systemPath(path, developer) && !known.has(path) && !staged.some(dir => inside(dir, path)))

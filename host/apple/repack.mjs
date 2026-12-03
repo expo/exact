@@ -316,7 +316,7 @@ export async function repack(args) {
   work = mkdtempSync(resolve(tmpdir(), 'exact-repack-'));
   unzipping = Bun.spawn(['unzip', '-q', resolve(baseIpa), '-d', work], { stdout: 'ignore', stderr: 'pipe' });
   // The development SDK already supplies the bake tool.
-  let baked, compiledRust, swiftNames, cargoConfig, rustArchive, moduleEnv, archiveLibraries;
+  let baked, assetMetadata, compiledRust, swiftNames, cargoConfig, rustArchive, moduleEnv, archiveLibraries;
   const profile = production && appleProduction(app, 'ios', args).profile;
   if (production) {
     // Cargo resolves the target units and reports their actual inputs, including native package code.
@@ -329,6 +329,7 @@ export async function repack(args) {
     const build = buildBake(app, 'ios', TARGET, { env: cargoEnv, profile,
       link: true, captureBake(dir, output, plan) { swiftNames = captureSwiftNames(dir, output, plan); }, captureNative(inputs) { compiledRust = rustCompilationDigest(inputs); } });
     rustArchive = build.products.find(p => basename(p.path) === `lib${app.crate('ios').replaceAll('-', '_')}.a`)?.sha256;
+    assetMetadata = build.binary.metadata;
     try { baked = requireLinkedPlan(build); } catch (error) { refuse(error.message); }
   } else {
     baked = bakeOutside(app, 'ios', TARGET, env, undefined, { toolBuilt: true });
@@ -561,12 +562,13 @@ export async function repack(args) {
     // Icons drawn from the same inputs as the base's are the base's (development archives record what theirs were made
     // from, bundle.mjs): taken from the base bundle with the Info.plist keys they gave, else drawn again.
     mark('swiftc');
-    const assetsKey = appleAssetsKey(app, { platform: 'ios', device: made.device, catalog: production, stamp: swiftc, ...bakedAssetInputs(graph) });
+    const assetInputs = bakedAssetInputs(graph, assetMetadata);
+    const assetsKey = appleAssetsKey(app, { platform: 'ios', device: made.device, catalog: production, stamp: swiftc, ...assetInputs });
     let assetKeys;
     if (baseReceipt.build.assets?.key === assetsKey && baseAssetKeys) {
       for (const entry of baseAssetFiles) cpSync(resolve(base, entry), resolve(bundle, entry));
       assetKeys = baseAssetKeys;
-    } else assetKeys = iosAssets(app, bundle, made.device, { tv: false, catalog: production, requireIcon: production, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(graph) });
+    } else assetKeys = iosAssets(app, bundle, made.device, { tv: false, catalog: production, requireIcon: production, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...assetInputs });
     mark('assets');
     const stampSdk = { sdk: SDK_NAME, sdkVersion: designCompatible(app, 'ios') ? COMPATIBLE_SDK.ios : null, purpose: purposeOf(basePlist) };
     // The toolchain and store keys (distributionKeys: DT*, UIRequiredDeviceCapabilities, orientations, versions) are in
