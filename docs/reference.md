@@ -6900,7 +6900,10 @@ chosen by); a file another program replaced at its name is not the
 document, and the app's own `atomicWriteFile` carries the entry to the file
 it wrote, from Rust or TypeScript. When the kept set cannot be saved, that
 write fails after writing the file, and writing it again keeps it. A path whose entry is gone
-refuses `ENOENT`: ask the person to choose again. Without `doc.keep`
+refuses `ENOENT`: ask the person to choose again. `forgetDocument` refuses
+with `storage: could not save kept documents` and the OS error when the
+kept set cannot be saved; that is not `ENOENT`, and calling it again
+retries. Without `doc.keep`
 both calls are refused. Under the agent on a Mac the kept set is the
 drive's scratch store (`--storage`), never the person's.
 
