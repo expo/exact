@@ -2881,7 +2881,8 @@ field's, which inserts it, unless the field itself declares `drop`. On the
 web a field takes only plain text, as HTML inserts it, so a link with no
 plain text goes to the `drop` above; a macOS field takes links too. On
 Windows a field takes no drag, so any drag goes to the `drop` above unless
-the field itself declares `drop`. While a drop waits for its files, the
+the field itself declares `drop`. On Android a field keeps a drag only over
+its content box: over its padding the drag goes to the `drop` above. While a drop waits for its files, the
 nodes it was over defer the next drag's `dragenter`, so the waiting drop's
 action cannot clear what the next drag drew: it is heard when the waiting
 drops land or when the next drag drops, and the next drag's leave cancels it. Web, macOS
