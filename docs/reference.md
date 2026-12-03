@@ -3006,6 +3006,18 @@ outputs belong to that app's loop and target. `test web`, `verify web` and
 automatic builds for `agent web` each use a temporary directory of their own,
 removed when the command exits; they can run beside the loop.
 
+`bun exact.mjs dev` runs the same dev loop in the foreground and prints single-key
+shortcuts: `i` iOS, `I` pick a simulator, `m` macOS, `a` Android, `w` browser, `r` reload,
+`l` logs, `q` quit. `--ios`, `--mac`, `--android` or `--open` launch a platform once the
+server listens; `--no-interactive` turns the keys off.
+
+A development `ios --run` or `mac --run` without `--url` connects to a dev loop already
+running for the app and prints its URL; `--no-live` launches the app standalone instead.
+A development iOS `--run` reuses the existing simulator build when nothing changed since
+that build, or only the Contract or TypeScript did; `--rebuild` forces a full native build.
+`--pick` chooses a simulator on a TTY, and `--logs` streams the simulator app's logs until
+Ctrl-C. `--logs` needs a simulator `--run`, and `--pick` takes neither `--device` nor `--json`.
+
 Build and launch the app's native client with that same address:
 
 ```sh
