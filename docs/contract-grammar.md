@@ -1370,7 +1370,8 @@ excluding redirects 301, 302, 303, 307 and 308. Statuses 204, 205 and 304
 require an empty body. A response has at most 1,024 headers and a body of at most
 64 KiB; the complete encoded fixture table must also fit 64 KiB, including headers
 and URL prefixes. An answer that exceeds a limit is refused before arming. `set-cookie` and `set-cookie2` headers are
-refused because browsers hide them. Request validation, grants, file-body
+refused on the web host because browsers hide them. Native hosts accept them
+and keep repeated headers in order. Request validation, grants, file-body
 preparation, aborts, deadlines and response-size limits still apply. A refused fixture records no hit
 or answered journal line.
 
