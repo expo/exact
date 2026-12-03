@@ -631,6 +631,7 @@ component App
 fn under_the_owner_layout_a_fit_that_changes_nothing_syncs_no_owners() {
     let (mut p, _) = barred(APP);
     p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
     let _ = p.after_commit();
     let before = p.window.owner_syncs;
     assert_eq!(p.fit_window(), None);
@@ -647,13 +648,26 @@ fn under_the_owner_layout_a_fit_that_changes_nothing_syncs_no_owners() {
 fn under_the_owner_layout_rooms_stored_without_a_layout_reach_the_owners() {
     let (mut p, _) = barred(APP);
     p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
     let _ = p.after_commit();
-    // Perturb stored rooms without altering any cover: `fit_bars` restores them and
-    // `set_bar_rooms` returns `Ok(false)` under owner_layout, yet configurations read `bars.room`.
-    p.host.navigation.bars.room = Some((0.0, 0.0, 0.0));
+    // With edge covers already stripped under owner_layout and no legacy inset readers in APP,
+    // `set_bar_rooms` stores new rooms/bands and returns `Ok(false)`.
+    assert_eq!(
+        p.host.set_bar_rooms(Some((0.0, 0.0, 0.0)), 0.0, (0.0, 0.0)),
+        Ok(false)
+    );
+    let _ = p.after_commit();
+    let list = id_of(&p, "list");
+    let unbarred_top = p.rect_of(list).unwrap().1;
     let before = p.window.owner_syncs;
     assert_eq!(p.fit_bars(), None);
     assert_eq!(p.window.owner_syncs, before + 1);
+    assert!(
+        (p.rect_of(list).unwrap().1 - (unbarred_top + crate::presenter::bars::look::top_height()))
+            .abs()
+            < 0.5,
+        "restored bar rooms must reach the route's owner band"
+    );
     assert_eq!(p.fit_bars(), None);
     assert_eq!(
         p.window.owner_syncs,
