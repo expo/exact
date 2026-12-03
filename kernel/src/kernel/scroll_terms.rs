@@ -49,6 +49,11 @@ pub struct ScrollTerms {
     /// equation there; an owner's root observes its own reservations on an edge it takes, as D4
     /// applies them after its ignore.
     pub container: [bool; 4],
+    /// D14's pinned depth for a vertical scroller: how far up from its reached scrollport's
+    /// bottom edge qualifying pinned overlays cover the port across its laid-out width, or `None`
+    /// for a horizontal-only scroller or where geometry the kernel lacks could change which
+    /// strips remain (LLP 1123 D14, "The pinned depth").
+    pub pinned_depth: Option<f32>,
 }
 
 impl Kernel {
@@ -67,9 +72,21 @@ impl Kernel {
         }
         self.laid_out_frame(key)?;
         let space = area::band_at(self, slot);
-        let mut terms = space.placed().then(|| terms(arena, slot, &space))?;
+        let mut terms = self.scroll_terms_without_pinned(slot, &space)?;
+        terms.pinned_depth = super::pinned_depth::pinned_depth(self, slot, &space, &terms);
+        Some(terms)
+    }
+
+    /// [`Self::scroll_terms`] without [`ScrollTerms::pinned_depth`], shared with the pinned-depth
+    /// solve when it inspects enclosing ports in the same space.
+    pub(super) fn scroll_terms_without_pinned(
+        &self,
+        slot: u32,
+        space: &Space,
+    ) -> Option<ScrollTerms> {
+        let mut terms = space.placed().then(|| terms(&self.arena, slot, space))?;
         // A keyboard toolbar it meets raises its bottom term (D7, `overlays-content`)
-        let under = keyboard::under_toolbars(self, slot, &space, terms.reach[2]);
+        let under = keyboard::under_toolbars(self, slot, space, terms.reach[2]);
         terms.keyboard[2] = terms.keyboard[2].max(under);
         Some(terms)
     }
@@ -302,6 +319,7 @@ pub(super) fn terms_holding(
         keyboard,
         band_reaches,
         container,
+        pinned_depth: None,
     };
     (terms, held)
 }

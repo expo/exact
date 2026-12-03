@@ -432,6 +432,45 @@ fn walk(arena: &NodeArena, slot: u32, out: &mut Vec<(ViewId, Placed)>) -> Potent
     potentials(&list)
 }
 
+/// Twice each child's paint rank under `parent`, in child order (LLP 1083.000 §2.4), matching
+/// [`Kernel::paint_order`]: used where two paths part at `parent` to tell which paints above.
+pub(crate) fn child_ranks(arena: &NodeArena, parent: u32) -> Vec<i64> {
+    fn subtree_potentials(arena: &NodeArena, slot: u32) -> Potentials {
+        let children = arena.children(slot);
+        if children.is_empty() {
+            return Potentials::default();
+        }
+        let beside = beside_exclusion(arena, slot);
+        let records: Vec<(Own, Potentials)> = children
+            .iter()
+            .map(|&c| (own_beside(arena, c, beside), subtree_potentials(arena, c)))
+            .collect();
+        let isolated = decide(&records);
+        let list: Vec<Child> = records
+            .into_iter()
+            .zip(isolated)
+            .map(|((own, potentials), isolated)| Child {
+                own,
+                isolated,
+                potentials,
+            })
+            .collect();
+        potentials(&list)
+    }
+    let children = arena.children(parent);
+    let beside = beside_exclusion(arena, parent);
+    let records: Vec<(Own, Potentials)> = children
+        .iter()
+        .map(|&c| (own_beside(arena, c, beside), subtree_potentials(arena, c)))
+        .collect();
+    let isolated = decide(&records);
+    records
+        .iter()
+        .zip(isolated)
+        .map(|(&(own, _), iso)| rank(&own, iso))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
