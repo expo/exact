@@ -702,13 +702,17 @@ can still appear in an ordinary assignment.
 
 A resource's optional `with` supplies one or more request context expressions,
 after its call arguments and before `as shape`. The source receives both lists
-in order. A change to either asks again. If the source returns the same single
-request it has in flight, its reply is parsed with the newest arguments. Any
-change to `with`, including one alongside a changed call argument, earns one
-ordinary follow-up when a kept plain HTTP read lands or fails. A change confined to
-call arguments earns none. Uploads and streams follow their existing rules. Admission of an eligible persisted answer at boot
-(LLP 1027.005) and `current` (below) compare the call arguments alone. The call
-may be empty. `with` requires at least one expression. `else` follows the shape.
+in order. A change to either ordinarily asks again. An upload in flight
+keeps the arguments it was asked at when only `with` changes. After it ends,
+the newer context shows its final answer if it reached the network and asks
+again otherwise. If the source returns the same single request
+it has in flight, its reply is parsed with the newest arguments. Any change
+to `with`, including one alongside a changed call argument, earns one ordinary
+follow-up when a kept plain HTTP read lands or fails. A change confined to call
+arguments earns none. Streams follow their existing rules. Admission of an
+eligible persisted answer at boot (LLP 1027.005) and `current` (below) compare
+the call arguments alone. The call may be empty. `with` requires at least one
+expression. `else` follows the shape.
 
 A resource's optional `when cond`, before `as shape`, asks it only while `cond`, a
 `bool`, holds (LLP 1161.002; `type-when-not-bool`). While it is false the resource
@@ -1273,8 +1277,10 @@ a module's permission (`prefer permission.notifications granted`, `denied` or
 `prompt`) also lead a test or the file, and may change between steps. Other
 single-value page facts, such as `prefer online false`, use the drive's parser
 and aliases; quote numeric values. On the Chromium web host, `prefer safe-area "47 0 34 0"`
-sets the top, right, bottom and left safe-area insets in whole CSS pixels. The
-browser applies them to CSS `env()` values. Native hosts use the device's insets. Folds (`posture`, `segments`, `gap`) and mode
+sets the top, right, bottom and left safe-area insets for CSS `env()` and
+`exactViewport()`, even at the same viewport size. Each inset is a whole number
+from 0 to 10,000 CSS pixels. Starting a fresh session clears the override.
+Native hosts use the device's insets. Folds (`posture`, `segments`, `gap`) and mode
 pins require a drive. Defaults
 merge by resolved fact name, so aliases override each other; duplicate leading
 lines for one fact are errors. A bad name or value fails that test at its line.

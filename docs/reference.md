@@ -399,6 +399,12 @@ same array, one per TypeScript diagnostic (`id` `typescript-TS<n>`). Exit codes 
 0 for success, 1 for compilation/I/O failure, and 2 for invalid arguments.
 `-o <file.plan>` writes the same plan bytes in either output mode.
 
+`bun exact.mjs contract build` also compiles a saved file for the web's JS
+target, and what that target refuses fails the build as `web-target`, at the
+row's source line where the refusal has one. It does not for a plan that
+target never builds: a game's, a widget entry's (`--entry`), or a terminal's
+(`--surface terminal`, or an app's `terminal.contract`).
+
 `--stdin` gives `build` and `symbols` the named file's text on stdin, an
 editor's unsaved buffer, in place of what is saved there:
 
@@ -414,7 +420,8 @@ diagnostics' `file` and ranges and the text form's quoted lines included.
 Only the named file's text is replaced. Unsaved text writes no file but
 `-o`'s: `build` leaves an existing `<file>.d.ts` as it is (so it never says
 it regenerated it), and `bun exact.mjs contract build app.contract --stdin`
-neither refreshes the types `app.ts` imports nor type-checks `app.ts`.
+does not refresh the types `app.ts` imports, type-check `app.ts`, or compile
+for the web's JS target.
 `--stdin` takes no `--entry`.
 
 `build --stdin-as <used.contract>` reads stdin as the text of a file the named
@@ -3548,10 +3555,10 @@ cancellation policy.
 
 A mutation's answer hands over one request at a time, in order.
 To [wait for a click in a frame](recipes/wait-for-a-frame-click.md), arm
-the listener, issue the click, then await its saved promise. Putting the wait
-first in the same answer's `Promise.all` holds the click behind it on native
-hosts and on the Wasm web host. For an external click, give the waiting
-evaluation and the click separate mutation targets.
+the listener, issue the click, then await its saved promise. An answer's package
+calls go one at a time on every host, so putting the wait first in the same
+answer's `Promise.all` holds the click behind it. For an external click, give
+the waiting evaluation and the click separate mutation targets.
 Sends of the same `parallel` mutation overlap, up to three at a time on the
 six shared workers. They wait for everything before them except the other sends of
 their mutation; later work waits for them. Replies retain the order asked.
@@ -4276,7 +4283,10 @@ An upload is **asked once for its arguments** while the app runs: nothing
 asks it again at them, in flight, finished or failed (not a store write it
 read, a topic it watches, nor `refresh`), and arguments that come back after
 others answer as their upload ended, without asking the source. Its `with`
-context is not among them: a change there sends nothing. Of a resource's
+context is not among them: a change there sends nothing, and leaves an
+upload in flight with the arguments it was asked at. Its TypeScript mapper
+or Rust `parse` sees the context of that ask, and the newer context shows
+the answer the upload ended with. Of a resource's
 uploads the newest 32 that ended keep their answers; an older one's
 arguments, asked again, fail with `failure(x).reason` `already-sent` and send
 nothing. A plan reload and an update of the data module keep this, but for
@@ -4293,7 +4303,8 @@ request keep the upload already running (LLP 1054.000.000 D3), so a retry
 changes the request itself as well as the arguments: put an attempt number
 in the URL's query or a header. An upload the host refused before it went
 out (a limit, the grants, the local network's rule) was never sent, and
-`refresh` asks it again.
+`refresh` asks it again, as does a `with` context that differs from its
+ask's when it ends.
 
 It must be an `http:` or `https:` request other than GET or HEAD, without
 `exactLongPoll`, and with `redirect` left to follow (XMLHttpRequest can only
