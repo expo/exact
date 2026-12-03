@@ -7,13 +7,12 @@ import { appleMetadataProblem, vendorPlistProblems } from '../host/apple/plist.m
 import { appleImplementations } from '../js/bake/src/typescript.mjs';
 import { webHostFiles, hostModuleSources, MODULE_PRELUDE } from '../host/web-js/glue.mjs';
 export { webHostFiles } from '../host/web-js/glue.mjs';
-import { compilerPaths, unitDepInfo, cargoBakeInputs, cargoLibraryTarget, bakeSourceInputs, pendingSourceInputs, inputProducts, inputHashes, sourcePath, packageDirectories, directoryInputNames, buildInputCollector, binarySourceInputs, swiftTargetInputs, watchOutput, refreshCargoRustBindings, usesWasmGetrandom } from './cargo-dep-info.mjs';
+import { addCargoLinkInputs, compilerPaths, unitDepInfo, cargoBakeInputs, cargoLibraryTarget, bakeSourceInputs, pendingSourceInputs, inputProducts, inputHashes, sourcePath, packageDirectories, directoryInputNames, buildInputCollector, binarySourceInputs, swiftTargetInputs, watchOutput, refreshCargoRustBindings, usesWasmGetrandom } from './cargo-dep-info.mjs';
 import { notificationServiceBuildInventory, notificationServiceInputChanges, notificationServiceSourceRoot } from './notification-service.mjs';
 export { compilerPaths, unitDepInfo } from './cargo-dep-info.mjs';
 import { LIBRARY_CACHE, directDependencies, prepareLibrary, addedSwiftPackageInputs, swiftPackageInventories, swiftPackageInputChanged } from './package-libraries.mjs';
 import { ensureBun } from './bun.mjs';
 import { nativeResourceMappings, nativeResourceInventory, appleAssetCatalogInventory, launchImageInventory } from '../host/apple/assets.mjs';
-// Repository apps live under apps/ and share the checkout's workspace/target; external apps use EXACT_APP_DIR.
 // scripts/app.schema.json defines the W3C manifest and Exact's app/host fields (LLP 1030 D2).
 import { spawnSync } from '../host/apple/toolchain.mjs';
 import { checkDesignName } from './forma-design-path.mjs';
@@ -1080,17 +1079,31 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
       const variable = /^cargo::?rerun-if-env-changed=(.*)$/.exec(line)?.[1];
       if (variable && !variable.startsWith('EXACT_') && !['OUT_DIR','CARGO_MANIFEST_DIR'].includes(variable)) environment.push(normalizeEnv([variable,env[variable]??null]));
     }
-    // A linked native archive is an input too; Rust dep-info cannot name its C/ObjC bytes.
-    for (const raw of m.linked_paths) {
-      const dir = raw.replace(/^native=/, '');
-      if (under(resolve(m.out_dir), resolve(dir))) { for (const file of readdirSync(dir)) if (/\.(a|o|dylib|so|lib|obj|dll)$/.test(file)) add(resolve(dir,file)); }
-      else if (under(LIBRARY_CACHE, resolve(dir))) add(resolve(dir)); // a package's library, which the product carries
-    }
-    builders.push({package:pkg.name,role,cfgs:m.cfgs,environment:orderedBuild(environment),libraries:m.linked_libs,env:m.env.filter(([key])=>!key.startsWith('EXACT_')).map(normalizeEnv)});
+    const search = addCargoLinkInputs(m, LIBRARY_CACHE, add, captureNative && { output, nameOf });
+    builders.push({package:pkg.name,role,...(captureNative ? {search} : {}),cfgs:m.cfgs,environment:orderedBuild(environment),libraries:m.linked_libs,env:m.env.filter(([key])=>!key.startsWith('EXACT_')).map(normalizeEnv)});
   }
   for (const pkg of packages) if(usedPackages.has(pkg.id))add(pkg.manifest_path);
   for (const workspace of graph.cargoGraphs.keys()) for (const file of ['Cargo.toml', 'Cargo.lock']) add(resolve(workspace, file));
   const configuration={target,units:orderedBuild([...new Map(units.map(u=>[canonicalBuild(u),u])).values()]),builders:orderedBuild([...new Map(builders.map(u=>[canonicalBuild(u),u])).values()]),rustc:buildCommand('rustc',['-vV'],app,env).stdout,flags:{...Object.fromEntries(['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','MACOSX_DEPLOYMENT_TARGET','IPHONEOS_DEPLOYMENT_TARGET','TVOS_DEPLOYMENT_TARGET','WATCHOS_DEPLOYMENT_TARGET'].map((k)=>[k,env[k]??null])),...(env.EXACT_WEB_LINK?{EXACT_WEB_LINK:env.EXACT_WEB_LINK}:{}),...(env.EXACT_WEB_SIZE?{EXACT_WEB_SIZE:env.EXACT_WEB_SIZE}:{}),...windowsFlagFingerprint(platform,target,env,[...graph.cargoGraphs.keys()])}};
+  const packageRoot = resolve(ROOT, 'host/apple');
+  if (platform === 'macos' || platform === 'ios') {
+    const swiftEnv = {...env, EXACT_APP_COMPOSITION: compat.inputs.store.L === '0' ? 'embedded' : 'updating'}; delete swiftEnv.SDKROOT;
+    const tree=(dir)=>readdirSync(dir,{withFileTypes:true}).flatMap((e)=>e.isDirectory()?tree(resolve(dir,e.name)):[resolve(dir,e.name)]).sort();
+    const described=resolve(app.target,'apple-swift',`package-${buildHash(canonicalBuild([readFileSync(resolve(packageRoot,'Package.swift'),'utf8'),swiftEnv.EXACT_APP_COMPOSITION,swiftEnv.EXACT_TESTS??null,swiftEnv.EXACT_WIDGET_GALLERY??null,tree(resolve(packageRoot,'Sources')).map((f)=>relative(packageRoot,f))])).slice(0,16)}.json`);
+    if(!existsSync(described)) {
+      mkdirSync(dirname(described),{recursive:true});
+      writeFileSync(`${described}.${process.pid}.tmp`,buildCommand('swift',['package','--package-path',packageRoot,'describe','--type','json'],app,swiftEnv).stdout);
+      renameSync(`${described}.${process.pid}.tmp`,described);
+      const kept=readdirSync(dirname(described)).filter((f)=>/^package-[0-9a-f]{16}\.json$/.test(f)).map((f)=>resolve(dirname(described),f)).sort((a,b)=>statSync(b).mtimeMs-statSync(a).mtimeMs);
+      for(const old of kept.slice(6))rmSync(old,{force:true});
+    }
+    const swift=JSON.parse(readFileSync(described,'utf8'));
+    swiftTargetInputs(swift, packageRoot, platform === 'ios' ? 'ExactIOS' : 'ExactMac', add);
+    if (captureNative) {
+      for (const recipe of ['Package.swift', 'build.mjs']) add(resolve(packageRoot, recipe));
+      if (app.manifest.widgets?.length || app.manifest.live_activities?.length) swiftTargetInputs(swift, packageRoot, 'ExactSnapshot', add);
+    }
+  }
   captureNative?.({ inputs, absent, directories, links, configuration });
   for (const file of packageGpuInputs(app.manifest)) add(file);
   add(resolve(app.dir,'.exact/backend-origin'),true); // the bake's backend selection, by bytes or absence
@@ -1108,20 +1121,6 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
     const os = target.includes('-tvos') ? 'tvos' : platform, implementations = appleImplementations(app.dir, os, bundleGraph.extensions ?? {}, bundleGraph.contractSources ?? []);
     privacyManifests.push(...implementations.map(p => capturePrivacyManifest(p.privacyManifest)));
     inventories.push(...swiftPackageInventories(app, implementations, os));
-    const packageRoot=resolve(ROOT,'host/apple');
-    const swiftEnv = {...env, EXACT_APP_COMPOSITION: compat.inputs.store.L === '0' ? 'embedded' : 'updating'}; delete swiftEnv.SDKROOT;
-    // Cache SwiftPM's description by manifest, composition and source inventory.
-    const tree=(dir)=>readdirSync(dir,{withFileTypes:true}).flatMap((e)=>e.isDirectory()?tree(resolve(dir,e.name)):[resolve(dir,e.name)]).sort();
-    const described=resolve(app.target,'apple-swift',`package-${buildHash(canonicalBuild([readFileSync(resolve(packageRoot,'Package.swift'),'utf8'),swiftEnv.EXACT_APP_COMPOSITION,swiftEnv.EXACT_TESTS??null,swiftEnv.EXACT_WIDGET_GALLERY??null,tree(resolve(packageRoot,'Sources')).map((f)=>relative(packageRoot,f))])).slice(0,16)}.json`);
-    if(!existsSync(described)) {
-      mkdirSync(dirname(described),{recursive:true});
-      writeFileSync(`${described}.${process.pid}.tmp`,buildCommand('swift',['package','--package-path',packageRoot,'describe','--type','json'],app,swiftEnv).stdout);
-      renameSync(`${described}.${process.pid}.tmp`,described);
-      const kept=readdirSync(dirname(described)).filter((f)=>/^package-[0-9a-f]{16}\.json$/.test(f)).map((f)=>resolve(dirname(described),f)).sort((a,b)=>statSync(b).mtimeMs-statSync(a).mtimeMs);
-      for(const old of kept.slice(6))rmSync(old,{force:true});
-    }
-    const swift=JSON.parse(readFileSync(described,'utf8'));
-    swiftTargetInputs(swift,packageRoot,platform==='ios'?'ExactIOS':'ExactMac',add);
     add(resolve(packageRoot,'Package.swift'));add(resolve(packageRoot,'webarm/WebArm.swift'));for (const file of appleFrameSources) add(resolve(packageRoot, 'webarm', file));add(resolve(packageRoot,'videoarm/VideoArm.swift'));add(resolve(packageRoot,'videoarm/PictureInPicture.swift'));add(resolve(packageRoot,'videoarm/VideoBackgroundPlayback.swift'));add(resolve(packageRoot,'build.mjs'));add(resolve(packageRoot,'assets.mjs'));add(resolve(packageRoot,'bundle.mjs'));add(resolve(packageRoot,'extensions.mjs'));add(resolve(packageRoot,'widgets.mjs'));add(resolve(packageRoot,'intents.mjs'));add(resolve(packageRoot,'controls.mjs'));
     const entries=platform==='ios'&&(app.manifest.widgets?.length||app.manifest.live_activities?.length); if(entries)add(resolve(packageRoot,'widget'),true); if(entries||env.EXACT_WIDGET_GALLERY==='1')add(resolve(packageRoot,'Sources/ExactSnapshot'),true);
   }

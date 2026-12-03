@@ -48,6 +48,7 @@ export const activityEntries = app => app.manifest.live_activities ?? [];
 /** Whether the app has an entry of either kind: what the extension, the shared framework, the App Group and the
  * Keychain group are gated on (LLP 1126.001 WP13). */
 export const hasEntries = app => platformWidgetEntries(app).length > 0 || activityEntries(app).length > 0;
+export const activityArmSources = () => [resolve(pkg, 'Sources/ExactSnapshot/ActivityEnvelope.swift'), resolve(pkg, 'activityarm/ActivityArm.swift')];
 /** What an iOS app's widget extension's binary and Metadata.appintents are generated from, as one digest, which a
  * development archive records (receipt `build.widgets`). A repack keeps the base's extension binary only when this is
  * the base's (host/apple/repack.mjs) and writes everything else of the extension again (plans, TypeScript, Info.plist).
@@ -68,7 +69,7 @@ export const widgetsDigest = (app, extensions = [], { read = readFileSync, compa
     controls: controls.length ? controlWidgetsSource(app.id, controls) : null });
   const hash = createHash('sha256').update(JSON.stringify({ version: 2, source, extensions: [...extensions].sort(),
     configured: hasIntents(entries, 'ios'), targets: { compiled: compiledTargets(app, trust).ios, minimumOS: deploymentTargets(app).ios } }));
-  for (const file of widgetSwiftSources(activities.length > 0)) hash.update(file.slice(root.length)).update(read(file));
+  for (const file of [...widgetSwiftSources(activities.length > 0), ...(activities.length ? activityArmSources() : [])]) hash.update(file.slice(root.length)).update(read(file));
   return hash.digest('hex');
 };
 export const widgetGroup = app => `group.${app.widgetAppId ?? app.clipParent ?? app.id}`;

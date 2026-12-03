@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
-import { compilerPaths } from '../../scripts/cargo-dep-info.mjs';
+import { addCargoLinkInputs, compilerPaths } from '../../scripts/cargo-dep-info.mjs';
 import { rustCompilationDigest } from './native-extras.mjs';
 
 test('a linked native dependency and a file included outside its crate both bind the repack receipt', () => {
@@ -33,5 +33,24 @@ test('a linked native dependency and a file included outside its crate both bind
     expect(receipt()).toBe(base);
     writeFileSync(dependency, 'pub fn native_method() -> u8 { 2 }');
     expect(receipt()).not.toBe(base);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('production repack accounts for a static archive outside the Cargo output directory', () => {
+  const root = mkdtempSync(resolve(tmpdir(), 'exact-link-input-'));
+  try {
+    const archive = resolve(root, 'libbrand.a');
+    const message = { linked_paths: ['native=' + root], out_dir: resolve(root, 'out') };
+    const snapshot = () => {
+      const bytes = [];
+      addCargoLinkInputs(message, resolve(root, 'cache'), file => bytes.push(readFileSync(file)), { output: '', nameOf: file => relative(root, file) });
+      return bytes;
+    };
+    writeFileSync(archive, 'first');
+    expect(snapshot()).toEqual([Buffer.from('first')]);
+    writeFileSync(archive, 'second');
+    expect(snapshot()).toEqual([Buffer.from('second')]);
+    message.linked_paths = ['framework=' + root];
+    expect(snapshot).toThrow('cannot account for Cargo link search path');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -2437,7 +2437,8 @@ versions when their input slices match. Repack writes and verifies the target's
 TypeScript bytecode against its bake receipt and compares the generated Rust
 that Cargo compiled. Production repack runs Cargo incrementally and compares the
 linked units' compiler and build-script inputs with the base receipt. A cold
-Cargo cache can compile those units. The Swift host and extension are reused.
+Cargo cache can compile those units. Packages compiling Objective-C sources and
+Cargo build scripts linking from untracked search paths require a full archive. The Swift host and extension are reused.
 A Live Activity preview label can change with its bake. Changed native inputs, a compiled reference to the base
 app ID, or a different app privacy manifest require a full build.
 For an app with an update store, pass the target stream's publisher receipt

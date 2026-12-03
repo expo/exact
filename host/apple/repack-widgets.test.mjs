@@ -14,6 +14,10 @@ test('the widget digest moves with each input of the kept extension binary and i
   expect(widgetsDigest(widgety(), [...all].reverse())).toBe(digest);
   const activity = preview => widgety({ live_activities: [{ kind: 'timer', preview: { label: preview } }] });
   expect(widgetsDigest(activity('before'), all)).toBe(widgetsDigest(activity('after'), all));
+  for (const name of ['ActivityEnvelope.swift', 'ActivityArm.swift']) {
+    expect(widgetsDigest(activity('before'), all, { read: file => file.endsWith('/' + name) ? 'edited' : readFileSync(file) }))
+      .not.toBe(widgetsDigest(activity('before'), all));
+  }
   const entry = { kind: 'counter', families: ['systemSmall'] };
   const changed = {
     kind: widgety({ widgets: [{ ...entry, kind: 'count' }] }),

@@ -442,7 +442,7 @@ export function packageCompiler({ packages, packageDir, packageTargets, packageC
     const os = packageTargets.get(dir)[1].some(arg => /-apple-(ios|tvos)/.test(arg)) ? 'ios' : 'macos';
     const platform = dir === packageDir ? destination : packageTargets.get(dir)[1].some(arg => arg.endsWith('-macabi')) ? 'maccatalyst' : os;
     const traitChecks = [];
-    const declarations = swiftPackageGraph({ dir: app?.dir, manifest: { host: { [os]: app?.manifest.host?.[os] } } }, packages, { ...cache, traitChecks }, platform);
+    const declarations = destinationSwiftPackages(app, packages, os, platform, { ...cache, traitChecks });
     verifySwiftCopies(cache.snapshots);
     const product = declarations.length ? buildSwiftDependencies({ app, graph, declarations, traitChecks,
       compile: flags(dir, cachePath).slice(3), sdkName: packageTargets.get(dir)[0], directory: dir, wrapped }) : null;
@@ -800,6 +800,10 @@ function checkResolvedSwiftTraits(checks, dir, scratch) {
 }
 
 /** One graph for both Apple destinations and the app's own Swift (LLP 1133.001 D9). */
+export function destinationSwiftPackages(app, packages, os, platform, cache) {
+  return swiftPackageGraph({ dir: app?.dir, manifest: { host: { [os]: app?.manifest?.host?.[os] } } }, packages, cache, platform);
+}
+
 export function swiftPackageGraph(app, bound = [], cache = { snapshots: new Map(), manifests: new Map() }, building) {
   const declarations = ['ios', 'macos'].map(os => ({ source: `${resolve(app?.dir ?? '.', 'app.json')} host.${os}.swiftPackages`, values: app?.manifest?.host?.[os]?.swiftPackages }));
   for (const impl of bound) declarations.push({ source: `${impl.swiftPackagesSource ?? impl.extension} swiftPackages`, values: impl.swiftPackages, impl });

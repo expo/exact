@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EXE } from './paths.mjs';
 import { basename, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
-import { existsSync, lstatSync, mkdirSync, statSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, closeSync, openSync, readSync, lstatSync, mkdirSync, statSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { beside } from '../host/web/beside.mjs';
 const under = (root, file) => {
@@ -240,6 +240,37 @@ export function swiftTargetInputs(description, packageRoot, product, add) {
     for (const resource of unit.resources ?? []) add(resolve(packageRoot, resource.path));
     pending.push(...(unit.target_dependencies ?? []));
   }
+}
+
+/** Rust dep-info omits native link inputs. Production repack needs their bytes or a refusal. */
+export function addCargoLinkInputs(message, libraryCache, add, productionRepack) {
+  const search = [];
+  if (productionRepack) {
+    for (const line of productionRepack.output.split('\n')) {
+      if (/^cargo::?rustc-(?:link-arg|cdylib-link-arg)/.test(line) && !/^cargo::?rustc-link-arg=-Wl,(?:-x|-rpath,@executable_path)$/.test(line))
+        throw new Error(`production repack cannot account for ${line} from ${message.package_id}; build a full archive`);
+    }
+  }
+  for (const raw of message.linked_paths) {
+    const path = raw.replace(/^native=/, ''), dir = resolve(path);
+    if (productionRepack && !isAbsolute(path)) throw new Error(`production repack cannot account for Cargo link search path ${raw} from ${message.package_id}; build a full archive`);
+    if (productionRepack || under(resolve(message.out_dir), dir)) {
+      const files = readdirSync(dir).sort();
+      if (productionRepack && files.some(name => name.endsWith('.framework'))) throw new Error(`production repack cannot account for a framework in Cargo link search path ${raw}; build a full archive`);
+      const libraries = files.filter(name => /\.(a|o|dylib|so|lib|obj|dll|tbd)$/.test(name));
+      for (const name of libraries) {
+        const file = resolve(dir, name);
+        if (productionRepack && name.endsWith('.a')) {
+          const fd = openSync(file, 'r'), header = Buffer.alloc(8);
+          try { readSync(fd, header, 0, header.length, 0); } finally { closeSync(fd); }
+          if (header.toString() === '!<thin>\n') throw new Error(`production repack cannot account for thin archive ${file}; build a full archive`);
+        }
+        add(file);
+      }
+      if (productionRepack) search.push(libraries.map(name => productionRepack.nameOf(resolve(dir, name))));
+    } else if (under(libraryCache, dir)) add(dir);
+  }
+  return search;
 }
 
 /** Source-owned binary inputs, relocated by root instead of the builder's

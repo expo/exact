@@ -1,18 +1,15 @@
 // @ref LLP 1126.001 WP9 — ActivityKit stays outside the app's load commands.
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { wrapFramework } from './assets.mjs';
-import { activityEntries } from './widgets.mjs';
+import { activityEntries, activityArmSources } from './widgets.mjs';
 import { extensionModuleCache } from './extensions.mjs';
 import { swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
-// The checkout's root: an app outside it builds from its own directory.
-const root = fileURLToPath(new URL('../..', import.meta.url));
 /** The arm has no app-specific inputs: it is compiled once per source and target into `shared.base`,
  * which every app of the widget scratch shares. */
 export function packageActivityArm({ app, bundle, shared, triple, sdk, device, runApple }) {
-  const sources = [resolve(root, 'host/apple/Sources/ExactSnapshot/ActivityEnvelope.swift'), resolve(root, 'host/apple/activityarm/ActivityArm.swift')];
+  const sources = activityArmSources();
   const digest = sources.reduce((hash, file) => hash.update(readFileSync(file)), createHash('sha256')).update(JSON.stringify([triple, sdk, device, ...swiftOptimizationKey()])).digest('hex').slice(0, 16);
   const binary = resolve(shared.base, `activity-${digest}`, 'libexact_activity.dylib');
   if (!existsSync(binary)) {

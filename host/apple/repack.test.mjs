@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { nativeExtras, repackBase, repackFrameworkInputs, requireLinkedPlan, reservedPlan } from './native-extras.mjs';
 import { xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
+import { writeLaunchParts } from './launch-parts.mjs';
 import { widgetsDigest } from './widgets.mjs';
 
 test.skipIf(process.platform !== 'darwin')('production archives repack Live Activities and prebuilt frameworks across app IDs', async () => {
@@ -324,6 +325,8 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     expect(nativeExtras(b, 'ios', {}, [], { release: true })).toBe(launchBase);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-b"\n', 'let svc = "a"\n');
     expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
+    const staged = writeLaunchParts(dir, { ...a, id: 'base' });
+    expect(nativeExtras(b, 'ios', {}, [], { release: true, launchPartsDir: staged })).toBe(launchBase);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "b"\n');
     expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "a"\n');
@@ -355,6 +358,10 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     writeFileSync(resolve(spmB.dir, 'Package.resolved'), lockV1);
     const spmBase = nativeExtras(spmA, 'ios', {}, [], { release: true });
     expect(nativeExtras(spmB, 'ios', {}, [], { release: true })).toBe(spmBase);
+    spmB.manifest.host.macos = spmB.manifest.host.ios;
+    delete spmB.manifest.host.ios;
+    expect(nativeExtras(spmB, 'ios', {}, [], { release: true })).not.toBe(spmBase);
+    spmB.manifest.host.ios = spmB.manifest.host.macos;
     writeFileSync(resolve(spmB.dir, 'Package.resolved'), lockV2);
     expect(nativeExtras(spmB, 'ios', {}, [], { release: true })).not.toBe(spmBase);
     writeFileSync(resolve(spmB.dir, 'Package.resolved'), lockV1);

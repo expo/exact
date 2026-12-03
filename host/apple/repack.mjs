@@ -60,8 +60,9 @@ import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOu
 import { capturePrivacyManifest } from './privacy.mjs';
 import { checkPlaybackModes, missingLoadedFrameworks } from './plan-modules.mjs';
 import { captureSwiftNames, wantsSwiftNames } from '../../scripts/forma-names.mjs';
-import { watchSyncSelected } from './watch.mjs';
+import { archiveWatchCompanion, watchSyncSelected } from './watch.mjs';
 import { requireLinkedPlan, rustCompilationDigest, nativeExtras, repackFrameworkInputs, privacyDigest } from './native-extras.mjs';
+import { assertActivityRefusals } from './activities.mjs';
 import { signsGrant } from './presence.mjs';
 import { renameZipPrefix } from './zip-rename.mjs';
 import { listAssets } from '../web/serve.mjs';
@@ -284,6 +285,7 @@ export async function repack(args) {
   mark('app');
   // What only a full build makes.
   if (app.manifest.game) refuse('a game builds in full');
+  if (archiveWatchCompanion(app, packaged, made.device, false)) refuse('a watch companion builds in full');
   if (appClip(app)) refuse('an App Clip is a second bundle');
   if (app.manifest.share_target) refuse('a share extension is a second bundle');
   if (app.hasGpu || gpuModules(app.manifest).length) refuse('a GPU crate is part of the bundle\'s native build');
@@ -390,6 +392,12 @@ export async function repack(args) {
       tool('codesign', ['--verify', '--deep', '--strict', base]);
       if (!compiledRust || compiledRust !== baseReceipt.build.compiledRust)
         refuse("the linked Rust compilation inputs differ from the production base");
+      if (!baseReceipt.build.hostArmInputs) refuse('the base has no host arm input record');
+      for (const [path, digest] of Object.entries(baseReceipt.build.hostArmInputs)) {
+        const file = resolve(root, 'host/apple', path);
+        if (!file.startsWith(resolve(root, 'host/apple') + '/') || !existsSync(file) || createHash('sha256').update(readFileSync(file)).digest('hex') !== digest)
+          refuse(`the host arm input ${path} changed`);
+      }
       const modules = app.modulesFor('ios');
       const sources = moduleCompilationSources({ app, ios: true, tv: false, release: true, extensions: graph.extensions,
         modules, packages: appleImplementations(app.dir, 'ios', graph.extensions), copies: modules.apple, linkRoot: work,
@@ -583,6 +591,7 @@ export async function repack(args) {
     const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: made.destination, target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });
     writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));
     mark('receipt');
+    if (made.device) assertActivityRefusals(bundle, tool, app, compat.inputs?.grantCeiling);
     tool('codesign', ['--force', '--sign', '-', '--timestamp=none', ...(made.device ? ['--entitlements', ent] : []), bundle], { stdio: 'ignore' });
     mark('sign');
     if (production) {

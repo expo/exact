@@ -1,12 +1,12 @@
 // Receipts for the native inputs an Apple repack must preserve.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, relative, resolve } from 'node:path';
 import { appleImplementations } from '../../js/bake/src/typescript.mjs';
 import { nativePackageConfig } from '../../js/bake/src/package-config.mjs';
-import { launchModules } from '../../scripts/launch-modules.mjs';
+import { launchModules, launchPartFiles } from './launch-parts.mjs';
 import { swiftPackageInventories, xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
-import { appSwiftPackageGraph } from './compose.mjs';
+import { appSwiftPackageGraph, destinationSwiftPackages } from './compose.mjs';
 import { experimental } from './toolchain.mjs';
 import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
 import { widgetsDigest } from './widgets.mjs';
@@ -58,29 +58,33 @@ export function rustCompilationDigest({ inputs, absent, directories, links, conf
 /** Use the graph SwiftPM resolves for the build. Local packages carry their tree digest
  * and remote packages are bound to the checked-in resolution. */
 function swiftPackagesDigest(app, platform, implementations, extensions) {
-  const graph = appSwiftPackageGraph(app, implementations, extensions, { snapshots: new Map(), manifests: new Map(), destination: platform });
+  const cache = { snapshots: new Map(), manifests: new Map(), destination: platform };
+  const graph = appSwiftPackageGraph(app, implementations, extensions, cache);
   const packages = graph.map(({ path, source, ...pkg }) => pkg);
   const pins = graph.some(pkg => pkg.url) ? sha(readFileSync(resolve(app.dir, 'Package.resolved'))) : null;
-  return { packages, pins };
+  const selected = destinationSwiftPackages(app, implementations, platform, platform, cache);
+  return { packages, pins, selected: selected.map(({identity, products}) => [identity, products]) };
 }
 
-export function nativeExtras(app, platform = 'ios', extensions, contractSources = [], { release = false, env = process.env } = {}) {
+export function nativeExtras(app, platform = 'ios', extensions, contractSources = [], { release = false, env = process.env, launchPartsDir } = {}) {
   // Paths say where a checkout is, not what it holds: every file is named by where it is in its package or app,
   // and by its bytes.
   const named = (value) => typeof value === 'string' && value.startsWith('/') ? (existsSync(value) ? `${basename(value)}:${sha(readFileSync(value))}` : `missing:${basename(value)}`) : Array.isArray(value) ? value.map(named) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, named(v)])) : value;
   // An implementation's package root is a directory, which has no bytes to name: a Swift package it ships by path is
   // named by its files instead, as the build's inputs name it (swiftPackageInventories).
   const implementations = appleImplementations(app.dir, platform, extensions, contractSources);
+  if (release) {
+    const objc = implementations.find(impl => impl.objc?.length);
+    if (objc) throw new Error(`production repack has no Clang dependency receipt for ${objc.module}; build a full archive`);
+  }
   const packages = implementations.map(({ swiftPackageRoot, ...impl }) => named(impl));
   const shipped = swiftPackageInventories(app, implementations, platform).map(row => row.identity);
   const swiftPackages = release && swiftPackagesDigest(app, platform, implementations, extensions);
-  const launch = app.manifest?.launch?.length
-    ? launchModules(app.dir, app.manifest, ['apple']).map(m => ({
-      name: m.name,
-      launch: m.launch.map(file => [basename(file), sha(readFileSync(file))]),
-      service: m.service.map(file => [basename(file), sha(readFileSync(file))]),
-    }))
-    : [];
+  const launchSelection = app.manifest?.launch?.length ? launchModules(app.dir, app.manifest, ['apple']) : [];
+  const launch = launchSelection.map(m => ({ name: m.name, service: m.service.map(file => [basename(file), sha(readFileSync(file))]) }));
+  const launchParts = Object.fromEntries(launchPartsDir
+    ? readdirSync(launchPartsDir).map(name => [name, sha(readFileSync(resolve(launchPartsDir, name)))])
+    : Array.from(launchPartFiles(launchSelection), ([name, text]) => [name, sha(text)]));
   const modules = app.modulesFor(platform);
   const own = (modules.apple ?? []).map(file => [relative(app.dir, file), sha(readFileSync(file))]);
   const frameworks = (modules.frameworks ?? []).map(file => relative(app.dir, file));
@@ -101,6 +105,7 @@ export function nativeExtras(app, platform = 'ios', extensions, contractSources 
     ...(shipped.length ? { shipped } : {}),
     ...(swiftPackages ? { swiftPackages } : {}),
     ...(launch.length ? { launch } : {}),
+    ...(Object.keys(launchParts).length ? { launchParts } : {}),
     ...(designCompatible ? { designCompatible: true } : {}),
   }));
 }

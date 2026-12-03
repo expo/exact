@@ -31,6 +31,7 @@ export function watchSyncKeys(app, grants = '') {
     policy: { state: app.manifest.watch.sync.state ?? [], secrets: app.manifest.watch.sync.secrets ?? [] } } } : {};
 }
 export const watchCompanion = (app, say = () => {}) => !!app.manifest.watch || watchEntries(app, say).length > 0;
+export const archiveWatchCompanion = (app, packaged, device, tv) => device && !tv && packaged.has('watch') && watchCompanion(app);
 /** The watch app's Rust target, Swift triple, SDK and bundle platform: arm64 alone, from watchOS 26 (LLP 1126.002 D7). */
 /** The watch app's SwiftPM scratch: its Swift (ExactCore, ExactSnapshot, ExactWatch) is the same code for every app,
  * so one scratch per destination and trust is shared by every app's companion, as the iPhone host's is, and each app
