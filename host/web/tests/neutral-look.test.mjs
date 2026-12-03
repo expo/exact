@@ -16,8 +16,6 @@ const engineTest = await engineTests();
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const shell = read('../index.html'), neutral = read('../neutral.css');
-// How both runtimes draw a symbol: its mask in its tint, `--exact-tint`.
-const symbolStyle = JSON.parse(read('../glue.js').match(/symbolStyle\.textContent = ("(?:[^"\\]|\\.)*")/)[1]);
 // The neutral look alone, its roles the neutral column's: the Apple colours a build lays over it, in every
 // browser, are apple-colors.test.mjs's
 const sheet = () => withLook(shell).match(/<style>([\s\S]*?)<\/style>/)[1].replace(appleColors(), '');
@@ -105,6 +103,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
   // The large title's size at the web's 16 px root, from the text style table.
   const largeTitle = schema.textStyles.find(([name]) => name === 'large-title')[5][schema.textStyleBodies.indexOf(16)];
   const DERIVED = {
+    '@media': [`${2 * value.get('sheet-wide')}px`], // two wide widths: a folded window under them has a segment that is not wide
     'min-height': [`${2 * value.get('segmented-padding')}px`], // a segment is the control's height less the track's padding either side
     'border-radius': ['1em', half('range-track', 'px'), `${parseFloat(value.get('tabbar-badge-height')) / 2}rem`.replace(/^0\./, '.')], // the switch and a tab's badge are pills (any radius of half its height or more); the track's ends are round
     'margin-top': [half('range-track', 'px'), '.625em'], // a range's thumb is centred on its track: half the track less half the thumb
@@ -122,7 +121,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
   const lengths = (text) => [...text.matchAll(/(?<![\w.#])(\d*\.?\d+)(px|rem|em)\b/g)].map((m) => m[0]).filter((token) => parseFloat(token) !== 0);
   const declarations = (css) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\("[^"]*"\)/g, '').matchAll(/\{([^{}]*)\}/g)]
     .flatMap((body) => [...body[1].matchAll(/(?:^|;)\s*([-\w]+)\s*:\s*([^;]+)/g)].map((m) => [m[1], m[2]]))
-    .concat([...css.matchAll(/@media \(([^)]*)\)/g)].map((m) => ['@media', m[1]]));
+    .concat([...css.matchAll(/@media\s+([^{}]+)\{/g)].map((m) => ['@media', m[1]]));
   const census = (css, where) => {
     const allowed = new Map(), written = new Set(), stray = [];
     for (const [name, properties] of Object.entries(where)) for (const p of properties) allowed.set(p, [...(allowed.get(p) ?? []), [name, length(name)]]);
@@ -589,13 +588,13 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
       // one, with no wash, hovered or not; glass takes a white wash. An authored press (a paint, a scale) adds to the
       // highlight, as on iOS (NativeButtonsIOS.swift highlights whatever press is written); a disabled button takes
       // none, and a menu's or a chooser's row keeps its own look.
-      await page.evaluate((symbols) => {
-        document.head.insertAdjacentHTML('beforeend', `<style>${symbols} #exact-root#exact-root .own-tint { --exact-tint: rgb(52, 199, 89); }</style>`);
+      await page.evaluate(() => {
+        document.head.insertAdjacentHTML('beforeend', `<style>#exact-root#exact-root .own-tint { --exact-tint: rgb(52, 199, 89); }</style>`);
         const symbol = (id, own = '') => `<img data-symbol-path="M0 0h1v1H0z" alt="" id="${id}" ${own}>`;
         document.getElementById('item').insertAdjacentHTML('afterend', '<button type="button" data-native data-button-style="plain" id="item-plain" style="display:grid"><span data-exact-text>Plain</span></button><button type="button" data-native data-button-style="filled" id="item-filled" style="display:grid"><span data-exact-text>Filled</span></button>');
         document.getElementById('said').insertAdjacentHTML('beforeend', `<div data-exact-chooser id="choices"><button type="button" data-native data-button-style="plain" data-exact-on="press" id="choice-plain" style="display:grid"><span data-exact-text>Plain</span></button></div><div id="held-looks"><button type="button" data-native data-button-style="filled" id="opaque" style="display:grid;--exact-accent:var(--exact-secondary-grouped-background)"><span data-exact-text>Lock</span></button><button type="button" data-native data-button-style="filled" id="translucent" style="display:grid;--exact-accent:var(--exact-quaternary-fill)"><span data-exact-text>Lock Trunk</span>${symbol('unsaid')}${symbol('own-inline', 'style="--exact-tint:rgb(52, 199, 89)"')}${symbol('own-class', 'class="own-tint"')}</button><button type="button" data-native data-button-style="glass" id="glass" style="display:grid"><span data-exact-text>Last Parked</span></button><button type="button" data-native data-button-style="filled" id="filled-own" style="display:grid;--exact-accent:var(--exact-secondary-grouped-background);--exact-press-opacity:.5"><span data-exact-text>Own</span></button><button type="button" data-native data-button-style="tinted" id="tinted" style="display:grid"><span data-exact-text>Tinted</span></button></div>`);
         document.querySelector('#sheet > header').insertAdjacentHTML('beforeend', '<button type="button" data-native data-button-style="plain" aria-label="Cancel" id="sheet-cancel"><img data-symbol-source="symbol:sf/xmark" alt=""></button>');
-      }, symbolStyle);
+      });
       // A button's fill, its image's colour ('none' for none), its opacity and its face's (its first child's, or the
       // name its `::after` draws), and its symbols' ink, at rest and held.
       const highlight = (id, pseudo) => page.evaluate(([id, pseudo]) => {

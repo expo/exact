@@ -344,17 +344,39 @@ test('published Markdown feedback follows the app policy', async () => {
   expect(instructions).not.toContain('curl');
 });
 
-test('the home page copies the required repository guide', () => withPage({}, async page => {
+function readSetupPrompt() {
+  const markdown = readFileSync(resolve(import.meta.dir, '../pages/home.md'), 'utf8');
+  return markdown.match(/^```prompt [^\n]*\n([\s\S]*?)\n```$/m)[1];
+}
+
+test('the home page copies the instruction to read the repository guide, and the whole setup prompt from its collapsed frame', () => withPage({}, async page => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText: text => { window.copiedGuide = text; return Promise.resolve(); } },
+      value: { writeText: text => { window.copiedText = text; return Promise.resolve(); } },
     });
   });
   await visit(page, '/');
   await page.getByTestId('agent-pill').getByRole('button').click();
-  await page.waitForFunction(() => typeof window.copiedGuide === 'string');
-  expect(await page.evaluate(() => window.copiedGuide)).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
+  await page.waitForFunction(() => typeof window.copiedText === 'string');
+  const guide = await page.evaluate(() => window.copiedText);
+  expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
+
+  const setup = page.getByTestId('setup');
+  expect(await setup.getByTestId('setup-prompt').count()).toBe(1);
+  expect(await setup.getByTestId('setup-prompt-full').count()).toBe(0);
+  await setup.getByTestId('copy').click();
+  await page.waitForFunction(previous => window.copiedText !== previous, guide);
+  expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
+}));
+
+test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
+  await visit(page, '/', false);
+  const opened = page.context().waitForEvent('page');
+  await page.getByTestId('setup').getByRole('link', { name: 'View markdown' }).click();
+  const markdown = await opened;
+  await markdown.waitForURL(origin + '/index.md');
+  expect(await markdown.locator('body').innerText()).toContain(readSetupPrompt());
 }));
 
 test('the prompt follows every introductory paragraph', () => withPage({}, async page => {
@@ -454,6 +476,25 @@ test('search puts the reader\'s section first, then the others by name, each pag
   expect(await page.getByTestId('search-hit-1').getAttribute('href')).toBe('/recipes/game#the-loop');
   expect(await page.getByTestId('search-hit-2-page').innerText()).toContain('a game loop');
   expect(await page.getByTestId('search-hit-3-page').innerText()).toContain('run new <path> --game');
+}));
+
+// Closing the dialog returns the focus to the button that opened it, where the browser finishes an Enter the app did
+// not claim and opens the dialog again. The keyboard opens Search first, so that the button has the focus.
+test('Enter on a search hit, and a click on one, open its page and leave Search closed', () => withPage({}, async page => {
+  await visit(page, '/recipes/combobox');
+  const searchOpen = () => page.evaluate(() => document.getElementById('search').open);
+  await page.getByTestId('search-open').focus();
+  await page.keyboard.press('Enter');
+  const chosen = await page.locator('#search-hits [aria-selected="true"]').getAttribute('href');
+  await page.keyboard.press('Enter');
+  await page.waitForURL(`**${chosen}`);
+  expect(await searchOpen()).toBe(false);
+  await page.getByTestId('search-open').click();
+  const other = page.locator(`#search-hits [role="option"]:not([href="${chosen}"])`).first();
+  const clicked = await other.getAttribute('href');
+  await other.click();
+  await page.waitForURL(`**${clicked}`);
+  expect(await searchOpen()).toBe(false);
 }));
 
 test('a page offers its tools to a browser\'s agent, and each tool answers a call', () => withPage({}, async page => {
