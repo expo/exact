@@ -229,6 +229,16 @@ bun exact.mjs agent web tree "tap add" state logs "screenshot out.png"
 bun exact.mjs agent web --size 390x844 "screenshot phone.png"   # a phone-sized viewport
 ```
 
+`bun exact.mjs verify` also checks the app's own Rust crates, such as `data/` and
+`gpu/` (exact2's crates are skipped, and an app with none skips this). It runs
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test
+--no-fail-fast`, offline and with the locked dependencies. A failed unit test
+always fails `verify`. Formatting and clippy findings are reported, and they fail
+`verify` only under `--strict`. `verify --json` adds a `rust` section.
+`bun exact.mjs test rust [-- <cargo test args>]` runs the same three checks alone.
+It needs no UI host build and no `node_modules`, and it fails on any formatting,
+clippy or test failure. It exits 2 when the app has no Rust crates of its own.
+
 On macOS and the iOS simulator, `agent` and `test` check the native build once
 at startup and use it for every launch, including an authored test's `reload`
 (LLP 1012.001.000 D1). Edits made during the run are checked by the next run.
