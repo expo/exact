@@ -229,6 +229,9 @@ bun exact.mjs agent web tree "tap add" state logs "screenshot out.png"
 bun exact.mjs agent web --size 390x844 "screenshot phone.png"   # a phone-sized viewport
 ```
 
+`test --only <pattern>` runs only the tests whose name contains that text. `verify` runs
+named test files as a partial, unrecorded run.
+
 `bun exact.mjs verify` also checks the app's own Rust crates, such as `data/` and
 `gpu/` (its host crates, such as `ios/` and `web/`, are skipped, and an app with none
 skips this). It runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
