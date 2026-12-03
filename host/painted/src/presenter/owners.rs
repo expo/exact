@@ -196,6 +196,19 @@ impl<D: DataSource> Presenter<D> {
         changed
     }
 
+    /// Runs `sync_owners` when `result` succeeded without an intervening `sync_owners` pass since
+    /// `synced`, then returns `result`.
+    pub(super) fn sync_owners_after(
+        &mut self,
+        synced: u64,
+        result: Option<String>,
+    ) -> Option<String> {
+        if result.is_none() && self.host.safe_area.owner_syncs == synced {
+            self.sync_owners();
+        }
+        result
+    }
+
     /// Under the owner layout, each route's block and update as the shell shows the routes now (`sync_owners`), given
     /// without a layout, so a pass that lays out after staging them, a split's included, lays each route out in its
     /// allocation. Whether a layout is owed.

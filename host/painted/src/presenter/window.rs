@@ -305,9 +305,7 @@ impl<D: DataSource> Presenter<D> {
         error = error.or(self.fit_bars());
         // Deliver owner updates (initial dismissed keyboard, overlays-content keyboard changes)
         // even when neither fit_view nor fit_bars owed a commit.
-        if error.is_none() && self.host.safe_area.owner_syncs == synced {
-            self.sync_owners();
-        }
+        error = self.sync_owners_after(synced, error);
         // The field being edited stays above the keyboard, or the frame
         // whose page has the keyboard, as Apple's hosts reveal a frame whose
         // field became first responder. Where a picture is shown, the boxes
