@@ -67,7 +67,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     // Twice the kernel rank; transients never overwrite the authored answer.
     var rank: Int64 = 0
     weak var paintParent: PaintView?
-    let firstDraw: DrawReceipt?
+    var firstDraw: DrawReceipt?
     package let kind: String
     package var inlineText: [InlineText] = [] { didSet { hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true } } }
     /// A run names a context popover, or is a link with the host's own menu (`hasLinkMenu`): read for every paragraph each batch (`ContextMenuHost.sync`).
@@ -403,7 +403,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// field does by itself): the web's rule that only a focusable element
     /// hears these. Keys come from a hardware keyboard (`pressesBegan`).
     /// UIKit's focus search finds what UIKit can focus (`FocusSearch`).
-    package override func didAddSubview(_ subview: UIView) { super.didAddSubview(subview); if subview !== extras?.boxExtension?.view { keepExtensionLast(); if subview !== metal { FocusSearch.joined(subview) } } }
+    package override func didAddSubview(_ subview: UIView) { super.didAddSubview(subview); settleAlone(); if subview !== extras?.boxExtension?.view { keepExtensionLast(); if subview !== metal { FocusSearch.joined(subview) } } }
     /// A hidden element is not exposed. Children stay in the tree: this is
     /// not `accessibilityElementsHidden`, which would hide them too.
     package override var isAccessibilityElement: Bool {
@@ -656,6 +656,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         isOpaque = false
         // A frame change repaints at the new width instead of stretching stale pixels.
         contentMode = .redraw
+        #if os(iOS)
+        // Multiple simultaneous touches reach `PointerRecognizer` on nodes and their descendants (#3002);
+        // `pressContact` stays single-pointer in `PointerIOS.swift`.
+        isMultipleTouchEnabled = true
+        #endif
         if kind == "canvas", let m = SurfacesLink.installed?.makeMetalView() {
             metal = m
             addSubview(m)
@@ -1152,11 +1157,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         defer { video?.update(); layoutContent(); applyCssVisibility(); if columnRecord?.columns.isEmpty == false { layoutColumnRules() } }
         let origin = style["transform_origin"]
         let old = style
-        let wasFixedImage = kind == "image" && raster != nil && hasFixedImageBox
         style = s
-        if wasFixedImage && !hasFixedImageBox, let natural = raster?.image.naturalSize {
-            presenter?.intrinsic(id, natural)
-        }
         #if os(iOS)
         // A scroller's rows are among the writer's inputs: new ones write it again with the batch's others (LLP 1123 D14)
         if extras?.scrollTerms != nil, scrollView != nil, ScrollInsetsIOS.Rows(style: old) != ScrollInsetsIOS.Rows(style: s) {
@@ -1330,6 +1331,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package override func layoutSubviews() {
         HostPhases.shared.count(.nodeLayouts)
         if let presenter { presenter.moveOrPlace(self, layOutParts) } else { layOutParts() }
+        // Give a child left alone at depth 0 its depth back once a sublayer joins: Core Animation lays a layer out
+        // whenever its sublayers change, before the next update (CALayer.h `setNeedsLayout`)
+        settleAlone()
     }
     private func layOutParts() {
         refreshPressTranslation()

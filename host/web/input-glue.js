@@ -1,5 +1,6 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent, modalLayers } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers } from './navigation.js';
 import { dragEvent } from './drag-in.js';
+import { performShortcut } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -20,18 +21,6 @@ const hearsPress = el => (el.exactHandlers ?? el.dataset?.exactOn?.split(" "))?.
  * JS target's `data-exact-on`). */
 const pressesByKey = el => !el.matches("button, a[href], input, select, textarea, summary")
   && hearsPress(el);
-const shortcutKeys = new Set(["Enter", "Tab", "Escape", "Backspace", "Delete", "Insert", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
-/** A shortcut's key when `e.key` is one character outside ASCII and the Latin script (ㅠ on KeyB under Korean 2-Set,
- * Russian, Greek): what its physical key (`code`) types on a US layout, with Shift, as web apps match (the macOS host
- * asks the Mac's ASCII-capable layout instead; the web has only `code`). A Latin character is the key wherever it is
- * (AZERTY, Dvorak, German's ö), so no chord fires twice; so are Option's characters (the macOS host's rule). */
-const usCodes = /* @__PURE__ */ "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Comma Period Slash".split(" ");
-const physicalKey = e => {
-  if (e.altKey || typeof e.key !== "string" || [...e.key].length !== 1 || !/[^\x00-\x7f]/.test(e.key) || /\p{Script=Latin}/u.test(e.key)) return null;
-  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
-  const at = usCodes.indexOf(e.code);
-  return at < 0 ? null : (e.shiftKey ? "~!@#$%^&*()_+{}|:\"<>?" : "`1234567890-=[]\\;',./")[at];
-};
 /** The modifiers an event holds, as a chord prefix (a pointer record's last field; glue.js's press writes the same). */
 const modifiers = e => (e.shiftKey ? "Shift+" : "") + (e.ctrlKey ? "Control+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "");
 /** A `DragEvent`'s point line: from the content box, then from the viewport (LLP 1094.000 D18), and the modifiers. */
@@ -92,7 +81,7 @@ const MENUS = '[role="menu"], [data-exact-chooser]', ROVES = `[role="tablist"], 
 const roversOf = group => [...group.querySelectorAll(group.matches(MENUS) ? 'button, a[href], [role^="menuitem"]' : '[role="tab"]')].filter(el => el.closest(ROVES) === group);
 // The open menu on top: the last to open (navigation.js stamps `exactOpened`), which is the top layer's order and not
 // the document's (a chooser a menu's row opens stands over the menu, wherever each is written).
-const topMenu = root => [...root.querySelectorAll(`:is(${MENUS}):popover-open`)].sort((a, b) => (a.exactOpened ?? 0) - (b.exactOpened ?? 0)).at(-1);
+const topMenu = root => (knowsPopoverOpen() ? [...root.querySelectorAll(`:is(${MENUS}):popover-open`)] : []).sort((a, b) => (a.exactOpened ?? 0) - (b.exactOpened ?? 0)).at(-1);
 function tabStops(root) {
   for (const list of root.querySelectorAll('[role="tablist"]')) {
     const all = roversOf(list), live = all.filter(t => radioUsable(t) && roveAllowed(t)), at = document.activeElement;
@@ -217,42 +206,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     // Shortcuts already heard the source event.
     if (event.exactFlowCapture) return;
     if (!SHORTCUTS) return;
-    const editing = event.composedPath().some(el => el?.isContentEditable || el?.matches?.("input, textarea, [role=textbox], [role=searchbox], [role=combobox]"));
-    const physical = physicalKey(event);
-    const matches = (chord) => {
-      const parts = chord.split("+");
-      let key;
-      if (chord === "+") { key = "Plus"; parts.length = 0; }
-      else if (parts.length >= 3 && parts.slice(-2).every(p => p === "")) { key = "Plus"; parts.splice(-2); }
-      else key = parts.pop();
-      if (key === "Plus") key = "+";
-      if (key === "Space") key = " ";
-      const modifiers = new Set(parts);
-      if (editing && key !== "Escape" && !modifiers.has("Meta") && !modifiers.has("Control")) return false;
-      return (key?.length === 1 || shortcutKeys.has(key) || /^F([1-9]|[12][0-9]|3[0-5])$/.test(key))
-        && [...modifiers].every(m => ["Meta", "Control", "Alt", "Shift"].includes(m))
-        && event.metaKey === modifiers.has("Meta") && event.ctrlKey === modifiers.has("Control")
-        && event.altKey === modifiers.has("Alt") && event.shiftKey === modifiers.has("Shift")
-        && (event.key?.toLowerCase() === key.toLowerCase() || physical === key.toLowerCase());
-    };
-    // Nothing behind the frontmost modal — a modal `dialog` (and popovers opened
-    // above it), or the last visible `aria-modal` view (gallery F22) — and never
-    // Enter or Space while the focus is a control they activate (onboarding F27).
-    const layers = modalLayers();
-    const ariaModal = [...root.querySelectorAll('[aria-modal="true"]')].findLast(m => (!layers || layers.some(l => l.contains(m))) && m.getClientRects().length && !inertAncestor(m) && getComputedStyle(m).visibility === "visible");
-    const focus = document.activeElement, activates = focus?.matches?.("button, a[href], summary, input[type=checkbox], input[type=radio], [data-exact-on~=press]");
-    for (const el of root.querySelectorAll("button[aria-keyshortcuts]")) {
-      if (ariaModal ? !ariaModal.contains(el) : layers && !layers.some(l => l.contains(el))) continue;
-      if (activates && focus !== el && (event.key === "Enter" || event.key === " ") && !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) continue;
-      // A hidden Back control takes its shortcut through the visible bar button, in a header or in content.
-      const target = backButton(el) ?? el;
-      if (!target.isConnected || !(target.getClientRects().length || target.getAttribute("data-exact-bar-back") === "") || inertAncestor(el) || getComputedStyle(target).visibility !== "visible") continue;
-      if (!(el.getAttribute("aria-keyshortcuts") ?? "").split(/\s+/).some(matches)) continue;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (!event.repeat && !el.disabled) clickFromInput(target, event.isTrusted);
-      return;
-    }
+    performShortcut(event, root, inertAncestor, backButton);
   }, true);
   // A pressable that is not a button or a link (`tabindex="0"`, written
   // where its handlers are) activates as one, as it does natively: Enter, or
@@ -1228,7 +1182,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       to.tabIndex = -1;
       const blurred = e => {
         // A top-layer overlay can restore the previous focus only if it remains focusable.
-        const overlay = e.relatedTarget?.closest?.("dialog:modal, :popover-open");
+        const overlay = e.relatedTarget?.closest?.(withOpenPopovers("dialog:modal"));
         if (overlay && !overlay.contains(to)) return;
         if (to.exactAuthoredTabIndex == null && to.getAttribute("tabindex") === "-1") to.removeAttribute("tabindex");
         to.removeEventListener("blur", blurred);
@@ -1252,68 +1206,78 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       // pointerId,` the modifiers held, from the content box): `fire(29, r)` is down, 30 up, 31 a
       // move and 65 a cancel. The JS target's pointer.js is the same rule.
       pointer(el, on, fire) {
-        let held = null, owner = false, last = null, move = null, frame = 0, spent = false, downOf = null;
+        const contacts = new Map(), hover = { move: null, spent: false };
+        let frame = 0;
         const wants = kind => el.exactHandlers?.includes(kind);
         const record = (e, lifted = false, button) => pointerLine(el, e, lifted, button);
-        const flush = () => {
-          const m = move; move = null;
-          if (m && wants("pointermove") && ready()) fire(31, record(m));
+        const flushOne = c => { const m = c.move; c.move = null; if (m && wants("pointermove") && ready()) fire(31, record(m)); };
+        // A move goes out in its own event unless one went out for that contact since the last animation frame; then
+        // the latest goes at the next frame. Chromium and Firefox deliver moves aligned to frames, so each goes out as it comes.
+        const tick = () => {
+          frame = 0;
+          let more = false;
+          for (const c of [...contacts.values(), hover]) { c.spent = c.move !== null; flushOne(c); if (c.spent) more = true; }
+          if (more) frame = requestAnimationFrame(tick);
         };
-        // A move goes out in its own event unless one went out since the last animation frame; then the latest goes
-        // at the next frame. Chromium and Firefox deliver moves aligned to frames, so each goes out as it comes.
-        const tick = () => { frame = 0; spent = move !== null; flush(); if (spent) frame = requestAnimationFrame(tick); };
-        const moved = e => {
-          last = e; move = e;
-          if (!spent) { spent = true; flush(); }
+        const moved = (c, e) => {
+          c.last = e; c.move = e;
+          if (!c.spent) { c.spent = true; flushOne(c); }
           if (!frame) frame = requestAnimationFrame(tick);
         };
-        // While held: the owner's moves, and every holder's latest point,
-        // which a blur's up reports.
-        const heldMove = e => { if (e.pointerId !== held) return; last = e; if (owner) moved(e); };
-        // The end: an up or cancel anywhere in the document, or the pointer
-        // leaving it (out of the window, into a frame) or the window losing
-        // focus, which this document never hears the up from.
+        // While held: each contact's owner moves, and every holder's latest point (for blur cancel).
+        const heldMove = e => { const c = contacts.get(e.pointerId); if (!c) return; c.last = e; if (c.owner) moved(c, e); };
         const ends = [["pointerup", document], ["pointercancel", document], ["lostpointercapture", document], ["pointerout", document], ["blur", window]];
-        const up = e => {
-          if (e.type === "blur" ? e.target !== window : e.pointerId !== held || (e.type === "pointerout" && e.relatedTarget && e.relatedTarget.localName !== "iframe")) return;
-          if (e.type === "lostpointercapture") {
-            if (e.composedPath().some(n => n.exactPanCapturesFrom === e.target && n.hasPointerCapture?.(e.pointerId))) return;
-          }
-          const lifted = e.type === "pointerup";
-          if (!lifted) suppressPointerClick(held);
-          held = null; downOf = null;
+        const detach = () => {
           for (const [type, target] of ends) target.removeEventListener(type, up, target === document);
           document.removeEventListener("pointermove", heldMove, true);
-          flush();
-          // Never for a removed node, nor past a handler further in that
-          // stopped this up (`exactStopped`, glue.js).
-          if (wants(lifted ? "pointerup" : "pointercancel") && ready() && el.isConnected && !e.exactStopped) fire(lifted ? 30 : 65, record(e.type === "blur" ? last : e, true, lifted ? e.button : -1), e);
+        };
+        const up = e => {
+          if (e.type === "blur") {
+            if (e.target !== window || contacts.size === 0) return;
+            const all = [...contacts.entries()]; contacts.clear(); detach();
+            for (const [id, c] of all) {
+              suppressPointerClick(id); flushOne(c);
+              if (wants("pointercancel") && ready() && el.isConnected && !e.exactStopped) fire(65, record(c.last, true, -1), e);
+            }
+            return;
+          }
+          const c = contacts.get(e.pointerId);
+          if (!c || (e.type === "pointerout" && e.relatedTarget && e.relatedTarget.localName !== "iframe")) return;
+          if (e.type === "lostpointercapture" && e.composedPath().some(n => n.exactPanCapturesFrom === e.target && n.hasPointerCapture?.(e.pointerId))) return;
+          const lifted = e.type === "pointerup";
+          if (!lifted) suppressPointerClick(e.pointerId);
+          flushOne(c);
+          contacts.delete(e.pointerId);
+          if (contacts.size === 0) detach();
+          // Never for a removed node, nor past a handler further in that stopped this up (`exactStopped`, glue.js).
+          if (wants(lifted ? "pointerup" : "pointercancel") && ready() && el.isConnected && !e.exactStopped) fire(lifted ? 30 : 65, record(e, true, lifted ? e.button : -1), e);
         };
         const disabled = () => el.matches(":disabled") || el.hasAttribute("disabled") || inertAncestor(el);
-        // A free pointer over it: the innermost node hearing moves takes them;
-        // one that hears only down or up lets them by to an ancestor that
-        // hears them, as pointer.js does.
+        // A free pointer over it: the innermost node hearing moves takes them.
         on("pointermove", e => {
           if (e.exactPointerMover || !wants("pointermove")) return;
           e.exactPointerMover = el;
-          if (held === null && e.buttons === 0 && !disabled()) moved(e);
+          if (!contacts.has(e.pointerId) && e.buttons === 0 && !disabled()) moved(hover, e);
         });
-        // `hold`: the walk's first pass, which fixes the holders; then the down.
+        // `hold`: the walk's first pass fixes the holders; then the down.
         return (e, hold) => {
-          // Its down, unless a handler further in removed or disabled it, or
-          // stopped this down (`exactStopped`, glue.js): it still holds the up and the moves.
-          if (!hold) { if (downOf === e && el.isConnected && !disabled() && wants("pointerdown") && ready() && !e.exactStopped) fire(29, record(e), e); return; }
-          // Any button, as the DOM's (studio diary R22); `buttons` says which.
-          if (!e.isPrimary || held !== null || !el.isConnected || disabled()) return;
-          // The innermost enabled pointer node holds its moves (the walk
-          // reaches it first and marks the event); an ancestor holds only its up.
-          owner = !e.exactPointerOwner;
+          if (!hold) {
+            const c = contacts.get(e.pointerId);
+            if (c?.downOf === e && el.isConnected && !disabled() && wants("pointerdown") && ready() && !e.exactStopped) { c.downOf = null; fire(29, record(e), e); }
+            return;
+          }
+          // Any button or simultaneous touch (LLP 1005 §Events, #3002; studio diary R22).
+          if (contacts.has(e.pointerId) || !el.isConnected || disabled()) return;
+          const owner = !e.exactPointerOwner;
           if (!owner && !wants("pointerdown") && !wants("pointerup") && !wants("pointercancel")) return;
           e.exactPointerOwner = el;
-          held = e.pointerId; last = e; downOf = e;
-          for (const [type, target] of ends) target.addEventListener(type, up, target === document);
-          document.addEventListener("pointermove", heldMove, true);
-          flush();
+          const first = contacts.size === 0;
+          contacts.set(e.pointerId, { owner, last: e, move: null, downOf: e, spent: false });
+          if (first) {
+            for (const [type, target] of ends) target.addEventListener(type, up, target === document);
+            document.addEventListener("pointermove", heldMove, true);
+          }
+          flushOne(hover);
         };
       },
       // Studio diary R22, R3, R19, R17: a `contextmenu` with its point (10),

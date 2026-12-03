@@ -166,7 +166,11 @@ impl<D: DataSource> Presenter<D> {
     pub fn serve_bars(&mut self, painter: Box<dyn SurfacePainter>) -> Option<String> {
         self.bars.painter = Some(painter);
         self.host.navigation.bars.presents = true;
-        self.fit_bars()
+        if self.window().is_some() {
+            self.fit_window()
+        } else {
+            self.fit_bars()
+        }
     }
 
     /// Whether a shell shows bars.
