@@ -6173,6 +6173,11 @@ mode) where it has none; `-exact-lift-background` sets it, `transparent` for non
 testing and accessibility don't change, and other hosts draw no platter. The compiler refuses
 both inside a grouped list's section and on an inline run (LLP 1094.000 D4, LLP 1077 D20).
 
+A drag's `url` (`DataTransfer(url=…)`) must be a web link: it starts with `http://` or
+`https://` (in any letter case), has a host, and holds no space or control character
+(write a space as `%20`). The runner refuses and journals (`drag: refused: …`) a `url`
+that is not one; the journal line gives the reason and not the URL.
+
 #### Tips
 
 `tip="<title>"` on an element is a tip that teaches it (LLP 1035.006.000), with
