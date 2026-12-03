@@ -3060,7 +3060,9 @@ buttons to switch. Its first `text` is the title, its second is the subtitle, an
 its one `image "symbol:…"` is the symbol. Raster faces need
 `appearance="none"`: the graphical plan is shared, and macOS and Linux do not
 paint a native raster face yet. These are semantic face data, not layout
-children. An image-only face needs a nonempty `aria-label`. With
+children. An image-only face needs a nonempty `aria-label`. An image inside a
+title's or a badge's text reads as the image's `aria-label`; an image with no label, or
+one that is `aria-hidden` or not `visibility: visible`, reads as nothing. With
 `flex-direction="row"` (or absent), an image before/after the texts is
 leading/trailing; with `flex-direction="column"` it is top/bottom.
 
