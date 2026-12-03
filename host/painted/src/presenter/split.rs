@@ -1091,10 +1091,21 @@ impl<D: DataSource> Presenter<D> {
 
     pub(super) fn pane_block(&self, id: ViewId) -> Option<exact_kernel::Frame> {
         let kernel = self.host.kernel();
-        let mut frame = kernel
-            .owner_block(id)
-            .or_else(|| Some(kernel.node(id)?.frame))?;
-        if let Some(root) = self.pane_root(id) {
+        let pane = self.pane_root(id);
+        let mut frame = kernel.owner_block(id).or_else(|| {
+            let node = kernel.node(id)?;
+            if kernel.owner_layout()
+                && pane.is_none()
+                && kernel.host_block(id).is_none()
+                && node.style.display != exact_kernel::Display::None
+            {
+                if let Some(parent) = node.parent.and_then(|p| kernel.node(p)) {
+                    return Some(parent.frame);
+                }
+            }
+            Some(node.frame)
+        })?;
+        if let Some(root) = pane {
             let column = self.host.navigation.split.active.as_ref()?.column(root)?;
             frame.x += column.0;
             frame.y += column.1;

@@ -916,7 +916,7 @@ component App
             button press=open("/plain") testId="open-plain" position="absolute" left=40 top=300 width=160 height=48
               text "Plain"
         if e.name == "detail"
-          column navigationKey=`${e.id}` navigationSource="card" testId="route-detail" position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)"
+          column navigationKey=`${e.id}` navigationSource="card" testId="route-detail" background-color="rgba(0, 128, 255, 0.5)" height=60
             text "Detail body"
         if e.name == "plain"
           column navigationKey=`${e.id}` testId="route-plain" position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)"

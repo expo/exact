@@ -877,6 +877,16 @@ impl<D: DataSource> Presenter<D> {
         for (source, frame) in self.stage.zooms.iter_mut().zip(frames) {
             if let Some(f) = frame {
                 source.bounds = (f.x - self.page.0, f.y - self.page.1, f.width, f.height);
+                if let Some(shift) = self
+                    .stage
+                    .shift
+                    .as_mut()
+                    .filter(|s| s.forward && s.incoming == source.route)
+                {
+                    if let Some(container) = &mut shift.container {
+                        container.route = source.bounds;
+                    }
+                }
             }
         }
         let kernel = self.host.kernel();
