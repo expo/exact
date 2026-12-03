@@ -2937,6 +2937,9 @@ same forms) is where its `scrollIntoView` aligns a row, as CSS's snapport:
 with `scroll-padding-top` equal to a header's height, the first row's
 `block="start"` is `scrollTop` 0. Any scroll container takes it, not only a
 virtualized list.
+A scroller whose content flows from the end of its axis (`column-reverse`,
+`row-reverse`) opens at `scrollTop` 0 at that end, and its overflow is reached at
+negative offsets, as in CSS, on iOS, macOS, Android and the painted hosts.
 For snapping (LLP 1008 §9), put `scroll-snap-type` on the scroller: `"x
 mandatory"`, `"y mandatory"` or `"both mandatory"`, or the axis alone (`"x"`,
 which is CSS's `x proximity`: it snaps only near an area). Put
