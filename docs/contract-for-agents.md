@@ -4459,6 +4459,17 @@ in `android/exact.json`'s `maven` array; an app's own Kotlin uses
 `host.android.maven`. See [Maven libraries](../host/android/README.md#maven-libraries-one-locked-verified-gradle-graph-llp-1133008-d8-item-5)
 for the shared Gradle graph, lock and verification files.
 
+A coordinate that is not on Google's Maven or Maven Central needs a repository declared in
+`host.android.mavenRepositories` in `app.json`, or in `mavenRepositories` in a package's
+`android/exact.json`. Each entry is `{ "url", "groups" }` and nothing else. The `url` is HTTPS
+with no credentials, query, fragment or whitespace. `groups` is a non-empty list of exact Maven
+groups (`com.mapbox.maps`) or subgroup prefixes of at least two segments (`com.mapbox.*`). The
+repository serves releases of those groups only, after Google's Maven and Maven Central, and its
+coordinates join the locked, verified graph. The build refuses a group that overlaps a reserved
+group (`dev.exact`, `androidx`, `com.android`, `com.google.android`, `org.jetbrains.kotlin`,
+`org.jetbrains.kotlinx`, `junit`, `org.robolectric`), a group that two different URLs claim, and
+any `mavenRepositories` when no pinned `maven` coordinate exists.
+
 ### A package's configuration
 
 A package that needs a value from the app, such as a vendor SDK's API key or a
