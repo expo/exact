@@ -567,7 +567,13 @@ const Waiting = {
 function slice() {
   LazyTask = null;
   const end = performance.now() + SLICE_MS;
-  while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
+  // A row that adopts here adopts the rows of a list inside it until the slice ends; the rest wait for later slices.
+  AdoptBy = end;
+  try {
+    while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
+  } finally {
+    AdoptBy = Infinity;
+  }
   Paint?.flush();
   if (LazyAt < Lazy.length) LazyTask = post(slice);
   else lazyDone();
@@ -620,8 +626,8 @@ export function mount(f) {
   }
   let built = false;
   // A document whose page links no reader (page-checkpoint.js: its plan renders none) is built afresh, as one
-  // rendered at another location.
-  if (checkpoint().elsewhere || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
+  // rendered at another location or without its named answers.
+  if (checkpoint().afresh || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
     root.textContent = '';
   Adopt = !!(checkpoint().kept && root.firstElementChild);
   // Elapsed time continues from where a render's clock stopped.
@@ -631,11 +637,17 @@ export function mount(f) {
   AdoptBy = performance.now() + ADOPT_MS;
   Booting = true;
   const bootCause = Origin.current ?? Origin.cause();
+  // End the view if its commit is refused after `scope` returns (the list check below, settlement, or its tree
+  // update), before rollback settles and flushes; a throw inside `f` ends its scope in `scope`.
+  const buildView = () => {
+    const view = scope(() => f(root));
+    stood(Object.assign(() => {}, { refused: () => { if (!view.gone) end(view); } }));
+  };
   let booted = Origin.as(bootCause, () =>
     commit(
       () => {
         startLate();
-        scope(() => f(root));
+        buildView();
         for (const p of AdoptedLists) {
           let n = at(p);
           while (n && n.nodeType !== 1) n = n.nextSibling;
@@ -649,11 +661,11 @@ export function mount(f) {
   AdoptedLists.clear();
   Adopt = false;
   AdoptBy = Infinity;
-  if (!built) {
+  if (!built || booted === false) {
     Lazy.length = LazyAt = 0;
     LazyRows.clear();
   }
-  Adopted = adopting && built;
+  Adopted = adopting && built && booted !== false;
   if (!built && adopting) {
     // The document isn't this plan's projection: build afresh (and say so).
     say(`adoption abandoned ${Why}`);
@@ -661,7 +673,7 @@ export function mount(f) {
     booted = Origin.as(bootCause, () =>
       commit(() => {
         startLate();
-        scope(() => f(root));
+        buildView();
         built = true;
       }, 'boot'),
     );

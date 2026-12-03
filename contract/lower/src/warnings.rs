@@ -290,7 +290,13 @@ pub(crate) fn with_text_styles(
             // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
             let no_bar = literal(attrs, "navigationBar") == Some("none");
             if route && !no_bar {
-                header_bar::route_header(visit.regions()[0], &checked.file.styles, back, &mut out);
+                header_bar::route_header(
+                    visit.regions()[0],
+                    &checked.file.styles,
+                    back,
+                    lowered,
+                    &mut out,
+                );
                 route_untitled::head_before_header(visit.regions()[0], &mut out);
                 nested_header::nested_header(visit.regions()[0], &mut out);
                 fixed_beside::fixed_beside(visit, &mut out);
@@ -308,7 +314,7 @@ pub(crate) fn with_text_styles(
                         unnamed.push(route_untitled::warning(span));
                     }
                 }
-                owner_env::env_in_owner(visit, &checked.file.styles, &mut owned, &mut out);
+                owner_env::env_in_owner(visit, no_bar, &checked.file.styles, &mut owned, &mut out);
             }
             // @ref LLP 1123 D4 — a side's clearance turned off, and its inset read nowhere.
             if fresh && has(attrs, "-exact-safe-area") {
