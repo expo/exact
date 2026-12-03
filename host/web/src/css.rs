@@ -694,12 +694,11 @@ pub(crate) fn css_text_in(
             // @ref LLP 1123 §"What it replaces" — main's route clearance
             // opt-out: the web clears no route for it to turn off.
             (StyleId::SafeArea, _) => {}
-            // @ref LLP 1123 D17 — a form the browser has no counterpart for:
-            // nothing is written, and the build warns for one set to anything
-            // but its initial value, which every box has unsaid; a relative
-            // length (`1em`) is set whatever it resolves to here
+            // @ref LLP 1123 D17 — a form the browser has no counterpart for: nothing is
+            // written, and the build warns for one set to anything but its initial value,
+            // which every box has unsaid; a relative length but `0em` is set whatever it is
             (id, value) if browserless_form(id).is_some() => {
-                let relative = style.relative.get_spec(id).is_some();
+                let relative = style.relative.get_spec(id).is_some_and(|s| !s.is_zero());
                 if style.mask.has(id) && (relative || *value != StyleProps::default().get(id)) {
                     skipped.push(Skipped {
                         row: id,

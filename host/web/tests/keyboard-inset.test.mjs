@@ -44,6 +44,22 @@ test('a pan that changes what the keys cover tells the page; one that does not, 
   expect(told).toBe(2);
 });
 
+test('a pan after the VirtualKeyboard API moved the keys is compared with what it moved them to', () => {
+  const listeners = {};
+  const target = (name) => ({ addEventListener: (type, f) => { listeners[`${name}:${type}`] = f; } });
+  const virtualKeyboard = { ...target('keys'), boundingRect: { height: 0 } };
+  const platform = { ...target('window'), innerHeight: 800, navigator: { virtualKeyboard }, visualViewport: { ...target('vv'), height: 800, scale: 1, offsetTop: 0 } };
+  let told = 0;
+  onKeyboard(() => told++, platform);
+  virtualKeyboard.boundingRect = { height: 280 };
+  listeners['keys:geometrychange']();
+  expect(told).toBe(1);
+  // The rectangle still 280, a pan changes nothing the page reads
+  platform.visualViewport.offsetTop = 40;
+  listeners['vv:scroll']();
+  expect(told).toBe(1);
+});
+
 test("the keyboard policy is the viewport meta's, overlaid where the VirtualKeyboard API says so", () => {
   const meta = (content) => ({ document: { querySelector: () => (content == null ? null : { content }) } });
   expect(keyboardPolicy(meta(null))).toBe('resizes-visual');

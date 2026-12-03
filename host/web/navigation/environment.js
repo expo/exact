@@ -77,13 +77,16 @@ export function keyboardPolicy(platform = globalThis) {
   const said = /(?:^|,)\s*interactive-widget\s*=\s*([^,\s]*)\s*(?:,|$)/.exec(meta)?.[1];
   return said === "resizes-content" || said === "overlays-content" ? said : "resizes-visual";
 }
-/** `changed` when the keyboard moves without a resize: the VirtualKeyboard API's `geometrychange`, and a pan of the visual viewport that changes what `keyboardInset` reads (from 300 to 200 as an 800-point layout viewport's 500-point visual viewport pans down 100). A resize records what it reads, so a pan is compared with the geometry the resize left; its own listeners tell of it. */
+/** `changed` when the keyboard moves without a resize: the VirtualKeyboard API's `geometrychange`, and a pan of the visual viewport that changes what `keyboardInset` reads (from 300 to 200 as an 800-point layout viewport's 500-point visual viewport pans down 100). Each of those and a resize record what they read, so a pan is compared with the geometry the last of them left; a resize's own listeners tell of it. */
 export function onKeyboard(changed, platform = globalThis) {
   let read = keyboardInset(platform);
   const record = () => {
     read = keyboardInset(platform);
   };
-  platform.navigator?.virtualKeyboard?.addEventListener?.("geometrychange", changed);
+  platform.navigator?.virtualKeyboard?.addEventListener?.("geometrychange", () => {
+    record();
+    changed();
+  });
   platform.visualViewport?.addEventListener?.("resize", record);
   platform.addEventListener?.("resize", record);
   platform.visualViewport?.addEventListener?.("scroll", () => {

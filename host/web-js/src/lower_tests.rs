@@ -540,6 +540,11 @@ fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
             .len(),
         1
     );
+
+    // A zero relative length is the initial 0 at every size
+    assert!(
+        warned("column overflow-y=\"scroll\" -exact-keyboard-dismiss-padding=\"0em\"").is_empty()
+    );
     let two = warned(
         "column -exact-safe-area-reach=\"top\"\n      column -exact-safe-area-reach=\"bottom\"",
     );
