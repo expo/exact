@@ -197,7 +197,8 @@ function sheetFrame(routes, index, shownIn, inUse, selected) {
   if (route.style.getPropertyValue("--exact-sheet-detent") !== (chosen?.css ?? "")) {
     route.style.setProperty("--exact-sheet-detent", chosen?.css ?? "");
   }
-  sheetScroller(route, inUse.has(at));
+  // A route the browser shows as a popover has no foot on the window's, though it sits inside a sheet (LLP 1123 D17)
+  sheetScroller(route, inUse.has(at) && !route.hasAttribute("data-exact-route-popover"));
   if (index === routes.length - 1) {
     stackSheets(routes, shownIn, inUse, selected);
   }

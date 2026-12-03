@@ -250,7 +250,14 @@ impl Modes {
                 bridge::edit_token(plan, name, &f[0], &[]);
             }
             self.kinds = kinds;
-            let projected = crate::style::project(plan, sites, &mut Vec::new());
+            // The variant's own warnings are the first projection's again, but a form the browser has no
+            // counterpart for that only this mode's tokens set is warned for here (LLP 1123 D17)
+            let mut more = Vec::new();
+            let projected = crate::style::project(plan, sites, &mut more);
+            warnings.extend(
+                more.into_iter()
+                    .filter(|w| crate::style::owner_rows::is_use(w)),
+            );
             // The plan's own tokens again (an edit is the runner's, D13).
             let _ = bridge::role_overrides(plan);
             parts = projected?;
@@ -382,6 +389,10 @@ impl Modes {
             let Some(id) = StyleId::from_bit(u32::from(b.id)) else {
                 continue;
             };
+            // A form the browser has no counterpart for writes no declaration to hold the token (LLP 1123 D17)
+            if crate::style::owner_rows::unwritten(id) {
+                continue;
+            }
             let prop = crate::style::css_property(id);
             let Some((.., at)) = spans(target).into_iter().rev().find(|(n, ..)| *n == prop) else {
                 return Err(format!("`{prop}=\"{text}\"`: the JS target writes no `{prop}` declaration to hold it; write the token's value, or a token for the whole expression in the design"));

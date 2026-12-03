@@ -286,6 +286,14 @@ check('a sheet whose last child in flow is not a scroller keeps the band below i
   expect(await evaluate(`[document.getElementById('notes').hasAttribute('data-exact-bottom-inset'), document.getElementById('sheet').hasAttribute('data-exact-bottom-scroller')]`)).toEqual([false, false]);
 }), 60000);
 
+check('a popover the browser presents from a stack inside a narrow sheet keeps no foot of the sheet\'s', () => inChrome(async (evaluate, size, call) => {
+  await call('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });
+  await size(390, 844);
+  await evaluate(`document.getElementById('sheet').insertAdjacentHTML('beforeend', '<main id="inner" navigationKey="1" navigationBack="back" style="position:relative;height:200px"><div navigationKey="1" id="inner-home" style="${abs}"><button id="anchor">Pick</button></div><div navigationKey="2" id="pick" navigationPresentation="popover" data-navigationpopoveranchor="anchor" style="width:240px"><div id="choices" style="overflow:auto;height:100px"></div></div></main>')`);
+  await open(evaluate, 'large');
+  expect(await evaluate(`document.getElementById('inner').setAttribute('navigationKey', '2'); select('2'); [document.getElementById('pick').matches(':popover-open'), document.getElementById('choices').hasAttribute('data-exact-bottom-inset'), getComputedStyle(document.getElementById('choices')).borderBottomWidth]`)).toEqual([true, false, '0px']);
+}), 60000);
+
 check('each presented route is drawn above every route beneath it, sheet or full screen', () => inChrome(async (evaluate, size) => {
   // The route painted at a point, with every slide ended: hit testing skips an inert route, so the covered ones are
   // made hittable for the read.

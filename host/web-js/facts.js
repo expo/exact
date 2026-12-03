@@ -46,7 +46,7 @@ export function viewportFacts(geometry = false) {
     pointer: p & 64 ? "none" : p & 32 ? "coarse" : "fine", hover: p & 128 ? "none" : "hover",
     screenReader: reporter()?.read()["screen-reader"] ?? "unknown",
     accessibilityTextSize: false, // a browser has no accessibility text sizes (runner/src/runner/root_font.rs)
-    keyboardHeight: keyboardInset(), // @ref LLP 1039 D9: `env(keyboard-inset-height)`
+    keyboardHeight: keyboardInset(), // @ref LLP 1039 D9: what the keys cover of the layout viewport
     gpuTier: reporter()?.read()["gpu-tier"] ?? "high" }; // @ref LLP 1139.003 D2: the page facts' tier; this target has no GPU module, so the screen's class, or the agent's
 }
 export function viewport(readers) {

@@ -16,6 +16,11 @@ pub(crate) fn warning(i: usize, id: StyleId) -> Option<String> {
     exact_web::css::browserless_form(id).map(|form| format!("{USE}{form}\u{1}{i}"))
 }
 
+/// Whether `warning` is a use of a form without a browser counterpart, which `collapse` gathers.
+pub(crate) fn is_use(warning: &str) -> bool {
+    warning.starts_with(USE)
+}
+
 /// `warnings` with each form's uses gathered into one warning, in the order the forms were first used.
 pub(crate) fn collapse(warnings: Vec<String>) -> Vec<String> {
     // Each form, its nodes in the order they first used it
