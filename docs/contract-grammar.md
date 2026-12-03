@@ -2204,7 +2204,11 @@ makes no network requests.
 - `textarea id="editor" value=draft input=edit markup="markdown"` is the editor:
   on the web, Markdown shown as it reads, with the syntax hidden away from the
   caret; on macOS and iOS, the platform's text view with the syntax dimmed and
-  each link's `](destination)` hidden, as the web hides it. Linux, Windows and
+  each link's `](destination)` hidden, as the web hides it. On macOS and iOS each task
+  item's `- [ ] ` or `- [x] ` prefix is a checkbox, wherever the caret is: a
+  click or tap toggles it as `toggleTask` does (one undo step), reports an
+  `input`, and leaves focus and the selection where they were. A disabled,
+  inert or read-only editor refuses the toggle. Linux, Windows and
   Android edit the source as plain text. `setSelectionRange` selects source
   offsets. `format` and `setRangeText` report a refusal in the app log. Without `markup` the same source is a plain textarea: the
   source mode.
