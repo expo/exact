@@ -3017,7 +3017,10 @@ type. Each handle names the list with `reorderFor`. A settings row moves within
 its own section. Its action gets the next keyed row in that section, or `none`
 at the end. Both event IDs name the settings list.
 Virtualized lists that share a `reorderGroup` (each with a `reorderdrop` and an
-`id`) exchange rows. The drop fires once on the list the row lands in, with
+`id`) exchange rows. A grouped list builds every row and reorders only within
+itself, so the build refuses a `reorderGroup` on it. Remove `reorderGroup`, or
+write `list appearance="none" virtualized=true` without `listStyle`, with its
+sections flattened into one keyed `for` directly in the list. The drop fires once on the list the row lands in, with
 the dragged row's key, then the key it lands before (`none` at the end) and,
 for an action taking one more parameter, `ReorderEvent { from, to }`.
 The action decides where the row goes: a board whose cards join the bottom
