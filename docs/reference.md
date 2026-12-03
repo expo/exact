@@ -3574,7 +3574,9 @@ stream (`exactStream`) counts twice its ceiling on the same budget for as long
 as it is open, and a read whose ceiling does not fit beside the open streams is
 refused when it is made or while it waits if a later stream takes its room.
 A download written to a file (`exactBodyTo`) counts
-only the 1 MiB it can hold, whatever its ceiling. A browser has no lanes and schedules every fetch itself, so
+only the 1 MiB it can hold, whatever its ceiling. When every reader place is busy, a download waits for a free
+one, and fails as a timeout, without contacting the server, if its deadline passes first. A browser has no lanes
+and schedules every fetch itself, so
 there only the ceiling applies. On every host a reply larger than
 `maxResponseBytes` fails as `refused`. The ceiling is 1 byte to 64 MiB (1 GiB
 with `exactBodyTo`), and anything else is a `TypeError`. A `GET` is
