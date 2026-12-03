@@ -1151,6 +1151,8 @@ pub enum Outcome {
     Surface(SurfaceOutcome),
     /// The server answered.
     Response(Response),
+    /// HTTP headers followed by an on-demand native body.
+    FetchBody(crate::response_body::BodyDelivery),
     /// One message of a stream (LLP 1016.000 D1): the stream stays open.
     /// Every other outcome delivered to a stream's ticket ends it.
     Message(Message),
@@ -1208,6 +1210,7 @@ impl Outcome {
     /// is still on the record (LLP 1016 D4).
     pub fn summary(&self) -> String {
         match self {
+            Outcome::FetchBody(body) => body.summary(),
             Outcome::Response(r) => text!("HTTP {}, {} bytes", r.status, r.body.len()),
             Outcome::Message(m) if m.head.is_some() => {
                 text!("stream open, HTTP {}", m.head.as_deref().unwrap().status)

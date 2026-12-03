@@ -1364,7 +1364,7 @@
       return r.bodySize === undefined ? text : { bytes: new Bytes(bytesFromHost(r.bodySize)), text: undefined };
     }
     // Fetch has a null body for HEAD, 204, 205 and 304 (RFC 9110 §§9.3.2, 15.3.5, 15.3.6 and 15.4.5).
-    function reply(r, to, head, text) {
+    function reply(r, to, head, text, readable) {
       var written = to === undefined ? undefined : bodyWritten(r),
         empty = head || r.status === 204 || r.status === 205 || r.status === 304,
         keepCookies = !isNativeHost || isNativeHost();
@@ -1374,7 +1374,7 @@
         headers: headersOf(r.headers, "immutable", keepCookies),
         guard: "immutable",
         used: false,
-        body: empty ? null : hostBody(r, text),
+        body: empty ? null : readable ? new StreamBody(readable) : hostBody(r, text),
         exactBodyTo: written === undefined ? null : { path: to, bytes: written },
       });
     }
@@ -1407,6 +1407,7 @@
     keptReply: keptReply,
     replyStringLimit: REPLY_STRING_LIMIT,
     responses: responses,
+    bytesFromHost: bytesFromHost,
     copyBytes: copyBytes,
     fileRefusal: fileRefusal,
     cacheMode: cacheMode,

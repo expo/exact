@@ -9,6 +9,7 @@
 // error events (errors.js), whose listeners' fetches go out as reports.
 (function (global) {
   "use strict";
+  var ownBody = global.__exact_key, Stream = global.ReadableStream;
   global.__exact_fetch = function (env) {
     var host = env.host,
       binary = env.binary,
@@ -56,6 +57,48 @@
       return function () {
         signal.removeEventListener("abort", aborted);
       };
+    }
+    function cancelBody(handle) {
+      host(32, "close", handle);
+    }
+    function responseBody(signal, timed) {
+      var handle = host(32, "open", "");
+      var release = signal ? watchAbort(signal, cancelBody.bind(null, handle)) : function () {};
+      function close() {
+        release();
+        cancelBody(handle);
+      }
+      var stream = new Stream({
+        pull: function (controller) {
+          if (signal && signal.aborted) {
+            close();
+            throw signal.reason;
+          }
+          var call = env.current(), ticket = env.nextId();
+          if (!call || call.letGo) {
+            close();
+            throw new Error("fetch body read outside a live answer");
+          }
+          host(32, String(ticket), handle);
+          call.tickets.push(ticket);
+          return new Promise(function (resolve, reject) {
+            pending.set(ticket, {
+              call: call, resolve: resolve, reject: reject, release: function () {},
+              signal: signal, timed: timed, set: true, early: call.status === "pending",
+            });
+          }).then(function (bytes) {
+            if (signal && signal.aborted) throw signal.reason;
+            if (bytes.length) controller.enqueue(bytes);
+            else { close(); controller.close(); }
+          }).catch(function (error) {
+            close();
+            throw signal && signal.aborted ? signal.reason : error;
+          });
+        },
+        cancel: close,
+      }, { highWaterMark: 0 });
+      ownBody(Number(handle), stream);
+      return stream;
     }
     function settled(ticket) {
       var p = pending.get(ticket);
@@ -558,6 +601,7 @@
       request: request,
       settled: settled,
       withdrawFetches: withdrawFetches,
+      body: responseBody,
       // A report's reply landed: its slot is free.
       reportLanded: function () {
         reporting--;

@@ -1488,6 +1488,7 @@
       var failure = new FetchError(launchRefusal(o.failed, p.url));
       p.reject(p.report ? errors.quietReason(failure) : failure);
     }
-    else p.resolve(hostReply(o.response, p.bodyTo, p.head, bodyText));
+    else if (o.chunk !== undefined) p.resolve(new Uint8Array(binary.bytesFromHost(o.chunk)));
+    else p.resolve(hostReply(o.response, p.bodyTo, p.head, bodyText, o.response.readable ? fetches.body(p.signal, p.timed) : undefined));
   };
 })(globalThis);

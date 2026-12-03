@@ -254,6 +254,9 @@ impl DataSource for Module {
     }
 
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
+        if let Some(read) = self.host.bodies.take(token) {
+            return Some(read);
+        }
         if token == exact_runner::BACKGROUND {
             return Some(
                 self.storage
@@ -359,7 +362,12 @@ impl DataSource for Module {
     /// drops the new one here.
     fn discard(&mut self, token: u64) {
         self.host.secrets.cancel_wait(token);
-        let Some(at) = self.parked.iter().position(|(_, p)| p.call == token) else {
+        let pull = self.host.bodies.discard(token);
+        let Some(at) = self
+            .parked
+            .iter()
+            .position(|(_, p)| p.call == token || (pull && p.ticket == token))
+        else {
             return;
         };
         let (_, parked) = self.parked.remove(at);

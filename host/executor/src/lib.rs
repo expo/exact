@@ -227,6 +227,7 @@ struct Shared {
     #[cfg(test)]
     queued_deadlines: Arc<AtomicUsize>,
     abort: AbortController,
+    body_readers: Arc<AtomicUsize>,
     http_cache: std::sync::OnceLock<SharedHttpCache>,
     /// Where the app's files are, as the host names them; unset on a host or
     /// drive that has none.
@@ -438,6 +439,7 @@ impl Core {
         budget: WorkerBudget,
     ) -> Self {
         let shared = Arc::new_cyclic(|me| Shared {
+            body_readers: Default::default(),
             state: Mutex::new(State {
                 wake: Some(wake),
                 ..State::default()
@@ -1081,12 +1083,6 @@ fn reads_within_ceiling(request: &Request) -> bool {
         && !request.is_native()
 }
 
-fn failed(kind: FailureKind, message: impl Into<String>) -> Outcome {
-    Outcome::Failed {
-        kind,
-        message: message.into(),
-    }
-}
 fn worker(
     shared: Arc<Shared>,
     lane: usize,
@@ -1377,12 +1373,13 @@ fn execute(
             return fetch_failure(error, abort);
         }
     }
+    let readable = response_body::eligible(&request);
     let mut req = fetch_request(request, forced);
     req.body_file = body_file;
     cache::observe(cache_job.0, &mut req);
     req.max_body = Some(limit);
-    // Read whole into memory, as it arrives, unless a file takes it.
-    req.collected = staged.is_none();
+    // A file or a JS reader can stop pulling. On Apple either needs its own transport backpressure.
+    req.collected = staged.is_none() && !readable;
     // The platform's idle timeout (URLSession's, 60 s by default) follows
     // the deadline a second later: it never ends a request before the
     // deadline does (so the reply says Timeout, not a network error), and a
@@ -1409,8 +1406,15 @@ fn execute(
             .and_then(check_headers)
     } else {
         result
+    };
+    if readable
+        && result
+            .as_ref()
+            .is_ok_and(|r| response_body::reserve(cache_job.0, r))
+    {
+        return response_body::open(result.unwrap(), cache_job.0, abort, deadline);
     }
-    .and_then(|r| {
+    let result = result.and_then(|r| {
         body_to::receive(r, staged, limit, within, || {
             body_to::admit(cache_job.0, cache_job.1, abort, deadline.as_ref())
         })
@@ -1462,8 +1466,8 @@ mod asynch;
 mod outcome;
 use asynch::{asynch_lanes, asynchronous, drained};
 use outcome::{
-    bounded_outcome, build_number, check_headers, fetch_failure, fetch_request, retained, Deadline,
-    Quiet,
+    bounded_outcome, build_number, check_headers, failed, fetch_failure, fetch_request, retained,
+    Deadline, Quiet,
 };
 
 mod forget;
@@ -1474,6 +1478,7 @@ mod admission;
 mod body;
 mod body_to;
 mod cache;
+mod response_body;
 pub use cache::{freshness_of, Freshness};
 mod shared_cache;
 pub use shared_cache::SharedHttpCache;

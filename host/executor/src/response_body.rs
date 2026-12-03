@@ -1,0 +1,85 @@
+//! Hand an ordinary TypeScript fetch its head while the transport still owns the bytes.
+use super::*;
+use exact_runner::response_body::{BodyDelivery, BodyReader};
+use ibex2::stdlib::fetch::{Body, StreamingResponse};
+
+pub(super) fn eligible(r: &Request) -> bool {
+    r.cache == exact_runner::CacheMode::NoStore
+        && r.fetch.is_some()
+        && r.is_plain_http()
+        && r.method.eq_ignore_ascii_case("GET")
+        && r.preload.is_none()
+        && !r.prefetch
+        && !r.held
+}
+
+pub(super) fn reserve(shared: &Shared, r: &StreamingResponse) -> bool {
+    !matches!(r.status, 204 | 205 | 304)
+        && shared
+            .body_readers
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < STREAMS).then_some(n + 1)
+            })
+            .is_ok()
+}
+
+struct Reader {
+    body: Mutex<Body>,
+    control: AbortController,
+    count: Arc<AtomicUsize>,
+    deadline: Option<Deadline>,
+    _retiring: ibex2::stdlib::abort::AbortRegistration,
+}
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.control.abort();
+        self.count.fetch_sub(1, Ordering::Release);
+    }
+}
+impl BodyReader for Reader {
+    fn read(&self) -> Outcome {
+        let mut bytes = vec![0; 16 * 1024];
+        match self.body.lock().unwrap().read(&mut bytes) {
+            Ok(n) => {
+                bytes.truncate(n);
+                Outcome::FetchBody(BodyDelivery::Chunk(bytes))
+            }
+            Err(_) if self.deadline.as_ref().is_some_and(Deadline::passed) => {
+                failed(FailureKind::Timeout, "the response body timed out")
+            }
+            Err(e) if e == ibex2::stdlib::fetch::over_limit(MAX_BODY) => {
+                failed(FailureKind::Refused, "HTTP response exceeds limit")
+            }
+            Err(e) => fetch_failure(e, &self.control),
+        }
+    }
+    fn cancel(&self) {
+        self.control.abort();
+    }
+}
+
+pub(super) fn open(
+    r: StreamingResponse,
+    shared: &Shared,
+    abort: &AbortController,
+    deadline: Option<Deadline>,
+) -> Outcome {
+    let head = Response {
+        status: r.status,
+        headers: r.headers.entries().to_vec(),
+        body: Vec::new(),
+    };
+    Outcome::FetchBody(BodyDelivery::Head(
+        head,
+        Arc::new(Reader {
+            _retiring: shared.abort.signal().register({
+                let control = abort.clone();
+                move || control.abort()
+            }),
+            body: Mutex::new(r.body),
+            control: abort.clone(),
+            count: shared.body_readers.clone(),
+            deadline,
+        }),
+    ))
+}
