@@ -135,9 +135,9 @@ pub(crate) struct Stage {
     pub(crate) rest: Vec<ViewId>,
     /// Their ancestors below the navigation root, kept as complete branches.
     around: Vec<ViewId>,
-    /// The routes drawn on a sheet's own ground: a background their author
-    /// did not write is not painted.
-    pub(crate) bare: Vec<ViewId>,
+    /// The routes drawn on a sheet's own ground, each with the container
+    /// fill under it: a background their author did not write is not painted.
+    pub(crate) bare: Vec<(ViewId, [u8; 4])>,
     pub(crate) items: Vec<Item>,
     /// The open and closing sheets over their scrims, drawn after the page.
     pub(crate) sheets: Vec<Item>,
@@ -154,6 +154,23 @@ pub(crate) struct Stage {
     /// The top bars' transforms as drawn this frame.
     #[cfg(test)]
     pub(crate) bars: Vec<Transform>,
+}
+
+impl Stage {
+    /// The container fill under `id`, where it is a route drawn on a
+    /// sheet's ground; `[0; 4]` where the sheet's own route paints it.
+    pub(super) fn sheet_ground(&self, id: ViewId) -> Option<[u8; 4]> {
+        self.bare
+            .iter()
+            .find(|(route, _)| *route == id)
+            .map(|(_, fill)| *fill)
+    }
+
+    /// Whether `node` stands on a sheet's ground, with no background unless
+    /// its author wrote one.
+    pub(super) fn bare(&self, node: &NodeRef<'_>) -> bool {
+        self.sheet_ground(node.id).is_some() && !node.style.written.has(StyleId::BackgroundColor)
+    }
 }
 
 /// A removed crossing node's kept drawing, at its place in paint order.
@@ -380,7 +397,7 @@ impl Painter {
 
     /// Whether a route's drawing is being recorded, which leaves out what
     /// the stage adds.
-    fn routing(&self) -> bool {
+    pub(super) fn routing(&self) -> bool {
         self.kept.recording.is_some() && !self.kept.window
     }
 
@@ -585,8 +602,9 @@ impl Painter {
         self.row_refuse();
         let rect = self.node_rect(&node, offset, &(walk.scene.presented)(id));
         let ts = Transform::from_translate(-rect.0, -rect.1);
-        self.unpainted(walk, &node);
         let source = self.record_layer(|painter| painter.node_content(walk, id, ts, offset, None));
+        // After the recording: a fixed node it deferred to the live walk is named at its flush.
+        self.unpainted(walk, &node);
         self.stage.lifted = Some(Rc::new(source));
         true
     }
@@ -869,7 +887,7 @@ impl Painter {
                     visible: true,
                     projective: None,
                     affine: Some((Transform::identity(), *rect)),
-                    unpress: Transform::identity(),
+                    unpress: None,
                     hit: None,
                     rect: *rect,
                     clip: None,
@@ -918,12 +936,6 @@ impl Painter {
                 painter.keep_route(walk, id, ts, at, None, in_block);
             }
         });
-    }
-
-    /// Whether `id` stands on a sheet's ground, with no background unless
-    /// its author wrote one.
-    pub(super) fn bare(&self, node: &NodeRef<'_>) -> bool {
-        self.stage.bare.contains(&node.id) && !node.style.written.has(StyleId::BackgroundColor)
     }
 
     /// Record a subtree without changing the live walk's published geometry.

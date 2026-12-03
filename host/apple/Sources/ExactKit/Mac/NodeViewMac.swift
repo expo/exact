@@ -236,12 +236,15 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package var inert: Bool { inert(forAccessibility: false) }
     var accessibilityInert: Bool { inert(forAccessibility: true) }
     /// Inert by an `inert` attribute or a route behind a presentation, not by
-    /// an open modal dialog: an event bubbling out of the dialog still reaches
-    /// it, as HTML's inertness keeps a node from being a target, not its
-    /// listeners from the bubbling.
+    /// an open modal dialog or a full-screen route's cover: an event bubbling
+    /// out of either still reaches it, as HTML's inertness keeps a node from
+    /// being a target, not its listeners from the bubbling.
     var authoredInert: Bool { inert(forAccessibility: false, blocked: false) }
     private func inert(forAccessibility: Bool, blocked: Bool = true) -> Bool {
-        if blocked, forAccessibility ? presenter?.dialogs.accessibilityBlocks(self) == true : presenter?.dialogs.blocks(self) == true { return true }
+        if blocked {
+            if presenter?.coverBlocks(self) == true { return true }
+            if forAccessibility ? presenter?.dialogs.accessibilityBlocks(self) == true : presenter?.dialogs.blocks(self) == true { return true }
+        }
         var ancestor: NSView? = self, walked: [ObjectIdentifier] = [], inert = false
         while let view = ancestor {
             if let known = NodeView.hitInert?[ObjectIdentifier(view)] { inert = known; break }
@@ -1006,10 +1009,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             sv.autoresizingMask = [.width, .height]
             GlassGroups.moving(in: self) {
                 let children = structuralChildren
+                scroll = sv
                 addSubview(sv)
                 for child in children { sv.documentView?.addSubview(child) }
             }
-            scroll = sv
             presenter?.scrollers.insert(id)
         }
         if ox != "scroll" && ox != "auto" && oy != "scroll" && oy != "auto", let sv = scroll {
@@ -1159,7 +1162,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // A plain container's detachment moves no NodeView's superview.
         pressMoves &+= 1
         if window == nil { holdPresenter?.mouseChain.bubbledPress?.cancel(in: self) }
-        if window != nil { retint() }
+        if window != nil {
+            retint()
+            if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
+        }
         glassFollower?.follow() // its display link runs only in a window (`GlassGeometryMac.swift`)
         presenter?.transformGeometry.changed()
         presenter?.videoVisibility?.changed()
@@ -1171,7 +1177,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         super.viewDidChangeBackingProperties()
         if textRaster != nil || isParagraph { invalidateText(); needsDisplay = true } // raster and line boxes: the display's pixels
         // A border's device pixels follow the scale (`BoxLayerMac.swift`).
-        if layerBoxEligible && hasBoxPaint { needsDisplay = true }
+        if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
     }
 
     package override func layout() {

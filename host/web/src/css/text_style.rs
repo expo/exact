@@ -65,6 +65,22 @@ fn fill(style: u8, id: StyleId, name: &str, shorthand: bool, shell: bool) -> Str
     }
 }
 
+/// The weight [`fills`] gives this node from its text style, and whether the
+/// node says it (the `font` shorthand does). None where the node writes or
+/// clears a weight, has no text style, or is a button without the shorthand,
+/// whose start the stylesheet supplies.
+pub(crate) fn weight_fill(node: &NodeFacts<'_>) -> Option<(u16, bool)> {
+    let own = node.style;
+    let (Unit::TextStyle(style), _) = own.relative.get(StyleId::FontSize)? else {
+        return None;
+    };
+    let (shorthand, button, ..) = placing(node);
+    (!own.mask.has(StyleId::FontWeight)
+        && !own.written.has(StyleId::FontWeight)
+        && (shorthand || !button))
+        .then(|| (text_style_weight(style, Column::Web), shorthand))
+}
+
 /// Append the same declarations to a static class and its server document.
 pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
     let own = node.style;
@@ -96,17 +112,18 @@ pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
     }
 }
 
-/// The value of `--exact-style-<name>` on `node`: where the JavaScript runtime keeps what a bound font size
-/// fills `name`'s row with while that row is bound as well, whatever the row holds (host/web-js
+/// The row `name` and the value of `--exact-style-<name>` on `node`: where the JavaScript runtime keeps what a
+/// bound font size fills that row with while the row is bound as well, whatever the row holds (host/web-js
 /// `text_style.rs` `font_size`). It is the fill [`fills`] writes, and the row's start where the size names
-/// no text style. `None` for a name no text style fills.
-pub fn bound_fill(node: &NodeFacts<'_>, name: &str) -> Option<String> {
+/// no text style. `shell` is the runtime's answer to whether the leading is the control's shell's: it reads
+/// the node's literal rows, where [`placing`] reads the ones it holds. `None` for a name no text style fills.
+pub fn bound_fill(node: &NodeFacts<'_>, name: &str, shell: bool) -> Option<(StyleId, String)> {
     let (id, _) = ROWS.into_iter().find(|(_, row)| *row == name)?;
-    let (shorthand, _, _, shell_leading) = placing(node);
-    let shell = id == StyleId::LineHeight && shell_leading;
-    Some(match node.style.relative.get(StyleId::FontSize) {
+    let (shorthand, ..) = placing(node);
+    let value = match node.style.relative.get(StyleId::FontSize) {
         Some((Unit::TextStyle(style), _)) => fill(style, id, name, shorthand, shell),
         _ if shell => format!("var({CONTROL_LEADING})"),
         _ => "initial".into(),
-    })
+    };
+    Some((id, value))
 }

@@ -3,6 +3,7 @@
 mod animation;
 mod apply;
 mod bars;
+mod bars_kept;
 mod bars_visibility;
 mod browser_cases;
 mod browser_columns;
@@ -60,6 +61,7 @@ mod position_fixed;
 mod presence;
 mod presented_height;
 mod property_cost;
+mod prose_lists;
 mod reader;
 mod reader_cost;
 mod regions;

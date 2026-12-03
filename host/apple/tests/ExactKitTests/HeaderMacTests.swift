@@ -356,7 +356,7 @@ final class HeaderMacTests: XCTestCase {
             let bitmap = try pixels(image, appearance: name)
             var dot = 0, text = 0, wrong = 0
             for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
-                let c = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                let c = try XCTUnwrap(bitmap.sRGBColorAt(x: x, y: y))
                 guard c.alphaComponent > 0.5 else { continue }
                 let green = c.greenComponent > c.redComponent * 2
                 let red = c.redComponent > c.greenComponent * 2
@@ -413,7 +413,7 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(image.size.width, 8 + textWidth)
         XCTAssertNotEqual(textWidth, ceil(("Clock" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 28)]).width))
         let bitmap = try pixels(image, appearance: .aqua)
-        let dot = try XCTUnwrap(bitmap.colorAt(x: 3, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        let dot = try XCTUnwrap(bitmap.sRGBColorAt(x: 3, y: bitmap.pixelsHigh / 2))
         XCTAssertEqual(dot.greenComponent, 200 / 255, accuracy: 0.01)
         XCTAssertEqual(dot.redComponent, 20 / 255, accuracy: 0.01)
         XCTAssertEqual(item.title, "")
@@ -1118,10 +1118,8 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(p.toolbar.activate(node), true)
         // AppKit posts textDidBeginEditing only once editing changes text;
         // attaching the field editor has no notification of its own.
-        let limit = Date(timeIntervalSinceNow: 30)
-        while field.currentEditor() == nil, Date() < limit {
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
-        }
+        if field.currentEditor() == nil, screenLocked() { throw missing("screen", "the screen is locked and the bar's search field has no editor; unlock the Mac desktop") }
+        waitFor("the editor in the bar's search field") { field.currentEditor() != nil }
         let editor = try XCTUnwrap(field.currentEditor())
         XCTAssertTrue(editor is FieldEditor, "it edits in the session's editor, as in the page")
         XCTAssertTrue(p.keyTarget(window.firstResponder) === node)
@@ -1163,6 +1161,37 @@ final class HeaderMacTests: XCTestCase {
         p.toolbar.detach()
         XCTAssertNil(node.pageField)
         XCTAssertTrue(node.field?.superview === node)
+    }
+
+    /// A search input or a tablist its author keeps in the page (`appearance: none` written on it or on a box
+    /// around it) is no part of the bar: the header stays painted, whole, and says why.
+    func testAKeptSearchFieldOrTablistLeavesTheWholeHeaderInThePage() throws {
+        let kept: [String: Any] = ["appearance": "none", "written": ["appearance"]]
+        let whole = "and the window's bar shows a header whole or not at all"
+        let p = fixture(extra: view(16) + view(17, "view", ["accessibilityRole": "tablist"])
+            + view(171, "button", ["accessibilityRole": "tab"], press: true) + view(1710, "text", ["text": "All"])
+            + view(172, "button", ["accessibilityRole": "tab"], press: true) + view(1720, "text", ["text": "Unread"])
+            + view(19) + view(18, "input", ["type": "search"])
+            + [children(171, [1710]), children(172, [1720]), children(17, [171, 172]), children(16, [17]),
+               children(19, [18]), children(10, [11, 12, 16, 19, 13, 14])])
+        XCTAssertTrue(p.toolbar.attach(to: window))
+        var last: Int?
+        for (id, reason) in [
+            (17, "tablist #17 writes `appearance: none`, \(whole)"),
+            (16, "tablist #17 is inside a box that writes `appearance: none`, \(whole)"),
+            (18, "its search field (#18) is drawn by the app (`appearance: none`), and a toolbar's is AppKit's own"),
+            (19, "its search field (#18) is inside a box that writes `appearance: none`, \(whole)"),
+        ] {
+            var batch: [[String: Any]] = [["op": "style", "id": id, "style": kept]]
+            if let last { batch.append(["op": "style", "id": last, "style": [String: Any]()]) }
+            p.apply(wireBatch(batch))
+            last = id
+            let said = p.toolbar.summary["headerKept"] as? String ?? "the bar shows the header"
+            XCTAssertTrue(said.hasSuffix(reason), said)
+            XCTAssertFalse(try node(p, 10).isHidden, reason)
+            XCTAssertNil(p.toolbar.segments.item, reason)
+            XCTAssertNil(p.toolbar.search.item, reason)
+        }
     }
 
     /// A `destructive` button is an item like any other. In the page a

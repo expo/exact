@@ -41,9 +41,9 @@
      running explicit `animation-timeline: none` is likewise cancelled while an authored `paused` one holds at time zero.
      Named timelines resolving to an inactive scope set `data-exact-timeline-inactive` without taking WAAPI play-state
      ownership. Leaving elements and closing dialogs are excluded so `-exact-exit-animation` still plays. */
-  [data-exact-timeline-inactive]:not([data-exiting], [data-exact-dialog-closing]) { animation-name: none !important; }
-  @supports not (animation-timeline: scroll()) { [style*="--exact-css-timeline"]:not([data-exiting], [data-exact-dialog-closing]) { animation-name: none !important; animation-play-state: paused !important; } }
-  @supports not (animation-timeline: none) { [style*="--exact-animation-timeline:none"]:not([style*="--exact-animation-play-state"], [data-exiting], [data-exact-dialog-closing]), [style*="--exact-animation-timeline: none"]:not([style*="--exact-animation-play-state"], [data-exiting], [data-exact-dialog-closing]) { animation-name: none !important; } [style*="--exact-animation-timeline:none"][style*="--exact-animation-play-state"][style*="running"]:not([data-exiting], [data-exact-dialog-closing]), [style*="--exact-animation-timeline: none"][style*="--exact-animation-play-state"][style*="running"]:not([data-exiting], [data-exact-dialog-closing]) { animation-play-state: paused !important; } }
+  [data-exact-timeline-inactive]:not([data-exiting], [data-exact-dismissing]) { animation-name: none !important; }
+  @supports not (animation-timeline: scroll()) { [style*="--exact-css-timeline"]:not([data-exiting], [data-exact-dismissing]) { animation-name: none !important; animation-play-state: paused !important; } }
+  @supports not (animation-timeline: none) { [style*="--exact-animation-timeline:none"]:not([style*="--exact-animation-play-state"], [data-exiting], [data-exact-dismissing]), [style*="--exact-animation-timeline: none"]:not([style*="--exact-animation-play-state"], [data-exiting], [data-exact-dismissing]) { animation-name: none !important; } [style*="--exact-animation-timeline:none"][style*="--exact-animation-play-state"][style*="running"]:not([data-exiting], [data-exact-dismissing]), [style*="--exact-animation-timeline: none"][style*="--exact-animation-play-state"][style*="running"]:not([data-exiting], [data-exact-dismissing]) { animation-play-state: paused !important; } }
   @media (min-resolution: 1.5dppx) { :root { --exact-hairline: calc(1px / 1.5); } }
   @media (min-resolution: 2dppx) { :root { --exact-hairline: .5px; } }
   @media (min-resolution: 2.5dppx) { :root { --exact-hairline: .4px; } }
@@ -163,7 +163,7 @@
   #exact-root a[data-view] { text-decoration: none; display: block; }
   #exact-root a[data-view][href] { cursor: pointer; }
   :where(#exact-root a[data-view]) { color: inherit; }
-  :where(#exact-root a[data-view][href]:not([role], [data-button-style], [data-exact-text] a):not(:has(> :not([data-exact-text], img)))) { color: var(--exact-accent, AccentColor); }
+  :where(#exact-root a[data-view][href]:not([role], [data-button-style], [data-exact-text] a):not(:has(> :not([data-exact-text], img, template)))) { color: var(--exact-accent, AccentColor); }
   #exact-root [data-exact-text] a[data-view] { display: inline; }
   /* A text node with a heading level is an <h1>–<h6> for the accessibility
      tree; its box is a bare div's, so the UA's heading margins, size and
@@ -403,9 +403,9 @@
   @property --exact-popover-position { syntax: "*"; inherits: false; }
   #exact-root [popover]:popover-open { --exact-popover-position: fixed; }
   dialog:not([open]) { display: none !important; }
-  #exact-root dialog[data-exact-dialog-closing]:not([data-exiting]) { animation: none !important; }
+  #exact-root dialog[data-exact-dismissing]:not([data-exiting]) { animation: none !important; }
   @media (prefers-reduced-motion: no-preference) {
-    #exact-root dialog[data-exact-dialog-closing="play"]:not([data-exiting]) { animation: var(--exact-exit-animation) !important; animation-timeline: auto !important; }
+    #exact-root dialog[data-exact-dismissing="play"]:not([data-exiting]) { animation: var(--exact-exit-animation) !important; animation-timeline: auto !important; }
   }
   /* Gesture feedback is decorative, including when its opacity is zero. */
   [swipeIndicator="true"] { pointer-events: none; }
@@ -429,8 +429,7 @@
   @property --exact-glass-tint { syntax: "*"; inherits: false; }
   /* These mirror non-inherited replaced-element properties, including on bound-source images. */
   @property --exact-object-position { syntax: "*"; inherits: false; initial-value: 50% 50%; }
-  /* A symbol's and a template's ink. Registered here, not in the sheet a runtime adds for its symbols (symbols.js
-     `STYLE`, glue.js): adding a sheet that holds an `@property` rule restyles the whole document. */
+  /* A symbol's and a template's ink. */
   @property --exact-tint { syntax: "<color>"; inherits: false; initial-value: #000; }
   @property --exact-tint-size { syntax: "*"; inherits: false; initial-value: 100% 100%; }
   @property --exact-tint-fit { syntax: "*"; inherits: false; }
@@ -442,13 +441,27 @@
      .cN`: a `background-color` or `object-position` of the picture's own applies again once it is no template. One id
      keeps the rule's other rows under a build's classes, as every default of this sheet is (sheet-ids.test.mjs). */
   #exact-root img[data-exact-tinted] { background-color: var(--exact-tint) !important; mask-size: var(--exact-tint-size, 100% 100%); mask-repeat: no-repeat !important; mask-position: var(--exact-object-position, 50% 50%); mask-origin: content-box !important; mask-clip: content-box !important; object-position: -100000px 0 !important; }
-  /* Forced colours take a background's colour, the ink here. It is the used colour of the text around the picture:
-     `preserve-parent-color` keeps the parent's forced `color` (https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop),
-     as for a symbol (symbols.js `STYLE`). */
-  @media (forced-colors: active) { #exact-root img[data-exact-tinted] { color: inherit !important; forced-color-adjust: preserve-parent-color; background-color: currentColor !important; } }
   @property --exact-symbol-mask { syntax: "*"; inherits: false; }
   @property --exact-symbol-fit { syntax: "*"; inherits: false; }
   @property --exact-symbol-position { syntax: "*"; inherits: false; }
+  /* A symbol (LLP 1011): its path as a mask in its ink, which is its `color` unless a native face or a bar sets one
+     (LLP 1081 stage 2: a zero-specificity default), at `symbol-scale` ems unless its author sized it. The mask is in
+     the symbol's own style: a served document writes it (element_symbol.rs, dom.js), and the runtimes' pass keeps it to
+     the computed style (symbols.js, wasm/views.js). Until the pass has written how it fits, it fits as `object-fit` and
+     `object-position` say, by the properties a build writes beside them. A symbol with no mask draws nothing, where
+     `mask-image: none` would fill its box with the ink. */
+  :where(#exact-root img[data-symbol-path]) { --exact-tint: currentColor; }
+  :where(#exact-root img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"], [data-symbol-sized], [data-exact-width], [data-exact-height])) { width: calc(1em * var(--exact-symbol-scale, 1)); height: calc(1em * var(--exact-symbol-scale, 1)); }
+  :where(#exact-root img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"])) { aspect-ratio: 1; }
+  :where(#exact-root img[data-symbol-file]) { width: 1em; height: 1em; object-fit: contain; }
+  :where(#exact-root) img[data-symbol-path] { background-color: var(--exact-tint) !important; mask-image: var(--exact-symbol-mask, linear-gradient(#0000, #0000)); mask-repeat: no-repeat; mask-position: var(--exact-symbol-position, var(--exact-object-position)); mask-size: var(--exact-symbol-fit, var(--exact-tint-size)); mask-origin: content-box; mask-clip: content-box; }
+  /* Forced colours take a background's colour, the ink here, so the ink is the used colour of the text around the
+     picture: its `color` inherits, and `preserve-parent-color` then keeps the parent's forced one
+     (https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop). Two ids keep it inheriting under a look on
+     the picture, whose rows are `!important` (looks.rs `rules`), and under a press, whose rule has an id and two
+     attributes (input-glue.js `hold`). A background image would paint over the ink through the mask, as the neutral
+     look's hover wash and a pressed ground's layer do, so the picture has none. */
+  @media (forced-colors: active) { #exact-root#exact-root img:is([data-exact-tinted], [data-symbol-path]) { color: inherit !important; forced-color-adjust: preserve-parent-color !important; background-color: currentColor !important; background-image: none !important; } }
   @property --exact-symbol-size-authored { syntax: "*"; inherits: false; }
   @property --exact-symbol-weight-authored { syntax: "*"; inherits: false; }
   /* LLP 1061: a press multiplies each scale factor, including

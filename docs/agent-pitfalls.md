@@ -363,7 +363,8 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 ## Lists and scrolling
 
 - **On the web, a route scrolls the page only when it is its bar, its scroller and nothing else.** A route the
-  window shows alone scrolls the document with the scroller its bar follows, so the browser draws its scroll bar at
+  window shows alone, or a split's detail beside its list, scrolls the document with the scroller its bar follows
+  (the list stays pinned to the window and keeps its own scrolling), so the browser draws its scroll bar at
   the window's edge (on an iPhone Duo, outside the buttons Safari puts beside the page when closed or in Split
   View's right pane), Safari collapses its toolbars as the reader scrolls, and it shows HDR pictures, which it
   shows in standard range inside an inner scroller (LLP 1048.003 D4). That needs a route that fills the window
@@ -730,14 +731,17 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   `scripts/agent.mjs` the navigation bar, tab bar, `UIMenu`s and header search are
   not presented; the authored header, tablist and popover paint instead, by default.
   To see the bars, the tab bar and sheets as a person does, drive with `--chrome
-  platform` and take `screenshot out.png window`; menus stay the agent's popovers
-  there (on the Mac, a `role="menu"` popover is painted with its rows 5 points
-  inside its box, as an `NSMenu`'s items are, on each side its author wrote no
-  padding for, and on AppKit's menu panel where its author wrote no surface in
-  any state; a person gets the `NSMenu`, which draws none of the rows' own
-  colours). On the Mac the same switch shows a `dialog` and a modal route as
-  sheets and a popover
-  that is no menu as AppKit's popover; each is a window of its own, so a plain
+  platform` and take `screenshot out.png window`. Menus stay the agent's popovers.
+  On the Mac a painted `role="menu"` popover uses AppKit's menu panel where its
+  author wrote no surface in any state. It has no minimum width and defaults to
+  5 points of padding on each side. Native buttons without a `buttonStyle` are
+  borderless, at least 24 points tall, with the title inset 11 points at either
+  end unless authored sizing or padding says otherwise. An `hr` reserves
+  11 points including its margins by default and has the same inline inset.
+  A person gets an `NSMenu` for a menu of that shape, which draws none of the
+  rows' own colours. On the Mac the same switch shows a `dialog` and a modal
+  route as sheets and a popover that is no menu as AppKit's popover. Each is
+  a window of its own, so a plain
   `screenshot` (the viewport's own drawing) leaves it out and says so
   (`notShown`). An iOS launch no driver reaches (`simctl launch` with
   `EXACT_AGENT=1` and `EXACT_AGENT_FAIL_FETCH`, no socket) shows the native bars
@@ -1469,6 +1473,19 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `"Space"`. Put `retainFocus=true` on the button or on an ancestor container
   (such as a toolbar row): it applies to the element and everything under it,
   while text inputs inside still take focus. (expo/exact#2592.)
+- **Enter in a dialog's field closes the dialog, and it opens again.** On the web
+  a closed dialog returns the focus to the element that had it when the dialog
+  opened, usually the button that opened it. When a `key` handler's `close(id)`
+  does that, the browser finishes the same key press there: Enter presses the
+  button. Chromium, Firefox and WebKit all do it; WebKit on macOS focuses no
+  button on a click, so there it shows only when the keyboard opened the dialog.
+  A handler's `focus(id)` does the same: the character is typed into the newly
+  focused field. Call `preventDefault()` in the branch whose action replaces the
+  key's default, as the [combobox recipe](recipes/combobox.md) does before it
+  chooses on Enter. A test on Linux does not show it: there Enter presses nothing
+  and the character goes to the field that heard the key. (The docs site's
+  search, 2026-12-03.) **Candidate diagnostic:** a `key` action that reaches
+  `close`, `showModal` or `focus` on a path with no `preventDefault()`.
 - **A `Meta` shortcut does nothing on Windows.** Every host matches a chord as
   written, and on Windows `Meta` is the Windows key, whose chords the shell takes
   (Win+N is Notification Center), so `"Meta+N"` alone never fires there. List the
@@ -2184,6 +2201,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   as `exact new` writes them (`com.example.<name>-3f9a2c`), and in an `appId` its
   `app.ts` exports.
   (LLP 1116.004 D8, bake-off round 6 contacts.)
+
+- **A key kept with `store.keepKey` is gone after a reload on the WebKit carrier.**
+  Cause: Playwright's WebKit stores no `CryptoKey` (IndexedDB's `put` throws
+  `DataCloneError`; Safari and Chrome store one), so the web host holds the pair
+  in memory and `logs` says `store.keepKey: not kept: …` once. After a reload
+  `store.key(name)` answers `null`. Fix: drive a kept key across a reload on
+  Chrome, and have the app treat a `null` key as signed out.
+  (LLP 1069.005 D1b.)
 
 - **A save that fails in the background is lost to the person.** An answer that
   saves unawaited has replied before the write fails, so no answer reports it;

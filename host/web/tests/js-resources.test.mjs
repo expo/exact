@@ -117,35 +117,50 @@ test('the boot after a refused adoption asks again an answer that sent on a sock
   expect([asked, read()]).toEqual([['x', 'x'], 'x #2']);
 });
 
-// A refused commit puts the store back (rt.js `Store.restore`). An answer made after a write the refusal took back is
-// not the boot's where its source wrote the store or read it: the boot calls the source, which reads the store that
-// stands and writes it again. `asked` holds what each call read; a write asks the store's readers once more.
+// A refused commit puts the store back (rt.js `Store.restore`), and the boot may write it before it asks. An answer is
+// the boot's only while each store name its source read or wrote holds the value it had as the source answered: else
+// the boot calls the source, which reads the store that stands and writes it again. The call keeps those names, as the
+// module's store and a declared fetch's header do (admission.js, fetches.js). `asked` holds what each call read; a
+// write asks the store's readers once more (a module's source that read, not a declared fetch still in flight).
+// `adopt` and `boot`: a name each commit writes before it reads the resource.
 test.each([
-  ['asks again a source that read the store and wrote it', ['read', 'write'], false, ['none', 'none', 'mark'], 'mark'],
-  ['asks again a source that wrote the store', ['write'], false, ['unread', 'unread'], 'mark'],
-  ['asks again a source that read what the refused commit wrote', ['read'], true, ['mark', 'none'], undefined],
-  ['hears a source that read a store the refused commit did not write', ['read'], false, ['none'], undefined],
-  ['asks again a declared fetch whose header took what the refused commit wrote', ['declared'], true, ['mark', 'none'], undefined],
-])('the boot after a refused adoption %s', async (_, does, written, calls, kept) => {
-  const rt = await freshRuntime(`store-${does.join('-')}${written}`), asked = [];
-  // A declared fetch whose header takes a kept secret marks its call, not its answer (fetches.js).
-  if (does.includes('declared')) rt.data.reserved = { items: () => {
-    asked.push(rt.Store.get('seen') ?? 'none');
-    return Object.assign(new Promise(() => {}), { call: { seen: { read: true } } });
-  } };
-  rt.data.answer = (_source, _args, store) => {
-    const read = does.includes('read');
-    asked.push(read ? store.get('seen') ?? 'none' : 'unread');
-    if (does.includes('write')) store.set('seen', 'mark');
-    return { promise: new Promise(() => {}), store: read };
+  ['asks again a source that read a name and wrote it', ['read', 'write'], 'seen', null, null, ['none', 'none', 'mark'], 'mark'],
+  ['asks again a source that wrote a name', ['write'], 'seen', null, null, ['unread', 'unread'], 'mark'],
+  ['asks again a source that wrote the value the refused commit had written', ['write'], 'seen', 'seen', null, ['unread', 'unread'], 'mark'],
+  ['asks again a source that read the name the refused commit wrote', ['read'], 'seen', 'seen', null, ['mark', 'none'], undefined],
+  ['hears a source that read a name the refused commit did not write', ['read'], 'token', 'seen', null, ['none'], undefined],
+  ['asks again a source that read a name the boot writes before it asks', ['read'], 'token', null, 'token', ['none', 'mark', 'mark'], undefined],
+  ['asks again a source that read the store and kept no names', ['read', 'unnamed'], 'token', null, null, ['none', 'none'], undefined],
+  ['asks again a declared fetch whose header took the name the refused commit wrote', ['declared'], 'seen', 'seen', null, ['mark', 'none'], undefined],
+  ['hears a declared fetch whose header took a name the refused commit did not write', ['declared'], 'token', 'seen', null, ['none'], undefined],
+  ['asks again a declared fetch whose header took a name the boot writes before it asks', ['declared'], 'token', 'seen', 'token', ['none', 'mark'], undefined],
+])('the boot after a refused adoption %s', async (_, does, key, adopt, boot, calls, kept) => {
+  const rt = await freshRuntime(`store-${does.join('-')}-${key}-${adopt}-${boot}`), asked = [];
+  const facade = store => {
+    const seen = { read: false, names: new Set() };
+    return { seen, get: k => (seen.read = true, seen.names.add(k), store.get(k) ?? 'none'), set: (k, v) => (seen.names.add(k), store.set(k, v)) };
   };
+  rt.data.answer = (_source, _args, store) => {
+    const f = facade(store);
+    asked.push(does.includes('read') ? f.get(key) : 'unread');
+    if (does.includes('write')) f.set(key, 'mark');
+    return { promise: new Promise(() => {}), store: f.seen.read, ...(!does.includes('unnamed') && { call: { seen: f.seen } }) };
+  };
+  if (does.includes('declared')) rt.data.reserved = { items: () => {
+    const f = facade(rt.Store);
+    asked.push(f.get(key));
+    return Object.assign(new Promise(() => {}), { call: { seen: f.seen } });
+  } };
   const read = items('x')(rt);
   expect(rt.commit(() => {
-    if (written) rt.Store.set('seen', 'mark');
+    if (adopt) rt.Store.set(adopt, 'mark');
     read();
     throw new rt.Refusal('adoption: expected <div>, found nothing');
   }, 'adopt')).toBe(false);
-  expect(rt.commit(() => read(), 'boot')).toBe(true);
+  expect(rt.commit(() => {
+    if (boot) rt.Store.set(boot, 'mark');
+    read();
+  }, 'boot')).toBe(true);
   expect([asked, rt.Store.map.get('seen')]).toEqual([calls, kept]);
 });
 
