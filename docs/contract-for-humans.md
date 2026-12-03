@@ -1552,8 +1552,12 @@ top does not add a duplicate visit. The [router corpus](../contract/corpus/route
 shows a full retained navigation stack and tab UI.
 
 A `head` element declares document metadata: `title`, `description`, `canonical`,
-`image`, `robots`, and `status` (a literal 404, 410 or 503). The innermost active
-declaration wins field by field. The title updates the browser tab, the macOS
+`image`, `robots`, `themeColor`, and `status` (a literal 404, 410 or 503). The innermost
+active declaration wins field by field. `themeColor` sets the browser's toolbar colour
+on the web. It takes a colour, `light-dark(…)`, `var(…)` or an `-exact-*` role. While it
+is active, it replaces the manifest's `theme_color` tags, which return when it is no
+longer active. Without it and without a manifest `theme_color`, the toolbar colour
+follows the root background. The title updates the browser tab, the macOS
 window and the iOS scene. On Windows, it sets the window caption and the
 window's UI Automation name. An empty title clears both, and removing the title
 restores the app name. On Android, it sets the activity title. An empty title
