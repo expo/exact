@@ -7778,6 +7778,9 @@ Run it again when a dependency changes: the lock keeps the versions it holds and
 package new to it. Cargo treats both as locked: to use a feature such a version lacks, require a version
 that has it.
 
+A web wasm or watchOS build compiles std from source and refuses a Cargo configuration that names a lockfile
+(`resolver.lockfile-path`, or `CARGO_RESOLVER_LOCKFILE_PATH`) before Cargo runs. Unset that setting or variable.
+
 An app that `exact new --rust` made with `apple/` and `web/` crates and a root `Cargo.toml`, or one that
 copied the generated workspace up only for a data or GPU crate, moves by hand:
 
