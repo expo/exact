@@ -1335,7 +1335,7 @@ export const classifications = [
   group("navigation", ["subscription"], "current router, visit, tab or navigation operation", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. runner/src/runner/router.rs validates visits against the live router; replacement/retirement changes that owner.", [
     ["painted:host/painted/src/presenter/history.rs", "Presenter::history_action"],
-    ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::posed_size Presenter::shift_poses Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
+    ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::has_visible_covered_sheet Presenter::posed_size Presenter::sheet_bar_slots Presenter::shift_poses Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
     ["painted:host/painted/src/presenter/stage/detents.rs", "Presenter::covering_full_size_sheet Presenter::place_sheets Presenter::sheet_block_origin Presenter::sheet_surface_light_icons Presenter::sync_sheet_top_insets"],
     ["painted:host/painted/src/presenter/owners.rs", "Presenter::apply_owner_updates Presenter::page_block Presenter::refresh_owner_updates Presenter::refresh_owners_once Presenter::route_update Presenter::stage_owners"],
     ["painted:host/painted/src/presenter/stage/flights.rs", "Presenter::pairs Presenter::remember_pops Presenter::settle_shift Presenter::unpose_flights"],
@@ -1444,7 +1444,7 @@ export const classifications = [
       "set_runtime_font_style set_style set_tuple theme_table theme_table_at tuple tuples unsets"],
     ["runner:runner/src/decorations.rs", "atom_faces decode encode face_color from_value StyleTable::decode StyleTable::get StyleTable::names"],
     ["runner:runner/src/instance.rs", "Ids::remembered Ids::retain Ids::site Ids::sites SurfaceUpdate::arguments_json Tree::create Tree::roots Tree::site Tree::tuple_of Tree::update Update::new value_json"],
-    ["runner:runner/src/instance/anchors.rs", "Anchors::after Anchors::before"], ["runner:runner/src/instance/document.rs", "DocTree::facts DocTree::handlers DocTree::head DocTree::node DocTree::nodes DocTree::resolve_id DocTree::roots"],
+    ["runner:runner/src/instance/anchors.rs", "Anchors::after Anchors::before"], ["runner:runner/src/instance/document.rs", "DocTree::facts DocTree::handlers DocTree::head DocTree::node DocTree::nodes DocTree::resolve_id DocTree::resolve_id_among DocTree::roots"],
     ["runner:runner/src/instance/find.rs", "Tree::find"],
     ["runner:runner/src/instance/foresee.rs", "Ids::after Tree::foresee"],
     ["runner:runner/src/instance/index.rs", "SiteIndex::linked SiteIndex::new SiteIndex::row_dependencies"],
