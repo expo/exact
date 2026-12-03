@@ -87,6 +87,17 @@ final class RoutePopover: NSObject, NSPopoverDelegate {
 
     /// What AppKit leaves around a popover's content, a side (`MenuHost.popoverMargin`).
     static let margin: CGFloat = 13
+
+    /// Bring `anchor` into view in each scroll view around it, innermost first: `scrollToVisible(_:)` moves only the
+    /// nearest clip view, so an outer scroller is asked for the inner one's part that holds the anchor.
+    static func reveal(_ anchor: NSView) {
+        var (view, rect): (NSView, NSRect) = (anchor, anchor.bounds)
+        while let scroll = view.enclosingScrollView {
+            view.scrollToVisible(rect)
+            rect = view.convert(rect, to: scroll).intersection(scroll.bounds)
+            view = scroll
+        }
+    }
 }
 
 extension NavigationHost {
@@ -118,7 +129,7 @@ extension NavigationHost {
         wanted.route.isHidden = false
         // An anchor a scroller holds out of sight, as at an arrival by address, is brought into view first, so the
         // popover stands beside a control the reader sees
-        anchor.scrollToVisible(anchor.bounds)
+        RoutePopover.reveal(anchor)
         shown.popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: RoutePopover.edge(wanted.base.props["navigationPopoverArrows"]))
         guard shown.popover.isShown else {
             // AppKit showed none: the route is the window sheet, and stays one, so the next projection does not ask again

@@ -26,10 +26,12 @@ final class RoutePopoverMacTests: XCTestCase {
             button testId="open-loose" press=open("loose")
               text "Loose"
             text `screen ${screen}` testId="status"
-            scroll testId="far-list" height=120 flex-shrink=0
+            scroll testId="outer-list" height=120 flex-shrink=0
               column height=1000 flex-shrink=0
-              button id="far-anchor" testId="open-far" press=open("far")
-                text "Far"
+              scroll testId="far-list" height=120 flex-shrink=0
+                column height=1000 flex-shrink=0
+                button id="far-anchor" testId="open-far" press=open("far")
+                  text "Far"
           if screen == "pick" or screen == "pick-more"
             column navigationKey="pick" navigationPresentation="popover" navigationPopoverAnchor="anchor" navigationPopoverArrows="down" navigationFullSizeContent="true" testId="pick" padding=12 gap=8
               text "Choose one" testId="pick-body"
@@ -115,6 +117,7 @@ final class RoutePopoverMacTests: XCTestCase {
         XCTAssertEqual(RoutePopover.edge("right"), .minX)
     }
 
+    /// The anchor lies below the visible part of a scroller that lies below the visible part of another: each scrolls
     func testAPopoverRouteWhoseAnchorIsScrolledOutOfSightBringsItIntoViewFirst() throws {
         let f = try make()
         try f.press("open-far")

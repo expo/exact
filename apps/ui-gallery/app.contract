@@ -76,9 +76,9 @@ component UIGallery
     drops = drops + 1
   action back()
     nav = back(nav)
-  // A Safe areas scenario, over that section's page
+  // A Safe areas scenario, over that section's page in place of any scenario there
   action openSafe(name: string)
-    nav = push(nav, path("safe", "safe-areas", name))
+    nav = open(nav, path("safe", "safe-areas", name))
   action follow(url: string)
     // A section's or scenario's address opens its declared chain over the sections' list, replacing what shows, as a
     // sidebar's row does; any other location (the browser's Back to the list) goes there

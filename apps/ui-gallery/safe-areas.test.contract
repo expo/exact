@@ -19,7 +19,7 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   tap "safe-done"
   clock settle
   expect state nav.tabs.0.stack.length == 2
-  // A browser's popover stands in the top layer and reads the window's insets
+  // A popover reads the window's four insets, where a narrow sheet would read 0 at its top
   tap "safe-open-popover-end"
   clock settle
   expect text "inset-popover-end" == "Safe area: top 47 · right 16 · bottom 34 · left 24"
@@ -84,6 +84,16 @@ test "a scenario's address opens over its page, and a section replaces both" on 
   expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/sheet"
   tap "safe-done"
   clock settle
+  // A scenario chosen in the index beside the inspector's column takes its place over the section
+  tap "safe-open-inspector"
+  clock settle
+  tap "safe-open-toolbar"
+  clock settle
+  expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/toolbar"
+  back
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
   tap "safe-open-toolbar"
   clock settle
   tap "sidebar-typography"

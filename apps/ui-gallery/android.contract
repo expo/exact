@@ -70,7 +70,7 @@ component AndroidGallery
   action back()
     nav = back(nav)
   action openSafe(name: string)
-    nav = push(nav, path("safe", "safe-areas", name))
+    nav = open(nav, path("safe", "safe-areas", name))
   action follow(url: string)
     // A section's or scenario's address opens its declared chain over the sections' list, replacing what shows, as a
     // sidebar's row does; any other location (the browser's Back to the list) goes there
