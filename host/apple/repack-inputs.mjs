@@ -87,9 +87,14 @@ export function linkerInputs(path) {
   return { inputs, missing, output };
 }
 
+function hostInputName(checkout, path) {
+  const name = relative(checkout, path);
+  if (!inside(checkout, path) || name.includes('/.build/') || name.startsWith('target/')) refuse(`untracked native input ${basename(path)}`);
+  return name;
+}
+
 function hostInput(state, path) {
-  const name = relative(root, path);
-  if (!inside(root, path) || name.includes('/.build/') || name.startsWith('target/')) refuse(`untracked native input ${basename(path)}`);
+  const name = hostInputName(root, path);
   state.files[name] = null;
   // SwiftPM also discovers new sources in each selected target directory.
   if (name.startsWith('host/apple/Sources/')) state.targets[name.split('/').slice(0, 4).join('/')] = null;
@@ -108,6 +113,15 @@ function sourceRoster(dir, checkDirectory) {
   return hash(JSON.stringify(names.sort()));
 }
 
+// A header can keep the same bytes while its new location selects different relative includes.
+function hostFileDigest(checkout, path) {
+  if (!existsSync(path)) refuse(`missing native dependency ${basename(path)}`);
+  const target = realpathSync(path);
+  const name = hostInputName(checkout, target);
+  const digest = hash(readFileSync(target));
+  return target === path ? digest : hash(JSON.stringify([name, digest]));
+}
+
 /** Compiler dependency records contain names, not bytes. Seal the receipt after
  * the last link, accepting only inputs that predate the first compile. */
 export function sealHostInputs(state, since, checkout = root) {
@@ -124,7 +138,7 @@ export function sealHostInputs(state, since, checkout = root) {
   checkAbsentLinkInputs(state);
   for (const name of Object.keys(state.files)) {
     const path = resolve(checkout, name);
-    state.files[name] = hash(expectedFile(path));
+    state.files[name] = hostFileDigest(checkout, path);
     unchanged(path);
   }
   for (const name of Object.keys(state.targets)) state.targets[name] = sourceRoster(resolve(checkout, name), unchanged);
@@ -139,7 +153,7 @@ export function checkHostInputs(state) {
   checkAbsentLinkInputs(state);
   for (const [name, digest] of Object.entries(state.files)) {
     const path = resolve(root, name);
-    if (!inside(root, path) || hash(expectedFile(path)) !== digest) refuse(`native compiler input changed: ${name}`);
+    if (!inside(root, path) || hostFileDigest(root, path) !== digest) refuse(`native compiler input changed: ${name}`);
   }
   for (const [name, digest] of Object.entries(state.targets)) {
     const path = resolve(root, name);
@@ -320,7 +334,7 @@ export async function compileRepackArm({ state, args, sources, staged, sdk, dire
   const inputs = [...objects.map(object => object + '.d'), ...Object.values(map).map(row => row.dependencies)];
   for (const dep of inputs) {
     for (const path of appleCompilerPaths(expectedFile(dep).toString())) {
-      if (!systemPath(path, developer) && !own.has(realpathSync(path))) hostInput(state, realpathSync(path));
+      if (!systemPath(path, developer) && !own.has(realpathSync(path))) hostInput(state, path);
     }
   }
   const linked = new Set([...objects, ...Object.values(map).map(row => row.object)].map(file => realpathSync(file)));

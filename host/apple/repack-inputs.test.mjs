@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { appleToolDigest, buildRecipe } from './repack-recipe.mjs';
@@ -31,19 +31,29 @@ test.skipIf(process.platform !== 'darwin')('Swift resolves Make-escaped module p
   expect(() => assertRepackIncludePaths(env)).toThrow('custom CPATH');
 }));
 
-test.skipIf(process.platform !== 'darwin')('a sound object records transitive headers and a service cannot reuse a library outside the SDK', async () => {
+test.skipIf(process.platform !== 'darwin')('a repack checks the header selected by the sound compiler and rejects undeclared service libraries', async () => {
   const root = resolve(import.meta.dir, '../..'), source = mkdtempSync(resolve(import.meta.dir, '.arm-input-'));
   const output = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-arm-link-')));
   try {
     const sdk = execFileSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], { encoding: 'utf8' }).trim();
     const target = ['-target', 'arm64-apple-ios17.0'];
     const object = resolve(output, 'header.o'), header = resolve(source, 'nested.h'), swift = resolve(source, 'Arm.swift');
-    writeFileSync(header, '#define LIMIT 31\n');
+    const selectHeader = name => {
+      rmSync(header, { force: true });
+      symlinkSync(name, header);
+    };
+    writeFileSync(resolve(source, 'first.h'), '#define LIMIT 31\n');
+    writeFileSync(resolve(source, 'second.h'), '#define LIMIT 47\n');
+    writeFileSync(resolve(source, 'same.h'), '#define LIMIT 31\n');
+    selectHeader('first.h');
     writeFileSync(resolve(source, 'public.h'), '#include "nested.h"\n');
     writeFileSync(resolve(source, 'header.c'), '#include "public.h"\nint limit(void) { return LIMIT; }\n');
-    execFileSync('xcrun', ['--sdk', 'iphoneos', 'clang', ...target, '-MD', '-MF', object + '.d', '-c', resolve(source, 'header.c'), '-o', object]);
+    const compileObject = () => execFileSync('xcrun', ['--sdk', 'iphoneos', 'clang', ...target, '-MD', '-MF', object + '.d', '-c', resolve(source, 'header.c'), '-o', object]);
+    compileObject();
+    const original = readFileSync(object);
     writeFileSync(swift, '@_silgen_name("limit") func limit() -> Int32\npublic func orderLimit() -> Int32 { limit() }');
-    const state = { files: {}, targets: {} };
+    const recipe = buildRecipe(root);
+    const state = { files: Object.fromEntries(recipe.files.map(name => [name, null])), targets: { 'host/apple/Sources/ExactIOS': null }, absentRecipe: recipe.absent };
     const compile = (name, link) => {
       const built = resolve(output, name + '.dylib');
       return compileRepackArm({ state, sdk, sources: [swift], directory: resolve(output, name), built, beside: [],
@@ -51,7 +61,16 @@ test.skipIf(process.platform !== 'darwin')('a sound object records transitive he
         startApple: (cmd, args) => ({ done: () => execFileSync(cmd, args) }) });
     };
     await compile('Sound', [object]);
-    expect(Object.hasOwn(state.files, relative(root, header))).toBe(true);
+    sealHostInputs(state, Date.now());
+    checkHostInputs(state);
+    selectHeader('second.h');
+    compileObject();
+    expect(readFileSync(object).equals(original)).toBe(false);
+    expect(() => checkHostInputs(state)).toThrow(relative(root, header));
+    selectHeader('same.h');
+    expect(() => checkHostInputs(state)).toThrow(relative(root, header));
+    selectHeader('first.h');
+    checkHostInputs(state);
     execFileSync('xcrun', ['libtool', '-static', '-o', resolve(output, 'libFixture.a'), object]);
     await expect(compile('Service', ['-L', output, '-lFixture'])).rejects.toThrow('untracked arm link input');
   } finally { rmSync(source, { recursive: true, force: true }); rmSync(output, { recursive: true, force: true }); }
