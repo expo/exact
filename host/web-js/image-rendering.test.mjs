@@ -433,9 +433,10 @@ test('tinted rasters fit and position like images through static and bound sourc
 
 
 // #2647: the fit of each tinted picture a commit templates is read once the commit's tree is whole (image-pass.js
-// `flush`), not picture by picture between its writes, each of which would bring style up to date. #3006: on a page
-// that draws no symbol a press's commit reads it in the frame in every engine. A commit that no reader's input
-// started still reads it in its own task: the frame's callbacks may already have run (`framed`).
+// `flush`), not picture by picture between its writes, each of which would bring style up to date. #3006: a picture
+// whose fit the build's CSS gives (`fill` and `cover` here) is not read at all; one that fits by its box (`down`) or
+// by a value only computed style has (`var`) is, in the frame after a press in every engine on a page that draws no
+// symbol, and in its own task for a commit that no reader's input started (`framed`).
 for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press that templates tinted pictures reads their fit after its last write, in the frame (${engine})`, async () => {
   const dir = mkdtempSync(resolve(root, 'target/tint-reads-web-'));
   let browser, server;
@@ -443,24 +444,41 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press that te
     mkdirSync(resolve(dir, 'assets'));
     const data = new Uint8Array(40 * 10 * 4).fill(255);
     writeFileSync(resolve(dir, 'assets/bar.png'), encodePng({ width: 40, height: 10, data }));
-    const picture = id => `      image (changed ? "assets/bar.png#changed" : "assets/bar.png") width=40 height=10 -exact-tint-color="#ff0000" testId="${id}"`;
+    // `down` keeps its source, so that no load of it asks for a pass of its own.
+    const picture = (id, rest, source = 'changed ? "assets/bar.png#changed" : "assets/bar.png"') => `      image (${source}) ${rest} -exact-tint-color="#ff0000" testId="${id}"`;
     writeFileSync(resolve(dir, 'app.contract'), `component App
   state changed = false
+  state fit = "var(--fit)"
+  state armed = false
+  state narrow = false
   action change
     changed = not changed
+  action contain
+    fit = "contain"
+  action arm
+    armed = true
+  action shrink
+    narrow = true
+  task later when armed
+    after(30, shrink)
   view
     column
       button "Change" press=change testId="change"
+      button "Contain" press=contain testId="contain"
+      button "Arm" press=arm testId="arm"
       view press=change testId="keyed"
         text "Change"
-${['a', 'b', 'c'].map(picture).join('\n')}
+${picture('fill', 'width=40 height=10')}
+${picture('cover', 'width=40 height=40 object-fit="cover" object-position="left top"')}
+${picture('var', 'width=40 height=40 object-fit=fit')}
+${picture('down', 'width=(narrow ? 20 : 80) height=40 object-fit="scale-down"', 'fit == "" ? "assets/bar.png#none" : "assets/bar.png"')}
 `);
     const built = spawnSync(compiler, ['js', resolve(dir, 'app.contract'), '-o', dir], { encoding: 'utf8' });
     expect(built.status, built.stderr).toBe(0);
     const style = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
       const path = new URL(request.url).pathname.slice(1);
-      if (!path) return new Response(`<style>${style}</style><link rel="stylesheet" href="/app.css"><div id="exact-root"></div>
+      if (!path) return new Response(`<style>${style} #exact-root { --fit: cover; }</style><link rel="stylesheet" href="/app.css"><div id="exact-root"></div>
         <script type="module">import app from '/app.js';app();window.ready=true;</script>`, { headers: { 'content-type': 'text/html' } });
       const bases = path.startsWith('web/') ? [resolve(root, 'host')] : [dir, import.meta.dir, resolve(root, 'host/web')];
       const file = bases.map(base => resolve(base, path)).find(existsSync);
@@ -470,28 +488,56 @@ ${['a', 'b', 'c'].map(picture).join('\n')}
     const page = await browser.newPage();
     await page.goto(server.url.href);
     // The input piece arrives after the first render, and its sheet asks for a pass over every picture.
-    await page.waitForFunction(() => window.ready && document.documentElement.hasAttribute('data-exact-input') && document.images.length === 3 && [...document.images].every(i => i.complete && i.naturalWidth));
-    // Each read of a picture's computed style and each write of its mask, in order, and where the frame after the
-    // press calls its callbacks (asked for before the press's commit, so before any the commit asks for).
+    await page.waitForFunction(() => window.ready && document.documentElement.hasAttribute('data-exact-input') && document.images.length === 4 && [...document.images].every(i => i.complete && i.naturalWidth));
+    // Each read of a picture's computed style, by its name's first letter, and each write of a mask (`w`), in order,
+    // and where the frame after the press calls its callbacks (asked for before the press's commit, so before any the
+    // commit asks for).
     await page.evaluate(() => {
       globalThis.order = '';
       const read = window.getComputedStyle, write = CSSStyleDeclaration.prototype.setProperty;
-      window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') order += 'r'; return read.call(this, el, ...rest); };
+      window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') order += el.dataset.testid[0]; return read.call(this, el, ...rest); };
       CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) { if (name === 'mask-image') order += 'w'; return write.call(this, name, ...rest); };
       addEventListener('click', () => requestAnimationFrame(() => { order += '|'; }), true);
     });
     const press = async (changed, click = () => page.click('[data-testid="change"]')) => {
       await click();
-      await page.waitForFunction(changed => [...document.images].every(i => i.getAttribute('src').endsWith('#changed') === changed && i.complete), changed);
+      await page.waitForFunction(changed => [...document.images].every(i => i.dataset.testid === 'down' || i.getAttribute('src').endsWith('#changed') === changed && i.complete), changed);
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      return page.evaluate(() => { const seen = [order, [...document.images].map(i => [i.style.maskImage, getComputedStyle(i).maskSize])]; order = ''; return seen; });
+      return page.evaluate(() => {
+        const seen = [order, Object.fromEntries([...document.images].map(i => { const style = getComputedStyle(i); return [i.dataset.testid, [i.style.maskImage, style.maskSize, style.maskPosition].join(' / ')]; }))];
+        order = '';
+        return seen;
+      });
     };
-    expect(await press(true)).toEqual(['www|rrr', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
+    // `down`'s 40 by 10 file is no larger than its box, so it keeps its own size.
+    const fits = changed => {
+      const file = `url("assets/bar.png${changed ? '#changed' : ''}")`;
+      return { fill: `${file} / 100% 100% / 50% 50%`, cover: `${file} / cover / 0% 0%`, var: `${file} / cover / 50% 50%`, down: 'url("assets/bar.png") / auto / 50% 50%' };
+    };
+    expect(await press(true)).toEqual(['www|vd', fits(true)]);
     // Enter on a pressable view: the input piece clicks it for the key (input-glue.js).
-    expect(await press(false, async () => { await page.focus('[data-testid="keyed"]'); await page.keyboard.press('Enter'); }))
-      .toEqual(['www|rrr', Array(3).fill(['url("assets/bar.png")', '100% 100%'])]);
-    expect(await press(true, () => page.evaluate(() => document.querySelector('[data-testid="change"]').click())))
-      .toEqual(['wwwrrr|', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
+    expect(await press(false, async () => { await page.focus('[data-testid="keyed"]'); await page.keyboard.press('Enter'); })).toEqual(['www|vd', fits(false)]);
+    expect(await press(true, () => page.evaluate(() => document.querySelector('[data-testid="change"]').click()))).toEqual(['wwwvd|', fits(true)]);
+    // A fit a pass wrote stays the pass's to write when the picture's own becomes one the build's CSS gives.
+    expect(await press(true, () => page.click('[data-testid="contain"]'))).toEqual(['|dv', { ...fits(true), var: 'url("assets/bar.png#changed") / contain / 50% 50%' }]);
+    // A script's click in a frame callback, once a timer a press armed is due: the click's handler fires the timer
+    // first (events.js), under the press's cause. The frame has called its callbacks, so the pass reads in its own task,
+    // before the paint: the timer narrows `down` below its file's width, which changes its fit. The frame after the
+    // press's own, whose pass a commit would join.
+    await page.evaluate(() => {
+      globalThis.late = new Promise(done => addEventListener('click', event => {
+        if (event.isTrusted && event.target.closest('[data-testid="arm"]')) requestAnimationFrame(() => requestAnimationFrame(() => {
+          const until = performance.now() + 60, down = document.querySelector('[data-testid="down"]'), read = () => down.getBoundingClientRect().width;
+          while (performance.now() < until);
+          const before = read();
+          order = '';
+          document.querySelector('[data-testid="contain"]').click();
+          queueMicrotask(() => done([before, read(), order, getComputedStyle(down).maskSize]));
+        }));
+      }, true));
+    });
+    await page.click('[data-testid="arm"]');
+    expect(await page.evaluate(() => late)).toEqual([80, 20, 'd', 'contain']);
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
 
@@ -530,21 +576,25 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press that ch
     await page.waitForFunction(() => window.ready && document.documentElement.hasAttribute('data-exact-input') && document.images.length === 2 && [...document.images].every(i => i.complete && i.naturalWidth));
     // With symbols.js already fetched, it arrives in the press's task, before the frame the tinted picture's pass waits for.
     await page.evaluate(() => import('/symbols.js'));
-    // After each frame callback and its microtasks: whether the picture shows a placeholder, and whether that has loaded.
+    // After each frame callback and its microtasks: whether the picture's source is a placeholder, and the size of the
+    // picture it shows where that is the placeholder. Until a new source loads, an image shows the one before it and
+    // has its size (HTML, "update the image data": the pending request).
     await page.evaluate(() => {
       globalThis.shown = [];
       const symbol = document.querySelector('[data-testid="symbol"]'), frame = window.requestAnimationFrame.bind(window);
+      globalThis.sized = () => symbol.currentSrc.startsWith('data:') && `${symbol.naturalWidth}x${symbol.naturalHeight}`;
       window.requestAnimationFrame = callback => frame(time => {
         callback(time);
-        queueMicrotask(() => shown.push([symbol.getAttribute('src')?.startsWith('data:') ?? false, symbol.naturalWidth > 0]));
+        queueMicrotask(() => shown.push([symbol.getAttribute('src')?.startsWith('data:') ?? false, sized()]));
       });
     });
     await page.click('[data-testid="change"]');
-    await page.waitForFunction(() => { const symbol = document.querySelector('[data-testid="symbol"]'); return symbol.getAttribute('src')?.startsWith('data:') && symbol.complete && symbol.naturalWidth; });
+    await page.waitForFunction(() => document.querySelector('[data-testid="symbol"]').complete && sized());
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-    const shown = await page.evaluate(() => shown);
+    const [shown, size] = await page.evaluate(() => [shown, sized()]);
+    expect(size).not.toBe('40x10');
     expect(shown.some(([placeholder]) => placeholder)).toBe(true);
-    expect(shown.filter(([placeholder, loaded]) => placeholder && !loaded)).toEqual([]);
+    expect(shown.filter(([placeholder, sized]) => placeholder && sized !== size)).toEqual([]);
     // The pass that draws the symbol fits the tinted picture the frame's would have.
     expect(await page.evaluate(() => { const tinted = document.querySelector('[data-testid="tinted"]'); return [tinted.style.maskImage, getComputedStyle(tinted).maskSize]; }))
       .toEqual(['url("assets/bar.png#changed")', '100% 100%']);
