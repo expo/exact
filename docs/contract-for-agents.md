@@ -4854,6 +4854,11 @@ UIKit's `.intrinsic` dimension measures each pane's authored content under the
 proposed constraints, including text wrapping and resolved pane margins.
 Content and margin changes update the measure; the allocated pane size remains
 UIKit's. Automatic, absolute and fractional dimensions use UIKit's sizing rules.
+Under `.intrinsic`, a pane's percentages on the axis its split sizes along are cyclic:
+a percentage size measures as `auto`, a percentage maximum as `none`, and a percentage
+in a minimum as zero. So `height: 100%` measures as the content's size, not the whole room.
+Inside the pane, the containing block is the size UIKit allocates, and a percentage resolves
+against that size.
 
 Each pane is laid out as a root in the space UIKit gives it: an automatic width fills
 that space and an automatic height is the content's, so a pane scroller without a
