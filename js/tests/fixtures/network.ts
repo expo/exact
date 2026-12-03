@@ -22,6 +22,11 @@ async function read(origin: string, path: string, method: string): Promise<strin
   return text;
 }
 
+const sharedScope = new AbortController();
+async function statusOnly(origin: string) {
+  return (await fetch(origin + "/body", { signal: sharedScope.signal })).status;
+}
+
 (globalThis as any).exact = {
   abi: 1,
   appId: "test.network",
@@ -61,6 +66,16 @@ async function read(origin: string, path: string, method: string): Promise<strin
         size += chunk.value.length;
       }
       return { text: String(size), order: "" };
+    }
+    if (source === "abandonBody") {
+      const status = await statusOnly(origin);
+      // Cross collection and turn boundaries while the request signal stays live.
+      for (let turn = 0; turn < 4; turn++) {
+        const garbage = Array.from({ length: 16384 }, (_, i) => ({ i }));
+        await (globalThis as any).scheduler.yield();
+        if (garbage.length !== 16384) throw new Error("incomplete turn");
+      }
+      return { text: String(status), order: String(sharedScope.signal.aborted) };
     }
     if (source === "cancelBody") {
       const controller = new AbortController();

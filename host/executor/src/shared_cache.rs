@@ -5,7 +5,7 @@ use ibex2::host::Fetch;
 use ibex2::stdlib::abort::{AbortController, AbortSignal};
 use ibex2::stdlib::fetch::{Body, BodySource, Headers, Request, Response, StreamingResponse};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -66,7 +66,8 @@ struct Limits {
 struct State {
     entries: VecDeque<(String, Entry)>,
     refreshing: BTreeMap<String, AbortController>,
-    fills: BTreeMap<String, std::sync::Weak<()>>,
+    fills: BTreeMap<String, std::sync::Weak<AtomicU64>>,
+    next_fill: u64,
 }
 #[derive(Clone)]
 struct Entry {
@@ -339,11 +340,33 @@ fn candidate(
             .collect(),
     })
 }
-fn current_fill(state: &State, url: &str, fill: &Arc<()>) -> bool {
-    state
-        .fills
-        .get(url)
-        .is_some_and(|current| current.ptr_eq(&Arc::downgrade(fill)))
+// Overlapping requests share the sequence of the last published answer. A
+// failed request or a reader dropped before EOF never advances it.
+#[derive(Clone)]
+struct Fill {
+    published: Arc<AtomicU64>,
+    sequence: u64,
+}
+impl Fill {
+    fn start(state: &mut State, url: &str) -> Self {
+        state.fills.retain(|_, active| active.strong_count() != 0);
+        let weak = state.fills.entry(url.to_owned()).or_default();
+        let published = weak.upgrade().unwrap_or_else(|| {
+            let published = Arc::default();
+            *weak = Arc::downgrade(&published);
+            published
+        });
+        state.next_fill += 1;
+        Self {
+            published,
+            sequence: state.next_fill,
+        }
+    }
+
+    // Called under the entries lock, alongside the corresponding cache mutation.
+    fn publish(&self) -> bool {
+        self.published.fetch_max(self.sequence, Ordering::Relaxed) <= self.sequence
+    }
 }
 fn network(
     inner: &Arc<Inner>,
@@ -354,15 +377,7 @@ fn network(
 ) -> Result<StreamingResponse, HostError> {
     let sent = (inner.now)();
     // A guest may keep a reader after a newer response for this URL is complete.
-    let fill = store.then(|| {
-        let fill = Arc::new(());
-        let mut state = inner.state.lock().unwrap();
-        state.fills.retain(|_, active| active.strong_count() != 0);
-        state
-            .fills
-            .insert(request.url.clone(), Arc::downgrade(&fill));
-        fill
-    });
+    let fill = store.then(|| Fill::start(&mut inner.state.lock().unwrap(), &request.url));
     let mut response = super::check_headers(fetch.stream(request.clone(), signal)?)?;
     signal.check()?;
     if let Some(fill) = fill {
@@ -424,9 +439,9 @@ fn network(
     }
     Ok(response)
 }
-fn supersede(inner: &Inner, request: &Request, fill: &Arc<()>) {
+fn supersede(inner: &Inner, request: &Request, fill: &Fill) {
     let mut state = inner.state.lock().unwrap();
-    if current_fill(&state, &request.url, fill) {
+    if fill.publish() {
         state
             .entries
             .retain(|(url, entry)| *url != request.url || !entry.head.matches(request));
@@ -438,15 +453,12 @@ fn renew(
     response: &StreamingResponse,
     sent: f64,
     signal: &AbortSignal,
-    fill: &Arc<()>,
+    fill: &Fill,
 ) {
     if response.redirected {
         return;
     }
     let mut state = inner.state.lock().unwrap();
-    if !current_fill(&state, &request.url, fill) {
-        return;
-    }
     let Some(index) = state
         .entries
         .iter()
@@ -454,6 +466,9 @@ fn renew(
     else {
         return;
     };
+    if !fill.publish() {
+        return;
+    }
     let old = &state.entries[index].1.head;
     let tag = old.headers.get("etag");
     let validates = if let Some(tag) = response.headers.get("etag") {
@@ -526,7 +541,7 @@ impl BodySource for Kept {
 }
 struct Collection {
     inner: Arc<Inner>,
-    fill: Arc<()>,
+    fill: Fill,
     bytes: Vec<u8>,
     reserved: usize,
 }
@@ -540,6 +555,9 @@ impl Drop for Collection {
 impl Collection {
     fn reserve(&mut self, bytes: usize) -> bool {
         let mut state = self.inner.state.lock().unwrap();
+        if self.fill.published.load(Ordering::Relaxed) > self.fill.sequence {
+            return false;
+        }
         while self
             .inner
             .bytes
@@ -598,7 +616,7 @@ impl Collection {
         self.reserved = 0;
         let url = request.url.clone();
         let mut state = self.inner.state.lock().unwrap();
-        if !current_fill(&state, &url, &self.fill) {
+        if !self.fill.publish() {
             return;
         }
         state.entries.retain(|(u, _)| *u != url);

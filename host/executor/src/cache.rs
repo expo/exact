@@ -105,7 +105,7 @@ impl Entry {
 }
 
 pub(super) struct Exchange {
-    stream_withheld: bool,
+    superseded: bool,
     key: Key,
     previous: Option<Arc<Entry>>,
     started: Instant,
@@ -300,7 +300,7 @@ pub(super) fn exchange(state: &State, job: &Job) -> Option<Exchange> {
         && eligible(request, job.class)
         && request.cache != CacheMode::NoStore)
         .then(|| Exchange {
-            stream_withheld: false,
+            superseded: false,
             key: Key::of(request),
             previous: None,
             started: Instant::now(),
@@ -616,6 +616,7 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
     let Some(run) = state.running.iter_mut().find(|r| r.ticket == ticket) else {
         return;
     };
+    let requested = run.started;
     let Some(exchange) = run.cache_exchange.take() else {
         return;
     };
@@ -632,10 +633,15 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
         previous,
         started,
         store,
-        ..
+        superseded,
     } = exchange;
+    // A 304 validates its own snapshot, even when another response has since won.
+    let store = store && !(superseded && response.status == 304);
     if redirected {
         drop(previous);
+        if store {
+            cache.supersede_streams(&mut state.running, &key, requested, false);
+        }
         discard_redirected(cache, &key, store);
         return;
     }
@@ -676,21 +682,17 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
     }
     let preloads = previous.as_ref().map_or(0, |entry| entry.preloads);
     drop(previous);
+    let body = if run.cached {
+        StoreBody::Revalidated
+    } else {
+        StoreBody::Copy
+    };
+    if store && (response.status == 200 || Directives::of(&response.headers).no_store) {
+        cache.supersede_streams(&mut state.running, &key, requested, false);
+    }
     cache.collect();
     store_response(
-        cache,
-        key,
-        started,
-        store,
-        response,
-        if run.cached {
-            StoreBody::Revalidated
-        } else {
-            StoreBody::Copy
-        },
-        preloads,
-        now,
-        wall,
+        cache, key, started, store, response, body, preloads, now, wall,
     );
 }
 

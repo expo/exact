@@ -49,7 +49,7 @@ impl StreamStore {
         let exchange = run.cache_exchange.take()?;
         let cache = state.cache.as_mut()?;
         if !exchange.store
-            || exchange.stream_withheld
+            || exchange.superseded
             || (head.status != 200 && !redirected && !Directives::of(&head.headers).no_store)
         {
             return None;
@@ -155,20 +155,7 @@ impl StreamStore {
             started,
             requested,
         } = Arc::into_inner(self.entry).expect("the reader owns its cache fill");
-        // An older response may still be waiting for headers, or its reader for EOF.
-        // Only a completed stream supersedes it; a cancelled peer never publishes.
-        for exchange in running
-            .iter_mut()
-            .filter(|r| r.started < requested)
-            .filter_map(|r| r.cache_exchange.as_mut())
-            .filter(|e| e.key == key)
-        {
-            exchange.stream_withheld = true;
-        }
-        cache.streaming.retain(|weak| {
-            weak.upgrade()
-                .is_some_and(|p| p.key != key || p.requested >= requested)
-        });
+        cache.supersede_streams(running, &key, requested, true);
         if self.keep {
             // Transfer the exact-sized allocation to the stored entry under the same lock.
             self.response.body.shrink_to_fit();
@@ -187,5 +174,33 @@ impl StreamStore {
         } else {
             discard_redirected(cache, &key, true);
         }
+    }
+}
+
+impl Cache {
+    // Buffered exchanges historically publish in completion order. Once a reader
+    // is involved, its guest can delay EOF indefinitely, so request order wins.
+    pub(super) fn supersede_streams(
+        &mut self,
+        running: &mut [Running],
+        key: &Key,
+        requested: Instant,
+        streamed: bool,
+    ) {
+        for exchange in running
+            .iter_mut()
+            .filter(|r| r.started < requested)
+            .filter_map(|r| r.cache_exchange.as_mut())
+            .filter(|e| &e.key == key)
+        {
+            exchange.superseded = true;
+            if streamed {
+                exchange.store = false;
+            }
+        }
+        self.streaming.retain(|weak| {
+            weak.upgrade()
+                .is_some_and(|p| &p.key != key || p.requested >= requested)
+        });
     }
 }

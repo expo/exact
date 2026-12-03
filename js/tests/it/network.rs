@@ -406,6 +406,28 @@ fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
     }
 }
 
+#[test]
+fn dropping_a_response_releases_its_socket_while_the_request_signal_stays_live() {
+    let server = Server::start();
+    let (mut runner, executor) = boot(
+        &server,
+        r#"component App
+  resource result = abandonBody("ORIGIN") as shape Result
+  view
+    text result.text
+"#,
+    );
+    submit(&mut runner, &executor);
+    let mut stream = server.take(1).pop().unwrap().stream;
+    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 10\r\nConnection: close\r\n\r\nA").unwrap();
+    settle(&mut runner, &executor);
+    assert_eq!(runner.resource("result"), Some(&result("200", "false")));
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+}
+
 fn numbers(count: usize) -> String {
     (0..count)
         .map(|i| i.to_string())

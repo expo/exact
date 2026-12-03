@@ -50,8 +50,9 @@
     }
     // Capture the browser's composition before app code can replace it.
     var PlatformAbortSignal = global.AbortSignal, composeSignals = PlatformAbortSignal.any;
-    function watchAbort(signal, aborted) {
-      if (abortHooks) return abortHooks.subscribe(signal, aborted);
+    var Weak = global.WeakRef, deref = Weak && Weak.prototype.deref;
+    function watchAbort(signal, aborted, alive) {
+      if (abortHooks) return abortHooks.subscribe(signal, aborted, alive);
       signal = composeSignals.call(PlatformAbortSignal, [signal]);
       signal.addEventListener("abort", aborted);
       return function () {
@@ -60,6 +61,14 @@
     }
     function cancelBody(handle) {
       host(32, "close", handle);
+    }
+    // A long-lived request signal must not own an abandoned response body.
+    function watchBody(signal, weak, handle) {
+      return watchAbort(signal, function () {
+        var controller = deref.call(weak);
+        if (controller) controller.error(signal.reason);
+        cancelBody(handle);
+      }, function () { return !!deref.call(weak); });
     }
     function responseBody(signal, timed) {
       var handle = host(32, "open", ""), collecting = false;
@@ -70,10 +79,7 @@
       }
       var stream = new Stream({
         start: function (controller) {
-          if (signal) release = watchAbort(signal, function () {
-            controller.error(signal.reason);
-            close();
-          });
+          if (signal) release = watchBody(signal, new Weak(controller), handle);
         },
         pull: function (controller) {
           if (signal && signal.aborted) {
