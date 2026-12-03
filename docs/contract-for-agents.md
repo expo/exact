@@ -5524,6 +5524,13 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   content that needs the room (a camera, an editor); `form`, a form sheet on every
   version. On an iPhone the three are the same full-width sheet; macOS, the web,
   Android and Linux ignore it. It is read as the sheet is presented.
+- A sheet route's `navigationUndimmedDetent` names the tallest of its
+  `navigationDetent` words at which the sheet dims nothing. At or below it the
+  screen under the sheet stays live (touches, accessibility, reads), as a map under
+  a search sheet does, and the sheet is no modal dialog:
+  `navigationDetent="medium large" navigationUndimmedDetent="medium"` is modal
+  only at `large`. A word that is none of the sheet's heights is refused. Unsaid,
+  every height dims. iOS only (UIKit's `largestUndimmedDetentIdentifier`).
 - A sheet opens at its first height, the shortest, as UIKit opens one, unless the
   route says `navigationInitialDetent`, one of its `navigationDetent` words:
   `navigationDetent="medium large" navigationInitialDetent="large"` opens tall with a
