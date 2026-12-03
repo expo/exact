@@ -3842,6 +3842,7 @@ A video is HTML's `video`, not a native view (LLP 1042):
 playsinline=true object-fit="cover"` is a looping hero, which Apple draws with an
 `AVPlayerLayer`. Give it a `poster` (a still of its first frame): AVPlayer takes 50 ms
 to a second to draw its first frame after launch, and the poster shows until it has.
+On iOS, when `poster` changes and `src` stays the same, the old poster stays visible until the new image loads. Removing `poster` clears it at once.
 Its box is a replaced element's: with `width` and `height` auto it is the source's
 natural size (300×150 until the metadata arrives), even when it is absolutely
 positioned with `inset=0`, since opposing insets do not stretch a replaced element
