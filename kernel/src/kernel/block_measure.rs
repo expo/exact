@@ -68,7 +68,7 @@ impl Kernel {
         let slot = (self.arena.slot_of(view)).ok_or(LayoutError::UnknownView(view))?;
         let refused =
             || -> KernelError { LayoutError::HostBlock("the host gave no candidate").into() };
-        // Up to the next device pixel, past what floating point leaves over a whole one
+        // Up to the next unit, past what floating point leaves over a whole one
         let up = |v: f32| (v / limits.pixel - 1e-3).ceil() * limits.pixel;
         let snap = |v: f32| up(v).clamp(0.0, limits.most);
         let first = candidate(snap(limits.seed)).ok_or_else(refused)?;
@@ -371,7 +371,8 @@ pub struct FitLimits {
     pub seed: f32,
     /// The platform's maximum, which caps every candidate.
     pub most: f32,
-    /// A device pixel in points, which values round to and which half of settles a fit.
+    /// The unit values round up to, in points, half of which settles a fit: a whole point, as LLP 1075.003 §9.11
+    /// rounds a fitted detent.
     pub pixel: f32,
     /// Whether the candidates' clearance is the same whatever their height, so a content that reads nothing of its
     /// owner measures its value from the first candidate.

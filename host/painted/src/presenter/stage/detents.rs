@@ -592,7 +592,8 @@ impl<D: DataSource> Presenter<D> {
         let limits = FitLimits {
             seed: kept.map_or(most, |k| k.value.min(most)),
             most,
-            pixel: 1.0 / self.brush.scale.max(1.0),
+            // Whole points, as LLP 1075.003 §9.11 rounds a fitted detent
+            pixel: 1.0,
             invariant: sample.invariant(),
         };
         let kernel = self.host.runner_mut().kernel_mut();
@@ -731,15 +732,12 @@ impl<D: DataSource> Presenter<D> {
                 }) else {
                     continue;
                 };
-                // In device pixels, as a fit's values are (LLP 1123 D7)
-                let scale = self.brush.scale.max(1.0);
-                let h = (self.sheet_allocation_height(sheet) * scale).round() / scale;
+                let h = self.sheet_allocation_height(sheet).round();
                 // At its fitted stop a sheet's block is at most its maximum, its content taking its own height, so a
                 // container unit for height looks further out (D2, D7, D16)
-                let stop = (sheet.heights[sheet.at] * scale).round() / scale;
                 let fitted = (sheet.words.get(sheet.at))
                     .is_some_and(|w| w.iter().any(|w| w == "fit-content"))
-                    && (h - stop).abs() < 0.25 / scale;
+                    && (h - sheet.heights[sheet.at].round()).abs() < 0.25;
                 if fitted && index == sheet_at && sheet.carry.is_some() {
                     adopting.push(sheet.modal);
                 }
