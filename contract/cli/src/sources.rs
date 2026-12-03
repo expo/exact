@@ -1,7 +1,7 @@
 //! File loading and source identity shared by Contract compilation and navigation.
 //! @ref LLP 1017.000 P8; LLP 1035.005 D2/D3; LLP 1091 (module scope).
 
-mod data;
+pub(crate) mod data;
 mod home;
 mod library;
 mod load;
@@ -395,6 +395,11 @@ std::thread_local! {
     /// compiled in place of the files' while [`with_contract_texts`] runs.
     static CONTRACT_TEXT: std::cell::RefCell<Vec<(PathBuf, String)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether this thread is compiling in-memory Contract or design text.
+pub(crate) fn has_source_text_overrides() -> bool {
+    DESIGN_TEXT.with_borrow(Option::is_some) || CONTRACT_TEXT.with_borrow(|texts| !texts.is_empty())
 }
 
 /// Run `f` with each `(path, text)` read as that Contract source, written
