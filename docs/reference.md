@@ -2603,6 +2603,11 @@ prefix of it. A prefix that matches no stream or several streams is refused.
 update and publishes nothing. It exits 0 only when every kept stream can take
 it, and it cannot be combined with `--watch`.
 
+If a stream's binary provably cannot run the update, `push` names what the binary lacks,
+leaves that stream as it is and publishes the rest. A new binary that has what the old
+one lacks starts a new stream. Missing, unsigned or mismatched evidence still refuses
+the whole push, as does a push that no stream can take.
+
 When `push` discovers a missing head with signed release history, it stops
 before publishing to any stream. Run `deploy` to repair the head.
 Keep the original production build receipt so `deploy` can restore missing
