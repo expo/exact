@@ -5023,7 +5023,10 @@ traced to its page, or a thread that holds a request and says nothing for 10 s, 
 not the server: each page the thread held answers 500, or, where its head was already sent, ends as
 a failed render does. Files are still served, and another thread starts. `npm start` runs
 `bun exact.mjs serve`, which with no directory serves the last
-`web-build` without `--out`.
+`web-build` without `--out`. A served app builds again before a page when a source
+changed, and also when a shared Contract package its build consumed changed (its
+entry, its `package.json`, a file it looked up and found missing, or the link
+pointing elsewhere).
 
 On Apple, a launch that no link starts opens at the manifest's `start_url`
 (for example `"/today"`, `/` by default), as an installed web app does; Apple
