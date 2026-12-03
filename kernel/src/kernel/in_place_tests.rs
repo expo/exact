@@ -287,3 +287,28 @@ fn presented(id: ViewId) -> Op {
         value: "modal".into(),
     }
 }
+
+/// A pushed route its host showed in the page that a commit then presents gives back its page's block and waits for the
+/// one its presentation gives, where its host lays presentations out itself; a route shown in a block of its own, and
+/// one its host has not shown in the page, keep theirs
+#[test]
+fn a_route_presented_over_its_page_block_gives_it_back_and_waits() {
+    let mut k = stack(true);
+    let mut ops = create([5]);
+    ops.extend([route(5), children(1, &[2, 3, 5])]);
+    k.apply(1, 1, &ops).unwrap();
+    k.set_host_block(5, block()).unwrap();
+    k.set_block_space(5, crate::BlockSpace::Document).unwrap();
+    let receipt = k.apply(1, 2, &[presented(5)]).unwrap();
+    assert_eq!(k.hold_newly_presented(&receipt.touched), vec![5]);
+    assert_eq!(k.host_block(5), None);
+    assert!(k.inside_pending(5));
+    let mut own = stack(true);
+    let mut ops = create([5]);
+    ops.extend([route(5), children(1, &[2, 3, 5])]);
+    own.apply(1, 1, &ops).unwrap();
+    own.set_host_block(5, block()).unwrap();
+    let receipt = own.apply(1, 2, &[presented(5)]).unwrap();
+    assert!(own.hold_newly_presented(&receipt.touched).is_empty());
+    assert_eq!(own.host_block(5), block());
+}

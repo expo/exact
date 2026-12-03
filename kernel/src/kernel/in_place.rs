@@ -85,6 +85,38 @@ impl Kernel {
         held
     }
 
+    /// After a commit and before its layout, under the owner layout, where its host lays its presentations out itself
+    /// (the painted hosts): each route the commit changed (`touched`) that its host now presents, and that holds the
+    /// block its host gave it in the document's surface as a page's route, gives that block back and waits for the
+    /// one its presentation gives, so it is never laid out as a presentation in the page's geometry (LLP 1123, "a
+    /// presented owner waits for its block"). The routes that now wait.
+    pub fn hold_newly_presented(&mut self, touched: &[NodeKey]) -> Vec<ViewId> {
+        if !self.owner_layout() {
+            return Vec::new();
+        }
+        let mut held = Vec::new();
+        for &key in touched {
+            let Some(slot) = self.arena.resolve(key) else {
+                continue;
+            };
+            let props = self.arena.props(slot);
+            let paged = self.arena.blocks.space(slot) == Some(crate::BlockSpace::Document);
+            if props.presentation().is_none()
+                || props.str(PropId::NavigationKey).is_none()
+                || !paged
+            {
+                continue;
+            }
+            let view = self.arena.local_id(slot);
+            if self.set_host_block(view, None).is_ok()
+                && self.set_pending(view, true).unwrap_or(false)
+            {
+                held.push(view);
+            }
+        }
+        held
+    }
+
     /// After a commit and before its layout, under the owner layout: each route the commit made that its host presents
     /// with a block of its own waits for that block (`set_pending`) unless it has one: a route `navigationPresentation`
     /// presents, and each route above it in its column, which the platform shows only as a pop does. The host gives the

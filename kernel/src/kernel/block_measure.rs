@@ -56,9 +56,9 @@ impl Kernel {
     /// ([`Kernel::fit_content_height`]), less that room, rounded to `limits.pixel`. The candidates and the readers'
     /// rounds inside each share D9's rounds and take its step; the fit ends where a candidate measures itself within
     /// half a pixel with every reader under `view` settled, where the next candidate repeats one laid out, or where the
-    /// rounds run out. The readers' inputs of the last candidate laid out become the kernel's, so its publication goes
-    /// on from them. `view` may wait for its block (`set_pending`). Refuses as `measure_owner` does, and where
-    /// `candidate` gives none.
+    /// rounds run out. Nothing the kernel holds changes: the readers' inputs of the last candidate laid out come back
+    /// as the result's carry, which [`Kernel::adopt_fit`] takes when its host publishes that candidate. `view` may wait
+    /// for its block (`set_pending`). Refuses as `measure_owner` does, and where `candidate` gives none.
     pub fn solve_owner_fit(
         &mut self,
         view: ViewId,
@@ -83,9 +83,11 @@ impl Kernel {
                 if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
                     return Err(LayoutError::InvalidOffer.into());
                 }
+                k.check_owner_update(view, &c.update)?;
                 k.give(view, slot, c.block, c.update.clone(), &c.covers, placing)?;
                 placing = false;
-                k.arena.observations.start = spent;
+                // The candidate's layout is a round of its own, its readers' solve going on after it
+                k.arena.observations.start = spent + 1;
                 let measure = k.measure_trial(slot, node, c.block)?;
                 spent += 1 + k.arena.observations.rounds;
                 let key = k.arena.key(slot);
@@ -103,6 +105,7 @@ impl Kernel {
                     natural,
                     settled,
                     rounds: spent,
+                    carry: FitCarry::default(),
                 };
                 // What nothing reads, under a clearance its height does not move, measures its value at once
                 if !settled && limits.invariant && !k.reads_under(slot) {
@@ -144,10 +147,10 @@ impl Kernel {
             }
             Ok((result, k.arena.observations.inputs_under(&k.arena, slot)))
         })?;
-        let readers: Vec<u32> = inputs.iter().map(|(s, _)| *s).collect();
-        self.arena.observations.carry(inputs);
-        self.restyle_readers(&readers);
-        Ok(result)
+        Ok(FitResult {
+            carry: FitCarry { inputs },
+            ..result
+        })
     }
 
     /// Say that `view`, a fitted owner, ended its host's last fitted transaction unsettled, or settled it (LLP 1123 D7,
@@ -162,6 +165,20 @@ impl Kernel {
             false => self.arena.blocks.fit_unsettled.remove(slot),
         };
         Ok(())
+    }
+
+    /// The readers' inputs a fit's last candidate laid out with taken as the kernel's, as its host publishes that
+    /// candidate, so the publication's layout goes on from them (LLP 1123 D7, "The start and the end"). Readers that
+    /// have gone since are left out.
+    pub fn adopt_fit(&mut self, carry: FitCarry) {
+        let inputs: Vec<_> = (carry.inputs.into_iter())
+            .filter(|(s, _)| self.arena.is_live(*s))
+            .collect();
+        let readers: Vec<u32> = inputs.iter().map(|(s, _)| *s).collect();
+        self.arena.observations.carry(inputs);
+        let captured = crate::kernel::readers::Readers::captured(&mut self.arena, &readers);
+        self.restyle_readers(&readers);
+        self.restyle_readers(&captured);
     }
 
     /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy.
@@ -361,8 +378,14 @@ pub struct FitLimits {
     pub invariant: bool,
 }
 
+/// The readers' inputs a fit's last candidate laid out with, which [`Kernel::adopt_fit`] takes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FitCarry {
+    inputs: Vec<(u32, crate::kernel::observe::Observed)>,
+}
+
 /// What [`Kernel::solve_owner_fit`] answers.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct FitResult {
     /// The last candidate laid out, which the host publishes.
     pub value: f32,
@@ -372,6 +395,8 @@ pub struct FitResult {
     pub settled: bool,
     /// The rounds of D9's twenty-four the fit spent.
     pub rounds: usize,
+    /// The readers' inputs of the candidate laid out last.
+    pub carry: FitCarry,
 }
 
 /// What `Kernel::measure_block` answers: the used size, the border box, and

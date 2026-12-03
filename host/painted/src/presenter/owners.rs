@@ -50,9 +50,16 @@ impl<D: DataSource> Presenter<D> {
                 let shown = sheet
                     .and_then(|at| kernel.node(stack[at]))
                     .and_then(|m| Some((m.key, self.sheet_origin(m.key)?)));
-                // A route in a sheet the stage has not placed yet waits for its place, which its update carries; a shell
-                // with no bars presents no sheet, and lays out the author's box in its page as no owner
-                if sheet.is_some() && (shown.is_none() || !self.stage_presents()) {
+                // A route in a sheet the stage has not placed yet waits for its place, which its update carries. A shell
+                // with no bars presents no sheet: the author's box is laid out in its page as no owner, and a route
+                // pushed inside it is an owner where that box lies
+                let shown = match (sheet, self.stage_presents()) {
+                    (Some(at), false) if at == index => continue,
+                    (Some(at), false) => (kernel.node(stack[at]))
+                        .and_then(|m| Some((m.key, self.sheet_block_origin(m.key)?))),
+                    _ => shown,
+                };
+                if sheet.is_some() && shown.is_none() {
                     continue;
                 }
                 if let Some(update) = self.route_update(*route, split, shown) {
@@ -138,7 +145,12 @@ impl<D: DataSource> Presenter<D> {
                 fixed(given.map(|b| b.height), used.1),
             );
             let sample = self.sheet_sample(route, modal);
-            return Some(sample.update((at.0, sample.viewport - h, w, h), at));
+            // A presented sheet's foot is the page's; a shell with no bars places the author's box where it lies
+            let y = match self.stage_presents() {
+                true => sample.viewport - h,
+                false => at.1,
+            };
+            return Some(sample.update((at.0, y, w, h), at));
         }
         let (x, y, w, h) = match (shown, column) {
             (Some(_), _) => unreachable!("a sheet's route is sampled above"),
@@ -240,6 +252,7 @@ impl<D: DataSource> Presenter<D> {
             if let Err(e) = self.host.layout_unauthored() {
                 self.host.log(e);
             }
+            self.stage_laid_out();
             self.dirty = true;
         }
         self.sync_reach();
@@ -553,8 +566,13 @@ impl SheetSample {
             width: BlockAxis::Is(width),
             height: BlockAxis::AtMost(most + room),
         };
+        // The stage holds the sheet above the keys, so they take nothing of its value (LLP 1123 D7)
+        let update = OwnerUpdate {
+            keyboard: KeyboardReport::Dismissed,
+            ..self.update((x, y, width, height), (x, y))
+        };
         let (update, covers) = match self.owner_layout {
-            true => (self.update((x, y, width, height), (x, y)), Vec::new()),
+            true => (update, Vec::new()),
             false => {
                 let cover = exact_kernel::HostCover::Edges(self.band_at(y));
                 (OwnerUpdate::default(), vec![(route, Some(cover))])

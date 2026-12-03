@@ -48,7 +48,7 @@ mod space;
 pub use space::BlockSpace;
 #[path = "reservation.rs"]
 pub(crate) mod reservation;
-pub use measure::{BlockMeasure, FitCandidate, FitLimits, FitResult};
+pub use measure::{BlockMeasure, FitCandidate, FitCarry, FitLimits, FitResult};
 pub(crate) use placement::{own_offset, root_offset};
 
 /// One axis of a host's containing block.
@@ -522,6 +522,11 @@ impl Blocks {
     /// and left; none for a box that holds no block.
     pub(crate) fn cleared(&self, slot: u32) -> [f32; 4] {
         self.held(slot).map_or([0.0; 4], |b| b.cleared)
+    }
+
+    /// Where `slot`'s block is shown (`Kernel::set_block_space`), for a box that holds one.
+    pub(crate) fn space(&self, slot: u32) -> Option<BlockSpace> {
+        self.held(slot).map(|b| b.space)
     }
 
     /// Where `slot`'s block lay in its parent's space when its root was last published, which

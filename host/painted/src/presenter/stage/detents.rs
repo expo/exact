@@ -99,9 +99,18 @@ pub(crate) fn sheet_span(page_width: f32) -> (f32, f32) {
     ((page_width - width) / 2.0, width)
 }
 
-/// What a sheet's fit read besides its route's content (`Presenter::fit_inputs`).
+/// What a sheet's fit read (`Presenter::fit_inputs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FitInputs(u64);
+
+/// A sheet's fitted value as its last fit left it: the value it publishes, the uncapped value whose stops a terminal
+/// `fit-content` keeps (LLP 1123 D7), and the inputs it was resolved under.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Fitted {
+    pub(super) inputs: FitInputs,
+    pub(super) value: f32,
+    pub(super) natural: f32,
+}
 
 /// Whether `detent` names `fit-content`.
 pub(super) fn fits(detent: Option<&str>) -> bool {
@@ -241,7 +250,7 @@ pub(super) fn fit_bounds(
     lift: f32,
     keyboard_height: f32,
     window_bottom: Option<(f32, f32)>,
-    measured: Option<f32>,
+    measured: Option<(f32, f32)>,
 ) -> FitBounds {
     let unobscured_h = h + (keyboard_height - lift).max(0.0);
     let natural_tallest = (unobscured_h - ceiling).max(1.0);
@@ -254,8 +263,9 @@ pub(super) fn fit_bounds(
     FitBounds {
         natural_tallest,
         natural_foot,
-        natural_fit: measured.map(|c| (c + natural_foot).clamp(1.0, natural_tallest)),
-        display_fit: measured.map(|c| (c + foot.max(lift)).clamp(1.0, tallest)),
+        natural_fit: measured
+            .map(|(_, natural)| (natural + natural_foot).clamp(1.0, natural_tallest)),
+        display_fit: measured.map(|(value, _)| (value + foot.max(lift)).clamp(1.0, tallest)),
     }
 }
 
@@ -280,7 +290,7 @@ pub(super) fn resolve_sheet_stops(
     lift: f32,
     keyboard_height: f32,
     window_bottom: Option<(f32, f32)>,
-    measured: Option<f32>,
+    measured: Option<(f32, f32)>,
 ) -> SheetStops {
     let bounds = fit_bounds(
         h,
@@ -409,7 +419,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// Where a route in the sheet `modal` has its block's origin in the page: the sheet's where the stage presents
     /// sheets, else the box the sheet's own route was laid out in, which a route pushed inside it takes.
-    pub(super) fn sheet_block_origin(&self, modal: NodeKey) -> Option<(f32, f32)> {
+    pub(in crate::presenter) fn sheet_block_origin(&self, modal: NodeKey) -> Option<(f32, f32)> {
         match self.stage_presents() {
             true => self.sheet_origin(modal),
             false => (self.host.kernel().node_by_key(modal))
@@ -574,13 +584,13 @@ impl<D: DataSource> Presenter<D> {
         width: f32,
         tallest: f32,
         (below, room): (f32, f32),
-        kept: Option<(FitInputs, f32)>,
-    ) -> Option<f32> {
+        kept: Option<Fitted>,
+    ) -> Option<(f32, f32, Option<exact_kernel::FitCarry>)> {
         let sample = self.sheet_sample(route, modal);
         let x = self.sheet_span().0;
         let most = (tallest - room).max(0.0);
         let limits = FitLimits {
-            seed: kept.map_or(most, |(_, natural)| natural.min(most)),
+            seed: kept.map_or(most, |k| k.value.min(most)),
             most,
             pixel: 1.0 / self.brush.scale.max(1.0),
             invariant: sample.invariant(),
@@ -592,7 +602,7 @@ impl<D: DataSource> Presenter<D> {
         let settled = fit.as_ref().is_ok_and(|f| f.settled);
         let marked = kernel.set_fit_unsettled(route, !settled);
         match (fit, marked) {
-            (Ok(fit), Ok(())) => Some(fit.natural),
+            (Ok(fit), Ok(())) => Some((fit.value, fit.natural, Some(fit.carry))),
             (fit, marked) => {
                 let why = fit
                     .err()
@@ -602,54 +612,74 @@ impl<D: DataSource> Presenter<D> {
                     "sheet: a fit was refused: {}",
                     why.unwrap_or_default()
                 ));
-                kept.map(|(_, natural)| natural)
+                kept.map(|k| (k.value, k.natural, None))
             }
         }
     }
 
-    /// What a sheet's fit reads besides its route's content, which a commit changes (LLP 1123 D7, "What starts one"):
-    /// the kernel's incarnation and commit epoch, the route and its sheet, the sheet's width, tallest stop and the
-    /// room at its foot, the route's band and the window's environment, keyboard, page and display scale, and the
-    /// owner layout. A layout the stage causes, a drag and the presentation's motion change none of them.
+    /// What a sheet's fit reads (LLP 1123 D7, "What starts one"): its route's content, as the last layout something
+    /// other than the stage caused stands for it (a commit, an image's size, a font, motion), the kernel's incarnation,
+    /// the route and its sheet, the sheet's place across the page, its width, tallest stop, the foot's inset and the
+    /// room shown below, the route's band less a full-size sheet's status-bar overlap, which follows the sheet's own
+    /// top, the window's size, environment, keyboard and status bar, the page, the display scale and the owner
+    /// layout. A layout the stage causes, a drag and the presentation's motion change none of them.
     pub(super) fn fit_inputs(
         &self,
         route: ViewId,
         modal: NodeKey,
         width: f32,
         tallest: f32,
-        below: f32,
+        (below, room): (f32, f32),
     ) -> FitInputs {
         use std::hash::{Hash, Hasher};
         let kernel = self.host.kernel();
-        let (incarnation, epoch, _) = kernel.layout_stamp();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (incarnation, epoch, route, modal, kernel.owner_layout()).hash(&mut hasher);
-        let band = self
-            .host
-            .bars()
-            .bands
-            .get(&route)
-            .copied()
-            .unwrap_or_default();
+        let (incarnation, _, _) = kernel.layout_stamp();
+        (
+            incarnation,
+            self.stage.passes.1,
+            route,
+            modal,
+            kernel.owner_layout(),
+        )
+            .hash(&mut hasher);
+        let bars = self.host.bars();
+        let mut band = bars.bands.get(&route).copied().unwrap_or_default();
+        band[0] -= bars.sheet_top_insets.get(&modal).copied().unwrap_or(0.0);
+        let full_size = (kernel.node_by_key(modal)).is_some_and(|m| sheet_full_size(&m));
         let env = kernel.arena().env();
-        let keyboard = self
-            .window()
-            .map(|w| self.window.keyboard_progress.unwrap_or(w.keyboard[2]));
+        let window = self.window().map_or([0.0; 3], |w| {
+            [
+                w.size.0,
+                w.size.1,
+                self.window.keyboard_progress.unwrap_or(w.keyboard[2]),
+            ]
+        });
         let page = self.page_origin();
         let numbers = [
+            self.sheet_span().0,
             width,
             tallest,
             below,
+            room,
             self.brush.scale,
             page.0,
             page.1,
-            keyboard.unwrap_or(-1.0),
         ];
         (numbers
             .iter()
+            .chain(&window)
             .chain(&band)
-            .chain(&[env.top, env.right, env.bottom, env.left]))
+            .chain(&[self.viewport.0, self.viewport.1]))
+        .chain(&[
+            env.top,
+            env.right,
+            env.bottom,
+            env.left,
+            self.window_status_bar(),
+        ])
         .for_each(|v| v.to_bits().hash(&mut hasher));
+        (full_size, env.cols, env.rows).hash(&mut hasher);
         for r in &env.segments {
             [r.x, r.y, r.width, r.height]
                 .map(f32::to_bits)
@@ -658,13 +688,18 @@ impl<D: DataSource> Presenter<D> {
         FitInputs(hasher.finish())
     }
 
+    /// Note the layout pass the stage's own layout made, which a fit does not read as a change of its content.
+    pub(in crate::presenter) fn stage_laid_out(&mut self) {
+        self.stage.passes.0 = self.host.kernel().layout_stamp().2;
+    }
+
     /// The height of a sheet's allocation, the block its routes are laid out in (LLP 1123 D16): while it enters, the
     /// stop it lands at, so the entrance moves only its drawing; else what shows of it within its stops, which a
     /// detent's drag or glide moves step by step.
     pub(super) fn sheet_allocation_height(&self, sheet: &Sheet) -> f32 {
         let now = self.host.now();
         let dragged = matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, moving, .. }) if *modal == sheet.modal && *moving);
-        let entering = sheet.entrance == Some(sheet.top.start) && sheet.top.moving(now);
+        let entering = sheet.entrance == Some(sheet.top) && sheet.top.moving(now);
         match entering && !dragged {
             true => sheet.heights[sheet.at],
             false => sheet_layout_height(
@@ -682,6 +717,8 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let (_, width) = self.sheet_span();
         let mut blocks: Vec<(ViewId, HostBlock)> = Vec::new();
+        // The sheets placed at their fitted stop, whose last fit's readers' inputs the kernel takes (LLP 1123 D7)
+        let mut adopting: Vec<NodeKey> = Vec::new();
         for (index, route) in stack.iter().enumerate() {
             let Some(sheet_at) = sheet_of(kinds, index) else {
                 continue;
@@ -699,9 +736,13 @@ impl<D: DataSource> Presenter<D> {
                 let h = (self.sheet_allocation_height(sheet) * scale).round() / scale;
                 // At its fitted stop a sheet's block is at most its maximum, its content taking its own height, so a
                 // container unit for height looks further out (D2, D7, D16)
+                let stop = (sheet.heights[sheet.at] * scale).round() / scale;
                 let fitted = (sheet.words.get(sheet.at))
                     .is_some_and(|w| w.iter().any(|w| w == "fit-content"))
-                    && (h - sheet.heights[sheet.at]).abs() < 0.5 / scale;
+                    && (h - stop).abs() < 0.25 / scale;
+                if fitted && index == sheet_at && sheet.carry.is_some() {
+                    adopting.push(sheet.modal);
+                }
                 HostBlock {
                     tactic: Default::default(),
                     width: BlockAxis::Is(width),
@@ -751,15 +792,36 @@ impl<D: DataSource> Presenter<D> {
                 .unwrap_or(false);
         }
         self.stage.blocks = blocks.into_iter().map(|(id, _)| id).collect();
+        for modal in adopting {
+            let sheet = (self.stage.sheets.iter_mut()).find(|s| s.modal == modal);
+            if let Some(carry) = sheet.and_then(|s| s.carry.take()) {
+                self.host.runner_mut().kernel_mut().adopt_fit(carry);
+                changed = true;
+            }
+        }
         // Each sheet's update with its block, before the layout that lays its routes out there, a drag's step with no
-        // commit included, while a block changed or a sheet moves (LLP 1123 D2, D16)
-        if !self.stage.sheets.is_empty() && (changed || self.stage_moving()) {
+        // commit included, whenever a sheet's block or drawn top moved since its updates were last staged (LLP 1123
+        // D2, D16); a shell with no bars presents no sheet
+        let now = self.host.now();
+        let staged: Vec<(NodeKey, f32, f32)> = (self.stage.sheets.iter())
+            .filter(|_| self.stage_presents())
+            .map(|s| {
+                (
+                    s.modal,
+                    self.sheet_allocation_height(s),
+                    self.sheet_top_at(s, now),
+                )
+            })
+            .collect();
+        if staged != self.stage.staged || changed {
             changed |= self.stage_owners();
+            self.stage.staged = staged;
         }
         if changed {
             if let Err(e) = self.host.layout_unauthored() {
                 self.host.log(e);
             }
+            self.stage_laid_out();
             self.sync_reach();
             self.dirty = true;
         }

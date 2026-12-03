@@ -54,8 +54,7 @@ use authored::{keys_above, Authored, Pose, Top};
 pub(in crate::presenter) use detents::sheet_full_size;
 pub use detents::SHEET_HANDLE;
 use detents::{
-    fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, FitInputs,
-    SHEET_CORNER,
+    fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, Fitted, SHEET_CORNER,
 };
 pub(crate) use detents::{sheet_handle, sheet_span};
 use exact_kernel::StyleId;
@@ -111,7 +110,7 @@ impl Curve {
 }
 
 /// A value going from one place to another on the presenter's clock.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Glide {
     from: f32,
     to: f32,
@@ -186,12 +185,15 @@ struct Sheet {
     top: Glide,
     /// What its heights were computed from: a change places it again.
     said: Said,
-    /// When its entrance's glide started, while that glide is its `top`'s:
-    /// its allocation is the stop it lands at until then (LLP 1123 D16).
-    entrance: Option<f64>,
+    /// Its entrance's glide, while that is its `top`: its allocation is the
+    /// stop it lands at until the glide ends (LLP 1123 D16).
+    entrance: Option<Glide>,
     /// Its route's `fit-content` value, uncapped, by the inputs it was
     /// resolved under ([`Presenter::fit_sheet`], `fit_inputs`).
-    measured: Option<(FitInputs, f32)>,
+    measured: Option<Fitted>,
+    /// The readers' inputs its last fit laid its value out with, which the
+    /// kernel takes as the sheet is placed at its fitted stop (LLP 1123 D7).
+    carry: Option<exact_kernel::FitCarry>,
     /// A full-screen route presented above it covers it: it is drawn
     /// beneath that route, as it was, and takes no touch.
     covered: bool,
@@ -292,6 +294,11 @@ pub(super) struct State {
     zooms: Vec<zoom::Source>,
     /// The pairs a pop of the top route flies, with the epoch and top route of `remember_pops`.
     pops: (u64, Option<NodeKey>, Vec<(NodeKey, NodeKey)>),
+    /// The kernel's layout pass after the stage's own last layout, and the last pass of a layout something else
+    /// caused, which a fit reads as a change of its content (`fit_inputs`).
+    passes: (u64, u64),
+    /// Each sheet's block height and drawn top as their owner updates were last staged (`place_sheets`).
+    staged: Vec<(NodeKey, f32, f32)>,
 }
 
 /// What a sheet's heights are computed from: its `navigationDetent`, the
@@ -398,6 +405,11 @@ impl<D: DataSource> Presenter<D> {
         self.stage.top = self.top_of(&stack, &kinds);
         let width = self.sheet_span().1;
         let (h, status, foot) = self.sheet_room();
+        // A layout the stage did not cause, as a commit's, an image's size or a font's does, is a change a fit reads
+        let pass = self.host.kernel().layout_stamp().2;
+        if pass != self.stage.passes.0 {
+            self.stage.passes.1 = pass;
+        }
         let keyboard = self.window().is_some_and(|w| w.keyboard[2] > 0.0);
         // Sheets that went slide out from where they were.
         let gone: Vec<Sheet> = {
@@ -452,26 +464,36 @@ impl<D: DataSource> Presenter<D> {
             let kept = (self.stage.sheets.iter())
                 .find(|s| s.modal == keys[i])
                 .and_then(|s| s.measured);
-            let measured = match presents && fits(detent.as_deref()) {
+            let (measured, carry) = match presents && fits(detent.as_deref()) {
                 // A route that no longer fits is no fitted owner, settled or not
                 false => {
                     let _ =
                         (self.host.runner_mut().kernel_mut()).set_fit_unsettled(stack[i], false);
-                    None
+                    (None, None)
                 }
                 true => {
-                    let inputs = self.fit_inputs(stack[i], keys[i], width, tallest, foot.max(lift));
+                    let inputs =
+                        self.fit_inputs(stack[i], keys[i], width, tallest, (foot, foot.max(lift)));
                     match kept {
-                        Some(m) if m.0 == inputs => Some(m),
-                        _ => (self.fit_sheet(
+                        Some(m) if m.inputs == inputs => (Some(m), None),
+                        _ => match self.fit_sheet(
                             stack[i],
                             keys[i],
                             width,
                             tallest,
                             (foot, foot.max(lift)),
                             kept,
-                        ))
-                        .map(|natural| (inputs, natural)),
+                        ) {
+                            Some((value, natural, carry)) => (
+                                Some(Fitted {
+                                    inputs,
+                                    value,
+                                    natural,
+                                }),
+                                carry,
+                            ),
+                            None => (kept, None),
+                        },
                     }
                 }
             };
@@ -491,7 +513,7 @@ impl<D: DataSource> Presenter<D> {
                 lift,
                 self.window.keyboard,
                 window_bottom,
-                measured.map(|(_, content)| content),
+                measured.map(|m| (m.value, m.natural)),
             );
             let said = (
                 detent.clone(),
@@ -518,6 +540,9 @@ impl<D: DataSource> Presenter<D> {
                     sheet.shown = keys[last];
                     sheet.covered = covered;
                     sheet.measured = measured;
+                    if carry.is_some() || measured.is_none() {
+                        sheet.carry = carry;
+                    }
                     if sheet.reader_dragging
                         && (covered || last + 1 != keys.len() || sheet.said != said)
                     {
@@ -546,6 +571,7 @@ impl<D: DataSource> Presenter<D> {
                         true => Glide::still(to),
                         false => Glide::new(h, to, now, ENTER_MS, Curve::Decelerate),
                     };
+                    let entrance = (!still).then_some(top);
                     self.stage.sheets.push(Sheet {
                         modal: keys[i],
                         shown: keys[last],
@@ -554,9 +580,10 @@ impl<D: DataSource> Presenter<D> {
                         words,
                         at,
                         top,
-                        entrance: (!still).then_some(now),
+                        entrance,
                         said,
                         measured,
+                        carry,
                         reader_dragging: false,
                         handle,
                         full_size,

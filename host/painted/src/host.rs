@@ -1326,6 +1326,10 @@ impl<D: DataSource> Host<D> {
                 .flat_map(|t| t.receipt.created.iter().copied())
                 .collect();
             self.runner.kernel_mut().hold_presented(&created, true);
+            let touched: Vec<exact_kernel::NodeKey> = (receipts.iter())
+                .flat_map(|t| t.receipt.touched.iter().copied())
+                .collect();
+            self.runner.kernel_mut().hold_newly_presented(&touched);
         }
         // A commit that removes, hides or disables a pressed node ends its
         // press at once (LLP 1061 D7 "Timing" item 5).
