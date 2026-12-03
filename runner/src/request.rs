@@ -106,6 +106,8 @@ pub struct Request {
     /// Maximum retained reply bytes for a lane-1 handoff continuation
     /// (`Request::independent`, LLP 1162 D1); `None` keeps the continuation ordered.
     pub independent_continuation: Option<u32>,
+    /// A pull on an already admitted fetch body; it uses the body's handoff window.
+    pub fetch_body_pull: bool,
     /// Whether a continuation is local module/storage work eligible for `RequestClass::Local`.
     pub local: bool,
     /// Portable storage operation; independent of HTTP and native closures.
@@ -314,6 +316,7 @@ impl Request {
             },
             continuation: None,
             independent_continuation: None,
+            fetch_body_pull: false,
             local: false,
             storage: None,
             surface: None,
@@ -464,6 +467,7 @@ impl Request {
             http: HttpScheduling::Ordered,
             continuation: None,
             independent_continuation: None,
+            fetch_body_pull: false,
             local: false,
             storage: None,
             surface: None,
@@ -515,6 +519,7 @@ impl Request {
             http: HttpScheduling::Ordered,
             continuation: None,
             independent_continuation: None,
+            fetch_body_pull: false,
             local: false,
             storage: None,
             surface: None,
@@ -925,22 +930,6 @@ impl Request {
             return Some(why);
         }
         listen.refusal().map(str::to_string)
-    }
-
-    /// Yield to a host-owned executor without inventing a network URL or
-    /// grant, for a source `S` that declares it hands out such work
-    /// ([`crate::HostWork`], LLP 1047.001 D12).
-    ///
-    /// Linked native sources only: continuations do not cross the Rust Wasm
-    /// module seam (`exact-logic-abi`, LLP 1029.000 §3). Portable multi-step
-    /// work chains host requests (`Request::get`/`post`/`stream`/`auth`/`storage`)
-    /// across `answer` and `parse` (see `docs/recipes/web-rust-data.md`).
-    pub fn continuation<S: crate::HostWork + ?Sized>(token: u64) -> Self {
-        Self {
-            continuation: Some(token),
-            local: S::LOCAL,
-            ..Self::get("")
-        }
     }
 }
 

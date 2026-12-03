@@ -141,10 +141,9 @@ pub(crate) fn door(
                 claimed: false,
             },
         );
-        state.requests.push((
-            ticket,
-            Request::continuation::<BodyPull>(ticket).independent(mode.max_bytes()),
-        ));
+        let mut request = Request::continuation::<BodyPull>(ticket).independent(mode.max_bytes());
+        request.fetch_body_pull = true;
+        state.requests.push((ticket, request));
     }
     Ok(None)
 }

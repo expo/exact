@@ -1,6 +1,24 @@
 //! Admission and the bounded ordered fence (LLP 1041 §8.4, LLP 1162 D1).
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Handoff {
+    Independent,
+    FetchBody,
+}
+
+impl Handoff {
+    pub(super) fn of(request: &Request) -> Option<Self> {
+        request
+            .is_independent_continuation()
+            .then_some(if request.fetch_body_pull {
+                Self::FetchBody
+            } else {
+                Self::Independent
+            })
+    }
+}
+
 /// Maximum concurrent lane-1 independent handoff continuations per executor
 /// so leaked person-interactive waits cannot exhaust `COUNTS[1]` (LLP 1162 D1).
 const INDEPENDENT_CONTINUATIONS: usize = 16;
@@ -288,22 +306,23 @@ impl Core {
             } else if one_shot {
                 0
             } else if lane == 1 {
-                if r.request.is_independent_continuation() {
+                if let Some(handoff) = Handoff::of(&r.request) {
                     let in_flight = state.jobs[1]
                         .iter()
-                        .filter(|j| j.request.is_independent_continuation())
+                        .filter(|j| Handoff::of(&j.request) == Some(handoff))
                         .count()
                         + state
                             .running
                             .iter()
-                            .filter(|run| run.independent_continuation)
+                            .filter(|run| run.handoff == Some(handoff))
                             .count();
-                    budget(
-                        "independent continuations",
-                        in_flight,
-                        1,
-                        INDEPENDENT_CONTINUATIONS,
-                    )?;
+                    let (name, limit) = match handoff {
+                        Handoff::Independent => {
+                            ("independent continuations", INDEPENDENT_CONTINUATIONS)
+                        }
+                        Handoff::FetchBody => ("fetch body pulls", response_body::OPEN_BODIES),
+                    };
+                    budget(name, in_flight, 1, limit)?;
                 }
                 budget(
                     "independent requests",
@@ -446,7 +465,7 @@ impl Core {
                 generation: 0,
                 claim: asynch::Claim::None,
                 cached: false,
-                independent_continuation: false,
+                handoff: None,
                 cache_exchange: None,
                 cache_replacing: None,
                 refresh: None,
@@ -518,7 +537,7 @@ impl Core {
                 generation: 0,
                 claim: asynch::Claim::None,
                 cached: false,
-                independent_continuation: false,
+                handoff: None,
                 cache_exchange: None,
                 cache_replacing: cache::replacing(
                     &r.request,

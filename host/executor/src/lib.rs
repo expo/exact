@@ -123,7 +123,7 @@ struct Running {
     /// Who claimed the terminal transition: only its outcome settles it.
     claim: asynch::Claim,
     cached: bool,
-    independent_continuation: bool,
+    handoff: Option<admission::Handoff>,
     cache_exchange: Option<cache::Exchange>,
     cache_barrier: bool,
     cache_replacing: Option<cache::Key>,

@@ -35,6 +35,7 @@ pub(crate) fn request_from_json(text: &str, body: Option<&[u8]>) -> Result<Reque
         },
         continuation: None,
         independent_continuation: None,
+        fetch_body_pull: false,
         local: false,
         storage: None,
         surface: None,

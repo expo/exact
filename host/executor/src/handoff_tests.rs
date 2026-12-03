@@ -375,6 +375,39 @@ fn hand_independent(
 }
 
 #[test]
+fn body_pulls_can_finish_a_full_window_while_independent_handoffs_are_held() {
+    for asynchronous in [false, true] {
+        let (core, _wake) = core(asynchronous);
+        let (handed, replies) = channel();
+        let mut held = Vec::new();
+        for ticket in 1..=16 {
+            hand_independent(&core, ticket, 4096, &handed).unwrap();
+            held.push(replies.recv_timeout(HANG).unwrap());
+        }
+        let pull = |ticket| {
+            let mut req = Request::continuation::<TestWork>(ticket).independent(16 << 10);
+            req.fetch_body_pull = true;
+            let handed = handed.clone();
+            core.run_owned(
+                job(ticket, req),
+                Some(OwnedWork::Later(Box::new(move |reply| {
+                    handed.send((ticket, reply)).unwrap();
+                }))),
+            )
+        };
+        for n in 0..crate::response_body::OPEN_BODIES {
+            pull(100 + n as u64).unwrap();
+            held.push(replies.recv_timeout(HANG).unwrap());
+        }
+        assert!(pull(1000).unwrap_err().contains("fetch body pulls"));
+        assert!(hand_independent(&core, 1001, 4096, &handed)
+            .unwrap_err()
+            .contains("independent continuations"));
+        drop(held);
+    }
+}
+
+#[test]
 fn independent_continuations_bypass_lane_zero_and_never_block_ordered_work() {
     for asynchronous in [false, true] {
         let (core, woke) = core(asynchronous);
