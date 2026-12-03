@@ -107,8 +107,8 @@ The build:
    slot refuses (smaller than the slot, or a glyph with no transparent pixels) fails the build here, before anything
    compiles; and the launch theme in its `background_color` and with its `host.android.launchImage`, where it names
    either, under `app/build/<app>/launch/res/` ([the launch window](#the-devices-colours-llp-1115001-d4));
-2. builds the app's `android/` crate for each selected ABI (arm64 by default) at `host-dev` (`--release`: at `release` with fat
-   LTO, as a production build links, for measuring). The crate is a cdylib whose source is `exact_painted::canvas_jni!(<the data source>, hatches =
+2. builds the app's `android/` crate for each selected ABI (arm64 by default). Development builds use `host-dev`.
+   Release builds use the selected production profile. The crate is a cdylib whose source is `exact_painted::canvas_jni!(<the data source>, hatches =
    crate::exact_hatches())`, with a build script that bakes the plan and calls `contract::native::android_entry`,
    which writes the app's hatches' install (`hatches.rs`), launch list (`launch.rs`) and the plan's uses (`uses.txt`) beside it. Each `app.json` `launch` module must provide `android/launch.rs`; the list runs once before the host boots, with the app's cache directory available. `apps/caltrain/android` is the one to copy for an app whose data is Rust and
    `apps/shelf/android` for one whose data is TypeScript (three files each, and a line in the root `Cargo.toml`'s
@@ -165,19 +165,25 @@ update` once its `app.json` names Android. That verb is `build <app> --apk --ins
 runs the tests, the first screen and the relaunch with screenshots light and dark, without `check`, which this host
 does not observe for yet.
 
-Standard development APKs carry the plan, compatibility document, and any Hermes
-bytecode and module receipt in a separate read-only native image. The host reads
-TypeScript grants and the Canvas 2D roster from that receipt. The bake runs before the host build.
-Cargo watches the generated Rust, and a change confined to the baked data replaces
-only the data image. Android's linker maps it at launch. Each Cargo build unit
-has its own bake. Release builds embed the bake in the Canvas library. An
-authored workspace splits automatically when its build script and library entry
-match the generated shell. A custom build script can opt in with
+Release builds link the bake into the Canvas library by default. To reuse a
+compiled host, pass `--split-bake` to one signed production build, for example
+`bun exact.mjs android --bundle --split-bake`. A signed APK takes
+`--release --split-bake` and `EXACT_UPDATE_TRUST=production`. Use the same
+app directory and Cargo target. When the native inputs match, Cargo reuses the
+host and each signed package carries its own identity and compatibility receipt.
+Changing a variant’s base app ID can still cause a relink.
+
+Standard development APKs and releases built with this flag use a separate
+read-only native image on supported hosts. It contains the plan, compatibility
+document, widget plans and any Hermes bytecode and module receipt. Android maps
+the image at launch. The split can carry bytecode a linked release would discard.
+A generated shell supports this layout, as does an authored workspace with the
+matching build script and library entry. A custom build script can opt in with
 `exact_js_bake::take_android_linked` or `exact_bake::host::take_android_linked` at
-entry and return when it answers true. The `exact_bake` helper takes the names of
-the additional generated Rust files the entry includes. Cargo applies the compiler
-and linker directives from the separate bake and relinks when the native objects
-or archives they name change.
+entry and return when it answers true. The latter helper takes the names of the
+additional generated Rust files the entry includes. Unsupported hosts and builds
+with a supplemental Rust bundle keep the linked layout. Cargo tracks the generated
+Rust and linker inputs and rebuilds the host when they change.
 
 **In a dev loop** (LLP 1122 D4): `bun exact.mjs android --run --url http://127.0.0.1:<port>/`, with the loop
 (`bun exact.mjs web`) running, launches the app following it. By hand: give the launch the loop's page URL as
@@ -1125,9 +1131,9 @@ tabs by the rule and tells the kernel what the bars cover (`HostCover`, the Appl
 
 - the header a top bar replaces takes no room and is neither painted nor hit;
 - the tablist the navigation bar replaces, likewise;
-- each route is inset by the room its bars take: the top app bar's height (`max(64, 28 * font_scale)` dp, or `max(64, 44 * font_scale)` dp with a subtitle) at its top where it has a top bar, and the navigation bar's height at its bottom.
+- under default `viewport-fit="auto"` with a primary navigation root, the document covers the whole window while `env(safe-area-inset-*)` stays `0` and the window safe area is exposed via `var(--exact-safe-area-inset-*)` (LLP 1123 D1). Each route clears the top bar (`status + max(64, 28 * font_scale)` dp, or `status + max(64, 44 * font_scale)` dp with a subtitle), the navigation bar (`gesture + 80` dp), and any system bars or cutouts it reaches, so `-exact-safe-area` can opt individual edges out to run behind them as on iOS.
 
-So the page's content starts under the top bar and ends at the navigation bar, and neither bar is in the page's stream. Both are over it: the top bar at the window's top, reaching under the status bar, whose area is the bar's own colour; the navigation bar at the window's bottom, reaching under the gesture bar. **A keyboard does not move the navigation bar.** It ends the page above itself and covers the bar, as it covers a Material app's, and the room the bar took of the routes goes to nothing while it is covered (`Presenter::fit_bars`).
+So a barred route's content starts under the top bar and ends at the navigation bar, and neither bar is in the page's stream. Both are over it: the top bar at the window's top, reaching under the status bar, whose area is the bar's own colour; the navigation bar at the window's bottom, reaching under the gesture bar. **A keyboard does not move the navigation bar.** It ends the page above itself and covers the bar, as it covers a Material app's, and the room the bar took of the routes goes to nothing while it is covered (`Presenter::fit_bars`).
 
 The title, subtitle, Up arrow, action icons and unselected destinations use the bar element’s own `color`, or black or white on its authored background. An enabled button’s own `color` still wins. On an authored bar background, accent ink below [4.5:1 for text](https://www.w3.org/TR/WCAG22/#contrast-minimum) or [3:1 for symbols](https://www.w3.org/TR/WCAG22/#non-text-contrast) takes the other scheme’s role, then another readable tone of the same hue if needed. On translucent fills, automatic ink uses the window colour behind the band. Set `color` when page content shows through. The ink roles below are defaults.
 

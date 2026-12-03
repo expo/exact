@@ -86,9 +86,12 @@ export function adoptRow(w, f) {
  * element in the tree, and its fields, the page's while it is the innermost
  * active head (document.js, as runner/src/head.rs). */
 export function hd(p, fields) {
-  const t = document.createElement('template');
+  // Adopting, the head's node is the `template` the page serves in its place; a page without one gets it here.
+  const served = Adopt && at(p)?.localName === 'template' ? at(p) : null,
+    t = served ?? document.createElement('template');
   t.$exactTree = true;
-  if (Adopt) p.insertBefore(t, at(p));
+  if (served) p.$n = t.nextSibling;
+  else if (Adopt) p.insertBefore(t, at(p));
   else p.append(t);
   onEnd(head(t, fields, effect, After));
 }
@@ -478,7 +481,9 @@ export function each(p, list, key, row, pure, _region, sh) {
 // edit can (page-checkpoint.js `hear`); a list that changes adopts its own
 // rows still waiting first. A waiting row shows its rendered values, and its
 // bindings take the current ones when it adopts (a structure that no longer
-// matches builds that row afresh).
+// matches builds that row afresh). Only a row of one element can wait: the
+// document does not say where any other row ends until the row is built, so
+// a list of such rows adopts whole, in the boot or in the slice that reaches it.
 const ADOPT_MS = 16,
   SLICE_MS = 8;
 let AdoptBy = Infinity;
@@ -567,7 +572,14 @@ const Waiting = {
 function slice() {
   LazyTask = null;
   const end = performance.now() + SLICE_MS;
-  while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
+  // A row that adopts here adopts the rows of a list inside it until the slice ends; the rest wait for later slices
+  // (rows of one element, as in the boot).
+  AdoptBy = end;
+  try {
+    while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
+  } finally {
+    AdoptBy = Infinity;
+  }
   Paint?.flush();
   if (LazyAt < Lazy.length) LazyTask = post(slice);
   else lazyDone();
@@ -620,8 +632,8 @@ export function mount(f) {
   }
   let built = false;
   // A document whose page links no reader (page-checkpoint.js: its plan renders none) is built afresh, as one
-  // rendered at another location.
-  if (checkpoint().elsewhere || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
+  // rendered at another location or without its named answers.
+  if (checkpoint().afresh || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
     root.textContent = '';
   Adopt = !!(checkpoint().kept && root.firstElementChild);
   // Elapsed time continues from where a render's clock stopped.
@@ -631,11 +643,17 @@ export function mount(f) {
   AdoptBy = performance.now() + ADOPT_MS;
   Booting = true;
   const bootCause = Origin.current ?? Origin.cause();
+  // End the view if its commit is refused after `scope` returns (the list check below, settlement, or its tree
+  // update), before rollback settles and flushes; a throw inside `f` ends its scope in `scope`.
+  const buildView = () => {
+    const view = scope(() => f(root));
+    stood(Object.assign(() => {}, { refused: () => { if (!view.gone) end(view); } }));
+  };
   let booted = Origin.as(bootCause, () =>
     commit(
       () => {
         startLate();
-        scope(() => f(root));
+        buildView();
         for (const p of AdoptedLists) {
           let n = at(p);
           while (n && n.nodeType !== 1) n = n.nextSibling;
@@ -649,11 +667,11 @@ export function mount(f) {
   AdoptedLists.clear();
   Adopt = false;
   AdoptBy = Infinity;
-  if (!built) {
+  if (!built || booted === false) {
     Lazy.length = LazyAt = 0;
     LazyRows.clear();
   }
-  Adopted = adopting && built;
+  Adopted = adopting && built && booted !== false;
   if (!built && adopting) {
     // The document isn't this plan's projection: build afresh (and say so).
     say(`adoption abandoned ${Why}`);
@@ -661,7 +679,7 @@ export function mount(f) {
     booted = Origin.as(bootCause, () =>
       commit(() => {
         startLate();
-        scope(() => f(root));
+        buildView();
         built = true;
       }, 'boot'),
     );

@@ -22,6 +22,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { basename, dirname, isAbsolute, join, normalize, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync, constants } from 'node:zlib';
+import '../../scripts/installed.mjs';
 import { transformSync, parseSync, Visitor } from 'rolldown/utils';
 import { copyGpuCache } from './gpu-cache.mjs';
 import { absent, analyze, planRules, rootOf, tokens as pageTokens, written } from './page-style.mjs';
@@ -35,8 +36,7 @@ import { appDigest, developmentStore } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
 import { copyStaticTreeIfPresent } from '../web/serve.mjs';
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '../..');
+const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 const args = process.argv.slice(2);
 // A path names the app as EXACT_APP_DIR does (scripts/app.mjs resolveApp), so
 // what is made from the name (the module crate under web-js-modules, the
@@ -707,10 +707,10 @@ writeFileSync(resolve(gen, 'main.js'), [
   ...(documents ? ["const page = typeof document === 'object' && document.querySelector('style[data-exact-page]');",
   "const sheet = page && new Promise(r => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = () => { l.sheet.media.mediaText = 'all'; page.remove(); r(); }; l.onerror = r; page.before(l); });",
   // A waiting page's answers past 1 KB are named, not held (LLP 1048.007 D10): the capture script fetched them as it
-  // imported this; the first render waits for them. Ones no longer kept are none: an empty checkpoint at the page's
-  // own location, since a page made per request is served where it was made.
+  // imported this; the first render waits for them. Where they do not come (no longer kept, a failed fetch, a body
+  // that cannot be read) the element stays empty, and the page is built afresh (page-checkpoint.js `read`).
   `const named = typeof document === 'object' && document.querySelector('script[type=\"application/vnd.exact.checkpoint\"]${languages ? '' : '[data-src]'}');`,
-  languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (globalThis.exact?.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null, () => null)).then(t => { named.textContent = t ?? JSON.stringify({ location: location.pathname, time: 0, answers: [] }); });"] : ['const sheet = null, answers = null;']),
+  languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (globalThis.exact?.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null).catch(() => null)).then(t => { if (t) named.textContent = t; });"] : ['const sheet = null, answers = null;']),
   // Agent random streams initialize synchronously in ts-seed.js before app.ts evaluates (LLP 1195.000 D2.5).
   `const seeded = ${production ? 'null' : "agentMode() && new URL(location.href).searchParams.has('failFetch') ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null"};`,
   // The language deadline bounds the waits, not the one-time work, which then has its own task with the sheets there are.
@@ -743,12 +743,13 @@ writeFileSync(resolve(gen, 'main.js'), [
   // being fetched when it asks. A document that waited for the reader (no preload in its head) prepares them the same
   // way.
   // `prepareChunks`, below, writes their names here as Rolldown renders the entry.
-  `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, ${args.includes('--inline') ? 'document.baseURI' : 'import.meta.url'}).href }));`,
+  `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href }));`,
 ].join('\n'));
-for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'canvas-capture.js', 'list.js', 'list-text.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
-const checkpointSource = readFileSync(resolve(here, 'page-checkpoint.js'), 'utf8'), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';";
-if (!checkpointSource.includes(checkpointFaultImport)) throw new Error('page-checkpoint.js no longer imports checkpointFaults');
-writeFileSync(resolve(gen, 'page-checkpoint.js'), localImports(production ? checkpointSource.replace(checkpointFaultImport, 'const checkpointFaults = () => [];') : checkpointSource));
+for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'canvas-capture.js', 'list.js', 'list-slack.js', 'list-text.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
+const checkpointSource = readFileSync(resolve(here, 'page-checkpoint.js'), 'utf8'), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';", checkpointModule = 'const PAGE_MODULE = true;';
+for (const [line, what] of [[checkpointFaultImport, 'imports checkpointFaults'], [checkpointModule, 'says whether the app has a page module']]) if (!checkpointSource.includes(line)) throw new Error(`page-checkpoint.js no longer ${what}`);
+// A plan with no page module links no `replay` (page-checkpoint.js), which marks an early act's copy for one.
+writeFileSync(resolve(gen, 'page-checkpoint.js'), localImports((production ? checkpointSource.replace(checkpointFaultImport, 'const checkpointFaults = () => [];') : checkpointSource).replace(checkpointModule, `const PAGE_MODULE = ${pageModules};`)));
 // Code other than the compiled plan and Exact's own that writes inside #exact-root, where the page has any: it may
 // write any element, so the page keeps all that the plan alone would leave out.
 const otherWriter = pageModules ? 'its page module (modules/web/index.js), which hatches go through,'
@@ -857,7 +858,7 @@ let admission = readFileSync(resolve(here, 'admission.js'), 'utf8');
 if (siteBase !== '/') admission = admission.replace('new URL(String(input), globalThis.location?.href)',
   `new URL(String(input).slice(1), globalThis.document?.baseURI ?? new URL(${JSON.stringify(siteBase)}, globalThis.location?.href))`);
 const stubbed = [
-  ["import { answeredFetch, countFault, delayFixture, faultMessage, matchFault } from '../web/faults.js';", "const matchFault = () => false, countFault = () => {}, delayFixture = () => {}, faultMessage = () => '', answeredFetch = () => null;"],
+  ["import { answeredFetch, countFault, countHoldTimeout, delayFixture, faultMessage, matchFault, matchHold, parkFetch } from '../web/faults.js';", "const matchFault = () => false, matchHold = () => false, parkFetch = () => {}, countFault = () => {}, countHoldTimeout = () => {}, delayFixture = () => {}, faultMessage = () => '', answeredFetch = () => null;"],
   ["import { redirectFor, reachRefusal, UNATTRIBUTED } from '../web/address-space.js';", "const redirectFor = (origin, redirect) => redirect, reachRefusal = () => null, UNATTRIBUTED = 'unattributed';"],
 ].reduce((text, [line, stub]) => {
   if (!admission.includes(line)) throw new Error(`host/web-js/admission.js: build.mjs replaces a line it no longer has: ${line}`);
@@ -996,31 +997,28 @@ if (!production) for (const f of readdirSync(gen).filter(f => f.endsWith('.js'))
   const code = readFileSync(resolve(gen, f), 'utf8'), scoped = developmentStore(code, realpathSync(appDir), selected.variant?.name);
   if (scoped !== code) writeFileSync(resolve(gen, f), scoped);
 }
-// A build that renders nothing (the dev loop's) makes no server bundle. Pages render
-// with the app's native render entry where it has one (`<app>-render`, in an authored
-// crate), else under Bun (LLP 1153 D3.5).
+// A build that renders nothing (the dev loop's) makes no server bundle. Pages render with the app's native render
+// entry where it has one (`<app>-render`, in an authored crate), else under Bun (LLP 1153 D3.5).
 const renderBin = `${app}-render`;
 const renderAt = webRendererHost(appDir, renderBin);
 const how = opt('--render') ?? (renderAt ? 'rust' : 'js');
 if (siteBase !== '/' && how === 'rust') throw new Error('host.web.base: the Rust renderer requires /; use --render js or --render none');
-// Inject only into the app's module graph (the capture, under gen), never
-// the copied host runtime. Oxc resolves lexical bindings, so an authored
-// local `fetch` stays local.
+// Inject only into the app's module graph (the capture, under gen), never the copied host runtime. Oxc resolves
+// lexical bindings, so an authored local `fetch` stays local.
 const generatedRoots = [gen, realpathSync(gen)];
 const inside = (path, root) => { const child = relative(root, path); return child === '' || !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep); };
-// Both bundles lower `async` so an answer's context survives its awaits
-// (`asyncContext`, LLP 1133.002 D14). Rolldown supplies every helper the lowering emits.
-// A native module's web implementation is the page's, as an app's own page module is.
+const ownGeneratedModule = id => isAbsolute(id) && !inside(id, tsStage) && generatedRoots.some(root => inside(id, root));
+// Both bundles lower `async` so an answer's context survives its awaits (`asyncContext`, LLP 1133.002 D14). Rolldown supplies
+// every helper the lowering emits. A native module's web implementation is the page's, as an app's own page module is.
 const implementationRoots = [...webImplementations(appDir, moduleFlag.extensions).values()].map(at => dirname(realpathSync(at)));
 const scopedModule = (code, id) => {
   if (!ts || !isAbsolute(id) || !/\.[cm]?[jt]sx?$/.test(id)) return null;
-  if (!inside(id, tsStage) && generatedRoots.some(root => inside(id, root))) return null;
+  if (ownGeneratedModule(id)) return null;
   if (implementationRoots.some(root => inside(id, root) || inside(realpathSync(id), root))) return null;
-  // And ts-fetch.js's bindings: the clock and Math.random refused by name
-  // (LLP 1027.000 D3), an answer's own timers (D1) with every other timer
-  // refused, the scheduler's yield (LLP 1141.001 D10), the browser's own
-  // I/O refused, as the wasm target's realm refuses it, and code from a
-  // string, which throws as on Hermes (`eval`, which no import may bind, is imported under a fresh name below).
+  // And ts-fetch.js's bindings: the clock and Math.random refused by name (LLP 1027.000 D3), an answer's own timers
+  // (D1) with every other timer refused, the scheduler's yield (LLP 1141.001 D10), the browser's own I/O refused,
+  // as the wasm target's realm refuses it, and code from a string, which throws as on Hermes (`eval`, which no
+  // import may bind, is imported under a fresh name below).
   const bound = ['fetch', 'Date', 'Math', 'Intl', 'setTimeout', 'setInterval', 'requestAnimationFrame', 'requestIdleCallback',
     'clearTimeout', 'clearInterval', 'cancelAnimationFrame', 'cancelIdleCallback', 'performance', 'scheduler', 'process', 'crypto', 'AbortSignal',
     'Function', 'Promise', 'queueMicrotask', 'Response', 'exactHost', 'exactProcess'];
@@ -1055,8 +1053,11 @@ const optionalHookWarning = (id, message) => generatedRoots.some(root => id === 
   && /Import ["`](?:kept|overlay|tools)["`] will always be undefined because there is no matching export/.test(message);
 const { rolldown, RolldownMagicString } = await import('rolldown');
 const scopedPlugins = () => [...(replay ? [replay.rolldown] : []),
-  { name: 'exact-mounts', resolveId: (source, importer) => mounted(source, importer),
-    load: production ? productionManifestImports(appDir) : undefined },
+  { name: 'exact-mounts', resolveId: (source, importer) => mounted(source, importer), load: production ? productionManifestImports(appDir) : undefined },
+  // Under an `--out` inside the app, the nearest package.json to Exact's modules is the app's, whose `"sideEffects": false`
+  // would drop each one a bundle imports only to run (ts-link.js). A hook's `true` has Rolldown read the module's own
+  // statements whatever a package says; `treeshake.moduleSideEffects` would also hold one imported and unused (faults.js).
+  { name: 'exact-own-effects', transform: (_code, id) => ownGeneratedModule(id) ? { moduleSideEffects: true } : null },
   { name: 'source-grants', transform: scopedModule }, asyncContext()];
 const onLog = (level, log) => {
   if (level === 'warn' && log.code === 'IMPORT_IS_UNDEFINED' && optionalHookWarning(log.id, log.message)) return;
@@ -1239,13 +1240,10 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
     seen.add(id);
     return (getModuleInfo(id)?.importers ?? []).some(parent => fromData(parent, getModuleInfo, seen));
   };
-  // The entry leads with V8's explicit compile hint (LLP 1071 §7, generated
-  // code at scale): Chrome compiles every function in it eagerly, and a
-  // module it fetches (not `--inline`'s) as it streams in, on a background
-  // thread, not each on the main thread at its first call, as a large
-  // app's mount calls most of them (the Bluesky
-  // clone's release page: runtime up at 1.7–1.9 s, 0.5 s with it; ~23 MB
-  // more heap). Other browsers read a comment.
+  // The entry leads with V8's explicit compile hint (LLP 1071 §7, generated code at scale): Chrome compiles every
+  // function in it eagerly, and a module it fetches (not `--inline`'s) as it streams in, on a background thread, not
+  // each on the main thread at its first call, as a large app's mount calls most of them (the Bluesky clone's release
+  // page: runtime up at 1.7–1.9 s, 0.5 s with it; ~23 MB more heap). Other browsers read a comment.
   const built = await b.write({ dir: out, format: 'esm', minify: true,
     ...(sizes ? { sourcemap: 'hidden', sourcemapExcludeSources: true, plugins: [{ name: 'exact-launch-sizes', generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk') {
@@ -1255,7 +1253,9 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
     } }] } : {}), comments: false, entryFileNames: 'app-[hash].js', chunkFileNames: '[name]-[hash].js',
     // The seam's chunk too (LLP 1047.003 D6): a page loads it to answer at once.
     postBanner: (chunk) => chunk.isEntry || chunk.moduleIds.includes(resolve(gen, 'ts-data.js')) ? '//# allFunctionsCalledOnLoad' : undefined,
-    ...(devReload && ts ? { manualChunks: (id, { getModuleInfo }) => fromData(id, getModuleInfo) ? 'dev-data' : undefined } : {}) });
+    // An `--inline` build is one bundle: its page holds the entry, so a chunk that imported the entry's file would run
+    // the app a second time. A development reload's logic revision is then the whole entry's bytes.
+    ...(args.includes('--inline') ? { codeSplitting: false } : devReload && ts ? { manualChunks: (id, { getModuleInfo }) => fromData(id, getModuleInfo) ? 'dev-data' : undefined } : {}) });
   if (devReload && ts) for (const chunk of built.output.filter(file => file.type === 'chunk' && Object.keys(file.modules).includes(pageAppTs))) {
     devLogic.push(['typescript', createHash('sha256').update(readFileSync(resolve(out, chunk.fileName))).digest('hex')]);
   }

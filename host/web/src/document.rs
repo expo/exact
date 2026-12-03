@@ -35,9 +35,6 @@ mod assets;
 pub use assets::nodes::{plan_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
-#[path = "document_safe_area.rs"]
-pub mod safe_area;
-
 #[path = "document_url.rs"]
 mod document_url;
 pub use document_url::{frame_app_source, frame_navigable, navigable};
@@ -759,7 +756,10 @@ impl<S: Source> Walk<'_, '_, S> {
         let node = src.facts(id).expect("the runner's tree names live views");
         let above = up.and_then(|u| src.facts(u));
         if node.node_type.is_metadata() {
-            // The page's `<head>`, never an element (as the live host).
+            // The page's `<head>`, never an element (as the live host). The JavaScript runtime keeps its place
+            // in the tree with an empty `template` (mount.js `hd`), which its document carries.
+            let place = "<template></template>";
+            self.out += self.anchors.as_ref().map_or("", |_| place);
             return Ok(());
         }
         let refuse = |reason: &str| DocumentError {
@@ -1059,7 +1059,7 @@ impl<S: Source> Walk<'_, '_, S> {
             attrs.push(("data-exact-media".into(), Some(media_id.to_string())));
         }
         if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
-            tables.mark(site.0, &mut attrs);
+            tables.write(site.0, &node, &mut attrs, &mut style);
         }
         if element == "img" {
             attrs.push(("decoding".into(), Some("async".into())));

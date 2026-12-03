@@ -56,6 +56,7 @@ pub struct Bridge<D: DataSource> {
     parked: std::collections::BTreeMap<u64, exact_runner::RequestOut>,
     /// The session's wake, which an archive with no executor calls itself.
     wake: Option<(crate::executor::WakeFn, *mut c_void)>,
+    no_io_waker: Option<without_io::NoIoWaker>,
     launch: Option<String>,
     /// Whether motion an author's commit begins waits for the first presented
     /// frame (LLP 1003.001 D7): every host booted here takes it.
@@ -126,6 +127,7 @@ impl<D: DataSource> Bridge<D> {
             delivery: None,
             parked: std::collections::BTreeMap::new(),
             wake: None,
+            no_io_waker: None,
             launch: None,
             start_on_frame: false,
             app_module: None,
@@ -343,7 +345,8 @@ impl<D: DataSource> Bridge<D> {
                 x.notify();
             }
             presenter.presences(h.runner_mut().take_presence_asks_json());
-            h.runner_mut().publish_sockets(|batch| x.socket(batch)); // LLP 1016.000 D7
+            h.runner_mut()
+                .publish_sockets(|batch| x.socket(batch), |t, k, m| x.fail_socket(t, k, m)); // LLP 1016.000 D7
             presenter.prepend_to(s);
         }
     }
@@ -899,6 +902,9 @@ impl<D: DataSource> Bridge<D> {
                 executor.set_app_roots(roots);
             }
             candidate.host.listen_io(&**executor, self.document_owner);
+            self.no_io_waker = None;
+        } else {
+            self.listen_without_io(&mut candidate.host, &candidate.hooks);
         }
         self.presenter_hooks(&mut candidate.host, &candidate.hooks);
         self.wake = candidate.hooks.wake.map(|w| (w, candidate.hooks.wake_ctx));

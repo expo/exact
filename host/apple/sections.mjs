@@ -15,28 +15,110 @@ export const LINKED_SECTIONS = { plan: '__exact_plan', compat: '__exact_compat',
  * a repack base links them with room, so a repack can write another app's (reserveEntitlements). */
 export const ENTITLEMENTS_SECTION = { entitlements: '__entitlements' };
 const FILES = { plan: 'app.plan', compat: 'compat.json', bytecode: 'app.hbc' };
-const MH_MAGIC_64 = 0xfeedfacf, LC_SYMTAB = 0x2, LC_SEGMENT_64 = 0x19, LC_UUID = 0x1b, LC_CODE_SIGNATURE = 0x1d;
+const MH_MAGIC = 0xfeedface, MH_MAGIC_64 = 0xfeedfacf, FAT_MAGIC = 0xcafebabe, FAT_MAGIC_64 = 0xcafebabf;
+const CPU_SUBTYPE_MASK = 0x00ffffff;
+const LC_SYMTAB = 0x2, LC_SEGMENT_64 = 0x19, LC_UUID = 0x1b, LC_CODE_SIGNATURE = 0x1d;
+const MAX_FAT_SLICES = 16;
 
-/** Read the UUID of a thin Mach-O or replace it after checking its old UUID. */
-export function machoUuid(path, expected, replacement) {
-  const fd = openSync(path, replacement ? 'r+' : 'r');
-  try {
+function readSliceDescriptors(fd, path, fileSize) {
+  if (fileSize < 28) throw new Error(`${path}: not a Mach-O binary`);
+  const head = Buffer.alloc(8);
+  if (readSync(fd, head, 0, 8, 0) !== 8) throw new Error(`${path}: truncated Mach-O header`);
+  const fatMagic = head.readUInt32BE(0);
+  if (fatMagic !== FAT_MAGIC && fatMagic !== FAT_MAGIC_64) return [{ offset: 0, size: fileSize }];
+  const count = head.readUInt32BE(4), width = fatMagic === FAT_MAGIC_64 ? 32 : 20;
+  const headerEnd = 8 + count * width;
+  if (!count || count > MAX_FAT_SLICES || headerEnd > fileSize) {
+    throw new Error(`${path}: invalid universal Mach-O slice count`);
+  }
+  const table = Buffer.alloc(count * width);
+  if (readSync(fd, table, 0, table.length, 8) !== table.length) {
+    throw new Error(`${path}: truncated universal Mach-O header`);
+  }
+  const slices = [];
+  for (let i = 0; i < count; i++) {
+    const at = i * width;
+    const offset = width === 32 ? Number(table.readBigUInt64BE(at + 8)) : table.readUInt32BE(at + 8);
+    const size = width === 32 ? Number(table.readBigUInt64BE(at + 16)) : table.readUInt32BE(at + 12);
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < headerEnd || size < 28 || offset + size > fileSize) {
+      throw new Error(`${path}: universal Mach-O slice ${i} runs past file`);
+    }
+    slices.push({ offset, size });
+  }
+  return slices;
+}
+
+function readSliceUuids(fd, path) {
+  const fileSize = fstatSync(fd).size;
+  const descriptors = readSliceDescriptors(fd, path, fileSize);
+  const slices = new Map();
+  for (const { offset, size } of descriptors) {
     const head = Buffer.alloc(32);
-    if (readSync(fd, head, 0, head.length, 0) !== head.length || head.readUInt32LE(0) !== MH_MAGIC_64)
-      throw new Error(`${path}: expected a thin 64-bit Mach-O`);
-    const length = 32 + head.readUInt32LE(20);
-    if (length > fstatSync(fd).size) throw new Error(`${path}: truncated Mach-O commands`);
+    const headRead = readSync(fd, head, 0, Math.min(32, size), offset);
+    if (headRead < 28) throw new Error(`${path}: truncated Mach-O header`);
+    const magic = head.readUInt32LE(0);
+    const headerSize = magic === MH_MAGIC_64 ? 32 : magic === MH_MAGIC ? 28 : 0;
+    if (!headerSize || headRead < headerSize) throw new Error(`${path}: expected a little-endian Mach-O`);
+    const cputype = head.readUInt32LE(4), cpusubtype = head.readUInt32LE(8) & CPU_SUBTYPE_MASK;
+    const ncmds = head.readUInt32LE(16), sizeofcmds = head.readUInt32LE(20);
+    const length = headerSize + sizeofcmds;
+    if (length > size) throw new Error(`${path}: truncated Mach-O commands`);
     const commands = Buffer.alloc(length);
-    if (readSync(fd, commands, 0, commands.length, 0) !== commands.length)
+    if (readSync(fd, commands, 0, length, offset) !== length) {
       throw new Error(`${path}: truncated Mach-O commands`);
-    const at = loadCommand(commands, LC_UUID);
-    if (at === null || at + 24 > commands.length || commands.readUInt32LE(at + 4) !== 24)
-      throw new Error(`${path}: missing Mach-O UUID`);
-    const uuid = commands.subarray(at + 8, at + 24);
-    if (expected && !uuid.equals(expected)) throw new Error(`${path}: dSYM UUID does not match the base binary`);
-    if (replacement) writeSync(fd, replacement, 0, 16, at + 8);
-    return uuid;
+    }
+    let uuidAt = null;
+    for (let i = 0, at = headerSize; i < ncmds; i++) {
+      if (at + 8 > length) throw new Error(`${path}: truncated Mach-O load command`);
+      const cmd = commands.readUInt32LE(at), cmdSize = commands.readUInt32LE(at + 4);
+      if (cmdSize < 8 || at + cmdSize > length) throw new Error(`${path}: invalid Mach-O load command size`);
+      if (cmd === LC_UUID) {
+        if (uuidAt !== null || cmdSize !== 24) throw new Error(`${path}: invalid Mach-O UUID command`);
+        uuidAt = at;
+      }
+      at += cmdSize;
+    }
+    if (uuidAt === null) throw new Error(`${path}: missing Mach-O UUID`);
+    const arch = `${cputype}:${cpusubtype}`;
+    if (slices.has(arch)) throw new Error(`${path}: duplicate Mach-O architecture ${arch}`);
+    slices.set(arch, { uuid: Buffer.from(commands.subarray(uuidAt + 8, uuidAt + 24)), fileOffset: offset + uuidAt + 8 });
+  }
+  return slices;
+}
+
+/** Read the Mach-O UUID of every architecture slice in a thin or universal Mach-O, keyed by `cputype:subtype`. */
+export function machoUuids(path) {
+  const fd = openSync(path, 'r');
+  try {
+    return new Map([...readSliceUuids(fd, path)].map(([arch, { uuid }]) => [arch, uuid]));
   } finally { closeSync(fd); }
+}
+
+/** Verify that a thin or universal dSYM's per-architecture UUIDs match `base`, then update only slices whose UUIDs
+ * changed in `binary` while preserving every unchanged slice untouched. */
+export function syncMachoUuids(image, base, binary) {
+  const baseMap = machoUuids(base), binaryMap = machoUuids(binary);
+  if (baseMap.size !== binaryMap.size || [...baseMap.keys()].some(arch => !binaryMap.has(arch))) {
+    throw new Error(`${binary}: Mach-O architectures do not match ${base}`);
+  }
+  const fd = openSync(image, 'r');
+  let dsymMap;
+  try { dsymMap = readSliceUuids(fd, image); }
+  finally { closeSync(fd); }
+  if (dsymMap.size !== baseMap.size || [...baseMap.keys()].some(arch => !dsymMap.has(arch))) {
+    throw new Error(`${image}: dSYM architectures do not match the base binary`);
+  }
+  const writes = [];
+  for (const [arch, baseUuid] of baseMap) {
+    const dsym = dsymMap.get(arch), targetUuid = binaryMap.get(arch);
+    if (!dsym.uuid.equals(baseUuid)) throw new Error(`${image}: dSYM UUID does not match the base binary`);
+    if (!targetUuid.equals(baseUuid)) writes.push([dsym.fileOffset, targetUuid]);
+  }
+  if (!writes.length) return;
+  const writable = openSync(image, 'r+');
+  try {
+    for (const [at, uuid] of writes) writeSync(writable, uuid, 0, 16, at);
+  } finally { closeSync(writable); }
 }
 
 /** The room a section is linked with: twice its bytes, and never less than twice `minimum`, in 16 KiB pages. Every
@@ -173,32 +255,42 @@ export function fitLinkedSections(executable, contents, { renewUuid = false, uui
 export function occurrencesOutsideLinked(executable, text, { allowLinked = true } = {}) {
   const bytes = readFileSync(executable), needle = Buffer.from(text, 'utf8');
   if (!needle.length) return 0;
-  if (bytes.length < 32 || bytes.readUInt32LE(0) !== MH_MAGIC_64) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
-  const commands = bytes.subarray(0, 32 + bytes.readUInt32LE(20));
-  // The entitlements too: a simulator repack writes them again (repack.mjs --simulator).
-  const skip = allowLinked ? textSections(commands).filter(s => [...Object.values(LINKED_SECTIONS), ...Object.values(ENTITLEMENTS_SECTION)].includes(s.name)).map(s => [s.offset, s.offset + s.room]) : [];
-  const signature = loadCommand(commands, LC_CODE_SIGNATURE);
-  if (signature !== null) { const off = commands.readUInt32LE(signature + 8); skip.push([off, off + commands.readUInt32LE(signature + 12)]); }
-  const { debug, named } = symbolStrings(bytes, commands);
+  const slices = machoSlices(executable, bytes);
+  if (allowLinked && slices.length > 1) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
   const within = (ranges, at) => ranges.some(([from, to]) => at >= from && at + needle.length <= to);
   let count = 0;
-  for (let at = bytes.indexOf(needle); at !== -1; at = bytes.indexOf(needle, at + 1)) {
-    if (within(skip, at)) continue;
-    if (within(debug, at) && !named.some(([from, to]) => at < to && at + needle.length > from)) continue;
-    count++;
+  for (const slice of slices) {
+    if (slice.length < 28) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
+    const magic = slice.readUInt32LE(0);
+    const headerSize = magic === MH_MAGIC_64 ? 32 : (!allowLinked && magic === MH_MAGIC ? 28 : 0);
+    if (!headerSize || slice.length < headerSize) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
+    const cmdEnd = headerSize + slice.readUInt32LE(20);
+    if (cmdEnd > slice.length) throw new Error(`${executable}: Mach-O load commands run past slice`);
+    const commands = slice.subarray(0, cmdEnd);
+    // The entitlements too: a simulator repack writes them again (repack.mjs --simulator).
+    const skip = allowLinked ? textSections(commands).filter(s => [...Object.values(LINKED_SECTIONS), ...Object.values(ENTITLEMENTS_SECTION)].includes(s.name)).map(s => [s.offset, s.offset + s.room]) : [];
+    const signature = loadCommand(commands, LC_CODE_SIGNATURE, headerSize);
+    if (signature !== null) { const off = commands.readUInt32LE(signature + 8); skip.push([off, off + commands.readUInt32LE(signature + 12)]); }
+    const { debug, named } = symbolStrings(slice, commands, headerSize);
+    for (let at = slice.indexOf(needle); at !== -1; at = slice.indexOf(needle, at + 1)) {
+      if (within(skip, at)) continue;
+      if (within(debug, at) && !named.some(([from, to]) => at < to && at + needle.length > from)) continue;
+      count++;
+    }
   }
   return count;
 }
 
 /** The string table's strings (file ranges, to their NUL) that debug symbols (stabs: n_type & N_STAB) name, and those
  * every other symbol names. */
-function symbolStrings(bytes, commands) {
-  const symtab = loadCommand(commands, LC_SYMTAB), debug = [], named = [];
+function symbolStrings(bytes, commands, headerSize = 32) {
+  const symtab = loadCommand(commands, LC_SYMTAB, headerSize), debug = [], named = [];
   if (symtab === null) return { debug, named };
+  const entrySize = headerSize === 32 ? 16 : 12;
   const symoff = commands.readUInt32LE(symtab + 8), nsyms = commands.readUInt32LE(symtab + 12);
   const stroff = commands.readUInt32LE(symtab + 16), strsize = commands.readUInt32LE(symtab + 20);
-  for (let i = 0; i < nsyms && symoff + i * 16 + 16 <= bytes.length; i++) {
-    const strx = bytes.readUInt32LE(symoff + i * 16), type = bytes[symoff + i * 16 + 4];
+  for (let i = 0; i < nsyms && symoff + i * entrySize + entrySize <= bytes.length; i++) {
+    const strx = bytes.readUInt32LE(symoff + i * entrySize), type = bytes[symoff + i * entrySize + 4];
     if (!strx || strx >= strsize) continue;
     const from = stroff + strx, end = bytes.indexOf(0, from), to = end === -1 || end > stroff + strsize ? stroff + strsize : end;
     (type & 0xe0 ? debug : named).push([from, to]);
@@ -207,8 +299,31 @@ function symbolStrings(bytes, commands) {
 }
 
 /** The offset of the first load command `cmd` in a Mach-O's header bytes, or null. */
-function loadCommand(bytes, cmd) {
-  let at = 32;
-  for (let i = 0, n = bytes.readUInt32LE(16); i < n; i++) { if (bytes.readUInt32LE(at) === cmd) return at; at += bytes.readUInt32LE(at + 4); }
+function loadCommand(bytes, cmd, headerSize = 32) {
+  let at = headerSize;
+  for (let i = 0, n = bytes.readUInt32LE(16); i < n; i++) {
+    if (at + 8 > bytes.length) return null;
+    const size = bytes.readUInt32LE(at + 4);
+    if (size < 8 || at + size > bytes.length) return null;
+    if (bytes.readUInt32LE(at) === cmd) return at;
+    at += size;
+  }
   return null;
+}
+function machoSlices(path, bytes) {
+  if (bytes.length < 4) throw new Error(`${path}: not a Mach-O binary`);
+  const magic = bytes.readUInt32BE(0);
+  if (magic !== FAT_MAGIC && magic !== FAT_MAGIC_64) return [bytes];
+  if (bytes.length < 8) throw new Error(`${path}: truncated universal Mach-O header`);
+  const count = bytes.readUInt32BE(4), width = magic === FAT_MAGIC_64 ? 32 : 20;
+  if (!count || count > MAX_FAT_SLICES || 8 + count * width > bytes.length) throw new Error(`${path}: invalid universal Mach-O slice count`);
+  return Array.from({ length: count }, (_, i) => {
+    const at = 8 + i * width;
+    const offset = width === 32 ? Number(bytes.readBigUInt64BE(at + 8)) : bytes.readUInt32BE(at + 8);
+    const size = width === 32 ? Number(bytes.readBigUInt64BE(at + 16)) : bytes.readUInt32BE(at + 12);
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < 8 + count * width || offset + size > bytes.length) {
+      throw new Error(`${path}: universal Mach-O slice ${i} runs past file`);
+    }
+    return bytes.subarray(offset, offset + size);
+  });
 }

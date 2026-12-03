@@ -79,6 +79,7 @@ public final class Agent {
         // from launch (`Agent.systemAppearance`). Reduced motion and
         // transparency start at no-preference (`DisplayPreferences.agent`).
         #if os(iOS) || os(tvOS)
+        _ = KeyboardMotion.shared // an attached agent is made with no `startSocket`
         if ExactEnv.agentMode { systemScheme(dark: false) }
         #endif
     }
@@ -484,6 +485,8 @@ public final class Agent {
         case "midi": emit(tagged(midi(req)))
         case "prefer" where (req["faults"] as? [String: Any])?["dropStream"] != nil:
             emit(tagged(dropStream(line)))
+        case "prefer" where (req["faults"] as? [String: Any])?["release"] != nil:
+            emit(tagged(releaseFetch(line)))
         case "prefer" where req["faults"] == nil: emit(tagged(prefer(req)))
         case "screenshot": emit(tagged(screenshot(req)))
         // What is wrong with the presented screen, as observations the driver judges (LLP 1116.003 D8).
@@ -649,7 +652,7 @@ public final class Agent {
     /// empty, is a fixed mark whatever its length — the runner's
     /// `agent::MASKED`, by its rule (`agent::shown_value`).
     static func shownValue(_ value: String, of v: NodeView) -> String {
-        v.props["type"] == "password" && v.kind != "textarea" && !value.isEmpty ? "•••" : value
+        v.isPasswordField && !value.isEmpty ? "•••" : value
     }
 
     /// A field's or a text area's row with its editor's text as its `value`,
@@ -729,6 +732,16 @@ public final class Agent {
         session.apply(batch)
         if let error = batch.error { return ["error": error] }
         return ["dropped": true]
+    }
+
+    private func releaseFetch(_ line: String) -> [String: Any] {
+        let runtime = session.runtime
+        let batch = runtime.on(layout: true) { runtime.read(exact_agent(runtime.rt, runtime.write(line))) }
+        if batch.held { return ["error": "release fetch: the runtime is held"] }
+        session.apply(batch)
+        if let error = batch.error { return ["error": error] }
+        let raw = Data(session.agent("{\"op\":\"prefer\",\"faults\":{}}").utf8)
+        return (try? JSONSerialization.jsonObject(with: raw) as? [String: Any]) ?? ["faults": []]
     }
 
     /// `prefer extension` (LLP 1124 D7) and `prefer permission` (LLP

@@ -1,23 +1,20 @@
-import { bindGpuProduct, bakeSelection, appCrateName, gpuModules, packageGpuInputs, packageGpuManifest, gpuView, joinMetadata, joinsGpu, settleShells } from './app-shells.mjs';
+import { bindGpuProduct, bakeSelection, appCrateName, generatedPin, gpuModules, packageGpuInputs, packageGpuManifest, gpuView, joinMetadata, joinsGpu, settleShells } from './app-shells.mjs';
 export { bindGpuProduct, bakeSelection, gpuModules } from './app-shells.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
-import { refreshCargoRustBindings, usesWasmGetrandom } from './cargo-dep-info.mjs';
+import { keptForBake } from './kept-crates.mjs';
 import { capturePrivacyManifest } from '../host/apple/privacy.mjs';
 import { appleMetadataProblem, vendorPlistProblems } from '../host/apple/plist.mjs';
 import { appleImplementations } from '../js/bake/src/typescript.mjs';
 import { webHostFiles, hostModuleSources, MODULE_PRELUDE } from '../host/web-js/glue.mjs';
 export { webHostFiles } from '../host/web-js/glue.mjs';
-import { compilerPaths, unitDepInfo, cargoBakeInputs, cargoLibraryTarget, bakeSourceInputs, pendingSourceInputs, inputProducts, inputHashes, sourcePath, packageDirectories, directoryInputNames, buildInputCollector, binarySourceInputs, swiftTargetInputs, watchOutput } from './cargo-dep-info.mjs';
+import { compilerPaths, unitDepInfo, cargoBakeInputs, cargoLibraryTarget, bakeSourceInputs, pendingSourceInputs, inputProducts, inputHashes, sourcePath, packageDirectories, directoryInputNames, buildInputCollector, binarySourceInputs, swiftTargetInputs, watchOutput, refreshCargoRustBindings, usesWasmGetrandom } from './cargo-dep-info.mjs';
 import { notificationServiceBuildInventory, notificationServiceInputChanges, notificationServiceSourceRoot } from './notification-service.mjs';
 export { compilerPaths, unitDepInfo } from './cargo-dep-info.mjs';
 import { LIBRARY_CACHE, directDependencies, prepareLibrary, addedSwiftPackageInputs, swiftPackageInventories, swiftPackageInputChanged } from './package-libraries.mjs';
 import { ensureBun } from './bun.mjs';
 import { nativeResourceMappings, nativeResourceInventory, appleAssetCatalogInventory, launchImageInventory } from '../host/apple/assets.mjs';
-// Repository apps live under apps/ and normally share the checkout's Cargo workspace and target.
-// An app with its own package.workspace uses that workspace's lock and target. EXACT_APP_DIR selects
-// an external app for the same build, serve and drive entry points.
-// scripts/app.schema.json defines the W3C manifest and Exact's app and host fields (LLP 1030 D2).
-// The app field sets identity and deploy sets policy. The reader supplies derived defaults for an app without a manifest.
+// Repository apps live under apps/ and share the checkout's workspace/target; external apps use EXACT_APP_DIR.
+// scripts/app.schema.json defines the W3C manifest and Exact's app/host fields (LLP 1030 D2).
 import { spawnSync } from '../host/apple/toolchain.mjs';
 import { checkDesignName } from './forma-design-path.mjs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -984,7 +981,7 @@ export function bakedBackendOrigin(baked) {
   const moduleReceipt = resolve(baked, 'app.module.json');
   return existsSync(moduleReceipt) ? JSON.parse(readFileSync(moduleReceipt, 'utf8')).backendOrigin : null;
 }
-function completeBuild(app, platform, target, graph, messages, roots, env, prepared = new Map(), generatedInputs = {products:[], watchedDirectories:[]}, privacyManifests = [], since = Infinity, captureBake) {
+function completeBuild(app, platform, target, graph, messages, roots, env, prepared = new Map(), generatedInputs = {products:[], watchedDirectories:[]}, privacyManifests = [], since = Infinity, captureBake, captureNative) {
   const scripts = messages.filter((m) => m.reason === 'build-script-executed' && graph.roles.has(m.package_id));
   const targetDirs = [app.target, graph.metadata.build_directory].map(dir => resolve(dir, target));
   const roleOf = (path) => targetDirs.some(dir => under(dir, path)) ? target : 'host';
@@ -999,7 +996,6 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
   // A build script must never watch its own receipt: writing it dirties every next build.
   const stem = `${platform}-${target}`;
   for (const [file, suffix] of [['compat.json', '.json'], ['app.plan', '.plan'], ['artifacts.json', '.artifacts.json']]) writeFileSync(resolve(env.EXACT_BAKE_OUTPUT, stem + suffix), readFileSync(resolve(baked, file)));
-  // A development bake's source map, for the agent driver only (LLP 1012.001.000 D6); none is carried stale.
   const map = resolve(baked, 'app.plan.map.json'), mapCopy = resolve(env.EXACT_BAKE_OUTPUT, stem + '.plan.map.json');
   if (existsSync(map)) writeFileSync(mapCopy, readFileSync(map)); else rmSync(mapCopy, { force: true });
   const replaced = new Set(['app.plan','compat.json','artifacts.json'].map((n) => resolve(rootOutput,n)));
@@ -1094,6 +1090,8 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
   }
   for (const pkg of packages) if(usedPackages.has(pkg.id))add(pkg.manifest_path);
   for (const workspace of graph.cargoGraphs.keys()) for (const file of ['Cargo.toml', 'Cargo.lock']) add(resolve(workspace, file));
+  const configuration={target,units:orderedBuild([...new Map(units.map(u=>[canonicalBuild(u),u])).values()]),builders:orderedBuild([...new Map(builders.map(u=>[canonicalBuild(u),u])).values()]),rustc:buildCommand('rustc',['-vV'],app,env).stdout,flags:{...Object.fromEntries(['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','MACOSX_DEPLOYMENT_TARGET','IPHONEOS_DEPLOYMENT_TARGET','TVOS_DEPLOYMENT_TARGET','WATCHOS_DEPLOYMENT_TARGET'].map((k)=>[k,env[k]??null])),...(env.EXACT_WEB_LINK?{EXACT_WEB_LINK:env.EXACT_WEB_LINK}:{}),...(env.EXACT_WEB_SIZE?{EXACT_WEB_SIZE:env.EXACT_WEB_SIZE}:{}),...windowsFlagFingerprint(platform,target,env,[...graph.cargoGraphs.keys()])}};
+  captureNative?.({ inputs, absent, directories, links, configuration });
   for (const file of packageGpuInputs(app.manifest)) add(file);
   add(resolve(app.dir,'.exact/backend-origin'),true); // the bake's backend selection, by bytes or absence
   for (const file of app.manifest?.env?.length ? ['.env.local', '.env'] : []) add(resolve(app.dir, file), true); // its settings' files (LLP 1153 D4), likewise
@@ -1153,7 +1151,6 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
   const picture = platform === 'android' ? app.manifest.host?.android?.launchImage : launchImage;
   for (const src of [picture?.src, picture?.color_scheme_dark?.src, ...(platform === 'windows' ? (app.manifest.icons ?? []).map(i => i.src) : [])]) if (src) add(resolve(app.dir, src), platform === 'windows'); if (platform === 'windows') for (const f of ['scripts/app-icons.mjs', 'host/windows/build.mjs']) add(resolve(ROOT, f));
   const metadata={...(appleAssetCatalogs.length ? {appleAssetCatalogs} : {}),...(launchImage ? {launchImage} : {}),...(nativeResources.length ? {nativeResources} : {}),...(env.EXACT_APPLE_EXTENSIONS!==undefined?{appleExtensions:env.EXACT_APPLE_EXTENSIONS.split(',').filter(Boolean)}:{}),...(platform === 'windows' && env.EXACT_WINDOWS_ICON_RES && existsSync(env.EXACT_WINDOWS_ICON_RES) ? {windowsIcon:buildHash(readFileSync(env.EXACT_WINDOWS_ICON_RES))} : {}),...nativeManifestMetadata(app.manifest, platform, target, env, compat.embedded?.trust !== 'production'),delivery:compat.delivery,store:compat.inputs.store,keys:compat.inputs.keys};
-  const configuration={target,units:orderedBuild([...new Map(units.map(u=>[canonicalBuild(u),u])).values()]),builders:orderedBuild([...new Map(builders.map(u=>[canonicalBuild(u),u])).values()]),rustc:buildCommand('rustc',['-vV'],app,env).stdout,flags:{...Object.fromEntries(['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','MACOSX_DEPLOYMENT_TARGET','IPHONEOS_DEPLOYMENT_TARGET','TVOS_DEPLOYMENT_TARGET','WATCHOS_DEPLOYMENT_TARGET'].map((k)=>[k,env[k]??null])),...(env.EXACT_WEB_LINK?{EXACT_WEB_LINK:env.EXACT_WEB_LINK}:{}),...(env.EXACT_WEB_SIZE?{EXACT_WEB_SIZE:env.EXACT_WEB_SIZE}:{}),...windowsFlagFingerprint(platform,target,env,[...graph.cargoGraphs.keys()])}};
   for (const captured of privacyManifests) {
     const name = nameOf(captured.path); inputs.delete(name); absent.delete(name);
     if (captured.bytes === null) absent.set(name, captured.path); else inputs.set(name, { name, path: captured.path, sha256: buildHash(Buffer.from(captured.bytes, 'base64')) });
@@ -1272,6 +1269,7 @@ export function buildBake(app, platform, target, options = {}) {
     if (apple || kind === 'android' || ['web', 'windows'].includes(platform)) for (const path of cargoProductClaims(app, target, selected.map(({unit}) => unit))) {
       releases.push(awaitBuildOutput(app, path, owner => console.error(`waiting for the ${platform} build of ${owner}`)));
     }
+    const kept = keptForBake(ROOT, app, platform, kind, target, options, env);
   for(const {pkg,unit} of selected) {
     if (pkg.id === graph.root.id && pkg.targets.some(t => t.kind.includes('custom-build'))) env.EXACT_BAKE_PACKAGE_DIR = realpathSync(dirname(pkg.manifest_path));
     const profile = (gpuPackage(pkg) ? options.gpuProfile : null) ?? options.profile ?? (platform === 'web' ? 'web' : 'release');
@@ -1287,6 +1285,7 @@ export function buildBake(app, platform, target, options = {}) {
     const whole=wholeProgram(kind,options.profile??'release');
     const args=[archive?'rustc':options.check?'check':'build',...(archive?['--crate-type','staticlib']:[]),...cargoReproducibilityFlags(at),...injectedProfiles(at),...whole,...(sized||watch?WEB_STD:[]),...(target==='wasm32-unknown-unknown'?wasmRemapFlags(at,sized?WEB_TOOLCHAIN:null,!at.manifest?.game&&usesWasmGetrandom(graph.metadata,pkg.id)?['--cfg','getrandom_backend="custom"']:[]):[]),'-p',pkg.name,'--target',target,'--profile',profile,...(['linux','windows'].includes(kind)&&pkg.id===graph.root.id?['--bin',unit.name]:['--lib']),...(gpuPackage(pkg)?['--config',`profile.${profile}.strip=false`]:[]),'--message-format=json-render-diagnostics'];
     const outputs = buildOutputs(app,graph,env);
+    if (archive && app.generated) generatedInputs = inputProducts([pkg.manifest_path, ...pkg.targets.map(t => t.src_path), ...generatedPin(app.dir)], app.workspace, outputs); // a generated workspace's host crate and the generated pin beside app.json, which this build may have written after its start, are bound by their bytes before Cargo reads them
     delete env.EXACT_BAKED;
     if (archive && options.link && !env.EXACT_RUST_BUNDLE && linkable(app,pkg)) {
       env.EXACT_BAKED = bakeOutside(app,platform,target,env,dir =>
@@ -1297,7 +1296,7 @@ export function buildBake(app, platform, target, options = {}) {
     if (android && app.manifest.game) generatedInputs = inputProducts(['app.json', 'keys.json', 'surfaces.json'].map(file => resolve(app.dir, '.shells', file)), app.dir, outputs);
     const recordInputs = pkg.id === graph.root.id ? cargoBakeInputs(pkg,target,profile,env,platform === 'windows' ? app : null) : () => {};
     const shared = archive && env.EXACT_BAKED && !existsSync(resolve(app.dir,'data/Cargo.toml')) && env.CARGO_TARGET_DIR ? compiledBakeDir(env.EXACT_BAKED, resolve(env.CARGO_TARGET_DIR,'bake-compiled')) : null;
-    const {result, dir} = android ? buildAndroidBake(app,pkg,target,env,at.workspace,outputs,options.androidPayload(),(cargoEnv,recover) => buildCommand('cargo',args,at,cargoEnv,'inherit',recover)) :
+    const {result, dir} = android ? buildAndroidBake(app,pkg,target,env,at.workspace,outputs,options.androidPayload(),(cargoEnv,recover) => buildCommand('cargo',args,at,cargoEnv,'inherit',recover),profile) :
       {result:buildCommand('cargo',args,at,shared?{...env,EXACT_BAKED:shared}:env,'inherit')};
     const cargo = { workspace: at.workspace, metadata: graph.cargoGraphs.get(at.workspace) };
     const output=result.stdout.split('\n').filter(Boolean).map(line => ({...JSON.parse(line), cargo}));messages.push(...output);roots.push({package:pkg.id,name:unit.name});
@@ -1331,7 +1330,8 @@ export function buildBake(app, platform, target, options = {}) {
     // host bake output to classify when only the surface graph was selected.
     return {products:messages.filter(m=>m.reason==='compiler-artifact' && bakeSelection(graph,'gpu').some(pkg=>pkg.id===m.package_id)).flatMap(m=>m.filenames).map(f=>preparedProducts.get(f)??f)};
   }
-  const receipt=completeBuild(app,platform,target,graph,messages,roots,env,preparedProducts,generatedInputs,privacyManifests,started,options.captureBake);
+  const receipt=completeBuild(app,platform,target,graph,messages,roots,env,preparedProducts,generatedInputs,privacyManifests,started,options.captureBake,options.captureNative);
+  kept.finish();
   if (options.record !== false) writeFileSync(resolve(env.EXACT_BAKE_OUTPUT,`${platform}-${target}.build.json`),JSON.stringify(receipt)+'\n');
   options.capture?.(receipt);
   return receipt;

@@ -70,8 +70,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_run_at Presenter::run_link_target Presenter::set_file_viewer Presenter::set_url_opener"],
     ["painted:host/painted/src/presenter/palette.rs", "Presenter::accent_seed Presenter::set_palette"],
     ["painted:host/painted/src/presenter/pointer.rs", "Presenter::set_pointer_kind"],
-    ["painted:host/painted/src/presenter/preferences.rs",
-      "Presenter::apply_live Presenter::follow_local_offset Presenter::page_execution Presenter::refresh_place Presenter::refresh_windows_place " +
+    ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_live Presenter::follow_local_offset Presenter::page_execution Presenter::refresh_place Presenter::refresh_windows_place " +
       "Presenter::restore_time Presenter::set_modes Presenter::set_page " +
       "Presenter::set_place Presenter::set_preferences Presenter::set_root_font_size Presenter::set_safe_area Presenter::set_segments Presenter::set_system_scheme " +
       "Presenter::set_time Presenter::set_view_scheme"],
@@ -240,7 +239,7 @@ export const classifications = [
     ["runner:runner/src/runner/canvas2d.rs",
       "Canvases::draw#next_seq:1 Canvases::publish#LIFETIMES.fetch_add:1 Canvases::reply#generation:1 Canvases::set_geometry#generation:1 Runner::canvas_bitmap " +
       "Runner::canvas_describe Runner::canvas_frame Runner::canvas_owed Runner::canvas_settings Runner::canvas_views Runner::canvas_wants_frame " +
-      "Runner::draw_canvases Runner::is_canvas_2d Runner::layout_canvases Runner::reread_canvas_bitmaps Runner::retire_canvas_generations Runner::set_canvas_geometry Runner::set_canvas_limits Runner::set_canvas_text " +
+      "Runner::draw_canvases Runner::draw_mounted_canvases Runner::is_canvas_2d Runner::layout_canvases Runner::reread_canvas_bitmaps Runner::retire_canvas_generations Runner::set_canvas_geometry Runner::set_canvas_limits Runner::set_canvas_text " +
       "Runner::take_canvas_lists"],
     ["runner:runner/src/runner/canvas2d/completion.rs", "Runner::canvas_draw_completion Runner::canvas_reply"],
     ["runner:runner/src/runner/canvas_performance.rs", "Runner::set_canvas_performance Runner::wants_canvas_performance"],
@@ -368,7 +367,7 @@ export const classifications = [
       "MountedSection::before MountedSection::current MountedSection::new MountedSection::paint MountedSection::place MountedSection::preview " +
       "MountedSection::restore MountedSection::step MountedSection::step#gap:1 Runner::native_section_gap Runner::preview_section_before Runner::section_step_anchor"],
     ["runner:runner/src/runner/reorder.rs", "Runner::begin_session#SERIAL.try_update:1"],
-    ["web-js:host/web-js/motion/src/abi.rs", "m_begin m_end m_height m_held m_lower m_measured m_observe m_pair_begin m_pair_update m_pan_release m_pan_sample m_remove m_settle m_track m_transitions m_unheight m_update"],
+    ["web-js:host/web-js/motion/src/abi.rs", "m_begin m_drag_bounds m_end m_height m_held m_lower m_measured m_observe m_pair_begin m_pair_begin_confined m_pair_update m_pan_release m_pan_sample m_remove m_settle m_track m_transitions m_unheight m_update"],
     ["web:host/web/src/abi.rs", "exact_auth"],
     ["web:host/web/src/abi/mode.rs", "exact_hold_facts"],
   ]),
@@ -404,7 +403,7 @@ export const classifications = [
       "exact_frame_health_applied exact_frame_health_capture exact_frame_health_context exact_frame_health_create exact_frame_health_destroy " +
       "exact_frame_health_distribution exact_frame_health_history_status exact_frame_health_hitch exact_frame_health_record exact_frame_health_requested_period " +
       "exact_frame_health_reset exact_frame_health_snapshot exact_frame_health_stop exact_frame_health_take_maxima exact_frame_health_worked"],
-    ["painted:host/painted/src/agent/held.rs", "held_named name_pending"],
+    ["painted:host/painted/src/agent/held.rs", "faults held_named name_pending"],
     ["painted:host/painted/src/agent/sensors.rs", "framed"],
     ["painted:host/painted/src/bars.rs", "Host::authored_visibility"],
     ["painted:host/painted/src/canvas.rs", "CanvasHost::animating CanvasHost::fds CanvasHost::image CanvasHost::next_due"],
@@ -492,7 +491,7 @@ export const classifications = [
     ["painted:host/painted/src/press.rs", "Host::unpresented"],
     ["painted:host/painted/src/surfaces.rs", "Presenter::pointer_aux Presenter::raw_motion"],
     ["painted:host/painted/src/surfaces/window.rs", "Presenter::painter_present_deadline Presenter::painter_retry_deadline"],
-    ["painted:host/painted/src/transform_binding.rs", "Host::discover_transform_handles Host::transform_bindings Host::transform_path_ready"],
+    ["painted:host/painted/src/transform_binding.rs", "Host::discover_transform_handles Host::resolved_transform Host::transform_bindings Host::transform_path_ready"],
     ["painted:host/painted/src/window_title.rs", "WindowTitle::caption WindowTitle::update"],
     ["runner:runner/src/head.rs", "Runner::head Runner::inactive Runner::route_head_titles"],
     ["runner:runner/src/runner.rs", "Runner::data_ref Runner::derive Runner::failed_resources Runner::grants Runner::handlers Runner::handlers_of Runner::hears_any Runner::is_poisoned Runner::kernel Runner::last_instance_work Runner::log Runner::now_ms Runner::resource Runner::roots Runner::site_of Runner::slot"],
@@ -555,7 +554,7 @@ export const classifications = [
     ["painted:host/painted/src/host.rs", "Host::has_announced"],
     ["painted:host/painted/src/kept.rs", "activate"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::journal_unheard_events Runner::raise_module_event"],
-    ["runner:runner/src/runner/time.rs", "Runner::apply_announced Runner::changed Runner::has_announced Runner::listen Runner::watched_topics"],
+    ["runner:runner/src/runner/time.rs", "Changed::noop Changed::topic Runner::apply_announced Runner::changed Runner::has_announced Runner::listen Runner::watched_topics"],
     ["web:host/web/src/abi.rs", "exact_changed"],
   ]),
   group("module lifecycle", ["subscription"], "module binding, source instance or session configuration", "UI-owned",
@@ -748,7 +747,7 @@ export const classifications = [
     ["render:host/render/src/page.rs", "capture capture_js page page_with_rules scroll_document_js"],
     ["render:host/render/src/pages.rs", "pages"],
     ["render:host/render/src/requests.rs", "render_with_at"],
-    ["render:host/render/src/serve.rs", "document expire_renders Server::addr Server::bind Server::run Server::stopper Stopper::stop"],
+    ["render:host/render/src/serve.rs", "document expire_renders Server::addr Server::bind Server::bind_named Server::run Server::stopper Stopper::stop"],
     ["render:host/render/src/source.rs", "Anonymous::new"],
     ["runner:runner/src/page.rs", "Platform::boot"],
     ["runner:runner/src/runner.rs", "Runner::auth_mut Runner::boot Runner::data Runner::kernel_mut Runner::set_full_evaluation Runner::set_row_reuse"],
@@ -776,9 +775,9 @@ export const classifications = [
   ]),
   group("sockets and listens", ["subscription"], "source stream/watch and pending subscription in a session", "UI-owned",
     "runner/src/runner/sockets.rs and listen.rs associate reader facts with source requests; retirement of the source removes the UI observer.", [
-    ["runner:runner/src/agent.rs", "drop_stream"],
+    ["runner:runner/src/agent/faults.rs", "drop_stream release_fetch"],
     ["runner:runner/src/runner/listen.rs", "Runner::listen_standing Runner::listen_view Runner::set_listen_reader"],
-    ["runner:runner/src/runner/sockets.rs", "Runner::publish_sockets Runner::retrying Runner::set_retry_reader Runner::set_socket_reader Runner::socket_buffered Runner::socket_published Runner::take_socket_sends"],
+    ["runner:runner/src/runner/sockets.rs", "Runner::publish_sockets Runner::retrying Runner::set_retry_reader Runner::set_socket_reader Runner::socket_buffered Runner::socket_published Runner::take_failed_sockets Runner::take_socket_sends SocketPublished::into_result SocketPublished::ok SocketPublished::refused"],
   ]),
   group("storage", ["durable operation"], "app store contents; inspection/adoption is synchronous", "durable",
     "runner/src/runner/kept.rs adopts stored values and retries store readers; runner/src/runner.rs take_store_writes drains committed writes. Stored effects are distinct from UI settlement (reply.rs:309). watch_sync.rs copies explicitly selected values through a private callback, validates imports and commits durable revision metadata; read_only prevents watch-side writes.", [
@@ -907,7 +906,7 @@ export const classifications = [
     "The named host/painted source configures or constructs the current host, platform services or render backend. These entries create no independent durable completion owner.", [
     ["painted:host/painted/src/android_hint.rs", "colocate fast_thread input session"],
     ["painted:host/painted/src/android.rs",
-      "background_priority baked baked_canvas_surfaces baked_grants bind_assets console fast_cores fast_set Handle::send Handle::stop log redirect_stdio release_library_pages release_library_pages_after " +
+      "background_priority baked baked_app baked_canvas_surfaces baked_grants bind_assets console fast_cores fast_set Handle::send Handle::stop log redirect_stdio release_library_pages release_library_pages_after " +
       "release_module_pages_too section_begin section_end start trace"],
     ["painted:host/painted/src/app.rs",
       "boot_presenter boot_presenter_with_metal boot_scanout_presenter boot_window_presenter Config::from_bake Config::from_env Config::from_env_static Config::mark_the_persons_acts Config::headless " +
@@ -1051,7 +1050,7 @@ export const classifications = [
   group("request lifecycle", ["one-shot", "subscription", "durable operation"], "executor pending request, stream/watch or ordered work queue for this session", "UI-owned",
     "host/painted/src/executor.rs queues, pumps, cancels and retires requests through the shared executor; reply ownership follows its runner ticket. package.rs Reply::send/error enqueue an answer through the wrapped runner Reply.", [
     ["painted:host/painted/src/executor.rs",
-      "Executor::again Executor::begin_pump Executor::cancel Executor::drain Executor::fd Executor::forget Executor::let_go_started Executor::listen_reader " +
+      "Executor::again Executor::begin_pump Executor::cancel Executor::drain Executor::fail_socket Executor::fd Executor::forget Executor::let_go_started Executor::listen_reader " +
       "Executor::note Executor::notify Executor::ordered_idle Executor::resume_ordered Executor::retry_reader Executor::run Executor::set_app_roots Executor::socket " +
       "Executor::socket_reader Executor::local Executor::start Executor::waker Executor::work_clock"],
     ["painted:host/painted/src/package.rs", "Reply::error Reply::send"],
@@ -1130,7 +1129,7 @@ export const classifications = [
     ["runner:runner/src/runner/apply.rs", "Runner::apply#batch:1 Runner::apply#batch:2"],
     ["runner:runner/src/runner/background.rs", "Runner::background_landed#rounds:1"],
     ["runner:runner/src/runner/canvas2d.rs", "Canvases::reply#draws:1"],
-    ["runner:runner/src/runner/faults.rs", "Faults::take_method#hits:1 Faults::take_method#failure_hits:1 Faults::take_source#hits:1 Faults::take_source#failure_hits:1 Faults::count_stream_hit#hits:1 Faults::count_stream_hit#failure_hits:1 Faults::count_stream_failure#failure_hits:1 Runner::fault_dispatch#hits:1 Runner::fault_dispatch#failure_hits:1"],
+    ["runner:runner/src/runner/faults.rs", "Faults::take_method#hits:1 Faults::take_method#failure_hits:1 Faults::take_source#hits:1 Faults::take_source#failure_hits:1 Faults::count_stream_hit#hits:1 Faults::count_stream_hit#failure_hits:1 Faults::count_stream_failure#failure_hits:1 Faults::count_fetch_delivery#hits:1 Faults::count_fetch_delivery#failure_hits:1 Faults::count_hold_hit#hits:1 Faults::count_hold_timeout#failure_hits:1 Runner::fault_dispatch#hits:1 Runner::fault_dispatch#failure_hits:1"],
     ["runner:runner/src/runner/into_view.rs",
       "Runner::update_into_views_inner#batch:1 Runner::update_into_views_inner#bindings_evaluated:1 Runner::update_into_views_inner#derives_evaluated:1 " +
       "Runner::update_into_views_inner#nodes_visited:1 Runner::update_into_views_inner#regions_skipped:1 Runner::update_into_views_inner#rows_keyed:1 " +
@@ -1285,7 +1284,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/top/overlay.rs", "Presenter::prepare_overlay"],
     ["painted:host/painted/src/presenter/top/select.rs", "Presenter::choose_option Presenter::is_select Presenter::present_select Presenter::select_plan Presenter::select_surface_key"],
     ["painted:host/painted/src/presenter/transform.rs", "Presenter::begin_transform_drag"],
-    ["painted:host/painted/src/presenter/typing.rs", "Presenter::bound_text Presenter::canvas_key Presenter::field_text_ref Presenter::focus_stop Presenter::key_pressed Presenter::key_shows_ring Presenter::root_hears_key Presenter::shown_boxes Presenter::step_focus"],
+    ["painted:host/painted/src/presenter/typing.rs", "Presenter::bound_text Presenter::canvas_key Presenter::field_text_ref Presenter::finish_field_edit Presenter::focus_stop Presenter::key_pressed Presenter::key_shows_ring Presenter::root_hears_key Presenter::shown_boxes Presenter::step_focus"],
     ["painted:host/painted/src/presenter/wheel.rs", "Presenter::desktop_scroll_focus Presenter::desktop_scroll_key Presenter::scroll_container_by"],
     ["painted:host/painted/src/surface_controls.rs",
       "Presenter::cancel_removed_controls Presenter::canvas_contact_target Presenter::control_input Presenter::control_press_focus Presenter::control_target " +
@@ -1295,11 +1294,11 @@ export const classifications = [
   group("UI facts", ["subscription"], "current session, viewport, page or rendered geometry", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. runner/src/runner/viewport.rs and page.rs settle facts of the live session; these entries carry no app/account operation identity.", [
     ["painted:host/painted/src/presenter/events.rs", "Presenter::reader_module_sizes"],
-    ["painted:host/painted/src/presenter/arrange_geometry.rs", "Presenter::arrange_base Presenter::list_port"],
+    ["painted:host/painted/src/presenter/arrange_geometry.rs", "Presenter::arrange_base Presenter::list_port"], ["painted:host/painted/src/presenter/reach.rs", "Presenter::set_scroll_claims Presenter::shown_offset"],
     ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_scheme Presenter::midi_unavailable Presenter::scheme_of"],
     ["painted:host/painted/src/presenter/range_frame.rs", "Presenter::read_ranges"],
     ["painted:host/painted/src/presenter/split.rs",
-      "Presenter::apply_split_to Presenter::geometry_parent Presenter::pane_frame Presenter::pane_root Presenter::place_split Presenter::scroll_parent " +
+      "Presenter::apply_split_to Presenter::refuse_split Presenter::refused Presenter::split_covers Presenter::weigh_list Presenter::geometry_parent Presenter::pane_frame Presenter::pane_root Presenter::place_split Presenter::scroll_parent " +
       "Presenter::split_placeholder Presenter::sync_split"],
     ["painted:host/painted/src/presenter/status_bar.rs", "Presenter::status_bar_in_page Presenter::status_bar_shows"],
     ["painted:host/painted/src/presenter/timeline_scroll.rs", "Presenter::scroll_timelines"],
@@ -1338,6 +1337,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/history.rs", "Presenter::history_action"],
     ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::posed_size Presenter::shift_poses Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
     ["painted:host/painted/src/presenter/stage/detents.rs", "Presenter::covering_full_size_sheet Presenter::place_sheets Presenter::sheet_block_origin Presenter::sheet_surface_light_icons Presenter::sync_sheet_top_insets"],
+    ["painted:host/painted/src/presenter/owners.rs", "Presenter::apply_owner_updates Presenter::page_block Presenter::refresh_owner_updates Presenter::refresh_owners_once Presenter::route_update Presenter::stage_owners"],
     ["painted:host/painted/src/presenter/stage/flights.rs", "Presenter::pairs Presenter::remember_pops Presenter::settle_shift Presenter::unpose_flights"],
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
@@ -1388,7 +1388,7 @@ export const classifications = [
   ]),
   group("inspection", ["one-shot"], "synchronous session inspection or diagnostics; no delivered completion", "UI-owned",
     "The named public runner-crate source is the inspection API or its value/admission helper. The declaration reads or reports the current session. It does not establish a durable operation.", [
-    ["runner:runner/src/agent.rs", "base64 frames handle holds logs logs_request node node_request picker shown_value state state_at state_with tags tree tree_request unbase64"],
+    ["runner:runner/src/agent.rs", "base64 frames handle holds logs logs_request node node_request picker state state_at state_masking state_with tags tree tree_request unbase64"],
     ["runner:runner/src/json.rs", "edges error field_bool field_num field_str num quote scroll_terms surface_args typed_json untyped_json untyped_signed_json"],
     ["runner:runner/src/agent/row.rs", "row_json"],
     ["runner:runner/src/agent/tree.rs", "tagged"],
@@ -1400,7 +1400,7 @@ export const classifications = [
       "exact_frame_health_worked history_status hitch record record_at requested_period reset snapshot stop take_maxima worked"],
     ["runner:runner/src/perf.rs", "reply"],
     ["runner:runner/src/runner/console.rs", "Console::mark Console::name Console::named"],
-    ["runner:runner/src/runner/faults.rs", "Faults::answer Faults::answer_method Faults::answer_stream_method Faults::arm Faults::from_env Faults::holds Faults::is_empty Faults::json Faults::parse Faults::pass Faults::pass_stream Faults::spec Faults::take"],
+    ["runner:runner/src/runner/faults.rs", "Faults::answer Faults::answer_method Faults::answer_stream_method Faults::arm Faults::from_env Faults::hold_method Faults::holds Faults::is_empty Faults::json Faults::parse Faults::pass Faults::pass_stream Faults::spec Faults::take Runner::faults_json"],
     ["runner:runner/src/stream_timing.rs", "committed decoded entered received report start"],
   ]),
   group("identity bookkeeping", ["one-shot"], "local cursor, metric, cache generation or diagnostic count; not a request ticket", "UI-owned",
@@ -1471,7 +1471,7 @@ export const classifications = [
       "Request::body_from_refusal Request::body_to Request::body_to_refusal Request::cache Request::capture_surface Request::ceiling_refusal " +
       "Request::check_surface_grant Request::continuation Request::due Request::get Request::has_effects Request::header Request::held Request::idle_timeout " +
       "Request::idle_timeout_refusal Request::independent_http Request::is_auth Request::is_held Request::is_local_work Request::is_native Request::is_ordered Request::is_plain_http " +
-      "Request::native Request::post_json Request::restore_surface Request::timeout Request::timeout_refusal Response::body_written SocketOp::connection SocketOp::name " +
+      "Request::native Request::post_json Request::restore_surface Request::timeout Request::timeout_refusal Response::body_written SocketOp::connection SocketOp::counts_as_frame SocketOp::is_data_frame SocketOp::name " +
       "SocketOp::size SocketOrigin::words"],
     ["runner:runner/src/runner/outstanding.rs", "Outstanding::is_clear Outstanding::json"],
     ["runner:runner/src/tools.rs", "check sends"],

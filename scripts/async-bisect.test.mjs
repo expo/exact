@@ -34,6 +34,7 @@ test('only a finished probe can clear a failure; a failure it found still counts
 import { checkout, withLaneEdits, run as runCheck, failureSelection, nothing, probeSteps, extraChecks, checks, fullCoverage, hostFullCoverage, shouldRunFull, nextFullState, gatedOutcome, covers, failureAffected, failures, owners, retainSkippedFailures, scrollRenderProbe, unfinishedAttribution, unfinishedStreak } from './async.mjs';
 import { Store, fingerprint } from './async-inputs.mjs';
 import { stoppedEarly } from './known.mjs';
+import { WALK_CASE } from '../bench/scroll-render/cases.mjs';
 
 test('a byte-budget row is a new failure at each further step over its ceiling, and not at a step down', async () => {
   const row = (over) => failures('metrics', `  iOS: hello app, optimized for size   12.69 MB   production; budget 12,590,000 B, 12,690,000 B VIOLATION by ${over} MB\n`, 1)[0];
@@ -192,8 +193,8 @@ test('an unavailable or incomplete default-member run keeps earlier failures', (
 });
 test('bisection runs the failing affected suites and their prerequisite builds', () => {
   const selection = { ...nothing(), full: true, cargo: ['one', 'two'], glue: ['./a.test.mjs', './b.test.mjs'], ios: true };
-  const wanted = ['test: -p one --lib fails', 'glue: bad', 'ios: ExactKitTests.ATests bad failed'];
-  const owners = { [wanted[0]]: ['cargo:one'], [wanted[1]]: ['bun:a.test.mjs'], [wanted[2]]: ['xctest:ios:ATests'] };
+  const wanted = ['test: -p one --lib fails', 'glue: bad', 'ios: ExactKitTests.ATests bad failed', 'glue: worse'];
+  const owners = { [wanted[0]]: ['cargo:one'], [wanted[1]]: ['bun:a.test.mjs'], [wanted[2]]: ['xctest:ios:ATests'], [wanted[3]]: ['bun:a.test.mjs'] };
   const narrowed = failureSelection(selection, wanted, owners);
   expect(narrowed.cargo).toEqual(['one']);
   expect(narrowed.glue).toEqual(['./a.test.mjs']);
@@ -354,7 +355,7 @@ test('the scroll render bench\'s check runs hourly in the Exact app, daily whole
   // Exact's alone where no failure was found in both apps; the walk's case where only the walk failed; the hourly set
   // where only the check's own names did
   expect(scrollRenderProbe(['text-list'], false)).toEqual(['--cases', 'text-list', '--apps', 'exact']);
-  expect(scrollRenderProbe(['walk'], true)).toEqual(['--cases', 'mixed', '--walk']);
+  expect(scrollRenderProbe(['walk'], true)).toEqual(['--cases', WALK_CASE, '--walk']);
   expect(scrollRenderProbe(['controls', 'calibration'], true)).toEqual(['--cases', 'calibration']);
   expect(scrollRenderProbe(['controls'], false)).toEqual(['--hourly', '--apps', 'exact']);
 });

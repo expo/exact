@@ -87,16 +87,9 @@ pub struct NodeArena {
     /// current role and font, under the measurer's revision the kernel last
     /// measured at (`Kernel::measures_symbol`).
     pub(crate) measured_symbols: SlotSet,
-    /// Segmented groups whose host said, with a report of no size, that it
-    /// does not draw them as its segmented control: no size of the control
-    /// stands for them until it reports one (`NodeArena::segment_size`).
-    pub(crate) segments_declined: SlotSet,
     /// The tablists and radio groups, which an Apple host can draw as its
     /// own segmented control (`Kernel::measure_segments`).
     pub(crate) segment_groups: SlotSet,
-    /// The groups whose host has not reported on its control yet: the
-    /// kernel's measurement sizes them until it does.
-    pub(crate) segments_unreported: SlotSet,
     /// What the kernel last asked its measurer about each group, and the
     /// answer (`NodeArena::segment_size`).
     pub(crate) segment_measures: IdMap<u32, crate::segmented::SegmentMeasure>,
@@ -106,10 +99,12 @@ pub struct NodeArena {
     /// The views that handle a press (`Kernel::set_presses`): an Apple host
     /// draws only those as a segmented control's segments.
     pub(crate) presses: SlotSet,
-    /// The groups that left the tablist or radio group role in the commit
-    /// being made: what their hosts said of them goes when the commit ends
-    /// with them out of it (`NodeArena::settle_segments`).
-    pub(crate) segments_left: SlotSet,
+    /// What UIKit draws for each group it draws a control for (`NodeArena::apple_group`).
+    pub(crate) apple_groups: IdMap<u32, crate::segmented::AppleGroup>,
+    /// The groups whose inputs changed since the kernel last decided them (`Kernel::measure_segments`).
+    pub(crate) segments_dirty: SlotSet,
+    /// The groups whose decision changed since their host last read it (`Kernel::take_apple_groups`).
+    pub(crate) apple_changed: SlotSet,
     /// What a host last reported for a mark it sizes alike for every node
     /// (`control::shared_size`), by kind and font size bits.
     pub(crate) mark_sizes: Vec<((crate::ControlKind, u32), (f32, f32))>,
@@ -244,13 +239,13 @@ impl Clone for NodeArena {
             relative: self.relative.clone(),
             symbols_owed: self.symbols_owed.clone(),
             measured_symbols: self.measured_symbols.clone(),
-            segments_declined: self.segments_declined.clone(),
             segment_groups: self.segment_groups.clone(),
-            segments_unreported: self.segments_unreported.clone(),
             segment_measures: self.segment_measures.clone(),
             segment_reports: self.segment_reports.clone(),
             presses: self.presses.clone(),
-            segments_left: self.segments_left.clone(),
+            apple_groups: self.apple_groups.clone(),
+            segments_dirty: self.segments_dirty.clone(),
+            apple_changed: self.apple_changed.clone(),
             mark_sizes: self.mark_sizes.clone(),
             mark_reports: self.mark_reports.clone(),
             bar_symbols: self.bar_symbols.clone(),
@@ -358,13 +353,13 @@ impl NodeArena {
         self.relative = Default::default();
         self.symbols_owed.clear();
         self.measured_symbols.clear();
-        self.segments_declined.clear();
         self.segment_groups.clear();
-        self.segments_unreported.clear();
         self.segment_measures.clear();
         self.segment_reports.clear();
         self.presses.clear();
-        self.segments_left.clear();
+        self.apple_groups.clear();
+        self.segments_dirty.clear();
+        self.apple_changed.clear();
         self.mark_sizes.clear();
         self.mark_reports.clear();
         self.bar_symbols.clear();
@@ -860,10 +855,18 @@ impl NodeArena {
     }
 
     pub(crate) fn free_slot(&mut self, slot: u32) {
-        self.bar_symbols.retain(|(s, _)| *s != slot);
-        self.field_content.remove(&slot);
-        self.mark_reports.remove(&slot);
-        self.table_column_widths.remove(&slot);
+        if !self.bar_symbols.is_empty() {
+            self.bar_symbols.retain(|(s, _)| *s != slot);
+        }
+        if !self.field_content.is_empty() {
+            self.field_content.remove(&slot);
+        }
+        if !self.mark_reports.is_empty() {
+            self.mark_reports.remove(&slot);
+        }
+        if !self.table_column_widths.is_empty() {
+            self.table_column_widths.remove(&slot);
+        }
         self.exclusion_slots.remove(slot);
         self.reserving.remove(slot);
         self.ignoring.remove(slot);
@@ -875,16 +878,24 @@ impl NodeArena {
         self.measured_symbols.remove(slot);
         self.forget_segments(slot);
         self.presses.remove(slot);
-        self.button_bases.remove(&slot);
-        self.looks.remove(&slot);
-        self.fit_scales.remove(&slot);
+        if !self.button_bases.is_empty() {
+            self.button_bases.remove(&slot);
+        }
+        if !self.looks.is_empty() {
+            self.looks.remove(&slot);
+        }
+        if !self.fit_scales.is_empty() {
+            self.fit_scales.remove(&slot);
+        }
         self.scaled.remove(slot);
         self.sticky_slots.remove(slot);
         self.reach_slots.0.remove(slot);
         self.reach_slots.1.remove(slot);
         self.top_layer_slots.remove(slot);
         self.layout_dirty.remove(slot);
-        self.flow.remove(&slot);
+        if !self.flow.is_empty() {
+            self.flow.remove(&slot);
+        }
         let s = slot as usize;
         debug_assert!(self.live[s], "free of a dead slot");
         self.by_local.remove(&self.local_ids[s]);
@@ -893,18 +904,30 @@ impl NodeArena {
         self.uncount_props(slot);
         self.text_revisions[s] = TextRevisions::default();
         self.parents[s] = None;
-        self.children[s] = Vec::new();
+        if self.children[s].capacity() > 16 {
+            self.children[s] = Vec::new();
+        } else {
+            self.children[s].clear();
+        }
         self.styles[s] = self.shared.release(slot);
-        self.props[s] = PropList::new();
+        self.props[s].clear_reusable(8);
         self.flags[s] = NodeFlags::default();
         self.layout_passes[s] = 0;
         self.frames[s] = Frame::default();
         self.contents[s] = Default::default();
         self.set_inset(slot, None);
-        self.intrinsic.remove(&slot);
-        self.covers.retain(|(s, _)| *s != slot);
-        self.grouped_margins.retain(|(s, _)| *s != slot);
-        self.list_margins.retain(|(s, _)| *s != slot);
+        if !self.intrinsic.is_empty() {
+            self.intrinsic.remove(&slot);
+        }
+        if !self.covers.is_empty() {
+            self.covers.retain(|(s, _)| *s != slot);
+        }
+        if !self.grouped_margins.is_empty() {
+            self.grouped_margins.retain(|(s, _)| *s != slot);
+        }
+        if !self.list_margins.is_empty() {
+            self.list_margins.retain(|(s, _)| *s != slot);
+        }
         self.alert_state.remove(slot);
         self.blocks.remove(slot);
         self.taffy[s] = None;
@@ -1319,6 +1342,7 @@ mod tests {
             (StyleId::TextWrapStyle, text("balance")),
             (StyleId::FontSmoothing, text("antialiased")),
             (StyleId::ListStyleType, text("decimal")),
+            (StyleId::TextUnderlineOffset, text("2px")),
         ];
         let mut covered = StyleMask::EMPTY;
         let insets = crate::kernel::owner::OVERRIDES.map(|id| (id, number(8.0)));

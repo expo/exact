@@ -35,6 +35,7 @@ const codecs = {
   orientation: ['OrientationRequest?', 'nil', 'batchOrientation()'],
   routeInspectors: ['[RouteInspector]?', 'nil', 'batchRouteInspectors()'],
   rootTabs: ['[RootTabs]?', 'nil', 'batchRootTabs()'],
+  segmentGroups: ['[SegmentGroup]?', 'nil', 'batchSegmentGroups()'],
   sequence: ['(UInt64, UInt64)?', 'nil', 'batchSequence()'],
   sectionTables: ['[BatchValue]?', 'nil', 'array { try $0.value() }'],
   collectionSnapshots: ['[CollectionSnapshot]?', 'nil', 'linkedCollectionSnapshots()'],
@@ -154,7 +155,15 @@ function runPaintDispatch(rows) {
   const lines = ['extension RunPaintRows {', '    package init(_ style: NodeStyle) {', '        self.init()'];
   for (const row of paint) lines.push(`        if let value = style[${quoted(row.field)}] { set(${quoted(row.field)}, value) }`);
   lines.push('    }', '    @discardableResult', '    package mutating func set(_ key: String, _ value: BatchValue) -> Bool {', '        switch key {');
-  const expressions = { shadow: 'readShadow(value)', strokeWidth: 'strokeWidth = value.number ?? 0', strokeColor: 'strokeColor = value.string == nil ? value : nil' };
+  const expressions = {
+    shadow: 'readShadow(value)',
+    strokeWidth: 'strokeWidth = value.number ?? 0',
+    strokeColor: 'strokeColor = value.string == nil ? value : nil',
+    decorationStyle: 'decorationStyle = TextDecorationStyle(value)',
+    decorationColor: 'decorationColor = value.string == nil ? value : nil',
+    decorationThickness: 'decorationThickness = TextDecorationThickness(value)',
+    underlineOffset: 'underlineOffset = TextUnderlineOffset(value)',
+  };
   for (const row of paint) {
     if (!expressions[row.appleRunPaint]) throw new Error(`unknown run paint reader: ${row.appleRunPaint}`);
     lines.push(`        case ${quoted(row.field)}: ${expressions[row.appleRunPaint]}`);

@@ -11,7 +11,7 @@ import { linkedPlanArgs } from '../../scripts/linked-plan.mjs';
 import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
 import { appleLinkArgs } from '../../scripts/package-libraries.mjs';
 import { constValueArgs, intentsMetadata } from './intents.mjs';
-import { controlWidgetsSource } from './controls.mjs';
+import { controlWidgetsSource, offeredControls } from './controls.mjs';
 import { appexArgs, keepMain, extensionModuleCache, shareId } from './extensions.mjs';
 import { coveringProfiles, missingDevelopmentProfile, installedProfiles, decodeProfile, profilesFor, profileMisfit, byExpiry, METHODS, iosProfile, allowsEntitlement, macHardwareID } from './devices.mjs';
 import { fileURLToPath } from 'node:url';
@@ -53,19 +53,21 @@ export const hasEntries = app => platformWidgetEntries(app).length > 0 || activi
  * the base's (host/apple/repack.mjs) and writes everything else of the extension again (plans, TypeScript, Info.plist).
  * Each input, by what reads it in packageWidgets:
  * - the generated WidgetBundle.swift (widgetBundleSource: every widget's kind, families, title, description and
- *   configuration intent, and whether activities add their member), and the entries themselves;
- * - the activity entries (packageActivityArm, the Activity.swift member) and the packaged extension kinds;
+ *   configuration intent, and whether activities add their member);
+ * - the packaged extension kinds;
  * - whether an entry is configured (widgetCompilation's -wmo and const values, and the metadata pass);
  * - the triple's deployment target (compiledTargets, a development archive's) and the app's minimum OS, which
  *   intentsMetadata's --deployment-target reads;
  * - the SDK's widget Swift sources the extension compiles (widgetSwiftSources, beside the generated one).
  * The compiler, SDK commit, ExactCore and ExactSnapshot builds and build flags are the base's, which a repack's
  * caller has established. `read` is a test's. */
-export const widgetsDigest = (app, extensions = [], { read = readFileSync } = {}) => {
+export const widgetsDigest = (app, extensions = [], { read = readFileSync, compat, trust = 'development' } = {}) => {
   const entries = platformWidgetEntries(app), activities = activityEntries(app);
-  const source = widgetBundleSource(entries, { platform: 'ios', activities: activities.length > 0, entities: app.manifest.intents?.entities });
-  const hash = createHash('sha256').update(JSON.stringify({ version: 1, source, widgets: entries, activities, extensions: [...extensions].sort(),
-    configured: hasIntents(entries, 'ios'), targets: { compiled: compiledTargets(app, 'development').ios, minimumOS: deploymentTargets(app).ios } }));
+  const controls = compat ? offeredControls(compat, 'ios') : [];
+  const source = widgetBundleSource(entries, { platform: 'ios', activities: activities.length > 0, entities: app.manifest.intents?.entities,
+    controls: controls.length ? controlWidgetsSource(app.id, controls) : null });
+  const hash = createHash('sha256').update(JSON.stringify({ version: 2, source, extensions: [...extensions].sort(),
+    configured: hasIntents(entries, 'ios'), targets: { compiled: compiledTargets(app, trust).ios, minimumOS: deploymentTargets(app).ios } }));
   for (const file of widgetSwiftSources(activities.length > 0)) hash.update(file.slice(root.length)).update(read(file));
   return hash.digest('hex');
 };

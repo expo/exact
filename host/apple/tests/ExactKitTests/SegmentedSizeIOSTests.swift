@@ -14,6 +14,25 @@ final class SegmentedSizeIOSTests: XCTestCase {
         super.tearDown()
     }
 
+    func testASegmentDrawsTheRunAndOmitsItFromItsName() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["accessibilityRole": "tablist"]],
+            ["op": "create", "id": 2, "kind": "button", "handlers": ["press"], "props": ["accessibilityRole": "tab"]],
+            ["op": "create", "id": 3, "kind": "button", "handlers": ["press"], "props": ["accessibilityRole": "tab"]],
+            ["op": "create", "id": 4, "kind": "text"],
+            ["op": "create", "id": 5, "kind": "text", "props": ["text": "Two"]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "children", "id": 2, "ids": [4]], ["op": "children", "id": 3, "ids": [5]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 40],
+            paragraphWithHiddenRun(4, before: "One", hidden: " (new)", after: ""),
+        ], segments: [segmented(1, [2, 3])]))
+        let control = try XCTUnwrap(p.segments.control(of: 1) as? LabelledSegmentedControl)
+        XCTAssertEqual(control.titleForSegment(at: 0), "One (new)")
+        XCTAssertEqual(control.segmentLabels, ["One", nil])
+    }
+
     func testALargeSegmentedControlIsSwiftUIsLargePickersHeight() throws {
         let p = Presenter()
         window = hostedWindowScene().map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
@@ -33,7 +52,7 @@ final class SegmentedSizeIOSTests: XCTestCase {
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 400],
             ["op": "frame", "id": 2, "x": 20, "y": 100, "w": 360, "h": 64],
-        ]))
+        ], segments: [segmented(2, [3, 4])]))
         window.layoutIfNeeded()
         let control = try XCTUnwrap(p.segments.control(of: 2))
         let own = control.intrinsicContentSize.height
@@ -56,9 +75,10 @@ final class SegmentedSizeIOSTests: XCTestCase {
         XCTAssertEqual(control.frame.height, own, accuracy: 0.5, "medium, UIKit's own height again")
     }
 
-    /// A tablist each of whose tabs is a symbol over its words is UIKit's tab bar, read from the children that stay:
-    /// a child leaving keeps its place for its exit but is no longer its tab's. The bar spans the box's whole height,
-    /// so its report is the least the content box can be, the bar's height less the padding above it.
+    /// A tablist the kernel decides is a tab bar, each of its tabs a symbol over its words once a third child leaves,
+    /// is UIKit's tab bar of those tabs, whose faces are read from the children that stay: a child leaving keeps its
+    /// place for its exit but is no longer its tab's. The bar spans the box's whole height, so its report is the
+    /// least the content box can be, the bar's height less the padding above it.
     func testATabBarReportsItsContentBoxFromTheTabsThatStay() throws {
         let p = Presenter()
         window = hostedWindowScene().map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
@@ -87,20 +107,51 @@ final class SegmentedSizeIOSTests: XCTestCase {
             ["op": "frame", "id": 2, "x": 0, "y": 100, "w": 400, "h": 70],
             contentOp(2, 400, 70, padding: [10, 0, 0, 0]),
         ]))
-        XCTAssertNil(p.segments.bar(of: 2), "a tab of three children is no tab bar's")
-        p.apply(wireBatch([["op": "exit", "id": 9]]))
-        let bar = try XCTUnwrap(p.segments.bar(of: 2), "a leaving child is no longer its tab's")
+        XCTAssertNil(p.segments.bar(of: 2), "kept as authored")
+        p.apply(wireBatch([["op": "exit", "id": 9]], segments: [tabBar(2, [3, 4])]))
+        let bar = try XCTUnwrap(p.segments.bar(of: 2))
+        XCTAssertEqual(bar.items?.map(\.title), ["New", "Saved"], "a leaving child is no longer its tab's")
         window.layoutIfNeeded()
         waitForMainQueue("the bar's report")
         let height = bar.sizeThatFits(CGSize(width: 400, height: 0)).height
         XCTAssertEqual(bar.frame.height, 70, "the box's whole height")
         XCTAssertEqual(try XCTUnwrap(reports.last ?? nil).height, height - 10, accuracy: 0.5, "its content box's least")
+
+        p.apply(wireBatch([
+            ["op": "props", "id": 6, "clear": ["text"]],
+            paragraphWithHiddenRun(6, before: "New", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual(bar.items?.first?.title, "New (local)")
+        XCTAssertEqual(bar.items?.first?.accessibilityLabel, "New")
+
+        // The text-only fallback names the item from the tab's content.
+        p.apply(wireBatch([["op": "children", "id": 3, "ids": [6]]], segments: [tabBar(2, [3, 4])]))
+        XCTAssertEqual(bar.items?.first?.title, "New (local)")
+        XCTAssertEqual(bar.items?.first?.accessibilityLabel, "New")
+    }
+
+    /// UIKit's heights are measured once for each set of traits (`SegmentedMeasureCache.configure`): the same traits
+    /// again build no probe control, and new ones measure again.
+    func testUIKitsHeightsAreMeasuredOncePerSetOfTraits() throws {
+        let cache = SegmentedMeasureCache()
+        let original = try XCTUnwrap(ControlLink.segmentHeights)
+        defer { ControlLink.segmentHeights = original }
+        var probes = 0
+        ControlLink.segmentHeights = { probes += 1; return original($0) }
+        let surface = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 100))
+        let large = UITraitCollection(preferredContentSizeCategory: .large)
+        XCTAssertTrue(cache.configure(large, in: surface))
+        XCTAssertFalse(cache.configure(large, in: surface))
+        XCTAssertEqual(probes, 1, "the same traits measure nothing")
+        cache.configure(UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge), in: surface)
+        XCTAssertEqual(probes, 2, "new traits measure again")
     }
 
     /// The kernel asks for UIKit's control's height before the layout that places it (`SegmentedMeasureCache`):
     /// the boot's first batch has each group at its final height, the control's where its tabs are shorter (words,
     /// small pictures, a large radio group), its tabs' where they are taller (native buttons' symbols), and the
-    /// reports of the controls' sizes, a turn later, lay nothing out.
+    /// reports of the controls' sizes, a turn later, lay nothing out. Once the boot's layouts are counted one more
+    /// follows, in whichever turn it lands: the commit of the data's activation, which waits for the first draw.
     func testASegmentedControlsTablistHasItsHeightInTheFirstLayout() throws {
         let session = try boot()
         var first: [String: CGFloat] = [:]
@@ -114,9 +165,11 @@ final class SegmentedSizeIOSTests: XCTestCase {
         }
         XCTAssertEqual(first["large"] ?? 0, (first["choices"] ?? 0) + 17, accuracy: 0.5, "SwiftUI's large picker's height")
         let booted = try kernelLayouts(session)
-        until("the controls' sizes reported") { !session.presenter.controls.owesSizes && session.presenter.intrinsicSizes.isEmpty }
+        until("the data's activation and the controls' sizes reported") {
+            session.dataActivated && !session.presenter.controls.owesSizes && session.presenter.intrinsicSizes.isEmpty
+        }
         waitForMainQueue("the reports applied")
-        XCTAssertEqual(try kernelLayouts(session), booted, "the reports lay nothing out")
+        XCTAssertEqual(try kernelLayouts(session), booted + 1, "the data's activation lays out once, and the reports lay nothing out")
         for (id, height) in first {
             XCTAssertEqual(try node(session, id).bounds.height, height, accuracy: 0.5, "\(id) keeps its first height")
         }

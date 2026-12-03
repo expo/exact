@@ -486,7 +486,12 @@ impl Lowerer<'_> {
         let (expanded, children) = match grouped {
             Some(style) => {
                 listed = [grouped::list_rows(style, *span), expanded.to_vec()].concat();
-                sections = Some(grouped::sections(style, children, &|a| self.class_rows(a))?);
+                sections = Some(grouped::sections(
+                    style,
+                    children,
+                    &|a| self.class_rows(a),
+                    &self.declaration_arms,
+                )?);
                 (
                     listed.as_slice(),
                     sections.as_deref().expect("sections just set"),
@@ -1067,32 +1072,25 @@ impl Lowerer<'_> {
                 );
             }
         }
-        // @ref LLP 1057.003 C6 — a transform drag needs both halves:
-        // the page's geometry and the release. A handle with one is
-        // never admitted by any host, so it would sit inert, unsaid.
+        // @ref LLP 1057.003 C6, LLP 1057.001 §4 (#2534) — `transformgeometry`
+        // always needs `transformrelease`. The converse (`transformrelease`
+        // without `transformgeometry`) is checked in `transform_drag::check_view`,
+        // where 1-axis confined targets (`transformDragAxis="x"` or `"y"`) make
+        // `transformgeometry` optional.
         let has = |k: EventKind| handlers.iter().any(|(kind, ..)| *kind == k);
-        let (geometry, release) = (
-            has(EventKind::Transformgeometry),
-            has(EventKind::Transformrelease),
-        );
-        if geometry != release {
-            let (present, missing) = if geometry {
-                ("transformgeometry", "transformrelease")
-            } else {
-                ("transformrelease", "transformgeometry")
-            };
+        if has(EventKind::Transformgeometry) && !has(EventKind::Transformrelease) {
             let span = expanded
                 .iter()
-                .find(|a| a.name == present)
+                .find(|a| a.name == "transformgeometry")
                 .map_or(*span, |a| a.span);
             self.errors.extend(
-                        err::<()>(
-                            "lower-transform-drag-handlers",
-                            format!("`{present}` without `{missing}`: a transform drag needs both (the page's geometry and the release), or it never starts; add `{missing}=`"),
-                            span,
-                        )
-                        .err(),
-                    );
+                err::<()>(
+                    "lower-transform-drag-handlers",
+                    "`transformgeometry` without `transformrelease`: a transform drag needs both (the page's geometry and the release), or it never starts; add `transformrelease=`",
+                    span,
+                )
+                .err(),
+            );
         }
         // @ref LLP 1069.001 D8 — rows a control derives.
         if control.is_some() && controls::derived_rows(&mut bindings) {

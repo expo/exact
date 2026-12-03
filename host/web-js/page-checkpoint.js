@@ -11,10 +11,18 @@ import { clock, agentMode } from './clock.js';
 documents({ read, early, hear, keep });
 
 /** The checkpoint keeps the render time and each resource's source and answers. List elements look first at `next`.
- * Owned answers are indexed by instance path. A page rendered at another location keeps nothing. */
+ * Owned answers are indexed by instance path. A page rendered at another location, or whose named answers did not
+ * come, keeps nothing and is built afresh (`afresh`). */
 function read() {
   const el = typeof document !== 'undefined' && document.querySelector('script[type="application/vnd.exact.checkpoint"]');
   if (!el) return { kept: null };
+  // A named checkpoint (LLP 1048.007 D10) is empty when its answers did not come (build.mjs). The document shows what
+  // those answers were, and a source asked again may answer later or otherwise, so none of it is adopted: a list with
+  // no items yet would leave its rendered rows beside the ones its answer brings.
+  if (el.dataset.src && !el.textContent) {
+    say('document: named answers did not come; rendering fresh');
+    return { kept: null, afresh: true };
+  }
   const cp = JSON.parse(el.textContent);
   // Render fresh, seeding nothing, where the browser's path is not the page's once both are canonical, the query aside
   // (D6): a page a static host serves at another path, its `404.html` or its fallback to `/`, is another location's
@@ -24,7 +32,7 @@ function read() {
   const at = canonical(cp.location).split('?')[0], one = path => path.split('/').filter(Boolean).join('/');
   if (one(canonical(location.pathname)) !== one(at)) {
     say(`document: rendered at ${cp.location}, not ${location.pathname}; rendering fresh`);
-    return { kept: null, elsewhere: true };
+    return { kept: null, afresh: true };
   }
   // Boot at the rendered path. The first router commit tries to put it in the address bar.
   const alias = location.pathname === at ? null : { from: location.pathname, to: at };
@@ -75,6 +83,20 @@ function capturedPress({ type, event, target }) {
   } catch { return false; }
 }
 
+// Whether the app has a page module, which may have heard an act before its copy: false where the build finds none
+// (build.mjs), and such a plan links no `replay`.
+const PAGE_MODULE = true;
+/** The copy of the early act `t` on `to`, as `early` dispatches any, for an act the page module heard: its
+ * `replayed()` (capture.js) is true while this one is dispatched. The capture script's listener, ahead of the
+ * module's, puts the copy's event in place of `true` as the dispatch begins, for `replayed(event)`. */
+function replay(t, to) {
+  globalThis.exact.nativeReplay = true;
+  try {
+    if (t.type === 'click') clickFromInput(to, capturedPress(t));
+    else to.dispatchEvent(new Event(t.type, { bubbles: true }));
+  } finally { globalThis.exact.nativeReplay = false; }
+}
+
 /** What the reader did before the runtime ran (the capture script) and what each edited control showed then, taken
  * before the boot's commit writes the state's values over them; the returned replay runs once the boot stands. `rows`
  * is the mount's waiting rows (mount.js `Waiting`). */
@@ -104,6 +126,9 @@ function early(rows) {
     for (const t of taps) {
       const to = now(t.target);
       if (!to?.isConnected) say(`document: an early ${t.type} was dropped (its element is gone)`);
+      // The page module heard an act kept after it connected (`native`) whose event has the copy's type. A key kept
+      // as a press was no click to it, so that copy is the first it hears.
+      else if (PAGE_MODULE && t.native && (t.event ?? t).type === t.type) replay(t, to);
       else if (t.type === 'click') clickFromInput(to, capturedPress(t));
       else to.dispatchEvent(new Event(t.type, { bubbles: true }));
     }

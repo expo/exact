@@ -12,6 +12,8 @@ test('the widget digest moves with each input of the kept extension binary and i
   // What no extension input reads: the name, theme, the extension kinds' order.
   expect(widgetsDigest(widgety({ name: 'Renamed', theme: { accent: 'red' } }), all)).toBe(digest);
   expect(widgetsDigest(widgety(), [...all].reverse())).toBe(digest);
+  const activity = preview => widgety({ live_activities: [{ kind: 'timer', preview: { label: preview } }] });
+  expect(widgetsDigest(activity('before'), all)).toBe(widgetsDigest(activity('after'), all));
   const entry = { kind: 'counter', families: ['systemSmall'] };
   const changed = {
     kind: widgety({ widgets: [{ ...entry, kind: 'count' }] }),

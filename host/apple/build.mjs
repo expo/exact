@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { moduleCompilationSources, moduleSourceDigest } from './module-sources.mjs';
 import { writePrivacyManifest } from './privacy.mjs';
 import { writeAppleBatchReader } from '../../kernel/build/apple-batch.mjs';
 // Build the macOS, iOS, or tvOS app: Rust static library (cargo) + Swift presenter (swift build).
@@ -17,7 +18,7 @@ import { canFastSimulatorRun, tryFastSimulatorRun } from './fast-run.mjs';
 import { platformWidgetEntries, widgetEntityKeys, activityEntries, hasEntries, widgetGroup, prepareWidgetCore, sharedWidgetCore, placeCoreFramework, dropLeftoverCore, entryProfiles, alarmActivity } from './widgets.mjs';
 import { assembleMac, assembleIOS, buildIntents, shortcutKeys, searchKeys, placeMacDylibs } from './bundle.mjs';
 import { embedArmReach, writeEmbedBundle } from './embed.mjs';
-import { EXTENSION_KINDS, assertNotificationServiceGrants, extensionKinds, notificationService, notificationServiceDirectory, notificationServicePlatformRefusal, staleModuleCache, withoutExtensions } from './extensions.mjs';
+import { EXTENSION_KINDS, assertNotificationServiceGrants, extensionKinds, notificationService, notificationServiceDirectory, notificationServicePlatformRefusal, packagedKinds, staleModuleCache, withoutExtensions } from './extensions.mjs';
 import { buildWatch, watchCompanion, watchProfiles, watchSyncSelected } from './watch.mjs';
 import { spawn, spawnSync, swiftDebugInfo, swiftOptimization } from './toolchain.mjs';
 import { metalRequired, metalToolchainInstructions } from './metal.mjs';
@@ -25,7 +26,7 @@ import { metalVersion, svgFilterLibrary, svgFilterLibraryName } from './svg-filt
 export { metalVersion, svgFilterLibrary, svgFilterLibraryName };
 import { distributionToolchain } from './sdk.mjs';
 import { createHash, randomBytes } from 'node:crypto';
-import { captureSwiftNames, wantsSwiftNames, writeSwiftNames } from '../../scripts/forma-names.mjs';
+import { captureSwiftNames, wantsSwiftNames } from '../../scripts/forma-names.mjs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { closeSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -41,7 +42,7 @@ import { appleBuildRefusal, guardFlags, reportBuilt } from '../../scripts/help.m
 import { appleImplementations } from '../../js/bake/src/typescript.mjs';
 import { loadedDylibs, rebuildArgs } from './link.mjs';
 export { rebuildArgs };
-import { appleConfig, buildCheckoutBins, composedModule, moduleSeam, moduleLibraryLinkArgs, packageCompiler, rosterProbe, rosterProbeMain, swiftRoot } from './compose.mjs';
+import { buildCheckoutBins, composedModule, moduleSeam, moduleLibraryLinkArgs, packageCompiler, rosterProbe, rosterProbeMain, swiftRoot } from './compose.mjs';
 import { associatedDomains, clipEntitlements, entitlementValue, grantEntitlements, grantEntitlementValues, macSigning, merchantEntitlement, signInEntitlement, signsGrant } from './presence.mjs';
 import { writeDataKeys } from './data-keys.mjs';
 import { adAttributionKeys, alternativeNames, backgroundKeys, callsKeys, mediaPlistKeys, firstFrameKeys, declaredOrigin, interfaceStyle, layoutDirection, localNetworking, memoryEntitlements, modulePlist, nfcKeys, startLocation, storeKeys, transportSecurity, updateActivation, withPackageKeys, withVendorKeys } from './plist.mjs';
@@ -52,10 +53,11 @@ import { dylibArgs, keptModules } from './modules.mjs';
 import { gathered, nativeIntentModule, launchIntentModule, pressesTools, swiftPMImports } from './intents.mjs';
 import { appleLinkArgs, embedLibrary, prepareLibrary } from '../../scripts/package-libraries.mjs';
 import { quiet, quietFor } from './quiet.mjs';
-import { keptCrates } from './crates.mjs';
+import { keptCrates } from '../../scripts/kept-crates.mjs';
 import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs';
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
-import { fitReservedPlan, repackBase, repackReceipt, reservedPlan } from './native-extras.mjs';
+import { checkPlaybackModes, planArms } from './plan-modules.mjs';
+import { fitReservedPlan, repackBase, repackReceipt, reservedPlan, requireLinkedPlan, rustCompilationDigest } from './native-extras.mjs';
 import { fitEntitlements, reserveEntitlements } from './sections.mjs';
 import { shippedReceipt } from './buildinfo.mjs';
 import { appleDeadStrip, recordMinimumOS, stripForDistribution, stripProductionExecutable, appleComposition, appleProduction, appleLaunchFrameworks, appleLaunchLinkArgs, assertCapabilityFrameworks, assertLinkedSdk, compiledTargets, deploymentTargets, iosSimulatorTarget, linksByPlan } from './link.mjs';
@@ -577,9 +579,8 @@ async function main(args, lockHeld = false) {
     if (process.env.EXACT_UPDATE_TRUST) console.error(`ignoring EXACT_UPDATE_TRUST=${process.env.EXACT_UPDATE_TRUST}: what is distributed bakes production trust`);
     process.env.EXACT_UPDATE_TRUST = 'production';
   }
-  const packaged = extensionKinds(args), app = quietFor(resolveApp(args.find((a, i) => !a.startsWith('--') && !['--sim', '--phone', '--url', '--archive', '--optimize', '--link', '--watch-sim', '--extensions'].includes(args[i - 1]))), root);
-  const notification = packaged.has('notifications') || !ios || tv || args.includes('--watchos') ? notificationService(app) : null;
-  if (ios && !notification) packaged.delete('notifications');
+  const app = quietFor(resolveApp(args.find((a, i) => !a.startsWith('--') && !['--sim', '--phone', '--url', '--archive', '--optimize', '--link', '--watch-sim', '--extensions'].includes(args[i - 1]))), root);
+  const packaged = packagedKinds(args, app, { ios }), notification = packaged.has('notifications') || !ios || tv || args.includes('--watchos') ? notificationService(app) : null;
   const notificationRefusal = notificationServicePlatformRefusal(notification, args.includes('--watchos') ? 'watchOS' : tv ? 'tvOS' : ios ? 'ios' : 'macOS'); if (notificationRefusal) { console.error(notificationRefusal.replace(notification.directory, relative(app.dir, notification.directory))); process.exitCode = 1; return; }
   if (!ios && unsigned && app.manifest.host?.macos?.presenter === 'painted') throw new Error('Mac --unsigned requires the native presenter');
   if (!ios && !args.includes('--watchos') && (args.includes('--painted-benchmark') || app.manifest.host?.macos?.presenter === 'painted')) {
@@ -589,7 +590,7 @@ async function main(args, lockHeld = false) {
   buildStep('prepare');
   if (packaged.size < EXTENSION_KINDS.length) { app.manifest = withoutExtensions(app.manifest, packaged); console.log(`host/apple: extensions ${[...packaged].join(',') || 'none'} (--extensions)`); }
   // LLP 1126.004 D5: the portable emitter (intents-metadata.mjs) cannot write a control's metadata.
-  if (process.platform === 'linux' && packaged.delete('controls') && app.manifest.controls?.length) console.log('host/apple: controls omitted (control-metadata): only Xcode extracts their App Intents metadata');
+  if (process.platform === 'linux' && extensionKinds(args).has('controls') && app.manifest.controls?.length) console.log('host/apple: controls omitted (control-metadata): only Xcode extracts their App Intents metadata');
   if (args.includes('--watchos') && stdMissing) { console.error(stdMissing); process.exitCode = 1; return; }
   if (args.includes('--watchos')) return buildWatch(app, args, { runApple, appleArtifacts, appleBuildLock, receipt, buildParent: args => main(args, true) });
   const { optimize, profile: productionProfile } = appleProduction(app, ios ? 'ios' : 'macos', args);
@@ -866,13 +867,13 @@ async function main(args, lockHeld = false) {
   const moduleLib = {};
   // A fresh build directory takes registry and checkout crates already compiled on this machine.
   // Cargo checks each fingerprint before reuse (crates.mjs).
-  const keptRegistry = cargoProfile === HOST_DEV ? keptCrates({ root, env: moduleEnv, profile: cargoProfile, app: { dir: app.dir, workspace: app.workspace } }) : null;
+  const keptRegistry = cargoEnv.EXACT_UPDATE_TRUST !== 'production' ? keptCrates({ root, env: moduleEnv, profile: cargoProfile, app: { dir: app.dir, workspace: app.workspace } }) : null;
   const crateDir = keptRegistry && app.manifest.variant ? appleVariantBuildDir(app, moduleEnv) : app.target;
-  keptRegistry?.take(crateDir, 'app');
+  keptRegistry?.take(crateDir, 'app', target);
   const buildModules = (crates, log) => {
     const started = Date.now(), compile = crates.filter(crate => !(moduleLib[crate] = kept?.find(crate)));
     for (const crate of compile) moduleLib[crate] = resolve(moduleLibDir, `lib${crate.replaceAll('-', '_')}.dylib`);
-    if (compile.length) keptRegistry?.take(moduleTarget, 'modules');
+    if (compile.length) keptRegistry?.take(moduleTarget, 'modules', target);
     const steps = compile.map(crate => { const step = startApple('cargo', dylibArgs(crate, cargoProfile, target, moduleTarget, resolve(root, 'Cargo.toml')), resolve(webBuildDir, log.replace(/\.log$/, `-${crate}.log`)), { env: moduleEnv }); beside.push(step); return step; });
     return { async done() { await Promise.all(steps.map(step => step.done())); for (const crate of compile) kept?.keep(crate, started); if (compile.length) keptRegistry?.keep(moduleTarget, 'modules', resolve(root, 'Cargo.lock')); } };
   };
@@ -882,7 +883,8 @@ async function main(args, lockHeld = false) {
   const fixedPlan = production && expected.composition === 'embedded';
   cargoEnv.EXACT_APPLE_LINK = linksByPlan(production, args) ? 'plan' : 'all'; // what the archive links (link.mjs)
   const hostModules = embedOnly || fixedPlan ? null : buildModules(['exact-svg-raster', ...(metal ? ['exact-canvas-vello'] : []), ...(ios ? [] : ['exact-listen'])], 'host-modules.log'); // the listener: macOS's (LLP 1133.005 §8)
-  const buildReceipt = contractLast(() => buildBake(app, ios ? 'ios' : 'macos', target, { env: cargoEnv, profile: cargoProfile, link: !args.includes('--embed'), prepareGpu(product, privacyManifest) {
+  let compiledRust;
+  const buildReceipt = contractLast(() => buildBake(app, ios ? 'ios' : 'macos', target, { env: cargoEnv, profile: cargoProfile, captureNative: productionBase ? inputs => { compiledRust = rustCompilationDigest(inputs); } : undefined, link: !args.includes('--embed'), prepareGpu(product, privacyManifest) {
     return prepareGpuProduct(product, { gpuArtifacts, sha1, app, privacyManifest, frameworkBundles, frameworkPlatform, ios, distribution, unsigned, preparedGpu });
   }, captureBake(dir, output, plan) {
     if (cargoEnv.EXACT_FORMA_SWIFT === '1') swiftNames = captureSwiftNames(dir, output, plan);
@@ -924,6 +926,7 @@ async function main(args, lockHeld = false) {
     writeFileSync(heldAt, JSON.stringify(holds));
   } }));
   const libDir = paths.capture;
+  if (productionBase) requireLinkedPlan(buildReceipt);
   const bakedCompat = buildReceipt.compat;
   if (packaged.has('notifications')) assertNotificationServiceGrants(notification, bakedCompat.inputs?.grantCeiling);
   // What only a macOS provisioning profile authorizes (LLP 1133.010 D7), resolved with the widgets' signing: one
@@ -951,7 +954,7 @@ async function main(args, lockHeld = false) {
   const composing = modules.apple.length > 0 || packages.length > 0;
   const launchMods = launchModules(app.dir, app.manifest);
   const serviceDylibs = launchServices(launchMods, webBuildDir);
-  const hasWeb = !tv && carries('web'), hasVideo = carries('video'), hasSound = carries('sound'), hasMidi = !tv && carries('midi'), hasSvg = carries('svg'), canvasGpu = metal && carries('canvas'), hasListen = !ios && carries('listen');
+  const { hasWeb, hasVideo, hasSound, hasMidi, hasSvg, canvasGpu, hasListen } = planArms(carries, { ios, tv, metal });
   const emitEmbed = (extra = {}) => writeEmbedBundle({ app, ios, device, tv, target, sdk, sdkName, triple: ios ? iosTripleFor(app, device, tv, compiled.ios) : moduleTripleFor(app, false), crate, libDir, paths, cleanup, buildReceipt, bakedCompat, bakedPlan, composition, optimize, production, distribution, appleLink, swiftCapabilities, gpuArtifacts, hasGpu, loadName, frameworkBundles, frameworkPlatform, svgFilterBuilt, svgFilterLibraryName, library, launchPartsDir, launchModuleNames: launchMods.map(m => m.name), alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null, appleReach, swiftc, linkRoot: paths.scratch, claimedDomains: claimedDomains(app), copyAppleGpuProducts, copyAppleStaticTrees, placeAppleArtifact, receipt, writeUsageStrings, usageKeys, runApple, ...extra });
   const embedNeedsSwift = ios && (hasWeb || hasVideo || hasSound || hasMidi || composing || serviceDylibs.length > 0 || widgets);
   if (embedOnly && embedNeedsSwift && process.platform === 'darwin') {
@@ -974,9 +977,7 @@ async function main(args, lockHeld = false) {
   // that its module is absent, and a canvas then draws with Core Graphics.
   // @ref LLP 1098 D8 — the lock screen and Control Center show only a non-mixable playback session's media, and the audio
   // stops at the lock without the background mode: an app that claims the media session states both.
-  const iosModes = app.manifest.host?.ios?.backgroundModes ?? [];
-  if (ios && !tv && buildReceipt.graph.backgroundVideo && !(['playback', 'playback-mix'].includes(app.manifest.audio_session) && iosModes.includes('audio'))) throw new Error('host/apple: audiovisualBackgroundPlaybackPolicy="continuesIfPossible" needs `audio_session` set to "playback" or "playback-mix" and "audio" in `host.ios.backgroundModes` in app.json on iOS');
-  if (ios && !tv && buildReceipt.graph.mediaSession && !(app.manifest.audio_session === 'playback' && iosModes.includes('audio'))) throw new Error('host/apple: a media session needs `audio_session: "playback"` and `"audio"` in `host.ios.backgroundModes` in app.json on iOS: the lock screen shows only a playback session\'s media');
+  if (ios && !tv) checkPlaybackModes(app.manifest, buildReceipt.graph);
   const leftOut = settled && !embedOnly ? ['canvas', 'svg', 'video', 'web', 'sound', 'midi', 'listen'].filter((module) => !reaches.includes(module)) : [];
   if (leftOut.length) console.log(`host/apple: the plan cannot change (production, store level 0) and reaches no ${leftOut.join(', ')} module: left out of this build`);
   const lateCrates = (fixedPlan || embedOnly) ? [...(carries('svg') ? ['exact-svg-raster'] : []), ...(canvasGpu ? ['exact-canvas-vello'] : []), ...(!ios && carries('listen') ? ['exact-listen'] : [])] : [];
@@ -1094,33 +1095,11 @@ async function main(args, lockHeld = false) {
   // `modules/apple/*.swift`, one dylib under one load name. A release build
   // whose roster names a tag the artifact lacks fails here, named.
   const modulesLoadName = 'libexact_modules.dylib';
-  // @ref LLP 1075.003 Q2 — the app's `data-*` words as typed keys, written
-  // from app.json `data` beside the glue (built, never committed).
-  const dataKeys = resolve(linkRoot, `ExactDataKeys-${app.id}.swift`);
-  // @ref LLP 1133.001 D4, D5 — the modules' Swift implementations the app names, each package a Swift module of its
-  // own loaded by an adapter at first use (LLP 1067.000.001), and their configuration, refused before one compiles.
-  const configured = appleConfig(app, tv ? 'tvos' : ios ? 'ios' : 'macos', buildReceipt.graph.extensions, production || distribution);
-  // A package that asks for AlarmKit's countdown compiles the host's metadata type into its own module, on iOS
-  // only, as the extension compiles it (LLP 1133.030 D8 item 1).
-  for (const p of packages) if (p.activity === 'alarmkit' && ios && !tv) p.sources = [...p.sources, resolve(root, 'host/apple/widget/AlarmAttributes.swift')];
-  // Each package compiles against `ExactPackage` (host/apple/modules/ExactPackage.swift), a Swift module of its own
-  // compiled first and linked into the app's module; each package links that seam.
-  const seam = resolve(root, 'host/apple/modules/ExactPackage.swift');
-  const composed = resolve(linkRoot, `ExactComposed-${app.id}.swift`), packageObjects = (dir) => packages.length ? [resolve(dir, 'ExactPackage.o')] : [];
-  // Each package's Swift copied as it is when the build begins (an edit meanwhile lands in the next build, as the app's
-  // own sources do): what it compiles from and what an arm linking it is keyed by. Each copy says where it came from
-  // (`#sourceLocation`), so a diagnostic names the package's file and `#filePath` its place in the package.
-  const packageCopies = packages.map(p => p.sources.map((f, i) => {
-    const copy = resolve(packageDir, `src-${p.module}`, `${i}-${basename(f)}`), body = readFileSync(f, 'utf8');
-    const loc = /#file(?:Path)?\b/.test(body) ? realpathSync(f) : `${p.module}/${basename(f)}`;
-    mkdirSync(dirname(copy), { recursive: true });
-    writeFileSync(copy, `#sourceLocation(file: ${JSON.stringify(loc)}, line: 1)\n${body}`);
-    return copy;
-  })), packageSources = packages.length ? [seam, ...packageCopies.flat()] : [];
-  if (composing) writeFileSync(composed, composedModule(packages, modules.apple.length > 0, configured));
-  if (composing) writeDataKeys(app, dataKeys, ios ? 'ios' : 'macos');
-  const formaNames = composing ? writeSwiftNames(app, swiftNames, bakedPlan, linkRoot) : null; // @ref LLP 1121 D12
-  const moduleSources = composing ? [...moduleSeam(resolve, root), composed, ...(existsSync(formaNames) ? [formaNames] : []), dataKeys, ...snapshot.copies] : [];
+  const sources = moduleCompilationSources({ app, ios, tv, release: production || distribution, extensions: buildReceipt.graph.extensions,
+    modules, packages, copies: snapshot.copies, linkRoot, packageDir, swiftNames, bakedPlan });
+  const { packageCopies, packageSources, moduleSources, seam } = sources;
+  const packageObjects = dir => packages.length ? [resolve(dir, 'ExactPackage.o')] : [];
+  if (productionBase) buildReceipt.compiledSwift = moduleSourceDigest(sources);
   const modulesBuilt = moduleSources.length ? resolve(webBuildDir, modulesLoadName) : null;
   const frameworkTarget = (forIos, simulator, arch) => ({ platform: forIos ? (tv ? 'tvos' : 'ios') : 'macos', variant: forIos && simulator ? (simulator === true ? 'simulator' : simulator) : undefined, arch });
   const frameworkSlice = (fw, forIos, simulator, arch) => moduleFrameworks([fw], frameworkTarget(forIos, simulator, arch));
@@ -1359,7 +1338,7 @@ async function main(args, lockHeld = false) {
     return;
   }
   // An app with widgets fits its plan into its own ExactCore (`reserve`), and a repack keeps its extension's binary.
-  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null), productionBase ? { productionRepack: true } : {});
+  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null, { release: production || distribution, compat: bakedCompat }), productionBase ? { productionRepack: true, compiledRust } : {});
   const { bundles, frameworkSymbols } = assembleIOS({intents, shared, library, moduleLibraries, packageLibraries, packageResources, serviceDylibs, triple: iosTripleFor(app, device, tv, compiled.ios), app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null, notification: packaged.has('notifications') ? notification : null, watch: device && !tv && packaged.has('watch') && watchCompanion(app)}, bundleTools);
   publishProducts();
   release();
@@ -1404,8 +1383,8 @@ async function main(args, lockHeld = false) {
  *  default, any app's by name. Not one of the six checks (`rules/RULES.md`
  *  caps those at six); run it when the host's own behaviour changes. With
  *  `--ios`, all tests compiled for UIKit through xcodebuild on a
- *  simulator: `--sim`/EXACT_SIM, else one that is not running (another
- *  session may be driving a booted one), shut down again only if booted here.
+ *  simulator: `--sim`/EXACT_SIM, else one that is not running (another session may be driving
+ *  a booted one), shut down again only if booted here and booted again if found booted.
  *  Swift availability guards decide which shared methods run on iOS. `--only`
  *  runs the test classes it names (`onlyClasses`). */
 async function test(args) {
@@ -1431,7 +1410,7 @@ async function test(args) {
     run('cargo', ['rustc', '--crate-type', 'staticlib', ...injectedProfiles(app), '--profile', HOST_DEV, '-p', crate, '--lib', ...(ios ? ['--target', iosTarget] : [])], { cwd: app.workspace, env: cargoEnv });
     const libDir = ios ? resolve(app.target, iosTarget, HOST_DEV) : resolve(app.target, HOST_DEV);
     // The tests install the development composition as their bundle loads (TestsInstall.swift).
-    const env = { ...process.env, EXACT_TESTS: '1', EXACT_LIB_DIR: libDir, EXACT_LIB: unit.name.replace(/-/g, '_'), EXACT_APP_COMPOSITION: 'embedded', EXACT_APPLE_LINK: appleComposition({ uses: [] }, false).link };
+    const env = { ...process.env, EXACT_TESTS: '1', EXACT_ATTACH: '1', EXACT_LIB_DIR: libDir, EXACT_LIB: unit.name.replace(/-/g, '_'), EXACT_APP_COMPOSITION: 'embedded', EXACT_APPLE_LINK: appleComposition({ uses: [] }, false).link };
     mkdirSync(paths.namespace, { recursive: true });
     env.EXACT_SVG_METALLIB = svgFilterLibrary(ios ? 'iphonesimulator' : 'macosx', ios ? '17.0' : '14.0', resolve(paths.namespace, svgFilterLibraryName), true);
     if (ios) env.TEST_RUNNER_EXACT_SVG_METALLIB = env.EXACT_SVG_METALLIB;
@@ -1484,11 +1463,10 @@ async function test(args) {
     const idle = before.filter(d => /SimRuntime\.iOS/.test(d.runtime) && /^iPhone \d+ Pro$/.test(d.name) && d.state !== 'Booted');
     const newest = (d) => Number(/iOS-(\d+)-(\d+)/.exec(d.runtime)?.slice(1).join('.') ?? 0);
     const dev = simulator(pick ?? idle.sort((a, b) => newest(b) - newest(a))[0]?.udid, { hint: '--sim <udid|name> (or EXACT_SIM)' });
-    const bootedHere = before.find(d => d.udid === dev.udid)?.state !== 'Booted';
     try {
       const destination = `platform=iOS Simulator,id=${dev.udid}`, derived = resolve(paths.namespace, 'ios-tests'), xcodeEnv = { ...env, IPHONEOS_DEPLOYMENT_TARGET: '17.0' };
-      await iosTestRuns({ pkg, derived, destination, udid: dev.udid, deviceType: dev.type, env: xcodeEnv, canvasGpu, hostSource: resolve(root, 'host/apple/testhost/TestHost.swift'), triple: iosTriple, runApple, run, only });
-    } finally { if (bootedHere) read('xcrun', ['simctl', 'shutdown', dev.udid]); }
+      await iosTestRuns({ pkg, derived, destination, udid: dev.udid, deviceType: dev.type, env: xcodeEnv, canvasGpu, hostSource: resolve(root, 'host/apple/testhost/TestHost.swift'), triple: iosTriple, runApple, run, only, booted: !dev.bootedHere });
+    } finally { if (dev.bootedHere) read('xcrun', ['simctl', 'shutdown', dev.udid]); }
   } finally { cargoRelease?.(); release(); }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(new URL(import.meta.url))) {

@@ -7,6 +7,19 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const CHECKOUT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+/** Whether a checkout's node_modules is missing, read by the shim of rolldown, which every build's type check
+ * imports (Bun on Windows writes `rolldown.exe`). */
+export const modulesMissing = (root = CHECKOUT) => !['rolldown', 'rolldown.exe'].some(bin => existsSync(resolve(root, 'node_modules/.bin', bin)));
+/** What a command that needs node_modules says in its place. */
+export const modulesRefusal = (root = CHECKOUT) => `exact's node_modules is missing: run \`bun install --frozen-lockfile\` in ${root} (every build's type check imports rolldown from it)`;
+let launcher = false;
+/** A launcher (`scripts/exact.mjs`, or an app's `exact.mjs` in `scripts/app-cli.mjs`) calls this before it loads the
+ * build scripts, so that `scripts/installed.mjs` does not stop its process: `setup` is what installs node_modules,
+ * and `scripts/app-cli.mjs` refuses a verb that builds under the verb's name. */
+export const launcherRuns = () => { launcher = true; };
+export const isLauncher = () => launcher;
+
 const sameFile = (a, b) => {
   try { return realpathSync(a) === realpathSync(b); } catch { return false; }
 };
@@ -195,7 +208,7 @@ export function pathFrom(from, to) {
  * path written, not the directory it reaches, so a crate named both through the app's `.exact/checkout` link and by
  * its real path is two packages of one name, and the graph does not resolve. A workspace exact2 generates (`generated`:
  * an app's `.exact/shells` and `.exact/gpu`, a game's `.shells`) names the real path, so every app of the checkout
- * compiles the same packages and `host/apple/crates.mjs` can give one app's units to the next; its members take
+ * compiles the same packages and `scripts/kept-crates.mjs` can give one app's units to the next; its members take
  * exact2's crates from its `[workspace.dependencies]` (`checkoutPathDependencies`). A workspace the app authored is
  * committed, so it names the link (`pathFrom`), and what exact2 adds to its graph does too, unless the app is in the
  * checkout's own repository, whose workspace names it by relative path (expo/exact-build#755). Returns the checkout's

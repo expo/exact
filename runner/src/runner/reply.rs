@@ -97,6 +97,7 @@ impl<D: DataSource> Runner<D> {
         timing: Option<crate::CompletionTiming>,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         self.hear_aborted();
+        self.remove_held_fetch(ticket);
         if let Some(message) = self.failed_tickets.remove(&ticket) {
             let result = self.executor_failed(ticket, message);
             self.data.dropped_reply(&mut self.store, &outcome);
@@ -275,7 +276,8 @@ impl<D: DataSource> Runner<D> {
         // addressed for the commit, or left staged by a frame that failed.
         // The commit's answers may have sent too (its amendment of
         // 2026-10-18); their batches are not the mapper's.
-        let left = !self.store.take_sockets().is_empty();
+        let left_ops = self.store.take_sockets();
+        let left = !left_ops.is_empty();
         let mapper = |b: &crate::SocketSend| matches!(b.origin, crate::SocketOrigin::Mapper(_));
         let replied = left || self.sockets[before..].iter().any(mapper);
         self.conclude(checkpoint, &result, was_poisoned);
@@ -289,6 +291,9 @@ impl<D: DataSource> Runner<D> {
                 .map_or("its answer reopened the stream".into(), |e| {
                     crate::failure::Failure::of(e).message
                 });
+            if left {
+                self.discard_staged_sockets(&left_ops, &why);
+            }
             self.log(sockets::refused(&crate::SocketOrigin::Mapper(name), &why));
         }
         if let (Err(e), true) = (&result, self.holds(ticket)) {

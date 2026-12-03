@@ -1,12 +1,12 @@
 // The segmented control a presenter's segment host draws for a tablist or
-// radio group, measured before the layout that places it: the kernel asks
-// with the group's segments (`TextMeasurer::segmented_size`), and the answer
-// is the size of the host's own control, so its report owes no layout. On
-// iOS and tvOS UIKit's control is one height whatever its segments
-// (`SegmentHost.heights`): one height per control size, measured as the
-// session's traits are set. On the
-// Mac AppKit's control is as wide as its segments: each request's control is
-// measured, on main.
+// radio group, measured before the layout that places it
+// (`TextMeasurer::segmented_size`). The kernel decides which groups a host
+// draws (`NodeArena::apple_group`), and the answer is the drawn control's, so
+// the host reports nothing for it. On iOS and tvOS the kernel asks at the
+// group's control size alone: UIKit's control is one height whatever its
+// segments (`SegmentHost.heights`), measured as the session's traits are set.
+// On the Mac it asks with the group's segments, as AppKit's control is as
+// wide as they are: each request's control is measured, on main.
 #if os(iOS) || os(tvOS)
 import UIKit
 #else
@@ -49,14 +49,19 @@ final class SegmentedMeasureCache: @unchecked Sendable {
     #if os(iOS) || os(tvOS)
     /// UIKit's control's height at each control size, at the session's traits.
     private var heights: [String: CGFloat] = [:]
+    /// The traits `heights` were measured at, as the session's other measures key them.
+    private var measuredAt: FieldChromeCache.Traits?
 
     /// Measure the control at the session's traits, which `surface`'s
     /// window carries, and its text size and weight from `traits`, as the
-    /// presenter's own control is. Whether the heights changed.
+    /// presenter's own control is: once for each set of traits. Whether the
+    /// heights changed.
     @discardableResult
     func configure(_ traits: UITraitCollection, in surface: PlatformView) -> Bool {
         precondition(Thread.isMainThread)
-        guard let measure = ControlLink.segmentHeights else { return false }
+        let key = FieldChromeCache.Traits(traits)
+        guard let measure = ControlLink.segmentHeights, key != measuredAt else { return false }
+        measuredAt = key
         let container = UIView()
         container.isHidden = true
         container.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
@@ -83,11 +88,11 @@ final class SegmentedMeasureCache: @unchecked Sendable {
     /// Each request's size at the session's appearance, within a budget: a
     /// session's history of segments is not kept.
     private var entries = RecentMeasures<SegmentedMeasureRequest, CGSize?>(entries: 64, bytes: 16 << 10) { request, _ in
-        request.faces.reduce(16) { bytes, face in
+        request.faces.reduce(MemoryLayout<SegmentedMeasureRequest>.stride) { bytes, face in
             switch face {
-            case .title(let words): bytes + words.utf8.count
-            case .symbol(let role): bytes + role.utf8.count
-            case .picture: bytes + 1
+            case .title(let words): bytes + MemoryLayout<SegmentedMeasureRequest.Face>.stride + words.utf8.count
+            case .symbol(let role): bytes + MemoryLayout<SegmentedMeasureRequest.Face>.stride + role.utf8.count
+            case .picture: bytes + MemoryLayout<SegmentedMeasureRequest.Face>.stride
             }
         }
     }
@@ -108,20 +113,26 @@ final class SegmentedMeasureCache: @unchecked Sendable {
 
     /// The size of the control for `request`, measured on main on a miss; nil
     /// when the host cannot say, and when the traits change while the miss
-    /// waits, as the change asks again under a new measuring revision
-    /// (`exact_control_text_changed`).
+    /// waits: the change asks again under a new measuring revision
+    /// (`exact_control_text_changed`), which the measurement made at the new
+    /// traits answers.
     func answer(_ request: SegmentedMeasureRequest) -> CGSize? {
         lock.lock()
         guard let traits, let measure = ControlLink.measureSegments else { lock.unlock(); return nil }
         if let known = entries.value(request) { lock.unlock(); return known }
         lock.unlock()
         return Owner.shared.callMain {
+            lock.lock()
+            // Measured while this request waited, by another or at new traits
+            let known = entries.value(request), same = self.traits == traits
+            lock.unlock()
+            if let known { return same ? known : nil }
             guard let surface else { return nil }
+            // At the session's traits now, which `configure` set on main before this ran: kept for them
             let size = measure(request, surface)
             lock.lock(); defer { lock.unlock() }
-            guard self.traits == traits else { return nil }
             entries.insert(request, size)
-            return size
+            return self.traits == traits ? size : nil
         }
     }
     #endif

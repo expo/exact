@@ -1173,10 +1173,28 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 subject,
                 some,
                 none,
+                span,
                 ..
             } => {
                 let item = match infer(subject, scope, shapes) {
-                    Ok(Ty::Option(item)) => Some(*item),
+                    Ok(Ty::Option(item)) => {
+                        let cases = crate::value_match::block_cases(
+                            &some.0,
+                            &item,
+                            some.1.first(),
+                            |n| match n {
+                                Node::When {
+                                    cond, otherwise, ..
+                                } => Some((cond, otherwise.first())),
+                                _ => None,
+                            },
+                            *span,
+                        );
+                        if let Err(e) = cases {
+                            sink.push(e);
+                        }
+                        Some(*item)
+                    }
                     Ok(st) => {
                         sink.push(TypeError {
                             id: "type-match-subject",
@@ -1334,12 +1352,12 @@ fn handler_action(
         _ => return None,
     };
     match scope.lookup(name) {
-        Some((Ref::Action(_) | Ref::Prop(_), Ty::Action(params))) => {
+        Some((target @ (Ref::Action(_) | Ref::Prop(_)), Ty::Action(params))) => {
             // A call with any count of arguments, `pick()` too: `infer`
             // would type it as the fn.
             if matches!(value, Expr::Call(..)) && shapes.fns.contains_key(name) {
                 let checked =
-                    super::component::action_call(name, params, args, span, scope, shapes);
+                    super::component::action_call(name, target, params, args, span, scope, shapes);
                 return Some(checked.map(|_| ()));
             }
             None

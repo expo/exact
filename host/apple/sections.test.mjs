@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections, reserveEntitlements, reserveLinkedPlan, reservedSize, textSections } from './sections.mjs';
+import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, machoUuids, occurrencesOutsideLinked, readLinkedSections, reserveEntitlements, reserveLinkedPlan, reservedSize, syncMachoUuids, textSections } from './sections.mjs';
 
 const dirs = []; afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const temp = () => { const d = mkdtempSync(resolve(tmpdir(), 'sections-')); dirs.push(d); return d; };
@@ -140,4 +140,53 @@ test.skipIf(process.platform !== 'darwin')('a linked local symbol named for the 
   };
   expect(build(false)).toBe(0);
   expect(build(true)).toBeGreaterThanOrEqual(1);
+});
+
+/** Synthesize a thin 64-bit Mach-O with a valid LC_CODE_SIGNATURE SuperBlob and SHA-256 CodeDirectory. */
+test('machoUuids, syncMachoUuids, and occurrencesOutsideLinked handle universal Mach-O images across slices', () => {
+  const root = temp();
+  const sliceWith = (cputype, cpusubtype, uuidByte, payload = '') => {
+    const body = Buffer.alloc(128);
+    body.writeUInt32LE(0xfeedfacf, 0);
+    body.writeUInt32LE(cputype, 4);
+    body.writeUInt32LE(cpusubtype >>> 0, 8);
+    body.writeUInt32LE(1, 16);
+    body.writeUInt32LE(24, 20);
+    body.writeUInt32LE(0x1b, 32);
+    body.writeUInt32LE(24, 36);
+    body.fill(uuidByte, 40, 56);
+    if (payload) body.write(payload, 64, 'utf8');
+    return body;
+  };
+  const fat64 = (entries) => {
+    const head = Buffer.alloc(8 + entries.length * 32);
+    head.writeUInt32BE(0xcafebabf, 0);
+    head.writeUInt32BE(entries.length, 4);
+    let offset = head.length;
+    entries.forEach(({ cputype, cpusubtype, bytes }, i) => {
+      const at = 8 + i * 32;
+      head.writeUInt32BE(cputype, at);
+      head.writeUInt32BE(cpusubtype >>> 0, at + 4);
+      head.writeBigUInt64BE(BigInt(offset), at + 8);
+      head.writeBigUInt64BE(BigInt(bytes.length), at + 16);
+      offset += bytes.length;
+    });
+    return Buffer.concat([head, ...entries.map(e => e.bytes)]);
+  };
+  const ARM64 = 0x0100000c, ARM64E = 2, X86_64 = 0x01000007;
+  const clean = resolve(root, 'VendorClean'), dirty = resolve(root, 'VendorDirty'), dsym = resolve(root, 'VendorDsym');
+  writeFileSync(clean, fat64([
+    { cputype: ARM64, cpusubtype: 0, bytes: sliceWith(ARM64, 0, 0xaa) },
+    { cputype: ARM64, cpusubtype: ARM64E, bytes: sliceWith(ARM64, ARM64E, 0xbb) },
+  ]));
+  writeFileSync(dsym, readFileSync(clean));
+  expect([...machoUuids(clean).keys()]).toEqual([`${ARM64}:0`, `${ARM64}:${ARM64E}`]);
+  expect(() => syncMachoUuids(dsym, clean, clean)).not.toThrow();
+  expect(occurrencesOutsideLinked(clean, 'com.example.base', { allowLinked: false })).toBe(0);
+
+  writeFileSync(dirty, fat64([
+    { cputype: ARM64, cpusubtype: 0, bytes: sliceWith(ARM64, 0, 0xaa) },
+    { cputype: X86_64, cpusubtype: 3, bytes: sliceWith(X86_64, 3, 0xcc, 'com.example.base') },
+  ]));
+  expect(occurrencesOutsideLinked(dirty, 'com.example.base', { allowLinked: false })).toBe(1);
 });
