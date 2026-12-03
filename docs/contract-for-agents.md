@@ -6666,7 +6666,8 @@ or `prefer extension camera.clip={"path":"assets/test/walk.mp4"}` for a clip.
 Both name app assets. A clip is decoded once and loops on the session clock,
 from the track's start: `clock +100` advances its frame by 100 ms. The
 viewfinder, a package reading the track's picture and `takePhoto` receive
-the same frame. A screenshot sequence follows that clock too. The journal
+the same frame. On Android a video recording of the track records the clip's
+frames too; without a clip it writes a 300 ms fixture. A screenshot sequence follows that clock too. The journal
 records the clip's SHA-256, not its frames. Clear either preference with
 `=clear` before setting the other; setting both is refused in the journal.
 This works on Android, iOS, macOS and web; Linux has no camera substitute.
