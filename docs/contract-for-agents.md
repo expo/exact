@@ -5283,6 +5283,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     or `appearance="none"` on `header` and size it in flow (for example `min-height=56`, so
     large text still grows the header while keeping the sheet's native container, scrim,
     detents, drag gestures and TalkBack pane title).
+    On Android, an enabled button's accent ink on an authored bar background that reads
+    below 4.5:1 for text or 3:1 for symbols takes the other scheme's role, and if that is
+    still below, a readable tone of the same hue. A `color` written on the button still wins.
     The Mac's toolbar takes a header only when it has a place for every part: the heading, the first text
     after it (in a box or not) as the window's subtitle, buttons whose face is words,
     symbols, dots and at most one picture, readouts of words, symbols and dots, one
