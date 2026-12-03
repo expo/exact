@@ -32,7 +32,7 @@ pub(super) fn bound(plan: &Plan, root: u32) -> Vec<String> {
         .filter(|b| b.kind == BindingKind::Prop)
         .filter(|b| crate::style::literal(plan, plan.code(b.expr)).is_none())
         .filter_map(|b| policies.iter().find(|(p, _)| *p as u16 == b.id))
-        .map(|(_, name)| format!("`{name}` is bound on the first root: the JS target writes the viewport meta once, from the root's literal values, so the browser never sees the bound value; write `{name}` as a literal"))
+        .map(|(_, name)| format!("`{name}` is bound on the first root: the JS target writes the viewport meta once, from the root's literal values in the page it builds and from the value at render time in a page the server renders, so no later value reaches the browser, and a bound `resizes-content` gets no fitting to Safari's visual viewport; write `{name}` as a literal"))
         .collect()
 }
 

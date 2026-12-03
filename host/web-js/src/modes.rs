@@ -275,18 +275,23 @@ impl Modes {
                 });
             }
         }
+        let mut uses = Vec::new();
         for (i, node) in plan.nodes.iter().enumerate() {
             if let Some(p) = parts[i].as_mut() {
                 self.type_rows(plan, &node, p);
-                self.math_rows(plan, &node, p)?;
+                self.math_rows_in(plan, node.bindings.iter(), &mut p.css, &mut uses)?;
                 for (m, (_, decls)) in plan
                     .media_for(exact_plan::NodesId(i as u32))
                     .iter()
                     .zip(&mut p.media)
                 {
                     self.type_rows_in(plan, m.bindings.iter(), decls);
-                    self.math_rows_in(plan, m.bindings.iter(), decls)?;
+                    self.math_rows_in(plan, m.bindings.iter(), decls, &mut uses)?;
                 }
+                // A form with no browser counterpart whose value reads a token warns whatever a mode resolves it to
+                warnings.extend(
+                    (uses.drain(..)).filter_map(|id| crate::style::owner_rows::warning(i, id)),
+                );
                 if runtime(plan) {
                     self.boundary(plan, &node, p);
                 }
@@ -344,21 +349,14 @@ impl Modes {
     /// the kernel folded the token's sentinel into its arithmetic, so the
     /// declaration is written again from the literal, each such token its
     /// `var()` and any other length token its CSS, for the browser's
-    /// `calc()` to evaluate.
-    fn math_rows(
-        &self,
-        plan: &Plan,
-        node: &exact_plan::NodesRow,
-        p: &mut Parts,
-    ) -> Result<(), String> {
-        self.math_rows_in(plan, node.bindings.iter(), &mut p.css)
-    }
-
+    /// `calc()` to evaluate. Each form with no browser counterpart whose value
+    /// reads such a token goes to `uses`.
     fn math_rows_in(
         &self,
         plan: &Plan,
         bindings: impl Iterator<Item = exact_plan::BindingsId>,
         target: &mut String,
+        uses: &mut Vec<StyleId>,
     ) -> Result<(), String> {
         for b in bindings.map(|b| plan.binding(b)) {
             if b.kind != BindingKind::Style {
@@ -389,8 +387,10 @@ impl Modes {
             let Some(id) = StyleId::from_bit(u32::from(b.id)) else {
                 continue;
             };
-            // A form the browser has no counterpart for writes no declaration to hold the token (LLP 1123 D17)
+            // A form the browser has no counterpart for writes no declaration to hold the token, and is warned for
+            // (LLP 1123 D17)
             if crate::style::owner_rows::unwritten(id) {
+                uses.push(id);
                 continue;
             }
             let prop = crate::style::css_property(id);
