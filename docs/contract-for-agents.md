@@ -1449,7 +1449,9 @@ in flight or waits: send while it is pending, since `not pending(m)` means the
 spinner is off, not that a send may be skipped. Assigning a queue's slot forgets
 nothing — every reply still lands over it — so a mutation that must drop a late
 reply (a session's sign-in) does not declare `queue`. At most 64 sends wait; the
-65th refuses its action.
+65th refuses its action. On macOS, closing a window or quitting the app first
+lets the session finish its queued sends, for up to five seconds, before it is
+destroyed.
 
 A `parallel` mutation (`mutation renamed as shape Ack parallel refreshes issues`)
 asks every send when it is made, each its own request, and lands every reply in
