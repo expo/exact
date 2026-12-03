@@ -62,14 +62,22 @@ routes nav
 
 component App
   state count = 0
+  state words = ""
   resource reading = read(count) as shape Reading else empty()
   action add
     count = count + 1
+  action write(value: string)
+    words = value
   view
     column
       button press=add
         text \`Count \${count}\`
+      row press=add testId="card"
+        text "Add from a card"
+      button "Again" press=add testId="again"
+      input value=words input=write testId="words" aria-label="Words"
       text \`Read \${reading.n}\`
+      text \`Wrote \${words}\`
 `;
 const files = {
   // Each answer watches the topic the page module announces.
@@ -82,14 +90,17 @@ export const answer: Answer = (_source, _args, _store, _storage, native) => {
 };
 `,
   'modules/web/index.js': `globalThis.loaded = performance.now();
-export function connect({ changed, agent, now }) {
+export function connect({ changed, agent, now, replayed }) {
   if (globalThis.refuse) { globalThis.refuse = 0; globalThis.refused = (globalThis.refused ?? 0) + 1; throw new Error('refused'); }
   globalThis.connected = (globalThis.connected ?? 0) + 1;
   globalThis.agent = agent;
   globalThis.announce = changed;
   globalThis.now = now;
   if (globalThis.early) changed('reading');
-  addEventListener('click', event => (globalThis.clicks ??= []).push(event.isTrusted), true);
+  globalThis.replayed = replayed;
+  // Each click and edit the module hears: whether it is the runtime's copy of one it heard, and whether such a copy
+  // is being dispatched.
+  for (const type of ['click', 'input']) addEventListener(type, event => (globalThis.heard ??= []).push(\`\${type} \${replayed(event)} \${replayed()}\`), true);
 }
 `,
 };
@@ -134,8 +145,8 @@ test('a rendered page connects its page module once after first paint, and its r
             if (path === '/') expect([engine, await page.evaluate(() => { const from = performance.now(), now = globalThis.now(); return from <= now && now <= performance.now(); })]).toEqual([engine, true]);
             await press(page);
             expect([engine, path, await page.evaluate(() => globalThis.now() === self.exact.clock.now)]).toEqual([engine, path, true]);
-            // The module heard the reader's press, then the runtime's replay of it, which is no browser event.
-            if (path === '/') expect([engine, await page.evaluate(() => globalThis.clicks)]).toEqual([engine, [true, false]]);
+            // The module heard the reader's press, then the runtime's copy of it, which alone is `replayed()`.
+            if (path === '/') expect([engine, await page.evaluate(() => [globalThis.heard, globalThis.replayed()])]).toEqual([engine, [['click false false', 'click true true'], false]]);
             // The connection made before the runtime loaded reaches it: the answer that watched the topic is asked again.
             await page.evaluate(() => globalThis.announce('reading'));
             await page.getByText('Read 2').waitFor({ timeout: 5000 });
@@ -143,11 +154,49 @@ test('a rendered page connects its page module once after first paint, and its r
               .toEqual([engine, path, true, 1, ['/modules/index.js']]);
             await page.close();
           }
+          {
+            const page = await browser.newPage();
+            const heard = async shown => { await page.getByText(shown).waitFor({ timeout: 5000 }); return [engine, shown, await page.evaluate(() => globalThis.heard)]; };
+            // Enter on a pressable that is no button is kept as a press, and the module heard a key: the copy is the
+            // first click it hears.
+            await page.goto(server.url.href);
+            await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
+            await page.getByTestId('card').press('Enter');
+            expect(await heard('Count 1')).toEqual([engine, 'Count 1', ['click false false']]);
+            // A click that a listener makes as it hears a copy is no copy, though it comes while one is dispatched.
+            await page.goto(server.url.href);
+            await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
+            await page.evaluate(() => addEventListener('click', event => event.isTrusted || event.target.dataset.testid === 'again' || document.querySelector('[data-testid=again]').click(), true));
+            await page.getByRole('button', { name: 'Count 0' }).click();
+            expect(await heard('Count 2')).toEqual([engine, 'Count 2', ['click false false', 'click true true', 'click false true']]);
+            // An edit is copied as the event the module heard. The runtime waits for its sheet while the reader types.
+            let sheet = hold('sheet');
+            await page.goto(server.url.href);
+            await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
+            await page.getByTestId('words').pressSequentially('ab');
+            await sheet.came;
+            held = {};
+            sheet.release();
+            expect(await heard('Wrote ab')).toEqual([engine, 'Wrote ab', ['input false false', 'input false false', 'input true true']]);
+            // A press made before the module connected reaches it only as the copy, which is then no replay.
+            const module = hold('module');
+            sheet = hold('sheet');
+            await page.goto(server.url.href);
+            await page.getByRole('button', { name: 'Count 0' }).click();
+            await sheet.came;
+            delete held.module;
+            module.release();
+            await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
+            held = {};
+            sheet.release();
+            expect(await heard('Count 1')).toEqual([engine, 'Count 1', ['click false false']]);
+            await page.close();
+          }
           const page = await browser.newPage();
           // Under the agent the runtime connects it, with the driver's clock.
           await page.goto(new URL('/?agent', server.url).href);
           await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
-          expect([engine, await page.evaluate(() => globalThis.agent)]).toEqual([engine, true]);
+          expect([engine, await page.evaluate(() => [globalThis.agent, globalThis.replayed()])]).toEqual([engine, [true, false]]);
           // A module that did not load is the runtime's to load, from the URL its retry asks.
           asked.length = 0;
           fail = 1;

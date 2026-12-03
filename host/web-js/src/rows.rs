@@ -146,7 +146,9 @@ impl Em<'_> {
     }
 
     /// A bound paint fact for the CSS sibling-order rule. The expression is
-    /// pure; the same effect scope as its style owns this attribute.
+    /// pure; the same effect scope as its style owns it. Its bits are kept
+    /// on the element (tree.js `Pf`), under the binding's kind and row; a
+    /// bound `z-index` is the `data-exact-zi` attribute paint.js reads.
     pub(super) fn paint_binding(&mut self, kind: NodeType, b: &BindingsRow, e: &str, f: &str) {
         if !self.paint || kind.is_svg_element() || kind.is_metadata() {
             return;
@@ -169,7 +171,10 @@ impl Em<'_> {
             } else {
                 f.to_string()
             };
-            let p = self.uses.rt("P");
+            let (p, name) = match name.strip_prefix("data-exact-f-") {
+                Some(fact) => (self.uses.rt("Pf"), fact),
+                None => (self.uses.rt("P"), &*name),
+            };
             let _ = write!(
                 self.out,
                 "{p}({e},\"{name}\",()=>{{const v=({f})();return {value}}});"
@@ -360,6 +365,7 @@ impl Em<'_> {
             _ => None,
         };
         if let Some(name) = mark {
+            self.nodes.bind(i, b.id, name);
             let p = self.uses.rt("P");
             let when = if id == StyleId::Display {
                 "v===\"none\"?\"\":null"
@@ -411,9 +417,11 @@ impl Em<'_> {
                 let _ = write!(self.out, "{press}();");
                 style::press_translation_writes()
             }
-            // @ref LLP 1077 D8 — rotation keeps its axis beside the angle;
-            // each translation's parts share the author's whole text.
-            StyleId::RotateAxis => one("--exact-rotate-axis", Some("v=>{const w=String(v??'').trim().split(/\\s+/);if(w.length===2)return w.find(x=>/^[xyz]$/i.test(x))||'z';return w.length===4?w.slice(0,3).join(' '):'z'}".into())),
+            // @ref LLP 1077 D8 — rotation keeps its axis beside the angle, each as css.rs writes it: `none` is the
+            // zero angle the kernel holds for it, and the z axis, CSS's own, is left unsaid. Each translation's
+            // parts share the author's whole text.
+            StyleId::Rotate => vec![("rotate".into(), "deg".into(), Some("v=>/^\\s*none\\s*$/i.test(v)?0:v".into()))],
+            StyleId::RotateAxis => one("--exact-rotate-axis", Some("v=>{const w=String(v??'').trim().split(/\\s+/),a=w.length===2?w.find(x=>/^[xy]$/i.test(x)):w.length===4&&w.slice(0,3).join(' ');return a&&a!=='0 0 1'?a:null}".into())),
             StyleId::TranslateZ | StyleId::TranslatePercent | StyleId::PressTranslatePercent => {
                 let pair = if id == StyleId::PressTranslatePercent { StyleId::PressTranslate } else { StyleId::Translate };
                 if binding(pair).is_some_and(|o| plan.code(o.expr) == plan.code(b.expr)) { return Ok(()); }
@@ -550,7 +558,11 @@ impl Em<'_> {
             }
             StyleId::FontSize if parts.tag != "img" => {
                 let styles = self.answers.styles();
-                text_style::font_size(plan, row, parts, styles, &mut |map| self.uses.share('m', map))
+                let writes = text_style::font_size(plan, row, parts, styles, &mut |map| self.uses.share('m', map));
+                for (name, _, _) in writes.iter().filter(|(name, _, _)| name.starts_with("--exact-style-")) {
+                    self.nodes.bind(i, b.id, name);
+                }
+                writes
             }
             StyleId::FontSize | StyleId::FontWeight if parts.tag == "img" => {
                 let size = id == StyleId::FontSize;
@@ -678,6 +690,20 @@ impl Em<'_> {
                 })
                 .collect(),
         };
+        // A native button's face reads these rows' copies from the button itself, where the sheet resets each
+        // (button_css.rs `rows`, index.html): no other element writes them.
+        if parts.tag != "button"
+            && matches!(
+                id,
+                StyleId::ColumnGap
+                    | StyleId::RowGap
+                    | StyleId::FlexDirection
+                    | StyleId::WhiteSpace
+                    | StyleId::TextAlign
+            )
+        {
+            writes.retain(|(name, _, _)| !name.starts_with("--exact-button-"));
+        }
         // A progress's or canvas's alignment, and its parent's (sized.rs).
         let sized = crate::sized::writes(id, parts);
         if !sized.is_empty() {

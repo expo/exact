@@ -1284,10 +1284,12 @@ a create may start the model's download: from a tool, a model's tool call (so
 from a handler), a wake or the background it fails `NotAllowedError`. Those
 callers may append to and clone a session the app made, and prompt it where
 the platform generates for them (Android generates only in the foreground). On
-the web a session's browser session is built again after a clone, an aborted
-or failed reply, a failed append or an eviction, and only the app's own
-foreground `prompt`, `promptStreaming` or `prewarmLanguageModel` builds it;
-another caller's prompt that would have to fails `NotAllowedError`.
+the web a session's browser session is built again after an aborted or failed
+reply, a failed append or an eviction, and only the app's own foreground
+`prompt`, `promptStreaming` or `prewarmLanguageModel` builds it; another
+caller's prompt that would have to fails `NotAllowedError`. A clone takes the
+browser's own clone of a live session where the browser makes one, so any
+caller may prompt it at once; any other clone waits for the app's call too.
 
 Choose the mechanism from its lifetime:
 
@@ -3371,10 +3373,13 @@ and the box's buttons and readouts. A readout (`role="status"`) is the only item
 as written. An unsupported element outside the heading's box fails the build of an
 app that ships iOS (`lower-header-item`). A menu or `dialog` written in the header
 is its opener's, as on the web, not bar buttons.
-On iOS the search field scrolls away with the content while it is empty, as UIKit's
-does; `position="sticky" top=0` on the `input` keeps it in view (React Navigation's
-`hideWhenScrolling={false}`). The route's scroller runs under the bars wherever its
-menus, popovers and `dialog`s are written: they take no place in its flow.
+UIKit places the search field. Where it sets the field under the title (on an iPhone: a
+tab app, and before iOS 26 a single stack too), the field scrolls away with the content
+while it is empty, as UIKit's does; `position="sticky" top=0` on the `input` keeps it in
+view (React Navigation's `hideWhenScrolling={false}`). Where it sets it in a bar (a
+single stack's bottom bar on an iPhone from iOS 26, the navigation bar's row at regular
+width), the search stays. The route's scroller runs under the bars wherever its menus,
+popovers and `dialog`s are written: they take no place in its flow.
 The agent paints the authored header by default, but marks such a node in `tree` and
 `screenshot`, and an `expect` or `tap` on it fails, saying so. A `testId` on a bar
 button, the search field, a segment or a tab is its `accessibilityIdentifier`, which
@@ -4078,8 +4083,9 @@ restart, start another drive on the same `--storage`. See [host commands](contra
   on each gives it a separate capsule of its own; a `row role="group"` keeps some on one.
 - A `popovertarget` button is the item's pull-down menu. Write the menu beside the header;
   one written in it is still its button's menu, never more bar buttons.
-- The header's `input type="search"` hides when scrolling while it is empty, as UIKit's
-  does; `position="sticky" top=0` on it keeps the search field visible.
+- Where UIKit sets the header's `input type="search"` under the title, it hides when
+  scrolling while it is empty, as UIKit's does; `position="sticky" top=0` on it keeps the
+  search field visible. In a bar (a single stack's bottom bar from iOS 26) it stays.
 - The search's close button (iOS's ✕ beside an open search) empties the field, as UIKit's
   does, and the field hears `input` with `""`. It fires `cancel` at the field first, HTML's
   event for a close the person asks for: an action that calls `preventDefault()` there keeps
@@ -5254,7 +5260,7 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   `navigationTabAccessory="now-playing"` on the root tablist names an element, written
   after every tab panel the tablist links (usually just before the tablist), that iOS 26
   and later show as UIKit's tab bar accessory (`bottomAccessory`): a glass capsule on
-  every tab, on an iPhone above the bar and inline where the bar was while it hides, on
+  every tab, on an iPhone above the bar and in the bar's place while it hides, on
   an iPad at the bottom of the page. UIKit places and sizes it (48 points high on an
   iPhone 18 Pro with iOS 27), the element's box is UIKit's whatever `height` it says,
   and the routes clear it. Show and remove it with `if` or `display`. The web, the Mac
@@ -5272,8 +5278,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
 - **A row of your own above the tab bar**: a row written between the panels and the root
   tablist that the tablist does not name keeps its own box and look, and on iOS sits on
   the shown tab bar where the web puts it above the tab strip, with the routes' content
-  ending at its top. Write the tablist in flow at the end of a flex column whose child
-  holding the panels grows (`flex=1`), and the row in that column between the two, or
+  ending at its top. On an iPhone with iOS 26 or later the row sits above the tab bar
+  accessory too, above the bar and in the bar's place while the bar hides. Write the
+  tablist in flow at the end of a flex column whose child holding the panels grows
+  (`flex=1`), and the row in that column between the two, or
   after the panels inside that child where it is itself such a column. Elsewhere, such
   as a column beside the tablist, a tablist placed with `position="absolute"` or moved
   first with `order`, iOS leaves the row under the shown bar (LLP 1083.000 D4).
@@ -5509,6 +5517,15 @@ JSON-LD. A page's own title and metas stay its `head` element's.
   page rendered at build carries inline scripts, the one that activates it among them:
   under `script-src 'self'` add each one's hash, which the browser's refusal names
   (`'sha256-…'`), or the page stays as rendered.
+
+A rendered page carries its view's title, and its description, robots, canonical, Open
+Graph and Twitter tags, each of them marked `data-exact-head`. The runtime keeps the title
+and the marked tags, in any order, as the view's while the page moves between routes. A server that
+writes a view's crawler tags itself keeps the mark on each, and the view's `head` states
+what the server serves, the title included (`if page.platform == "web"`, with `page` an
+`exactPage()` resource, gives the web a title of its own). A tag without the mark is the
+server's, and Exact never writes or removes it: where a server takes the mark off, the
+runtime writes the view's tags beside the unmarked ones.
 
 ## Time, motion, graphics, and platform facts
 
@@ -6218,13 +6235,15 @@ On iOS and Android, a native menu button's second `text` is its subtitle.
 A menu item leaves out a child of its `button` that is `display="none"`: a
 text, an image, or a box, which then does not keep the menu from being the
 platform's.
+A menu item also leaves out a text or an image in a custom `button` that
+`visibility` hides (`hidden` or `collapse`).
 In a custom `button`, two block texts in a block button or two texts in a flex
 column supply the title and subtitle. The second may sit inside an `if`.
 Side-by-side texts or an absolutely positioned count form one title.
-In a custom `button` on iOS and macOS, a text that is `display="none"` or
-`aria-hidden` is in neither. There a menu button left with no words, custom or
-native, is titled by the text its `aria-labelledby` names, else by its
-`aria-label`.
+In a custom `button` on iOS and macOS, a text that is `display="none"`,
+`aria-hidden` or hidden by `visibility` is in neither.
+There a menu button left with no words, custom or native, is titled by the
+text its `aria-labelledby` names, else by its `aria-label`.
 On Android a checked item keeps its symbol leading and shows the check trailing.
 Without a symbol, the check is leading. A menu button’s `aria-label` names its
 item for accessibility on iOS and Android, except an iOS row that opens a
@@ -6446,7 +6465,7 @@ was set on its window (expo/exact#1596).
 See the [native module recipe](recipes/native-module.md).
 
 On the web the page module, `modules/web/index.js`, answers. It exports `later(request)` for
-`native.later` (the web has no `call`) and may export `connect({ changed, agent, now })`.
+`native.later` (the web has no `call`) and may export `connect({ changed, agent, now, replayed })`.
 `connect` runs once for each page load, when the browser is idle after first paint. A page
 rendered ahead connects it without waiting for the runtime, whatever the route's `activate=`,
 so it is where to record a page view or web vitals. `changed(topic)` refreshes
@@ -6456,10 +6475,19 @@ reads the module as it is. `now()` is the page's clock, which starts with the ru
 Until then it is the time since navigation
 ([`performance.now()`](https://developer.mozilla.org/en-US/docs/Web/API/Performance/now)),
 so it steps back once, when the runtime loads. Under the agent, `connect` runs once the
-runtime has loaded, with `agent` true and `now()` the driver's clock. A press or an edit
-the reader makes before the runtime loads is replayed
-when it has. A listener the module added hears both, and the replay is a synthetic event:
-its [`isTrusted`](https://developer.mozilla.org/en-US/docs/Web/API/Event/isTrusted) is false.
+runtime has loaded, with `agent` true and `now()` the driver's clock.
+
+A press or an edit the reader makes before the runtime loads is kept, and the runtime
+dispatches a copy of it once it has loaded. A listener the module adds in `connect` hears
+the reader's event and then the copy. `replayed(event)` is true for the copy of an event
+the module heard after `connect`, while it is dispatched, and false for every other event,
+so a listener that starts with `if (replayed(event)) return;` takes each act once. Without
+the event, `replayed()` says whether such a copy is being dispatched, which is true too for
+an event another listener dispatches as it hears the copy. Two copies are the first the module
+hears of their act, with `replayed(event)` false: the click that stands for Enter or Space on a
+pressable that is not a button, where the module heard a key, and the copy of an act made
+before the module connected. Where the runtime starts before the module has connected,
+the module hears neither that act nor its copy.
 
 Put vendor `.xcframework` bundles beside an Apple native module's Swift files
 (`modules/apple`, or its platform-local replacement). The Apple build selects
@@ -8296,6 +8324,9 @@ device's under `viewport-fit="cover"` and 0 under `auto`, even on iOS when a roo
 `tablist` or navigation stack takes the whole screen; there a box at the root that
 pads with them stays under the status bar
 ([pitfall](agent-pitfalls.md#native-presentation-and-navigation-ios)).
+On the web JS target the root element's `viewport-fit` and `interactive-widget` are
+literals: the page's HTML fixes the viewport policy before the app runs, so the build
+refuses a computed one (`interactive-widget=(open ? "resizes-content" : "resizes-visual")`).
 `var(--exact-safe-area-inset-top|right|bottom|left)` is the safe area where the box
 is, a term in the same places as `env()` (LLP 1123 D9). Inside a route, a tab, a
 sheet or an arranged pane it is that container's own, as UIKit's `safeAreaInsets` has
