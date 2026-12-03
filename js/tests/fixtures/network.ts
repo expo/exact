@@ -42,6 +42,10 @@ async function read(origin: string, path: string, method: string): Promise<strin
       }
       return { text: tail.join(","), order: "" };
     }
+    if (source === "wholeBody") {
+      const text = await (await fetch(origin + "/large")).text();
+      return { text: String(text.length), order: text.slice(262142, 262145) };
+    }
     if (source === "pausedBody") {
       const response = await fetch(origin + "/large");
       const other = await fetch(origin + "/probe");
@@ -61,15 +65,15 @@ async function read(origin: string, path: string, method: string): Promise<strin
     if (source === "cancelBody") {
       const controller = new AbortController();
       const response = await fetch(origin + "/body", { signal: controller.signal });
-      const reader = response.body!.getReader();
-      if (args[1] === "abort") {
-        await reader.read();
-        const pending = reader.read().then(() => { throw new Error("cancelled read resolved"); }, error => error);
+      if (args[1] !== "cancel") {
+        const reader = args[1] === "abort" ? response.body!.getReader() : null;
+        if (reader) await reader.read();
+        const pending = (reader ? reader.read() : response.text()).then(() => { throw new Error("cancelled read resolved"); }, error => error);
         await fetch(origin + "/abort");
         controller.abort(new Error("stopped"));
         if ((await pending) !== controller.signal.reason) throw new Error("lost abort reason");
       } else {
-        await reader.cancel();
+        await response.body!.cancel();
       }
       return { text: String(response.status), order: "" };
     }

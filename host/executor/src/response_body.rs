@@ -1,6 +1,6 @@
 //! Hand an ordinary TypeScript fetch its head while the transport still owns the bytes.
 use super::*;
-use exact_runner::response_body::{BodyDelivery, BodyReader, CHUNK_BYTES};
+use exact_runner::response_body::{BodyDelivery, BodyReader, PullMode};
 use ibex2::stdlib::fetch::{Body, StreamingResponse};
 
 pub(super) fn eligible(r: &Request) -> bool {
@@ -36,31 +36,40 @@ impl Drop for Reader {
     }
 }
 impl BodyReader for Reader {
-    fn read(&self) -> Outcome {
-        let mut bytes = vec![0; CHUNK_BYTES as usize];
+    fn read(&self, mode: PullMode) -> Outcome {
+        let mut bytes = Vec::new();
         let mut body = self.body.lock().unwrap();
-        match body.0.read(&mut bytes) {
-            Ok(n) => {
-                bytes.truncate(n);
-                if n == 0 {
-                    if let Some(store) = body.1.take() {
-                        if !self.control.signal().aborted() {
-                            store.finish();
+        loop {
+            let used = bytes.len();
+            bytes.resize((used + 16 * 1024).min(mode.max_bytes() as usize), 0);
+            match body.0.read(&mut bytes[used..]) {
+                Ok(n) => {
+                    bytes.truncate(used + n);
+                    if n == 0 {
+                        if let Some(store) = body.1.take() {
+                            if !self.control.signal().aborted() {
+                                store.finish();
+                            }
                         }
+                        break;
                     }
-                } else if let Some(store) = &mut body.1 {
-                    store.append(&bytes);
+                    if let Some(store) = &mut body.1 {
+                        store.append(&bytes[used..]);
+                    }
+                    if mode == PullMode::Available || bytes.len() == mode.max_bytes() as usize {
+                        break;
+                    }
                 }
-                Outcome::FetchBody(BodyDelivery::Chunk(bytes))
+                Err(_) if self.deadline.as_ref().is_some_and(Deadline::passed) => {
+                    return failed(FailureKind::Timeout, "the response body timed out");
+                }
+                Err(e) if e == ibex2::stdlib::fetch::over_limit(MAX_BODY) => {
+                    return failed(FailureKind::Refused, "HTTP response exceeds limit");
+                }
+                Err(e) => return fetch_failure(e, &self.control),
             }
-            Err(_) if self.deadline.as_ref().is_some_and(Deadline::passed) => {
-                failed(FailureKind::Timeout, "the response body timed out")
-            }
-            Err(e) if e == ibex2::stdlib::fetch::over_limit(MAX_BODY) => {
-                failed(FailureKind::Refused, "HTTP response exceeds limit")
-            }
-            Err(e) => fetch_failure(e, &self.control),
         }
+        Outcome::FetchBody(BodyDelivery::Chunk(bytes))
     }
     fn cancel(&self) {
         self.control.abort();

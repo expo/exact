@@ -245,10 +245,11 @@ fn submit(r: &mut Runner<Module>, executor: &Executor) -> usize {
     count
 }
 
-fn settle(r: &mut Runner<Module>, executor: &Executor) {
+fn settle(r: &mut Runner<Module>, executor: &Executor) -> usize {
+    let mut submitted = 0;
     let until = Instant::now() + LIMIT;
     loop {
-        submit(r, executor);
+        submitted += submit(r, executor);
         if !r.has_pending() {
             assert!(
                 r.failed_resources().is_empty(),
@@ -256,7 +257,7 @@ fn settle(r: &mut Runner<Module>, executor: &Executor) {
                 r.failed_resources()
             );
             assert_eq!(r.data().in_flight(), 0);
-            return;
+            return submitted;
         }
         let outcomes = executor.drain();
         if outcomes.is_empty() {
@@ -309,6 +310,30 @@ fn fetch_exposes_the_head_and_first_byte_before_eof() {
 }
 
 #[test]
+fn a_whole_body_consumer_reads_a_large_response_in_bounded_batches() {
+    let server = Server::start();
+    let (mut runner, executor) = boot(
+        &server,
+        r#"component App
+  resource result = wholeBody("ORIGIN") as shape Result
+  view
+    text result.text
+"#,
+    );
+    submit(&mut runner, &executor);
+    let peer = std::thread::spawn(move || {
+        let mut stream = server.take(1).pop().unwrap().stream;
+        let text = format!("{}€{}", "a".repeat(262143), "z".repeat(262144));
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", text.len()).unwrap();
+        stream.write_all(text.as_bytes()).unwrap();
+    });
+    let pulls = settle(&mut runner, &executor);
+    peer.join().unwrap();
+    assert_eq!(runner.resource("result"), Some(&result("524288", "a€z")));
+    assert_eq!(pulls, 4, "three batches and EOF");
+}
+
+#[test]
 fn an_unread_large_response_leaves_the_connection_pool_usable() {
     let server = Server::start();
     let (mut runner, executor) = boot(
@@ -350,7 +375,7 @@ fn an_unread_large_response_leaves_the_connection_pool_usable() {
 
 #[test]
 fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
-    for method in ["abort", "cancel"] {
+    for method in ["abort", "cancel", "abort-collect"] {
         let server = Server::start();
         let (mut runner, executor) = boot(
             &server,
@@ -366,7 +391,7 @@ fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
         let mut stream = server.take(1).pop().unwrap().stream;
         stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 10\r\nConnection: close\r\n\r\nA").unwrap();
         let peer = std::thread::spawn(move || {
-            if method == "abort" {
+            if method != "cancel" {
                 let mut ack = server.take(1).pop().unwrap();
                 assert_eq!(ack.path, "abort");
                 ack.stream

@@ -1,7 +1,7 @@
 //! A native body read is its own continuation so a waiting socket never blocks the JS thread.
 use crate::HostState;
 use exact_runner::{
-    response_body::{ResponseBody, CHUNK_BYTES},
+    response_body::{PullMode, ResponseBody},
     Dispatch, Outcome, Reply, Request, Work,
 };
 use std::collections::HashMap;
@@ -12,23 +12,23 @@ impl exact_runner::HostWork for BodyPull {}
 
 struct Live {
     reader: ResponseBody,
-    worker: Option<Sender<Reply>>,
+    worker: Option<Sender<(PullMode, Reply)>>,
 }
 
 impl Live {
     // One worker per consumed body, reused across pulls. A waiting socket must
     // not hold the ordered lane behind a later HTTP mutation.
-    fn worker(&mut self) -> std::io::Result<Sender<Reply>> {
+    fn worker(&mut self) -> std::io::Result<Sender<(PullMode, Reply)>> {
         if let Some(worker) = &self.worker {
             return Ok(worker.clone());
         }
-        let (send, receive) = channel::<Reply>();
+        let (send, receive) = channel::<(PullMode, Reply)>();
         let reader = self.reader.clone();
         std::thread::Builder::new()
             .name("exact-fetch-body".into())
             .spawn(move || {
-                while let Ok(reply) = receive.recv() {
-                    reply.send(reader.read());
+                while let Ok((mode, reply)) = receive.recv() {
+                    reply.send(reader.read(mode));
                 }
             })?;
         self.worker = Some(send.clone());
@@ -44,6 +44,7 @@ pub(crate) struct Bodies {
 }
 struct Pull {
     id: u64,
+    mode: PullMode,
     claimed: bool,
 }
 impl Bodies {
@@ -52,27 +53,27 @@ impl Bodies {
             body.reader.cancel();
         }
     }
-    fn claim(&mut self, token: u64) -> Option<u64> {
+    fn claim(&mut self, token: u64) -> Option<(u64, PullMode)> {
         let pull = self.pulls.get_mut(&token)?;
         if std::mem::replace(&mut pull.claimed, true) {
             return None;
         }
-        Some(pull.id)
+        Some((pull.id, pull.mode))
     }
     pub fn dispatch(&mut self, token: u64) -> Option<Dispatch> {
-        let id = self.claim(token)?;
+        let (id, mode) = self.claim(token)?;
         let worker = self.live.get_mut(&id).and_then(|body| body.worker().ok());
         Some(Dispatch::Run(Work::Later(Box::new(move |reply| {
             if let Some(worker) = worker {
-                let _ = worker.send(reply);
+                let _ = worker.send((mode, reply));
             }
         }))))
     }
     pub fn take(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
-        let id = self.claim(token)?;
+        let (id, mode) = self.claim(token)?;
         let body = self.live.get(&id).map(|body| body.reader.clone());
         Some(Box::new(move || match body {
-            Some(reader) => reader.read(),
+            Some(reader) => reader.read(mode),
             None => Outcome::Failed {
                 kind: exact_runner::FailureKind::Aborted,
                 message: "response body was cancelled".into(),
@@ -119,19 +120,27 @@ pub(crate) fn door(
     if action == "close" {
         state.bodies.close(id);
     } else {
+        let (mode, action) = match action.strip_prefix("collect:") {
+            Some(ticket) => (PullMode::Collect, ticket),
+            None => (PullMode::Available, action),
+        };
         let ticket = action
             .parse::<u64>()
             .map_err(|_| "invalid body read ticket")?;
         if !state.bodies.live.contains_key(&id) {
             return Err("response body is closed".into());
         }
-        state
-            .bodies
-            .pulls
-            .insert(ticket, Pull { id, claimed: false });
+        state.bodies.pulls.insert(
+            ticket,
+            Pull {
+                id,
+                mode,
+                claimed: false,
+            },
+        );
         state.requests.push((
             ticket,
-            Request::continuation::<BodyPull>(ticket).independent(CHUNK_BYTES),
+            Request::continuation::<BodyPull>(ticket).independent(mode.max_bytes()),
         ));
     }
     Ok(None)

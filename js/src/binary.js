@@ -991,7 +991,7 @@
     var Headers = global.Headers,
       eachHeader = Headers && Headers.prototype.forEach,
       appendHeader = Headers && Headers.prototype.append;
-    var states = new WeakMap();
+    var states = new WeakMap(), collectors = new WeakMap();
     var streamRead = StreamBody && StreamBody.prototype.arrayBuffer,
       streamClone = StreamBody && StreamBody.prototype.clone;
     var streamUsed = StreamBody && Object.getOwnPropertyDescriptor(StreamBody.prototype, "bodyUsed").get;
@@ -1252,10 +1252,13 @@
         var s = state(response);
         if (s.body === null) return Promise.resolve(read(none));
         if (unusable(s)) throw new TypeError("the body is locked or was read already");
-        if (isStreamBody(s.body))
+        if (isStreamBody(s.body)) {
+          var collect = collectors.get(slot(streamBody, s.body));
+          if (collect) collect();
           return reflectApply(streamRead, s.body, []).then(function (bytes) {
             return read(new Uint8Array(bytes));
           });
+        }
         s.used = true;
         body = s.body;
       } catch (e) {
@@ -1368,13 +1371,15 @@
       var written = to === undefined ? undefined : bodyWritten(r),
         empty = head || r.status === 204 || r.status === 205 || r.status === 304,
         keepCookies = !isNativeHost || isNativeHost();
+      // Only an untouched host stream can batch: a sibling of a tee may be waiting for one byte.
+      if (readable) collectors.set(readable.stream, readable.collect);
       return made({
         status: r.status,
         statusText: "",
         headers: headersOf(r.headers, "immutable", keepCookies),
         guard: "immutable",
         used: false,
-        body: empty ? null : readable ? new StreamBody(readable) : hostBody(r, text),
+        body: empty ? null : readable ? new StreamBody(readable.stream) : hostBody(r, text),
         exactBodyTo: written === undefined ? null : { path: to, bytes: written },
       });
     }

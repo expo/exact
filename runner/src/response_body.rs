@@ -2,8 +2,24 @@
 use crate::Outcome;
 use std::{fmt, sync::Arc};
 
-/// Maximum bytes returned and reserved for a single response-body pull.
-pub const CHUNK_BYTES: u32 = 16 * 1024;
+/// How much a consumer needs before its next JS turn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PullMode {
+    /// A stream reader can act on the first available byte.
+    Available,
+    /// Whole-body consumers can wait for a bounded batch or EOF.
+    Collect,
+}
+
+impl PullMode {
+    /// Maximum bytes returned and reserved for this pull.
+    pub fn max_bytes(self) -> u32 {
+        match self {
+            Self::Available => 16 * 1024,
+            Self::Collect => 256 * 1024,
+        }
+    }
+}
 
 /// The head of a streaming fetch, or the raw bytes of one pull.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +44,7 @@ pub type ResponseBody = Arc<dyn BodyReader>;
 /// One demand-driven read runs on a host worker. Cancellation must wake a pending read.
 pub trait BodyReader: Send + Sync {
     /// An empty successful response marks EOF.
-    fn read(&self) -> Outcome;
+    fn read(&self, mode: PullMode) -> Outcome;
     /// Release the transport when its reader is cancelled or abandoned.
     fn cancel(&self);
 }

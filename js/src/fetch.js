@@ -62,7 +62,7 @@
       host(32, "close", handle);
     }
     function responseBody(signal, timed) {
-      var handle = host(32, "open", "");
+      var handle = host(32, "open", ""), collecting = false;
       var release = signal ? watchAbort(signal, cancelBody.bind(null, handle)) : function () {};
       function close() {
         release();
@@ -79,7 +79,7 @@
             close();
             throw new Error("fetch body read outside a live answer");
           }
-          host(32, String(ticket), handle);
+          host(32, (collecting ? "collect:" : "") + ticket, handle);
           call.tickets.push(ticket);
           return new Promise(function (resolve, reject) {
             pending.set(ticket, {
@@ -98,7 +98,7 @@
         cancel: close,
       }, { highWaterMark: 0 });
       ownBody(Number(handle), stream);
-      return stream;
+      return { stream: stream, collect: function () { collecting = true; } };
     }
     function settled(ticket) {
       var p = pending.get(ticket);

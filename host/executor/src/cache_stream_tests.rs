@@ -1,4 +1,5 @@
 use super::*;
+use exact_runner::response_body::PullMode;
 
 #[test]
 fn a_streamed_get_caches_only_complete_current_bytes_and_revalidates_them() {
@@ -21,7 +22,7 @@ fn a_streamed_get_caches_only_complete_current_bytes_and_revalidates_them() {
         body
     };
     let read_chunk = |body: &exact_runner::response_body::ResponseBody| {
-        let Outcome::FetchBody(BodyDelivery::Chunk(bytes)) = body.read() else {
+        let Outcome::FetchBody(BodyDelivery::Chunk(bytes)) = body.read(PullMode::Available) else {
             panic!("body read failed");
         };
         bytes
@@ -90,8 +91,12 @@ fn a_write_invalidates_a_stream_that_reaches_eof_after_the_write() {
     let mut write = server.request("/menu");
     write.method = "POST".into();
     assert_eq!(ask(&core, &woke, job(2, write)).0.status, 204);
-    assert!(matches!(body.read(), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b == b"before"));
-    assert!(matches!(body.read(), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b.is_empty()));
+    assert!(
+        matches!(body.read(PullMode::Available), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b == b"before")
+    );
+    assert!(
+        matches!(body.read(PullMode::Available), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b.is_empty())
+    );
     let mut cached = server.request("/menu");
     cached.cache = CacheMode::OnlyIfCached;
     core.run(job(3, cached), None).unwrap();
