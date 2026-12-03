@@ -5263,7 +5263,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   width. UIKit switches between them as the window changes; the routes clear the
   sidebar as they clear any bar, so their content is laid out beside it. A tablist the
   author places elsewhere, or draws (`appearance="none"`), stays a tab bar, and so,
-  for now, does a bar of six or more tabs.
+  for now, does a bar of six or more tabs. A root tablist with `appearance="none"` and six or
+  more tabs is hosted without `UITabBarController`, so iOS shows no More tab with its Back and
+  Edit buttons. Every tab shows directly and keeps its pushed stack.
 - **The search tab**: the root tab that says `rel="search"` (HTML's link type for "an
   interface for searching"; keep `role="tab"`) is the app's search tab, and is written
   last. On iOS 18 and later, in a bar of five tabs or fewer, it is a `UISearchTab` with
