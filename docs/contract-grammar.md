@@ -167,8 +167,9 @@ state, resources, props, the clock, the locale or a host capability is refused
 by name; evaluation and expansion limits produce compile errors.
 Styles accept literal style attributes and explicitly styleable props (currently
 `backgroundMaterial`, `glassGroup` and `buttonStyle`), not arbitrary expressions
-or event props. In a conditional class, each prop must be set in both styles or
-neither, unless the node supplies its own value. Each arm's literal is checked
+or event props. A conditional class chooses among named styles or `none` with
+nested ternaries (up to 16 arms), and each prop must be set in every arm or in
+no arm, unless the node supplies its own value. Each arm's literal is checked
 as a direct attribute would be.
 
 A part is CSS's pseudo-element as a block: `::placeholder`, `::backdrop`,
