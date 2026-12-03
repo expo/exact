@@ -63,12 +63,18 @@
     }
     function responseBody(signal, timed) {
       var handle = host(32, "open", ""), collecting = false;
-      var release = signal ? watchAbort(signal, cancelBody.bind(null, handle)) : function () {};
+      var release = function () {};
       function close() {
         release();
         cancelBody(handle);
       }
       var stream = new Stream({
+        start: function (controller) {
+          if (signal) release = watchAbort(signal, function () {
+            controller.error(signal.reason);
+            close();
+          });
+        },
         pull: function (controller) {
           if (signal && signal.aborted) {
             close();

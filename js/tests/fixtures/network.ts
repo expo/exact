@@ -65,7 +65,13 @@ async function read(origin: string, path: string, method: string): Promise<strin
     if (source === "cancelBody") {
       const controller = new AbortController();
       const response = await fetch(origin + "/body", { signal: controller.signal });
-      if (args[1] !== "cancel") {
+      if (args[1] === "abort-idle") {
+        const reader = response.body!.getReader();
+        const closed = reader.closed.then(() => { throw new Error("aborted reader closed normally"); }, error => error);
+        await fetch(origin + "/abort");
+        controller.abort(new Error("stopped between reads"));
+        if (await closed !== controller.signal.reason) throw new Error("idle reader lost the abort reason");
+      } else if (args[1] !== "cancel") {
         const reader = args[1] === "abort" ? response.body!.getReader() : null;
         if (reader) await reader.read();
         const pending = (reader ? reader.read() : response.text()).then(() => { throw new Error("cancelled read resolved"); }, error => error);

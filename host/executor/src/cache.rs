@@ -105,6 +105,7 @@ impl Entry {
 }
 
 pub(super) struct Exchange {
+    stream_withheld: bool,
     key: Key,
     previous: Option<Arc<Entry>>,
     started: Instant,
@@ -124,6 +125,7 @@ pub(super) struct Cache {
     pub(super) grants: String,
     entries: VecDeque<Arc<Entry>>,
     streaming: Vec<std::sync::Weak<stream::Pending>>,
+    streaming_bytes: Arc<AtomicUsize>,
     // In-flight validations still own these bytes (LLP 1162 D4's bound).
     retired: Vec<Arc<Entry>>,
     pub(super) bytes: usize,
@@ -143,6 +145,7 @@ impl Cache {
             grants,
             entries: VecDeque::new(),
             streaming: Vec::new(),
+            streaming_bytes: Arc::default(),
             retired: Vec::new(),
             bytes: 0,
             preloads: Vec::new(),
@@ -208,7 +211,9 @@ impl Cache {
     }
     pub(super) fn room(&mut self, bytes: usize) -> bool {
         self.collect();
-        while bytes > CAPACITY.saturating_sub(self.bytes) {
+        while bytes
+            > CAPACITY.saturating_sub(self.bytes + self.streaming_bytes.load(Ordering::Relaxed))
+        {
             let held = self
                 .preloads
                 .iter()
@@ -245,6 +250,7 @@ impl Core {
         if let Some(old) = state.cache.take() {
             old.journal_pending.store(false, Ordering::Release);
             cache.journal_pending = old.journal_pending;
+            cache.streaming_bytes = old.streaming_bytes;
         }
         state.cache = Some(cache);
     }
@@ -294,6 +300,7 @@ pub(super) fn exchange(state: &State, job: &Job) -> Option<Exchange> {
         && eligible(request, job.class)
         && request.cache != CacheMode::NoStore)
         .then(|| Exchange {
+            stream_withheld: false,
             key: Key::of(request),
             previous: None,
             started: Instant::now(),
@@ -625,6 +632,7 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
         previous,
         started,
         store,
+        ..
     } = exchange;
     if redirected {
         drop(previous);
@@ -670,7 +678,19 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
     drop(previous);
     cache.collect();
     store_response(
-        cache, key, started, store, response, run.cached, preloads, now, wall,
+        cache,
+        key,
+        started,
+        store,
+        response,
+        if run.cached {
+            StoreBody::Revalidated
+        } else {
+            StoreBody::Copy
+        },
+        preloads,
+        now,
+        wall,
     );
 }
 
@@ -704,7 +724,7 @@ pub(super) fn store_preload(
             started,
             store,
             response,
-            false,
+            StoreBody::Copy,
             if cache.preloads[index].prefetch {
                 0
             } else {
@@ -723,6 +743,12 @@ fn discard_redirected(cache: &mut Cache, key: &Key, store: bool) {
     cache.collect();
 }
 
+enum StoreBody {
+    Copy,
+    Revalidated,
+    Take,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn store_response(
     cache: &mut Cache,
@@ -730,7 +756,7 @@ fn store_response(
     started: Instant,
     store: bool,
     response: &mut Response,
-    cached: bool,
+    body: StoreBody,
     preloads: u16,
     now: Instant,
     wall: SystemTime,
@@ -744,7 +770,7 @@ fn store_response(
     }
     let received = wall.duration_since(UNIX_EPOCH).unwrap_or_default();
     let delay = now.saturating_duration_since(started);
-    if cached {
+    if matches!(body, StoreBody::Revalidated) {
         set(
             &mut response.headers,
             "age",
@@ -780,7 +806,10 @@ fn store_response(
     let response = Response {
         status: 200,
         headers,
-        body: response.body.clone(),
+        body: match body {
+            StoreBody::Take => std::mem::take(&mut response.body),
+            _ => response.body.clone(),
+        },
     };
     cache.insert(Entry {
         key,

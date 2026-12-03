@@ -375,7 +375,7 @@ fn an_unread_large_response_leaves_the_connection_pool_usable() {
 
 #[test]
 fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
-    for method in ["abort", "cancel", "abort-collect"] {
+    for method in ["abort", "cancel", "abort-collect", "abort-idle"] {
         let server = Server::start();
         let (mut runner, executor) = boot(
             &server,

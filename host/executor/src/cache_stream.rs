@@ -7,6 +7,7 @@ pub(super) struct Pending {
     pub(super) key: Key,
     pub(super) preloads: u16,
     started: Instant,
+    requested: Instant,
 }
 
 pub(in super::super) struct StreamStore {
@@ -14,6 +15,25 @@ pub(in super::super) struct StreamStore {
     entry: Arc<Pending>,
     response: Response,
     keep: bool,
+    reservation: Reservation,
+}
+
+// Growth is admitted under the cache lock. A dropped reader can return its bytes
+// without taking that lock, including when the executor itself drops an outcome.
+struct Reservation {
+    total: Arc<AtomicUsize>,
+    bytes: usize,
+}
+impl Reservation {
+    fn release(&mut self) {
+        self.total
+            .fetch_sub(std::mem::take(&mut self.bytes), Ordering::Relaxed);
+    }
+}
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 impl StreamStore {
@@ -24,14 +44,12 @@ impl StreamStore {
         redirected: bool,
     ) -> Option<Self> {
         let mut state = shared.state.lock().unwrap();
-        let exchange = state
-            .running
-            .iter_mut()
-            .find(|run| run.ticket == ticket)?
-            .cache_exchange
-            .take()?;
+        let run = state.running.iter_mut().find(|run| run.ticket == ticket)?;
+        let requested = run.started;
+        let exchange = run.cache_exchange.take()?;
         let cache = state.cache.as_mut()?;
         if !exchange.store
+            || exchange.stream_withheld
             || (head.status != 200 && !redirected && !Directives::of(&head.headers).no_store)
         {
             return None;
@@ -40,6 +58,7 @@ impl StreamStore {
             key: exchange.key,
             preloads: exchange.previous.as_ref().map_or(0, |entry| entry.preloads),
             started: exchange.started,
+            requested,
         });
         cache.streaming.retain(|live| live.strong_count() != 0);
         cache.streaming.push(Arc::downgrade(&entry));
@@ -61,18 +80,57 @@ impl StreamStore {
             entry,
             response: head.clone(),
             keep,
+            reservation: Reservation {
+                total: cache.streaming_bytes.clone(),
+                bytes: 0,
+            },
         })
     }
 
     pub(in super::super) fn append(&mut self, bytes: &[u8]) {
-        if self.keep {
-            if self.response.body.len() + bytes.len() <= MAX_ENTRY {
-                self.response.body.extend_from_slice(bytes);
-            } else {
-                self.response.body = Vec::new();
-                self.keep = false;
-            }
+        if !self.keep {
+            return;
         }
+        let needed = self.response.body.len() + bytes.len();
+        if needed > self.response.body.capacity() && !self.grow(needed) {
+            self.response.body = Vec::new();
+            self.reservation.release();
+            self.keep = false;
+            return;
+        }
+        self.response.body.extend_from_slice(bytes);
+    }
+
+    fn grow(&mut self, needed: usize) -> bool {
+        if needed > MAX_ENTRY {
+            return false;
+        }
+        let Some(shared) = self.shared.upgrade() else {
+            return false;
+        };
+        let mut state = shared.state.lock().unwrap();
+        let Some(cache) = state.cache.as_mut() else {
+            return false;
+        };
+        let capacity = self.response.body.capacity();
+        let target = needed.max(capacity * 2).min(MAX_ENTRY);
+        let entry = Arc::downgrade(&self.entry);
+        if !cache.streaming.iter().any(|live| live.ptr_eq(&entry))
+            || !cache.room(target - capacity)
+            || self
+                .response
+                .body
+                .try_reserve_exact(target - self.response.body.len())
+                .is_err()
+        {
+            return false;
+        }
+        let allocated = self.response.body.capacity() - capacity;
+        self.reservation
+            .total
+            .fetch_add(allocated, Ordering::Relaxed);
+        self.reservation.bytes += allocated;
+        true
     }
 
     pub(in super::super) fn finish(mut self) {
@@ -83,9 +141,8 @@ impl StreamStore {
         if state.retired {
             return;
         }
-        let Some(cache) = state.cache.as_mut() else {
-            return;
-        };
+        let State { cache, running, .. } = &mut *state;
+        let Some(cache) = cache.as_mut() else { return };
         let id = Arc::downgrade(&self.entry);
         let Some(index) = cache.streaming.iter().position(|live| live.ptr_eq(&id)) else {
             return;
@@ -96,15 +153,33 @@ impl StreamStore {
             key,
             preloads,
             started,
+            requested,
         } = Arc::into_inner(self.entry).expect("the reader owns its cache fill");
+        // An older response may still be waiting for headers, or its reader for EOF.
+        // Only a completed stream supersedes it; a cancelled peer never publishes.
+        for exchange in running
+            .iter_mut()
+            .filter(|r| r.started < requested)
+            .filter_map(|r| r.cache_exchange.as_mut())
+            .filter(|e| e.key == key)
+        {
+            exchange.stream_withheld = true;
+        }
+        cache.streaming.retain(|weak| {
+            weak.upgrade()
+                .is_some_and(|p| p.key != key || p.requested >= requested)
+        });
         if self.keep {
+            // Transfer the exact-sized allocation to the stored entry under the same lock.
+            self.response.body.shrink_to_fit();
+            self.reservation.release();
             store_response(
                 cache,
                 key,
                 started,
                 true,
                 &mut self.response,
-                false,
+                StoreBody::Take,
                 preloads,
                 Instant::now(),
                 SystemTime::now(),
