@@ -1732,6 +1732,11 @@ on it, and the Android launch window is it, with the bars' icons dark over a lig
 three places for the browser's toolbar. The `manifest.json` a browser reads has
 only the W3C members, so a colour named for light alone is not in it.
 
+On iOS, `verify`'s launch note also covers a colour the build read from the app's own
+background when `app.json` names none: where the first screen's ground differs, the note
+says something the build cannot see may cover it and names the `app.json` members to
+write. The note is not a finding and is not counted, even under `--strict`.
+
 From Android 12 the launch window (the starting window) shows the launcher icon
 in its middle, as every app's does. `host.android.launchImage` replaces it:
 `{ "src": "<png>", "width": <dp> }` is a picture `width` dp wide, which the
