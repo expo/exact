@@ -1736,7 +1736,8 @@ whose launch window has no icon, the picture is centred on the window. `false`
 shows no icon in either appearance. Both hosts accept a dark PNG inside `launchImage`:
 `{ "src": "mark-light.png", "width": 128, "color_scheme_dark": { "src": "mark-dark.png" } }`.
 Each picture uses the parent's width and its own aspect ratio. Without a dark PNG the
-same picture appears in both schemes. Changing a colour or picture requires a new native build.
+same picture appears in both schemes. Each `src` must name a PNG file inside the app
+directory: an absolute path, a path or link that leaves the app, and a folder are refused. Changing a colour or picture requires a new native build.
 `host.android.iconBackgroundColor` (an opaque `#RRGGBB`, with no alpha and no dark-scheme
 colour) sets the background plate of the Android adaptive launcher icon. It wins over the
 colour taken from an opaque icon's artwork and over `background_color` behind a translucent
