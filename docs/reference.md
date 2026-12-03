@@ -3658,7 +3658,9 @@ writes never start.
 On Hermes each turn of an answer has 100 ms of its own time by default: its call, or its
 resumption after a `fetch`, storage step or yield it awaited, until it awaits
 the next. Its own time is the calling thread's CPU clock where the platform keeps
-one, so a turn that waits on a blocked host call spends little of it; a turn may
+one, held to the turn's wall time (a CPU clock that reads more than the wall, as
+a translated simulator's can, counts as the wall time), so a turn that waits on a
+blocked host call spends little of it; a turn may
 still take at most ten budgets (1 s) of foreground wall clock (wall time while
 the page is backgrounded or frozen does not count against this backstop, while
 the CPU budget still applies). A turn over either is refused
