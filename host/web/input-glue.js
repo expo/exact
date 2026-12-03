@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers } from './navigation.js';
 import { dragEvent } from './drag-in.js';
 import { performShortcut } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -93,18 +93,20 @@ function roveArrow(root, event) {
   const el = event.target, key = event.key, within = el?.closest?.(ROVES);
   if (!el || !(root.contains(el) || el === document.body)) return false;
   const top = /^(Arrow(Up|Down)|Home|End)$/.test(key) && !el?.matches?.("input, textarea, select, [contenteditable]") ? topMenu(root) : null;
-  const open = top && !top.contains(el) && (within ? within.matches(MENUS) : /^Arrow/.test(key)) ? top : null; // from a menu beneath it, or by an arrow from outside
+  const open = top && (top.contains(el) ? top.hasAttribute("data-exact-quiet") : within ? within.matches(MENUS) : /^Arrow/.test(key)) ? top : null; // in it with no highlight yet (menu-rows.js), or into it from a menu beneath it or by an arrow from outside
   const group = open ?? within;
   if (!group || !root.contains(group)) return false;
-  // An arrow steps from the focused member whatever its state; Home and End go to the first and last usable one.
+  // An arrow steps from the focused member whatever its state; Home and End go to the first and last usable one, as
+  // Down and Up do into a menu.
   const menu = group.matches(MENUS), all = roversOf(group), usable = all.filter(radioUsable), live = all.filter(item => item === el || usable.includes(item));
   if (!open && !all.includes(el)) return false;
   const vertical = menu || group.getAttribute("aria-orientation") === "vertical" || group.hasAttribute("data-exact-sidebar-tabs"), rtl = getComputedStyle(group).direction === "rtl";
   const step = (vertical ? { ArrowDown: 1, ArrowUp: -1 } : { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 })[key];
-  const next = open ? live.at(key === "ArrowDown" || key === "Home" ? 0 : -1) : step ? live[(live.indexOf(el) + step + live.length) % live.length] : key === "Home" ? usable[0] ?? el : key === "End" ? usable.at(-1) ?? el : null;
+  const next = open ? usable.at(key === "ArrowDown" || key === "Home" ? 0 : -1) : step ? live[(live.indexOf(el) + step + live.length) % live.length] : key === "Home" ? usable[0] ?? el : key === "End" ? usable.at(-1) ?? el : null;
   if (!next) return false;
   event.preventDefault();
   if (next !== el) { if (!menu) rove(all, next); next.focus(); }
+  if (menu && document.activeElement === next) group.removeAttribute("data-exact-quiet");
   return true;
 }
 /** A printable key in a menu moves the focus to the next of its items whose label starts with what was typed in the
@@ -118,14 +120,17 @@ function typeAhead(root, event) {
   if (!menu || !root.contains(menu) || [...key].length !== 1 || el.matches("input, textarea, select, [contenteditable]") || event.timeStamp - typedAt > 500 && key === " ") return false;
   typed = (event.timeStamp - typedAt > 500 ? "" : typed) + key.toLocaleLowerCase();
   typedAt = event.timeStamp;
-  const items = [...menu.querySelectorAll('[role^="menuitem"]')].filter(item => item.closest('[role="menu"]') === menu && (item === el || radioUsable(item)));
-  // One letter, or the same one again, steps on from the focused item; more letters refine the match from it.
-  const again = [...typed].every(c => c === typed[0]), prefix = again ? typed[0] : typed, at = items.indexOf(el) + (again ? 1 : 0);
+  // One letter, or the same one again, steps on from the focused item; more letters refine the match from it. A menu
+  // with no highlight yet has no item to step from: the search starts at its top, over its usable items.
+  const quiet = menu.hasAttribute("data-exact-quiet"), again = [...typed].every(c => c === typed[0]);
+  const items = [...menu.querySelectorAll('[role^="menuitem"]')].filter(item => item.closest('[role="menu"]') === menu && (item === el && !quiet || radioUsable(item)));
+  const prefix = again ? typed[0] : typed, at = quiet ? 0 : items.indexOf(el) + (again ? 1 : 0);
   const label = item => (item.getAttribute("aria-label") ?? item.textContent).trim().toLocaleLowerCase();
-  const next = [...items.slice(at), ...items.slice(0, at)].find(item => !(again && item === el) && label(item).startsWith(prefix));
+  const next = [...items.slice(at), ...items.slice(0, at)].find(item => (quiet || !again || item !== el) && label(item).startsWith(prefix));
   if (!next) return false;
   event.preventDefault();
   next.focus();
+  if (document.activeElement === next) menu.removeAttribute("data-exact-quiet");
   return true;
 }
 /** The draggable element around `target` whose mark decides a drag, an SVG element's mark skipped as drag-out.js skips
@@ -897,8 +902,9 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     root.addEventListener("focusin", e => { const menu = e.target.closest?.(MENUS); if (menu && !menu.contains(e.relatedTarget)) focusBefore = e.relatedTarget; }, true);
     root.addEventListener("pointerover", e => {
       const row = e.pointerType !== "touch" && elementOf(e.target)?.closest(ROW), menu = row && row.closest(ROVES);
-      if (!menu || menu !== topMenu(root) || !radioUsable(row) || document.activeElement === row) return;
-      row.focus({ preventScroll: true, focusVisible: false });
+      if (!menu || menu !== topMenu(root) || !radioUsable(row)) return;
+      menu.removeAttribute("data-exact-quiet");
+      if (document.activeElement !== row) row.focus({ preventScroll: true, focusVisible: false });
     }, true);
     root.addEventListener("pointerout", e => {
       const row = e.pointerType !== "touch" && elementOf(e.target)?.closest(ROW), menu = row && row.closest(MENUS);
@@ -1137,7 +1143,10 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     unringed = e.target;
     unringed.setAttribute("data-exact-no-ring", "");
   }, true);
-  const lands = el => !!el?.isConnected && !inertAncestor(el) && el.getClientRects().length > 0 && !el.matches(":disabled");
+  // Whether no modal dialog keeps a person from `el`: the front one makes the page outside it inert with no `inert`
+  // attribute to say so (HTML, "blocked by a modal dialog").
+  const unblocked = el => { const { modal } = openLayers(); return !modal || modal.contains(el); };
+  const lands = el => !!el?.isConnected && !inertAncestor(el) && unblocked(el) && el.getClientRects().length > 0 && !el.matches(":disabled");
   const titleOf = route => viewChildren(route).find(c => c.localName === "header")?.querySelector("h1, h2, h3, h4, h5, h6, [role=heading]");
   // @ref LLP 1115.000 D4.5 — a modal route (a sheet) is a dialog to assistive technology: `role="dialog"` and
   // `aria-modal` (none on a popover route the browser presents, which is nonmodal), named by its header's heading, and the focus moves into it and returns on close as it does for any
@@ -1167,13 +1176,15 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       if (!top) { shown.delete(nav); continue; }
       const was = shown.get(nav);
       shown.set(nav, stack);
-      if (!arrival && was && was[0] === stack[0] && was.at(-1) !== top && !inertAncestor(nav)) arrival = { top, stack, was };
+      if (!was || was[0] !== stack[0] || was.at(-1) === top || inertAncestor(nav)) continue;
+      // Each stack that changed spends the press and notes where its route came from, the page's under a modal dialog
+      // too; the focus follows the first of them that no modal dialog blocks.
+      if (!was.includes(top)) origins.set(top, was.length === stack.length ? origins.get(was.at(-1)) : by?.el); // a replace keeps where its route came from
+      pressed = null;
+      if (!arrival && unblocked(nav)) arrival = { top, was };
     }
     if (!arrival) return;
-    const { top, stack, was } = arrival;
-    const back = was.includes(top);
-    if (!back) origins.set(top, was.length === stack.length ? origins.get(was.at(-1)) : by?.el); // a replace keeps where its route came from
-    pressed = null;
+    const { top, was } = arrival, back = was.includes(top);
     if (active && active !== document.body && !active.closest("[data-exiting]") && (top.contains(active) || ![by?.el, by?.focus].includes(active))) return; // a focus a leaving element still holds (in a frame or a shadow root, where its blur does not reach) is no one's
     const origin = back ? origins.get(was[was.indexOf(top) + 1]) : null;
     const to = lands(origin) ? origin : titleOf(top) ?? top;

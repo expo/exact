@@ -129,12 +129,41 @@ if (process.argv.includes('--stress-url')) {
 // The starter's, RealWorld's and Caltrain's were raised the same day by 1,233, 1,278 and 1,278 B (entry) and 1,255,
 // 1,296 and 1,312 B (eager closure): a plan with a navigation root keeps the page's place in each history entry and
 // puts it back on Back and Forward (document-scroll.js `Places`, LLP 1048.003 D4). Hello and the video player link none.
+// A runtime finds the head tags it keeps by name, in whatever order a server left them (expo/exact#3004, document.js
+// `writeTags`): the starter's two were raised by 22 and 28 B, and RealWorld's and Caltrain's lowered by 17 and 13 B and
+// by 132 and 136 B. Hello and the video player do not link it. These six moved by that change's own difference.
+// A row that adopts in a slice keeps to the slice's budget (expo/exact#3009; mount.js `slice`, which every entry
+// links), and the ask after a refused commit calls again a source that used the store the refusal put back
+// (expo/exact#3010; resources.js `unheard`, which a plan with a resource links): hello's two were raised by 3 B and
+// RealWorld's by 22 and 24 B, and the starter's, the video player's and Caltrain's lowered by 45 and 36 B, by 6 and
+// 7 B and by 8 and 8 B. All ten moved by the two changes' own difference.
+// The boot answers its viewport readers from the layout read before its first write (expo/exact#3007; facts.js
+// `viewport`, which a plan that reads `exactViewport` links), and a press's tinted pictures wait for the frame in
+// every engine where the page draws no symbol (expo/exact#3006; image-pass.js `framed`, which a plan with a symbol or
+// a tinted picture links): the video player's two were raised by 48 and 44 B, RealWorld's by 122 and 125 B and
+// Caltrain's by 15 and 2 B, and the starter's lowered by 24 and 13 B. Hello links neither. These eight moved by the
+// two changes' own difference. RealWorld's entry is the same length before compression: the 20 B are in its symbols
+// chunk, and its entry differs in the 64 characters of the chunk names' hashes, which brotli took 122 B more for.
+// The ask after a refused commit also calls again a declared fetch whose header took a store value the refusal put back
+// (follows expo/exact#3010; one condition in resources.js `unheard`): the video player's two were raised by 4 and 11 B
+// and Caltrain's by 106 and 123 B, and the starter's lowered by 4 and 14 B and RealWorld's by 57 and 63 B. Hello does
+// not link it. These eight moved by that change's own difference, most of it the chunk names' hashes (QUEUE.md).
+// Adopting a rendered page writes nothing for a link, a head, a lowered style, a bound `rotate` of `none`, a bound
+// paint fact or a box's bound gap (expo/exact#3005): the starter's two were raised by 178 and 180 B and RealWorld's by
+// 107 and 100 B, which keep a bound paint fact on its element (tree.js `Pf`), RealWorld adopting its heads' served
+// `template` too (mount.js `hd`), and hello's by 1 B; the video player's and Caltrain's were lowered by 284 and 282 B
+// and by 224 and 219 B, whose boxes no longer write a native button's face rows. All ten moved by that change's own
+// difference.
+// Under a modal dialog the focus follows the dialog's own stack, so `arrive` (input-glue.js) reads the front modal
+// dialog (layers.js `openLayers`): the starter's two were raised by 131 and 162 B, RealWorld's by 151 and 172 B and
+// the video player's by 150 and 169 B, and Caltrain's lowered by 55 and 18 B. Hello does not link it. These eight
+// moved by that change's own difference.
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10750, eager: 10750 },
-  starter: { target: 45 * 1024, entry: 57977, eager: 71845 },
-  realworld: { target: 45 * 1024, entry: 78338, eager: 101356 },
-  'video-player': { target: 17 * 1024, entry: 35082, eager: 43899 },
-  caltrain: { target: 25 * 1024, entry: 73914, eager: 111593 },
+  hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
+  starter: { target: 45 * 1024, entry: 58235, eager: 72152 },
+  realworld: { target: 45 * 1024, entry: 78666, eager: 101701 },
+  'video-player': { target: 17 * 1024, entry: 34994, eager: 43834 },
+  caltrain: { target: 25 * 1024, entry: 73616, eager: 111337 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
