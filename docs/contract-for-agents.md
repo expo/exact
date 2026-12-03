@@ -7776,6 +7776,9 @@ writes nothing, or only sends a mutation whose reply will write the value,
 shows the choice until the bound value changes. This holds on every host, and
 `type` replies with what the control shows. A checkbox still snaps back to its
 bound `checked`.
+`type` puts no text in a field that is `disabled`, inert or `readonly`; the driver
+replies `view <id> is disabled or inert` or `view <id> is readonly`, on the web as on
+the other hosts.
 On a text field or textarea `type` inserts the text, one `input` (in a CLI op the
 text is the rest of the op's words, joined by one space, quotes included:
 `"type new-task buy milk"`;
