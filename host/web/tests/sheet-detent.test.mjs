@@ -294,6 +294,12 @@ check('a popover the browser presents from a stack inside a narrow sheet keeps n
   expect(await evaluate(`document.getElementById('inner').setAttribute('navigationKey', '2'); select('2'); [document.getElementById('pick').matches(':popover-open'), document.getElementById('choices').hasAttribute('data-exact-bottom-inset'), getComputedStyle(document.getElementById('choices')).borderBottomWidth]`)).toEqual([true, false, '0px']);
 }), 60000);
 
+check('a route popover whose anchor a scroller holds out of view brings the anchor into view first', () => inChrome(async (evaluate, size) => {
+  await size(390, 844);
+  await evaluate(`document.getElementById('sheet').insertAdjacentHTML('beforeend', '<main id="inner" navigationKey="1" navigationBack="back" style="position:relative;height:300px"><div navigationKey="1" id="inner-home" style="${abs}"><div id="list" style="overflow:auto;height:200px"><div style="height:1000px"></div><button id="far">Far</button></div></div><div navigationKey="2" id="pick" navigationPresentation="popover" data-navigationpopoveranchor="far" style="width:240px"><p>Pick</p></div></main>')`);
+  await open(evaluate, 'large');
+  expect(await evaluate(`document.getElementById('inner').setAttribute('navigationKey', '2'); select('2'); const list = document.getElementById('list').getBoundingClientRect(), far = document.getElementById('far').getBoundingClientRect(); [document.getElementById('pick').matches(':popover-open'), far.top >= list.top && far.bottom <= list.bottom]`)).toEqual([true, true]);
+}), 60000);
 check('each presented route is drawn above every route beneath it, sheet or full screen', () => inChrome(async (evaluate, size) => {
   // The route painted at a point, with every slide ended: hit testing skips an inert route, so the covered ones are
   // made hittable for the read.
