@@ -232,7 +232,7 @@ test('the canonical link and og:url name the page a link opens, and the page Bac
 test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)', async () => {
   for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
     await visit(page, '/recipes/website');
-    const ratios = await page.evaluate(() => {
+    const ratios = labels => page.evaluate(labels => {
       const channel = value => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
       const luminance = css => { const [r, g, b] = css.match(/[\d.]+/g).map(Number); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
       const backdrop = node => {
@@ -247,12 +247,24 @@ test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)',
         return Math.round(((high + 0.05) / (low + 0.05)) * 100) / 100;
       };
       const leaf = (scope, text) => [...document.querySelectorAll(`${scope} *`)].find(node => !node.childElementCount && node.textContent.trim() === text);
-      return [['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]
-        .map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
-    });
-    expect([colorScheme, ratios.filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
+      return labels.map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
+    }, labels);
+    const onPage = await ratios([['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]);
+    await page.getByTestId('search-open').click();
+    await page.getByTestId('search-section-Get started').waitFor();
+    const inDialog = await ratios(['Home › Get started', 'to select', 'to navigate', 'to close', 'Search by'].map(text => ['dialog', text]));
+    expect([colorScheme, [...onPage, ...inDialog].filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
   });
 });
+
+test('the theme buttons are at least 24 by 24 px before the footer scrolls into view (WCAG 2.5.8)', () => withPage({}, async page => {
+  await visit(page, '/start-site');
+  const small = await page.locator('[data-testid^="theme-"]').evaluateAll(buttons => buttons
+    .map(button => [button.dataset.testid, button.getBoundingClientRect()])
+    .filter(([, box]) => box.width < 24 || box.height < 24)
+    .map(([id, box]) => `${id} ${box.width}x${box.height}`));
+  expect(small).toEqual([]);
+}));
 
 test('a late Copy markdown answer copies nothing after a later copy or a page change', () => withPage({}, async page => {
   await page.addInitScript(() => {
@@ -332,17 +344,39 @@ test('published Markdown feedback follows the app policy', async () => {
   expect(instructions).not.toContain('curl');
 });
 
-test('the home page copies the required repository guide', () => withPage({}, async page => {
+function readSetupPrompt() {
+  const markdown = readFileSync(resolve(import.meta.dir, '../pages/home.md'), 'utf8');
+  return markdown.match(/^```prompt [^\n]*\n([\s\S]*?)\n```$/m)[1];
+}
+
+test('the home page copies the instruction to read the repository guide, and the whole setup prompt from its collapsed frame', () => withPage({}, async page => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText: text => { window.copiedGuide = text; return Promise.resolve(); } },
+      value: { writeText: text => { window.copiedText = text; return Promise.resolve(); } },
     });
   });
   await visit(page, '/');
   await page.getByTestId('agent-pill').getByRole('button').click();
-  await page.waitForFunction(() => typeof window.copiedGuide === 'string');
-  expect(await page.evaluate(() => window.copiedGuide)).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
+  await page.waitForFunction(() => typeof window.copiedText === 'string');
+  const guide = await page.evaluate(() => window.copiedText);
+  expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
+
+  const setup = page.getByTestId('setup');
+  expect(await setup.getByTestId('setup-prompt').count()).toBe(1);
+  expect(await setup.getByTestId('setup-prompt-full').count()).toBe(0);
+  await setup.getByTestId('copy').click();
+  await page.waitForFunction(previous => window.copiedText !== previous, guide);
+  expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
+}));
+
+test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
+  await visit(page, '/', false);
+  const opened = page.context().waitForEvent('page');
+  await page.getByTestId('setup').getByRole('link', { name: 'View markdown' }).click();
+  const markdown = await opened;
+  await markdown.waitForURL(origin + '/index.md');
+  expect(await markdown.locator('body').innerText()).toContain(readSetupPrompt());
 }));
 
 test('the prompt follows every introductory paragraph', () => withPage({}, async page => {
@@ -396,7 +430,7 @@ test('Open in AI uses the public page or its repository source', () => withPage(
   expect(prompt).not.toContain('docs.exact.example');
 }));
 
-async function visitWithTools(page, path = '/start') {
+async function visitWithTools(page, path = '/start', open = visit) {
   await page.addInitScript(() => {
     window.offered = [];
     Object.defineProperty(Document.prototype, 'modelContext', {
@@ -408,7 +442,7 @@ async function visitWithTools(page, path = '/start') {
       } },
     });
   });
-  await visit(page, path);
+  await open(page, path);
   await page.waitForFunction(() => window.offered.length === 6);
   return (name, input) => page.evaluate(([name, input]) => window.offered.find(tool => tool.name === name).execute(input), [name, input]);
 }
@@ -442,6 +476,25 @@ test('search puts the reader\'s section first, then the others by name, each pag
   expect(await page.getByTestId('search-hit-1').getAttribute('href')).toBe('/recipes/game#the-loop');
   expect(await page.getByTestId('search-hit-2-page').innerText()).toContain('a game loop');
   expect(await page.getByTestId('search-hit-3-page').innerText()).toContain('run new <path> --game');
+}));
+
+// Closing the dialog returns the focus to the button that opened it, where the browser finishes an Enter the app did
+// not claim and opens the dialog again. The keyboard opens Search first, so that the button has the focus.
+test('Enter on a search hit, and a click on one, open its page and leave Search closed', () => withPage({}, async page => {
+  await visit(page, '/recipes/combobox');
+  const searchOpen = () => page.evaluate(() => document.getElementById('search').open);
+  await page.getByTestId('search-open').focus();
+  await page.keyboard.press('Enter');
+  const chosen = await page.locator('#search-hits [aria-selected="true"]').getAttribute('href');
+  await page.keyboard.press('Enter');
+  await page.waitForURL(`**${chosen}`);
+  expect(await searchOpen()).toBe(false);
+  await page.getByTestId('search-open').click();
+  const other = page.locator(`#search-hits [role="option"]:not([href="${chosen}"])`).first();
+  const clicked = await other.getAttribute('href');
+  await other.click();
+  await page.waitForURL(`**${clicked}`);
+  expect(await searchOpen()).toBe(false);
 }));
 
 test('a page offers its tools to a browser\'s agent, and each tool answers a call', () => withPage({}, async page => {
@@ -848,6 +901,17 @@ test('analytics posts page views, home page clicks and section views, and page v
   expect(new Set(seen.events.map(e => e.session)).size).toBe(1);
   expect(seen.elsewhere).toEqual([]);
   expect(await page.context().cookies()).toEqual([]);
+}));
+
+test('analytics posts each WebMCP tool call with its tool, its outcome and the page it started on', () => withPage({}, async page => {
+  const seen = await withProduction(page);
+  const call = await visitWithTools(page, '/start', visitProduction);
+  await call('get_page_markdown', { path: '', section: '' });
+  await until(() => named(seen, 'webmcp_tool_call').length === 1);
+  await call('navigate_page', { path: '/no-such-page' });
+  await until(() => named(seen, 'webmcp_tool_call').length === 2);
+  const posted = (tool, outcome) => ({ page_location: `${PRODUCTION}/start`, page_title: expect.any(String), webmcp_tool_name: tool, webmcp_outcome: outcome, webmcp_tool_page: '/start' });
+  expect(named(seen, 'webmcp_tool_call')).toEqual([posted('get_page_markdown', 'ok'), posted('navigate_page', 'failed')]);
 }));
 
 test('analytics posts nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
