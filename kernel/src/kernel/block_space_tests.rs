@@ -275,4 +275,9 @@ fn owner_block_returns_a_content_owners_allocation_only_under_the_owner_layout()
     .unwrap();
     lay_out(&mut k);
     assert_eq!(k.owner_block(9), None, "top-layer popover is not an owner");
+    // An owner under a `display: none` ancestor is hidden (`held.hidden`) and returns None
+    k.apply(3, 4, &[style(4, &[(StyleId::Display, "none")])])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_block(2), None, "hidden owner block returns None");
 }

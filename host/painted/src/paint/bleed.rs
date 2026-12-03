@@ -112,12 +112,13 @@ impl Painter {
 
     /// Whether `node` is a content owner under the owner layout whose computed background colour is
     /// painted by its block's D3 canvas rather than by the root box itself (LLP 1123 D3, "The
-    /// canvas"). A bare sheet route keeps the sheet's ground, a material keeps its tint over its
-    /// backdrop blur, and `background-clip: text` paints on text.
+    /// canvas"). A bare sheet route keeps the sheet's ground, a material or CSS `backdrop-filter`
+    /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text.
     pub(super) fn suppresses_owner_background(&self, kernel: &Kernel, node: &NodeRef<'_>) -> bool {
         kernel.owner_block(node.id).is_some()
             && !self.bare(node)
             && node.props.str(PropId::BackgroundMaterial).is_none()
+            && node.style.backdrop_filter.is_none()
             && node.effective_style().background_clip != exact_kernel::BackgroundClip::Text
     }
 
@@ -138,9 +139,12 @@ impl Painter {
         {
             return;
         }
-        let Some(block) = walk.scene.kernel.owner_block(node.id) else {
+        let Some(mut block) = walk.scene.kernel.owner_block(node.id) else {
             return;
         };
+        if let Some(&(_, foot)) = self.stage.sheet_foot.iter().find(|(id, _)| *id == node.id) {
+            block.height = block.height.max((foot - block.y).max(0.0));
+        }
         let dark = shown.dark.unwrap_or(self.dark);
         let color = BoxPaint::capture(node, walk.scene.kernel, dark)
             .presented(&shown.colors)
@@ -150,9 +154,10 @@ impl Painter {
             return;
         }
         let grid = self.grid().filter(|_| !grid::changes_axes(ts));
-        let rect = super::grid::rect_on_grid(block, offset, grid);
-        self.row_refuse();
-        self.damage.unsupported = true;
+        let mut rect = super::grid::rect_on_grid(block, offset, grid);
+        let [bt, br, bb, bl] = self.bleed(walk.scene.kernel, node.id, &Shape::rect(rect), ts);
+        rect = (rect.0 - bl, rect.1 - bt, rect.2 + bl + br, rect.3 + bt + bb);
+        self.row_reach(super::bbox(ts, rect));
         self.backend.fill(&Shape::rect(rect), color, ts);
     }
 }

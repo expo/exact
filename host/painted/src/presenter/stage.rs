@@ -1233,6 +1233,7 @@ impl<D: DataSource> Presenter<D> {
                             Some(n) => {
                                 stage.skip.push(n.id);
                                 stage.bare.push(n.id);
+                                stage.sheet_foot.push((n.id, body.3));
                                 items.push(Item::Route {
                                     id: n.id,
                                     place,
@@ -1254,6 +1255,7 @@ impl<D: DataSource> Presenter<D> {
                 None => {
                     stage.skip.push(shown.id);
                     stage.bare.push(shown.id);
+                    stage.sheet_foot.push((shown.id, body.3));
                     let tape = !self.motion_off();
                     items.push(Item::Route {
                         id: shown.id,

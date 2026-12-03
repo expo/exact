@@ -675,3 +675,218 @@ component App
         "bare sheet keeps SurfaceContainerLow ground"
     );
 }
+
+/// Under the owner layout, a sheet route with CSS `backdrop-filter` keeps its background colour
+/// inside its own box over its backdrop blur rather than painting an unblurred tint across the
+/// handle band (LLP 1123 D3).
+#[test]
+fn under_the_owner_layout_a_backdrop_filter_route_keeps_its_tint_inside_its_blur() {
+    let source = r##"routes nav
+  home "/"
+    frosted "/frosted"
+component App
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="#ffffff"
+            button press=open("/frosted") testId="open-frosted" margin-left=120 width=100 height=40
+              text "Frosted"
+        if e.name == "frosted"
+          column navigationKey=`${e.id}` navigationPresentation="modal" testId="route-frosted" position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)" backdrop-filter="blur(12px)"
+            text "Frosted body"
+"##;
+    let (mut p, _) = barred(source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+    tap(&mut p, "open-frosted").unwrap();
+    let rest = p.host().now() + 1000.0;
+    p.tick(rest);
+    let frame = p.frame();
+    let (_, sheet) = p.top_sheet().expect("frosted sheet is open");
+    let handle_px = pixel(&frame, 30, (sheet.1 + SHEET_HANDLE / 2.0) as u32);
+    let body_px = pixel(&frame, 30, (sheet.1 + SHEET_HANDLE + 80.0) as u32);
+    assert_eq!(
+        handle_px[0], handle_px[2],
+        "handle band must not receive unblurred blue canvas tint: {handle_px:?}"
+    );
+    assert!(
+        body_px[2] > body_px[0] + 60,
+        "content root keeps its blue tint over its backdrop blur: {body_px:?}"
+    );
+}
+
+/// Under the owner layout, a split detail route with a D3 canvas keeps its colour inside its
+/// column without leaking across the divider, and text edits inside the detail pane still use
+/// partial flow damage rather than forcing full-surface repaints (LLP 1123 D3).
+#[test]
+fn under_the_owner_layout_split_columns_canvas_and_flow_damage() {
+    let source = r##"routes nav
+  home "/"
+    detail "/detail"
+component App
+  state note = "Initial"
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  action edit
+    note = "Updated detail text"
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` navigationSplit="split" position="absolute" inset=0 background-color="#ffffff"
+            list testId="list" width="100%" height="100%"
+              row testId="row-a" press=open("/detail") height=48
+                text "Item A"
+        if e.name == "detail"
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)"
+            button press=edit testId="edit" width=100 height=40
+              text "Edit"
+            text note testId="note" width=260 height=40
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        Nothing,
+        (1200., 800.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    let _ = p.after_commit();
+    tap(&mut p, "row-a").unwrap();
+    p.pointer = None;
+    p.blur();
+    let first = p.frame();
+    let list_px = pixel(&first, 80, 400);
+    let detail_px = pixel(&first, 600, 400);
+    assert_eq!(
+        list_px[0], list_px[2],
+        "list column keeps its own neutral canvas: {list_px:?}"
+    );
+    assert!(
+        detail_px[2] > detail_px[0] + 80,
+        "detail column paints its blue canvas: {detail_px:?}"
+    );
+    // Editing text in the detail pane keeps partial flow damage enabled (non-empty damage_rects
+    // confined to the detail column) and matches a full repaint.
+    let receipt = p.host.runner_mut().act("edit", vec![]).unwrap();
+    let at_ms = p.host.now();
+    assert_eq!(
+        p.host
+            .commit(&[exact_runner::Timed { at_ms, receipt }], None),
+        None
+    );
+    assert_eq!(p.after_commit(), None);
+    let partial = p.frame();
+    let damage = p.damage_rects().to_vec();
+    assert!(
+        !damage.is_empty(),
+        "owner canvas must not disable flow damage on text edits"
+    );
+    assert!(
+        damage
+            .iter()
+            .all(|&(x, _, w, _)| x >= 319.0 && x + w <= 1200.0),
+        "damage stays inside the detail column: {damage:?}"
+    );
+    p.brush.colors_changed();
+    p.dirty = true;
+    assert_eq!(
+        partial.data(),
+        p.frame().data(),
+        "partial repaint matches full repaint"
+    );
+}
+
+/// Under the owner layout, a route pushed inside a sheet paints its D3 canvas across the sheet's
+/// handle band and content root alike, and a leaving page route keeps its canvas in its top band
+/// during its exit crossing (LLP 1123 D3).
+#[test]
+fn under_the_owner_layout_inner_sheet_and_leaving_route_keep_their_canvas() {
+    let source = r##"routes nav
+  home "/"
+    page "/page"
+    sheet "/sheet"
+      inner "/sheet/inner"
+component App
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="#ffffff"
+            button press=open("/page") testId="open-page" margin-left=120 width=100 height=40
+              text "Page"
+            button press=open("/sheet") testId="open-sheet" margin-left=120 width=100 height=40
+              text "Sheet"
+        if e.name == "page"
+          column navigationKey=`${e.id}` testId="route-page" position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)"
+            button press=back testId="pop-page" margin-left=120 width=100 height=40
+              text "Back"
+        if e.name == "sheet"
+          column navigationKey=`${e.id}` navigationPresentation="modal" testId="route-sheet" position="absolute" inset=0 background-color="#ffffff"
+            button press=open("/sheet/inner") testId="open-inner" margin-left=120 width=100 height=40
+              text "Inner"
+        if e.name == "inner"
+          column navigationKey=`${e.id}` testId="route-inner" position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)" transform="translateX(80px)"
+            text "Inner body"
+"##;
+    let (mut p, _) = barred(source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+
+    // 1. Leaving page route keeps its translucent canvas in its top band mid-pop crossing.
+    tap(&mut p, "open-page").unwrap();
+    let settled = p.host().now() + 1000.0;
+    p.tick(settled);
+    p.frame();
+    tap(&mut p, "pop-page").unwrap();
+    let mid = p.host().now() + 30.0;
+    p.tick(mid);
+    let crossing = p.frame();
+    // Sample inside the leaving route's top band where the status/bar band sits (right side so
+    // it stays inside both right-sliding and fading exit crossings).
+    let band_px = pixel(&crossing, crossing.width() - 30, 10);
+    assert!(
+        u16::from(band_px[2]) > u16::from(band_px[0]) + 20,
+        "leaving route keeps its blue canvas in the top band mid-crossing: {band_px:?}"
+    );
+    let done = p.host().now() + 1000.0;
+    p.tick(done);
+    p.frame();
+
+    // 2. Inner route pushed inside a sheet paints its D3 canvas across the sheet's handle band.
+    tap(&mut p, "open-sheet").unwrap();
+    let rest = p.host().now() + 1000.0;
+    p.tick(rest);
+    p.frame();
+    tap(&mut p, "open-inner").unwrap();
+    let rest2 = p.host().now() + 1000.0;
+    p.tick(rest2);
+    let frame = p.frame();
+    let (_, sheet) = p.top_sheet().expect("sheet is open");
+    let handle_px = pixel(&frame, 30, (sheet.1 + SHEET_HANDLE / 2.0) as u32);
+    let body_px = pixel(&frame, 30, (sheet.1 + SHEET_HANDLE + 80.0) as u32);
+    assert_eq!(
+        handle_px, body_px,
+        "inner pushed sheet route paints its D3 canvas over both handle band and body: {handle_px:?} vs {body_px:?}"
+    );
+    assert!(
+        body_px[2] > body_px[0] + 100,
+        "inner pushed sheet route canvas is blue: {body_px:?}"
+    );
+}

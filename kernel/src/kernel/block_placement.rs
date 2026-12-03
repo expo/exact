@@ -138,7 +138,7 @@ impl crate::Kernel {
         }
         let slot = self.arena.slot_of(view)?;
         let held = self.arena.blocks.held(slot)?;
-        if !is_owner(&self.arena, held) || held.used.0 <= 0.0 || held.used.1 <= 0.0 {
+        if !is_owner(&self.arena, held) || held.hidden || held.used.0 <= 0.0 || held.used.1 <= 0.0 {
             return None;
         }
         Some(crate::Frame {
