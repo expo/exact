@@ -2911,7 +2911,10 @@ The list's `reachstart` and `reachend` fire when its content edges (the lead's
 start and the trail's end, when present) come within `reach-margin` of the port
 (one port by default),
 and further ahead while a fling travels toward it; page from them rather than from
-`scroll` (`docs/reference.md`, "Intersection visibility"). A vertical list needs `height`, `max-height`
+`scroll` (`docs/reference.md`, "Intersection visibility"). A `scroll-start="end"` list
+fires no `reachstart` while it is still opening at its end; a short list whose settled
+height leaves its first row within `reach-margin` of the port fires it once, after the
+opening settles. A vertical list needs `height`, `max-height`
 or a growing `flex`, which may be computed (`max-height=(narrow ? "320px" : "640px")`).
 A percentage bounds it only against a definite containing-block height (a plain
 `column` is content-sized), and the bake refuses (`bake-scroll-unbounded`) only a
