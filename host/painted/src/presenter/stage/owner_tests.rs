@@ -452,3 +452,16 @@ fn a_fitted_sheet_dragged_with_no_commit_keeps_its_allocation_and_its_stop() {
         200.0
     ));
 }
+
+/// @ref LLP 1123 D7, D16 — at its fitted stop a sheet's block is at most its maximum, so it is no height container and
+/// a body of `50cqh` resolves against what lies further out, here the viewport, as it would wherever the sheet stood
+#[test]
+fn a_container_height_unit_in_a_fitted_sheet_looks_further_out() {
+    let mut p = folded("50cqh");
+    tap(&mut p, "open");
+    let rest = p.stage_settles_at().unwrap() - p.host().now();
+    after(&mut p, rest);
+    let (_, body, _) = fitted(&p);
+    assert!(near(body, WINDOW.size.1 * 0.5), "{body}");
+    assert!(p.host().kernel().safe_area_unsettled().is_empty());
+}
