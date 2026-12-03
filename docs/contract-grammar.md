@@ -428,7 +428,8 @@ statement     = IDENT "=" expr NL
 if            = "if" expr block(statement) [ "else" ( if | block(statement) ) ] ;
 statement-match = "match" expr block(statement-case) ;
 statement-case  = "case" "some" "(" IDENT ")" block(statement)
-                | "case" "none" block(statement) ;
+                | "case" "none" block(statement)
+                | "case" LITERAL block(statement) | "else" block(statement) ;
 source-call   = IDENT "(" [ arguments ] ")" ;
 ```
 
@@ -680,7 +681,8 @@ alike: the same tree, so the same plan. A view refuses `when` and `each`
 (`syntax-view-keyword`) and `else when` (`syntax-else-keyword`), naming the
 edit.
 
-Both option-match arms are required exactly once. Actions have no loops, returns,
+Both option-match arms are required exactly once; a value `match`'s are as in
+[Expressions and types](#expressions-and-types). Actions have no loops, returns,
 or awaits. A standalone call statement `name(args)` is a host command when `name`
 is one. When `name` is also an action, an `action` prop or an injected
 action of the component the statement is written in, the call is refused
@@ -783,7 +785,8 @@ view-if       = "if" expr block(node) [ "else" ( view-if | block(node) ) ] ;
 for           = "for" IDENT [ "," IDENT ] "in" expr "key" "=" expr block(node) ;
 view-match    = "match" expr block(view-case) ;
 view-case     = "case" "some" "(" IDENT ")" block(node)
-              | "case" "none" block(node) | "case" STRING block(node) ;
+              | "case" "none" block(node) | "case" LITERAL block(node)
+              | "else" block(node) ;
 children      = "children" NL ;
 special-word  = "document" | "switch" | "multiple" ;
 ```
@@ -827,7 +830,34 @@ arguments     = argument { "," argument } [ "," ] ;
 argument      = expr | arrow | FIELD { "." FIELD } "=" expr ;
 arrow         = ( IDENT | "(" [ IDENT { "," IDENT } ] ")" ) "=>" expr ;
 inline-match  = "match" expr "{" "case" "some" "(" IDENT ")" "=>" expr
-                "," "case" "none" "=>" expr [ "," ] "}" ;
+                "," "case" "none" "=>" expr [ "," ] "}"
+              | "match" expr "{" "case" LITERAL "=>" expr
+                { "," "case" LITERAL "=>" expr } [ "," "else" "=>" expr ] [ "," ] "}" ;
+LITERAL       = STRING | [ "-" ] NUMBER | "true" | "false" ;
+```
+
+A `match` takes an option apart (`case some(x)`, `case none`) or chooses by a
+value (LLP 1035.005.005); its first arm says which. A value `match`'s subject is
+a `string`, `number`, `bool` or `enum<…>`, and each `case` one literal of that
+type, written once; the first arm whose literal `==` the subject is chosen, and
+`else` is last. Over an `enum` or a `bool`, a `match` without `else` must have
+a case for every value (`type-match-missing` names those it lacks), so a member
+added to an enum is refused where it is not handled. Over a `string` or
+`number`, an expression `match` needs `else`; a view or action `match` does
+not, and with no arm matching shows or does nothing. The subject is evaluated
+once. `case _` is refused with `else`.
+
+```contract
+fn workflowName(status: string): string = match status {
+  case "triage" => "Triage",
+  case "in_progress" => "In Progress",
+  else => "Done"
+}
+
+component App
+  state status = "triage"
+  view
+    text workflowName(status)
 ```
 
 The `binary` production is precedence-resolved, not a claim that all operators
@@ -1356,8 +1386,25 @@ A web launch revalidates only matching checkpoint answers through the real sourc
 unrelated rendered answers stay settled.
 The real source parses the response, so an HTTP error status is a response,
 where `fail fetch` is a rejected connection. `answer fetch` covers buffered HTTP
-requests, including a worker's; streams, long polls, redirects, `exactBodyTo`
+requests, including a worker's and `exactBodyTo`; streams, long polls, redirects
 and response files are not supported.
+
+`hold fetch "<prefix>" [method GET]` parks admitted matching buffered HTTP
+requests before transport without opening a connection or selecting a reply
+fixture (LLP 1158.000). It may lead a test or the file, or run mid-test; holds
+live in their own namespace (`family: "hold"`), so a test can arm both
+`hold fetch` and `answer fetch` on the same prefix. Request validation, grants,
+and file-body preparation still run before parking. Parked fetches do not block
+`clock data` or `clock settle` (so loading UI stays visible and testable) and
+their virtual `exactTimeout` or `AbortSignal.timeout` deadlines advance only on
+explicit `clock +<ms>`, timing out in chronological order and counting as
+arranged failures for `expect no failures`. Aborts and safe-request let-go prune
+parked fetches immediately. `release fetch "<prefix>" [method GET]` (mid-test
+only) disarms matching holds and dispatches matching parked fetches in FIFO
+issue order against the current fault table with remaining deadlines preserved;
+a release that matches neither an armed hold nor a parked fetch fails the step.
+`reload` keeps armed holds and drops ended-session parked fetches. Held fetches
+are not supported on the wasm web host.
 
 `answer stream "<prefix>" [method POST] with <status> [header "<name>" "<value>"]…`
 answers matching HTTP(S) `exactStream` requests (event streams and byte streams)
@@ -2066,7 +2113,8 @@ Bluesky composer colours @mentions, links and #tags: CSS's Custom Highlight API
 `decoration` declaration, the app's `::highlight(name)` rule. The value stays a plain
 string, and a decoration paints only: the field measures, wraps, edits and undoes exactly
 as it does without one, so a declaration takes only what `::highlight()` admits, `color`,
-`background-color`, `text-decoration` (`text-decoration-line`) and `text-shadow`; any other
+`background-color`, `text-decoration` (`text-decoration-line`, `text-decoration-style`,
+`text-decoration-color`, `text-decoration-thickness`) and `text-shadow`; any other
 property is a compile error. Declarations are scoped and imported like styles.
 On Linux and Windows, a decoration's Forma colour follows the textarea's app mode.
 
@@ -2398,7 +2446,12 @@ A press that reaches an invoker (`commandfor`, `popovertarget`) behind a
 modal dialog runs its `press` handler, and opens or closes its target only
 where the target is inside the modal's subtree; a target the modal makes
 inert stays as it is, as a `contextPopover` on an ancestor behind the modal
-opens no menu.
+opens no menu. While a modal `dialog` is open, every sibling outside it stays
+inert even when a `popover="manual"` paints above the backdrop; an app that
+wants a persistent toast or player usable beside a dimmed scrim uses a
+non-modal `dialog` (`show()`) or popover with an authored `inert` on the
+background region, leaving the dialog and persistent layer outside the inert
+subtree (without setting `aria-modal="true"` on the scrim).
 
 On the web, a modal `dialog` stays in the top layer while its
 `-exact-exit-animation` plays. Its `close` event and focus return follow the

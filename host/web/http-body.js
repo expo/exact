@@ -596,7 +596,7 @@ export async function waitForInflight(waiting, deadline) {
 }
 
 import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, coversPath, grantError, scopedGrantSet } from './grant-admission.js';
-import { answeredFetch, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchStreamFault, takeFault } from './faults.js';
+import { answeredFetch, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchHold, matchStreamFault, takeFault } from './faults.js';
 import { reachRefusal, redirectFor, UNATTRIBUTED } from './address-space.js';
 
 // Network and page-module requests share admission and the byte ceiling.
@@ -962,10 +962,12 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     const early = !asset && !self && moduleLoader?.claim?.(url, init);
     // @ref LLP 1103 D1, D2 — a driver fault is a refused connection, never sent; a GET
     // `fetchEarly` already sent (before the fault was armed) is not one it decides.
+    if (!early && !asset && !op.stream && matchHold(url, method)) {
+      return failed(2, 'hold fetch / release fetch is not supported on the wasm web host; use the JS web host or a native host');
+    }
     const fixture = !early && !asset && !op.stream && matchFault(url, true, method);
     if (fixture && !fixture.response) { countFault(url, fixture); return failed(1, faultMessage(url)); }
     if (!early && expired()) return failed(10, `the request timed out after ${op.timeoutMs} ms`);
-    if (fixture && target) return failed(2, 'answer fetch does not support exactBodyTo');
     if (fixture && signal.aborted) return failed(4, 'request aborted');
     if (asset && globalThis.__exactRender && !globalThis.document?.URL) new Request(url);
     const asked = new Request(asset ? localAssetURL(url) : url, init);
@@ -1002,8 +1004,22 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
       return await read(readBytes);
     const headerText = [...response.headers].map(([k, v]) => `${k}: ${v}`).join('\n');
     // Written: its size first, as a pseudo-header (host.rs `outcome_from`); any other reply is read as usual, at most 1 MiB.
-    if (target && response.ok) return { kind: 0, status: response.status, headers: `:exact-body-to: ${await target.put(response, op.maxResponseBytes ?? 1024 * 1024 * 1024)}\n${headerText}`, body: new Uint8Array() };
-    const result = { kind: 0, status: response.status, headers: headerText, headersObj: response.headers, body: await boundedHttpBody(response, target ? Math.min(op.maxResponseBytes ?? 1024 * 1024, 1024 * 1024) : op.maxResponseBytes, quiet?.heard) };
+    const timedOut = () => Object.assign(new Error(`the request timed out after ${op.timeoutMs} ms`), { kind: 'Timeout' });
+    const aborted = () => Object.assign(new Error('request aborted'), { kind: 'Aborted' });
+    const result = target && response.ok
+      ? {
+          kind: 0,
+          status: response.status,
+          headers: `:exact-body-to: ${await target.put(response, op.maxResponseBytes ?? 1024 * 1024 * 1024, signal, () => expired() ? timedOut() : signal.aborted ? aborted() : undefined)}\n${headerText}`,
+          body: new Uint8Array(),
+        }
+      : {
+          kind: 0,
+          status: response.status,
+          headers: headerText,
+          headersObj: response.headers,
+          body: await boundedHttpBody(response, target ? Math.min(op.maxResponseBytes ?? 1024 * 1024, 1024 * 1024) : op.maxResponseBytes, quiet?.heard),
+        };
     if (fixture) {
       if (expired()) return failed(10, `the request timed out after ${op.timeoutMs} ms`);
       if (signal.aborted) return failed(4, 'request aborted');
@@ -1017,7 +1033,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     if (deadline && signal.aborted && signal.reason === deadline.reason) return failed(10, `the request timed out after ${op.timeoutMs} ms`);
     if (quiet?.passed) return quietEnd();
     // A store that would not take a written body (`Unavailable`) refuses it, as natively.
-    return failed(controller.signal.aborted ? 4 : error?.kind === 'Refused' || error?.kind === 'Unavailable' ? 2 : 1, error);
+    return failed(error?.kind === 'Timeout' ? 10 : controller.signal.aborted || error?.kind === 'Aborted' ? 4 : error?.kind === 'Refused' || error?.kind === 'Unavailable' ? 2 : 1, error);
   }
   finally { controllers.delete(controller); target?.close(); quiet?.hold(); }
 }

@@ -41,10 +41,10 @@
 // shape. The row's other views park; the leaf is destroyed as any destroy
 // goes, before they park, and the next row's leaf is built fresh by its
 // create op. A material's effect view is dropped at park and made again
-// from the next row's props (§4.1). Nothing heavy is reused. A native
-// button is a control but not heavy: at rest it parks with its `UIButton`,
-// which the next row's sync takes back and configures only where its face
-// differs (`ControlHost.parks`).
+// from the next row's props and style (§4.1). Nothing heavy is reused. A
+// native button is a control but not heavy: at rest it parks with its
+// `UIButton`, which the next row's sync takes back and configures only
+// where its face differs (`ControlHost.parks`).
 // What makes a view ineligible instead of reset: a kind other than plain
 // boxes, text, images, buttons, `svg`s, waiting scrolls and heavy leaves; a
 // live UIScrollView other than an inner list or carousel at rest (LLP 1068
@@ -591,9 +591,12 @@ extension NodeView {
         drewFallbackText = false
         // Nor an extension: the next node's is set for it (`setExtension`)
         if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }
-        // Its material goes, its children back in the node (LLP 1068 §4.1):
-        // the next row's props make a new one.
-        if materialView != nil { props["backgroundMaterial"] = nil; props["defaultSurface"] = nil; updateMaterial() }
+        // Its material goes, whichever ask made it, its children back in the
+        // node (LLP 1068 §4.1): the next row's props and style make a new one.
+        if materialView != nil {
+            props["backgroundMaterial"] = nil; props["defaultSurface"] = nil; style["backdrop_filter"] = nil
+            updateMaterial()
+        }
         // `glassGroupAuto` with it: a row recycled onto a numeric group must
         // not report the old one's `auto` (LLP 1053.000.000.000).
         if glassGroupView != nil { props["glassGroup"] = nil; props["glassGroupAuto"] = nil; syncGlassGroup() }
@@ -645,7 +648,7 @@ extension NodeView {
         if presenter?.pressHandoff?.control === self { presenter?.pressHandoff = nil } // another node's view now
         // UIKit's setters are not free, even to the same value.
         if isHidden { isHidden = false }
-        if alpha != 1 || boxFilter != nil { presentOpacity(1) }
+        if presentedOpacity != 1 || alpha != 1 || boxFilter != nil { presentOpacity(1) }
         translatePx = .zero; translatePercent = .zero; layoutOffset = .zero; stickyOffset = .zero; zoomFactor = 1; zoomShift = .zero; layoutResize = .zero; endSurface(); scale = CGPoint(x: 1, y: 1); rotate = 0; rotationAxis = [0, 0, 0]; stopPressEase(); press = PressFeedback(); dropPressPaint()
         if !transform.isIdentity { transform = .identity }
         if !isUserInteractionEnabled { isUserInteractionEnabled = true }
@@ -653,12 +656,15 @@ extension NodeView {
         // getter is UIKit's to answer, and costly. Plain views that never
         // touched accessibility skip these ObjC associated-object lookups.
         if a11yTouched {
-            if isAccessibilityElement { isAccessibilityElement = false }
+            if heldAccessibilityElement { isAccessibilityElement = false }
             if accessibilityTraits != [] { accessibilityTraits = [] }
             if accessibilityValue != nil { accessibilityValue = nil }
             if accessibilityHint != nil { accessibilityHint = nil }
             if accessibilityViewIsModal { accessibilityViewIsModal = false }
+            if #available(iOS 18, tvOS 18, *), accessibilityExpandedStatus != .unsupported { accessibilityExpandedStatus = .unsupported }
         }
+        // The last node's summary of its actions (`childrenWithActions`), which the next one's actions make again
+        actionSummary = nil
         clearPropsForRebind()
         layoutHits = nil
         // The presenter's indexes for the new id (LLP 1068 §4.0): each is

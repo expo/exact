@@ -6,6 +6,7 @@ use crate::params::{ComponentParam, ParamAttr, ParamValue, Params};
 use crate::parser::SyntaxError;
 use crate::tool::{Consequence, Tool};
 use crate::{ast::*, sequence::Sequence, ModuleDecl, ModuleKind, PlatformWords, Span};
+use std::sync::Arc;
 
 /// Visit every source range, without changing the AST's non-location fields.
 /// Destructuring is exhaustive so new syntax must account for its locations.
@@ -188,7 +189,7 @@ record_variants! {
     Step {
         Scroll { target, span }, Tap { target, form, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, modifiers, path, span },
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
-        Locale { tag, span }, Prefer { name, value, span }, PreferExtension { key, value, span }, PreferPlatform { platform, span }, Seed { seed, span }, SignedIn { key, account, span }, Secret { name, value, span }, Stored { name, value, window, span }, Fresh { seed, span }, BeforeData { span }, FailFetch { prefix, times, span }, FailSource { source, message, times, span }, AnswerFetch { prefix, method, response, span }, AnswerStream { prefix, method, stream, span }, AnswerSource { source, value, span }, PassFetch { prefix, span }, PassSource { source, span }, PassStream { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, Key { target, key, phase, duration, span },
+        Locale { tag, span }, Prefer { name, value, span }, PreferExtension { key, value, span }, PreferPlatform { platform, span }, Seed { seed, span }, SignedIn { key, account, span }, Secret { name, value, span }, Stored { name, value, window, span }, Fresh { seed, span }, BeforeData { span }, FailFetch { prefix, times, span }, FailSource { source, message, times, span }, AnswerFetch { prefix, method, response, span }, AnswerStream { prefix, method, stream, span }, AnswerSource { source, value, span }, PassFetch { prefix, span }, HoldFetch { prefix, method, span }, ReleaseFetch { prefix, method, span }, PassSource { source, span }, PassStream { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, Key { target, key, phase, duration, span },
         DropStream { prefix, span }, Pick { target, paths, span }, Authorize { cancel, span }, Presence { answer, span }, Ticket { target, answer, span }, TapListed { state, key, kind, choice, key_field, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Background { ms, span }, Fold { degrees, span }, Rotate { orientation, span }, Reload { span }, Close { span }, Back { span }, Session { label, span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         ExpectSample { target, x, y, color, tolerance, span }, ExpectScreenshot { target, reference, span },
@@ -214,7 +215,7 @@ record_variants! {
 }
 record_variants! {
     Node {
-        Element { tag, positional, attrs, children, span, instance, place }, Use { name, args, children, span },
+        Element { tag, positional, attrs, children, span, instance, place, panel }, Use { name, args, children, span },
         Children { span },
         When { tag, cond, then, otherwise, span }, Each { tag, var, index, list, key, body, span },
         Match { tag, subject, some, none, span },
@@ -256,9 +257,12 @@ impl VisitSpans for Expr {
                 ty.visit_spans(visit);
                 visit(span);
             }
+            Self::Member(inner, _, span) => {
+                Arc::make_mut(inner).visit_spans(visit);
+                visit(span);
+            }
             Self::NamedArg(_, inner, span)
             | Self::Some(inner, span)
-            | Self::Member(inner, _, span)
             | Self::Unary(_, inner, span) => {
                 inner.visit_spans(visit);
                 visit(span);
@@ -268,8 +272,8 @@ impl VisitSpans for Expr {
                 visit(span);
             }
             Self::Binary(_, lhs, rhs, span) => {
-                lhs.visit_spans(visit);
-                rhs.visit_spans(visit);
+                Arc::make_mut(lhs).visit_spans(visit);
+                Arc::make_mut(rhs).visit_spans(visit);
                 visit(span);
             }
             Self::Ternary(cond, then, otherwise, span) => {
@@ -339,6 +343,8 @@ impl Step {
             | Step::AnswerStream { span, .. }
             | Step::AnswerSource { span, .. }
             | Step::PassFetch { span, .. }
+            | Step::HoldFetch { span, .. }
+            | Step::ReleaseFetch { span, .. }
             | Step::PassSource { span, .. }
             | Step::PassStream { span, .. }
             | Step::DropStream { span, .. }

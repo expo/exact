@@ -13,6 +13,8 @@ import UIKit
 package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     /// The kernel's id; a parked view takes a new row's and a new incarnation (`NodePool`, LLP 1068 §4.9).
     package var id: UInt32
+    /// Last opacity presented by the motion engine, before press dimming or filter indirection.
+    package var presentedOpacity: CGFloat = 1
     // The flags, together after `id`: each `Bool` between wider fields
     // took a word of its own, and every view pays its stored properties
     // (a 768-byte block, from 1,024).
@@ -134,7 +136,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // even when the value stands (a list hiding its hidden sections every batch).
             guard super.isHidden != hidden else { return }
             super.isHidden = hidden
-            if !hidden { Presenter.scrollOriginEpoch &+= 1; presenter?.shownAgain(self); materializeAppearingGlass() }
+            if !hidden { presenter?.shownAgain(self); materializeAppearingGlass() }
             if scrollView != nil { presenter?.keyboardToolbars.backendChanged() }
         }
     }
@@ -411,7 +413,24 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // when its view has some; else the box, named by the Contract.
             return accessibilityExposed && (super.isAccessibilityElement || authoredLabel != nil) && presenter?.session?.natives.speaksForItself(self) != true
         }
-        set { super.isAccessibilityElement = newValue }
+        set { super.isAccessibilityElement = newValue; if newValue { a11yTouched = true } } // as `accessibilityValue`'s
+    }
+    /// What UIKit holds, which the getter hides for a node that is hidden or native: what a pool rebind clears
+    var heldAccessibilityElement: Bool { super.isAccessibilityElement }
+    // Every writer of what a reused view must not keep marks the view (`a11yTouched`) in its setter, whichever path
+    // writes it (the props, a referenced name, a description's hint, the modal pass), so the props path and a pool
+    // rebind clear it: these, `isAccessibilityElement`'s above, and `accessibilityLabel`'s and `accessibilityTraits`'s
+    package override var accessibilityValue: String? {
+        get { super.accessibilityValue }
+        set { super.accessibilityValue = newValue; if newValue != nil { a11yTouched = true } }
+    }
+    package override var accessibilityHint: String? {
+        get { super.accessibilityHint }
+        set { super.accessibilityHint = newValue; if newValue != nil { a11yTouched = true } }
+    }
+    package override var accessibilityViewIsModal: Bool {
+        get { super.accessibilityViewIsModal }
+        set { super.accessibilityViewIsModal = newValue; if newValue { a11yTouched = true } }
     }
     /// Semantic groups name their contents without combining their accessible elements.
     package override var accessibilityContainerType: UIAccessibilityContainerType {
@@ -1133,11 +1152,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         defer { video?.update(); layoutContent(); applyCssVisibility(); if columnRecord?.columns.isEmpty == false { layoutColumnRules() } }
         let origin = style["transform_origin"]
         let old = style
-        let wasFixedImage = kind == "image" && raster != nil && hasFixedImageBox
         style = s
-        if wasFixedImage && !hasFixedImageBox, let natural = raster?.image.naturalSize {
-            presenter?.intrinsic(id, natural)
-        }
         #if os(iOS)
         // A scroller's rows are among the writer's inputs: new ones write it again with the batch's others (LLP 1123 D14)
         if extras?.scrollTerms != nil, scrollView != nil, ScrollInsetsIOS.Rows(style: old) != ScrollInsetsIOS.Rows(style: s) {
@@ -1156,7 +1171,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         applyBoxMask()
         applyFilter()
-        if materialView != nil || storedProps["backgroundMaterial"] != nil || storedProps["defaultSurface"] != nil { updateMaterial() }
+        syncMaterial()
         syncVibrancy()
         presenter?.accent.restyled(self)
         syncScroll()

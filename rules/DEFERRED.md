@@ -293,10 +293,11 @@ held to Chrome. The reader app's diary is the consumer: pagination and a
 two-page spread from one flow. Unblocks book pagination without a polled
 height or a duplicated chapter. Take: LLP 1043.000 stage 5
 (`shape-outside: <image>`, the dancer's traced silhouette) moves behind
-LLP 1093 stage 2. Still out: `column-span`, regions, `@page` (page size,
-margins and page-margin boxes), `box-decoration-break: clone`, and slicing
-decorated, fixed-height, flex-row and grid boxes (LLP 1093 §5); printing an
-element is LLP 1133.024.
+LLP 1093 stage 2. Inline `box-decoration-break: clone` for wrapped runs is
+admitted (LLP 1093 §5, #2904). Still out: `column-span`, regions, `@page`
+(page size, margins and page-margin boxes), block-box multicol
+`box-decoration-break: clone`, and slicing decorated, fixed-height, flex-row
+and grid boxes (LLP 1093 §5); printing an element is LLP 1133.024.
 
 **Expanded (Charlie, 2026-10-26, "Accept all (Recommended)", waived; LLP
 1133.024 §19 question 6):** printing one element through the platform's
@@ -688,8 +689,10 @@ and Spotlight's semantic index; `NSUserActivity` and Handoff; long-running
 intents; an App Intents extension; a structured `returns` through a face;
 entities that are not content-index entries; Android's App Actions built-in
 intents; the web's Launch Handler; Windows' and Linux's system search and
-Windows App Actions; a content index larger than 5,000 entries; and remote
-icons.
+Windows App Actions; a content index larger than 5,000 entries; remote
+icons; and automatically generated production agent tools for arbitrary UI
+controls (LLP 1111 D1: an app exposes only the root actions it declares with
+`tool`).
 
 **Standing rule (Charlie, 2026-11-24, "recs ok"; LLP 1133.023 D7a).**
 Host observations of a showing page run as the app's, including a warm
@@ -2533,6 +2536,15 @@ authored tests. Virtual time stays frozen while it waits on the wall clock for
 at most `<ms>`, and a miss names the last value it saw. It is for state that a
 stream reaches after its first message, which settlement does not wait for
 (LLP 1016.000 D5).
+
+**Admitted (2026-12-02, panel 5–0; LLP 1158.000, #2899), development builds
+only:** prefix-scoped `hold fetch "<prefix>" [method <M>]` and `release fetch
+"<prefix>" [method <M>]` as a form of `prefer` on native hosts and the web JS
+host (refused on the web wasm host). Parks matching fetches in an orthogonal
+`hold` family without advancing virtual time or holding `clock settle`, while
+preserving `exactTimeout`/`AbortSignal.timeout` on `clock +N`, abort/let-go
+pruning, and FIFO release against the current fault table. Per-ticket network
+holds (`@t`) and request-body matching remain deferred.
 
 **Admitted (Charlie, 2026-11-18; LLP 1012.000, expo/exact#689), local development
 builds only:** an agent attaches to the development app a person already has open, once

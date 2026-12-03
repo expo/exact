@@ -60,7 +60,8 @@ final class RouteNavigationBar: UINavigationBar {
         #endif
         guard appearance.backgroundEffect == nil, appearance.backgroundImage == nil,
               (appearance.backgroundColor?.resolvedColor(with: traitCollection).cgColor.alpha ?? 0) == 0 else { return hit }
-        if let title = item.titleView, !title.isHidden, title.alpha >= 0.01,
+        if let title = item.titleView, !title.isHidden,
+           ((title as? HeaderTitleView)?.visibleOpacity ?? title.alpha) >= 0.01,
            title.bounds.contains(title.convert(point, from: self)) { return hit }
         if ((item.leftBarButtonItems ?? []) + (item.rightBarButtonItems ?? [])).contains(where: { item in
             guard let view = item.customView, view.window != nil, view.window === self.window,
@@ -401,9 +402,6 @@ extension NavigationHost {
         nav.navigationBar.prefersLargeTitles = true
         #endif
         titleInk(nav)
-        #if os(iOS)
-        presenter.menus.focus.watch(nav.navigationBar)
-        #endif
     }
 
     func makeNavigation(first: NodeView?, lazy: Bool = false) -> UINavigationController {
@@ -484,6 +482,11 @@ extension NavigationHost {
         if let nav {
             hatchNavigation(nav)
             if !routes.isEmpty { prepareBar(nav) }
+            #if os(iOS)
+            // A bar item's menu (MenuFocusIOS): the next touch on the page under the bar, a sheet's included, restores
+            // the focus it set aside
+            if stacks[ObjectIdentifier(nav)]?.barPrepared == true { presenter.menus.focus.watch(nav.navigationBar) }
+            #endif
         }
         followTablist(routes, in: stack)
         let presented = isPresented(nav)
@@ -960,10 +963,7 @@ extension NavigationHost {
         search.scope(c.scoped)
         search.dress()
         search.ink()
-        // The Contract's value wins, as an input's does (`writeValue`): a
-        // value the app wrote since the last sync is shown even while the
-        // reader types (a Clear Search button empties the field it is typing
-        // in); between such writes, and while text is marked, the typing stands.
+        // A write of the same text reaches the bar by `valueWritten`.
         search.setValue(field.props["value"] ?? "")
         search.item = c.navigationItem
         if !searching(c) { search.applyHiding() }
