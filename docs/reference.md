@@ -2526,8 +2526,10 @@ directory they publish there while installed apps check AppDrop. AppDrop
 holds update streams only, so `deploy` publishes no web root to it.
 
 `bun exact.mjs serve --origin <dir>` serves a directory that `deploy`
-published a web root to, on this machine (port 8765, loopback unless
-`--lan`). To watch an app take an update locally, name that URL as the
+published a web root to, or that only `push` wrote update streams to, on this
+machine (port 8765, loopback unless `--lan`). A directory with no web root
+and no published stream is refused. To watch an app take an update locally,
+name that URL as the
 channel before the release build (`"prod": "http://127.0.0.1:8765"`): a
 binary built with another URL never asks the local server, and logs `exact
 update: refused:` with the URL it could not reach.
