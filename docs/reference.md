@@ -4228,6 +4228,10 @@ and duplicate names are refused by name before opening. Names are case-sensitive
 The mapper's `event.protocol` (Rust `Message::protocol`) reports the selection
 on `open` and each message; receive-only hosts report it on each message.
 An omitted or empty list preserves an ordinary socket with an empty selection.
+Protocols on anything other than a WebSocket stream are refused with
+`exactProtocols: only a WebSocket stream takes protocols`, also when a Rust module
+answers such a request. A Rust module's stream must be independent: an ordered
+stream is refused with `an ordered stream cannot cross the Rust module seam; answer Answer::stream`.
 If protocols were offered, a missing selection fails the connection, as does an
 unoffered selection, following the
 [WebSocket opening handshake](https://websockets.spec.whatwg.org/#opening-handshake).
