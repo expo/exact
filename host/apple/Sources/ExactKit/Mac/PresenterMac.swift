@@ -192,6 +192,9 @@ package final class Presenter {
         viewport.personScrolled = { [weak self] in self?.personScrolls += 1 }
         viewport.pointerTracking = { [weak self] event in self?.trackPointer(event) }
         viewport.lostKey = { [weak self] in self?.windowLostKey() }
+        // The window server moves the window by a drag from a box the page paints under the title bar.
+        // The box stays under the pointer, so the release would land inside it and press it (LLP 1039 D8).
+        viewport.windowMoved = { [weak self] in self?.endPresses(in: self?.viewport.window) }
         viewport.modalAccessibilityChildren = { [weak self] in
             self?.macModalAccessibilityChildren
         }
@@ -874,7 +877,8 @@ package final class Presenter {
             popover?()
             return
         }
-        if node.isButton, !node.handlers.contains("press") { dispatchButtonAncestor(node, click: click ?? pressClick) }
+        // A link takes its press, whether it is followed, follows nothing or invokes: no `press` above it hears
+        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, click: click ?? pressClick) } }
         else if (command == nil && popover == nil) || node.handlers.contains("press") { pressClick = click ?? pressClick; onPress?(id); pressClick = nil }
         guard views[node.id] === node else { return }
         guard node !== menus.invocationOwner else { return }
