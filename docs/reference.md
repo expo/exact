@@ -7231,7 +7231,9 @@ host answers a launch's value only for a name its grants carry, so nothing else 
 environment is read; app.ts may not write the line, and an update that marks a new name changes
 the grants, which takes a new binary. A name that begins with `EXACT_` is the host's and cannot
 be marked. The build's record (`.exact-build.json`'s and the receipt's `env`) says `"launch":
-true` beside the value and its source. A module that reads one needs `typescriptRuntime` 14: an
+true` beside the setting's SHA-256 digest, byte length and source, never its value; the build's
+and the agent's logs print `import.meta.env.NAME (<source>)` without the value. A module that
+reads one needs `typescriptRuntime` 14: an
 older binary's prelude cannot give it the launch's value, so a signed update of it goes to no
 such binary. A drive judges a build by the environment it starts the app with, where a marked
 name set is the launch's, not a change to the build: the Linux, macOS and Windows drives start
