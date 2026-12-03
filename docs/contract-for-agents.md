@@ -5529,7 +5529,12 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   projected top bar by the status-bar overlap, supplying 1× safe-area clearance, and
   tracking status-bar icon polarity from the sheet's surface; LLP 1115.001 D10). Unset
   or `"false"` keeps the sheet below the status bar. UIKit sheets on iOS and modal
-  sheets on the web ignore it.
+  sheets on the web ignore it. On macOS, a popover route's `navigationFullSizeContent`
+  says whether its content runs under the popover's arrow. On the first route of the
+  window's first root's selected stack, it says whether the window's content runs under
+  the title bar and toolbar, and it wins over the window's own choice (full size under
+  `viewport-fit=cover` or beside a sidebar). It is read only on a route, and takes
+  `"true"` or `"false"`.
 - Without tabs, the routes are the root's own children, laid out the same way.
 - Tests reach a tab by `tap`, or deliver a location as `type <root> "/saved"` (LLP
   1038 D11), which calls the root's `navigate`. `back`, an operation and a test
