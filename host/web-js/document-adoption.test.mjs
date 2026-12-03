@@ -1,6 +1,7 @@
 // A served document is the runtime's own form, so adopting it writes nothing to it (LLP 1048.000 D6), as
 // `host/web/tests/document.test.mjs` checks for the wasm host.
 import { beforeAll, expect } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { need } from '../../scripts/coverage.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
@@ -149,6 +150,73 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
       expect([how, await page.evaluate(() => __scans)]).toEqual([how, 0]);
     } finally { await browser.close(); server.stop(true); }
   }, {}, {}, how);
+}, 240000);
+
+// A link, a head and bound rows, adopted with no write: the link keeps the one `data-view` it is served, the head the
+// `template` served at its place, a lowered style its inline rows and a bound `rotate` of `none` its zero angle; a
+// bound row's paint fact is no attribute, and a box's bound `gap` writes no row of a native button's face. What the
+// runtime writes beside a bound row is served with it: the property a bound font size keeps its text style's leading
+// in while the line height is bound too, a bound top border's mark, and the sizing mark of a picture.
+const BOUND = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state s = "a"
+  state turn = "none"
+  state g = 8
+  state off = false
+  state size = "-exact-title1"
+  state lead = 2
+  state edge = 1
+  state ar = 2
+  action press
+    s = "b"
+    turn = "45deg"
+  view
+    column testId="page"
+      head title=(s == "a" ? "Adopt" : "Pressed")
+      link href="/x"
+        text "x"
+      text "lowered" color=(s == "a" ? "#000000" : "#007aff") font-weight=(s == "b" ? 600 : 400) testId="lowered"
+      view width=10 height=10 rotate=turn testId="turned"
+      column gap=g
+        text "g1"
+        text "g2"
+      button "press" disabled=off press=press testId="press"
+      text "styled" font-size=size line-height=lead
+      column border-top-width=edge border-top-style="solid"
+        text "edged"
+      image "assets/caltrain.png" width=32 aspect-ratio=ar
+`;
+
+for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
+  await renderedPages(BOUND, async (_, html, dist) => {
+    // A link is served its `data-view` once: a repeated attribute is a parse error.
+    expect([how, /<a [^>]*>/.exec(html(''))[0].match(/ data-view\b/g)]).toEqual([how, [' data-view']]);
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect([how, await page.evaluate(() => __writes)]).toEqual([how, {}]);
+      // The adopted head and rows follow their state: the served `template` is the head's, the lowered rows give
+      // way to their arm's class, and the angle is the bound one.
+      await page.getByTestId('press').click();
+      await page.waitForFunction(() => document.title === 'Pressed', null, { timeout: 10000 });
+      const shown = await page.evaluate(() => {
+        const lowered = document.querySelector('[data-testid="lowered"]'), style = getComputedStyle(lowered);
+        return [style.color, style.fontWeight, lowered.style.color, getComputedStyle(document.querySelector('[data-testid="turned"]')).rotate,
+          document.querySelectorAll('#exact-root template').length];
+      });
+      expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', 1]]);
+    } finally { await browser.close(); server.stop(true); }
+  }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
 }, 240000);
 
 // A virtualized list's fixed children and its rows carry their regions' anchors as any element's do, and with fixed
