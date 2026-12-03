@@ -7223,7 +7223,10 @@ own `grants`, which the star does not override. Imports resolve through
 Rolldown, to the file the bundle runs.
 Re-exports follow ECMAScript export resolution: a loop through star exports
 keeps searching, ambiguous bindings are refused, and a star never exports
-`default`. A cycle through constant initializers is refused. `app.ts` declares
+`default`. A cycle through constant initializers is refused. A destructured export
+(`export const { LINE } = …`) is no constant the build reads: reading it is
+refused with `require a top-level const`, and an `export *` beside it does not
+supply the name. `app.ts` declares
 the grants explicitly; importing a module adds no grants. The captured export
 becomes the resolved string, so mutating an imported array at run time cannot
 change it. The rewrite preserves initialization of imported and re-exported
