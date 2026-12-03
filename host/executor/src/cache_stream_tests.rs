@@ -273,7 +273,7 @@ fn a_full_reader_pool_refuses_another_body_and_preserves_newer_buffered_replies(
     let server = Server::new();
     let (core, woke) = server.core(false, true);
     let mut readers = Vec::new();
-    for index in 0..crate::STREAMS {
+    for index in 0..crate::response_body::OPEN_BODIES {
         let path = if index == 0 {
             "/menu".to_owned()
         } else {
@@ -287,7 +287,7 @@ fn a_full_reader_pool_refuses_another_body_and_preserves_newer_buffered_replies(
         .unwrap();
         readers.push(reader(&core, &woke));
     }
-    let ticket = crate::STREAMS as u64 + 1;
+    let ticket = crate::response_body::OPEN_BODIES as u64 + 1;
     let admitted = server.count();
     core.run(get(&server, "/menu", ticket, CacheMode::Default), None)
         .unwrap();

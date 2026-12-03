@@ -12,6 +12,10 @@ pub(super) fn eligible(r: &Request) -> bool {
         && !r.held
 }
 
+// Completed headers can wait through a whole HTTP admission window before JS
+// gets its next turn. Long-lived subscriptions have their own smaller limit.
+pub(super) const OPEN_BODIES: usize = super::asynch::IN_FLIGHT;
+
 pub(super) struct Place(Arc<AtomicUsize>);
 impl Drop for Place {
     fn drop(&mut self) {
@@ -22,7 +26,7 @@ pub(super) fn reserve(shared: &Shared) -> Option<Place> {
     shared
         .body_readers
         .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < STREAMS).then_some(n + 1)
+            (n < OPEN_BODIES).then_some(n + 1)
         })
         .ok()
         .map(|_| Place(shared.body_readers.clone()))
