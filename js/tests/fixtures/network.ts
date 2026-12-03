@@ -44,7 +44,7 @@ async function read(origin: string, path: string, method: string): Promise<strin
     }
     if (source === "wholeBody") {
       const text = await (await fetch(origin + "/large")).text();
-      return { text: String(text.length), order: text.slice(262142, 262145) };
+      return { text: String(text.length), order: text.slice(262139, 262142) };
     }
     if (source === "pausedBody") {
       const response = await fetch(origin + "/large");

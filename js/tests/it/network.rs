@@ -323,13 +323,13 @@ fn a_whole_body_consumer_reads_a_large_response_in_bounded_batches() {
     submit(&mut runner, &executor);
     let peer = std::thread::spawn(move || {
         let mut stream = server.take(1).pop().unwrap().stream;
-        let text = format!("{}€{}", "a".repeat(262143), "z".repeat(262144));
+        let text = format!("\u{feff}{}€{}", "a".repeat(262140), "z".repeat(262144));
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", text.len()).unwrap();
         stream.write_all(text.as_bytes()).unwrap();
     });
     let pulls = settle(&mut runner, &executor);
     peer.join().unwrap();
-    assert_eq!(runner.resource("result"), Some(&result("524288", "a€z")));
+    assert_eq!(runner.resource("result"), Some(&result("524285", "a€z")));
     assert_eq!(pulls, 4, "three batches and EOF");
 }
 

@@ -993,6 +993,7 @@
       appendHeader = Headers && Headers.prototype.append;
     var states = new WeakMap(), collectors = new WeakMap();
     var streamRead = StreamBody && StreamBody.prototype.arrayBuffer,
+      streamText = StreamBody && StreamBody.prototype.text,
       streamClone = StreamBody && StreamBody.prototype.clone;
     var streamUsed = StreamBody && Object.getOwnPropertyDescriptor(StreamBody.prototype, "bodyUsed").get;
     var streamBody = StreamBody && Object.getOwnPropertyDescriptor(StreamBody.prototype, "body").get;
@@ -1246,7 +1247,7 @@
     // Fetch consumes one, a body is marked read now and read in a later turn, and none is read now, so its promise is
     // settled already, rejected if `read` throws.
     var none = new Uint8Array(0);
-    function consumed(response, read) {
+    function consumed(response, read, asText) {
       var body;
       try {
         var s = state(response);
@@ -1254,7 +1255,10 @@
         if (unusable(s)) throw new TypeError("the body is locked or was read already");
         if (isStreamBody(s.body)) {
           var collect = collectors.get(slot(streamBody, s.body));
-          if (collect) collect();
+          if (collect) {
+            collect();
+            if (asText) return reflectApply(streamText, s.body, []).then(function (text) { return read({ text: text }); });
+          }
           return reflectApply(streamRead, s.body, []).then(function (bytes) {
             return read(new Uint8Array(bytes));
           });
@@ -1312,13 +1316,13 @@
       return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     }
     Response.prototype.text = function () {
-      return consumed(this, decoded);
+      return consumed(this, decoded, true);
     };
     // Parsed as the body is read, as Fetch's "package data" does, not in a turn after
     Response.prototype.json = function () {
       return consumed(this, function (body) {
         return JSON.parse(decoded(body));
-      });
+      }, true);
     };
     Response.prototype.clone = function () {
       var s = state(this);

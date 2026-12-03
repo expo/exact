@@ -261,6 +261,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/instance/owners.rs", "Tree::owners"],
     ["runner:runner/src/lib.rs", "is_package_handler"],
     ["runner:runner/src/request_preload.rs", "secret_in_origin"],
+    ["runner:runner/src/response_body.rs", "PullMode::max_bytes"],
     ["runner:runner/src/runner.rs", "Runner::plan_site_of"],
     ["runner:runner/src/runner/checkpoint.rs", "Runner::record_render_request"],
     ["runner:runner/src/runner/owned.rs", "Runner::bake_launch_answers Runner::instance_resources"],
