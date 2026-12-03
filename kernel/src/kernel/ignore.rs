@@ -84,6 +84,62 @@ impl Taken {
     }
 }
 
+/// What a box that ignores holds of its taking, which a fit's publication carries (LLP 1123 D7).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Holding {
+    taken: Option<Taken>,
+    margins: Option<[f32; 4]>,
+    released: Option<[bool; 4]>,
+    measured: bool,
+}
+
+impl Takings {
+    /// What the boxes under `root` hold of their takings.
+    pub(crate) fn under(&self, arena: &NodeArena, root: u32) -> Vec<(u32, Holding)> {
+        let mut slots: Vec<u32> = (self.taken.keys().copied())
+            .chain(self.margins.keys().copied())
+            .chain(self.released.keys().copied())
+            .chain(self.measured.iter().copied())
+            .filter(|s| super::observe::within(arena, *s, root))
+            .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        (slots.into_iter())
+            .map(|s| {
+                let holding = Holding {
+                    taken: self.taken.get(&s).copied(),
+                    margins: self.margins.get(&s).copied(),
+                    released: self.released.get(&s).copied(),
+                    measured: self.measured.contains(&s),
+                };
+                (s, holding)
+            })
+            .collect()
+    }
+
+    /// `held` taken as the boxes' own, as a trial left them.
+    pub(crate) fn adopt(&mut self, held: Vec<(u32, Holding)>) {
+        for (s, h) in held {
+            let _ = match h.taken {
+                Some(t) => self.taken.insert(s, t),
+                None => self.taken.remove(&s),
+            };
+            let _ = match h.margins {
+                Some(m) => self.margins.insert(s, m),
+                None => self.margins.remove(&s),
+            };
+            let _ = match h.released {
+                Some(r) => self.released.insert(s, r),
+                None => self.released.remove(&s),
+            };
+            match h.measured {
+                true => self.measured.insert(s),
+                false => self.measured.remove(&s),
+            };
+        }
+    }
+}
+
 /// What the boxes that ignore take, and what the solve needs to measure it
 /// again only where it may have moved (D4).
 #[derive(Debug, Clone, Default)]

@@ -80,88 +80,115 @@ impl Kernel {
         let first = candidate(snap(limits.seed)).ok_or_else(refused)?;
         self.check_host_block(slot, first.block)?;
         self.check_owner_update(view, &first.update)?;
-        let (result, inputs) = self.in_trial(view, None, |k, slot, node, placing| {
-            let (mut x, mut next, mut placing) = (snap(limits.seed), Some(first), placing);
-            let (mut spent, mut tried, mut last, mut arranged) = (0, Vec::new(), None, None);
-            let mut result = FitResult::default();
-            while let Some(c) = next.take() {
-                let lengths = [c.block.width.length(), c.block.height.length()];
-                if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
-                    return Err(LayoutError::InvalidOffer.into());
+        let (result, (inputs, takings, slots)) =
+            self.in_trial(view, None, |k, slot, node, placing| {
+                let committed = k.arena.observations.max_bands.get(&slot).copied();
+                let (mut x, mut next, mut placing) = (snap(limits.seed), Some(first), placing);
+                let (mut spent, mut tried, mut last, mut arranged) = (0, Vec::new(), None, None);
+                let mut result = FitResult::default();
+                while let Some(c) = next.take() {
+                    let lengths = [c.block.width.length(), c.block.height.length()];
+                    if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
+                        return Err(LayoutError::InvalidOffer.into());
+                    }
+                    // Each candidate folds its band into the largest band the owner committed, not an earlier candidate's
+                    match committed {
+                        Some(band) => drop(k.arena.observations.max_bands.insert(slot, band)),
+                        None => drop(k.arena.observations.max_bands.remove(&slot)),
+                    }
+                    k.check_owner_update(view, &c.update)?;
+                    k.give(view, slot, c.block, c.update.clone(), &c.covers, placing)?;
+                    placing = false;
+                    // The candidate's layout is a round of its own, its readers' solve going on after it
+                    k.arena.observations.starts.insert(slot, spent + 1);
+                    let measure = k.measure_trial(slot, node, c.block)?;
+                    spent += 1 + k.arena.observations.rounds;
+                    let key = k.arena.key(slot);
+                    let content = k.fit_content_height(key).ok_or_else(refused)?;
+                    let clear = k.arena.blocks.cleared(slot);
+                    let need =
+                        clear[0] + measure.margin[0] + content + measure.margin[2] + clear[2];
+                    // The value rounded up, so the content is held whole; unrounded, it decides a terminal `fit-content`'s
+                    // stops
+                    let natural = (need - c.below).max(0.0);
+                    let m = snap(natural);
+                    let settled = (m - x).abs() <= limits.pixel / 2.0
+                        && !k.arena.observations.unsettled_under(&k.arena, slot);
+                    tried.push(x);
+                    result = FitResult {
+                        value: x,
+                        natural,
+                        settled,
+                        rounds: spent,
+                        carry: FitCarry::default(),
+                    };
+                    // What nothing reads, under a clearance its height does not move, measures its value at once
+                    if !settled && limits.invariant && !k.reads_under(slot) {
+                        result.value = m;
+                        result.settled = true;
+                        break;
+                    }
+                    if settled || spent >= crate::kernel::observe::MAX_ROUNDS {
+                        break;
+                    }
+                    // The step's history starts again where the segments' arrangement changed
+                    let grid = c.update.segments.as_ref().map(|g| (g.cols, g.rows));
+                    if arranged.is_some_and(|a| a != grid) {
+                        last = None;
+                    }
+                    arranged = Some(grid);
+                    // A first sample, or the first since the arrangement changed, substitutes, whatever the round
+                    let stepped = match last {
+                        Some(_) => crate::kernel::observe::step(
+                            x,
+                            m,
+                            last,
+                            limits.most,
+                            limits.pixel / 2.0,
+                            spent,
+                        ),
+                        None => m,
+                    };
+                    last = Some((x, m - x));
+                    // The nearest unit, a tie going the way the value measured lies, so a half step down a single unit
+                    // is not rounded back up to the candidate it left
+                    let units = stepped / limits.pixel;
+                    let toward = match (units - units.floor() - 0.5).abs() < 1e-3 {
+                        true if m > x => units.ceil(),
+                        true => units.floor(),
+                        false => units.round(),
+                    };
+                    let stepped = (toward * limits.pixel).clamp(0.0, limits.most);
+                    if tried
+                        .iter()
+                        .any(|t| (t - stepped).abs() <= limits.pixel / 2.0)
+                    {
+                        break;
+                    }
+                    x = stepped;
+                    next = Some(candidate(x).ok_or_else(refused)?);
                 }
-                k.check_owner_update(view, &c.update)?;
-                k.give(view, slot, c.block, c.update.clone(), &c.covers, placing)?;
-                placing = false;
-                // The candidate's layout is a round of its own, its readers' solve going on after it
-                k.arena.observations.starts.insert(slot, spent + 1);
-                let measure = k.measure_trial(slot, node, c.block)?;
-                spent += 1 + k.arena.observations.rounds;
-                let key = k.arena.key(slot);
-                let content = k.fit_content_height(key).ok_or_else(refused)?;
-                let clear = k.arena.blocks.cleared(slot);
-                let need = clear[0] + measure.margin[0] + content + measure.margin[2] + clear[2];
-                // The value rounded up, so the content is held whole; unrounded, it decides a terminal `fit-content`'s
-                // stops
-                let natural = (need - c.below).max(0.0);
-                let m = snap(natural);
-                let settled = (m - x).abs() <= limits.pixel / 2.0
-                    && !k.arena.observations.unsettled_under(&k.arena, slot);
-                tried.push(x);
-                result = FitResult {
-                    value: x,
-                    natural,
-                    settled,
-                    rounds: spent,
-                    carry: FitCarry::default(),
-                };
-                // What nothing reads, under a clearance its height does not move, measures its value at once
-                if !settled && limits.invariant && !k.reads_under(slot) {
-                    result.value = m;
-                    result.settled = true;
-                    break;
-                }
-                if settled || spent >= crate::kernel::observe::MAX_ROUNDS {
-                    break;
-                }
-                // The step's history starts again where the segments' arrangement changed
-                let grid = c.update.segments.as_ref().map(|g| (g.cols, g.rows));
-                if arranged.is_some_and(|a| a != grid) {
-                    last = None;
-                }
-                arranged = Some(grid);
-                // A first sample, or the first since the arrangement changed, substitutes, whatever the round
-                let stepped = match last {
-                    Some(_) => crate::kernel::observe::step(
-                        x,
-                        m,
-                        last,
-                        limits.most,
-                        limits.pixel / 2.0,
-                        spent,
-                    ),
-                    None => m,
-                };
-                last = Some((x, m - x));
-                let stepped = snap(stepped);
-                if tried
-                    .iter()
-                    .any(|t| (t - stepped).abs() <= limits.pixel / 2.0)
-                {
-                    break;
-                }
-                x = stepped;
-                next = Some(candidate(x).ok_or_else(refused)?);
-            }
-            Ok((result, k.arena.observations.inputs_under(&k.arena, slot)))
-        })?;
-        let key = self.arena.key(slot);
-        let inputs = (inputs.into_iter())
-            .map(|(s, i)| (self.arena.key(s), i))
-            .collect();
+                let observations = &k.arena.observations;
+                let solved = (
+                    observations.inputs_under(&k.arena, slot),
+                    observations.takings.under(&k.arena, slot),
+                    (observations.bars.observed.iter())
+                        .filter(|(p, _)| crate::kernel::observe::within(&k.arena, **p, slot))
+                        .map(|(p, o)| (*p, *o))
+                        .collect::<Vec<_>>(),
+                );
+                Ok((result, solved))
+            })?;
+        let key = |s: u32| self.arena.key(s);
+        let inputs = (inputs.into_iter()).map(|(s, i)| (key(s), i)).collect();
+        let takings = (takings.into_iter()).map(|(s, t)| (key(s), t)).collect();
+        let slots = (slots.into_iter()).map(|(s, o)| (key(s), o)).collect();
         Ok(FitResult {
             carry: FitCarry {
-                key: Some(key),
+                key: Some(key(slot)),
                 inputs,
+                takings,
+                slots,
                 rounds: result.rounds,
             },
             ..result
@@ -194,15 +221,29 @@ impl Kernel {
         if let Some(slot) = carry.key.and_then(|key| self.arena.resolve(key)) {
             self.arena.observations.starts.insert(slot, carry.rounds);
         }
+        let arena = &self.arena;
         let inputs: Vec<_> = (carry.inputs.into_iter())
-            .filter_map(|(key, i)| Some((self.arena.resolve(key)?, i)))
+            .filter_map(|(key, i)| Some((arena.resolve(key)?, i)))
+            .collect();
+        let takings: Vec<_> = (carry.takings.into_iter())
+            .filter_map(|(key, t)| Some((arena.resolve(key)?, t)))
+            .collect();
+        let slots: Vec<_> = (carry.slots.into_iter())
+            .filter_map(|(key, o)| Some((arena.resolve(key)?, o)))
             .collect();
         let readers: Vec<u32> = inputs.iter().map(|(s, _)| *s).collect();
-        self.arena.observations.carry(inputs);
+        let boxes: Vec<u32> = (takings.iter().map(|(s, _)| *s))
+            .chain(slots.iter().map(|(p, _)| *p))
+            .collect();
+        let observations = &mut self.arena.observations;
+        observations.carry(inputs);
+        observations.takings.adopt(takings);
+        observations.bars.observed.extend(slots);
         let captured = crate::kernel::readers::Readers::captured(&mut self.arena, &readers);
         self.restyle_readers(&readers);
         self.restyle_readers(&captured);
-        !readers.is_empty()
+        self.restyle_measured(&boxes);
+        !readers.is_empty() || !boxes.is_empty()
     }
 
     /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy.
@@ -408,6 +449,8 @@ pub struct FitLimits {
 pub struct FitCarry {
     key: Option<crate::NodeKey>,
     inputs: Vec<(crate::NodeKey, crate::kernel::observe::Observed)>,
+    takings: Vec<(crate::NodeKey, crate::kernel::ignore::Holding)>,
+    slots: Vec<(crate::NodeKey, [f32; 4])>,
     rounds: usize,
 }
 
