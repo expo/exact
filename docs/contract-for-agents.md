@@ -1511,6 +1511,11 @@ existing rules for opening and replacing its transport.
 
 A native app has 16 network stream slots. Long polls, event feeds, WebSockets, listeners and running uploads each use one. Use one poll carrying changes for all open documents. Desktop apps have 16 additional slots for streaming children.
 
+On Android, Linux and Windows, requests (fetch, remote images, transfers and WebSocket upgrades) send a default
+`User-Agent` of the form `<Name>/<version> (<OS>)`, such as `WeatherLight/2.3.4 (Android)`. It has no device model or
+OS build. A `User-Agent` header the request sets wins. On Android, when the default network is replaced or lost, every
+live WebSocket closes abnormally (code 1006, `wasClean` false), so a `close` handler can reconnect over the new path.
+
 A bidirectional WebSocket uses a resource's TypeScript
 `fetch(url, { exactStream(event, socket) { … } })` (LLP 1016.000 D7).
 Keep the handle in module state by resource identity; after its `open` event,
