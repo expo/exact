@@ -7152,7 +7152,7 @@ device, retired ones awaiting compaction included (render targets are not
 counted) and `geometryMemoryBytes` the renderer's
 vertex and index buffers, on every host once the renderer exists.
 `audioState` is a game's audio output where its host gives it one (the web,
-Apple, Windows): `running`, `suspended` (hidden, or waiting for a gesture),
+Apple, Android, Windows): `running`, `suspended` (hidden, or waiting for a gesture),
 `interrupted` (suspended by the host's interruption: a call or alarm on iOS,
 the window losing focus on Windows) or `closed` (no device: under the
 agent's virtual clock, or not yet opened); `none` on the Linux family and for
