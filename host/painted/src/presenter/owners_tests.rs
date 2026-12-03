@@ -447,3 +447,231 @@ fn under_the_owner_layout_a_routes_scroller_reaches_under_its_bars_and_is_inset_
         "its content starts where it did"
     );
 }
+
+fn pixel(frame: &Pixmap, x: u32, y: u32) -> [u8; 3] {
+    let p = frame.pixel(x, y).unwrap();
+    [p.red(), p.green(), p.blue()]
+}
+
+/// Under the owner layout, a page route's computed background colour paints over its whole block
+/// once (translucent colours included), outside the root's own effects (opacity, transform,
+/// border-radius), while its background gradients paint only in the root's own box; without the
+/// owner layout no D3 canvas paints (LLP 1123 D3, "The canvas").
+#[test]
+fn under_the_owner_layout_a_page_routes_canvas_fills_its_block_once_outside_effects() {
+    let make = |route_attrs: &str, owner_layout: bool| {
+        let source = format!(
+            r##"routes nav
+  home "/"
+component App
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" viewport-fit="cover" background-color="#ffffff" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${{e.id}}` testId="route-home" position="absolute" inset=0 {route_attrs}
+            column testId="mark" width=40 height=40 background-color="#0000ff"
+"##
+        );
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(&source),
+            Nothing,
+            (412., 840.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        if owner_layout {
+            p.host.runner_mut().kernel_mut().set_owner_layout(true);
+        }
+        assert_eq!(
+            p.set_window(Window {
+                size: (412., 840.),
+                bars: [52.0, 0.0, 34.0, 0.0],
+                cutout: [0.0; 4],
+                keyboard: [0.0; 4],
+                gestures: [0.0; 4],
+            }),
+            None
+        );
+        if owner_layout {
+            p.sync_owners();
+        }
+        p
+    };
+
+    // 1. Translucent root background paints ONCE over the whole block (top band, content root,
+    // and bottom band all match single-blended rgba(0, 128, 255, 0.5) over #ffffff).
+    let mut p = make(r##"background-color="rgba(0, 128, 255, 0.5)""##, true);
+    let route = id_of(&p, "route-home");
+    assert!((p.rect_of(route).unwrap().1 - 52.0).abs() < 0.5);
+    let frame = p.frame();
+    let band_top = pixel(&frame, 200, 20);
+    let body = pixel(&frame, 200, 200);
+    let band_bottom = pixel(&frame, 200, 825);
+    assert_eq!(
+        band_top, body,
+        "translucent colour paints once in both band and content root"
+    );
+    assert_eq!(band_bottom, body, "and across the bottom band");
+    assert_ne!(body, [255, 255, 255], "tinted over white ground");
+    // Single 50% blend of (0, 128, 255) over (255, 255, 255) has R around 127..128 (double-blend would be ~64).
+    assert!(
+        (120..=135).contains(&body[0]),
+        "single-blended red channel expected ~128, got {body:?}"
+    );
+
+    // 2. Background colour fills the whole block while background-image gradient stays in the root's own box.
+    let mut p = make(
+        r##"background-color="#00ff00" background-image="linear-gradient(to bottom, #ff0000, #ff0000)""##,
+        true,
+    );
+    let frame = p.frame();
+    assert_eq!(
+        pixel(&frame, 200, 20),
+        [0, 255, 0],
+        "top band gets canvas colour only"
+    );
+    assert_eq!(
+        pixel(&frame, 200, 200),
+        [255, 0, 0],
+        "content root paints its own background image"
+    );
+    assert_eq!(
+        pixel(&frame, 200, 825),
+        [0, 255, 0],
+        "bottom band gets canvas colour only"
+    );
+
+    // 3. Root effects (opacity, transform, border-radius) do not affect the D3 canvas.
+    let mut p = make(
+        r##"background-color="#00ff00" opacity=0.2 transform="translateX(80px)" border-radius=30"##,
+        true,
+    );
+    let frame = p.frame();
+    // (5, 5) is inside the top band, inside the 30px corner radius, and left of the 80px translate.
+    assert_eq!(
+        pixel(&frame, 5, 5),
+        [0, 255, 0],
+        "canvas stays full-opacity and square over the block outside root opacity/transform/radius"
+    );
+    assert_eq!(
+        pixel(&frame, 10, 200),
+        [0, 255, 0],
+        "canvas covers the left strip vacated by root translateX"
+    );
+    // The blue child mark translated to x = 80..120, y = 52..92 is faded by root opacity=0.2 over green.
+    let child_px = pixel(&frame, 95, 70);
+    assert!(
+        child_px[1] > 150 && child_px[2] > 30 && child_px[2] < 100,
+        "child is faded by root opacity=0.2 over green canvas: {child_px:?}"
+    );
+
+    // 4. Without the owner layout, no D3 canvas paints outside the root's effects.
+    let mut p = make(
+        r##"background-color="#00ff00" transform="translateX(80px)""##,
+        false,
+    );
+    let frame = p.frame();
+    assert_eq!(
+        pixel(&frame, 10, 200),
+        [255, 255, 255],
+        "legacy layout keeps root background inside root transform"
+    );
+}
+
+/// Under the owner layout, a sheet route with an authored translucent background colour paints its
+/// D3 canvas once across the whole sheet allocation (handle band and content root alike), while a
+/// bare sheet route without an authored background keeps the sheet's ground (LLP 1123 D3).
+#[test]
+fn under_the_owner_layout_a_sheets_canvas_fills_its_block_once() {
+    let source = r##"routes nav
+  home "/"
+    tinted "/tinted"
+    bare "/bare"
+component App
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="#ffffff"
+            button press=open("/tinted") testId="open-tinted" margin-left=120 width=100 height=40
+              text "Tinted"
+            button press=open("/bare") testId="open-bare" margin-left=120 width=100 height=40
+              text "Bare"
+        if e.name == "tinted"
+          column navigationKey=`${e.id}` navigationPresentation="modal" testId="route-tinted" position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)" transform="translateX(80px)"
+            button press=back testId="close-tinted" width=100 height=30
+              text "Close"
+        if e.name == "bare"
+          column navigationKey=`${e.id}` navigationPresentation="modal" testId="route-bare" position="absolute" inset=0
+            text "Bare body"
+"##;
+    let (mut p, _) = barred(source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+
+    // Open the tinted sheet and let it settle.
+    tap(&mut p, "open-tinted").unwrap();
+    let rest = p.host().now() + 1000.0;
+    p.tick(rest);
+    let frame = p.frame();
+    let (_, sheet) = p.top_sheet().expect("tinted sheet is open");
+    // Sample at x=30 (vacated by root translateX(80px), clear of home's shifted buttons and the
+    // centered grabber pill): above the sheet, inside the handle band, and inside the content root.
+    let above_y = (sheet.1 - 10.0).max(0.0) as u32;
+    let handle_y = (sheet.1 + SHEET_HANDLE / 2.0) as u32;
+    let body_y = (sheet.1 + SHEET_HANDLE + 80.0) as u32;
+    let above_px = pixel(&frame, 30, above_y);
+    let handle_px = pixel(&frame, 30, handle_y);
+    let body_px = pixel(&frame, 30, body_y);
+    assert_eq!(
+        above_px[0], above_px[2],
+        "canvas does not leak above the sheet allocation: {above_px:?}"
+    );
+    assert_eq!(
+        handle_px, body_px,
+        "translucent sheet colour paints once over both handle band and content root outside root transform"
+    );
+    // Single 50% blend of (0, 128, 255) over scrim-dimmed white (~173) has R ~86 (double would be ~43).
+    assert!(
+        (80..=92).contains(&body_px[0]) && body_px[2] > body_px[0] + 100,
+        "single-blended blue tint over dimmed white: {body_px:?}"
+    );
+    // Also check inside the transformed root box (x=300) to confirm no double-blending there either.
+    assert_eq!(
+        pixel(&frame, 300, body_y),
+        body_px,
+        "root box itself paints no second translucent background"
+    );
+
+    // Dismiss and open the bare sheet (no authored background): it keeps the sheet's neutral ground.
+    tap(&mut p, "close-tinted").unwrap();
+    let settled = p.host().now() + 1000.0;
+    p.tick(settled);
+    tap(&mut p, "open-bare").unwrap();
+    let rest = p.host().now() + 1000.0;
+    p.tick(rest);
+    let frame = p.frame();
+    let (_, bare_sheet) = p.top_sheet().expect("bare sheet is open");
+    let bare_handle = pixel(&frame, 300, (bare_sheet.1 + SHEET_HANDLE / 2.0) as u32);
+    let bare_body = pixel(&frame, 300, (bare_sheet.1 + SHEET_HANDLE + 80.0) as u32);
+    assert_eq!(
+        bare_handle, bare_body,
+        "bare sheet keeps uniform sheet ground"
+    );
+    let bare_ground = crate::presenter::top::look::Role::SurfaceContainerLow.color(false);
+    assert_eq!(
+        bare_body,
+        [bare_ground[0], bare_ground[1], bare_ground[2]],
+        "bare sheet keeps SurfaceContainerLow ground"
+    );
+}

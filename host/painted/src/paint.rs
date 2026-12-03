@@ -888,6 +888,7 @@ impl Painter {
         let _accent = accent_scope(&node);
         let mut p = (walk.scene.presented)(id);
         self.symbol_effect(&node, &mut p);
+        self.owner_canvas(walk, &node, &p, ts, offset);
         self.row_node(walk, &node, &p);
         // @ref LLP 1077 D8 — turned or moved in space: painted apart, warped.
         if self.spatial(walk, &node, &p, ts, offset, clip_rect) {
@@ -1084,7 +1085,7 @@ impl Painter {
             .states(node, shown, self.dark)
             .grouped(walk, node.id, self.dark);
         self.split_row(node, &mut paint);
-        if self.bare(node) {
+        if self.bare(node) || self.suppresses_owner_background(walk.scene.kernel, node) {
             paint.background = [0; 4];
         }
         self.clipped = Some((node.id, paint.background));
