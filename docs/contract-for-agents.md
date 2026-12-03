@@ -8373,7 +8373,8 @@ with `min-height=0` and positive shrink fits under a bounded flex column.
 CSS track lists: px, `rem`, %, fr, `auto`, `min-content`, `max-content`, named lines,
 `fit-content(px or %)`, `minmax()` and `repeat()` (fixed counts, `auto-fill`,
 or `auto-fit`). Track lengths also accept `calc()`, `min()`, `max()` and
-`clamp()` over px, `rem` and %, including inside `minmax()` and valid repetitions:
+`clamp()` over px, `rem`, % and viewport units (`vw`, `vh`, `vmin`, `vmax` and their
+`s`, `l` and `d` variants, not container units), including inside `minmax()` and valid repetitions:
 `grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))"`.
 Percentages use the grid's content box in that axis; when it is indefinite,
 they act as `auto` during intrinsic sizing and resolve against the resulting
