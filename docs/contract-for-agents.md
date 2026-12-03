@@ -3378,7 +3378,9 @@ title collapses, so its content moves twice as far as the finger. Give it
 `-exact-safe-area-track="observed-max"` to hold the largest band the route has had in its
 current bars, title mode, size class, orientation and window size; `exactGeometry` still
 reads the band as it is. Until hosts report the route's configuration (LLP 1123's
-activation) it reads the band as it is too.
+activation) it reads the band as it is too. The web has no counterpart for
+`-exact-safe-area-track` and writes no CSS for it; the JS build warns once when an
+app sets it to anything but its initial value.
 A route that does not scroll (a game's canvas at `inset=0`, `width="100%" height="100%"`) is
 likewise drawn from the screen's top edge, its bar items floating over it. On a pushed iOS
 route under the platform bar, the declared Back control's text becomes the bar's back button title
