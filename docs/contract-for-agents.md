@@ -240,6 +240,9 @@ always fails `verify`. Formatting and clippy findings are reported, and they fai
 It needs no UI host build and no `node_modules`, and it fails on any formatting,
 clippy or test failure. It exits 2 when the app has no Rust crates of its own.
 
+`verify ios --touch platform` sends every test tap through XCTest; taps on native views
+and drags already go through it. Other hosts refuse the flag.
+
 On macOS and the iOS simulator, `agent` and `test` check the native build once
 at startup and use it for every launch, including an authored test's `reload`
 (LLP 1012.001.000 D1). Edits made during the run are checked by the next run.
