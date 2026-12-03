@@ -35,8 +35,8 @@ use crate::error::{KernelError, LayoutError};
 use crate::generated::SafeAreaIgnore;
 use crate::id::{NodeFlags, Offer, ViewId};
 use crate::layout::{self, LayoutMirror, LayoutReceipt};
-use crate::style::{calc_has_percent, resolve_calc};
-use taffy::style::{BoxSizing, CompactLength, LengthPercentageAuto as Lpa, Position};
+use crate::style::resolve_calc;
+use taffy::style::{BoxSizing, LengthPercentageAuto as Lpa, Position};
 use taffy::util::{MaybeResolve, ResolveOrZero};
 
 #[path = "block_measure.rs"]
@@ -180,9 +180,14 @@ pub(crate) fn clearance(arena: &NodeArena, slot: u32) -> [f32; 4] {
         .map_or([0.0; 4], |b| cleared(arena, b))
 }
 
+/// [`clearance`] without the keyboard's occupancy (LLP 1123 D7).
+pub(crate) fn clearance_no_keys(arena: &NodeArena, slot: u32) -> [f32; 4] {
+    arena.blocks.held(slot).map_or([0.0; 4], |b| cleared_taking(arena, b, true, false))
+}
+
 /// [`clearance`] for `held`'s root, with no search of the blocks.
 fn cleared(arena: &NodeArena, held: &Held) -> [f32; 4] {
-    cleared_taking(arena, held, true)
+    cleared_taking(arena, held, true, true)
 }
 
 /// How far past its content root's edge `held`'s root begins its bars'
@@ -195,7 +200,7 @@ fn bar_slots(arena: &NodeArena, held: &Held, clear: [f32; 4]) -> [f32; 4] {
     if !is_owner(arena, held) || !super::bar::has_bars(arena, held.slot) {
         return [0.0; 4];
     }
-    let untaken = cleared_taking(arena, held, false);
+    let untaken = cleared_taking(arena, held, false, true);
     std::array::from_fn(|e| (untaken[e] - clear[e]).max(0.0))
 }
 
@@ -234,7 +239,7 @@ fn region_slots(arena: &NodeArena, held: &Held, clear: [f32; 4]) -> [Option<[f32
 
 /// [`cleared`] with the edges its root takes of the container region taken,
 /// where `taking`, or none of them.
-fn cleared_taking(arena: &NodeArena, held: &Held, taking: bool) -> [f32; 4] {
+fn cleared_taking(arena: &NodeArena, held: &Held, taking: bool, with_keys: bool) -> [f32; 4] {
     if !is_owner(arena, held) {
         return [0.0; 4];
     }
@@ -244,7 +249,7 @@ fn cleared_taking(arena: &NodeArena, held: &Held, taking: bool) -> [f32; 4] {
         false => [false; 4],
     };
     let band = std::array::from_fn(|e| if taken[e] { 0.0 } else { band[e] });
-    let cover = super::keyboard::cover(arena, held.slot);
+    let cover = if with_keys { super::keyboard::cover(arena, held.slot) } else { [0.0; 4] };
     // A root its own insets place in from an edge clears only what its box does not of the band and the
     // keyboard there, as UIKit gives a view the safe area its own frame overlaps; its padding stacks after
     let offset = own_offset(arena, held);
@@ -351,6 +356,8 @@ pub(crate) struct Held {
     /// What the host cleared of it for its content root when it was last
     /// laid out (`clearance`).
     cleared: [f32; 4],
+    /// Any `AtMost` height cap the keyboard applied when it was last laid out (`keyboard::key_cap`).
+    key_cap: Option<f32>,
     /// How far past its content root's edge its bars' slots began when it
     /// was last laid out (`bar_slots`).
     slots: [f32; 4],
@@ -406,7 +413,10 @@ impl Blocks {
     /// layout (`bar_slots`): a band's change on an edge an owner's root takes
     /// moves them though its clearance stays.
     pub(crate) fn slots_moved(arena: &NodeArena, slot: u32) -> bool {
-        (arena.blocks.held(slot)).is_some_and(|b| b.slots != bar_slots(arena, b, cleared(arena, b)))
+        (arena.blocks.held(slot)).is_some_and(|b| {
+            b.slots != bar_slots(arena, b, cleared(arena, b))
+                || b.key_cap != super::keyboard::key_cap(arena, slot, b.block)
+        })
     }
 
     /// Whether `slot` is the root of a layout of its own.
@@ -560,6 +570,7 @@ impl Blocks {
                 buried: false,
                 bar_item: false,
                 cleared: [0.0; 4],
+                key_cap: None,
                 slots: [0.0; 4],
                 regions: [None; 4],
                 content: [None; 2],
@@ -696,10 +707,12 @@ pub(crate) fn apply(
         s.display = taffy::style::Display::None;
         return;
     }
-    let block = block.less(clearance(arena, slot));
+    let (clear, no_keys) = (clearance(arena, slot), clearance_no_keys(arena, slot));
+    let full_height = block.height;
+    let block = super::keyboard::above_keys(arena, slot, block).less(clear);
     block.tactic.apply(s);
     let _env = crate::style::LayoutEnv::set(arena.env());
-    cyclic(block, s);
+    placement::cyclic(block, s);
     let in_flow = !s.position.is_out_of_flow();
     if s.position == Position::Static {
         s.position = Position::Relative;
@@ -767,7 +780,11 @@ pub(crate) fn apply(
         unplaced(&mut s.inset.top, &mut s.margin.top);
         unplaced(&mut s.inset.bottom, &mut s.margin.bottom);
         if capped(block.height, s.size.height.is_auto()) {
-            s.max_size.height = ceiling(most, edges.vertical_axis_sum(), s.max_size.height, most);
+            let basis = match full_height {
+                BlockAxis::AtMost(full) => (full - no_keys[0] - no_keys[2]).max(0.0),
+                _ => most,
+            };
+            s.max_size.height = ceiling(most, edges.vertical_axis_sum(), s.max_size.height, basis);
         }
     }
     if matches!(block.width, BlockAxis::Stretch(_)) || matches!(block.height, BlockAxis::Stretch(_))
@@ -790,47 +807,6 @@ pub(crate) fn apply(
             &mut s.size.height,
             edges.vertical_axis_sum(),
             margins.vertical_axis_sum(),
-        );
-    }
-}
-
-/// A `Content` axis's root percentages, which its answer would decide, as
-/// CSS takes a cyclic percentage (CSS Sizing 3 §5.2.1): `auto` for a
-/// preferred size and `none` for a maximum that holds one, and a minimum's
-/// percentage terms resolved against zero. A length and a sizing keyword
-/// keep theirs.
-fn cyclic(block: HostBlock, s: &mut taffy::style::Style) {
-    let cyclic = |d: taffy::Dimension| {
-        let raw = d.into_raw();
-        raw.tag() == CompactLength::PERCENT_TAG
-            || (raw.has_calc() && calc_has_percent(raw.calc_value()))
-    };
-    let clear =
-        |size: &mut taffy::Dimension, min: &mut taffy::Dimension, max: &mut taffy::Dimension| {
-            if cyclic(*size) {
-                *size = taffy::Dimension::auto();
-            }
-            if cyclic(*min) {
-                // A length, zero included: `auto` would let an aspect ratio's automatic minimum grow the box to its content
-                let floor = min.maybe_resolve(Some(0.0), resolve_calc).unwrap_or(0.0);
-                *min = taffy::Dimension::length(floor.max(0.0));
-            }
-            if cyclic(*max) {
-                *max = taffy::Dimension::auto();
-            }
-        };
-    if let BlockAxis::Content(_) = block.width {
-        clear(
-            &mut s.size.width,
-            &mut s.min_size.width,
-            &mut s.max_size.width,
-        );
-    }
-    if let BlockAxis::Content(_) = block.height {
-        clear(
-            &mut s.size.height,
-            &mut s.min_size.height,
-            &mut s.max_size.height,
         );
     }
 }
@@ -1360,19 +1336,26 @@ impl Kernel {
     /// changed restyle the block, and a clearance that moved the content
     /// root's corner publishes it whole.
     fn clear_block(&mut self, i: usize, clear: [f32; 4]) -> (u32, Offer) {
-        let content = fixed_lengths(&self.arena, &self.arena.blocks.list[i], clear);
-        let slots = bar_slots(&self.arena, &self.arena.blocks.list[i], clear);
-        let regions = region_slots(&self.arena, &self.arena.blocks.list[i], clear);
+        let held = &self.arena.blocks.list[i];
+        let content = fixed_lengths(&self.arena, held, clear);
+        let slots = bar_slots(&self.arena, held, clear);
+        let regions = region_slots(&self.arena, held, clear);
+        let no_keys = cleared_taking(&self.arena, held, true, false);
+        let cap = super::keyboard::key_cap(&self.arena, held.slot, held.block);
         let held = &mut self.arena.blocks.list[i];
         let (slot, inner) = (held.slot, held.block.less(clear));
+        // An at-most owner's percentage basis stays its no-keyboard maximum (LLP 1123 D7)
+        let offer_h = match held.block.height {
+            BlockAxis::AtMost(full) => (full - no_keys[0] - no_keys[2]).max(0.0),
+            _ => inner.height.length(),
+        };
         let was = std::mem::replace(&mut held.cleared, clear);
+        let cap_moved = std::mem::replace(&mut held.key_cap, cap) != cap;
         let slotted = std::mem::replace(&mut held.slots, slots) != slots;
         let slotted = (std::mem::replace(&mut held.regions, regions) != regions) || slotted;
-        // Derive the container readers again where the content root's fixed lengths
-        // moved, or where one was derived against others since the last layout
         let moved = std::mem::replace(&mut held.content, content) != content;
         let resized = held.read_off.replace(false) || moved;
-        if was != clear || slotted {
+        if was != clear || cap_moved || slotted {
             self.restyle_block(slot);
         }
         if resized {
@@ -1381,10 +1364,7 @@ impl Kernel {
         if (was[0], was[3]) != (clear[0], clear[3]) {
             self.arena.flags_mut(slot).insert(NodeFlags::ATTACHED);
         }
-        (
-            slot,
-            Offer::definite(inner.width.length(), inner.height.length()),
-        )
+        (slot, Offer::definite(inner.width.length(), offer_h))
     }
 
     /// Lay `root` out under `offer`, then each subtree with a block under
@@ -1471,7 +1451,11 @@ impl Kernel {
         ) else {
             return (0.0, 0.0);
         };
-        used_in(held.block, held.cleared, &tree.layout(node))
+        used_in(
+            super::keyboard::above_keys(&self.arena, slot, held.block),
+            held.cleared,
+            &tree.layout(node),
+        )
     }
 }
 

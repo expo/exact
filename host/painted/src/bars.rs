@@ -420,6 +420,8 @@ impl<D: DataSource> Host<D> {
             wanted.retain(|_, cover| *cover == HostCover::Whole);
         }
         let bars = &mut self.navigation.bars;
+        let owner_layout = self.runner.kernel().owner_layout();
+        let band_changed = owner_layout && (bars.bands != bands || bars.chrome != chrome);
         (bars.root, bars.routes, bars.tabs, bars.stacks) = (root, routes, tabs, stacks);
         (bars.bands, bars.chrome) = (bands, chrome);
         let held_locals = std::mem::replace(&mut bars.locals, locals);
@@ -459,6 +461,6 @@ impl<D: DataSource> Host<D> {
                 changed |= kernel.set_local_insets(id, insets).unwrap_or(false);
             }
         }
-        changed
+        changed || band_changed
     }
 }

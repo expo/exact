@@ -191,6 +191,8 @@ struct Sheet {
     /// Its route's `fit-content` value, uncapped, by the inputs it was
     /// resolved under ([`Presenter::fit_sheet`], `fit_inputs`).
     measured: Option<Fitted>,
+    /// The no-keyboard maximum height in the sheet's current clearance, used as a fitted stop's `AtMost` basis (D7).
+    basis: f32,
     /// The readers' inputs its last fit laid its value out with, which the
     /// kernel takes as the sheet is placed at its fitted stop (LLP 1123 D7).
     carry: Option<exact_kernel::FitCarry>,
@@ -297,8 +299,8 @@ pub(super) struct State {
     /// The kernel's layout pass after the stage's own last layout, and the last pass of a layout something else
     /// caused, which a fit reads as a change of its content (`fit_inputs`).
     passes: (u64, u64),
-    /// Each sheet's block height and drawn top as their owner updates were last staged (`place_sheets`).
-    staged: Vec<(NodeKey, f32, f32)>,
+    /// Each sheet's block height, drawn top and fit inputs as their owner updates were last staged (`place_sheets`).
+    staged: Vec<(NodeKey, f32, f32, Option<detents::FitInputs>)>,
     /// Whether the bars owe a layout, which `place_sheets` makes with the sheets' blocks.
     owed: bool,
 }
@@ -461,6 +463,7 @@ impl<D: DataSource> Presenter<D> {
             };
             let ceiling = if full_size { -page_top } else { status };
             let tallest = (h - ceiling).max(1.0);
+            let (window_bottom, basis) = self.sheet_fit_basis(h, tallest, ceiling, foot, lift);
             // A `fit-content` stop's content, resolved at the sheet's width before its first layout, and again only
             // when an input of the fit changes (LLP 1123 D7)
             let kept = (self.stage.sheets.iter())
@@ -474,24 +477,16 @@ impl<D: DataSource> Presenter<D> {
                     (None, None)
                 }
                 true => {
-                    let inputs =
-                        self.fit_inputs(stack[i], keys[i], width, tallest, (foot, foot.max(lift)));
+                    let inputs = self.fit_inputs(
+                        stack[i], keys[i], width, tallest, basis, (foot, foot.max(lift)),
+                    );
                     match kept {
                         Some(m) if m.inputs == inputs => (Some(m), None),
                         _ => match self.fit_sheet(
-                            stack[i],
-                            keys[i],
-                            width,
-                            tallest,
-                            (foot, foot.max(lift)),
-                            kept,
+                            stack[i], keys[i], width, tallest, basis, (foot, foot.max(lift)), kept,
                         ) {
                             Some((value, natural, carry)) => (
-                                Some(Fitted {
-                                    inputs,
-                                    value,
-                                    natural,
-                                }),
+                                Some(Fitted { inputs, value, natural }),
                                 carry,
                             ),
                             None => (kept, None),
@@ -499,12 +494,6 @@ impl<D: DataSource> Presenter<D> {
                     }
                 }
             };
-            let window_bottom = self.window().map(|w| {
-                (
-                    self.chrome().frame[1],
-                    w.size.1 - w.bars[2].max(w.cutout[2]),
-                )
-            });
             let resolved = resolve_sheet_stops(
                 presents,
                 detent.as_deref(),
@@ -542,6 +531,7 @@ impl<D: DataSource> Presenter<D> {
                     sheet.shown = keys[last];
                     sheet.covered = covered;
                     sheet.measured = measured;
+                    sheet.basis = basis;
                     if carry.is_some() || measured.is_none() {
                         sheet.carry = carry;
                     }
@@ -561,6 +551,7 @@ impl<D: DataSource> Presenter<D> {
                             keyboard,
                         );
                         sheet.top = Glide::still(h - found[sheet.at]);
+                        sheet.entrance = None;
                         sheet.heights = found;
                         sheet.words = words;
                         sheet.said = said;
@@ -585,6 +576,7 @@ impl<D: DataSource> Presenter<D> {
                         entrance,
                         said,
                         measured,
+                        basis,
                         carry,
                         reader_dragging: false,
                         handle,

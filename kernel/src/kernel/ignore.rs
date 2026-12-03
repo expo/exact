@@ -89,7 +89,6 @@ impl Taken {
 pub(crate) struct Holding {
     taken: Option<Taken>,
     margins: Option<[f32; 4]>,
-    released: Option<[bool; 4]>,
     measured: bool,
 }
 
@@ -98,7 +97,6 @@ impl Takings {
     pub(crate) fn under(&self, arena: &NodeArena, root: u32) -> Vec<(u32, Holding)> {
         let mut slots: Vec<u32> = (self.taken.keys().copied())
             .chain(self.margins.keys().copied())
-            .chain(self.released.keys().copied())
             .chain(self.measured.iter().copied())
             .filter(|s| super::observe::within(arena, *s, root))
             .collect();
@@ -109,7 +107,6 @@ impl Takings {
                 let holding = Holding {
                     taken: self.taken.get(&s).copied(),
                     margins: self.margins.get(&s).copied(),
-                    released: self.released.get(&s).copied(),
                     measured: self.measured.contains(&s),
                 };
                 (s, holding)
@@ -120,6 +117,11 @@ impl Takings {
     /// `held` taken as the boxes' own, as a trial left them.
     pub(crate) fn adopt(&mut self, held: Vec<(u32, Holding)>) {
         for (s, h) in held {
+            if h.taken.is_some_and(|t| t.whole.contains(&true)) {
+                self.adopted.insert(s);
+            } else {
+                self.adopted.remove(&s);
+            }
             let _ = match h.taken {
                 Some(t) => self.taken.insert(s, t),
                 None => self.taken.remove(&s),
@@ -127,10 +129,6 @@ impl Takings {
             let _ = match h.margins {
                 Some(m) => self.margins.insert(s, m),
                 None => self.margins.remove(&s),
-            };
-            let _ = match h.released {
-                Some(r) => self.released.insert(s, r),
-                None => self.released.remove(&s),
             };
             match h.measured {
                 true => self.measured.insert(s),
@@ -155,6 +153,9 @@ pub(crate) struct Takings {
     /// styles and the area above them held since they were measured, so the
     /// solve measures them again only when one of those moves.
     pub(super) measured: IdSet<u32>,
+    /// The boxes whose `whole` state a fit's publication adopted, skipped once
+    /// by `reopen_whole` so the publication does not replay take and release.
+    pub(super) adopted: IdSet<u32>,
 }
 
 impl Takings {
@@ -169,6 +170,7 @@ impl Takings {
         self.taken.remove(&slot);
         self.margins.remove(&slot);
         self.measured.remove(&slot);
+        self.adopted.remove(&slot);
     }
 
     pub(super) fn set_margins(&mut self, slot: u32, margins: [f32; 4]) {
@@ -269,6 +271,7 @@ impl Kernel {
     /// it builds afresh, so a box in one is tested again only where its place
     /// moves (`taking`).
     pub(super) fn reopen_whole(&mut self) {
+        let adopted = std::mem::take(&mut self.arena.observations.takings.adopted);
         let taken = &self.arena.observations.takings.taken;
         if !taken.values().any(|t| t.whole.contains(&true)) {
             return;
@@ -293,7 +296,7 @@ impl Kernel {
             true
         };
         let reopened: Vec<u32> = (taken.iter())
-            .filter(|(_, t)| t.whole.contains(&true))
+            .filter(|(&s, t)| t.whole.contains(&true) && !adopted.contains(&s))
             .map(|(&s, _)| s)
             .filter(|&s| laid_anew(s))
             .collect();

@@ -510,6 +510,16 @@ impl Kernel {
             .collect()
     }
 
+    /// The number of owners holding a pending fit start round from [`Kernel::adopt_fit`].
+    pub fn pending_fit_starts(&self) -> usize {
+        self.arena.observations.starts.len()
+    }
+
+    /// The observation solve rounds the last layout took.
+    pub fn observation_rounds(&self) -> usize {
+        self.arena.observations.rounds
+    }
+
     /// Whether anything under `slot` reads its owner: a reader of an observation, a native target or an owner
     /// segment, a box that ignores, or a parent of bars whose slots the band moves, as a fitted owner's value that
     /// depends on its candidate asks (LLP 1123 D7, "The candidates").
@@ -520,7 +530,7 @@ impl Kernel {
             || (readers.segments.iter()).any(under)
             || readers.targets.keys().any(|s| under(*s))
             || (arena.ignoring.iter()).any(under)
-            || super::bar::slotted(arena)
+            || super::bar::parents(arena).into_iter().any(under)
             || (arena.blocks.roots()).any(|s| s != slot && under(s))
     }
 

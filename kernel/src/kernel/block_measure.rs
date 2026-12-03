@@ -54,11 +54,11 @@ impl Kernel {
     /// platform keeps below the detent. The value a candidate measures is the content root's clearance at its top and
     /// bottom, the root's margins there and the content's intrinsic height at the content root's width
     /// ([`Kernel::fit_content_height`]), less that room, rounded to `limits.pixel`. The candidates and the readers'
-    /// rounds inside each share D9's rounds and take its step; the fit ends where a candidate measures itself within
-    /// half a pixel with every reader under `view` settled, where the next candidate repeats one laid out, or where the
-    /// rounds run out. Nothing the kernel holds changes: the readers' inputs of the last candidate laid out come back
-    /// as the result's carry, which [`Kernel::adopt_fit`] takes when its host publishes that candidate. `view` may wait
-    /// for its block (`set_pending`). Refuses as `measure_owner` does, and where `candidate` gives none.
+    /// rounds inside each share D9's rounds and take its step; the fit ends where a candidate measures itself with
+    /// every reader under `view` settled, where the next candidate repeats one laid out, or where the rounds run out.
+    /// Nothing the kernel holds changes: the readers' inputs of the last candidate laid out come back as the result's
+    /// carry, which [`Kernel::adopt_fit`] takes when its host publishes that candidate. `view` may wait for its block
+    /// (`set_pending`). Refuses as `measure_owner` does, and where `candidate` gives none.
     pub fn solve_owner_fit(
         &mut self,
         view: ViewId,
@@ -112,7 +112,7 @@ impl Kernel {
                     // stops
                     let natural = (need - c.below).max(0.0);
                     let m = snap(natural);
-                    let settled = (m - x).abs() <= limits.pixel / 2.0
+                    let settled = (m - x).abs() < 1e-3 * limits.pixel
                         && !k.arena.observations.unsettled_under(&k.arena, slot);
                     tried.push(x);
                     result = FitResult {
@@ -151,22 +151,26 @@ impl Kernel {
                         None => m,
                     };
                     last = Some((x, m - x));
-                    // The value measured where it substitutes or lies within a unit, a maximum between whole points
-                    // among them; otherwise the nearest unit, a tie going the way the value measured lies, so a half
-                    // step down a single unit is not rounded back up to the candidate it left
+                    // The value measured where it substitutes or lies within a unit, and a step already at the
+                    // maximum, a maximum between whole points among them; otherwise the nearest unit, a tie going
+                    // the way the value measured lies, so a half step down a single unit is not rounded back up to
+                    // the candidate it left
                     let units = stepped / limits.pixel;
                     let toward = match (units - units.floor() - 0.5).abs() < 1e-3 {
                         true if m > x => units.ceil(),
                         true => units.floor(),
                         false => units.round(),
                     };
-                    let stepped = match substitutes || (m - x).abs() < limits.pixel {
-                        true => m,
-                        false => (toward * limits.pixel).clamp(0.0, limits.most),
+                    let stepped = if substitutes || (m - x).abs() < limits.pixel {
+                        m
+                    } else if stepped >= limits.most {
+                        limits.most
+                    } else {
+                        (toward * limits.pixel).clamp(0.0, limits.most)
                     };
                     if tried
                         .iter()
-                        .any(|t| (t - stepped).abs() <= limits.pixel / 2.0)
+                        .any(|t| (t - stepped).abs() < 1e-3 * limits.pixel)
                     {
                         break;
                     }
@@ -225,11 +229,11 @@ impl Kernel {
 
     /// The readers' inputs a fit's last candidate laid out with taken as the kernel's, as its host publishes that
     /// candidate, so the publication's layout goes on from them and from the round the fit ended at (LLP 1123 D7, "The
-    /// start and the end"). Readers that have gone since are left out.
-    /// Whether it carried any.
+    /// start and the end"). Readers that have gone since are left out. Call right before the publication's layout: any
+    /// adopted takings and start rounds are cleared when that layout ends. Returns whether a layout is owed.
     pub fn adopt_fit(&mut self, carry: FitCarry) -> bool {
-        if let Some(slot) = carry.key.and_then(|key| self.arena.resolve(key)) {
-            self.arena.observations.starts.insert(slot, carry.rounds);
+        if carry.is_empty() {
+            return false;
         }
         let arena = &self.arena;
         let inputs: Vec<_> = (carry.inputs.into_iter())
@@ -241,6 +245,12 @@ impl Kernel {
         let slots: Vec<_> = (carry.slots.into_iter())
             .filter_map(|(key, o)| Some((arena.resolve(key)?, o)))
             .collect();
+        if inputs.is_empty() && takings.is_empty() && slots.is_empty() {
+            return false;
+        }
+        if let Some(slot) = carry.key.and_then(|key| self.arena.resolve(key)) {
+            self.arena.observations.starts.insert(slot, carry.rounds);
+        }
         let readers: Vec<u32> = inputs.iter().map(|(s, _)| *s).collect();
         let boxes: Vec<u32> = (takings.iter().map(|(s, _)| *s))
             .chain(slots.iter().map(|(p, _)| *p))
@@ -253,7 +263,7 @@ impl Kernel {
         self.restyle_readers(&readers);
         self.restyle_readers(&captured);
         self.restyle_measured(&boxes);
-        !readers.is_empty() || !boxes.is_empty()
+        true
     }
 
     /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy.
@@ -418,7 +428,11 @@ impl Kernel {
         let l = engine(&mut self.layout).layout(node);
         let clear = self.arena.blocks.held(slot).map_or([0.0; 4], |b| b.cleared);
         Ok(BlockMeasure {
-            used: used_in(block, clear, &l),
+            used: used_in(
+                crate::kernel::keyboard::above_keys(&self.arena, slot, block),
+                clear,
+                &l,
+            ),
             origin: (clear[3] + l.location.x, clear[0] + l.location.y),
             border: (l.size.width, l.size.height),
             margin: [l.margin.top, l.margin.right, l.margin.bottom, l.margin.left],
@@ -446,8 +460,7 @@ pub struct FitLimits {
     pub seed: f32,
     /// The platform's maximum, which caps every candidate.
     pub most: f32,
-    /// The unit values round up to, in points, half of which settles a fit: a whole point, as LLP 1075.003 §9.11
-    /// rounds a fitted detent.
+    /// The unit values round up to, in points: a whole point, as LLP 1075.003 §9.11 rounds a fitted detent.
     pub pixel: f32,
     /// Whether the candidates' clearance is the same whatever their height, so a content that reads nothing of its
     /// owner measures its value from the first candidate.
@@ -464,6 +477,14 @@ pub struct FitCarry {
     rounds: usize,
 }
 
+impl FitCarry {
+    /// Whether the fit carried nothing to adopt (no reader inputs, takings or bar slots); a carry's owner key and
+    /// round count alone adopt nothing.
+    pub fn is_empty(&self) -> bool {
+        self.inputs.is_empty() && self.takings.is_empty() && self.slots.is_empty()
+    }
+}
+
 /// What [`Kernel::solve_owner_fit`] answers.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FitResult {
@@ -471,7 +492,7 @@ pub struct FitResult {
     pub value: f32,
     /// The value it measured, uncapped, which decides the stops a terminal `fit-content` drops.
     pub natural: f32,
-    /// Whether it measured itself within half a pixel with every reader under the owner settled.
+    /// Whether it measured itself equal to the candidate with every reader under the owner settled.
     pub settled: bool,
     /// The rounds of D9's twenty-four the fit spent.
     pub rounds: usize,

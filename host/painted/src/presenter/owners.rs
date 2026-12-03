@@ -237,6 +237,7 @@ impl<D: DataSource> Presenter<D> {
             segments: owner_segments(&env, (x, y, w, h)),
             window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, ox, oy])),
             configuration: Some(self.configuration(barred, subtitled, placed)),
+            bounds: Some((w, h)),
             ..Default::default()
         })
     }
@@ -297,8 +298,9 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
+        let policy = self.window_keyboard_policy();
         let kernel = self.host.runner_mut().kernel_mut();
-        let mut changed = false;
+        let mut changed = kernel.set_keyboard_policy(policy);
         // The painted hosts draw one canvas: a route's block shows where the route lies in it
         for (id, block) in blocks {
             if kernel.host_block(id) != Some(block) {
@@ -546,14 +548,16 @@ impl SheetSample {
             segments: owner_segments(&self.env, (x, y, w, h)),
             window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, px + drawn.0, py + drawn.1])),
             configuration: Some(self.configuration),
+            bounds: Some((w, h)),
             ..Default::default()
         }
     }
 
     /// A fit's candidate `value` tall plus the `room` shown below it (the foot's inset, or a keyboard's lift where
     /// the page overlays the keys), within `most`, at the page's foot, `x` across and `width` wide, the detent leaving
-    /// out the foot's inset, `below` (LLP 1123 D7): its block at most the sheet's maximum, as a fitted stop's is, and
-    /// under the owner layout its band in its update, else in its cover.
+    /// out the foot's inset, `below`, and `basis` the no-keyboard maximum height in the sheet's current clearance
+    /// (LLP 1123 D7): its block at most `basis`, as a fitted stop's is, and under the owner layout its band in its
+    /// update, else in its cover.
     pub(super) fn candidate(
         &self,
         route: ViewId,
@@ -561,15 +565,17 @@ impl SheetSample {
         (x, width): (f32, f32),
         (below, room): (f32, f32),
         most: f32,
+        basis: f32,
     ) -> exact_kernel::FitCandidate {
         let height = (value + room).clamp(1.0, most + room);
         let y = self.viewport - height;
-        // At most the sheet's maximum, as D2 gives a fitted sheet's block, so the content takes its own height and a
-        // percentage or container unit for height reads no candidate
+        // At most the sheet's no-keyboard maximum, as D2 and D7 give a fitted sheet's block, so the content takes its
+        // own height and a percentage reads the no-keyboard maximum content-root height while a container unit for
+        // height reads no candidate
         let block = HostBlock {
             tactic: Default::default(),
             width: BlockAxis::Is(width),
-            height: BlockAxis::AtMost(most + room),
+            height: BlockAxis::AtMost(basis),
         };
         // The stage holds the sheet above the keys, so they take nothing of its value (LLP 1123 D7)
         let update = OwnerUpdate {

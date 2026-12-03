@@ -619,3 +619,233 @@ fn a_fit_reaches_a_maximum_between_whole_points() {
         .unwrap();
     assert_eq!((fit.value, fit.settled), (most, true), "{fit:?}");
 }
+
+#[test]
+fn a_fit_clamped_to_a_fractional_maximum_on_a_later_round_keeps_the_maximum() {
+    // 4's height is 620 plus the upper segment (`value - 600`), so every candidate below the maximum has a constant
+    // +20 residual: candidate 1 (700) substitutes 720, and candidate 2 (720) takes the secant's slope-1 jump to the
+    // fractional maximum 742⅓, which stays 742⅓ rather than rounding down to 742
+    let mut ops = create(3..=4);
+    let height = "calc(620px + var(--exact-viewport-segment-height-0-0, 0px))";
+    ops.push(style(4, vec![], &[(StyleId::Height, height)]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let most = 742.0 + 1.0 / 3.0;
+    let limits = FitLimits {
+        seed: 700.0,
+        most,
+        pixel: 1.0,
+        invariant: false,
+    };
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+        .unwrap();
+    assert_eq!((fit.value, fit.settled), (most, true), "{fit:?}");
+}
+
+#[test]
+fn a_fitted_sheets_adopted_whole_taker_keeps_whole_on_publication() {
+    // 3 is a baseline-aligned row under a 47-point top band: 4 ignores top with 16-point top padding and 10-point
+    // height beside 5 (20-point height). Filling 4's padding drops its baseline and moves it clear of the band, so
+    // the fit leaves 4 keeping its padding whole; adopting that carry on publication skips `reopen_whole` once,
+    // spending 0 solve rounds instead of replaying take and release, and a later edit reopens it normally
+    let mut ops = create(3..=5);
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::AlignItems, "baseline"),
+        ],
+    ));
+    ops.push(style(
+        4,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container top"),
+            (StyleId::PaddingTop, "16"),
+            (StyleId::Height, "10"),
+        ],
+    ));
+    ops.push(style(5, vec![], &[(StyleId::Height, "20")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4, 5])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let published = block(BlockAxis::Is(390.0), BlockAxis::AtMost(900.0));
+    let update = OwnerUpdate {
+        band: Some([47.0, 0.0, 0.0, 0.0]),
+        ..OwnerUpdate::default()
+    };
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0,
+        invariant: true,
+    };
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| {
+            Some(FitCandidate {
+                block: published,
+                update: update.clone(),
+                ..at_the_foot(v)
+            })
+        })
+        .unwrap();
+    assert!(fit.settled, "{fit:?}");
+    assert!(!fit.carry.is_empty());
+    k.set_host_block(3, Some(published)).unwrap();
+    k.update_owner(3, update).unwrap();
+    assert!(k.adopt_fit(fit.carry));
+    lay_out(&mut k);
+    let slot4 = k.arena.slot_of(4).unwrap();
+    assert_eq!(k.arena.observations.rounds, 0);
+    assert_eq!(
+        k.arena.observations.taken(slot4).map(|t| t.whole),
+        Some([true, false, false, false])
+    );
+    assert_eq!((frame(&k, 4).1, frame(&k, 4).3), (0.0, 73.0));
+    // A subsequent edit dirtying 3 reopens `whole` normally, since `adopted` drained on publication
+    k.apply(0, 2, &[style(4, vec![], &[(StyleId::PaddingTop, "0")])])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.arena.observations.taken(slot4), None);
+}
+
+#[test]
+fn adopt_fit_skips_starts_for_an_empty_carry_from_a_fit() {
+    let mut ops = create(3..=4);
+    ops.push(style(4, vec![], &[(StyleId::Height, "100")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0,
+        invariant: true,
+    };
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+        .unwrap();
+    assert!(fit.settled && fit.rounds == 1 && fit.carry.is_empty());
+    // A real carry from `solve_owner_fit` carries `key: Some` and `rounds == 1`, yet holds nothing
+    // to adopt, so `adopt_fit` returns false and inserts no start round (LLP 1123 D7)
+    assert!(!k.adopt_fit(fit.carry));
+    assert_eq!(k.pending_fit_starts(), 0);
+}
+
+#[test]
+fn reads_under_ignores_an_unrelated_bar_outside_the_fitted_route() {
+    // A bar parent outside the fitted route must not forfeit the route's single-measurement path
+    let mut ops = create(3..=6);
+    ops.push(style(4, vec![], &[(StyleId::Height, "100")]));
+    ops.push(style(
+        6,
+        vec![],
+        &[(StyleId::SafeAreaBar, "bottom"), (StyleId::Height, "40")],
+    ));
+    ops.extend([
+        children(1, &[2, 5]),
+        children(2, &[3]),
+        children(3, &[4]),
+        children(5, &[6]),
+    ]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0,
+        invariant: true,
+    };
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+        .unwrap();
+    assert!(fit.settled);
+    assert_eq!(fit.value, 100.0);
+    assert_eq!(fit.rounds, 1);
+}
+
+#[test]
+fn a_fitted_sheet_settles_at_a_fractional_maximum_from_a_nearby_seed() {
+    // A whole-point seed 1/3 point below a fractional maximum (742 vs 742 1/3) must advance to the
+    // maximum rather than settling 1/3 point short with its content clipped (LLP 1123 D7)
+    let mut ops = create(3..=4);
+    ops.push(style(
+        4,
+        vec![],
+        &[(
+            StyleId::Height,
+            "calc(800px + var(--exact-viewport-segment-height-0-0, 0px))",
+        )],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let most = 742.0 + 1.0 / 3.0;
+    let limits = FitLimits {
+        seed: 742.0,
+        most,
+        pixel: 1.0,
+        invariant: false,
+    };
+    let mut seen = Vec::new();
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| {
+            seen.push(v);
+            Some(at_the_foot(v))
+        })
+        .unwrap();
+    assert!(fit.settled, "{fit:?} {seen:?}");
+    assert!((fit.value - most).abs() < 1e-4, "{fit:?} vs {most}");
+    assert_eq!(seen.len(), 2, "{seen:?}");
+}
+
+#[test]
+fn a_failing_layout_clears_adopted_fit_state_and_starts() {
+    let mut ops = create(3..=4);
+    ops.push(style(
+        4,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container top"),
+            (StyleId::PaddingTop, "25"),
+            (StyleId::Height, "10"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let published = block(BlockAxis::Is(390.0), BlockAxis::AtMost(900.0));
+    let update = OwnerUpdate {
+        band: Some([47.0, 0.0, 0.0, 0.0]),
+        ..OwnerUpdate::default()
+    };
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0,
+        invariant: true,
+    };
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| {
+            Some(FitCandidate {
+                block: published,
+                update: update.clone(),
+                ..at_the_foot(v)
+            })
+        })
+        .unwrap();
+    assert!(k.adopt_fit(fit.carry));
+    assert_eq!(k.pending_fit_starts(), 1);
+    assert!(k.compute_layout(1, Offer::definite(f32::NAN, 900.0)).is_err());
+    assert_eq!(k.pending_fit_starts(), 0);
+    assert!(k.arena.observations.takings.adopted.is_empty());
+}

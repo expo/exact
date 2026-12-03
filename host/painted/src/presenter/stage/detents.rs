@@ -570,6 +570,36 @@ impl<D: DataSource> Presenter<D> {
         crate::paint::look::ink_on(surface)[0] == 255
     }
 
+    /// The window's bottom bounds and the no-keyboard maximum height in the sheet's current clearance, used as a
+    /// fitted stop's `AtMost` percentage basis in measure and live layout alike (LLP 1123 D7).
+    pub(super) fn sheet_fit_basis(
+        &self,
+        h: f32,
+        tallest: f32,
+        ceiling: f32,
+        foot: f32,
+        lift: f32,
+    ) -> (Option<(f32, f32)>, f32) {
+        let window_bottom = self.window().map(|w| {
+            (
+                self.chrome().frame[1],
+                w.size.1 - w.bars[2].max(w.cutout[2]),
+            )
+        });
+        let b = fit_bounds(
+            h,
+            tallest,
+            ceiling,
+            foot,
+            lift,
+            self.window.keyboard,
+            window_bottom,
+            None,
+        );
+        let basis = ((b.natural_tallest - b.natural_foot) + foot).max(tallest);
+        (window_bottom, basis)
+    }
+
     /// The value a sheet's `fit-content` stop asks of its route, `route` in the sheet `modal`, a detent value: the
     /// kernel's fit (LLP 1123 D7, `Kernel::solve_owner_fit`) of candidates at the page's foot, `width` wide and within
     /// `tallest` with the `room` shown below each (the foot's inset, or a keyboard's lift), the detent leaving out the
@@ -577,12 +607,14 @@ impl<D: DataSource> Presenter<D> {
     /// The value is uncapped, as a terminal `fit-content` weighs its preceding stops by it (LLP 1075.003 §9.11); the
     /// stops cap it. An unsettled end lists the route in `exactSafeAreaUnsettled()` until a fit settles; a fit the
     /// kernel refuses gives none, so the last accepted value stands under its own inputs and the next pass tries again.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn fit_sheet(
         &mut self,
         route: ViewId,
         modal: NodeKey,
         width: f32,
         tallest: f32,
+        basis: f32,
         (below, room): (f32, f32),
         kept: Option<Fitted>,
     ) -> Option<(f32, f32, Option<exact_kernel::FitCarry>)> {
@@ -597,8 +629,9 @@ impl<D: DataSource> Presenter<D> {
             invariant: sample.invariant(),
         };
         let kernel = self.host.runner_mut().kernel_mut();
-        let candidate =
-            &mut |value| Some(sample.candidate(route, value, (x, width), (below, room), most));
+        let candidate = &mut |value| {
+            Some(sample.candidate(route, value, (x, width), (below, room), most, basis))
+        };
         let fit = kernel.solve_owner_fit(route, limits, candidate);
         // A fit the kernel refuses ran no transaction: the last value stands, under its own inputs, until one runs
         let fit = match fit {
@@ -627,6 +660,7 @@ impl<D: DataSource> Presenter<D> {
         modal: NodeKey,
         width: f32,
         tallest: f32,
+        basis: f32,
         (below, room): (f32, f32),
     ) -> FitInputs {
         use std::hash::{Hash, Hasher};
@@ -659,6 +693,7 @@ impl<D: DataSource> Presenter<D> {
             self.sheet_span().0,
             width,
             tallest,
+            basis,
             below,
             room,
             self.brush.scale,
@@ -691,7 +726,20 @@ impl<D: DataSource> Presenter<D> {
     pub(in crate::presenter) fn sheet_allocation(&self, modal: NodeKey) -> Option<f32> {
         let sheet = (self.stage.sheets.iter()).find(|s| s.modal == modal)?;
         self.stage_presents()
-            .then(|| self.sheet_allocation_height(sheet).round())
+            .then(|| self.sheet_published_height(sheet))
+    }
+
+    /// The height of `sheet`'s published allocation: exact when resting on its stop (so a fractional platform maximum
+    /// matches the candidate the fit laid out, LLP 1123 D7), rounded to whole points while a drag or glide moves
+    /// between stops.
+    pub(super) fn sheet_published_height(&self, sheet: &Sheet) -> f32 {
+        let h = self.sheet_allocation_height(sheet);
+        let stop = sheet.heights[sheet.at];
+        if (h - stop).abs() < 1e-3 {
+            stop
+        } else {
+            h.round()
+        }
     }
 
     /// Note the layout pass the stage's own layout made, which a fit does not read as a change of its content.
@@ -737,26 +785,25 @@ impl<D: DataSource> Presenter<D> {
                 }) else {
                     continue;
                 };
-                let h = self.sheet_allocation_height(sheet).round();
-                // At its fitted stop a sheet's block is at most its maximum, its content taking its own height, so a
-                // container unit for height looks further out (D2, D7, D16)
-                // The sheet's own route at rest at its fitted stop: a route pushed inside it, and a drag, take the
-                // allocation's height (LLP 1123 D7)
+                let h = self.sheet_published_height(sheet);
+                // The sheet's own route at rest at its fitted stop takes a block at most its no-keyboard maximum so
+                // its content takes its own height and height container units look further out; a route pushed inside
+                // it, another stop and a drag take the allocation's height (LLP 1123 D2, D7, D16)
                 let dragged = matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, moving, .. }) if *modal == sheet.modal && *moving)
                     || sheet.reader_dragging;
                 let fitted = index == sheet_at
                     && !dragged
                     && (sheet.words.get(sheet.at))
                         .is_some_and(|w| w.iter().any(|w| w == "fit-content"))
-                    && (h - sheet.heights[sheet.at].round()).abs() < 0.25;
-                if fitted && index == sheet_at && sheet.carry.is_some() {
+                    && (h - sheet.heights[sheet.at]).abs() < 0.25;
+                if fitted && sheet.carry.is_some() {
                     adopting.push(sheet.modal);
                 }
                 HostBlock {
                     tactic: Default::default(),
                     width: BlockAxis::Is(width),
                     height: match fitted {
-                        true => BlockAxis::AtMost(sheet.said.1 .1.max(h)),
+                        true => BlockAxis::AtMost(sheet.basis.max(h)),
                         false => BlockAxis::Is(h),
                     },
                 }
@@ -801,29 +848,35 @@ impl<D: DataSource> Presenter<D> {
                 .unwrap_or(false);
         }
         self.stage.blocks = blocks.into_iter().map(|(id, _)| id).collect();
-        for modal in adopting {
-            let sheet = (self.stage.sheets.iter_mut()).find(|s| s.modal == modal);
-            if let Some(carry) = sheet.and_then(|s| s.carry.take()) {
-                changed |= self.host.runner_mut().kernel_mut().adopt_fit(carry);
-            }
-        }
         // Each sheet's update with its block, before the layout that lays its routes out there, a drag's step with no
         // commit included, whenever a sheet's block or drawn top moved since its updates were last staged (LLP 1123
         // D2, D16); a shell with no bars presents no sheet
         let now = self.host.now();
-        let staged: Vec<(NodeKey, f32, f32)> = (self.stage.sheets.iter())
+        let staged: Vec<(NodeKey, f32, f32, Option<FitInputs>)> = (self.stage.sheets.iter())
             .filter(|_| self.stage_presents())
             .map(|s| {
                 (
                     s.modal,
                     self.sheet_allocation_height(s),
                     self.sheet_top_at(s, now),
+                    s.measured.map(|m| m.inputs),
                 )
             })
             .collect();
         if staged != self.stage.staged || changed {
             changed |= self.stage_owners();
             self.stage.staged = staged;
+        }
+        // Take every sheet's carry on the pass that produced it so a refit away from the fitted stop never leaks its
+        // carry to a later return, and adopt only for sheets resting at their fitted stop after owner updates so band
+        // invalidation does not clear adopted measurements (LLP 1123 D7)
+        let carries: Vec<(NodeKey, exact_kernel::FitCarry)> = (self.stage.sheets.iter_mut())
+            .filter_map(|s| s.carry.take().map(|c| (s.modal, c)))
+            .collect();
+        for (modal, carry) in carries {
+            if adopting.contains(&modal) {
+                changed |= self.host.runner_mut().kernel_mut().adopt_fit(carry);
+            }
         }
         if changed {
             if let Err(e) = self.host.layout_unauthored() {

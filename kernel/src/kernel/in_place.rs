@@ -129,7 +129,7 @@ impl Kernel {
     /// presents, and each route above it in its column, which the platform shows only as a pop does. The host gives the
     /// block in the presentation's setup. The wait ends with the block or the route's removal; a presentation the
     /// platform declines leaves its route waiting, never in flow. A sheet with a `fit-content` detent waits too where
-    /// its host measures it in a trial (`trial_fits`, `measure_owner_fit`, LLP 1123 D7); elsewhere it is laid out as
+    /// its host measures it in a trial (`trial_fits`, `solve_owner_fit`, LLP 1123 D7); elsewhere it is laid out as
     /// before, its host sizing it by its route's laid-out content. The routes that now wait.
     pub fn hold_presented(&mut self, created: &[NodeKey], trial_fits: bool) -> Vec<ViewId> {
         if !self.owner_layout() {

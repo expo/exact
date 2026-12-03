@@ -141,6 +141,16 @@ impl<D: DataSource> Presenter<D> {
         self.window.window.as_ref()
     }
 
+    /// The keyboard policy the first root declares for the window, for the kernel under owner layout (LLP 1123 D7).
+    pub(super) fn window_keyboard_policy(&self) -> Option<exact_kernel::KeyboardPolicy> {
+        self.window.window?;
+        Some(match self.window_policy().1 {
+            Keyboard::ResizesContent => exact_kernel::KeyboardPolicy::ResizesContent,
+            Keyboard::ResizesVisual => exact_kernel::KeyboardPolicy::ResizesVisual,
+            Keyboard::Overlays => exact_kernel::KeyboardPolicy::OverlaysContent,
+        })
+    }
+
     /// What the first root says of the window: whether the page covers it
     /// (`viewport-fit="cover"`), and what a keyboard does.
     fn window_policy(&self) -> (bool, Keyboard) {

@@ -304,7 +304,7 @@ impl Kernel {
         let ceiling = block
             .filter(|b| matches!(b.height, crate::BlockAxis::AtMost(_)))
             .map(|b| {
-                let cleared = self.arena.blocks.cleared(slot);
+                let cleared = crate::kernel::block::clearance_no_keys(&self.arena, slot);
                 (b.height.length() - cleared[0] - cleared[2]).max(0.0)
             });
         outer.size = taffy::geometry::Size {
