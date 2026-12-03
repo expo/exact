@@ -7951,6 +7951,10 @@ it), or let the pending one settle (`clock data`) first. The app's own `catch`, 
 retry run, so this checks the real error handling (LLP 1103). A drive takes
 `--fail-fetch <prefix>` at open and the ops `"fail fetch <prefix> [times N]"`
 and `"pass fetch <prefix>"`; `state.faults` shows each prefix's hits.
+On the web, an app with a `net.fetch self` grant can write the prefix as `self`,
+`self/<path>` or `/<path>` for its own page origin. `/<path>` is refused as
+ambiguous when the app also grants another origin: write `self/<path>` then.
+Native hosts have no page origin and refuse these prefixes.
 
 Each HTTP attempt of a long poll can take a matching fault, including an
 attempt with its updated cursor. It retries as after a network failure;
