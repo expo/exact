@@ -356,7 +356,7 @@ final class HeaderMacTests: XCTestCase {
             let bitmap = try pixels(image, appearance: name)
             var dot = 0, text = 0, wrong = 0
             for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
-                let c = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                let c = try XCTUnwrap(bitmap.sRGBColorAt(x: x, y: y))
                 guard c.alphaComponent > 0.5 else { continue }
                 let green = c.greenComponent > c.redComponent * 2
                 let red = c.redComponent > c.greenComponent * 2
@@ -413,7 +413,7 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(image.size.width, 8 + textWidth)
         XCTAssertNotEqual(textWidth, ceil(("Clock" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 28)]).width))
         let bitmap = try pixels(image, appearance: .aqua)
-        let dot = try XCTUnwrap(bitmap.colorAt(x: 3, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        let dot = try XCTUnwrap(bitmap.sRGBColorAt(x: 3, y: bitmap.pixelsHigh / 2))
         XCTAssertEqual(dot.greenComponent, 200 / 255, accuracy: 0.01)
         XCTAssertEqual(dot.redComponent, 20 / 255, accuracy: 0.01)
         XCTAssertEqual(item.title, "")
@@ -1118,10 +1118,8 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(p.toolbar.activate(node), true)
         // AppKit posts textDidBeginEditing only once editing changes text;
         // attaching the field editor has no notification of its own.
-        let limit = Date(timeIntervalSinceNow: 30)
-        while field.currentEditor() == nil, Date() < limit {
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
-        }
+        if field.currentEditor() == nil, screenLocked() { throw missing("screen", "the screen is locked and the bar's search field has no editor; unlock the Mac desktop") }
+        waitFor("the editor in the bar's search field") { field.currentEditor() != nil }
         let editor = try XCTUnwrap(field.currentEditor())
         XCTAssertTrue(editor is FieldEditor, "it edits in the session's editor, as in the page")
         XCTAssertTrue(p.keyTarget(window.firstResponder) === node)

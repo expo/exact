@@ -5,7 +5,7 @@ import { checkpointFaults } from '../web/faults.js';
 import { clickFromInput } from './navigation.js';
 import { documents } from './mount.js';
 import { say } from './rt.js';
-import { canonical } from './route-pattern.js';
+import { canonical, documentPath } from './route-pattern.js';
 import { clock, agentMode } from './clock.js';
 
 documents({ read, early, hear, keep });
@@ -26,11 +26,13 @@ function read() {
   const cp = JSON.parse(el.textContent);
   // Render fresh, seeding nothing, where the browser's path is not the page's once both are canonical, the query aside
   // (D6): a page a static host serves at another path, its `404.html` or its fallback to `/`, is another location's
-  // document, and its answers are another location's. Both paths keep a mounted build's base. Repeated and trailing
-  // slashes make no other page (`canonical_location`, host/web/src/page.rs): put the page's own path in the address
-  // bar, as the server redirects to it (D11), since no route matches a path with an empty segment.
-  const at = canonical(cp.location).split('?')[0], one = path => path.split('/').filter(Boolean).join('/');
-  if (one(canonical(location.pathname)) !== one(at)) {
+  // document, and its answers are another location's. The capture script starts the runtime for such a page at once,
+  // by this comparison with the path its checkpoint element names (`data-path`). Both paths keep a mounted build's
+  // base. Repeated and trailing slashes make no other page (`canonical_location`, host/web/src/page.rs): put the
+  // page's own path in the address bar, as the server redirects to it (D11), since no route matches a path with an
+  // empty segment.
+  const at = canonical(cp.location).split('?')[0];
+  if (documentPath(canonical(location.pathname)) !== documentPath(at)) {
     say(`document: rendered at ${cp.location}, not ${location.pathname}; rendering fresh`);
     return { kept: null, afresh: true };
   }
@@ -87,8 +89,9 @@ function capturedPress({ type, event, target }) {
 // (build.mjs), and such a plan links no `replay`.
 const PAGE_MODULE = true;
 /** The copy of the early act `t` on `to`, as `early` dispatches any, for an act the page module heard: its
- * `replayed()` (capture.js) is true while this one is dispatched. The capture script's listener, ahead of the
- * module's, puts the copy's event in place of `true` as the dispatch begins, for `replayed(event)`. */
+ * `replayed()` (capture.js) is true while this one is dispatched. The capture script's listener, added as that script
+ * starts and so ahead of any the module adds, as it loads or in `connect`, puts the copy's event in place of `true` as
+ * the dispatch begins, for `replayed(event)`. */
 function replay(t, to) {
   globalThis.exact.nativeReplay = true;
   try {

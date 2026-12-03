@@ -344,17 +344,39 @@ test('published Markdown feedback follows the app policy', async () => {
   expect(instructions).not.toContain('curl');
 });
 
-test('the home page copies the required repository guide', () => withPage({}, async page => {
+function readSetupPrompt() {
+  const markdown = readFileSync(resolve(import.meta.dir, '../pages/home.md'), 'utf8');
+  return markdown.match(/^```prompt [^\n]*\n([\s\S]*?)\n```$/m)[1];
+}
+
+test('the home page copies the instruction to read the repository guide, and the whole setup prompt from its collapsed frame', () => withPage({}, async page => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText: text => { window.copiedGuide = text; return Promise.resolve(); } },
+      value: { writeText: text => { window.copiedText = text; return Promise.resolve(); } },
     });
   });
   await visit(page, '/');
   await page.getByTestId('agent-pill').getByRole('button').click();
-  await page.waitForFunction(() => typeof window.copiedGuide === 'string');
-  expect(await page.evaluate(() => window.copiedGuide)).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
+  await page.waitForFunction(() => typeof window.copiedText === 'string');
+  const guide = await page.evaluate(() => window.copiedText);
+  expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
+
+  const setup = page.getByTestId('setup');
+  expect(await setup.getByTestId('setup-prompt').count()).toBe(1);
+  expect(await setup.getByTestId('setup-prompt-full').count()).toBe(0);
+  await setup.getByTestId('copy').click();
+  await page.waitForFunction(previous => window.copiedText !== previous, guide);
+  expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
+}));
+
+test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
+  await visit(page, '/', false);
+  const opened = page.context().waitForEvent('page');
+  await page.getByTestId('setup').getByRole('link', { name: 'View markdown' }).click();
+  const markdown = await opened;
+  await markdown.waitForURL(origin + '/index.md');
+  expect(await markdown.locator('body').innerText()).toContain(readSetupPrompt());
 }));
 
 test('the prompt follows every introductory paragraph', () => withPage({}, async page => {
@@ -408,7 +430,7 @@ test('Open in AI uses the public page or its repository source', () => withPage(
   expect(prompt).not.toContain('docs.exact.example');
 }));
 
-async function visitWithTools(page, path = '/start') {
+async function visitWithTools(page, path = '/start', open = visit) {
   await page.addInitScript(() => {
     window.offered = [];
     Object.defineProperty(Document.prototype, 'modelContext', {
@@ -420,7 +442,7 @@ async function visitWithTools(page, path = '/start') {
       } },
     });
   });
-  await visit(page, path);
+  await open(page, path);
   await page.waitForFunction(() => window.offered.length === 6);
   return (name, input) => page.evaluate(([name, input]) => window.offered.find(tool => tool.name === name).execute(input), [name, input]);
 }
@@ -879,6 +901,17 @@ test('analytics posts page views, home page clicks and section views, and page v
   expect(new Set(seen.events.map(e => e.session)).size).toBe(1);
   expect(seen.elsewhere).toEqual([]);
   expect(await page.context().cookies()).toEqual([]);
+}));
+
+test('analytics posts each WebMCP tool call with its tool, its outcome and the page it started on', () => withPage({}, async page => {
+  const seen = await withProduction(page);
+  const call = await visitWithTools(page, '/start', visitProduction);
+  await call('get_page_markdown', { path: '', section: '' });
+  await until(() => named(seen, 'webmcp_tool_call').length === 1);
+  await call('navigate_page', { path: '/no-such-page' });
+  await until(() => named(seen, 'webmcp_tool_call').length === 2);
+  const posted = (tool, outcome) => ({ page_location: `${PRODUCTION}/start`, page_title: expect.any(String), webmcp_tool_name: tool, webmcp_outcome: outcome, webmcp_tool_page: '/start' });
+  expect(named(seen, 'webmcp_tool_call')).toEqual([posted('get_page_markdown', 'ok'), posted('navigate_page', 'failed')]);
 }));
 
 test('analytics posts nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
