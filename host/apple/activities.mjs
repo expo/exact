@@ -1,28 +1,32 @@
 // @ref LLP 1126.001 WP9 — ActivityKit stays outside the app's load commands.
-import { dirname, resolve } from 'node:path';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { publishArmDirectory } from './arms.mjs';
 import { wrapFramework } from './assets.mjs';
 import { activityEntries, activityArmSources } from './widgets.mjs';
 import { extensionModuleCache } from './extensions.mjs';
 import { swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
 /** The arm has no app-specific inputs: it is compiled once per source and target into `shared.base`,
  * which every app of the widget scratch shares. */
-export function packageActivityArm({ app, bundle, shared, triple, sdk, device, runApple }) {
+export function packageActivityArm({ app, bundle, shared, triple, sdk, device, production = false, runApple }) {
   const sources = activityArmSources();
-  const digest = sources.reduce((hash, file) => hash.update(readFileSync(file)), createHash('sha256')).update(JSON.stringify([triple, sdk, device, ...swiftOptimizationKey()])).digest('hex').slice(0, 16);
-  const binary = resolve(shared.base, `activity-${digest}`, 'libexact_activity.dylib');
+  const digest = sources.reduce((hash, file) => hash.update(readFileSync(file)), createHash('sha256')).update(JSON.stringify([triple, sdk, device, ...swiftOptimizationKey(), ...(production ? ['-g'] : [])])).digest('hex').slice(0, 16);
+  const directory = resolve(shared.base, `activity-${digest}`), binary = resolve(directory, 'libexact_activity.dylib');
   if (!existsSync(binary)) {
-    mkdirSync(dirname(binary), { recursive: true });
-    // The system identifies the attributes by their module and type name. Compile the
-    // existing envelope in ExactSnapshot, without linking its driver or ExactCore.
-    runApple('xcrun', ['--sdk', device ? 'iphoneos' : 'iphonesimulator', 'swiftc', '-parse-as-library', '-emit-library', swiftOptimization(), '-module-name', 'ExactSnapshot', '-target', triple, '-sdk', sdk,
-      '-module-cache-path', extensionModuleCache, ...sources, '-o', `${binary}.${process.pid}.tmp`]);
-    renameSync(`${binary}.${process.pid}.tmp`, binary);
+    const stage = mkdtempSync(directory + '-');
+    try {
+      // The system identifies the attributes by their module and type name. Compile the
+      // existing envelope in ExactSnapshot, without linking its driver or ExactCore.
+      runApple('xcrun', ['--sdk', device ? 'iphoneos' : 'iphonesimulator', 'swiftc', '-parse-as-library', '-emit-library', swiftOptimization(), ...(production ? ['-g'] : []), '-module-name', 'ExactSnapshot', '-target', triple, '-sdk', sdk,
+        '-module-cache-path', extensionModuleCache, ...sources, '-o', resolve(stage, basename(binary))]);
+      publishArmDirectory(stage, directory);
+    } finally { rmSync(stage, { recursive: true, force: true }); }
   }
   const frameworks = resolve(bundle, 'Frameworks');
   copyFileSync(binary, resolve(frameworks, 'libexact_activity.dylib'));
   wrapFramework(frameworks, 'libexact_activity.dylib', 'ExactActivity', app, device ? 'iPhoneOS' : 'iPhoneSimulator');
+  return binary;
 }
 
 /** The activity rulings admit push-to-start (LLP 1126 D9, amended 2026-11-17) and no data-only push's background

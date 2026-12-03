@@ -4,9 +4,26 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { armArgs, armKey, armSourceKey, armOutput, contentStamp, evictArms, hasIntentSignal, keepRoster, keptRoster, normalizeModuleCacheArgs, packageKeyArgs, probeDigest, rosterRoutes, snapshotSources } from './arms.mjs';
+import { armArgs, armKey, armSourceKey, armOutput, copyArm, publishArmDirectory, contentStamp, evictArms, hasIntentSignal, keepRoster, keptRoster, normalizeModuleCacheArgs, packageKeyArgs, probeDigest, rosterRoutes, snapshotSources } from './arms.mjs';
 import { staleModuleCache } from './extensions.mjs';
 import { gathered, nativeIntentModule } from './intents.mjs';
+
+test('two compilers publishing the same arm keep the winning image and its own symbols together', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-arm-symbols-')), cache = resolve(dir, 'cache');
+  try {
+    for (const id of ['first', 'second']) {
+      const stage = resolve(dir, id), image = resolve(stage, 'Module');
+      mkdirSync(image + '.dSYM', { recursive: true });
+      writeFileSync(image, id);
+      writeFileSync(resolve(image + '.dSYM', 'symbols'), id);
+      publishArmDirectory(stage, cache);
+    }
+    const restored = resolve(dir, 'restored');
+    copyArm(resolve(cache, 'Module'), restored, true);
+    expect(readFileSync(restored, 'utf8')).toBe('first');
+    expect(readFileSync(resolve(restored + '.dSYM', 'symbols'), 'utf8')).toBe('first');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('a qualified native roster is bound to the exact probe bytes, including when imported from a simulator run', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-roster-'));

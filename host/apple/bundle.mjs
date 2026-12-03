@@ -370,7 +370,8 @@ export function assembleIOS({compileStarted, intents, shared, library, moduleLib
         });
       }
     }
-    if (shared && kind === 'app' && activityEntries(app).length) packageActivityArm({ app, bundle: assembled, shared, sdk, triple, device, runApple });
+    const activityBinary = shared && kind === 'app' && activityEntries(app).length
+      ? packageActivityArm({ app, bundle: assembled, shared, sdk, triple, device, production, runApple }) : null;
     // Controls alone share the extension an alarm's countdown would have had to itself.
     if ((shared || controls.length) && kind === 'app') packageWidgets({ app, bundle: assembled, shared, appleInputs: buildReceipt.appleInputs, directory: linkRoot, sdk, triple, device, alarm: tv ? null : alarm, controls,
       runApple, production: production || distribution, symbols: keptSymbols ?? linkRoot, profile: provisioned?.extension ?? alarmProfile,
@@ -416,7 +417,10 @@ export function assembleIOS({compileStarted, intents, shared, library, moduleLib
         copyVendorSymbols(vendor.debugSymbols, dsym, binary);
         frameworkSaved.set(f, 0);
       }
-      else frameworkSaved.set(f, stripForDistribution(binary, dsym, { strip: !unstripped }).saved);
+      else {
+        const compiled = f === 'ExactModules.framework' ? modulesBuilt : f === 'ExactActivity.framework' ? activityBinary : null;
+        frameworkSaved.set(f, stripForDistribution(binary, dsym, { strip: !unstripped, compiled }).saved);
+      }
     }
     const loose = [];
     for (const name of readdirSync(resolve(assembled, 'Frameworks'))) {

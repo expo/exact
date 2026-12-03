@@ -39,7 +39,7 @@ import { moduleCompilationSources, moduleSourceDigest } from './module-sources.m
 import { experimental, spawnSync } from './toolchain.mjs';
 import { appleCargo } from '../../scripts/cargo-check.mjs';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -648,21 +648,21 @@ export async function repack(args) {
     mkdirSync(dirname(ipa), { recursive: true }); staged = `${ipa}.repack-${process.pid}`; rmSync(staged, { force: true });
     // The base IPA, patched: only the entries whose bytes changed are removed and compressed again (the frameworks,
     // most of the archive, keep the base's compressed bytes).
-    // (A renamed base: its entries take this bundle's name, and its executable is compared as this app's.)
     const before = files(base), now = files(resolve(payload, name)), prefix = `Payload/${name}/`;
-    if (baseName !== executable) { before.set(executable, before.get(baseName)); before.delete(baseName); }
-    const renamedAway = baseName !== executable ? [prefix + baseName] : [];
     mark('compare');
-    const changed = [...now.keys()].filter(rel => !before.has(rel) || !before.get(rel).equals(now.get(rel)));
+    const changed = [...now].filter(([rel, entry]) => {
+      const previous = before.get(rel);
+      return !previous || previous.mode !== entry.mode || !previous.bytes.equals(entry.bytes);
+    }).map(([rel]) => rel);
     const removed = [...before.keys()].filter(rel => !now.has(rel));
     if (apps[0] === name) cpSync(resolve(baseIpa), staged); else renameZipPrefix(resolve(baseIpa), staged, `Payload/${apps[0]}/`, prefix);
     mark('copy-ipa');
-    // (A renamed base's executable is in the archive under its old name: that entry goes, and this one is added.)
-    const drop = [...[...changed.filter(rel => before.has(rel) && !(renamedAway.length && rel === executable)), ...removed].map(rel => prefix + rel), ...renamedAway];
-    if (drop.length) tool('zip', ['-q', '-d', staged, '-@'], { input: drop.join('\n') + '\n' });
+    const drop = [...changed.filter(rel => before.has(rel)), ...removed].map(rel => prefix + rel);
+    if ([...drop, ...changed].some(path => /[\r\n]/.test(path))) refuse('an archive entry contains a line break');
+    if (drop.length) tool('zip', ['-q', '-nw', '-d', staged, '-@'], { input: drop.join('\n') + '\n' });
     mark('zip-delete');
     if (process.env.EXACT_REPACK_DEBUG) console.log(`changed: ${changed.join(' ')}`);
-    if (changed.length) tool('zip', ['-q', '-1', '-X', '-y', staged, '-@'], { cwd: resolve(work, 'out'), input: changed.map(rel => prefix + rel).join('\n') + '\n' });
+    if (changed.length) tool('zip', ['-q', '-nw', '-1', '-X', '-y', staged, '-@'], { cwd: resolve(work, 'out'), input: changed.map(rel => prefix + rel).join('\n') + '\n' });
     for (const dest of outputSymbols) {
       const source = resolve(stagedSymbols, basename(dest));
       if (!existsSync(source)) continue;
@@ -693,13 +693,15 @@ if (import.meta.main) {
   catch (error) { console.error(error instanceof RepackRefused ? error.message : (error.stack ?? String(error))); process.exit(error instanceof RepackRefused ? 3 : 1); }
 }
 
-/** Every file under `dir` (relative path -> bytes; a link as its target's text), for the archive patch. */
+/** ZIP stores directories with a trailing slash. The file type and permission bits also belong to the entry. */
 function files(dir, at = dir, out = new Map()) {
   for (const entry of readdirSync(at, { withFileTypes: true })) {
     const path = resolve(at, entry.name), rel = path.slice(dir.length + 1);
-    if (entry.isSymbolicLink()) out.set(rel, Buffer.from(`link:${readlinkSync(path)}`));
-    else if (entry.isDirectory()) files(dir, path, out);
-    else out.set(rel, readFileSync(path));
+    const mode = lstatSync(path).mode;
+    if (entry.isDirectory()) {
+      out.set(rel + '/', { mode, bytes: Buffer.alloc(0) });
+      files(dir, path, out);
+    } else out.set(rel, { mode, bytes: entry.isSymbolicLink() ? Buffer.from(readlinkSync(path)) : readFileSync(path) });
   }
   return out;
 }

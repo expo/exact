@@ -31,12 +31,13 @@ export function copyVendorSymbols(directory, dsym, binary) {
 /** Save a distributed image's symbols before removing its local symbol table.
  * `strip` keeps the image's UUID; `strip: false` writes the dSYM alone.
  * A direct Swift link supplies its dSYM: the driver's temporary objects are already gone. */
-export function stripForDistribution(executable, dsym, { strip = true, sourceDsym = null } = {}) {
+export function stripForDistribution(executable, dsym, { strip = true, sourceDsym = null, compiled = null } = {}) {
   // dsymutil reports each symbol it could not find in an object file on stderr; only a failure is said.
   const run = (cmd, args) => { const r = spawnSync(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] }); if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (${r.status ?? r.signal}): ${r.stderr ?? ''}`); };
   mkdirSync(dirname(dsym), { recursive: true });
   rmSync(dsym, { recursive: true, force: true });
-  if (sourceDsym) {
+  if (compiled) copyMatchingSymbols(compiled + '.dSYM', dsym, compiled, executable);
+  else if (sourceDsym) {
     cpSync(sourceDsym, dsym, { recursive: true });
     rmSync(sourceDsym, { recursive: true });
   } else run('dsymutil', [executable, '-o', dsym]);

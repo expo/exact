@@ -7,7 +7,7 @@ import { RepackRefused } from '../../scripts/repack-refusal.mjs';
 import { machOType } from './assets.mjs';
 import { validateIOSArchive } from './bundle.mjs';
 import { moduleSourceDigest } from './module-sources.mjs';
-import { assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, sealHostInputs, linkerInputs, swiftProductInputs } from './repack-inputs.mjs';
+import { assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, sealHostInputs, linkerInputs, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
 
 function fixture(run) {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-evidence-'));
@@ -113,6 +113,24 @@ test('the final link selects capability and header dependencies and rejects an u
   record('NewCapability.o');
   expect(collect).toThrow(/no compiler dependency output/);
 }));
+
+test.skipIf(process.platform !== 'darwin')('a production base compiles the current Swift source after a same-size, same-mtime edit', () => fixture(dir => {
+  writeFileSync(resolve(dir, 'Package.swift'), '// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: "Limit", targets: [.executableTarget(name: "Limit")])');
+  const sources = resolve(dir, 'Sources/Limit'), file = resolve(sources, 'main.swift'), time = new Date(1_700_000_000_000);
+  mkdirSync(sources, { recursive: true });
+  const build = (value, invocation) => {
+    writeFileSync(file, `print(${value})\n`);
+    utimesSync(file, time, time);
+    mkdirSync(invocation);
+    const scratch = swiftHostScratch(resolve(dir, 'shared'), false, invocation);
+    const args = ['build', '-c', 'release', '--product', 'Limit', '--scratch-path', scratch];
+    execFileSync('swift', args, { cwd: dir });
+    const bin = execFileSync('swift', [...args, '--show-bin-path'], { cwd: dir, encoding: 'utf8' }).trim();
+    return execFileSync(resolve(bin, 'Limit'), { encoding: 'utf8' }).trim();
+  };
+  expect(build(31, resolve(dir, 'first'))).toBe('31');
+  expect(build(47, resolve(dir, 'second'))).toBe('47');
+}), 60_000);
 
 test.skipIf(process.platform !== 'darwin')('a base receipt cannot attest Swift edited after compilation, even with its mtime restored', () => fixture(dir => {
   const checkout = realpathSync(dir), target = 'host/apple/Sources/Store', file = target + '/Limit.swift';

@@ -40,6 +40,9 @@ test.skipIf(process.platform !== 'darwin')('production archives repack Live Acti
     writeFileSync(manifestPath, JSON.stringify(manifest));
     mkdirSync(resolve(app, 'assets'), { recursive: true });
     copyFileSync(resolve(root, 'apps/ui-gallery/assets/icon.png'), resolve(app, 'assets/icon.png'));
+    const menuAsset = resolve(app, 'assets/menu.json');
+    mkdirSync(menuAsset);
+    writeFileSync(resolve(menuAsset, 'prices.json'), '[31]');
     const contract = resolve(app, 'app.contract'), activity = resolve(app, 'activities.contract');
     writeFileSync(contract, 'use FixtureActivity, FixtureState from "./activities.contract"\n\n' + readFileSync(contract, 'utf8'));
     copyFileSync(resolve(fixture, 'activities.contract'), activity);
@@ -98,6 +101,8 @@ let exactModule: ExactModule.Type = FixtureModule.self
     expect(appleInputs.targets['host/apple/Sources/ExactSnapshot']).toBeDefined();
     expect(appleInputs.images).toContain('Frameworks/FixtureVendor.framework/FixtureVendor');
     expect(appleInputs.rustModules['exact-svg-raster']).toMatch(/^[a-f0-9]{64}$/);
+    rmSync(menuAsset, { recursive: true });
+    writeFileSync(menuAsset, '[47]');
     const previous = readFileSync(activity, 'utf8');
     writeFileSync(activity, previous.replace('text label', 'text "Updated departure"'));
     const previousTs = readFileSync(resolve(app, 'app.ts'), 'utf8');
@@ -122,6 +127,8 @@ let exactModule: ExactModule.Type = FixtureModule.self
       return resolve(payload, readdirSync(payload)[0]);
     };
     const before = unpack(base, resolve(dir, 'before')), after = unpack(output, resolve(dir, 'after'));
+    expect(readFileSync(resolve(before, 'assets/menu.json/prices.json'), 'utf8')).toBe('[31]');
+    expect(readFileSync(resolve(after, 'assets/menu.json'), 'utf8')).toBe('[47]');
     const plist = bundle => JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', resolve(bundle, 'Info.plist')]));
     const info = plist(after), widget = 'PlugIns/ExactWidgets.appex', extension = plist(resolve(after, widget));
     const group = 'group.' + targetId, keychain = 'SIMULATORX.' + targetId;
@@ -174,6 +181,19 @@ let exactModule: ExactModule.Type = FixtureModule.self
       const imageUuid = uuid(resolve(after, binary));
       expect(imageUuid).toMatch(/^[\dA-F-]{36}$/i);
       expect(uuid(resolve(dir, dSYM))).toBe(imageUuid);
+    }
+    for (const [framework, source, symbol] of [
+      ['ExactModules', 'FixtureBridge.swift', 'fixtureBridge'],
+      ['ExactActivity', 'ActivityArm.swift', 'activityOpen'],
+    ]) {
+      for (const [archive, bundle] of [['base', before], ['repacked', after]]) {
+        const binary = resolve(bundle, `Frameworks/${framework}.framework/${framework}`);
+        const symbols = resolve(dir, `${archive}.dSYMs/${framework}.framework.dSYM`);
+        expect(uuid(symbols)).toBe(uuid(binary));
+        const exported = run('nm', [binary]).split('\n').find(line => line.includes(' T _$s') && line.includes(symbol));
+        expect(exported).toBeDefined();
+        expect(run('dwarfdump', ['--lookup', '0x' + exported.split(' ')[0], symbols])).toContain(`file '${source}', line `);
+      }
     }
     const address = /^([0-9a-f]+) T _exact_repack_fixture_vendor$/im.exec(run('nm', [vendorImage]))[1];
     for (const archive of ['base', 'repacked']) {

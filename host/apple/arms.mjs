@@ -1,5 +1,5 @@
 // The Apple build's compiled arms, cached by key in a directory every app's build shares.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { machOType } from './assets.mjs';
@@ -20,6 +20,27 @@ export function evictArms(dir, name) {
   for (const tmp of entries.filter((f) => f.endsWith('.tmp'))) {
     if (Date.now() - at(tmp) > 86_400_000) rmSync(resolve(dir, tmp), { recursive: true, force: true });
   }
+}
+
+/** A Swift driver's temporary objects go away when it exits. Keep its dSYM with the linked image. */
+export function copyArm(from, to, symbols) {
+  copyFileSync(from, to);
+  if (symbols) cpSync(from + '.dSYM', to + '.dSYM', { recursive: true });
+}
+
+/** Concurrent builds of the same key publish one complete image and symbol directory. */
+export function publishArmDirectory(stage, destination) {
+  try { renameSync(stage, destination); }
+  catch (error) {
+    if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error;
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+export function cacheArmOutput(making, cached, symbols) {
+  if (symbols) publishArmDirectory(dirname(making), cached);
+  else renameSync(making, cached);
+  evictArms(dirname(cached), basename(making));
 }
 
 /** An arm's compile arguments. ld64 and lld name a dylib by its `-o` path (LC_ID_DYLIB) unless given an install

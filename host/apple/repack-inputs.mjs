@@ -16,6 +16,13 @@ const expectedFile = path => {
   return readFileSync(path);
 };
 
+/** SwiftPM can reuse an object after a same-size edit with its mtime preserved.
+ * A production base attests only objects compiled in this invocation. */
+export function swiftHostScratch(shared, widgets, repackDirectory) {
+  if (repackDirectory) return resolve(realpathSync(repackDirectory), 'swift');
+  return widgets ? resolve(shared, 'widgets') : shared;
+}
+
 export function cargoRepackConfiguration(workspaces, env, home = env.CARGO_HOME ?? resolve(homedir(), '.cargo')) {
   // Cargo searches from the working directory through its ancestors, then CARGO_HOME.
   // An injected linker, include file, wrapper or path-valued environment setting has

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { assertRepackIncludePaths, compileRepackModule, assertPathIndependent, cargoRepackConfiguration, swiftProductInputs } from './repack-inputs.mjs';
+import { assertRepackIncludePaths, compileRepackModule, assertPathIndependent, cargoRepackConfiguration, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
 import { moduleCompilationSources, moduleSourceDigest } from './module-sources.mjs';
 import { writePrivacyManifest } from './privacy.mjs';
 import { writeAppleBatchReader } from '../../kernel/build/apple-batch.mjs';
@@ -31,7 +31,7 @@ import { captureSwiftNames, wantsSwiftNames } from '../../scripts/forma-names.mj
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { closeSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { armArgs, armSourceKey, armOutput, contentStamp, evictArms, hasIntentSignal, keepRoster, keptRoster, normalizeArmArgs, rosterRoutes, snapshotSources, moduleFrameworks, probeDigest } from './arms.mjs';
+import { armArgs, armSourceKey, armOutput, copyArm, cacheArmOutput, contentStamp, hasIntentSignal, keepRoster, keptRoster, normalizeArmArgs, rosterRoutes, snapshotSources, moduleFrameworks, probeDigest } from './arms.mjs';
 import { HOST_MACOS, freeSpace, ROOM_GB } from '../../scripts/filesystem.mjs';
 import { documentTypes, exportedTypes, importedTypes, openingLinks, webPageTypes, browserEntitlements } from './documents.mjs';
 import { appleFrameSources, appleVariantBuildDir, appClip, associatedDomains as claimedDomains, appleExecutableName, HOST_DEV, PINNED_RUST, checkModuleRoster, moduleDirectory, copyShaders, cargoProductClaims, awaitBuildOutput, cargoLibraryTarget, claimBuildOutput, appSourceKey, bakeOutput, buildBake, contractLast, bakeTarget, developmentBuildEnv, developmentURLScheme, gpuModules, hermesBundle, injectedProfiles, resolveApp, verifyBakeFiles } from '../../scripts/app.mjs';
@@ -722,7 +722,7 @@ async function main(args, lockHeld = false) {
   // shared Swift scratch is the same whatever it decides; the composition and
   // capture directory name the Swift host's environment before the bake ends.
   const expected = appleArtifacts(app, { destination, trust: cargoEnv.EXACT_UPDATE_TRUST, optimize: production ? optimize : 'speed', unsigned: !ios && unsigned });
-  const swiftBuildRoot = widgets ? resolve(expected.swift, 'widgets') : expected.swift;
+  const swiftBuildRoot = swiftHostScratch(expected.swift, widgets, productionBase && webBuildDir);
   // Native packages and modules compile the same with or without widgets (nothing of theirs imports ExactKit): their
   // module cache and kept modules are the destination's, shared by both scratches and by every app built for it.
   const packagesRoot = expected.swift;
@@ -802,7 +802,6 @@ async function main(args, lockHeld = false) {
   cargoEnv.EXACT_FORMA_SWIFT = wantsSwiftNames(app, modules.apple, embedOnly) ? '1' : '0';
   // The compiler, by its version: part of the name of what is kept from one build to the next.
   const swiftc = read('xcrun', ['--sdk', sdkName, 'swiftc', '--version']).stdout ?? '';
-  // Where SwiftPM puts its products, once it has been asked (below).
   const binAnswer = resolve(swiftBuildRoot, `bin-path-${createHash('sha256').update(JSON.stringify([swiftc, swiftArgs])).digest('hex').slice(0, 16)}`);
   // The simulator's entitlements go in its text section (below), padded for a repack base (sections.mjs reserveEntitlements).
   const entitlementsFile = (scratch, p) => resolve(scratch, `${p}-entitlements.plist${reservesPlan() ? '.reserved' : ''}`);
@@ -814,6 +813,7 @@ async function main(args, lockHeld = false) {
   // capabilities that link did (`<product>.linked`), since this build's are known only once the bake ends.
   const sole = args.includes('--host') ? null : ios ? 'ExactIOS' : 'ExactMac';
   const widgetCore = widgets ? prepareWidgetCore({ directory: resolve(pkg, '.build/widget-core'), swiftBuildRoot, swiftArgs, swiftc, triple: moduleTripleFor(app, ios, device, tv, compiled), device, platform: ios ? 'ios' : 'macos' }) : null;
+  if (widgetCore && productionBase) cleanup.push(widgetCore.base); // its key includes the private Swift scratch
   const coreFrameworkBuilt = widgetCore && existsSync(resolve(widgetCore.xcframework, 'Info.plist'));
   // A widget build links ExactCore as a framework (`sharedWidgetCore`), which an app's first build of a set
   // of ExactCore sources does not have yet. ExactKit is compiled against that framework only: an ExactCore
@@ -974,8 +974,7 @@ async function main(args, lockHeld = false) {
     return;
   }
   const t1 = Date.now(); buildStep('swift');
-  // The host's loaded modules only where the plan can reach them (LLP 1047
-  // D1's loaded tier; the bake's `loads`, by the runner's own rule for each):
+  // Host module reach (LLP 1047 D1):
   // a production binary at store level 0 runs the plan it was baked with and
   // no other, so a module that plan cannot reach is neither compiled nor
   // bundled. The canvas module alone is 3.9 MB of every bundle. Any other
@@ -1060,7 +1059,8 @@ async function main(args, lockHeld = false) {
     args = armArgs(args, built); const sources = [].concat(source), key = armSourceKey(args, sources, armKeyOptions(built, extra));
     if (productionBase && !own) for (const file of sources) hostArmInputs[relative(pkg, file)] = createHash('sha256').update(readFileSync(file)).digest('hex');
     const dir = resolve(own ? linkRoot : packagesRoot, 'arms'), cached = resolve(dir, `${key}-${basename(built)}`);
-    try { const now = new Date(); utimesSync(cached, now, now); copyFileSync(cached, built); return Object.assign(async () => true, { cached }); } catch {} // none, or evicted meanwhile
+    const symbols = args.includes('-g'), cachedImage = symbols ? resolve(cached, basename(built)) : cached;
+    try { const now = new Date(); utimesSync(cached, now, now); copyArm(cachedImage, built, symbols); return Object.assign(async () => true, { cached }); } catch {} // none, or evicted meanwhile
     mkdirSync(dir, { recursive: true });
     const start = () => {
       if (aborted) throw new Error('host/apple: build aborted');
@@ -1073,8 +1073,8 @@ async function main(args, lockHeld = false) {
     return Object.assign(async () => {
       const { making, log, compile } = await running;
       if (!await compile.done({ repeated: optional })) return log;
-      copyFileSync(making, built);
-      if (!prepare || armSourceKey(args, sources, armKeyOptions(built, extra)) === key) { renameSync(making, cached); evictArms(dir, basename(built)); }
+      copyArm(making, built, symbols);
+      if (!prepare || armSourceKey(args, sources, armKeyOptions(built, extra)) === key) cacheArmOutput(making, cached, symbols);
       rmSync(dirname(making), { recursive: true, force: true }); return true;
     }, { cached }); // its copy's path: a probe's roster is kept beside it
   };
@@ -1131,7 +1131,7 @@ async function main(args, lockHeld = false) {
   const macArch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
   const simulatorArch = iosTriple.startsWith('arm64') ? 'arm64' : 'x86_64', iosArch = device ? 'arm64' : simulatorArch;
   const moduleArgs = (sdkFor, targetArgs, out, forIos = false, simulator = false, arch = macArch, packagesIn = packageDir, probe = false) =>
-    ['--sdk', sdkFor, 'swiftc', '-module-cache-path', resolve(packagesRoot, 'modules-module-cache'), '-parse-as-library', '-emit-library', swiftOptimization(), '-swift-version', '5', '-module-name', 'ExactAppModules', ...moduleSources, ...(packages.length ? ['-I', packagesIn, '-L', packagesIn, ...packageObjects(packagesIn)] : []), ...packageImports(packagesIn), ...(app.manifest.host?.[forIos ? 'ios' : 'macos']?.swiftPackages?.length ? ['-D', 'SWIFT_PACKAGE', ...packageLink(packagesIn)] : []), ...frameworksFor(forIos, simulator, arch).args, ...(probe ? ['-Xlinker', '-rpath', '-Xlinker', '@loader_path/Frameworks'] : []), ...linkArgs(forIos), ...moduleLibraryLinkArgs({ wrapped: forIos && (production || embedOnly) && !probe }), '-o', out, ...targetArgs];
+    ['--sdk', sdkFor, 'swiftc', '-module-cache-path', resolve(packagesRoot, 'modules-module-cache'), '-parse-as-library', '-emit-library', swiftOptimization(), ...(production && forIos && !probe ? ['-g'] : []), '-swift-version', '5', '-module-name', 'ExactAppModules', ...moduleSources, ...(packages.length ? ['-I', packagesIn, '-L', packagesIn, ...packageObjects(packagesIn)] : []), ...packageImports(packagesIn), ...(app.manifest.host?.[forIos ? 'ios' : 'macos']?.swiftPackages?.length ? ['-D', 'SWIFT_PACKAGE', ...packageLink(packagesIn)] : []), ...frameworksFor(forIos, simulator, arch).args, ...(probe ? ['-Xlinker', '-rpath', '-Xlinker', '@loader_path/Frameworks'] : []), ...linkArgs(forIos), ...moduleLibraryLinkArgs({ wrapped: forIos && (production || embedOnly) && !probe }), '-o', out, ...targetArgs];
   const moduleLibraries = modulesBuilt ? frameworksFor(ios, ios && !device, ios ? iosArch : macArch).libraries : [];
   const macTarget = ['-target', moduleTripleFor(app, false)];
   const { place: placePackages, stop: stopPkg, libraries: packageLibraries, resources: packageResources, frameworks: packageFrameworks, imports: packageImports, link: packageLink, stamp: packageStamp, products: packageProducts } = packageCompiler({ packages, packageDir, packageTargets,
