@@ -29,9 +29,9 @@ pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
         // A clear is unsaid, as `auto` is (selection.rs): no declaration, so the
         // page's sheet decides.
         UserSelect => {}
-        // Their values write nothing (css.rs), so neither does a clear: the first root's aspect fit (LLP 1123 D16)
-        // and the route clearance opt-out, which the web, clearing no route, has no use for (D17)
-        SafeAreaAspectFit | SafeArea => {}
+        // The route clearance opt-out writes nothing (css.rs), as the web clears no route (LLP 1123 D17), so neither
+        // does a clear
+        SafeArea => {}
         // The absent part uses the shell's platform placeholder fallback.
         PlaceholderColor => out.push_str("--exact-placeholder-color:initial;"),
         // And the platform's dim beneath a dialog.
