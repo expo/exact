@@ -3075,6 +3075,11 @@ file goes as a copy, never as the app's own file. The drag carries the
 node's picture through `IDragSourceHelper`, and the window displays
 incoming drag pictures through `IDropTargetHelper`; a touch or a pen does
 not lift there yet (LLP 1094.000 D20).
+On the web, a page drags a shipped file as its link. A drop on the same page that
+carries no file item and whose `text/uri-list` holds every link of that drag
+delivers the files, not the links, each fetched from the page's origin under the
+name the drag offers. A drop from elsewhere, or after the drag ended, is read as
+any other drop.
 
 `beforeunload` is DOM's: the window is about to close or the app to quit
 (macOS: its close button, File ▸ Close Window, ⌘Q; the web: leaving the page).
