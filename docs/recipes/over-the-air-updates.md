@@ -41,6 +41,12 @@ Contract, assets and `app.ts`. A new grant or native code needs a new binary
 4. **Start the stream.** After a genesis build, run
    `bun exact.mjs push --origin ../origin`. `--origin` names the directory
    the channel serves. Omit it for `"appdrop"` on `push` and `deploy`.
+   On a channel shared by several binaries, `--stream <compat id>` (or
+   `EXACT_PUSH_STREAM`) keeps one stream, named by its compatibility id or a
+   prefix of it. A prefix that matches no stream or several streams is refused.
+   `--check` (or `EXACT_PUSH_CHECK=1`) says which kept streams can take the
+   update and publishes nothing. It exits 0 only when every kept stream can take
+   it, and it cannot be combined with `--watch`.
 5. **Publish later edits.** Run `push` again (`--watch` pushes on save) or
    deploy a snapshot:
 
