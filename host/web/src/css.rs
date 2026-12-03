@@ -699,7 +699,7 @@ pub(crate) fn css_text_in(
             // which every box has unsaid; a relative length but `0em` is set whatever it is
             (id, value) if browserless_form(id).is_some() => {
                 let relative = style.relative.get_spec(id).is_some_and(|s| !s.is_zero());
-                if style.mask.has(id) && (relative || *value != StyleProps::default().get(id)) {
+                if style.mask.has(id) && (relative || !value.same(&StyleProps::default().get(id))) {
                     skipped.push(Skipped {
                         row: id,
                         reason: NO_BROWSER_FORM,

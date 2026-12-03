@@ -541,9 +541,15 @@ fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
         1
     );
 
-    // A zero relative length is the initial 0 at every size
-    assert!(
-        warned("column overflow-y=\"scroll\" -exact-keyboard-dismiss-padding=\"0em\"").is_empty()
+    // A zero relative length is the initial 0 at every size, a nonzero viewport length is not
+    for zero in ["0em", "0vw"] {
+        let tree =
+            format!("column overflow-y=\"scroll\" -exact-keyboard-dismiss-padding=\"{zero}\"");
+        assert!(warned(&tree).is_empty(), "{zero}");
+    }
+    assert_eq!(
+        warned("column overflow-y=\"scroll\" -exact-keyboard-dismiss-padding=\"1vw\"").len(),
+        1
     );
     let two = warned(
         "column -exact-safe-area-reach=\"top\"\n      column -exact-safe-area-reach=\"bottom\"",
