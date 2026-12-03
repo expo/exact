@@ -9376,7 +9376,7 @@ descendant's over its ancestor's. A type only narrows the manifest's
 `orientation`, and a lock inside a `dialog` is refused (LLP 1133.029;
 `contract vocab orientationlock`).
 `currentcolor` takes the node's `color` on borders, `background-color`,
-`-exact-tint-color`, text stroke and SVG paint. `unset` clears any row, and `inherit`
+`-exact-tint-color`, `box-shadow` (a shadow with no colour takes it too), text stroke and SVG paint. `unset` clears any row, and `inherit`
 an inherited one (`color`, fonts, `fill`…); `inherit` on a row CSS does not
 inherit is refused. `order` places flex and grid items. An image's accessible
 name is `alt` or `aria-label`; `enterkeyhint` labels a soft keyboard's enter
