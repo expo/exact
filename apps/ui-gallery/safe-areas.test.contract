@@ -1,9 +1,15 @@
-// The Safe areas section pushes and presents its scenarios over its page, each reading its container's safe area,
-// which in a desktop browser is the page's: 0 on every edge
+// The Safe areas section pushes and presents its scenarios over its page, each reading its own safe area: in a desktop
+// browser the page's, 0 on every edge, but for a route under a transparent bar, whose top the web measures from the
+// bar, 56 points tall
 test "the safe areas section opens its scenarios, each with its safe area" on web
   at "/demo/safe-areas"
   clock settle
-  expect text "inset-page" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
+  expect text "inset-index" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
+  tap "safe-open-transparent-bar"
+  clock settle
+  expect text "inset-transparent-bar" == "Safe area: top 56 · right 0 · bottom 0 · left 0"
+  back
+  clock settle
   tap "safe-open-toolbar"
   clock settle
   expect text "inset-toolbar" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
@@ -12,20 +18,24 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   expect text "safe-toolbar-taps" == "The toolbar's button was pressed 1 time."
   back
   clock settle
+  // The toolbar's screen is gone, and the section's page is the top of the stack
+  expect state nav.tabs.0.stack.length == 2
   tap "safe-open-sheet"
   clock settle
   expect text "inset-sheet" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
   tap "safe-done"
   clock settle
-  // The page under the sheet takes a press again once the sheet is gone
+  expect state nav.tabs.0.stack.length == 2
   tap "safe-open-search"
   clock settle
   type "safe-search-field" "Row 1"
   clock settle
-  expect text "inset-search" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
+  // Rows 10 to 19; the first row's label says what it shows, not its number
+  expect text "safe-row-count" == "10 rows"
   expect no failures
 
-// A section chosen in the sidebar while a scenario shows replaces the section and its scenario
+// A section chosen in the sidebar while a scenario shows replaces the section and its scenario, and a scenario's
+// address opens it over its section's page
 test "a section chosen over a scenario shows that section" on web
   size 1000x700
   at "/demo/safe-areas"
@@ -35,7 +45,7 @@ test "a section chosen over a scenario shows that section" on web
   tap "sidebar-typography"
   clock settle
   expect text "intro-typography" == "Sizes, weights, scripts, decorations and changing text."
-  // Typography replaced the section and its scenario: it is the only screen over the list
+  expect state nav.tabs.0.stack.length == 2
   expect state nav.tabs.0.stack.1.url == "/demo/typography"
   tap "sidebar-safe-areas"
   clock settle
