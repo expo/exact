@@ -138,6 +138,7 @@ impl Kernel {
                     }
                     arranged = Some(grid);
                     // A first sample, or the first since the arrangement changed, substitutes, whatever the round
+                    let substitutes = last.is_none();
                     let stepped = match last {
                         Some(_) => crate::kernel::observe::step(
                             x,
@@ -150,15 +151,19 @@ impl Kernel {
                         None => m,
                     };
                     last = Some((x, m - x));
-                    // The nearest unit, a tie going the way the value measured lies, so a half step down a single unit
-                    // is not rounded back up to the candidate it left
+                    // The value measured where it substitutes or lies within a unit, a maximum between whole points
+                    // among them; otherwise the nearest unit, a tie going the way the value measured lies, so a half
+                    // step down a single unit is not rounded back up to the candidate it left
                     let units = stepped / limits.pixel;
                     let toward = match (units - units.floor() - 0.5).abs() < 1e-3 {
                         true if m > x => units.ceil(),
                         true => units.floor(),
                         false => units.round(),
                     };
-                    let stepped = (toward * limits.pixel).clamp(0.0, limits.most);
+                    let stepped = match substitutes || (m - x).abs() < limits.pixel {
+                        true => m,
+                        false => (toward * limits.pixel).clamp(0.0, limits.most),
+                    };
                     if tried
                         .iter()
                         .any(|t| (t - stepped).abs() <= limits.pixel / 2.0)

@@ -582,3 +582,26 @@ fn a_fit_refuses_limits_and_candidates_it_cannot_measure() {
     };
     assert!(k.solve_owner_fit(3, limits, &mut |v| below(v)).is_err());
 }
+
+#[test]
+fn a_fit_reaches_a_maximum_between_whole_points() {
+    // 4 is 800 points tall, past a maximum of 742⅓ points, as a 3x screen's can be: from a 300-point first candidate
+    // the fit takes that maximum as measured, not the whole point below it
+    let mut ops = create(3..=4);
+    ops.push(style(4, vec![], &[(StyleId::Height, "800")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let most = 742.0 + 1.0 / 3.0;
+    let limits = FitLimits {
+        seed: 300.0,
+        most,
+        pixel: 1.0,
+        invariant: false,
+    };
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+        .unwrap();
+    assert_eq!((fit.value, fit.settled), (most, true), "{fit:?}");
+}
