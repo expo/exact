@@ -7721,6 +7721,10 @@ generated under `.exact/shells/` and link it; without `app.ts` they link no Java
 &[&str]`, TypeScript the rest. `exact new <path> --rust` writes such an app: `data/`, whose type answers
 the starter's source (the view's shapes are generated into it by `contract rust`), and `rust.data`.
 
+`rust.data.packages`, optional, is an array of native module packages (`["@exact/clipboard"]`) that the data crate
+calls directly when neither Contract nor `app.ts` imports them. Host builds link the listed packages, and a name that
+does not resolve to a module package is refused with `app-rust-data-package`.
+
 `cargo test`, `cargo clippy` and rust-analyzer work in `data/` once a verb has written `.exact/shells/`
 (`bun exact.mjs lock` writes it): exact2 also writes `rust-toolchain.toml` and `.cargo/config.toml`
 beside app.json, listed in `.gitignore`, so they use exact2's compiler and the app's `target/`. The
