@@ -4,8 +4,7 @@ use exact_runner::response_body::{BodyDelivery, BodyReader};
 use ibex2::stdlib::fetch::{Body, StreamingResponse};
 
 pub(super) fn eligible(r: &Request) -> bool {
-    r.cache == exact_runner::CacheMode::NoStore
-        && r.fetch.is_some()
+    r.fetch.is_some()
         && r.is_plain_http()
         && r.method.eq_ignore_ascii_case("GET")
         && r.preload.is_none()
@@ -24,7 +23,7 @@ pub(super) fn reserve(shared: &Shared, r: &StreamingResponse) -> bool {
 }
 
 struct Reader {
-    body: Mutex<Body>,
+    body: Mutex<(Body, Option<cache::StreamStore>)>,
     control: AbortController,
     count: Arc<AtomicUsize>,
     deadline: Option<Deadline>,
@@ -39,9 +38,17 @@ impl Drop for Reader {
 impl BodyReader for Reader {
     fn read(&self) -> Outcome {
         let mut bytes = vec![0; 16 * 1024];
-        match self.body.lock().unwrap().read(&mut bytes) {
+        let mut body = self.body.lock().unwrap();
+        match body.0.read(&mut bytes) {
             Ok(n) => {
                 bytes.truncate(n);
+                if n == 0 {
+                    if let Some(store) = body.1.take() {
+                        store.finish();
+                    }
+                } else if let Some(store) = &mut body.1 {
+                    store.append(&bytes);
+                }
                 Outcome::FetchBody(BodyDelivery::Chunk(bytes))
             }
             Err(_) if self.deadline.as_ref().is_some_and(Deadline::passed) => {
@@ -60,7 +67,7 @@ impl BodyReader for Reader {
 
 pub(super) fn open(
     r: StreamingResponse,
-    shared: &Shared,
+    job: (&Arc<Shared>, u64, RequestClass),
     abort: &AbortController,
     deadline: Option<Deadline>,
 ) -> Outcome {
@@ -69,6 +76,8 @@ pub(super) fn open(
         headers: r.headers.entries().to_vec(),
         body: Vec::new(),
     };
+    let shared = job.0;
+    let store = cache::StreamStore::begin(shared, job.1, &head, r.redirected);
     Outcome::FetchBody(BodyDelivery::Head(
         head,
         Arc::new(Reader {
@@ -76,7 +85,7 @@ pub(super) fn open(
                 let control = abort.clone();
                 move || control.abort()
             }),
-            body: Mutex::new(r.body),
+            body: Mutex::new((r.body, store)),
             control: abort.clone(),
             count: shared.body_readers.clone(),
             deadline,

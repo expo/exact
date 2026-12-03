@@ -162,8 +162,6 @@ impl Server {
         )
         .unwrap();
         arrival.stream.shutdown(Shutdown::Write).unwrap();
-        // Wait for consumption so reverse releases cannot coalesce (LLP 1162 D1).
-        assert_eq!(arrival.stream.read(&mut [0]).unwrap(), 0);
     }
 
     fn assert_counts(&self, total: usize, peak: usize) {
@@ -308,6 +306,40 @@ fn fetch_exposes_the_head_and_first_byte_before_eof() {
     settle(&mut runner, &executor);
     peer.join().unwrap();
     assert_eq!(runner.resource("result"), Some(&result("66,0,255", "")));
+}
+
+#[test]
+fn an_unread_large_response_leaves_the_connection_pool_usable() {
+    let server = Server::start();
+    let (mut runner, executor) = boot(
+        &server,
+        r#"component App
+  resource result = pausedBody("ORIGIN") as shape Result
+  view
+    text result.text
+"#,
+    );
+    submit(&mut runner, &executor);
+    const SIZE: usize = 3 << 20;
+    let peer = std::thread::spawn(move || {
+        let mut stream = server.take(1).pop().unwrap().stream;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {SIZE}\r\nConnection: close\r\n\r\n").unwrap();
+        let bytes: Vec<_> = (0..SIZE).map(|i| (i % 251) as u8).collect();
+        stream.write_all(&bytes[..(3 << 19)]).unwrap();
+        let mut probe = server.take(1).pop().unwrap();
+        assert_eq!(probe.path, "probe");
+        probe
+            .stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready")
+            .unwrap();
+        stream.write_all(&bytes[(3 << 19)..]).unwrap();
+    });
+    settle(&mut runner, &executor);
+    peer.join().unwrap();
+    assert_eq!(
+        runner.resource("result"),
+        Some(&result(&SIZE.to_string(), ""))
+    );
 }
 
 #[test]
@@ -462,6 +494,9 @@ component App
     r.act("read", vec![]).unwrap();
     assert_eq!(submit(&mut r, &executor), 1);
     server.release(first);
+    pump_until(&mut r, &executor, &mut Default::default(), |r| {
+        r.resource("first").is_some()
+    });
     for (path, method, before) in [
         ("write", "POST", vec!["first"]),
         ("second", "GET", vec!["first", "write"]),
@@ -527,16 +562,25 @@ component App
     for a in arrivals {
         let expected = a.path.clone();
         server.release(a);
-        // Drain each reply before releasing the next so completion order is deterministic.
+        // Drive each body through EOF before the next release so completion order is deterministic.
         loop {
+            submit(&mut r, &executor);
             let outcomes = executor.drain();
-            if !outcomes.is_empty() {
-                for (ticket, outcome, elapsed) in outcomes {
-                    r.fulfill_measured(ticket, outcome, elapsed).unwrap();
-                }
+            let delivered = outcomes.iter().any(|(_, outcome, _)| match outcome {
+                exact_runner::Outcome::Response(_) => true,
+                exact_runner::Outcome::FetchBody(
+                    exact_runner::response_body::BodyDelivery::Chunk(bytes),
+                ) => bytes.is_empty(),
+                _ => false,
+            });
+            for (ticket, outcome, elapsed) in outcomes {
+                r.fulfill_measured(ticket, outcome, elapsed).unwrap();
+            }
+            if delivered {
                 break;
             }
             assert!(Instant::now() < until, "timed out waiting for {expected}");
+            submit(&mut r, &executor);
             executor.wait(until);
         }
     }

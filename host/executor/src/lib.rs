@@ -1378,8 +1378,8 @@ fn execute(
     req.body_file = body_file;
     cache::observe(cache_job.0, &mut req);
     req.max_body = Some(limit);
-    // A file or a JS reader can stop pulling. On Apple either needs its own transport backpressure.
-    req.collected = staged.is_none() && !readable;
+    // Plain replies share the connection pool, including readers that pause between pulls.
+    req.collected = staged.is_none();
     // The platform's idle timeout (URLSession's, 60 s by default) follows
     // the deadline a second later: it never ends a request before the
     // deadline does (so the reply says Timeout, not a network error), and a
@@ -1412,7 +1412,7 @@ fn execute(
             .as_ref()
             .is_ok_and(|r| response_body::reserve(cache_job.0, r))
     {
-        return response_body::open(result.unwrap(), cache_job.0, abort, deadline);
+        return response_body::open(result.unwrap(), cache_job, abort, deadline);
     }
     let result = result.and_then(|r| {
         body_to::receive(r, staged, limit, within, || {

@@ -1,0 +1,106 @@
+use super::*;
+
+#[test]
+fn a_streamed_get_caches_only_complete_current_bytes_and_revalidates_them() {
+    use exact_runner::response_body::BodyDelivery;
+    let server = Server::new();
+    let (core, woke) = server.core(false, true);
+    let request = |ticket, mode| {
+        let mut req = server.request("/menu");
+        req.fetch = Some(ticket);
+        req.cache = mode;
+        job(ticket, req)
+    };
+    let open = |ticket, mode| {
+        core.run(request(ticket, mode), None).unwrap();
+        let (_, outcome, _) = collect(&core, &woke);
+        let Outcome::FetchBody(BodyDelivery::Head(head, body)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(head.status, 200);
+        body
+    };
+    let read_chunk = |body: &exact_runner::response_body::ResponseBody| {
+        let Outcome::FetchBody(BodyDelivery::Chunk(bytes)) = body.read() else {
+            panic!("body read failed");
+        };
+        bytes
+    };
+    let miss = |ticket| {
+        core.run(request(ticket, CacheMode::OnlyIfCached), None)
+            .unwrap();
+        assert!(matches!(
+            collect(&core, &woke).1,
+            Outcome::Failed {
+                kind: FailureKind::Network,
+                ..
+            }
+        ));
+    };
+
+    server.plan("/menu", Plan::new(200, FRESH, b"cancelled"));
+    let cancelled = open(1, CacheMode::Default);
+    assert_eq!(read_chunk(&cancelled), b"cancelled");
+    cancelled.cancel();
+    drop(cancelled);
+    miss(2);
+
+    server.plan("/menu", Plan::new(200, FRESH, b"old"));
+    let old = open(3, CacheMode::Default);
+    miss(4);
+    server.plan(
+        "/menu",
+        Plan::new(
+            200,
+            &[("Cache-Control", "max-age=60"), ("ETag", "\"new\"")],
+            b"new",
+        ),
+    );
+    let fresh = open(5, CacheMode::Reload);
+    assert_eq!(read_chunk(&fresh), b"new");
+    assert!(read_chunk(&fresh).is_empty());
+    assert_eq!(read_chunk(&old), b"old");
+    assert!(read_chunk(&old).is_empty());
+    let (hit, cached) = ask(&core, &woke, request(6, CacheMode::OnlyIfCached));
+    assert!(cached);
+    assert_eq!(hit.body, b"new");
+
+    server.plan("/menu", Plan::new(304, FRESH, b""));
+    let (validated, cached) = ask(&core, &woke, request(7, CacheMode::NoCache));
+    assert!(cached);
+    assert_eq!(validated.status, 200);
+    assert_eq!(validated.body, b"new");
+    assert_eq!(first(&server.headers(3), "if-none-match"), Some("\"new\""));
+    assert_eq!(server.count(), 4);
+}
+
+#[test]
+fn a_write_invalidates_a_stream_that_reaches_eof_after_the_write() {
+    use exact_runner::response_body::BodyDelivery;
+    let server = Server::new();
+    let (core, woke) = server.core(false, true);
+    server.plan("/menu", Plan::new(200, FRESH, b"before"));
+    let mut request = server.request("/menu");
+    request.fetch = Some(1);
+    core.run(job(1, request), None).unwrap();
+    let Outcome::FetchBody(BodyDelivery::Head(_, body)) = collect(&core, &woke).1 else {
+        panic!("expected a streaming GET");
+    };
+    server.plan("/menu", Plan::new(204, &[], b""));
+    let mut write = server.request("/menu");
+    write.method = "POST".into();
+    assert_eq!(ask(&core, &woke, job(2, write)).0.status, 204);
+    assert!(matches!(body.read(), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b == b"before"));
+    assert!(matches!(body.read(), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b.is_empty()));
+    let mut cached = server.request("/menu");
+    cached.cache = CacheMode::OnlyIfCached;
+    core.run(job(3, cached), None).unwrap();
+    assert!(matches!(
+        collect(&core, &woke).1,
+        Outcome::Failed {
+            kind: FailureKind::Network,
+            ..
+        }
+    ));
+    assert_eq!(server.count(), 2);
+}

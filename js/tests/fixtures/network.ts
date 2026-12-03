@@ -29,7 +29,7 @@ async function read(origin: string, path: string, method: string): Promise<strin
   async answer(source: string, args: unknown[], _store: unknown, storage: any) {
     const origin = String(args[0]);
     if (source === "readBody") {
-      const response = await fetch(origin + "/body", { cache: "no-store" });
+      const response = await fetch(origin + "/body");
       const reader = response.body!.getReader();
       await fetch(origin + "/head-" + response.status);
       const first = await reader.read();
@@ -42,9 +42,25 @@ async function read(origin: string, path: string, method: string): Promise<strin
       }
       return { text: tail.join(","), order: "" };
     }
+    if (source === "pausedBody") {
+      const response = await fetch(origin + "/large");
+      const other = await fetch(origin + "/probe");
+      if (await other.text() !== "ready") throw new Error("another request was held by the reader");
+      const reader = response.body!.getReader();
+      let size = 0;
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        for (let i = 0; i < chunk.value.length; i++) {
+          if (chunk.value[i] !== ((size + i) % 251)) throw new Error("a resumed byte differed");
+        }
+        size += chunk.value.length;
+      }
+      return { text: String(size), order: "" };
+    }
     if (source === "cancelBody") {
       const controller = new AbortController();
-      const response = await fetch(origin + "/body", { cache: "no-store", signal: controller.signal });
+      const response = await fetch(origin + "/body", { signal: controller.signal });
       const reader = response.body!.getReader();
       if (args[1] === "abort") {
         await reader.read();

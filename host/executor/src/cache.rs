@@ -123,6 +123,7 @@ pub(super) struct Cache {
     pub(super) preload_defined: std::collections::BTreeSet<String>,
     pub(super) grants: String,
     entries: VecDeque<Arc<Entry>>,
+    streaming: Vec<std::sync::Weak<stream::Pending>>,
     // In-flight validations still own these bytes (LLP 1162 D4's bound).
     retired: Vec<Arc<Entry>>,
     pub(super) bytes: usize,
@@ -141,6 +142,7 @@ impl Cache {
             preload_defined: Default::default(),
             grants,
             entries: VecDeque::new(),
+            streaming: Vec::new(),
             retired: Vec::new(),
             bytes: 0,
             preloads: Vec::new(),
@@ -308,6 +310,9 @@ pub(super) fn asked(state: &mut State, r: &RequestOut, work: bool) {
     };
     // A refresh must survive older completions, even before they start (LLP 1162 D4).
     super::preload::withhold_store(cache, &r.request);
+    cache
+        .streaming
+        .retain(|entry| entry.upgrade().is_some_and(|old| old.key != key));
     for old in state
         .running
         .iter_mut()
@@ -669,6 +674,10 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
     );
 }
 
+#[path = "cache_stream.rs"]
+mod stream;
+pub(super) use stream::StreamStore;
+
 #[allow(dead_code)] // Some shells expose no launch entry (LLP 1162.000 D4).
 pub(super) fn store_preload(
     cache: &mut Cache,
@@ -976,6 +985,11 @@ fn drop_urls(cache: &mut Cache, urls: &[String]) {
     drop_entries(cache, urls);
 }
 pub(super) fn drop_entries(cache: &mut Cache, urls: &[String]) {
+    cache.streaming.retain(|entry| {
+        entry
+            .upgrade()
+            .is_some_and(|old| !urls.contains(&old.key.url))
+    });
     for index in (0..cache.entries.len()).rev() {
         if urls.contains(&cache.entries[index].key.url) {
             cache.remove(index);
@@ -985,6 +999,15 @@ pub(super) fn drop_entries(cache: &mut Cache, urls: &[String]) {
 }
 #[allow(dead_code)] // Some shells expose no launch entry (LLP 1162.000 D4).
 pub(super) fn drop_preload_copy(cache: &mut Cache, index: usize) {
+    cache.streaming.retain(|entry| {
+        entry.upgrade().is_some_and(|old| {
+            old.preloads & (1 << index) == 0
+                && !cache
+                    .entries
+                    .iter()
+                    .any(|entry| entry.key == old.key && entry.preloads & (1 << index) != 0)
+        })
+    });
     for i in (0..cache.entries.len()).rev() {
         if cache.entries[i].preloads & (1 << index) != 0 {
             cache.remove(i);

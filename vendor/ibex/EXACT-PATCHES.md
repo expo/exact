@@ -1424,3 +1424,10 @@ differed. Replay on a refresh unless upstream calls `url::quirks` itself.
 comma-joined `Set-Cookie` string with RFC-6265-aware `split_set_cookie_header`
 (using Apple public API only). Replay on refresh unless upstream adopts it
 (LLP 1195.000 D5, LLP 1162, expo/exact#2721).
+
+## Shared URLSession backpressure for fetch response streams (extends local patch 49)
+
+In `transport/darwin_http.mm`, a shared-session exchange pauses its own data
+task when the reader falls behind and resumes below the low watermark. Waiting
+on the shared delegate would also stop unrelated fetches until JavaScript read
+the body. Replay on refresh unless upstream handles slow readers per task.
