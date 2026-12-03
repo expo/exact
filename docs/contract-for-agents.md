@@ -5182,6 +5182,12 @@ On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
 
+On the web, across two viewport segments side by side, a stack that splits shows its list
+in the segment at the route's inline start and its detail in the other, whatever the
+window's width or a `navigationSplit` width. The band between the segments holds neither
+column. A stack that does not cover both segments, such as one beside a rail, keeps the
+wide-window rule.
+
 On the web, a fold moves the columns to it and back on UIKit's spring, as UIKit moves its own, and the detail
 scrolls the page beside its list. Write `-exact-layout-transition="0s"` on the route that asks for the split to
 place the columns at once, or a curve to move them on it.
