@@ -697,8 +697,7 @@ pub(crate) fn css_text_in(
             // @ref LLP 1123 D17 — a form the browser has no counterpart for:
             // nothing is written, and the build warns for one set to anything
             // but its initial value, which every box has unsaid; a relative
-            // length is set whatever it resolves to here (`1em` under a
-            // `font-size` a media rule changes)
+            // length (`1em`) is set whatever it resolves to here
             (id, value) if browserless_form(id).is_some() => {
                 let relative = style.relative.get_spec(id).is_some();
                 if style.mask.has(id) && (relative || *value != StyleProps::default().get(id)) {
