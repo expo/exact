@@ -279,8 +279,10 @@ extension Presenter {
         let neededRoom: CGFloat = (keyboardTop != nil && canFitTarget && extraCover > 0 && o.y > clampedMaxY + 0.5)
             ? max(0, o.y - rawMaxY)
             : 0
+        let before = sv.contentOffset
         pinnedRoom.set(sv, to: neededRoom)
-        return scrollTo(o, in: sv)
+        let scrolled = scrollTo(o, in: sv)
+        return scrolled || abs(sv.contentOffset.y - before.y) > 0.5 || abs(sv.contentOffset.x - before.x) > 0.5
     }
 
     private func scrollTo(_ target: CGPoint, in sv: UIScrollView) -> Bool {
@@ -376,13 +378,15 @@ final class PinnedRoom {
             #endif
             return
         }
-        grown[id] = Grown(scroll: sv, added: room)
         #if os(iOS) || os(tvOS)
-        guard let node = scrollingNode(of: sv) else { return }
+        guard let node = scrollingNode(of: sv), node.extras?.scrollTerms != nil else { return }
+        grown[id] = Grown(scroll: sv, added: room)
         if abs((node.extras?.pinnedRoom ?? 0) - room) > 0.25 {
             node.more.pinnedRoom = room
             node.writeTerms()
         }
+        #else
+        grown[id] = Grown(scroll: sv, added: room)
         #endif
     }
 
