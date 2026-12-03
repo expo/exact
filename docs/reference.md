@@ -2394,6 +2394,12 @@ requires them; an APK without them uses Android's debug key and cannot be
 submitted to Play. Passwords are passed through the environment, never as
 Gradle command arguments (LLP 1030.003 D6, D8).
 
+`bun exact.mjs lock` checks an existing `gradle.lockfile` through Gradle without building
+an APK and reports `current`, or names the tools it needs; it never rewrites the lock. A
+build refuses a lock that lowers a dependency of the Android shell
+(`Gradle lock lowers shell dependency`), naming the declaration, the locked version and
+the command that refreshes the locks: `--write-locks`.
+
 `--split-bake` on a signed production build (`--bundle`, or `--release` with an
 upload key and `EXACT_UPDATE_TRUST=production`) links the bake into a separate
 image instead of the Canvas library, so Cargo can reuse the compiled host across
