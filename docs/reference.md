@@ -578,7 +578,8 @@ requests share that hold's original deadline. SIGKILL cannot run this cleanup.
 `app.json`'s `preload` maps names to requests of shape `{ url: string,
 method?: string, headers?: { [name]: string }, body?: string,
 timeoutMs?: integer, when?: "start" | "foreground" }` (LLP 1162.000 D2).
-`method` defaults to `GET`, `when` to `"start"`. URL, header values and body may
+`method` defaults to `GET`, `when` to `"start"`. The bake refuses `CONNECT`, `TRACE`
+and `TRACK`, which fetch forbids. URL, header values and body may
 reference a kept secret as `{secret:NAME}`, except in a URL’s scheme or authority;
 write `{{` for a literal brace. `{env:NAME}` references a setting declared in the
 manifest's `env`, including in a URL's origin. It must have a build value (a
