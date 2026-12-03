@@ -679,6 +679,11 @@ it. An independent tab or a link with `target="_blank"` starts fresh. A named
 window with an opener initially receives a copy and then keeps its own values.
 AppKit and UIKit restore the values when the system restores the window or scene.
 
+On the Mac a named window reopens at the frame it was closed with.
+A `link href="#keys" target="other"` opens the window `other` at the current route with
+the fragment, as a path does. A mouse click on a link in a paragraph's text reads the
+`target` written with the link.
+
 ### A remembered setting: `persist`
 
 A root `state` that ends in `persist` is kept across launches (LLP 1116 D5), as
