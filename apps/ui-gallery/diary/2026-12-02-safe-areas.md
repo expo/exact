@@ -8,12 +8,12 @@ A screen's safe area is its container's on iOS: the navigation bar, a toolbar, a
 
 ### Lean in
 
-Each scenario reads its own insets from boxes sized by `var(--exact-safe-area-inset-*)`, with a `resize` handler, and a presented one draws them as strips over a screen that clears none of them itself (`-exact-safe-area="none"`). Driven with UIKit's bars, as top, right, bottom and left:
+Each numbered scenario reads its own insets from boxes sized by `var(--exact-safe-area-inset-*)`, with a `resize` handler, and a presented one that clears none of them itself (`-exact-safe-area="none"`) draws them as strips. Driven with UIKit's bars, as top, right, bottom and left:
 
 - iPhone 18 Pro simulator, iOS 27.0, upright: a pushed screen 116, 0, 34, 0; with the toolbar, or the search field UIKit carries to the bottom, 116, 0, 86, 0; a full-screen cover 62, 0, 34, 0; a sheet, a form or page sheet, an edge-attached sheet, the inspector and the popover that adapts all land as sheets, 122, 0, 34, 0; the popover that stays one 116, 0, 0, 0; each arranged pane, laid out by CSS on iOS 27.0 under the cover's bar and large title, 168, 0, 34, 0.
 - iPhone Duo simulator, iOS 27.1, open flat: a pushed screen 82, 84, 34, 320, the 320 being the sidebar UIKit floats over the page; with the toolbar 82, 84, 82, 320; the search field stays in the bar, 82, 84, 34, 320; a full-screen cover 0, 84, 34, 0, the status bar in the strip; a sheet 74, 0, 34, 0; the inspector, a column, 134, 84, 34, 0.
 - iPhone Duo simulator, iOS 27.1, closed: a pushed screen 82, 84, 34, 0; a sheet 74, 76, 34, 0.
-- Chromium, with no inset: the section's page and the scenarios read 0, 0, 0, 0, but the transparent bar's, whose top is its bar's 56; the List scenario shows row positions, not numbers. With the browser's insets set to 47 at the top, 34 at the bottom and 20 on each side: a full-screen cover and a popover read all four; a sheet 0 at its top, the sides and the bottom in a narrow window, and none in a wide one, as a card; the Inspector in a 1000-point window is a column beside the page and reads 0 on every edge.
+- Chromium, with no inset: the section's page and the scenarios read 0, 0, 0, 0, but the transparent bar's, whose top is its bar's 56; the List scenario shows row positions, not numbers. With the browser's insets set to 47 at the top, 34 at the bottom and 20 on each side: a full-screen cover and a popover read all four; a sheet 0 at its top, the sides and the bottom in a narrow window, and none in a wide one, as a card; the Inspector in a 1000 CSS px window is a column beside the page and reads 0 on every edge.
 
 The strips of the presented scenarios were measured from screenshots against their readouts, in light and dark, each strip's depth its readout's number in the presented screen's own points:
 
