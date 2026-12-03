@@ -30,18 +30,21 @@ component App
 `;
 
 /** What the presented route is on the page at `/pick`, then whether Escape takes it away and leaves the page beneath it
- * live. `unsupported`: the browser has neither the Popover API nor anchor positioning, and its selectors reject
- * `:popover-open`, as an engine that lacks it does. `back`: the route is opened from `/` and the browser's Back takes it
+ * live. `unsupported`: the browser has neither the Popover API nor anchor positioning, and its selectors and
+ * stylesheets reject `:popover-open`, as an engine that lacks it does: the served CSS names an unknown pseudo-class in
+ * its place, which drops a rule or a forgiving list's item as the unknown `:popover-open` would. `back`: the route is opened from `/` and the browser's Back takes it
  * away. Navigation is the same glue on both web targets (`host/web/navigation`), so the JS target stands for both. */
 async function presented(dir, browser, engineLabel, { unsupported = false, back = false } = {}) {
   const root = resolve(import.meta.dir, '../..');
-  const style = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
+  const unknown = (css) => unsupported ? css.replaceAll(':popover-open', ':-exact-unknown-state') : css;
+  const style = unknown(withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1]);
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
     const path = new URL(request.url).pathname.slice(1);
     if (!path || path === 'pick') return new Response(`<style>${style}</style><link rel="stylesheet" href="/app.css">
       <div id="exact-root"></div><script type="module">import app from '/app.js';app();</script>`, { headers: { 'content-type': 'text/html' } });
     const bases = path.startsWith('web/') ? [resolve(root, 'host')] : [dir, import.meta.dir, resolve(root, 'host/web')];
     const file = bases.map(base => resolve(base, path)).find(existsSync);
+    if (file && file.endsWith('.css')) return new Response(unknown(readFileSync(file, 'utf8')), { headers: { 'content-type': 'text/css' } });
     return file ? new Response(Bun.file(file)) : new Response('Not found', { status: 404 });
   } });
   try {

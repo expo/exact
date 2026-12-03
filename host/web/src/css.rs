@@ -696,9 +696,12 @@ pub(crate) fn css_text_in(
             (StyleId::SafeArea, _) => {}
             // @ref LLP 1123 D17 — a form the browser has no counterpart for:
             // nothing is written, and the build warns for one set to anything
-            // but its initial value, which every box has unsaid
+            // but its initial value, which every box has unsaid; a relative
+            // length is set whatever it resolves to here (`1em` under a
+            // `font-size` a media rule changes)
             (id, value) if browserless_form(id).is_some() => {
-                if style.mask.has(id) && *value != StyleProps::default().get(id) {
+                let relative = style.relative.get_spec(id).is_some();
+                if style.mask.has(id) && (relative || *value != StyleProps::default().get(id)) {
                     skipped.push(Skipped {
                         row: id,
                         reason: NO_BROWSER_FORM,

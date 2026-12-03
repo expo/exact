@@ -8,7 +8,8 @@ use exact_web::host::template::Parts;
 use std::fmt::Write as _;
 
 /// Fits the root to the visual viewport from before the first layout under
-/// `resizes-content`, which Safari ignores (`fitViewport`, document.js).
+/// `resizes-content`, which Safari before iOS 27.3 ignores (`fitViewport`,
+/// document.js).
 /// Emitted ahead of every statement that adds a `resize` listener, so a commit
 /// that answers one finds the root fitted (`onVisualViewport`).
 pub(super) fn fit(em: &mut Em<'_>, root: usize, body: &mut String) {

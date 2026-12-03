@@ -77,9 +77,18 @@ export function keyboardPolicy(platform = globalThis) {
   const said = /(?:^|,)\s*interactive-widget\s*=\s*([^,\s]*)\s*(?:,|$)/.exec(meta)?.[1];
   return said === "resizes-content" || said === "overlays-content" ? said : "resizes-visual";
 }
-/** `changed` when the keyboard moves without a resize: the VirtualKeyboard API's `geometrychange`. */
+/** `changed` when the keyboard moves without a resize: the VirtualKeyboard API's `geometrychange`, and a pan of the visual viewport that changes what `keyboardInset` reads (from 300 to 200 as an 800-point layout viewport's 500-point visual viewport pans down 100). A resize records what it reads, so a pan is compared with the geometry the resize left; its own listeners tell of it. */
 export function onKeyboard(changed, platform = globalThis) {
+  let read = keyboardInset(platform);
+  const record = () => {
+    read = keyboardInset(platform);
+  };
   platform.navigator?.virtualKeyboard?.addEventListener?.("geometrychange", changed);
+  platform.visualViewport?.addEventListener?.("resize", record);
+  platform.addEventListener?.("resize", record);
+  platform.visualViewport?.addEventListener?.("scroll", () => {
+    if (read !== (read = keyboardInset(platform))) changed();
+  });
 }
 /** The root's height under `interactive-widget=resizes-content` (`resizes`), which Safari before iOS 27.3 ignores: its keys shrink only the visual viewport. The root then takes the visual viewport's height while the page is at its own scale, does not scroll itself and has no VirtualKeyboard overlaying it (the page's policy is then `overlays-content`, `keyboardPolicy`), so what ends at the root's bottom stays above the keys. While the visual viewport is so a pixel or more shorter than the layout viewport's client box, keys cover what the root gave up and the root is marked `data-exact-above-keys`: its tab bar along the bottom is hidden, as the keys cover UIKit's (tab-bar.js). A pan of the visual viewport returns none of that height, so the mark stays through one. Chromium's keys resize the layout viewport as well and leave nothing below the root, so no mark. A marked root that this call made shorter can have left the editor that has the focus below its bottom, where Safari does not bring it back. In the next frame's callbacks, so after the commit that answers the keys has laid the page out and before that frame is painted, what has the focus inside the root and can be typed in (`:read-write`: a text field, a textarea or an editable region), unless it is whole in view, is scrolled to the middle of its scroller, where WebKit's `scrollIntoViewIfNeeded` puts one: flush against the keys, a field's focus ring is cut off. A root that grows, or whose height changes with nothing over the page, as a window's does and as Chromium's keys make it, moves no scroller: the reader may have scrolled the field away. Each target calls it as the visual viewport resizes (`onVisualViewport`). */
 export function fitVisualViewport(root, resizes) {

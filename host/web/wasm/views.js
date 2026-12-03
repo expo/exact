@@ -651,10 +651,11 @@ export function applyProps(el, set, clear, adopting = false) {
 }
 export function syncViewportFit() {
   const first = root.firstElementChild;
-  const cover = first?.getAttribute("viewportFit") === "cover";
+  // Any fit but the default, `cover` or `contain`, as the JS shell writes it
+  const fit = first?.getAttribute("viewportFit");
   const widget = first?.getAttribute("interactiveWidget");
   const meta = document.querySelector("meta[name=\"viewport\"]");
-  const want = "width=device-width, initial-scale=1" + (cover ? ", viewport-fit=cover" : "") + (widget ? `, interactive-widget=${widget}` : "");
+  const want = "width=device-width, initial-scale=1" + (fit && fit !== "auto" ? `, viewport-fit=${fit}` : "") + (widget ? `, interactive-widget=${widget}` : "");
   if (meta && meta.content !== want) {
     meta.content = want;
   }

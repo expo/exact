@@ -534,6 +534,12 @@ fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
         warned("column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")").len(),
         1
     );
+    // A relative length is set, though it resolves to the initial 0 under a 0 font size
+    assert_eq!(
+        warned("column overflow-y=\"scroll\" font-size=0 -exact-keyboard-dismiss-padding=\"1em\"")
+            .len(),
+        1
+    );
     let two = warned(
         "column -exact-safe-area-reach=\"top\"\n      column -exact-safe-area-reach=\"bottom\"",
     );
