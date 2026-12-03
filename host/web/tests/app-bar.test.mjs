@@ -152,6 +152,23 @@ check('a pushed route draws Back at its app bar\'s leading edge, and goes back a
   expect(await evaluate(`select('12'); press('t3'); calls.splice(0)`)).toEqual(['pressed t3']);
 }), 60000);
 
+// A browser without `:popover-open` (Safari 16, Firefox 124) throws on a selector that names it and presents a popover
+// route as a sheet; Escape still closes a sheet there (LLP 1123 D17)
+const unknownPopoverOpen = `<script>
+  for (const proto of [Document.prototype, Element.prototype]) for (const name of ['querySelector', 'querySelectorAll']) {
+    const own = proto[name];
+    proto[name] = function (selector) { if (String(selector).includes(':popover-open')) throw new DOMException(selector, 'SyntaxError'); return own.call(this, selector); };
+  }
+  const supports = CSS.supports.bind(CSS);
+  CSS.supports = (...args) => String(args[0]).includes(':popover-open') ? false : supports(...args);
+</script>`;
+check('Escape closes a sheet in a browser that does not know :popover-open', () => inChrome(async (evaluate, call) => {
+  await evaluate(`document.querySelector('#r4 #back').addEventListener('click', () => calls.push('pressed r4')); select('4'); calls.splice(0)`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  expect(await evaluate('calls.splice(0)')).toEqual(['pressed r4']);
+}, page.replace('<script type="module">', unknownPopoverOpen + '<script type="module">')), 60000);
+
 check('Escape closes a sheet as its Cancel does; with no Cancel the root names, as the app bar\'s Back does', () => inChrome(async (evaluate, call) => {
   const escape = async () => {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });

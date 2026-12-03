@@ -21,6 +21,10 @@ function transformed(el) {
   return false;
 }
 
+let PopoverOpen;
+/** Whether this browser knows `:popover-open`: a selector that names a pseudo-class the browser does not know throws,
+ * and one without the popover API presents a popover route as a sheet, which still has to close. */
+export const knowsPopoverOpen = () => PopoverOpen ??= globalThis.CSS?.supports?.("selector(:popover-open)") ?? true;
 let TopLayer;
 /** The boxes in the top layer, which the viewport contains whatever their ancestors (CSS Position 4, "Top layer"), as a
  * selector of the pseudo-classes this browser knows: a list with one it does not know matches nothing and throws. */

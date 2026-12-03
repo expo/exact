@@ -9,6 +9,7 @@ import { forgetDetent, inspectorColumn, selectedDetent, sheetsLeft, slideAway, s
 import { placeEdge } from "./split-motion.js";
 import { routePopover } from "./route-popovers.js";
 import { drop, own } from "./inputs.js";
+import { knowsPopoverOpen } from "./facts.js";
 import { landed, misplaced, placeOf, replaces, restamped } from "./history-replace.js";
 // @ref LLP 1038 D6/D7/D11 — host projection and the last committed URL.
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
@@ -1157,7 +1158,7 @@ export const navigation = {
         if (!root.contains(event.target) && event.target !== document.body && event.target !== document.documentElement) {
           return;
         }
-        if (document.querySelector("dialog:modal") || [...document.querySelectorAll(":popover-open")].some((p) => p.popover === "auto" || p.popover === "hint")) {
+        if (document.querySelector("dialog:modal") || (knowsPopoverOpen() ? [...document.querySelectorAll(":popover-open")] : []).some((p) => p.popover === "auto" || p.popover === "hint")) {
           return;
         }
         // The innermost shown sheet's Back: its named control, else the app bar's way, as iOS's swipe down (`goBack`).
