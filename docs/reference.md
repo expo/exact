@@ -5523,7 +5523,9 @@ once no player is left.
 A call keeps its category, mode and options when a sound or player ends, and
 leaves activation to the system until its last claim ends and the system
 deactivates it. Either playback value can continue in the background with
-`"audio"` in `host.ios.backgroundModes`.
+`"audio"` in `host.ios.backgroundModes`. The manifest refuses `"voip"` there: that
+mode comes from `device.calls purpose.<key>` beside `device.microphone purpose.<key>`,
+and production builds admit `device.calls`.
 
 A `video` pauses on Home on iOS and Android by default.
 Set `audiovisualBackgroundPlaybackPolicy="continuesIfPossible"` to keep its
