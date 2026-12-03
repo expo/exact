@@ -290,6 +290,11 @@ fn under_the_owner_layout_a_previewed_exit_in_a_sheet_turns_about_the_route_as_l
 
 /// A sheet that fits its content, a box `height` tall, over a horizontal fold at 300 to 312 points down the window.
 fn folded(height: &str) -> Presenter<()> {
+    folded_at(height, "fit-content")
+}
+
+/// `folded`, its sheet's stops `detent`.
+fn folded_at(height: &str, detent: &str) -> Presenter<()> {
     let source = format!(
         r##"routes nav
   home "/"
@@ -307,7 +312,7 @@ component App
             button press=open("/fitted") testId="open" height=40
               text "Open"
         if e.name == "fitted"
-          column navigationKey=`${{e.id}}` navigationPresentation="modal" navigationDetent="fit-content" testId="route-fitted" position="absolute" inset=0
+          column navigationKey=`${{e.id}}` navigationPresentation="modal" navigationDetent="{detent}" testId="route-fitted" position="absolute" inset=0
             column testId="fitted-body" flex-shrink=0 height="{height}"
 "##
     );
@@ -366,4 +371,30 @@ fn a_fitted_sheet_over_a_fold_settles_where_its_content_and_allocation_agree() {
     let (rested, body_rested, upper_rested) = fitted(&p);
     assert_eq!((first.height, body), (rested.height, body_rested));
     assert_eq!(Some(upper), upper_rested);
+}
+
+/// @ref LLP 1123 D6, D7 — a fitted sheet whose content has no fixed point (its body is its upper segment's height
+/// while it crosses the fold, 2000 points once it does not) ends its fit unsettled: the stage shows the last candidate
+/// laid out, below the fold, and the kernel lists the route until the sheet goes. That candidate decides the stops too:
+/// shorter than `medium`, it drops it, which the 2000 points measured under it would keep
+#[test]
+fn a_fitted_sheet_with_no_fixed_point_ends_unsettled_until_it_goes() {
+    let mut p = folded_at(
+        "var(--exact-viewport-segment-height-0-0, 2000px)",
+        "medium fit-content",
+    );
+    tap(&mut p, "open");
+    p.frame();
+    let route = id(&p, "route-fitted");
+    let rest = p.stage_settles_at().unwrap() - p.host().now();
+    after(&mut p, rest);
+    let (_, (_, top, _, height)) = p.top_sheet().unwrap();
+    let (_, body, upper) = fitted(&p);
+    assert!(top > 312.0, "below the fold: {top} {height}");
+    assert_eq!((body, upper), (2000.0, None));
+    assert!(p.host().kernel().safe_area_unsettled().contains(&route));
+    assert!(p.system_back(p.host().now()));
+    p.run_commands(|| ());
+    p.frame();
+    assert!(p.host().kernel().safe_area_unsettled().is_empty());
 }

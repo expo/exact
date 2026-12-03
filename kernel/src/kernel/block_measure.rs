@@ -168,6 +168,11 @@ impl Kernel {
                     x = stepped;
                     next = Some(candidate(x).ok_or_else(refused)?);
                 }
+                // Unsettled, the value is the last candidate laid out, and it decides the stops as well: the content it
+                // measured belongs to no candidate shown
+                if !result.settled {
+                    result.natural = result.value;
+                }
                 let observations = &k.arena.observations;
                 let solved = (
                     observations.inputs_under(&k.arena, slot),
