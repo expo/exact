@@ -66,6 +66,7 @@ struct Limits {
 struct State {
     entries: VecDeque<(String, Entry)>,
     refreshing: BTreeMap<String, AbortController>,
+    fills: BTreeMap<String, std::sync::Weak<()>>,
 }
 #[derive(Clone)]
 struct Entry {
@@ -338,6 +339,12 @@ fn candidate(
             .collect(),
     })
 }
+fn current_fill(state: &State, url: &str, fill: &Arc<()>) -> bool {
+    state
+        .fills
+        .get(url)
+        .is_some_and(|current| current.ptr_eq(&Arc::downgrade(fill)))
+}
 fn network(
     inner: &Arc<Inner>,
     fetch: &Fetch,
@@ -346,11 +353,21 @@ fn network(
     store: bool,
 ) -> Result<StreamingResponse, HostError> {
     let sent = (inner.now)();
+    // A guest may keep a reader after a newer response for this URL is complete.
+    let fill = store.then(|| {
+        let fill = Arc::new(());
+        let mut state = inner.state.lock().unwrap();
+        state.fills.retain(|_, active| active.strong_count() != 0);
+        state
+            .fills
+            .insert(request.url.clone(), Arc::downgrade(&fill));
+        fill
+    });
     let mut response = super::check_headers(fetch.stream(request.clone(), signal)?)?;
     signal.check()?;
-    if store {
+    if let Some(fill) = fill {
         if response.status == 304 {
-            renew(inner, &request, &response, sent, signal);
+            renew(inner, &request, &response, sent, signal, &fill);
             return Ok(response);
         }
         // A full answer supersedes the old representation even when it cannot be
@@ -375,6 +392,7 @@ fn network(
             {
                 let collection = Collection {
                     inner: inner.clone(),
+                    fill: fill.clone(),
                     bytes: Vec::new(),
                     reserved: 0,
                 };
@@ -401,18 +419,18 @@ fn network(
             }
         }
         if full && !collecting {
-            supersede(inner, &request);
+            supersede(inner, &request, &fill);
         }
     }
     Ok(response)
 }
-fn supersede(inner: &Inner, request: &Request) {
-    inner
-        .state
-        .lock()
-        .unwrap()
-        .entries
-        .retain(|(url, entry)| *url != request.url || !entry.head.matches(request));
+fn supersede(inner: &Inner, request: &Request, fill: &Arc<()>) {
+    let mut state = inner.state.lock().unwrap();
+    if current_fill(&state, &request.url, fill) {
+        state
+            .entries
+            .retain(|(url, entry)| *url != request.url || !entry.head.matches(request));
+    }
 }
 fn renew(
     inner: &Arc<Inner>,
@@ -420,11 +438,15 @@ fn renew(
     response: &StreamingResponse,
     sent: f64,
     signal: &AbortSignal,
+    fill: &Arc<()>,
 ) {
     if response.redirected {
         return;
     }
     let mut state = inner.state.lock().unwrap();
+    if !current_fill(&state, &request.url, fill) {
+        return;
+    }
     let Some(index) = state
         .entries
         .iter()
@@ -504,6 +526,7 @@ impl BodySource for Kept {
 }
 struct Collection {
     inner: Arc<Inner>,
+    fill: Arc<()>,
     bytes: Vec<u8>,
     reserved: usize,
 }
@@ -559,7 +582,7 @@ impl Collection {
     fn store(mut self, request: &Request, head: Candidate) {
         // The collected buffer and exact-size stored copy coexist, as in Bun's cache.
         if !self.reserve(self.bytes.len()) {
-            supersede(&self.inner, request);
+            supersede(&self.inner, request, &self.fill);
             return;
         }
         let bytes = self.bytes.clone();
@@ -575,6 +598,9 @@ impl Collection {
         self.reserved = 0;
         let url = request.url.clone();
         let mut state = self.inner.state.lock().unwrap();
+        if !current_fill(&state, &url, &self.fill) {
+            return;
+        }
         state.entries.retain(|(u, _)| *u != url);
         state.entries.push_back((url, Entry { head, body }));
         while state.entries.len() > self.inner.limits.entries {
@@ -608,8 +634,8 @@ impl BodySource for Collecting {
                     .as_mut()
                     .is_some_and(|c| !c.append(&out[..n]))
                 {
-                    let inner = self.collection.take().unwrap().inner.clone();
-                    supersede(&inner, &self.request);
+                    let collection = self.collection.take().unwrap();
+                    supersede(&collection.inner, &self.request, &collection.fill);
                 }
                 Ok(n)
             }

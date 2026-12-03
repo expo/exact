@@ -1,6 +1,9 @@
 //! A native body read is its own continuation so a waiting socket never blocks the JS thread.
 use crate::HostState;
-use exact_runner::{response_body::ResponseBody, Dispatch, Outcome, Reply, Request, Work};
+use exact_runner::{
+    response_body::{ResponseBody, CHUNK_BYTES},
+    Dispatch, Outcome, Reply, Request, Work,
+};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
 
@@ -89,8 +92,8 @@ impl Bodies {
 }
 impl Drop for Bodies {
     fn drop(&mut self) {
-        for reader in self.live.values() {
-            reader.reader.cancel();
+        for body in self.live.values() {
+            body.reader.cancel();
         }
     }
 }
@@ -128,7 +131,7 @@ pub(crate) fn door(
             .insert(ticket, Pull { id, claimed: false });
         state.requests.push((
             ticket,
-            Request::continuation::<BodyPull>(ticket).independent(16 * 1024),
+            Request::continuation::<BodyPull>(ticket).independent(CHUNK_BYTES),
         ));
     }
     Ok(None)

@@ -73,8 +73,8 @@ extern "C" {
 /// exchange (`Request::collected`), up to 64 MiB and not open-ended, runs on
 /// one shared session. A task pauses when it is a mebibyte ahead of its
 /// reader while the shared delegate continues servicing other tasks. These
-/// exchanges share a connection pool, and on
-/// HTTP/2 or HTTP/3 one connection an origin. Any other
+/// exchanges share a connection pool, including one multiplexed connection
+/// per origin over HTTP/2 or HTTP/3. Any other
 /// exchange leases one of at most four sessions of its own until native
 /// completion; a fifth open of that kind waits cancellably for a lease, so
 /// consumers must consume or drop large unfinished responses to return

@@ -1,6 +1,6 @@
 //! Hand an ordinary TypeScript fetch its head while the transport still owns the bytes.
 use super::*;
-use exact_runner::response_body::{BodyDelivery, BodyReader};
+use exact_runner::response_body::{BodyDelivery, BodyReader, CHUNK_BYTES};
 use ibex2::stdlib::fetch::{Body, StreamingResponse};
 
 pub(super) fn eligible(r: &Request) -> bool {
@@ -37,14 +37,16 @@ impl Drop for Reader {
 }
 impl BodyReader for Reader {
     fn read(&self) -> Outcome {
-        let mut bytes = vec![0; 16 * 1024];
+        let mut bytes = vec![0; CHUNK_BYTES as usize];
         let mut body = self.body.lock().unwrap();
         match body.0.read(&mut bytes) {
             Ok(n) => {
                 bytes.truncate(n);
                 if n == 0 {
                     if let Some(store) = body.1.take() {
-                        store.finish();
+                        if !self.control.signal().aborted() {
+                            store.finish();
+                        }
                     }
                 } else if let Some(store) = &mut body.1 {
                     store.append(&bytes);

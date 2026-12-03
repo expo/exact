@@ -2,6 +2,9 @@
 use crate::Outcome;
 use std::{fmt, sync::Arc};
 
+/// Maximum bytes returned and reserved for a single response-body pull.
+pub const CHUNK_BYTES: u32 = 16 * 1024;
+
 /// The head of a streaming fetch, or the raw bytes of one pull.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodyDelivery {

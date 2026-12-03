@@ -826,6 +826,19 @@ fn pending_entries_share_the_byte_bound_and_release_reservations_after_rejection
 }
 
 #[test]
+fn finishing_an_older_reader_preserves_the_newer_shared_cache_entry() {
+    let f = fixture(&[("Cache-Control", "public, max-age=60")]);
+    let older = f.stream(f.request("/a"), CacheMode::Default);
+    assert_eq!(f.ask(f.request("/a"), CacheMode::Reload).body, b"answer 2");
+    assert_eq!(older.collect().unwrap().body, b"answer 1");
+    assert_eq!(
+        f.ask(f.request("/a"), CacheMode::OnlyIfCached).body,
+        b"answer 2"
+    );
+    assert_eq!(f.count(), 2);
+}
+
+#[test]
 fn dropped_failed_and_aborted_bodies_are_never_stored_and_hits_obey_the_body_limit() {
     struct Broken;
     impl BodySource for Broken {
