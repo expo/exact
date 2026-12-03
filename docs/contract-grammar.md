@@ -1351,7 +1351,9 @@ the source owner. Like `fail fetch`, `fail source` may lead a test or file
 (before the first load) or run mid-test, survives `reload`, fails at its line if
 a counted `times N` fault matched no call, and is counted as an arranged failure
 by `expect no failures`. Unknown sources and runner-owned sources (`exactPage`,
-`exactViewport`, `exactTime`, etc.) are refused at compile time. On a resource
+`exactViewport`, `exactTime`, etc.) are refused at compile time for `fail source`
+(a scripted `answer source` does answer a runner-owned source such as `exactTime`,
+at boot and mid-test). On a resource
 read, the resource keeps its prior settled value, its `else` placeholder, or the
 type's zero value (refusing the commit when a placeholder `else source()` itself
 fails); on a mutation send, the failure is recorded without poisoning the
