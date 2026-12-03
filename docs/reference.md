@@ -2924,6 +2924,11 @@ keys, the ones a library the app links reads from its bundle:
   updates. The deploy table and the install page list each key under what the app
   can reach.
 
+An App Clip (`host.ios.appClip`) signs on-demand install, so the clip's profile must
+allow it. The app names its clip only when the app's signing profile lists the clip, so
+make that profile after you register the clip's App ID. A distribution build with an
+older app profile says so (ITMS-90876).
+
 For Apple's SKAdNetwork attribution keys on iOS (`SKAdNetworkItems` and
 `NSAdvertisingAttributionReportEndpoint`), use `host.ios.adAttribution` instead of
 `host.ios.infoPlist`:
