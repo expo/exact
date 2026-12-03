@@ -45,6 +45,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appleArtifacts, appClip, COMPATIBLE_SDK, compiledTargets, designCompatible, distributionKeys, entitlements, infoPlist, iosTarget, receipt, shippedReceipt, writeUsageStrings, copyAppleStaticTrees } from './build.mjs';
 import { refuse, RepackRefused } from '../../scripts/repack-refusal.mjs';
+import { installedAppleTools } from './repack-recipe.mjs';
 import { assertRepackIncludePaths, assertAppleBuildTools, assertImageInventory, assertPathIndependent, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs } from './repack-inputs.mjs';
 import { validateIOSArchive } from './bundle.mjs';
 import { moduleFrameworks } from './arms.mjs';
@@ -69,7 +70,7 @@ import { metalVersion, svgFilterLibrary, svgFilterLibraryName } from './svg-filt
 import { buildInfo } from './buildinfo.mjs';
 import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
 import { capturePrivacyManifest } from './privacy.mjs';
-import { checkPlaybackModes, missingLoadedFrameworks } from './plan-modules.mjs';
+import { checkPlaybackModes, changedLoadedFrameworks } from './plan-modules.mjs';
 import { captureSwiftNames, wantsSwiftNames } from '../../scripts/forma-names.mjs';
 import { archiveWatchCompanion, watchSyncSelected } from './watch.mjs';
 import { requireLinkedPlan, rustCompilationDigest, nativeExtras, repackFrameworkInputs, privacyDigest } from './native-extras.mjs';
@@ -396,6 +397,7 @@ export async function repack(args) {
       assertAppleBuildTools(baseReceipt.build, swift, distributionToolchain(SDK_NAME), readPlist(resolve(base, 'Info.plist')));
       const proof = baseReceipt.build.appleInputs;
       checkHostInputs(proof);
+      if (proof.toolDigest !== installedAppleTools(tool('xcrun', ['--sdk', SDK_NAME, '--show-sdk-path']).stdout.trim())) refuse('the Apple compiler, linker or SDK contents changed');
       if (packaged.has('intents') && (appleFaces(compat).length || offeredControls(compat, 'ios').length)) refuse('native App Intents require a full archive');
       assertSwiftSelection(proof, packaged, appleComposition(graph, true, app.manifest.link, compat).link,
         { testing: process.env.EXACT_TESTS === '1', intentFiles: hasFileParameters(app.manifest.intents) });
@@ -414,12 +416,6 @@ export async function repack(args) {
       }
       if (!compiledRust || compiledRust !== baseReceipt.build.compiledRust)
         refuse("the linked Rust compilation inputs differ from the production base");
-      if (!baseReceipt.build.hostArmInputs) refuse('the base has no host arm input record');
-      for (const [path, digest] of Object.entries(baseReceipt.build.hostArmInputs)) {
-        const file = resolve(root, 'host/apple', path);
-        if (!file.startsWith(resolve(root, 'host/apple') + '/') || !existsSync(file) || createHash('sha256').update(readFileSync(file)).digest('hex') !== digest)
-          refuse(`the host arm input ${path} changed`);
-      }
       const modules = app.modulesFor('ios');
       const implementations = appleImplementations(app.dir, 'ios', graph.extensions);
       const launch = launchModules(app.dir, app.manifest);
@@ -438,8 +434,8 @@ export async function repack(args) {
       if (baseReceipt.build.privacyManifest !== privacyDigest(capturePrivacyManifest(resolve(app.dir, 'PrivacyInfo.xcprivacy'))))
         refuse("the app's privacy manifest changed");
       const baseFrameworks = existsSync(resolve(base, 'Frameworks')) ? readdirSync(resolve(base, 'Frameworks')) : [];
-      const missingFrameworks = missingLoadedFrameworks(graph.loads, baseFrameworks, metal, compat.inputs.store?.L);
-      if (missingFrameworks.length) refuse(`the base archive lacks frameworks this bake loads (${missingFrameworks.join(', ')})`);
+      const changedFrameworks = changedLoadedFrameworks(graph.loads, baseFrameworks, metal, compat.inputs.store?.L);
+      if (changedFrameworks.length) refuse(`the selected capability frameworks changed (${changedFrameworks.join(', ')})`);
       const filter = svgFilterLibrary(SDK_NAME, compiledTargets(app, trust).ios, resolve(work, svgFilterLibraryName));
       if (filter && (!existsSync(resolve(base, svgFilterLibraryName)) || !readFileSync(filter).equals(readFileSync(resolve(base, svgFilterLibraryName)))))
         refuse('the base archive lacks the matching SVG filter Metal library');

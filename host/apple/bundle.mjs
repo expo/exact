@@ -2,6 +2,7 @@ import { writePrivacyManifest } from './privacy.mjs';
 // Apple bundle assembly. The build owns compilation and artifact publication.
 // @ref LLP 1126 D2/D8 — an extension is packaged inside its app's cohort.
 import { refuse } from '../../scripts/repack-refusal.mjs';
+import { installedAppleTools } from './repack-recipe.mjs';
 import { assertImageInventory, bundleImages, sealHostInputs } from './repack-inputs.mjs';
 import { machOType } from './assets.mjs';
 import { packageActivityArm, assertActivityRefusals } from './activities.mjs';
@@ -443,6 +444,7 @@ export function assembleIOS({compileStarted, intents, shared, library, moduleLib
       const names = [...looseArms.filter(([has]) => has).map(a => a[3]), ...(hasSvg ? ['ExactSvg'] : []), ...(canvasGpuBuilt ? ['ExactCanvasGpu'] : []),
         ...(modulesBuilt ? ['ExactModules'] : []), ...moduleLibraries.map(lib => basename(lib.placed, '.framework')), ...[...serviceDylibs, ...packageLibraries].map(p => p.framework),
         ...(shared ? ['ExactCore', 'ExactWidgetReload'] : []), ...(shared && activityEntries(app).length ? ['ExactActivity'] : [])];
+      buildReceipt.appleInputs.toolDigest = installedAppleTools(sdk, compileStarted);
       sealHostInputs(buildReceipt.appleInputs, compileStarted);
       buildReceipt.appleInputs.images = bundleImages(executable, names, !!shared);
       assertImageInventory(assembled, buildReceipt.appleInputs.images, machOType);

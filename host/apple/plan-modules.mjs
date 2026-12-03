@@ -4,11 +4,11 @@ export function planArms(carries, { ios, tv, metal }) {
     hasMidi: !tv && carries('midi'), hasSvg: carries('svg'), canvasGpu: metal && carries('canvas'), hasListen: !ios && carries('listen') };
 }
 
-export function missingLoadedFrameworks(loads, baseFrameworks, metal, level) {
+export function changedLoadedFrameworks(loads, baseFrameworks, metal, level) {
   const arms = planArms(module => level !== '0' || !Array.isArray(loads) || loads.includes(module), { ios: true, tv: false, metal });
   const frameworks = { hasWeb: 'ExactWeb', hasVideo: 'ExactVideo', hasSound: 'ExactSound', hasMidi: 'ExactMIDI', hasSvg: 'ExactSvg', canvasGpu: 'ExactCanvasGpu' };
-  return Object.entries(frameworks).filter(([arm]) => arms[arm]).map(([, name]) => name + '.framework')
-    .filter(framework => !baseFrameworks.includes(framework));
+  return Object.entries(frameworks).filter(([arm, name]) => arms[arm] !== baseFrameworks.includes(name + '.framework'))
+    .map(([, name]) => name + '.framework');
 }
 
 export function checkPlaybackModes(manifest, graph) {

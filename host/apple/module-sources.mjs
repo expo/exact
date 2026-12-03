@@ -3,8 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeSwiftNames } from '../../scripts/forma-names.mjs';
-import { isPathSensitive } from './arms.mjs';
-import { refuse } from '../../scripts/repack-refusal.mjs';
+import { assertRepackSource } from './repack-inputs.mjs';
 import { appleConfig, packageAdapter, composedModule, moduleSeam } from './compose.mjs';
 import { writeDataKeys } from './data-keys.mjs';
 
@@ -43,11 +42,14 @@ export function moduleCompilationSources({ app, ios, tv, release, extensions, mo
   return { packageCopies, packageSources, moduleSources, seam, packages };
 }
 
-export function moduleSourceDigest({ moduleSources, packageSources, packages }) {
+export function moduleSourceDigest({ moduleSources, packageSources, packages, packageCopies = [] }) {
   const files = [...moduleSources, ...packageSources];
+  const generated = new Set(packageCopies.flat());
   const sources = files.map(file => {
     const bytes = readFileSync(file);
-    if (isPathSensitive(bytes.toString())) refuse(`Swift source ${basename(file)} embeds its compile path`);
+    // Package copies start with one source location supplied by this builder.
+    const source = bytes.toString();
+    assertRepackSource(file, generated.has(file) ? source.slice(source.indexOf('\n') + 1) : source);
     return createHash('sha256').update(bytes).digest('hex');
   });
   return createHash('sha256').update(JSON.stringify([sources, packages.map(packageAdapter)])).digest('hex');

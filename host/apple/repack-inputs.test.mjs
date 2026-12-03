@@ -2,12 +2,13 @@ import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
+import { appleToolDigest, buildRecipe } from './repack-recipe.mjs';
 import { RepackRefused } from '../../scripts/repack-refusal.mjs';
 import { machOType } from './assets.mjs';
 import { validateIOSArchive } from './bundle.mjs';
 import { moduleSourceDigest } from './module-sources.mjs';
-import { assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, sealHostInputs, linkerInputs, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
+import { compileRepackArm, assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, sealHostInputs, linkerInputs, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
 
 function fixture(run) {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-evidence-'));
@@ -30,6 +31,32 @@ test.skipIf(process.platform !== 'darwin')('Swift resolves Make-escaped module p
   expect(() => assertRepackIncludePaths(env)).toThrow('custom CPATH');
 }));
 
+test.skipIf(process.platform !== 'darwin')('a sound object records transitive headers and a service cannot reuse a library outside the SDK', async () => {
+  const root = resolve(import.meta.dir, '../..'), source = mkdtempSync(resolve(import.meta.dir, '.arm-input-'));
+  const output = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-arm-link-')));
+  try {
+    const sdk = execFileSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], { encoding: 'utf8' }).trim();
+    const target = ['-target', 'arm64-apple-ios17.0'];
+    const object = resolve(output, 'header.o'), header = resolve(source, 'nested.h'), swift = resolve(source, 'Arm.swift');
+    writeFileSync(header, '#define LIMIT 31\n');
+    writeFileSync(resolve(source, 'public.h'), '#include "nested.h"\n');
+    writeFileSync(resolve(source, 'header.c'), '#include "public.h"\nint limit(void) { return LIMIT; }\n');
+    execFileSync('xcrun', ['--sdk', 'iphoneos', 'clang', ...target, '-MD', '-MF', object + '.d', '-c', resolve(source, 'header.c'), '-o', object]);
+    writeFileSync(swift, '@_silgen_name("limit") func limit() -> Int32\npublic func orderLimit() -> Int32 { limit() }');
+    const state = { files: {}, targets: {} };
+    const compile = (name, link) => {
+      const built = resolve(output, name + '.dylib');
+      return compileRepackArm({ state, sdk, sources: [swift], directory: resolve(output, name), built, beside: [],
+        args: ['--sdk', 'iphoneos', 'swiftc', '-parse-as-library', '-emit-library', '-sdk', sdk, ...target, swift, ...link, '-o', built],
+        startApple: (cmd, args) => ({ done: () => execFileSync(cmd, args) }) });
+    };
+    await compile('Sound', [object]);
+    expect(Object.hasOwn(state.files, relative(root, header))).toBe(true);
+    execFileSync('xcrun', ['libtool', '-static', '-o', resolve(output, 'libFixture.a'), object]);
+    await expect(compile('Service', ['-L', output, '-lFixture'])).rejects.toThrow('untracked arm link input');
+  } finally { rmSync(source, { recursive: true, force: true }); rmSync(output, { recursive: true, force: true }); }
+}, 60_000);
+
 test('a custom Cargo cfg, profile, linker or build-script environment requires a full archive', () => fixture(dir => {
   const project = resolve(dir, 'project/shell'), config = resolve(dir, 'project/.cargo');
   mkdirSync(project, { recursive: true });
@@ -46,6 +73,33 @@ test('a custom Cargo cfg, profile, linker or build-script environment requires a
   }
   rmSync(resolve(config, 'config.toml'));
   expect(() => cargoRepackConfiguration([project], { CARGO_ENCODED_RUSTFLAGS: '-Clink-arg=/other.a' }, dir)).toThrow(RepackRefused);
+}));
+
+test('the build recipe follows imports, re-exports and optional imports into scripts', () => fixture(dir => {
+  mkdirSync(resolve(dir, 'host/apple'), { recursive: true });
+  mkdirSync(resolve(dir, 'scripts'));
+  writeFileSync(resolve(dir, 'host/apple/build.mjs'), "export { flags } from './link.mjs'");
+  writeFileSync(resolve(dir, 'host/apple/link.mjs'), "import '../../scripts/flags'; export const flags = () => import('./optional.mjs')");
+  writeFileSync(resolve(dir, 'scripts/flags.ts'), "import '../host/apple/link.mjs'");
+  const closure = buildRecipe(dir);
+  expect(closure.files).toContain('scripts/flags.ts');
+  expect(closure.absent).toContain('host/apple/optional.mjs');
+  writeFileSync(resolve(dir, 'host/apple/optional.mjs'), 'export default true');
+  expect(buildRecipe(dir).files).toContain('host/apple/optional.mjs');
+}));
+
+test('the same SDK and compiler versions cannot hide different header, linker stub or tool bytes', () => fixture(dir => {
+  const sdk = resolve(dir, 'SDK'), tool = resolve(dir, 'swiftc');
+  mkdirSync(sdk);
+  const inputs = [resolve(sdk, 'Store.h'), resolve(sdk, 'Store.tbd'), tool];
+  for (const path of inputs) writeFileSync(path, 'original');
+  const signature = () => appleToolDigest(sdk, [tool]), initial = signature();
+  for (const path of inputs) {
+    writeFileSync(path, 'modified');
+    expect(signature()).not.toBe(initial);
+    writeFileSync(path, 'original');
+    expect(signature()).toBe(initial);
+  }
 }));
 
 test('a different Swift compiler or SDK cannot restamp an existing executable', () => {
@@ -80,6 +134,10 @@ test('an app module using a staged file path or a different generated package ad
   const file = resolve(dir, 'Module.swift'), sources = { moduleSources: [file], packageSources: [] };
   writeFileSync(file, 'let name = #filePath');
   expect(() => moduleSourceDigest({ ...sources, packages: [] })).toThrow(RepackRefused);
+  for (const body of ['#sourceLocation(file: "Store.swift", line: 1)\n#sourceLocation()\nlet name = #filePath', '#sourceLocation(file: "Store.swift", line: 1)\nlet value = 1']) {
+    writeFileSync(file, body);
+    expect(() => moduleSourceDigest({ ...sources, packages: [] })).toThrow(RepackRefused);
+  }
   writeFileSync(file, 'let name = "Guest"');
   expect(moduleSourceDigest({ ...sources, packages: [{ className: 'First' }] }))
     .not.toBe(moduleSourceDigest({ ...sources, packages: [{ className: 'Second' }] }));
@@ -97,7 +155,14 @@ test('the final link selects capability and header dependencies and rejects an u
   writeFileSync(resolve(app, 'ExactIOS-OutputFileMap.json'), JSON.stringify({ [main]: { object: resolve(app, 'main.o') } }));
   writeFileSync(resolve(capability, 'ExactMarkdown-primary.d'), `cap.o: ${markdown} ${resolve(root, header)}\n`);
   const final = resolve(app, 'ExactIOS_dependency_info.dat');
-  const record = name => writeFileSync(final, Buffer.from(`\x10${resolve(app, 'main.o')}\0\x10${resolve(bin, name)}\0`));
+  const absent = '/usr/local/lib/ExactMissingFixture.dylib';
+  const c = resolve(build, 'CExactLaunch-t.build/Objects-normal/arm64');
+  mkdirSync(c, { recursive: true });
+  const link = (inputs, output) => '\0ld\0' + inputs.map(path => '\x10' + path + '\0').join('') + '\x40' + output + '\0';
+  writeFileSync(resolve(c, 'CExactLaunch_dependency_info.dat'), link(['launch.o', 'second.o'].map(name => resolve(c, name)), resolve(bin, 'CExactLaunch.o')));
+  for (const [name, file] of [['launch', header], ['second', 'host/apple/include/exact_notifications.h']])
+    writeFileSync(resolve(c, name + '.d'), `object: ${resolve(root, file)}\n`);
+  const record = name => writeFileSync(final, link([resolve(app, 'main.o'), resolve(bin, 'CExactLaunch.o'), resolve(bin, name)], resolve(bin, 'ExactIOS')).replace('\x40', '\x11' + absent + '\0\x40'));
   const collect = () => {
     const state = { files: {}, targets: {} };
     swiftProductInputs(state, { bin, product: 'ExactIOS', sdk });
@@ -108,6 +173,18 @@ test('the final link selects capability and header dependencies and rejects an u
   const receipt = collect();
   checkHostInputs(receipt);
   expect(receipt.targets['host/apple/Sources/ExactMarkdown']).toBeDefined();
+  expect(receipt.files['host/apple/include/exact_notifications.h']).toBeDefined();
+  expect(receipt.absentLinkInputs[absent]).toBe(true);
+  if (statSync('/Library/Frameworks', { throwIfNoEntry: false })) {
+    receipt.absentLinkInputs['/Library/Frameworks'] = true;
+    expect(() => checkHostInputs(receipt)).toThrow('linker search now finds');
+    delete receipt.absentLinkInputs['/Library/Frameworks'];
+  }
+  expect(receipt.files['host/apple/link.mjs']).toBeDefined();
+  const linkDigest = receipt.files['host/apple/link.mjs'];
+  receipt.files['host/apple/link.mjs'] = 'other frameworks';
+  expect(() => checkHostInputs(receipt)).toThrow('host/apple/link.mjs');
+  receipt.files['host/apple/link.mjs'] = linkDigest;
   receipt.files[header] = 'different';
   expect(() => checkHostInputs(receipt)).toThrow(header);
   record('NewCapability.o');
@@ -153,6 +230,8 @@ test.skipIf(process.platform !== 'darwin')('a base receipt cannot attest Swift e
 
 test('a partial linker dependency record cannot authorize a repack', () => fixture(dir => {
   const file = resolve(dir, 'link.dat');
+  writeFileSync(file, Buffer.from('\0ld\0\x10/lib/libStore.tbd\0'));
+  expect(() => linkerInputs(file)).toThrow(RepackRefused);
   writeFileSync(file, Buffer.from([0x10, 0x61]));
   expect(() => linkerInputs(file)).toThrow(RepackRefused);
   writeFileSync(file, Buffer.from([0x10, 0x61, 0, 0x34, 0x62, 0]));

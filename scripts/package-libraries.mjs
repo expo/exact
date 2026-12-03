@@ -158,11 +158,12 @@ export function fetchLibrary(lib, { cache = LIBRARY_CACHE, log = (line) => conso
 }
 
 /** The view's tree: each path, link target and file's bytes under `root`, for comparing two layouts. */
-function treeDigest(root) {
+function treeDigest(root, inspect) {
   const hash = createHash('sha256');
   const walk = (dir) => {
     for (const name of readdirSync(dir).sort()) {
       const path = join(dir, name), at = relative(root, path), info = lstatSync(path);
+      inspect?.(path, info);
       if (info.isSymbolicLink()) hash.update(JSON.stringify(['link', at, readlinkSync(path)]));
       else if (info.isDirectory()) { hash.update(JSON.stringify(['directory', at])); walk(path); }
       else if (info.isFile()) hash.update(JSON.stringify(['file', at, digest(readFileSync(path))]));
@@ -171,6 +172,13 @@ function treeDigest(root) {
   };
   walk(root);
   return hash.digest('hex');
+}
+
+/** Hash the SDK tree, including the contents reached by its internal links. */
+export function enclosedTreeDigest(dir, inspect) {
+  const escaped = escapingLink(dir);
+  if (escaped) refuse(`a toolchain input leaves its tree (${escaped})`);
+  return treeDigest(dir, inspect);
 }
 
 /** A repack can reuse only the exact device slice, with every link resolved inside the stamped tree,

@@ -5,7 +5,7 @@ import { basename, dirname, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { compilerPaths, watchLinkTrace } from '../../scripts/cargo-dep-info.mjs';
 import { refuse } from '../../scripts/repack-refusal.mjs';
-import { isPathSensitive } from './arms.mjs';
+import { buildRecipe } from './repack-recipe.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const root = realpathSync(resolve(import.meta.dir, '../..'));
@@ -71,16 +71,20 @@ export function assertAppleBuildTools(base, swift, current, info) {
 // an input and 0x11 an unsuccessful lookup. The latter can resolve on another build.
 export function linkerInputs(path) {
   const bytes = expectedFile(path), inputs = [], missing = [];
+  let version, output;
   for (let offset = 0; offset < bytes.length;) {
     const op = bytes[offset++], end = bytes.indexOf(0, offset);
     if (end < 0 || ![0, 0x10, 0x11, 0x40].includes(op)) refuse('unrecognized Apple linker dependency record');
     const value = bytes.toString('utf8', offset, end);
+    if (!value || output || (!version && op !== 0) || (version && op === 0)) refuse('incomplete Apple linker dependency record');
+    if (op === 0) version = value;
+    if (op === 0x40) output = value;
     if (op === 0x10) inputs.push(value);
     if (op === 0x11) missing.push(value);
     offset = end + 1;
   }
-  if (!inputs.length) refuse('the Apple linker recorded no inputs');
-  return { inputs, missing };
+  if (!inputs.length || !output) refuse('incomplete Apple linker dependency record');
+  return { inputs, missing, output };
 }
 
 function hostInput(state, path) {
@@ -117,6 +121,7 @@ export function sealHostInputs(state, since, checkout = root) {
     if (!inside(checkout, target) || links.some(([link]) => lstatSync(link).ctimeMs >= since))
       refuse(`untracked or changed native compiler input link: ${path}`);
   }
+  checkAbsentLinkInputs(state);
   for (const name of Object.keys(state.files)) {
     const path = resolve(checkout, name);
     state.files[name] = hash(expectedFile(path));
@@ -127,10 +132,11 @@ export function sealHostInputs(state, since, checkout = root) {
 
 export function checkHostInputs(state) {
   if (!state || !Object.keys(state.files ?? {}).length || !Object.keys(state.targets ?? {}).length) refuse('missing Apple compiler inputs');
-  for (const name of Object.keys(state.absentFrameworks ?? {})) {
-    const path = resolve('/Library/Frameworks', name);
-    if (!inside('/Library/Frameworks', path) || existsSync(path)) refuse(`linker search now finds ${name}`);
-  }
+  if (!state.absentRecipe) refuse('the production base has no build recipe closure');
+  const recipe = buildRecipe(root);
+  if (JSON.stringify(state.absentRecipe) !== JSON.stringify(recipe.absent) || recipe.files.some(name => !Object.hasOwn(state.files, name)))
+    refuse('the imported build recipe changed');
+  checkAbsentLinkInputs(state);
   for (const [name, digest] of Object.entries(state.files)) {
     const path = resolve(root, name);
     if (!inside(root, path) || hash(expectedFile(path)) !== digest) refuse(`native compiler input changed: ${name}`);
@@ -142,12 +148,19 @@ export function checkHostInputs(state) {
 }
 
 const systemPath = (file, developer) => inside(developer, file) || inside('/System/Library', file) || inside('/usr/lib', file);
+const localLinkRoots = ['/Library/Frameworks', '/usr/local/lib'];
+export function checkAbsentLinkInputs(state) {
+  for (const path of Object.keys(state.absentLinkInputs ?? {})) {
+    if (!localLinkRoots.some(dir => inside(dir, path)) || existsSync(path)) refuse(`linker search now finds ${path}`);
+  }
+}
+
 function linkedFiles(state, record, developer, generatedDirectories) {
   const { inputs, missing } = linkerInputs(record);
   for (const path of missing) {
     if (systemPath(path, developer) || generatedDirectories.some(dir => inside(dir, path))) continue;
-    if (!inside('/Library/Frameworks', path)) refuse(`untracked linker search directory for ${path}`);
-    (state.absentFrameworks ??= {})[relative('/Library/Frameworks', path)] = true;
+    if (!localLinkRoots.some(dir => inside(dir, path))) refuse(`untracked linker search directory for ${path}`);
+    (state.absentLinkInputs ??= {})[path] = true;
   }
   return inputs;
 }
@@ -203,9 +216,21 @@ export function swiftProductInputs(state, { bin, product, sdk, linked = [], laun
   }
   function inspectModule(module) {
     if (inspected.has(module)) return;
-    const dep = records.find(f => f.endsWith('/' + module + '-primary.d') || (module === 'CExactLaunch' && f.endsWith('/launch.d')));
-    if (!dep) refuse(`the linked module ${module} has no compiler dependency output`);
     inspected.add(module);
+    if (module === 'CExactLaunch') {
+      const record = records.find(f => f.endsWith('/CExactLaunch_dependency_info.dat'));
+      if (!record) refuse('missing CExactLaunch link record');
+      const list = resolve(dirname(record), 'CExactLaunch.LinkFileList');
+      const objects = linkedFiles(state, record, developer, [scratch]).filter(path => path !== list);
+      if (!objects.length) refuse('missing CExactLaunch objects');
+      for (const object of objects) {
+        if (!inside(dirname(record), object) || !object.endsWith('.o')) refuse('unknown CExactLaunch link input');
+        compilerReads(state, object.slice(0, -2) + '.d', { scratch, developer, generated, visited, imported });
+      }
+      return;
+    }
+    const dep = records.find(f => f.endsWith('/' + module + '-primary.d'));
+    if (!dep) refuse(`the linked module ${module} has no compiler dependency output`);
     compilerReads(state, dep, { scratch, developer, generated, visited, imported });
   }
   function inspectLink(record, localObjects = new Set()) {
@@ -218,8 +243,11 @@ export function swiftProductInputs(state, { bin, product, sdk, linked = [], laun
       hostInput(state, file);
     }
   }
-  for (const recipe of ['Package.swift', 'build.mjs', 'widgets.mjs', 'compose.mjs', 'arms.mjs', 'launch-parts.mjs', 'module-sources.mjs', 'intents.mjs'])
-    hostInput(state, resolve(root, 'host/apple', recipe));
+  if (!state.absentRecipe) {
+    const recipe = buildRecipe(root);
+    state.absentRecipe = recipe.absent;
+    for (const name of recipe.files) hostInput(state, resolve(root, name));
+  }
   if (name === 'ExactCore') inspectLink(final);
   else {
     const outputs = JSON.parse(expectedFile(resolve(dirname(final), name + '-OutputFileMap.json')));
@@ -238,7 +266,7 @@ export function swiftProductInputs(state, { bin, product, sdk, linked = [], laun
 
 /** An ambient search root can change even a conditional Swift import that previously found no module. */
 export function assertRepackIncludePaths(env) {
-  for (const name of ['CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'OBJC_INCLUDE_PATH', 'OBJCPLUS_INCLUDE_PATH']) {
+  for (const name of ['EXACT_LAUNCH_PARTS', 'EXACT_LAUNCH_PARTS_TARGET', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'OBJC_INCLUDE_PATH', 'OBJCPLUS_INCLUDE_PATH']) {
     if (env[name]) refuse(`custom ${name} requires a full archive`);
   }
 }
@@ -276,6 +304,33 @@ export function assertModuleDependencies(map, sdk, sources, stagedDirectories) {
   }
 }
 
+/** A reusable arm links from fresh objects whose compiler and linker records belong to this invocation. */
+export async function compileRepackArm({ state, args, sources, staged, sdk, directory, built, startApple, beside, prepare }) {
+  if (prepare) await prepare();
+  const developer = realpathSync(sdk).split('/Platforms/')[0];
+  const objects = args.filter(arg => arg.endsWith('.o'));
+  const swift = sources.filter(file => file.endsWith('.swift'));
+  const map = moduleDependencyMap(directory, swift);
+  const record = resolve(directory, 'link.dat');
+  const step = startApple('xcrun', [...args, '-emit-dependencies', '-output-file-map', resolve(directory, 'outputs.json'),
+    '-Xlinker', '-dependency_info', '-Xlinker', record], resolve(directory, 'compile.log'));
+  beside.push(step);
+  await step.done();
+  const own = new Set(staged ? swift.map(file => realpathSync(file)) : []);
+  const inputs = [...objects.map(object => object + '.d'), ...Object.values(map).map(row => row.dependencies)];
+  for (const dep of inputs) {
+    for (const path of appleCompilerPaths(expectedFile(dep).toString())) {
+      if (!systemPath(path, developer) && !own.has(realpathSync(path))) hostInput(state, realpathSync(path));
+    }
+  }
+  const linked = new Set([...objects, ...Object.values(map).map(row => row.object)].map(file => realpathSync(file)));
+  for (const path of linkedFiles(state, record, developer, [directory, dirname(built)])) {
+    if (systemPath(path, developer)) continue;
+    if (!linked.delete(realpathSync(path))) refuse(`untracked arm link input ${path}`);
+  }
+  if (linked.size) refuse('the arm link does not account for its compiled objects');
+}
+
 export function widgetDependencyArgs(directory, sources, wholeModule) {
   moduleDependencyMap(directory, wholeModule ? [''] : sources);
   return ['-emit-executable', '-emit-module', '-emit-module-path', resolve(directory, 'ExactWidgets.swiftmodule'), '-emit-dependencies', '-output-file-map', resolve(directory, 'outputs.json'), '-Xlinker', '-dependency_info', '-Xlinker', resolve(directory, 'link.dat')];
@@ -297,8 +352,12 @@ export function widgetInputs(state, directory, sdk, generated, shared) {
   if (objects.size) refuse('the widget link does not account for its compiled objects');
 }
 
+export function assertRepackSource(file, source) {
+  if (/#(?:file(?:Path)?\b|sourceLocation\b)/.test(source)) refuse(`Swift source ${basename(file)} embeds its compile path`);
+}
+
 export function assertPathIndependent(files) {
-  for (const file of files) if (isPathSensitive(readFileSync(file, 'utf8'))) refuse(`Swift source ${basename(file)} embeds its compile path`);
+  for (const file of files) assertRepackSource(file, readFileSync(file, 'utf8'));
 }
 
 /** Every Mach-O shipped in a reusable base must have a producer with evidence.

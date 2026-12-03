@@ -256,7 +256,12 @@ export function addCargoLinkInputs(message, libraryCache, add, productionRepack)
     const path = raw.replace(/^native=/, ''), dir = resolve(path);
     if (productionRepack && !isAbsolute(path)) refuse(`production repack cannot account for Cargo link search path ${raw} from ${message.package_id}; build a full archive`);
     if (productionRepack || under(resolve(message.out_dir), dir)) {
-      const files = readdirSync(dir).sort();
+      let files;
+      try { files = readdirSync(dir).sort(); }
+      catch (error) {
+        if (productionRepack && ['ENOENT', 'ENOTDIR'].includes(error.code)) refuse(`missing Cargo link search directory ${dir}; build a full archive`);
+        throw error;
+      }
       if (productionRepack && files.some(name => name.endsWith('.framework'))) refuse(`production repack cannot account for a framework in Cargo link search path ${raw}; build a full archive`);
       const libraries = files.filter(name => /\.(a|o|dylib|so|lib|obj|dll|tbd)$/.test(name));
       for (const name of libraries) {

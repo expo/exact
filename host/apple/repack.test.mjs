@@ -1,4 +1,4 @@
-import { checkPlaybackModes, missingLoadedFrameworks } from './plan-modules.mjs';
+import { checkPlaybackModes, changedLoadedFrameworks } from './plan-modules.mjs';
 import { expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -9,7 +9,7 @@ import { frameworkInfo, plistFile } from './assets.mjs';
 import { EXTENSION_KINDS } from './extensions.mjs';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { nativeExtras, repackBase, repackFrameworkInputs, stageRepackFrameworks, requireLinkedPlan, reservedPlan } from './native-extras.mjs';
 import { xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
 import { writeLaunchParts } from './launch-parts.mjs';
@@ -33,6 +33,12 @@ test.skipIf(process.platform !== 'darwin')('production archives repack Live Acti
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const key = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
     manifest.deploy = { store: { ios: 'A' }, signing: { key: 'fixture', keys: { fixture: key } } };
+    manifest.launch = ['fixture'];
+    for (const [name, source] of [['apple/launch/Entry.swift', 'enum FixtureLaunch {}'], ['apple/service/Service.swift', 'public func fixtureService() -> Int { 47 }'], ['web/service.js', 'export default {}']]) {
+      const path = resolve(app, 'modules/fixture', name);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, source);
+    }
     manifest.icons = [{ src: 'assets/icon.png', sizes: '1024x1024', type: 'image/png' }];
     const originalId = manifest.app.id, targetId = 'com.example.repacked-activity';
     manifest.host.ios.associatedDomains = ['applinks:before.example.invalid'];
@@ -87,15 +93,20 @@ let exactModule: ExactModule.Type = FixtureModule.self
 
     const base = resolve(dir, 'base.ipa'), output = resolve(dir, 'repacked.ipa');
     const archiveArgs = ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', app];
-    updateEnv.CPATH = dir;
-    for (const args of [archiveArgs, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, app]]) {
-      const customInclude = command(process.execPath, args);
-      expect(customInclude.status).toBe(3);
-      expect(customInclude.stderr).toContain('custom CPATH');
+    for (const key of ['CPATH', 'EXACT_LAUNCH_PARTS']) {
+      updateEnv[key] = dir;
+      for (const args of [archiveArgs, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, app]]) {
+        const inherited = command(process.execPath, args);
+        expect(inherited.status).toBe(3);
+        expect(inherited.stderr).toContain('custom ' + key);
+      }
+      delete updateEnv[key];
     }
-    delete updateEnv.CPATH;
     run(process.execPath, archiveArgs);
     const { appleInputs } = JSON.parse(readFileSync(resolve(dir, 'base.receipt.json'))).build;
+    for (const file of ['host/apple/link.mjs', 'scripts/cargo-dep-info.mjs', 'host/apple/soundarm/sound_render.h'])
+      expect(appleInputs.files[file]).toMatch(/^[a-f0-9]{64}$/);
+    expect(appleInputs.images).toContain('Frameworks/ExactFixtureService.framework/ExactFixtureService');
     expect(appleInputs.files['host/apple/include/exact_canvas.h']).toMatch(/^[a-f0-9]{64}$/);
     expect(appleInputs.targets['host/apple/Sources/ExactHeavyLeaves']).toBeDefined();
     expect(appleInputs.targets['host/apple/Sources/ExactSnapshot']).toBeDefined();
@@ -331,11 +342,12 @@ test('verifyBakedBytecode verifies __exact_hbc against compat.json and embedded 
 });
 
 test('a production repack needs the frameworks the full build selects for the plan and Metal toolchain', () => {
-  expect(missingLoadedFrameworks([], [], true, '0')).toEqual([]);
-  expect(missingLoadedFrameworks(['svg', 'video'], ['ExactSvg.framework'], true, '0')).toEqual(['ExactVideo.framework']);
-  expect(missingLoadedFrameworks(['canvas'], [], false, '0')).toEqual([]);
-  expect(missingLoadedFrameworks(['canvas'], [], true, '0')).toEqual(['ExactCanvasGpu.framework']);
-  expect(missingLoadedFrameworks([], [], false, 'A')).toEqual(['ExactWeb.framework', 'ExactVideo.framework', 'ExactSound.framework', 'ExactMIDI.framework', 'ExactSvg.framework']);
+  expect(changedLoadedFrameworks([], ['FixtureVendor.framework', 'ExactVideo.framework'], true, '0')).toEqual(['ExactVideo.framework']);
+  expect(changedLoadedFrameworks([], [], true, '0')).toEqual([]);
+  expect(changedLoadedFrameworks(['svg', 'video'], ['ExactSvg.framework'], true, '0')).toEqual(['ExactVideo.framework']);
+  expect(changedLoadedFrameworks(['canvas'], [], false, '0')).toEqual([]);
+  expect(changedLoadedFrameworks(['canvas'], [], true, '0')).toEqual(['ExactCanvasGpu.framework']);
+  expect(changedLoadedFrameworks([], [], false, 'A')).toEqual(['ExactWeb.framework', 'ExactVideo.framework', 'ExactSound.framework', 'ExactMIDI.framework', 'ExactSvg.framework']);
 });
 
 test('background playback and lock-screen media need the same audio session and mode on both archive paths', () => {

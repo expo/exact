@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { assertRepackIncludePaths, compileRepackModule, assertPathIndependent, cargoRepackConfiguration, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
+import { assertRepackIncludePaths, compileRepackArm, compileRepackModule, assertPathIndependent, cargoRepackConfiguration, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
 import { moduleCompilationSources, moduleSourceDigest } from './module-sources.mjs';
 import { writePrivacyManifest } from './privacy.mjs';
 import { writeAppleBatchReader } from '../../kernel/build/apple-batch.mjs';
@@ -974,15 +974,7 @@ async function main(args, lockHeld = false) {
     return;
   }
   const t1 = Date.now(); buildStep('swift');
-  // Host module reach (LLP 1047 D1):
-  // a production binary at store level 0 runs the plan it was baked with and
-  // no other, so a module that plan cannot reach is neither compiled nor
-  // bundled. The canvas module alone is 3.9 MB of every bundle. Any other
-  // build carries all four: a development plan or a later bundle may reach
-  // one. Nothing is refused for a module left out: each loader says by name
-  // that its module is absent, and a canvas then draws with Core Graphics.
-  // @ref LLP 1098 D8 — the lock screen and Control Center show only a non-mixable playback session's media, and the audio
-  // stops at the lock without the background mode: an app that claims the media session states both.
+  // At store level 0 only the embedded plan runs. An updating app can reach other capabilities after an update.
   if (ios && !tv) checkPlaybackModes(app.manifest, buildReceipt.graph);
   const leftOut = settled && !embedOnly ? ['canvas', 'svg', 'video', 'web', 'sound', 'midi', 'listen'].filter((module) => !reaches.includes(module)) : [];
   if (leftOut.length) console.log(`host/apple: the plan cannot change (production, store level 0) and reaches no ${leftOut.join(', ')} module: left out of this build`);
@@ -1053,11 +1045,14 @@ async function main(args, lockHeld = false) {
   // Where a module's Swift packages compile (LLP 1133.001 D5), this build's own: an arm's key names it `<packages>`.
   const packageDir = resolve(webBuildDir, 'packages');
   const packageTargets = new Map([[packageDir, [sdkName, ios ? ['-target', moduleTripleFor(app, true, device, tv), '-sdk', sdk] : ['-target', moduleTripleFor(app, false)]]]]);
-  const hostArmInputs = {};
   const armKeyOptions = (built, extra = '') => ({ built, snapshot, packageDir, packageDirs: [...packageTargets.keys()], linkRoot, swiftc, extra, root, appDir: app.dir, swiftRootDir: swiftRoot(app) });
   const arm = (args, source, built, extra = '', own = false, optional = false, prepare = null) => { // optional: placing a failed one answers its log's path
-    args = armArgs(args, built); const sources = [].concat(source), key = armSourceKey(args, sources, armKeyOptions(built, extra));
-    if (productionBase && !own) for (const file of sources) hostArmInputs[relative(pkg, file)] = createHash('sha256').update(readFileSync(file)).digest('hex');
+    args = armArgs(args, built); const sources = [].concat(source);
+    if (productionBase && !optional) {
+      const task = compileRepackArm({ state: appleInputs, args, sources, staged: own, sdk, directory: built + '.inputs', built, startApple, beside, prepare });
+      task.catch(() => {}); background.push(task); return () => task;
+    }
+    const key = armSourceKey(args, sources, armKeyOptions(built, extra));
     const dir = resolve(own ? linkRoot : packagesRoot, 'arms'), cached = resolve(dir, `${key}-${basename(built)}`);
     const symbols = args.includes('-g'), cachedImage = symbols ? resolve(cached, basename(built)) : cached;
     try { const now = new Date(); utimesSync(cached, now, now); copyArm(cachedImage, built, symbols); return Object.assign(async () => true, { cached }); } catch {} // none, or evicted meanwhile
@@ -1090,10 +1085,10 @@ async function main(args, lockHeld = false) {
   const soundBuilt = resolve(webBuildDir, soundLoadName);
   if (hasSound) {
     const sound = (f) => resolve(root, 'host/apple/soundarm', f), triple = webArgs[webArgs.indexOf('-target') + 1], flags = ['-O2', '-fobjc-arc', '-fobjc-arc-exceptions'];
-    const soundFiles = ['sound_mixer.c', 'sound_render.c', 'sound_engine.m'].map((file) => ({ file, object: resolve(packagesRoot, 'arms', `${file.replace('.', '-')}-${createHash('sha256').update(readFileSync(sound(file))).update(readFileSync(sound('sound_render.h'))).update(readFileSync(sound('sound_mixer.h'))).update(`${triple} ${sdk} ${flags.join(' ')} ${swiftc}`).digest('hex').slice(0, 16)}.o`) }));
+    const soundFiles = ['sound_mixer.c', 'sound_render.c', 'sound_engine.m'].map((file) => ({ file, object: productionBase ? resolve(webBuildDir, file + '.o') : resolve(packagesRoot, 'arms', `${file.replace('.', '-')}-${createHash('sha256').update(readFileSync(sound(file))).update(readFileSync(sound('sound_render.h'))).update(readFileSync(sound('sound_mixer.h'))).update(`${triple} ${sdk} ${flags.join(' ')} ${swiftc}`).digest('hex').slice(0, 16)}.o`) }));
     const prepareSound = () => Promise.all(soundFiles.filter(({ object }) => !existsSync(object)).map(({ file, object }) => {
       mkdirSync(dirname(object), { recursive: true }); const tmp = `${object}.${process.pid}.tmp`;
-      const log = resolve(webBuildDir, `sound-${file}.log`), compile = startApple('xcrun', ['--sdk', sdkName, 'clang', '-c', ...flags, '-target', triple, sound(file), '-o', tmp], log);
+      const log = resolve(webBuildDir, `sound-${file}.log`), compile = startApple('xcrun', ['--sdk', sdkName, 'clang', '-c', ...flags, ...(productionBase ? ['-MD', '-MF', object + '.d'] : []), '-target', triple, sound(file), '-o', tmp], log);
       beside.push(compile); return compile.done().then(() => renameSync(tmp, object));
     }));
     const soundArgs = [...ownArgs(webArgs).map(value => value === 'ExactWebArm' ? 'ExactSoundArm' : value === resolve(root, 'host/apple/webarm/WebArm.swift') ? sound('SoundArm.swift') : value === webBuilt ? soundBuilt : value === 'WebKit' ? 'AVFoundation' : value), '-import-objc-header', sound('sound_render.h'), ...soundFiles.map(s => s.object)];
@@ -1360,7 +1355,7 @@ async function main(args, lockHeld = false) {
     return;
   }
   // An app with widgets fits its plan into its own ExactCore (`reserve`), and a repack keeps its extension's binary.
-  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null, { release: production || distribution, compat: bakedCompat, launchPartsDir, launchSelection: launchMods, services: serviceDylibs }), productionBase ? { productionRepack: true, appleInputs, compiledRust, hostArmInputs } : {});
+  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null, { release: production || distribution, compat: bakedCompat, launchPartsDir, launchSelection: launchMods, services: serviceDylibs }), productionBase ? { productionRepack: true, appleInputs, compiledRust } : {});
   const { bundles, frameworkSymbols } = assembleIOS({compileStarted: t0, intents, shared, library, moduleLibraries, packageLibraries, packageResources, serviceDylibs, triple: iosTripleFor(app, device, tv, compiled.ios), app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null, notification: packaged.has('notifications') ? notification : null, watch: archiveWatchCompanion(app, packaged, device, tv)}, bundleTools);
   publishProducts();
   release();

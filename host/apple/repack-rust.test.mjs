@@ -50,6 +50,8 @@ test('production repack accounts for a static archive outside the Cargo output d
     expect(snapshot()).toEqual([Buffer.from('first')]);
     writeFileSync(archive, 'second');
     expect(snapshot()).toEqual([Buffer.from('second')]);
+    message.linked_paths = ['native=' + resolve(root, 'missing')];
+    expect(snapshot).toThrow('repack refused: missing Cargo link search directory');
     message.linked_paths = ['framework=' + root];
     expect(snapshot).toThrow('cannot account for Cargo link search path');
   } finally { rmSync(root, { recursive: true, force: true }); }

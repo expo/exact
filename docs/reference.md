@@ -2452,12 +2452,15 @@ that Cargo compiled. Production repack runs Cargo incrementally and compares the
 linked units, the app's static archive and any SVG or Canvas Rust frameworks.
 A cold Cargo cache can compile those units. The Swift host and extension are
 reused. The base records the Swift and Clang dependency files and linker inputs
-from the device build. Repack checks those inputs, the Swift compiler and SDK
-build, and the native images present in the bundle before signing.
+from the device build, including native sound objects and launch services.
+Repack checks the imported build scripts, compiler and linker binaries, SDK
+contents, and the set of capability frameworks before signing. If a library
+that was absent from a local linker search path appears, build a new base.
 Custom Cargo configuration that supplies flags, link inputs or environment,
-ambient C header search paths such as `CPATH`, app module imports outside the
-recorded inputs, package Objective-C, external Swift package binaries, native App Intents,
-and Swift modules that expose their staged file path require a full archive.
+inherited `EXACT_LAUNCH_PARTS` or C header search paths such as `CPATH`, app
+module imports outside the recorded inputs, package Objective-C, external Swift
+package binaries, native App Intents, and app Swift sources using `#sourceLocation`,
+`#file`, or `#filePath` require a full archive.
 An unsupported or incompatible base returns exit code 3.
 A Live Activity preview label can change with its bake. Changed native inputs, a compiled reference to the base
 app ID, or a different app privacy manifest require a full build.
