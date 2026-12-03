@@ -7754,6 +7754,11 @@ named in app.json's `rust.module.package` (Update Lab's `logic/`), which supplie
 `app.ts`, that crate also carries the data crate's `RUST_SOURCES`, which the web reads from the module:
 `exact_logic_abi::export_sources!(field_log_data::RUST_SOURCES);` beside its `export!`.
 
+The dev loop (`bun exact.mjs web`) builds the app's Rust module at a `web-dev` profile: opt-level 1, no
+whole-module LTO, 16 codegen units, incremental, and no `wasm-opt`. The module is larger than a production one and
+rebuilds faster. It carries a custom section, `exact.dev-module`, and a production build refuses a module that has
+it: give `--data` or `--plan` a build made without `--dev`.
+
 The crate sits beside app.json and joins the workspace exact2 generates: its `Cargo.toml` sets
 `package.workspace = "../.exact/shells"` and takes exact2's crates as workspace dependencies
 (`exact-runner.workspace = true`; `contract.workspace = true` for a build script). Any other crate of
