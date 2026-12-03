@@ -162,7 +162,9 @@ A `use` names one of three things:
 
 A library can supply components, shapes, functions, styles, keyframes and
 timelines. Its components may own resources and mutations using sources declared
-by its own package's module, with the app supplying the required grants. They may
+by its own package's module, and may `send` through a send that module
+declares once the component has `use`d that send, with the app supplying
+the required grants. They may
 also own tasks at bounded uses, or take data through props, `inject` and slots.
 Fonts it names are the app's to supply.
 Contract never imports JavaScript or TypeScript. Import cycles and unknown names
