@@ -575,24 +575,20 @@ fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
     );
 }
 
-/// @ref LLP 1123 D17 — the JS target writes the viewport meta once, from the first root's literal values, so it warns
-/// for a policy the first root binds and not for one it writes
+/// @ref LLP 1123 D17 — the JS target writes the viewport meta once, from the first root's literal values, so it refuses
+/// a policy the first root binds and builds one it writes
 #[test]
-fn a_viewport_policy_bound_on_the_first_root_is_warned_for() {
-    let warned = |root: &str| {
+fn a_viewport_policy_bound_on_the_first_root_is_refused() {
+    let built = |root: &str| {
         let source = format!("component App\n  state on = false\n  view\n    column {root}\n");
-        let out = emit(&source);
-        (out.warnings.iter())
-            .filter(|w| w.contains("writes the viewport meta once"))
-            .count()
+        crate::emit::emit(&contract::compile(&source).unwrap(), false, false).map(|_| ())
     };
-    assert_eq!(
-        warned("interactive-widget=(on ? \"overlays-content\" : \"resizes-visual\")"),
-        1
+    let refused =
+        built("interactive-widget=(on ? \"overlays-content\" : \"resizes-visual\")").unwrap_err();
+    assert!(
+        refused.contains("`interactive-widget` is bound on the first root"),
+        "{refused}"
     );
-    assert_eq!(warned("viewport-fit=(on ? \"cover\" : \"auto\")"), 1);
-    assert_eq!(
-        warned("viewport-fit=\"cover\" interactive-widget=\"resizes-content\""),
-        0
-    );
+    assert!(built("viewport-fit=(on ? \"cover\" : \"auto\")").is_err());
+    assert!(built("viewport-fit=\"cover\" interactive-widget=\"resizes-content\"").is_ok());
 }

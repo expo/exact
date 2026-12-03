@@ -29,9 +29,10 @@ component App
             text "Choose one"
 `;
 
-/** What the presented route is on the page at `/pick`, then whether Escape takes it away. `unsupported`: the browser
- * has neither the Popover API nor anchor positioning. `back`: the route is opened from `/` and the browser's Back takes
- * it away. */
+/** What the presented route is on the page at `/pick`, then whether Escape takes it away and leaves the page beneath it
+ * live. `unsupported`: the browser has neither the Popover API nor anchor positioning, and its selectors reject
+ * `:popover-open`, as an engine that lacks it does. `back`: the route is opened from `/` and the browser's Back takes it
+ * away. Navigation is the same glue on both web targets (`host/web/navigation`), so the JS target stands for both. */
 async function presented(dir, browser, engineLabel, { unsupported = false, back = false } = {}) {
   const root = resolve(import.meta.dir, '../..');
   const style = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
@@ -50,6 +51,16 @@ async function presented(dir, browser, engineLabel, { unsupported = false, back 
         delete HTMLElement.prototype.showPopover;
         const supports = CSS.supports.bind(CSS);
         CSS.supports = (...args) => /popover-open|position-area/.test(args.join(' ')) ? false : supports(...args);
+        // A selector naming the pseudo-class it lacks is a syntax error there
+        for (const [proto, names] of [[Element.prototype, ['matches', 'closest', 'querySelector', 'querySelectorAll']], [Document.prototype, ['querySelector', 'querySelectorAll']]]) {
+          for (const name of names) {
+            const native = proto[name];
+            proto[name] = function (selector, ...rest) {
+              if (String(selector).includes(':popover-open')) throw new DOMException(`'${selector}' is not a valid selector`, 'SyntaxError');
+              return native.call(this, selector, ...rest);
+            };
+          }
+        }
       });
     }
     const page = await context.newPage();
@@ -65,7 +76,7 @@ async function presented(dir, browser, engineLabel, { unsupported = false, back 
       const route = document.querySelector('[data-testid="route-pick"]'), home = document.querySelector('[data-testid="route-home"]');
       const r = route.getBoundingClientRect(), s = getComputedStyle(route);
       return { presentation: route.getAttribute('navigationPresentation'), anchor: route.dataset.navigationpopoveranchor ?? null, frame: [r.x, r.y, r.width, r.height].map(Math.round), position: s.position, radius: s.borderTopLeftRadius, background: s.backgroundColor,
-        role: route.getAttribute('role'), modal: route.getAttribute('aria-modal'), homeInert: !!home?.closest('[inert]'), open: route.matches(':popover-open') };
+        role: route.getAttribute('role'), modal: route.getAttribute('aria-modal'), homeInert: !!home?.closest('[inert]'), open: route.hasAttribute('data-exact-route-popover') };
     });
     if (back) {
       await page.goBack();
@@ -73,7 +84,8 @@ async function presented(dir, browser, engineLabel, { unsupported = false, back 
       await page.keyboard.press('Escape');
     }
     await page.waitForFunction(() => !document.querySelector('[data-testid="route-pick"]:not([data-exiting])'), null, { timeout: 5000 });
-    return { ...shown, dismissed: true };
+    const live = await page.evaluate(() => !document.querySelector('[data-testid="route-home"]')?.closest('[inert]'));
+    return { ...shown, dismissed: true, live };
   } finally {
     server.stop(true);
   }
@@ -97,7 +109,7 @@ for (const engine of ['chromium', 'webkit', 'firefox']) test(`a popover route is
       expect(compiled.status, compiled.stderr).toBe(0);
       seen[kind] = await presented(dir, browser, engine, { unsupported: kind === 'fallback' });
     }
-    expect(seen.modal).toMatchObject({ presentation: 'modal', anchor: null, role: 'dialog', modal: 'true', homeInert: true, open: false, dismissed: true });
+    expect(seen.modal).toMatchObject({ presentation: 'modal', anchor: null, role: 'dialog', modal: 'true', homeInert: true, open: false, dismissed: true, live: true });
     expect(seen.popover).toEqual({ ...seen.modal, presentation: 'popover', anchor: 'missing' });
     // Where the browser cannot present a popover, the route whose anchor is there is the sheet too, and Escape and the
     // browser's Back each take it away
