@@ -3115,6 +3115,9 @@ the rule takes the row as it is at the click: a press that changes a row from
 naming a popover to naming something else still opens that popover, and one
 changing it the other way leaves the popover nested.
 
+On the web, a menu that a pointer opens highlights no row until the pointer or a key
+moves to one, as on the Mac and iOS; a menu that a key opens highlights its first row.
+
 On macOS, iOS and the web, an action can call `showModal(id)` or `close(id)`
 for a `dialog`. macOS and the web follow the invoker's modal focus path. On
 iOS a confirmation opens as an alert. Bare `close()` closes the window.
