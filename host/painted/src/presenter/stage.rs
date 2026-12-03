@@ -777,15 +777,36 @@ impl<D: DataSource> Presenter<D> {
         self.stage_presents() && self.front_sheets().next().is_some()
     }
 
+    /// Whether any covered sheet in `self.stage.sheets` is visible beneath what covers it
+    /// (for example under a translucent full-screen route or during an exit crossing).
+    fn has_visible_covered_sheet(&self) -> bool {
+        let kernel = self.host.kernel();
+        let shows = self.stage_shows();
+        self.stage.sheets.iter().any(|s| {
+            s.covered
+                && kernel
+                    .node_by_key(s.shown)
+                    .is_some_and(|n| !self.host.route_hidden_but(n.id, &shows))
+        })
+    }
+
     pub(super) fn sheet_bar_slots(
         &self,
     ) -> (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>) {
         let (_, width) = self.sheet_span();
         let top_modal = self.front_sheets().last().map(|s| s.modal);
+        let kernel = self.host.kernel();
+        let shows = self.stage_shows();
         let sheets = self
             .stage
             .sheets
             .iter()
+            .filter(|s| {
+                !s.covered
+                    || kernel
+                        .node_by_key(s.shown)
+                        .is_some_and(|n| !self.host.route_hidden_but(n.id, &shows))
+            })
             .map(|s| (s.modal, s.shown))
             .collect();
         let crossing = (self.stage.shift.as_ref())
@@ -950,55 +971,57 @@ impl<D: DataSource> Presenter<D> {
                 self.stage.bar = Some((route, tape.clone(), *frame));
             }
         }
-        if !self.stage_draws_bars() {
-            return stage;
-        }
-        let page_shift = self.stage.shift.as_ref().filter(|s| s.sheet.is_none());
-        // The page's crossing, or its predictive Back, with each route's bar.
-        let page_pair = page_shift
-            .map(|s| (s.outgoing, s.incoming))
-            .or_else(|| (self.stage.preview.as_ref()).and_then(|p| p.page_pair()));
+        let draws_bars = self.stage_draws_bars();
         let mut over_sheets = None;
-        if let Some((outgoing, incoming)) = page_pair {
-            let (out_pose, in_pose) = self.shift_poses(now, None);
-            let forward = page_shift.is_some_and(|s| s.forward);
-            // A crossing kept the leaving route's bar; under a preview the bar is still the leaving
-            // route's, and the one beneath shows the bar it kept where the leaving route has none.
-            let kept =
-                (self.stage.bar.clone()).and_then(|(r, t, f)| (r == incoming).then_some((t, f)));
-            let (out_bar, in_bar) = match page_shift {
-                Some(s) => (s.bar.clone(), bar_top.clone()),
-                None => (bar_top.clone(), kept),
-            };
-            let order = match forward {
-                true => [(outgoing, out_pose, out_bar), (incoming, in_pose, in_bar)],
-                false => [(incoming, in_pose, in_bar), (outgoing, out_pose, out_bar)],
-            };
-            // Under an owner alone, the other route is its sheet's to draw.
-            let alone_exit = page_shift.is_some_and(|s| s.alone && !s.forward);
-            let skip = page_shift.filter(|s| s.alone).map(|_| order[0].0);
-            for (key, pose, bar) in order {
-                if Some(key) == skip {
-                    continue;
+        if draws_bars {
+            let page_shift = self.stage.shift.as_ref().filter(|s| s.sheet.is_none());
+            // The page's crossing, or its predictive Back, with each route's bar.
+            let page_pair = page_shift
+                .map(|s| (s.outgoing, s.incoming))
+                .or_else(|| (self.stage.preview.as_ref()).and_then(|p| p.page_pair()));
+            if let Some((outgoing, incoming)) = page_pair {
+                let (out_pose, in_pose) = self.shift_poses(now, None);
+                let forward = page_shift.is_some_and(|s| s.forward);
+                // A crossing kept the leaving route's bar; under a preview the bar is still the leaving
+                // route's, and the one beneath shows the bar it kept where the leaving route has none.
+                let kept = (self.stage.bar.clone())
+                    .and_then(|(r, t, f)| (r == incoming).then_some((t, f)));
+                let (out_bar, in_bar) = match page_shift {
+                    Some(s) => (s.bar.clone(), bar_top.clone()),
+                    None => (bar_top.clone(), kept),
+                };
+                let order = match forward {
+                    true => [(outgoing, out_pose, out_bar), (incoming, in_pose, in_bar)],
+                    false => [(incoming, in_pose, in_bar), (outgoing, out_pose, out_bar)],
+                };
+                // Under an owner alone, the other route is its sheet's to draw.
+                let alone_exit = page_shift.is_some_and(|s| s.alone && !s.forward);
+                let skip = page_shift.filter(|s| s.alone).map(|_| order[0].0);
+                for (key, pose, bar) in order {
+                    if Some(key) == skip {
+                        continue;
+                    }
+                    if alone_exit && key == outgoing {
+                        over_sheets = Some((key, pose, bar));
+                    } else {
+                        self.stage_page_route(&mut stage, key, pose, bar, None);
+                    }
                 }
-                if alone_exit && key == outgoing {
-                    over_sheets = Some((key, pose, bar));
-                } else {
-                    self.stage_page_route(&mut stage, key, pose, bar, None);
-                }
+            } else if let Some((tape, frame)) = &bar_top {
+                stage
+                    .items
+                    .push(Item::Picture(tape.clone(), self.window_to_page(*frame)));
             }
-        } else if let Some((tape, frame)) = &bar_top {
-            stage
-                .items
-                .push(Item::Picture(tape.clone(), self.window_to_page(*frame)));
+            if let Some((tape, frame)) = &bar_bottom {
+                stage
+                    .items
+                    .push(Item::Picture(tape.clone(), self.window_to_page(*frame)));
+            }
         }
-        if let Some((tape, frame)) = &bar_bottom {
-            stage
-                .items
-                .push(Item::Picture(tape.clone(), self.window_to_page(*frame)));
+        if draws_bars || self.has_visible_covered_sheet() {
+            let crossing_bars = self.prepare_sheet_bars();
+            self.stage_sheets(&mut stage, now, &crossing_bars);
         }
-        let crossing_bars = self.prepare_sheet_bars();
-        self.stage_sheets(&mut stage, now, &crossing_bars);
         if let Some((key, pose, bar)) = over_sheets {
             let live = self
                 .host

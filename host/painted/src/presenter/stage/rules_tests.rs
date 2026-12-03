@@ -532,3 +532,60 @@ fn a_sheet_kept_by_back_closes_later_with_its_current_route() {
     };
     assert_eq!(closing.shown, shown);
 }
+
+/// A sheet covered by a translucent full-screen route is still staged beneath it at its sheet
+/// origin with its projected top bar (both with and without the owner layout), while an opaque
+/// full-screen route still hides it and the shell keeps its own bars.
+#[test]
+fn a_covered_sheet_under_a_translucent_route_is_staged_with_its_bar() {
+    let source = APP
+        .replace(
+            r##"            text "About" testId="info-body""##,
+            r##"            header background-color="#1166cc"
+              text "Sheet Header" role="heading"
+            text "About" testId="info-body""##,
+        )
+        // Move `glass-press` below the sheet's bar band so the translucent ground shows the bar.
+        .replace(
+            r##"testId="glass-press" position="absolute" left=0 right=0 top=380 height=200"##,
+            r##"testId="glass-press" position="absolute" left=0 right=0 top=660 height=80"##,
+        );
+    for owner_layout in [false, true] {
+        let mut p = phone_source(&source);
+        if owner_layout {
+            p.host.runner_mut().kernel_mut().set_owner_layout(true);
+            p.host.project_bars();
+            let _ = p.after_commit();
+        }
+        tap(&mut p, "open-info");
+        after(&mut p, 1000.0);
+        let sheet_top = p.top_sheet().expect("sheet open").1 .1;
+        let open_body_y = p.rect_of(id(&p, "info-body")).unwrap().1;
+        let bar_y = (sheet_top + SHEET_HANDLE + 20.0) as u32;
+        let open_bar = p.frame().pixel(206, bar_y).unwrap();
+        assert!(
+            open_bar.blue() > open_bar.red() + 60,
+            "owner_layout={owner_layout}: open sheet bar painted blue at y={bar_y}: {open_bar:?}"
+        );
+
+        tap(&mut p, "open-glass");
+        after(&mut p, 1000.0);
+        assert!(p.top_sheet().is_none() && !p.stage_draws_bars());
+        let covered_body_y = p.rect_of(id(&p, "info-body")).unwrap().1;
+        assert!(
+            (covered_body_y - open_body_y).abs() < 1.0,
+            "owner_layout={owner_layout}: covered sheet stays at its sheet origin ({covered_body_y} vs {open_body_y})"
+        );
+        let covered_bar = p.frame().pixel(206, bar_y).unwrap();
+        assert!(
+            covered_bar.blue() > covered_bar.red() + 40,
+            "owner_layout={owner_layout}: covered sheet bar drawn beneath translucent route at y={bar_y}: {covered_bar:?}"
+        );
+        // Above the sheet (under the scrim and translucent route), the bar is not drawn at the top.
+        let above = p.frame().pixel(206, 120).unwrap();
+        assert!(
+            above.blue().abs_diff(above.red()) < 15,
+            "owner_layout={owner_layout}: sheet bar does not leak above the sheet: {above:?}"
+        );
+    }
+}
