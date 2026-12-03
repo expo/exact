@@ -33,7 +33,10 @@ export function cargoRepackConfiguration(workspaces, env, home = env.CARGO_HOME 
     const bytes = readFileSync(config, 'utf8');
     let parsed;
     try { parsed = Bun.TOML.parse(bytes); } catch { refuse('unrecognized Cargo configuration'); }
-    if (Object.keys(parsed).some(k => k !== 'env') || Object.entries(parsed.env ?? {}).some(([key, value]) =>
+    const { env: configuredEnv, unstable, ...other } = parsed;
+    if (Object.keys(other).length ||
+      Object.entries(unstable ?? {}).some(([key, value]) => key !== 'cargo-lints' || value !== true) ||
+      Object.entries(configuredEnv ?? {}).some(([key, value]) =>
       !['HERMES_LEAN_SYS_OFFLINE', 'EXACT_STRICT_LOCAL_INSETS'].includes(key) || (typeof value === 'object' && value.relative)))
       refuse('custom Cargo configuration requires a full archive');
     configuration.push(hash(bytes));

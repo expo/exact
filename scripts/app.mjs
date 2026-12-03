@@ -1,4 +1,4 @@
-import { bindGpuProduct, bakeSelection, appCrateName, generatedPin, gpuModules, packageGpuInputs, packageGpuManifest, gpuView, joinMetadata, joinsGpu, findLinuxBin, linuxBin, settleShells } from './app-shells.mjs';
+import { bindGpuProduct, bakeSelection, appCrateName, generatedPin, gpuCrateNameRefusal, gpuModules, packageGpuInputs, packageGpuManifest, gpuView, joinMetadata, joinsGpu, findLinuxBin, linuxBin, settleShells } from './app-shells.mjs';
 export { bindGpuProduct, bakeSelection, gpuModules } from './app-shells.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
 import { keptForBake } from './kept-crates.mjs';
@@ -502,7 +502,7 @@ export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
       if (pkg === false && existsSync(resolve(gpu, 'src/lib.rs'))) throw new Error(`${gpu}/src/lib.rs did not join ${generated ? '../.exact/gpu' : 'the Cargo workspace'}: add ${gpu}/Cargo.toml with package name "${crate('gpu')}"${generated ? ' and an exact-gpu dependency' : ' and list "gpu" in workspace members'}`);
       if (pkg === false || pkg && realpathSync(dirname(pkg.manifest_path)) === realpathSync(gpu)) return pkg !== false;
       const named = (() => { try { return Bun.TOML.parse(readFileSync(resolve(gpu, 'Cargo.toml'), 'utf8')).package?.name; } catch { return undefined; } })();
-      throw new Error(named === crate('gpu') ? `${gpu}/Cargo.toml (${named}) is not a member of the app's Cargo workspace: add "gpu" to its members` : `${gpu}/Cargo.toml names the package ${named ?? 'nothing'}; the app's GPU module must be named ${crate('gpu')}`);
+      throw new Error(named === crate('gpu') ? `${gpu}/Cargo.toml (${named}) is not a member of the app's Cargo workspace: add "gpu" to its members` : gpuCrateNameRefusal(resolve(gpu, 'Cargo.toml'), named, crate('gpu')));
     },
     /** Native view tags and artifact sources for the selected host (LLP 1024 D1). */
     modulesFor(platform, sourcePlatform = platform) {
@@ -1044,8 +1044,7 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
     units.push({package:graph.packages.get(m.package_id).name,role,target:m.target.name,kind:m.target.kind,features:m.features,profile:m.profile,environment});
   }
   const builders = [];
-  // The script's stdout: `output` beside `out`, or `run/stdout` in Cargo's new build-dir layout (the web toolchain's).
-  const scriptOutput = (m) => readFileSync([resolve(m.out_dir,'../output'), resolve(m.out_dir,'../run/stdout')].find(existsSync) ?? resolve(m.out_dir,'../output'),'utf8');
+  const scriptOutput = (m) => readFileSync(resolve(m.out_dir, '../run/stdout'), 'utf8');
   // A Contract file the root crate's bake reads is a plan input. The `rust.data` crate's build script reads the same
   // Contract files to write the view's records as Rust structs: only their source signatures cross into its behaviour,
   // and the plan's `requires.sources` compares those with the cohort's, so the Contract files are not its binary's

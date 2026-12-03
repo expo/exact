@@ -425,7 +425,7 @@ test('ordinary GPU ownership requires its own manifest and matching metadata dir
   assert.equal(app().hasGpu,false);
   // A gpu/ crate of another name is not skipped in silence: the build names the package it must be.
   write('game/ordinary/foo/gpu/Cargo.toml','[package]\nname="some-other-gpu"\nversion="0.1.0"\n');
-  assert.throws(() => app().hasGpu, /gpu\/Cargo\.toml names the package some-other-gpu; the app's GPU module must be named foo-gpu/);
+  assert.throws(() => app().hasGpu, /gpu[/\\]Cargo\.toml: \[package\] name is "some-other-gpu"; it must be "<prefix>-gpu" \(here "foo-gpu"\), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name$/);
 }), 60_000);
 
 test('missing game entry refuses by key at resolve time', () => fixture(({app, dir, write}) => {
@@ -983,7 +983,7 @@ test('lock says when the GPU module links a wasm-bindgen the CLI refuses, and wh
   const write = (file, text) => { mkdirSync(dirname(resolve(dir, file)), { recursive: true }); writeFileSync(resolve(dir, file), text); };
   const run = () => spawnSync(process.execPath, [resolve(import.meta.dir, 'app-cli.mjs'), '--lock', dir], { encoding: 'utf8' });
   const held = () => Bun.TOML.parse(readFileSync(lock, 'utf8')).package.filter((p) => p.name === 'wasm-bindgen').map((p) => p.version);
-  const pin = Bun.TOML.parse(readFileSync(resolve(import.meta.dir, '../game/Cargo.toml'), 'utf8')).workspace.dependencies['wasm-bindgen'].replace(/^=/, '');
+  const pin = Bun.TOML.parse(readFileSync(resolve(import.meta.dir, '../game/Cargo.toml'), 'utf8')).workspace.metadata['sdk-dependencies']['wasm-bindgen'].replace(/^=/, '');
   const crate = (name, deps = '') => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n\n[target.'cfg(target_arch = "wasm32")'.dependencies]\n${deps}`;
   try {
     mkdirSync(dir); pinned(dir);
@@ -1166,7 +1166,7 @@ test('a gpu/ crate that is not the app\'s GPU module is named, not skipped', asy
       return resolveApp();
     };
     assert.equal(app('field-log-gpu', ['data', 'gpu']).hasGpu, true);
-    assert.throws(() => app('my-app-gpu', ['data', 'gpu']).hasGpu, /gpu\/Cargo\.toml names the package my-app-gpu; the app's GPU module must be named field-log-gpu$/);
+    assert.throws(() => app('my-app-gpu', ['data', 'gpu']).hasGpu, /gpu[/\\]Cargo\.toml: \[package\] name is "my-app-gpu"; it must be "<prefix>-gpu" \(here "field-log-gpu"\), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name$/);
     assert.throws(() => app('field-log-gpu', ['data']).hasGpu, /gpu\/Cargo\.toml \(field-log-gpu\) is not a member of the app's Cargo workspace: add "gpu" to its members$/);
   } finally {
     if (was === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = was;

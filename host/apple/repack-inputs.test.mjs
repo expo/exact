@@ -36,7 +36,10 @@ test('a custom Cargo cfg, profile, linker or build-script environment requires a
   mkdirSync(config);
   const configuration = () => cargoRepackConfiguration([project], {}, resolve(dir, 'home'));
   expect(configuration()).toEqual([]);
+  writeFileSync(resolve(config, 'config.toml'), '[unstable]\ncargo-lints = true');
+  expect(configuration()).toHaveLength(1);
   for (const body of ['[build]\nrustflags = ["--cfg", "brand_two"]', '[profile.release]\nlto = true',
+    '[unstable]\ncargo-lints = true\nbuild-std = ["std"]',
     '[target.aarch64-apple-ios]\nlinker = "custom-ld"', '[env]\nBRAND_LIBRARY = "custom"']) {
     writeFileSync(resolve(config, 'config.toml'), body);
     expect(configuration).toThrow(RepackRefused);
