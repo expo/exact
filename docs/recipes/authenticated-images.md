@@ -27,7 +27,7 @@ const sources: Sources = {
       if (info.isFile && info.size > 0) return path;
     } catch {}
     await storage.fs.mkdir(dir);
-    // Use `provider.fetch(store, url, { exactBodyTo: path })` with `@exact/auth`,
+    // Use `provider.fetch(store, url, { exactBodyTo: path })` with `@exact/oauth`,
     // `headers: { Authorization: ... }`, or plain `fetch` for presigned URLs.
     const res = await fetch(url, { exactBodyTo: path });
     if (!res.ok) throw new Error(`media ${assetId}: HTTP ${res.status}`);
@@ -48,6 +48,10 @@ Web, Apple, Linux, Windows and Android.
 ## 2. Render in Contract (`app.contract`)
 
 ```contract
+component Profile
+  view
+    Avatar(accountId="u1", assetId="u1", url="https://api.example.com/media/u1")
+
 component Avatar
   props
     accountId: string
@@ -55,8 +59,9 @@ component Avatar
     url: string
   resource photo = mediaPath(accountId, assetId, url) as shape string else empty()
   view
-    if photo != ""
-      image photo width=48 height=48 object-fit="cover" border-radius=24 testId="avatar"
+    column
+      if photo != ""
+        image photo width=48 height=48 object-fit="cover" border-radius=24 testId="avatar"
 ```
 
 Call `clearAccountMedia(accountId)` on sign-out so cached files are removed.
