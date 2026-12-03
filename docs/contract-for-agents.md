@@ -5879,6 +5879,9 @@ function), `-exact-exit-animation`, `-exact-layout-transition`, and presentation
 specific documented behavior;
 they do not admit arbitrary frame callbacks or a second app-state graph.
 
+A window resize, including the commit that answers `exactViewport`, takes new boxes
+without animating and ends the layout transitions under way.
+
 A native list (`list appearance="auto"`) applies a change at once, as UIKit
 does, unless a row carries a layout transition or an exit animation. Then a
 change in which rows it holds, or in their order, animates on iOS: rows slide
