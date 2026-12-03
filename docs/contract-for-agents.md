@@ -5827,8 +5827,12 @@ A native list (`list appearance="auto"`) applies a change at once, as UIKit
 does, unless a row carries a layout transition or an exit animation. Then a
 change in which rows it holds, or in their order, animates on iOS: rows slide
 to their new places and rows that come or go fade, with UIKit's own timing,
-not the written duration. Its first rows, a restyle and a list out of a window
-still apply at once.
+not the written duration. A commit that moves a list's rows, or a row's exit,
+moves the rows it shifts from where they showed to their new places on one
+spring, as a collection view's batch update does. Reduce Motion, a frozen
+agent clock and an enclosing animation such as the keyboard's make the rows
+take their places at once. A resize does not move rows this way. A list's first rows,
+a restyle and a list out of a window still apply at once.
 
 macOS and iOS play eligible box `translate`, `scale`, `rotate` and `opacity`
 animations and transitions in Core Animation. A transform stays sampled when
