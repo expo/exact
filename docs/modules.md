@@ -98,7 +98,7 @@ recipe when one exists.
 | `@exact/camera` | A viewfinder and photo capture, and a photo or video from the system camera. |
 | `@exact/media-capture` | Camera and microphone streams (`getUserMedia`), which the camera and recording modules share. |
 | `@exact/recording` | Camera and microphone streams recorded to files, and audio levels. |
-| `@exact/photos` | The person's photo library: read photos and add new ones. |
+| `@exact/photos` | The person's photo library: read photos, and add new photos and movies. |
 | `@exact/speech-recognition` | Speech to text from the microphone, a stream, or a file. |
 | `@exact/speech-synthesis` | Text spoken aloud. |
 
