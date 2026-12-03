@@ -695,13 +695,9 @@ impl<D: DataSource> Presenter<D> {
             (bars.bands.get(&route).copied()).unwrap_or([env.top, env.right, env.bottom, env.left]);
         band[0] -= bars.sheet_top_insets.get(&modal).copied().unwrap_or(0.0);
         let full_size = (kernel.node_by_key(modal)).is_some_and(|m| sheet_full_size(&m));
-        let window = self.window().map_or([0.0; 3], |w| {
-            [
-                w.size.0,
-                w.size.1,
-                self.window.keyboard_progress.unwrap_or(w.keyboard[2]),
-            ]
-        });
+        let window = self
+            .window()
+            .map_or([0.0; 3], |w| [w.size.0, w.size.1, w.keyboard[2]]);
         let page = self.page_origin();
         let numbers = [
             self.sheet_span().0,
@@ -801,7 +797,7 @@ impl<D: DataSource> Presenter<D> {
                     continue;
                 };
                 let h = self.sheet_published_height(sheet);
-                // The sheet's own route at rest at its fitted stop takes a block at most its no-keyboard maximum so
+                // The sheet's own route at its fitted stop (entering it included) takes a block at most its no-keyboard maximum so
                 // its content takes its own height and height container units look further out; a route pushed inside
                 // it, another stop and a drag take the allocation's height (LLP 1123 D2, D7, D16)
                 let dragged = matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, moving, .. }) if *modal == sheet.modal && *moving)
