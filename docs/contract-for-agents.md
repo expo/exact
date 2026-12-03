@@ -4902,7 +4902,10 @@ page serves `shell.html` for every page it lacks, and the client draws the `notf
 a route declared `render=request` or `cached`, the home route's too, `serve` renders the page for
 the request under Bun from the build it serves (a `cached` page kept 60 s), so it arrives with
 its data; so is a miss, with 404, when the `notfound` route is declared so. A static host serves
-their shell. `npm start` runs `bun exact.mjs serve`, which with no directory serves the last
+their shell. `serve` renders these pages in one worker thread. A promise rejection that a
+page's code leaves unhandled ends that thread, not the server: each page the thread held answers
+500, files are still served, and the next request starts another thread. `npm start` runs
+`bun exact.mjs serve`, which with no directory serves the last
 `web-build` without `--out`.
 
 On Apple, a launch that no link starts opens at the manifest's `start_url`
