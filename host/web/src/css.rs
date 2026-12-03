@@ -42,10 +42,13 @@ pub fn browserless_form(id: StyleId) -> Option<&'static str> {
     use StyleId as S;
     Some(match id {
         S::SafeAreaIgnore | S::SafeAreaIgnoreAlign => "-exact-safe-area-ignore",
-        S::LayoutMarginTop | S::LayoutMarginRight | S::LayoutMarginBottom | S::LayoutMarginLeft => {
-            "-exact-layout-margins"
-        }
-        S::LayoutMarginLeading | S::LayoutMarginTrailing => "-exact-directional-layout-margins",
+        // Both margin forms set the top and bottom rows, so a row names them together
+        S::LayoutMarginTop
+        | S::LayoutMarginRight
+        | S::LayoutMarginBottom
+        | S::LayoutMarginLeft
+        | S::LayoutMarginLeading
+        | S::LayoutMarginTrailing => "-exact-layout-margins or -exact-directional-layout-margins",
         S::LayoutMarginsPreserved => "-exact-preserves-superview-layout-margins",
         S::LayoutMarginsFromSafeArea => "-exact-insets-layout-margins-from-safe-area",
         S::LayoutMarginsMinimum => "-exact-respects-system-minimum-layout-margins",
@@ -94,6 +97,8 @@ pub fn browserless_form(id: StyleId) -> Option<&'static str> {
         | S::ListBackgroundInsetsBottom
         | S::ListBackgroundInsetsLeft => "-exact-list-background-insets",
         S::SafeAreaAspectFit => "-exact-safe-area-aspect-fit",
+        S::KeyboardDismissPadding => "-exact-keyboard-dismiss-padding",
+        S::ListInsetsContentToSafeArea => "-exact-list-insets-content-to-safe-area",
         _ => return None,
     })
 }

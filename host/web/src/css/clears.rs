@@ -5,6 +5,10 @@ use super::{property, StyleId};
 /// value, or report an unsupported row. Those rows are not CSS properties.
 pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
     use StyleId::*;
+    // @ref LLP 1123 D17 — a form the browser has no counterpart for clears nothing, as it writes nothing
+    if super::browserless_form(id).is_some() {
+        return false;
+    }
     match id {
         ObjectPosition => out.push_str("--exact-object-position:50% 50%;object-position:50% 50%;"),
         ObjectFit => out.push_str("object-fit:unset;--exact-tint-size:100% 100%;"),

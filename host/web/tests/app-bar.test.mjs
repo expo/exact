@@ -550,6 +550,20 @@ check('a transparent bar reads its route\'s band, and the top layer the window\'
   expect(await evaluate(`document.getElementById('pop').showPopover(); parseFloat(getComputedStyle(document.getElementById('pop-top')).top)`)).toBe(0);
 }, clear), 60000);
 
+// With a band of 30 coming in, the route, its bar and a sibling before the bar that is leaving read 30, and what
+// follows the bar reads 30 plus the bar's height (LLP 1123 D17).
+check('a transparent bar composes its band only for what follows it', () => inChrome(async evaluate => {
+  const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
+  await evaluate(`document.getElementById('nav').style.setProperty('--exact-safe-area-inset-top', '30px');
+    document.querySelector('#photo > header').insertAdjacentHTML('beforebegin', '<span id="before" data-exiting style="position:absolute"></span>');
+    project()`);
+  const look = await evaluate(measured);
+  const top = (el) => `parseFloat(getComputedStyle(${el}).getPropertyValue('--exact-safe-area-inset-top'))`;
+  // What follows the bar reads the sum as an unresolved `calc()`, so its probe's resolved `top` stands for it
+  expect([...await evaluate(`[${top("document.getElementById('photo')")}, ${top("document.querySelector('#photo > header')")}, ${top("document.getElementById('before')")}]`), look.below])
+    .toEqual([30, 30, 30, 30 + look.header]);
+}, clear), 60000);
+
 check('a transparent bar lies clear over its route until the content scrolls under it', () => inChrome(async (evaluate, call, cdp) => {
   const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
   const none = 'rgba(0, 0, 0, 0)', top = await evaluate(measured);
