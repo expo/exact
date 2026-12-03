@@ -336,11 +336,11 @@
   :where(#exact-root [role="tablist"][data-exact-tab-bar]) { --exact-tab-bar-lift: calc(max(0px, env(safe-area-inset-bottom, 0px) - 20px) / 2); padding-top: var(--exact-tab-bar-lift); padding-right: env(safe-area-inset-right, 0px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) - var(--exact-tab-bar-lift)); padding-left: env(safe-area-inset-left, 0px); }
   /* Where its touch targets do not fit, as at a large text size on a phone, it scrolls, so every tab stays in reach. */
   @media (any-pointer: coarse) { :where(#exact-root [role="tablist"][data-exact-tab-bar]) { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } #exact-root :is([role="tablist"][data-exact-tab-bar], [role="tablist"][data-exact-tab-bar] > :where([data-exact-list-item])) > [role="tab"]:focus-visible { outline-offset: -2px; } }
-  /* The box before that bar in the root's flow ends above the home indicator, so its own bottom inset is 0 (LLP 1123 D9);
-     a box laid over the window keeps the window's, a dialog or popover in the top layer within it included
-     (CSS Position 4, "Top layer"). */
+  /* The box before that bar in the root's flow ends above the home indicator, so its own bottom inset is 0 (LLP 1123
+     D17). A dialog or popover in the top layer is laid over the window wherever it sits in the tree, so it reads the
+     window's insets on every edge (CSS Position 4, "Top layer"), unless it is a sheet, whose own rule follows. */
   :where(#exact-root [data-exact-above-tab-bar]) { --exact-safe-area-inset-bottom: 0px; }
-  :where(#exact-root [data-exact-above-tab-bar] :is(:modal, :popover-open)) { --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); }
+  :where(#exact-root :is(:modal, :popover-open)) { --exact-safe-area-inset-top: env(safe-area-inset-top, 0px); --exact-safe-area-inset-right: env(safe-area-inset-right, 0px); --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); --exact-safe-area-inset-left: env(safe-area-inset-left, 0px); }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) { min-height: 3.5rem; border: none; padding: .375rem .5rem; font-size: .75rem; --exact-button-leading-areas: "image" "space" "title"; --exact-button-columns: minmax(var(--exact-button-title-min, min-content), auto); --exact-button-space: var(--exact-button-row-space); --exact-button-space-width: 0px; --exact-button-space-height: 2px; justify-items: center; }
   /* In the root's bar along the bottom, the bar's bottom padding is the room below a tab's label, so the look's tab
      gives up as much of its padding as the inset covers of its bottom padding: its minimum height (3.5rem at a zero
@@ -389,7 +389,11 @@
   :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { background-color: var(--exact-background); backdrop-filter: none; box-shadow: none; border-bottom: 1px solid var(--exact-separator); color: var(--exact-label); }
   /* A route that says `navigationBar="transparent"` lays its bar over its top, clear, as iOS draws the bar at its
      scroller's top (its scroll-edge appearance): the content starts under the bar and reads the bar's height in its
-     top inset, and the bar's ground and line come once the content scrolls under it (navigation.js `clearBar`). */
+     top inset, and the bar's ground and line come once the content scrolls under it (routes.js `clearBar`). The bar
+     and the route read the route's own top inset, kept as `--exact-bar-band-top`, and what follows the bar reads it
+     plus the bar's height (LLP 1123 D17), so a bar that pads by its top inset is not lowered by its own height. */
+  :where(#exact-root [data-exact-bar-route]) { --exact-bar-band-top: var(--exact-safe-area-inset-top); }
+  :where(#exact-root [data-exact-bar-route] > :not(header[data-exact-clear], [data-exact-list-item]:has(> header[data-exact-clear]), :modal, :popover-open)) { --exact-safe-area-inset-top: calc(var(--exact-bar-band-top) + var(--exact-bar-height, 0px)); }
   :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header[data-exact-clear]) { z-index: 1; margin-bottom: calc(-1 * var(--exact-bar-height)); background-color: transparent; border-bottom-color: transparent; }
   :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header[data-exact-clear="scrolled"]) { background-color: var(--exact-background); border-bottom-color: var(--exact-separator); }
   /* A level-1 heading in a route's bar stands where iOS draws its large title, in a bar that collapses as the page

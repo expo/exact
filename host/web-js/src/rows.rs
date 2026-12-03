@@ -633,11 +633,7 @@ impl Em<'_> {
             }
             // @ref LLP 1123 D17 — a form the browser has no counterpart for writes nothing, and the build says so
             id if style::owner_rows::unwritten(id) => {
-                self.warnings.push(format!(
-                    "node {i}: style row {} skipped by the web host: {}",
-                    id.name(),
-                    exact_web::css::NO_BROWSER_FORM
-                ));
+                self.warnings.extend(style::owner_rows::warning(i as usize, id));
                 vec![]
             }
             // A side is the author's when they wrote it or the other of its

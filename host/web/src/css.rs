@@ -36,6 +36,68 @@ pub struct Skipped {
 pub const NO_BROWSER_FORM: &str =
     "the browser has no counterpart for this safe-area form, so the web writes none (LLP 1123 D17)";
 
+/// The authored form of a row the browser has no counterpart for (LLP 1123
+/// D17), which the web writes nothing for; `None` for any other row.
+pub fn browserless_form(id: StyleId) -> Option<&'static str> {
+    use StyleId as S;
+    Some(match id {
+        S::SafeAreaIgnore | S::SafeAreaIgnoreAlign => "-exact-safe-area-ignore",
+        S::LayoutMarginTop | S::LayoutMarginRight | S::LayoutMarginBottom | S::LayoutMarginLeft => {
+            "-exact-layout-margins"
+        }
+        S::LayoutMarginLeading | S::LayoutMarginTrailing => "-exact-directional-layout-margins",
+        S::LayoutMarginsPreserved => "-exact-preserves-superview-layout-margins",
+        S::LayoutMarginsFromSafeArea => "-exact-insets-layout-margins-from-safe-area",
+        S::LayoutMarginsMinimum => "-exact-respects-system-minimum-layout-margins",
+        S::SafeAreaTrack => "-exact-safe-area-track",
+        S::AdditionalSafeAreaTop
+        | S::AdditionalSafeAreaRight
+        | S::AdditionalSafeAreaBottom
+        | S::AdditionalSafeAreaLeft => "-exact-additional-safe-area",
+        S::SafeAreaPaddingTop
+        | S::SafeAreaPaddingRight
+        | S::SafeAreaPaddingBottom
+        | S::SafeAreaPaddingLeft => "-exact-safe-area-padding",
+        S::SafeAreaBar => "-exact-safe-area-bar",
+        S::SafeAreaReach | S::SafeAreaReachEdges => "-exact-safe-area-reach",
+        S::SafeAreaExtend => "-exact-safe-area-extend",
+        S::SafeAreaExtendBoundsTop
+        | S::SafeAreaExtendBoundsRight
+        | S::SafeAreaExtendBoundsBottom
+        | S::SafeAreaExtendBoundsLeft => "-exact-safe-area-extend-bounds",
+        S::ScrollContentInsetTop
+        | S::ScrollContentInsetRight
+        | S::ScrollContentInsetBottom
+        | S::ScrollContentInsetLeft => "-exact-scroll-content-inset",
+        S::ScrollInsetAdjustment => "-exact-scroll-inset-adjustment",
+        S::ScrollVerticalIndicatorInsetsTop
+        | S::ScrollVerticalIndicatorInsetsRight
+        | S::ScrollVerticalIndicatorInsetsBottom
+        | S::ScrollVerticalIndicatorInsetsLeft => "-exact-scroll-vertical-indicator-insets",
+        S::ScrollHorizontalIndicatorInsetsTop
+        | S::ScrollHorizontalIndicatorInsetsRight
+        | S::ScrollHorizontalIndicatorInsetsBottom
+        | S::ScrollHorizontalIndicatorInsetsLeft => "-exact-scroll-horizontal-indicator-insets",
+        S::ScrollIndicatorAdjustment => "-exact-scroll-indicator-adjustment",
+        S::ScrollEdgeEffectSoft | S::ScrollEdgeEffectHard => "-exact-scroll-edge-effect-style",
+        S::ScrollEdgeEffectHidden => "-exact-scroll-edge-effect-hidden",
+        S::ListInsetsReference => "-exact-list-insets-reference",
+        S::ListSectionInsetsReference => "-exact-list-section-insets-reference",
+        S::ListSupplementaryInsetsReference => "-exact-list-supplementary-insets-reference",
+        S::ListCellMarginsTop
+        | S::ListCellMarginsRight
+        | S::ListCellMarginsBottom
+        | S::ListCellMarginsLeft => "-exact-list-cell-margins",
+        S::ListCellMarginsFollowReadableWidth => "-exact-list-cell-margins-follow-readable-width",
+        S::ListBackgroundInsetsTop
+        | S::ListBackgroundInsetsRight
+        | S::ListBackgroundInsetsBottom
+        | S::ListBackgroundInsetsLeft => "-exact-list-background-insets",
+        S::SafeAreaAspectFit => "-exact-safe-area-aspect-fit",
+        _ => return None,
+    })
+}
+
 /// A hairline for a page without a kernel: the shell's custom property at
 /// one device pixel (LLP 1115.000 D10.3).
 pub const HAIRLINE: &str = "var(--exact-hairline, 1px)";
@@ -627,60 +689,17 @@ pub(crate) fn css_text_in(
             // @ref LLP 1123 §"What it replaces" — main's route clearance
             // opt-out: the web clears no route for it to turn off.
             (StyleId::SafeArea, _) => {}
-            // @ref LLP 1123 D17 — the forms the browser has no counterpart
-            // for: nothing is written, and the build says so
-            (
-                StyleId::SafeAreaIgnore
-                | StyleId::SafeAreaIgnoreAlign
-                | StyleId::ScrollContentInsetTop
-                | StyleId::ScrollContentInsetRight
-                | StyleId::ScrollContentInsetBottom
-                | StyleId::ScrollContentInsetLeft
-                | StyleId::ScrollVerticalIndicatorInsetsTop
-                | StyleId::ScrollVerticalIndicatorInsetsRight
-                | StyleId::ScrollVerticalIndicatorInsetsBottom
-                | StyleId::ScrollVerticalIndicatorInsetsLeft
-                | StyleId::ScrollHorizontalIndicatorInsetsTop
-                | StyleId::ScrollHorizontalIndicatorInsetsRight
-                | StyleId::ScrollHorizontalIndicatorInsetsBottom
-                | StyleId::ScrollHorizontalIndicatorInsetsLeft
-                | StyleId::SafeAreaExtendBoundsTop
-                | StyleId::SafeAreaExtendBoundsRight
-                | StyleId::SafeAreaExtendBoundsBottom
-                | StyleId::SafeAreaExtendBoundsLeft
-                | StyleId::ScrollInsetAdjustment
-                | StyleId::ScrollIndicatorAdjustment
-                | StyleId::SafeAreaTrack
-                | StyleId::SafeAreaAspectFit
-                | StyleId::ScrollEdgeEffectSoft
-                | StyleId::ScrollEdgeEffectHard
-                | StyleId::ScrollEdgeEffectHidden
-                | StyleId::SafeAreaReach
-                | StyleId::SafeAreaReachEdges
-                | StyleId::SafeAreaExtend
-                | StyleId::SafeAreaBar
-                | StyleId::LayoutMarginTop
-                | StyleId::LayoutMarginRight
-                | StyleId::LayoutMarginBottom
-                | StyleId::LayoutMarginLeft
-                | StyleId::LayoutMarginLeading
-                | StyleId::LayoutMarginTrailing
-                | StyleId::LayoutMarginsPreserved
-                | StyleId::LayoutMarginsFromSafeArea
-                | StyleId::LayoutMarginsMinimum
-                | StyleId::AdditionalSafeAreaTop
-                | StyleId::AdditionalSafeAreaRight
-                | StyleId::AdditionalSafeAreaBottom
-                | StyleId::AdditionalSafeAreaLeft
-                | StyleId::SafeAreaPaddingTop
-                | StyleId::SafeAreaPaddingRight
-                | StyleId::SafeAreaPaddingBottom
-                | StyleId::SafeAreaPaddingLeft,
-                _,
-            ) => skipped.push(Skipped {
-                row: id,
-                reason: NO_BROWSER_FORM,
-            }),
+            // @ref LLP 1123 D17 — a form the browser has no counterpart for:
+            // nothing is written, and the build warns for one set to anything
+            // but its initial value, which every box has unsaid
+            (id, value) if browserless_form(id).is_some() => {
+                if style.mask.has(id) && *value != StyleProps::default().get(id) {
+                    skipped.push(Skipped {
+                        row: id,
+                        reason: NO_BROWSER_FORM,
+                    });
+                }
+            }
             // Where a grouped row's separator starts (index.html), and which
             // way a leading symbol moves it, inherited as the direction is.
             (StyleId::Direction, RowValue::Enum(dir)) => {

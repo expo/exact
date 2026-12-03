@@ -537,6 +537,19 @@ for (const narrow of [true, false]) {
   }, clear), 60000);
 }
 
+// The bar reads its route's band and what follows it the band plus the bar's height (LLP 1123 D17), so a bar that pads
+// by its top inset keeps its height frame after frame; a popover in the top layer reads the window's band, which is 0
+// in a desktop browser, not the bar's.
+check('a transparent bar reads its route\'s band, and the top layer the window\'s', () => inChrome(async evaluate => {
+  const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
+  await evaluate(`document.querySelector('#photo > header').style.paddingTop = 'calc(var(--exact-safe-area-inset-top) + 10px)';
+    document.getElementById('scroller').insertAdjacentHTML('beforeend', '<div id="pop" popover><span id="pop-top" style="position:absolute;top:var(--exact-safe-area-inset-top)"></span></div>');
+    project()`);
+  const first = await evaluate(measured), again = await evaluate(`project(); ${measured}`);
+  expect([again.header, again.below]).toEqual([first.header, first.header]);
+  expect(await evaluate(`document.getElementById('pop').showPopover(); parseFloat(getComputedStyle(document.getElementById('pop-top')).top)`)).toBe(0);
+}, clear), 60000);
+
 check('a transparent bar lies clear over its route until the content scrolls under it', () => inChrome(async (evaluate, call, cdp) => {
   const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
   const none = 'rgba(0, 0, 0, 0)', top = await evaluate(measured);
@@ -562,8 +575,8 @@ check('a transparent bar lies clear over its route until the content scrolls und
     await evaluate(`document.getElementById('photo').setAttribute('data-navigationbar', 'transparent'); document.querySelector('#photo > header').removeAttribute('data-exact-said'); project()`);
     await evaluate(measured);
   }
-  // A bar shown again is measured once, and its inset written once with its height: the observer's first report of
-  // the header finds that height written.
+  // A bar shown again is measured once, and its height written once: the observer's first report of the header finds
+  // that height written.
   expect(await evaluate(`(async () => {
     let writes = 0;
     const photo = document.getElementById('photo'), seen = new MutationObserver(records => { writes += records.length; });
@@ -572,7 +585,7 @@ check('a transparent bar lies clear over its route until the content scrolls und
     photo.setAttribute('data-navigationbar', 'transparent'); project();
     await ${measured};
     return writes + seen.takeRecords().length;
-  })()`)).toBe(2);
+  })()`)).toBe(1);
   // An inline header in a block route has a height in layout, and none a ResizeObserver reports.
   await evaluate(`document.getElementById('photo').style.display = 'block'; document.querySelector('#photo > header').style.cssText = 'display:inline'; project()`);
   const inline = await evaluate(measured);

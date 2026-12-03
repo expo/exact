@@ -1,59 +1,49 @@
-//! @ref LLP 1123 D17 — the safe-area forms the browser has no counterpart for, which the web writes
-//! no CSS for, as the web host's `css.rs` skips them: D4's ignore, D8's declared margins, D9's
-//! tracking, D11's reservations, D12's bars, D13's reach and extension, D14's scroll insets and edge
-//! effects, and D16's aspect fit.
+//! @ref LLP 1123 D17 — the forms the browser has no counterpart for, which the web writes no CSS for, as the web
+//! host's `css.rs` skips them (`browserless_form`), and which the build warns for once per form.
 
 use exact_kernel::StyleId;
 
 /// Whether `id` is one of LLP 1123's rows the browser has no counterpart for.
 pub(crate) fn unwritten(id: StyleId) -> bool {
-    matches!(
-        id,
-        StyleId::ScrollContentInsetTop
-            | StyleId::ScrollContentInsetRight
-            | StyleId::ScrollContentInsetBottom
-            | StyleId::ScrollContentInsetLeft
-            | StyleId::ScrollVerticalIndicatorInsetsTop
-            | StyleId::ScrollVerticalIndicatorInsetsRight
-            | StyleId::ScrollVerticalIndicatorInsetsBottom
-            | StyleId::ScrollVerticalIndicatorInsetsLeft
-            | StyleId::ScrollHorizontalIndicatorInsetsTop
-            | StyleId::ScrollHorizontalIndicatorInsetsRight
-            | StyleId::ScrollHorizontalIndicatorInsetsBottom
-            | StyleId::ScrollHorizontalIndicatorInsetsLeft
-            | StyleId::SafeAreaExtendBoundsTop
-            | StyleId::SafeAreaExtendBoundsRight
-            | StyleId::SafeAreaExtendBoundsBottom
-            | StyleId::SafeAreaExtendBoundsLeft
-            | StyleId::ScrollInsetAdjustment
-            | StyleId::ScrollIndicatorAdjustment
-            | StyleId::SafeAreaTrack
-            | StyleId::SafeAreaAspectFit
-            | StyleId::ScrollEdgeEffectSoft
-            | StyleId::ScrollEdgeEffectHard
-            | StyleId::ScrollEdgeEffectHidden
-            | StyleId::SafeAreaReach
-            | StyleId::SafeAreaReachEdges
-            | StyleId::SafeAreaExtend
-            | StyleId::SafeAreaIgnore
-            | StyleId::SafeAreaIgnoreAlign
-            | StyleId::SafeAreaBar
-            | StyleId::LayoutMarginTop
-            | StyleId::LayoutMarginRight
-            | StyleId::LayoutMarginBottom
-            | StyleId::LayoutMarginLeft
-            | StyleId::LayoutMarginLeading
-            | StyleId::LayoutMarginTrailing
-            | StyleId::LayoutMarginsPreserved
-            | StyleId::LayoutMarginsFromSafeArea
-            | StyleId::LayoutMarginsMinimum
-            | StyleId::AdditionalSafeAreaTop
-            | StyleId::AdditionalSafeAreaRight
-            | StyleId::AdditionalSafeAreaBottom
-            | StyleId::AdditionalSafeAreaLeft
-            | StyleId::SafeAreaPaddingTop
-            | StyleId::SafeAreaPaddingRight
-            | StyleId::SafeAreaPaddingBottom
-            | StyleId::SafeAreaPaddingLeft
-    )
+    exact_web::css::browserless_form(id).is_some()
+}
+
+/// What marks a node's use of a form without a browser counterpart among the warnings, until `collapse` gathers them.
+const USE: &str = "\u{0}browserless ";
+
+/// The warning for node `i`'s use of the form `id` belongs to, which `collapse` gathers into one per form.
+pub(crate) fn warning(i: usize, id: StyleId) -> Option<String> {
+    exact_web::css::browserless_form(id).map(|form| format!("{USE}{form} {i}"))
+}
+
+/// `warnings` with each form's uses gathered into one warning, in the order the forms were first used.
+pub(crate) fn collapse(warnings: Vec<String>) -> Vec<String> {
+    // Each form, its nodes in the order they first used it
+    let mut forms: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut out = Vec::new();
+    for w in warnings {
+        let Some((form, node)) = w.strip_prefix(USE).and_then(|u| u.split_once(' ')) else {
+            out.push(w);
+            continue;
+        };
+        let node = node.parse().unwrap_or_default();
+        match forms.iter_mut().find(|(f, _)| f == form) {
+            Some((_, nodes)) if !nodes.contains(&node) => nodes.push(node),
+            Some(_) => {}
+            None => forms.push((form.into(), vec![node])),
+        }
+    }
+    for (form, nodes) in forms {
+        let (first, n) = (nodes[0], nodes.len());
+        let nodes = if n == 1 {
+            "1 node".into()
+        } else {
+            format!("{n} nodes")
+        };
+        out.push(format!(
+            "`{form}` on {nodes}, node {first} first: {}",
+            exact_web::css::NO_BROWSER_FORM
+        ));
+    }
+    out
 }

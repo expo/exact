@@ -508,30 +508,46 @@ fn a_none_and_a_blank_arm_lower() {
 }
 
 /// @ref LLP 1123 D17 — a safe-area form the browser has no counterpart for writes nothing on the web, and the build
-/// warns for it, declared alone or bound; a form with one, as a runtime custom property, is written without a warning.
+/// warns once for it, declared alone or bound, on one node or several; one at its initial value, which every box has
+/// unsaid, is no warning, nor is a form with a browser counterpart, as a runtime custom property.
 #[test]
-fn a_safe_area_form_without_a_browser_counterpart_is_warned_for() {
+fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
     let warned = |node: &str| {
         let (out, _) = refusals(node);
         (out.warnings.iter())
             .filter(|w| w.contains(exact_web::css::NO_BROWSER_FORM))
-            .count()
+            .cloned()
+            .collect::<Vec<_>>()
     };
-    // The ignore sets its alignment's row too, and the inset each edge's
-    assert_eq!(
-        warned("column -exact-safe-area-ignore=\"container bottom\""),
-        2
+    // The ignore sets its alignment's row too, and the inset each edge's: one form each
+    let ignore = warned("column -exact-safe-area-ignore=\"container bottom\"");
+    assert_eq!(ignore.len(), 1, "{ignore:?}");
+    assert!(
+        ignore[0].starts_with("`-exact-safe-area-ignore` on 1 node"),
+        "{ignore:?}"
     );
     assert_eq!(
-        warned("column overflow-y=\"scroll\" -exact-scroll-content-inset=\"10 0 30 0\""),
-        4
+        warned("column overflow-y=\"scroll\" -exact-scroll-content-inset=\"10 0 30 0\"").len(),
+        1
     );
     assert_eq!(
-        warned("column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")"),
-        2
+        warned("column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")").len(),
+        1
+    );
+    let two = warned(
+        "column -exact-safe-area-reach=\"top\"\n      column -exact-safe-area-reach=\"bottom\"",
+    );
+    assert_eq!(two.len(), 1, "{two:?}");
+    assert!(
+        two[0].starts_with("`-exact-safe-area-reach` on 2 nodes"),
+        "{two:?}"
+    );
+    assert_eq!(
+        warned("column -exact-safe-area-track=\"live\""),
+        Vec::<String>::new()
     );
     assert_eq!(
         warned("column padding-top=\"var(--exact-safe-area-inset-top)\""),
-        0
+        Vec::<String>::new()
     );
 }

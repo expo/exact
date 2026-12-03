@@ -832,7 +832,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         flow: em.flow,
         preloads: fonts.preloads,
         viewport,
-        warnings: em.warnings,
+        warnings: crate::style::owner_rows::collapse(em.warnings),
     })
 }
 

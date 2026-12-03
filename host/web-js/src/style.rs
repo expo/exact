@@ -401,9 +401,10 @@ pub fn project(
                 .insert("data-exact-hidden".into(), String::new());
         }
         for (row, reason) in &parts.skipped {
-            warnings.push(format!(
-                "node {i}: style row {row} skipped by the web host: {reason}"
-            ));
+            let form = StyleId::from_name(row).and_then(|id| owner_rows::warning(i, id));
+            warnings.push(form.unwrap_or_else(|| {
+                format!("node {i}: style row {row} skipped by the web host: {reason}")
+            }));
         }
         out.push(Some(parts));
     }
