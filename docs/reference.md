@@ -3729,6 +3729,11 @@ Ambient clock and randomness in a data module (LLP 1195.000 D2): `Date.now()`,
 (`epochAtZero + clock_ms` for wall time; `clock_ms` for `performance.now()`)
 and an isolated `--seed` substream (`ts-random` / `ts-init`, separate from
 `crypto.randomUUID()`) under the driver or platform CSPRNG in production.
+Code that a let-go answer left running (a synchronous step after its fetch, for example)
+cannot draw: `crypto.getRandomValues()`, `crypto.randomUUID()` and `crypto.subtle` calls
+throw `<call> is unavailable outside an answer; call it inside an answer`, as do
+`exactHost()`, `exactProcess()` and `authCallback()`. An `async` step of that answer still
+draws, and the store counts its draws.
 Resources that read the ambient clock or draw ambient randomness are excluded
 from launch bake, excluded from SSR response caching (`keep = 0`), refused in
 `render=build`, and emit a once-per-resource `[ambient-clock]` journal warning
