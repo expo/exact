@@ -8606,6 +8606,13 @@ set it for its subtree, spelled as it is read:
 `--exact-safe-area-inset-bottom="0px"` (a length, no percentage; one that reads
 itself is ignored, as a CSS cycle is).
 
+On Android a bar of your own needs neither `cover` nor a negative margin: a box whose
+edge touches the top or bottom of the page paints its background (colour and gradients,
+not border, shadow or content) under the status or navigation bar. It does so only
+where its corners are square, no ancestor clips or scrolls it, and nothing scales, skews
+or rotates it. Layout and `env()` do not change, and under `cover` there is nothing to
+reach.
+
 On the web a route's bar pads its top by the route's top inset, so its title and Back
 clear the status bar under `viewport-fit="cover"`; `padding` or `padding-top` on its
 `header` replaces that padding. The bar pads by no inset on a route that says
