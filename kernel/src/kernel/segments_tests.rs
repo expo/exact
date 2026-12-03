@@ -389,3 +389,28 @@ fn a_fitted_route_that_reads_nothing_of_its_owner_takes_its_first_measurement() 
         "{fit:?}"
     );
 }
+
+#[test]
+fn a_fitted_route_whose_author_gives_its_height_a_length_keeps_it() {
+    // 3's author makes it 400 points tall around a 100-point child, and 100% tall in the second fixture: a length
+    // stands, as its layout keeps it, and a percentage is its content's height
+    for (height, value) in [("400", 400.0), ("100%", 100.0)] {
+        let mut ops = create(3..=4);
+        ops.push(style(3, vec![], &[(StyleId::Height, height)]));
+        ops.push(style(4, vec![], &[(StyleId::Height, "100")]));
+        ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+        let mut k = owner(390.0, 900.0, ops);
+        assert!(k.set_pending(3, true).unwrap());
+        lay_out(&mut k);
+        let limits = FitLimits {
+            seed: 900.0,
+            most: 900.0,
+            pixel: 1.0,
+            invariant: true,
+        };
+        let fit = k
+            .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+            .unwrap();
+        assert_eq!(fit.value, value, "{height}: {fit:?}");
+    }
+}

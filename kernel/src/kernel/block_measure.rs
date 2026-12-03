@@ -87,7 +87,7 @@ impl Kernel {
                 k.give(view, slot, c.block, c.update.clone(), &c.covers, placing)?;
                 placing = false;
                 // The candidate's layout is a round of its own, its readers' solve going on after it
-                k.arena.observations.start = spent + 1;
+                k.arena.observations.starts.insert(slot, spent + 1);
                 let measure = k.measure_trial(slot, node, c.block)?;
                 spent += 1 + k.arena.observations.rounds;
                 let key = k.arena.key(slot);
@@ -148,7 +148,11 @@ impl Kernel {
             Ok((result, k.arena.observations.inputs_under(&k.arena, slot)))
         })?;
         Ok(FitResult {
-            carry: FitCarry { inputs },
+            carry: FitCarry {
+                slot,
+                inputs,
+                rounds: result.rounds,
+            },
             ..result
         })
     }
@@ -168,9 +172,15 @@ impl Kernel {
     }
 
     /// The readers' inputs a fit's last candidate laid out with taken as the kernel's, as its host publishes that
-    /// candidate, so the publication's layout goes on from them (LLP 1123 D7, "The start and the end"). Readers that
-    /// have gone since are left out.
+    /// candidate, so the publication's layout goes on from them and from the round the fit ended at (LLP 1123 D7, "The
+    /// start and the end"). Readers that have gone since are left out.
     pub fn adopt_fit(&mut self, carry: FitCarry) {
+        if self.arena.is_live(carry.slot) {
+            self.arena
+                .observations
+                .starts
+                .insert(carry.slot, carry.rounds);
+        }
         let inputs: Vec<_> = (carry.inputs.into_iter())
             .filter(|(s, _)| self.arena.is_live(*s))
             .collect();
@@ -379,10 +389,12 @@ pub struct FitLimits {
     pub invariant: bool,
 }
 
-/// The readers' inputs a fit's last candidate laid out with, which [`Kernel::adopt_fit`] takes.
+/// The readers' inputs a fit's last candidate laid out with, and the rounds it spent, which [`Kernel::adopt_fit`] takes.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FitCarry {
+    slot: u32,
     inputs: Vec<(u32, crate::kernel::observe::Observed)>,
+    rounds: usize,
 }
 
 /// What [`Kernel::solve_owner_fit`] answers.

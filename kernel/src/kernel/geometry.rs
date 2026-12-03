@@ -249,7 +249,11 @@ impl Kernel {
             slot,
             crate::style::style_in_block(&self.arena, slot, intrinsic),
         );
-        style.size.height = Dimension::auto();
+        // A length the root's author gives its height stands, as in its layout; a percentage is cyclic in a block
+        // whose height its content decides (CSS Sizing 3 §5.2.1, LLP 1123 D7), as is any other height
+        if style.size.height.into_raw().tag() != taffy::CompactLength::LENGTH_TAG {
+            style.size.height = Dimension::auto();
+        }
         style.inset.top = LengthPercentageAuto::auto();
         style.inset.bottom = LengthPercentageAuto::auto();
         // The siblings set its width alone: aligned to the start of the

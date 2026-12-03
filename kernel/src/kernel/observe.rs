@@ -89,9 +89,9 @@ pub(crate) struct Observations {
     unsettled: Vec<u32>,
     /// The layouts the last solve added.
     pub(crate) rounds: usize,
-    /// The round the next solve starts at, which a fitted transaction that spent rounds before it sets (LLP 1123 D7,
-    /// "The rounds"); 0 otherwise.
-    pub(crate) start: usize,
+    /// The round a root's next solve starts at, where a fit spent rounds before it (LLP 1123 D7, "The rounds"): its
+    /// trial's, and the layout that publishes its value; 0 elsewhere.
+    pub(crate) starts: IdMap<u32, usize>,
     /// Each owner's used size when its readers were last measured, which
     /// its band edges.
     spaces: IdMap<u32, (f32, f32)>,
@@ -537,7 +537,7 @@ impl Kernel {
         receipt: &mut LayoutReceipt,
     ) -> Result<(), KernelError> {
         self.arena.observations.rounds = 0;
-        let start = std::mem::take(&mut self.arena.observations.start).min(MAX_ROUNDS);
+        let start = (self.arena.observations.starts.remove(&slot)).map_or(0, |s| s.min(MAX_ROUNDS));
         let arena = &self.arena;
         let quiet = arena.readers.observers.is_empty() && arena.ignoring.is_empty();
         if quiet && !super::bar::slotted(arena) {
