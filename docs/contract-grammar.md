@@ -3034,7 +3034,10 @@ a caption is one item, and a collection with a file for each member one item
 per member; the system shows the count, and Exact adds none. A receiver takes
 the form it reads, so one that takes the picture leaves its caption, and an
 Exact app's `drop` takes all three. On iOS a first file that is itself text
-keeps the `url` and `text` on an item of their own (LLP 1094.000 D4, D5). A
+keeps the `url` and `text` on an item of their own (LLP 1094.000 D4, D5). When a
+destination asks for an `app:/` file, the copy reports its progress to the
+destination (on iOS the item's `Progress`, on the Mac a file progress for the
+destination's URL), and the destination can cancel it (LLP 1094.000 D17). A
 file the app opens as a database is not one to drag: on Apple and Android the host opens and closes the file as a
 destination asks for it, which drops SQLite's locks on it
 ([How To Corrupt An SQLite Database File, §2.2](https://sqlite.org/howtocorrupt.html#_posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)),
