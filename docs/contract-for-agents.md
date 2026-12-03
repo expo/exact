@@ -7251,6 +7251,11 @@ A route moved off a window edge is padded there only for the part of the inset i
 does not clear. Folded like a laptop, a route on the bottom segment still reads the whole
 top inset as `var(--exact-safe-area-inset-top)`.
 
+On an iOS simulator the driver's `fold` returns once the app has taken the pose:
+UIKit's angle, the display, the viewport's size and the segments. A `layout` right after
+it reads the new segments. If the app has not taken the pose within 5 s, the reply says
+`settled: false` with the reason `hinge`, and a test's `fold` step fails.
+
 ## Inspection and testing
 
 The native agent's `tree` includes declared SVG geometry in each shape's
