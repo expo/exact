@@ -222,8 +222,11 @@ struct Closing {
     x: f32,
     width: f32,
     top: Glide,
-    /// The top edge it started from: the scrim fades from there.
+    /// The top edge it started from.
     from: f32,
+    /// The height its scrim fades over: what showed of the sheet at `from`, or its shortest
+    /// detent where less did, so the scrim starts as dark as the open sheet's was.
+    fade: f32,
     /// What a predictive Back had shrunk it to.
     scale: f32,
     scheme: Option<bool>,
@@ -1311,7 +1314,7 @@ impl<D: DataSource> Presenter<D> {
         }
         for closing in &self.stage.closing {
             let top = closing.top.at(now);
-            let left = ((h - top) / (h - closing.from).max(1.0)).clamp(0.0, 1.0) * SCRIM;
+            let left = ((closing.top.to - top) / closing.fade).clamp(0.0, 1.0) * SCRIM;
             stage.sheets.push(Item::Fill(
                 Shape::rect(whole),
                 [0, 0, 0, (left * 255.0).round() as u8],
@@ -1448,10 +1451,8 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// On a shell with no bars, a route pushed inside a sheet is drawn in
-    /// the box its sheet's route was laid out in, kept where its exit is
-    /// declared (`exits`), and an authored part plays as on a shell with
-    /// bars, with no bar.
+    /// On a shell with no bars, draws a route pushed inside a sheet in its sheet's box (kept when
+    /// `exits`) and plays authored parts with no bar.
     fn desktop_stage(&self, stage: &mut Stage, stack: &[ViewId], exits: bool) {
         let kernel = self.host.kernel();
         if let Some(shift) = &self.stage.shift {
@@ -1468,31 +1469,30 @@ impl<D: DataSource> Presenter<D> {
             }
             return;
         }
-        let kinds: Vec<Presented> = (stack.iter())
-            .map(|id| {
-                kernel
-                    .node(*id)
-                    .map_or(Presented::Pushed, |n| Presented::of(&n))
-            })
-            .collect();
-        let Some(top) = stack.len().checked_sub(1) else {
-            return;
+        let of = |&id| {
+            kernel
+                .node(id)
+                .map_or(Presented::Pushed, |n| Presented::of(&n))
         };
-        let Some(sheet) = sheet_of(&kinds, top).filter(|s| *s != top) else {
-            return;
-        };
-        let (Some(modal), Some(shown)) = (kernel.node(stack[sheet]), kernel.node(stack[top]))
-        else {
+        let kinds: Vec<Presented> = stack.iter().map(of).collect();
+        let top = stack.len().checked_sub(1);
+        let sheet = top.and_then(|t| sheet_of(&kinds, t).filter(|s| *s != t));
+        let pair = top
+            .zip(sheet)
+            .and_then(|(t, s)| kernel.node(stack[s]).zip(kernel.node(stack[t])));
+        let Some((modal, shown)) = pair else {
             return;
         };
         let at = (modal.frame.x - self.page.0, modal.frame.y - self.page.1);
         stage.skip.push(shown.id);
+        let origin = Transform::from_translate(at.0, at.1);
+        let place = Place::Block {
+            origin,
+            pose: Transform::identity(),
+        };
         stage.items.push(Item::Route {
             id: shown.id,
-            place: Place::Block {
-                origin: Transform::from_translate(at.0, at.1),
-                pose: Transform::identity(),
-            },
+            place,
             tape: exits,
         });
     }

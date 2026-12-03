@@ -163,7 +163,7 @@
   #exact-root a[data-view] { text-decoration: none; display: block; }
   #exact-root a[data-view][href] { cursor: pointer; }
   :where(#exact-root a[data-view]) { color: inherit; }
-  :where(#exact-root a[data-view][href]:not([role], [data-button-style], [data-exact-text] a):not(:has(> :not([data-exact-text], img)))) { color: var(--exact-accent, AccentColor); }
+  :where(#exact-root a[data-view][href]:not([role], [data-button-style], [data-exact-text] a):not(:has(> :not([data-exact-text], img, template)))) { color: var(--exact-accent, AccentColor); }
   #exact-root [data-exact-text] a[data-view] { display: inline; }
   /* A text node with a heading level is an <h1>–<h6> for the accessibility
      tree; its box is a bare div's, so the UA's heading margins, size and
@@ -299,10 +299,16 @@
   /* Explicit glass styles retain their material when disabled. */
   #exact-root button[data-button-style="prominent-glass"]:disabled { background-color: light-dark(#ffffffb3, #262629b3); }
   #exact-root button[data-button-style="prominent-clear-glass"]:disabled { background-color: light-dark(#ffffff26, #ffffff1a); }
-  /* A route's app bar keeps its document-scroll position and content inset. Its neutral paint is in neutral.css. A
-     header drawn as written is no app bar, here or there (LLP 1153 D8): a site's, which navigation.js marks
-     `data-exact-site` when it holds a `nav` or more than one link, and one whose author wrote `appearance: none`. */
-  :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { position: sticky; top: 0; min-height: 32px; padding: 6px 16px; }
+  /* A route's app bar keeps its document-scroll position and content inset, and pads its top by the band its route
+     lies in (LLP 1123 D17): the window's, 0 in a sheet, and under an outer transparent bar that bar's height. It pads
+     by no band where its route says `navigationBar="none"`, whose author draws the header, or is one the browser
+     shows as a popover (route-popovers.js), which stands by its anchor. An author's padding on the header takes the
+     shell's place. The bar's neutral paint is in neutral.css. A header drawn as written is no app bar, here or there
+     (LLP 1153 D8): a site's, which navigation.js marks `data-exact-site` when it holds a `nav` or more than one link,
+     and one whose author wrote `appearance: none`. */
+  :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { position: sticky; top: 0; min-height: 32px; padding: calc(6px + var(--exact-safe-area-inset-top)) 16px 6px; }
+  :where(#exact-root :is([data-navigationbar="none"], [data-navigationbar="none"] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { padding-top: 6px; }
+  :where(#exact-root :is([data-exact-route-popover]:popover-open, [data-exact-route-popover]:popover-open > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { padding-top: 6px; }
   /* LLP 1116.000 D4: the Back control a pushed route's header holds is pressed through the Back its bar draws
      (navigation.js), which stands for it, so it is not shown. A tap the agent aims at it lands on that Back
      (agent-input.js `viewBox`), where the hit is the header holding it: the driver's check that no ancestor takes the
@@ -414,7 +420,7 @@
   [backgroundMaterial^="glass"] { box-shadow: 0 8px 24px #0000000d, inset 0 0 1px light-dark(#ffffffcc, #ffffff33); background-color: var(--exact-glass-tint, light-dark(var(--exact-material-light), var(--exact-material-dark))); }
   /* LLP 1123 D17: an owner's band, which a length reads as `var(--exact-safe-area-inset-*)`, inherited by what the
      owner holds. The document's are the browser's `env()`; the host's sheets, the top layer and the box above the tab
-     bar declare their own, and what follows a route's transparent bar that band plus the bar (neutral.css, routes.js). The keyboard's is the browser's report, which
+     bar declare their own, and what follows a route's transparent bar reads the bar's height (neutral.css, routes.js). The keyboard's is the browser's report, which
      only a browser that has `keyboard-inset-height` gives: elsewhere the name is invalid, so a reader's fallback
      applies. Unregistered, as every observation name is (D10). */
   :root { --exact-bar-inset-start: 0px; --exact-bar-inset-end: 0px; }
@@ -423,8 +429,7 @@
   @property --exact-glass-tint { syntax: "*"; inherits: false; }
   /* These mirror non-inherited replaced-element properties, including on bound-source images. */
   @property --exact-object-position { syntax: "*"; inherits: false; initial-value: 50% 50%; }
-  /* A symbol's and a template's ink. Registered here, not in the sheet a runtime adds for its symbols (symbols.js
-     `STYLE`, glue.js): adding a sheet that holds an `@property` rule restyles the whole document. */
+  /* A symbol's and a template's ink. */
   @property --exact-tint { syntax: "<color>"; inherits: false; initial-value: #000; }
   @property --exact-tint-size { syntax: "*"; inherits: false; initial-value: 100% 100%; }
   @property --exact-tint-fit { syntax: "*"; inherits: false; }
@@ -438,11 +443,24 @@
   #exact-root img[data-exact-tinted] { background-color: var(--exact-tint) !important; mask-size: var(--exact-tint-size, 100% 100%); mask-repeat: no-repeat !important; mask-position: var(--exact-object-position, 50% 50%); mask-origin: content-box !important; mask-clip: content-box !important; object-position: -100000px 0 !important; }
   /* Forced colours take a background's colour, the ink here. It is the used colour of the text around the picture:
      `preserve-parent-color` keeps the parent's forced `color` (https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop),
-     as for a symbol (symbols.js `STYLE`). */
+     as for a symbol. */
   @media (forced-colors: active) { #exact-root img[data-exact-tinted] { color: inherit !important; forced-color-adjust: preserve-parent-color; background-color: currentColor !important; } }
   @property --exact-symbol-mask { syntax: "*"; inherits: false; }
   @property --exact-symbol-fit { syntax: "*"; inherits: false; }
   @property --exact-symbol-position { syntax: "*"; inherits: false; }
+  /* A symbol (LLP 1011): its path as a mask in its ink, which is its `color` unless a native face or a bar sets one
+     (LLP 1081 stage 2: a zero-specificity default), at `symbol-scale` ems unless its author sized it. The mask is in
+     the symbol's own style: a served document writes it (element_symbol.rs, dom.js), and the runtimes' pass keeps it to
+     the computed style (symbols.js, wasm/views.js). Until the pass has written how it fits, it fits as `object-fit` and
+     `object-position` say, by the properties a build writes beside them. A symbol with no mask draws nothing, where
+     `mask-image: none` would fill its box with the ink. In forced colours the ink is the parent's used foreground, as
+     a template's above. */
+  :where(#exact-root img[data-symbol-path]) { --exact-tint: currentColor; }
+  :where(#exact-root img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"], [data-symbol-sized], [data-exact-width], [data-exact-height])) { width: calc(1em * var(--exact-symbol-scale, 1)); height: calc(1em * var(--exact-symbol-scale, 1)); }
+  :where(#exact-root img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"])) { aspect-ratio: 1; }
+  :where(#exact-root img[data-symbol-file]) { width: 1em; height: 1em; object-fit: contain; }
+  :where(#exact-root) img[data-symbol-path] { background-color: var(--exact-tint) !important; mask-image: var(--exact-symbol-mask, linear-gradient(#0000, #0000)); mask-repeat: no-repeat; mask-position: var(--exact-symbol-position, var(--exact-object-position)); mask-size: var(--exact-symbol-fit, var(--exact-tint-size)); mask-origin: content-box; mask-clip: content-box; }
+  @media (forced-colors: active) { :where(#exact-root) img[data-symbol-path] { color: inherit !important; forced-color-adjust: preserve-parent-color; background-color: currentColor !important; } }
   @property --exact-symbol-size-authored { syntax: "*"; inherits: false; }
   @property --exact-symbol-weight-authored { syntax: "*"; inherits: false; }
   /* LLP 1061: a press multiplies each scale factor, including

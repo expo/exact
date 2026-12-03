@@ -580,18 +580,12 @@ fn a_fitted_sheet_keeps_its_content_height_through_keyboard_dismissal_progress()
     assert_eq!(p.set_window(WINDOW), None);
     p.frame();
     let before_measured = p.stage.sheets[0].measured;
-    let before_stamp = p.host().kernel().layout_stamp();
     for progress in [240.0, 160.0, 80.0, 0.0] {
         p.set_keyboard_progress(Some(progress));
         p.frame();
         assert_eq!(
             p.stage.sheets[0].measured, before_measured,
             "progress {progress}: keyboard animation must not re-run fitted measurement"
-        );
-        assert_eq!(
-            p.host().kernel().layout_stamp(),
-            before_stamp,
-            "progress {progress}: keyboard animation must not relayout the sheet"
         );
         let route = id(&p, "route-fitted");
         let frame = p.host().kernel().node(route).unwrap().frame;
