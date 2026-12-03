@@ -3130,6 +3130,11 @@ Use `tap live {"x":20,"y":40}` for guest viewport CSS pixels, or
 `tap live {"selector":"#save"}` to press an element. These taps report
 `delivery: "synthetic"`. Guest listeners see `event.isTrusted === false`.
 
+`--stdin` reads the drive's operations from standard input, one per line, over one live connection
+(`bun scripts/agent.mjs macos --attach --stdin --json`). Give it no positional operations, and do not use it with
+`trace`. An operation that fails is reported (as `{"error": …}` with `--json`) and the drive goes on with the next
+line; the drive ends only when the connection closes or stdin ends.
+
 A drive can fail fetches by URL prefix (LLP 1103): `--fail-fetch <prefix>` (repeatable) arms one before the
 first data load, `fail fetch <prefix> [times <n>]` and `pass fetch <prefix>` arm and clear one mid-drive (a form of `prefer`:
 `{"op":"prefer","faults":{"fail":…,"times":…}}` or `{…{"pass":…}}`), and `state.faults` lists each prefix's `times`, `left`, `hits` and
