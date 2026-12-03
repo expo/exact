@@ -427,6 +427,7 @@ impl<D: DataSource> Presenter<D> {
         // A finger of an earlier touch whose up never came.
         #[cfg(any(target_os = "android", test))]
         self.cancel_fingers(now_ms);
+        super::pointer::cancel_all(self, now_ms);
         self.touched();
         if self.stage_down(x, y, now_ms, event_ms) {
             return Ok(true);
@@ -870,7 +871,7 @@ impl<D: DataSource> Presenter<D> {
                 contact.candidate = contact.candidate.filter(takes_move);
                 rest.retain(takes_move);
             }
-            let mut queue = contact.candidate.into_iter().chain(rest);
+            let mut queue = contact.candidate.take().into_iter().chain(rest);
             while let Some(next) = queue
                 .find(|c| c.accepts(dx, dy) && self.starts_toward(c, contact.retained.as_ref(), dx))
             {
@@ -884,6 +885,7 @@ impl<D: DataSource> Presenter<D> {
                     return Ok(true);
                 };
                 contact = back;
+                contact.candidate = None;
             }
         }
         if let Some(Candidate::Pan(key)) = contact.candidate {
@@ -963,7 +965,9 @@ impl<D: DataSource> Presenter<D> {
                 Some(Candidate::Arrange(binding)) if dy.abs() > dx.abs() => {
                     self.begin_arrange(binding, now_ms)
                 }
-                Some(Candidate::Transform(binding)) => {
+                Some(Candidate::Transform(binding))
+                    if Candidate::Transform(binding).accepts(dx, dy) =>
+                {
                     self.begin_transform_drag(binding, now_ms, event_ms)
                 }
                 Some(Candidate::Height { handle, target }) if dy.abs() > dx.abs() => {
@@ -1424,6 +1428,7 @@ impl<D: DataSource> Presenter<D> {
     fn pointer_abandon(&mut self, now_ms: f64) -> Result<(), String> {
         #[cfg(any(target_os = "android", test))]
         self.cancel_fingers(now_ms);
+        super::pointer::cancel_all(self, now_ms);
         let contact = if self.contact.is_some() {
             self.pointer_sample(0., 0., now_ms)?;
             self.contact.take()

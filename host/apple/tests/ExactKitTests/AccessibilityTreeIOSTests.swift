@@ -212,6 +212,26 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         XCTAssertEqual(control.accessibilityLabel, "Email me")
     }
 
+    /// A name read from another element goes with its reference, and a role that later shows the view to VoiceOver
+    /// shows it with no name left from it
+    func testANameReadFromAnotherElementGoesWithItsReference() throws {
+        let p = try fixture()
+        p.apply(wireBatch([
+            ["op": "create", "id": 20, "kind": "view", "props": ["accessibilityLabelledBy": "notify"]],
+            ["op": "create", "id": 21, "kind": "text", "props": ["id": "notify", "text": "Notify me"]],
+            ["op": "children", "id": 4, "ids": [5, 20, 21]],
+            ["op": "frame", "id": 20, "x": 110.0, "y": 0.0, "w": 100.0, "h": 22.0],
+            ["op": "frame", "id": 21, "x": 220.0, "y": 0.0, "w": 100.0, "h": 22.0],
+        ]))
+        let view = try XCTUnwrap(p.views[20])
+        XCTAssertEqual(view.accessibilityLabel, "Notify me")
+        p.apply(wireBatch([["op": "props", "id": 20, "clear": ["accessibilityLabelledBy"]]]))
+        XCTAssertEqual(view.accessibilityLabel ?? "", "", "the name goes with its reference")
+        p.apply(wireBatch([["op": "props", "id": 20, "set": ["accessibilityRole": "button"]]]))
+        XCTAssertTrue(view.isAccessibilityElement, "a button VoiceOver reads")
+        XCTAssertEqual(view.accessibilityLabel ?? "", "", "with no name left from the reference")
+    }
+
     func testImageExposureFollowsItsReferencedCaptionsArrivalAndRemoval() throws {
         let p = try fixture()
         p.apply(wireBatch([
@@ -362,7 +382,7 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         XCTAssertNil(p.segments.control(of: 30))
         XCTAssertFalse(tab.isHidden)
         reads("as authored")
-        p.apply(wireBatch([["op": "props", "id": 30, "set": ["accessibilityRole": "tablist"]]]))
+        p.apply(wireBatch([["op": "props", "id": 30, "set": ["accessibilityRole": "tablist"]]], segments: [segmented(30, [31, 32])]))
         XCTAssertNotNil(p.segments.control(of: 30))
         XCTAssertTrue(tab.isHidden)
         reads("drawn by the segmented control")
@@ -380,7 +400,7 @@ final class AccessibilityTreeIOSTests: XCTestCase {
             ["op": "children", "id": 31, "ids": [33]], ["op": "children", "id": 32, "ids": [34]],
             ["op": "children", "id": 30, "ids": [31, 32]], ["op": "children", "id": 1, "ids": [2, 3, 4, 30]],
             ["op": "frame", "id": 30, "x": 0, "y": 220, "w": 250, "h": 40],
-        ]))
+        ], segments: [segmented(30, [31, 32])]))
         let control = try XCTUnwrap(p.segments.control(of: 30))
         control.layoutIfNeeded()
         func projected() -> [[String: Any]] { elements(p.axElements(roots: [p.viewport])).filter { ($0["name"] as? String).map(["One", "Two"].contains) == true } }

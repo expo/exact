@@ -202,6 +202,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadRotateAxis { .. } => "expected an angle, and optionally an axis: `x`, `y`, `z` or three numbers".into(),
         StyleValueError::BadBoxShadow { .. } => "expected none, or shadows separated by commas: `inset? <x> <y> [<blur> [<spread>]] [<colour>|currentcolor]`".into(),
         StyleValueError::BadBackdropFilter { reason, .. } => (*reason).into(),
+        StyleValueError::BadTextDecorationThickness { .. } => "expected `auto`, `from-font`, a non-negative length (`2px`, `0.1em`), or a non-negative percentage (`12%`)".into(),
     }
 }
 /// Whether these rows are one of CSS's `<value>{1,4}` box shorthands or
@@ -224,9 +225,8 @@ fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError> {
     fn reads_scheme(e: &Expr) -> bool {
         match e {
             Expr::Member(_, field, _) if field == "prefersColorScheme" => true,
-            Expr::Member(inner, _, _) | Expr::Unary(_, inner, _) | Expr::Some(inner, _) => {
-                reads_scheme(inner)
-            }
+            Expr::Member(inner, _, _) => reads_scheme(inner),
+            Expr::Unary(_, inner, _) | Expr::Some(inner, _) => reads_scheme(inner),
             Expr::Binary(_, l, r, _) => reads_scheme(l) || reads_scheme(r),
             Expr::Ternary(c, y, n, _) => reads_scheme(c) || reads_scheme(y) || reads_scheme(n),
             Expr::Call(_, args, _) => args.iter().any(reads_scheme),
@@ -1173,11 +1173,17 @@ pub(crate) fn check_prop_value(
         PropId::Wakelock => Some((&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)")),
         PropId::Orientationlock => Some((&["portrait", "landscape", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary", "natural", "any", "current", "none"], "`orientationlock` takes a Screen Orientation API lock type (\"portrait\", \"landscape\", \"portrait-primary\", \"portrait-secondary\", \"landscape-primary\", \"landscape-secondary\", \"natural\", \"any\"), \"current\" (the orientation the window has when the lock begins) or \"none\" (the default)")),
         PropId::AccessibilityLive => Some((&["off", "polite", "assertive"], "`aria-live` takes \"off\", \"polite\" or \"assertive\"")),
+        PropId::TransformDragAxis => Some((crate::transform_drag::AXIS_WORDS, crate::transform_drag::AXIS_MSG)),
         _ => None,
     };
     if let (Some((allowed, why)), Expr::Str(s, _)) = (words, value) {
         if !allowed.contains(&s.as_str()) {
             return err("lower-attr-value", why, span);
+        }
+    }
+    if prop == PropId::TransformDragBounds {
+        if let Expr::Str(s, _) = value {
+            crate::transform_drag::check_bounds_literal(s, span)?;
         }
     }
     // @ref LLP 1053.000 D4 — a material is a name in the schema's table, or

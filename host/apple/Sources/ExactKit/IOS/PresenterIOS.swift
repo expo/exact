@@ -396,6 +396,9 @@ package final class Presenter {
     /// the view each went down on takes no focus from it (LLP 1005 §3;
     /// `keepsFocus(from:)`).
     let preventedTouches = NSHashTable<UITouch>.weakObjects()
+    /// Monotonic DOM `pointerId` for touch and pen contacts across all recognizers (mouse is 1; #3002).
+    private var nextTouchId = 1
+    func issueTouchId() -> Int { nextTouchId += 1; return nextTouchId }
     /// An action's `focus()` (or the agent's) is being delivered: a prevented
     /// touch's view takes it all the same, as on the web and the Mac.
     var authoredFocus = false
@@ -641,12 +644,6 @@ package final class Presenter {
     /// Attached paragraphs that use a raster and lack it whole. Direct drawing owes no raster work.
     var owedText: Set<UInt32> = []
     var movingText: Set<UInt32> = []
-    /// Bumped when a scrollport origin or view visibility moves without changing `NodeView.textGeometry`.
-    static var scrollOriginEpoch: UInt64 = 0
-    /// Epoch at which `paintVisibleText()` last painted every visible unsettled paragraph.
-    var visibleTextPaintedEpoch: UInt64 = 0
-    var visibleTextPaintedValid = false
-    var visibleTextFresh: Bool { visibleTextPaintedValid && visibleTextPaintedEpoch == NodeView.textGeometry &+ Self.scrollOriginEpoch }
     #if DEBUG
     var textSurfaceBuilds = 0, scrollSignpostIntervals = 0
     #endif
@@ -806,8 +803,8 @@ package final class Presenter {
     package func afterBatch(_ work: @escaping () -> Void) { if applying { waiting.append((nil, work, {})) } else { work() } }
     /// Symbols and projected controls report after the batch that creates
     /// them: all sizes from a turn reach the runner under one layout.
-    struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
-    var intrinsicSizes: [QueuedIntrinsic] = []
+    package struct QueuedIntrinsic { package weak var view: NodeView?; let generation: Int; let size: CGSize? }
+    package var intrinsicSizes: [QueuedIntrinsic] = []
     package func queueIntrinsicSize(_ view: NodeView, generation: Int, _ size: CGSize?) {
         if intrinsicSizes.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.flushIntrinsicSizes() }
@@ -832,7 +829,7 @@ package final class Presenter {
     /// and makes its correction without the presenter's whole finalization
     /// pass, unless work waits on a batch (a focus, a callback, a scroll).
     private func applySnapshots(_ batch: Batch) -> Bool {
-        guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
+        guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, batch.segmentGroups == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
               waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil else { return false }
         collections.beginBatch(batch)
         collections.endBatch(); settleOwedSnaps()
@@ -840,7 +837,6 @@ package final class Presenter {
     }
     func apply(_ batch: Batch) {
         NodeView.scrollLayoutEpoch &+= 1
-        visibleTextPaintedValid = false
         defer { NodeView.scrollLayoutEpoch &+= 1 }
         let pressChanged = pressPaintChanges(batch)
         // Keep a GPU surface's explicit transactions inside the batch so capture reads
@@ -861,7 +857,7 @@ package final class Presenter {
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
         if applySnapshots(batch) { return }
-        takeRootTabs(batch)
+        takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin(); let schemes = ColorSchemes.begin(); defer { schemes.end() }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil
         let phase = HostPhases.shared.begin(.apply)
@@ -930,6 +926,7 @@ package final class Presenter {
                 }
                 reaimFixedGradients()
                 ApplyProfile.time("pass.text") { paintPresentedText(); paintChangedText() }
+                landShownCanvases()
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
                 videoVisibility?.changed()
@@ -1128,7 +1125,7 @@ package final class Presenter {
                 case "layout": v.layoutOffset = CGPoint(x: x, y: CGFloat(op.y)); v.layoutResize = CGSize(width: CGFloat(op.w), height: CGFloat(op.h)); v.applyTransform(); v.applySurface()
                 case "scale": v.scale = CGPoint(x: x, y: CGFloat(op.y)); v.applyTransform()
                 case "rotate": v.rotate = x; v.rotationAxis = [op.y, op.w, op.h]; v.applyTransform()
-                case "opacity": v.presentOpacity(x)
+                case "opacity": v.presentOpacity(x); navigation.presentOpacity(id, x)
                 case "flight": flightHost.present(id, x)
                 default: break
                 }

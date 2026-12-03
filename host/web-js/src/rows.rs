@@ -235,6 +235,11 @@ impl Em<'_> {
         });
         let id = StyleId::from_bit(b.id as u32).ok_or("unknown style row")?;
         let kind = NodeType::from_wire(row.node_type).ok_or("unknown node type")?;
+        // Safe end alignment on virtualized lists is owned by list.js underflow
+        // slack, never raw CSS `align-content`.
+        if kind == NodeType::List && id == StyleId::AlignContent && self.virtualized(i)? {
+            return Ok(());
+        }
         let leading = (id == StyleId::LineHeight).then(|| {
             let read = self.uses.rt("lineHeight");
             format!("()=>{read}({e},({f})())")
@@ -315,8 +320,9 @@ impl Em<'_> {
         }
         // Mark bound rows while they are declared, a clear included, as the
         // kernel's written bit marks a literal one (data-exact-said): grouped
-        // separators yield to authored edges and images (LLP 1084 D7), and a
-        // native button's floor yields to authored size and padding.
+        // separators yield to authored edges and images (LLP 1084 D7), a native
+        // button's floor yields to authored size and padding, and a touch
+        // screen's tab keeps its padding even under an authored cap.
         let button = kind == NodeType::Control && parts.props.contains_key("data-button-style");
         let image = kind == NodeType::Image;
         let mark = match id {
@@ -333,6 +339,7 @@ impl Em<'_> {
             }
             StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
             StyleId::Height if b.written && (button || image) => Some("data-exact-height"),
+            StyleId::MaxHeight if b.written && button => Some("data-exact-max-height"),
             StyleId::AspectRatio
             | StyleId::BoxSizing
             | StyleId::Top
@@ -395,6 +402,10 @@ impl Em<'_> {
                     ("user-select".into(), String::new(), unsaid()),
                 ]
             }
+            StyleId::BoxDecorationBreak => vec![
+                ("-webkit-box-decoration-break".into(), String::new(), None),
+                ("box-decoration-break".into(), String::new(), None),
+            ],
             StyleId::PressTranslate => {
                 let press = self.uses.rt("pressFeedback");
                 let _ = write!(self.out, "{press}();");
