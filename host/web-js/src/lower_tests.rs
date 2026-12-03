@@ -546,6 +546,16 @@ fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
         warned("column -exact-safe-area-track=\"live\""),
         Vec::<String>::new()
     );
+    // Both margin forms, which share the top and bottom rows, on two nodes; and a form in an `@media` rule
+    let margins = warned("column -exact-layout-margins=\"8 12\"\n      column -exact-directional-layout-margins=\"8 12\"");
+    assert_eq!(margins.len(), 1, "{margins:?}");
+    let named =
+        "`-exact-layout-margins or -exact-directional-layout-margins` on 2 nodes, node 1 first";
+    assert!(margins[0].starts_with(named), "{margins:?}");
+    let media = warned(
+        "column\n        @media (min-width: 600px)\n          -exact-safe-area-reach=\"top\"",
+    );
+    assert_eq!(media.len(), 1, "{media:?}");
     assert_eq!(
         warned("column padding-top=\"var(--exact-safe-area-inset-top)\""),
         Vec::<String>::new()

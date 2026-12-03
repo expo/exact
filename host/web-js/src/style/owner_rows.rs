@@ -9,11 +9,11 @@ pub(crate) fn unwritten(id: StyleId) -> bool {
 }
 
 /// What marks a node's use of a form without a browser counterpart among the warnings, until `collapse` gathers them.
-const USE: &str = "\u{0}browserless ";
+const USE: &str = "\u{0}browserless\u{1}";
 
 /// The warning for node `i`'s use of the form `id` belongs to, which `collapse` gathers into one per form.
 pub(crate) fn warning(i: usize, id: StyleId) -> Option<String> {
-    exact_web::css::browserless_form(id).map(|form| format!("{USE}{form} {i}"))
+    exact_web::css::browserless_form(id).map(|form| format!("{USE}{form}\u{1}{i}"))
 }
 
 /// `warnings` with each form's uses gathered into one warning, in the order the forms were first used.
@@ -22,7 +22,7 @@ pub(crate) fn collapse(warnings: Vec<String>) -> Vec<String> {
     let mut forms: Vec<(String, Vec<usize>)> = Vec::new();
     let mut out = Vec::new();
     for w in warnings {
-        let Some((form, node)) = w.strip_prefix(USE).and_then(|u| u.split_once(' ')) else {
+        let Some((form, node)) = w.strip_prefix(USE).and_then(|u| u.split_once('\u{1}')) else {
             out.push(w);
             continue;
         };

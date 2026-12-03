@@ -14,6 +14,8 @@ const WEB = resolve(import.meta.dir, '..');
 const style = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
 // What css.rs writes for the rows, as the kernel serializes them.
 const probe = 'width:10px;height:var(--exact-safe-area-inset-top);padding-bottom:max(4px, var(--exact-safe-area-inset-bottom));margin-top:calc(-1 * var(--exact-safe-area-inset-top))';
+// The side insets, as a box's width and height
+const sides = 'width:var(--exact-safe-area-inset-left);height:var(--exact-safe-area-inset-right)';
 let server;
 beforeAll(() => {
   server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
@@ -23,8 +25,8 @@ beforeAll(() => {
     }
     return new Response(`<!doctype html><meta name="viewport" content="width=device-width, viewport-fit=cover"><style>${style}</style>
       <div id="exact-root">
-        <div style="padding-top:60px"><div id="page" style="${probe}"></div></div>
-        <div navigationPresentation="modal"><div id="sheet" style="${probe}"></div></div>
+        <div style="padding-top:60px"><div id="page" style="${probe}"></div><div id="page-sides" style="${sides}"></div></div>
+        <div navigationPresentation="modal"><div id="sheet" style="${probe}"></div><div id="sheet-sides" style="${sides}"></div></div>
         <div style="--exact-safe-area-inset-top:calc(var(--exact-safe-area-inset-bottom) + 8px)"><div><div id="own" style="${probe}"></div></div></div>
         <div style="width:200px;--gap:8px;--top:var(--exact-safe-area-inset-top);--w:50%">
           <div id="fallback" style="margin-top:var(--missing, calc(10% + 2px));height:var(--gap)"></div>
@@ -49,7 +51,7 @@ test('a box reads its container\'s insets, a sheet\'s its own, and an author\'s 
     const read = async (width) => {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34, left: 0, right: 0 } });
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34, left: 12, right: 20 } });
       await page.goto(server.url.href);
       await page.waitForSelector('body[data-ready]');
       return page.evaluate(() => Object.fromEntries([
@@ -58,6 +60,7 @@ test('a box reads its container\'s insets, a sheet\'s its own, and an author\'s 
         ['capture', ['height', 'width']],
         ['bound-reader', ['height', 'width']],
         ['keys', ['paddingBottom']],
+        ...['page-sides', 'sheet-sides'].map((id) => [id, ['width', 'height']]),
       ].map(([id, props]) => {
         const s = getComputedStyle(document.getElementById(id));
         return [id, props.map(p => parseFloat(s[p]))];
@@ -72,9 +75,10 @@ test('a box reads its container\'s insets, a sheet\'s its own, and an author\'s 
     custom.keys = [0];
     // Narrow: the page reads env(); the sheet starts below the status bar and reaches the bottom.
     // An author's own value, as css.rs writes it, is what its subtree reads.
-    expect(await read(390)).toEqual({ page: [47, 34, -47], sheet: [0, 34, 0], own: [42, 34, -42], ...custom });
+    // A narrow sheet inherits the window's sides; a wide window's card has none
+    expect(await read(390)).toEqual({ page: [47, 34, -47], sheet: [0, 34, 0], own: [42, 34, -42], 'page-sides': [12, 20], 'sheet-sides': [12, 20], ...custom });
     // Wide: the sheet is a card clear of every edge.
-    expect(await read(1000)).toEqual({ page: [47, 34, -47], sheet: [0, 4, 0], own: [42, 34, -42], ...custom });
+    expect(await read(1000)).toEqual({ page: [47, 34, -47], sheet: [0, 4, 0], own: [42, 34, -42], 'page-sides': [12, 20], 'sheet-sides': [0, 0], ...custom });
   } finally {
     await browser.close();
   }
