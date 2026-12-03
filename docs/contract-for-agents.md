@@ -8673,7 +8673,10 @@ Omit `font-family` for the platform's font. `font-family` accepts literal CSS fa
 whose own italic and bold faces `font-style` and `font-weight` select by CSS's
 matching (a family without the face draws its nearest one, never a synthesized
 slant or smear: LLP 1019 §5). Web, Apple and the painted hosts try authored
-families in order for each glyph, then use platform fallback.
+families in order for each glyph, then use platform fallback. On Android a
+bare symbol (no text or emoji selector) takes the first system family that
+covers it, in Android's own font order, so it can draw as text or as emoji as
+Android would; an explicit selector keeps its presentation.
 Under Charlie's 2026-10-11 ruling, a string from state or data may also name
 an installed or generic family list, as in `font-family=family`. The JS web
 target applies it as CSS; macOS, iOS and Linux register session-scoped stacks
