@@ -493,10 +493,10 @@ impl<D: DataSource> Presenter<D> {
             self.stage.sheets[idx].top_inset = overlap;
             self.stage.sheets[idx].corners = corners;
         }
-        match self.host.set_sheet_top_insets(insets) {
-            Ok(true) => self.dirty = true,
-            Ok(false) => {}
-            Err(e) => self.host.log(e),
+        // The layout it owes is the stage's, with the sheets' blocks (`place_sheets`)
+        if self.host.set_sheet_top_insets(insets) {
+            self.stage.owed = true;
+            self.dirty = true;
         }
     }
 
@@ -576,7 +576,7 @@ impl<D: DataSource> Presenter<D> {
     /// foot's inset, `below`, from the last accepted value (`kept`) or else the tallest stop's.
     /// The value is uncapped, as a terminal `fit-content` weighs its preceding stops by it (LLP 1075.003 §9.11); the
     /// stops cap it. An unsettled end lists the route in `exactSafeAreaUnsettled()` until a fit settles; a fit the
-    /// kernel refuses keeps the last accepted value.
+    /// kernel refuses gives none, so the last accepted value stands under its own inputs and the next pass tries again.
     pub(super) fn fit_sheet(
         &mut self,
         route: ViewId,
@@ -600,22 +600,19 @@ impl<D: DataSource> Presenter<D> {
         let candidate =
             &mut |value| Some(sample.candidate(route, value, (x, width), (below, room), most));
         let fit = kernel.solve_owner_fit(route, limits, candidate);
-        let settled = fit.as_ref().is_ok_and(|f| f.settled);
-        let marked = kernel.set_fit_unsettled(route, !settled);
-        match (fit, marked) {
-            (Ok(fit), Ok(())) => Some((fit.value, fit.natural, Some(fit.carry))),
-            (fit, marked) => {
-                let why = fit
-                    .err()
-                    .map(|e| format!("{e:?}"))
-                    .or(marked.err().map(|e| format!("{e:?}")));
-                self.host.log(format!(
-                    "sheet: a fit was refused: {}",
-                    why.unwrap_or_default()
-                ));
-                kept.map(|k| (k.value, k.natural, None))
+        // A fit the kernel refuses ran no transaction: the last value stands, under its own inputs, until one runs
+        let fit = match fit {
+            Ok(fit) => fit,
+            Err(e) => {
+                self.host.log(format!("sheet: a fit was refused: {e:?}"));
+                return None;
             }
+        };
+        let kernel = self.host.runner_mut().kernel_mut();
+        if let Err(e) = kernel.set_fit_unsettled(route, !fit.settled) {
+            self.host.log(format!("sheet: {e:?}"));
         }
+        Some((fit.value, fit.natural, Some(fit.carry)))
     }
 
     /// What a sheet's fit reads (LLP 1123 D7, "What starts one"): its route's content, as the last layout something
@@ -645,10 +642,11 @@ impl<D: DataSource> Presenter<D> {
         )
             .hash(&mut hasher);
         let bars = self.host.bars();
-        let mut band = bars.bands.get(&route).copied().unwrap_or_default();
+        let env = kernel.arena().env();
+        let mut band =
+            (bars.bands.get(&route).copied()).unwrap_or([env.top, env.right, env.bottom, env.left]);
         band[0] -= bars.sheet_top_insets.get(&modal).copied().unwrap_or(0.0);
         let full_size = (kernel.node_by_key(modal)).is_some_and(|m| sheet_full_size(&m));
-        let env = kernel.arena().env();
         let window = self.window().map_or([0.0; 3], |w| {
             [
                 w.size.0,
@@ -687,6 +685,13 @@ impl<D: DataSource> Presenter<D> {
                 .hash(&mut hasher);
         }
         FitInputs(hasher.finish())
+    }
+
+    /// The height of the allocation of the sheet `modal` presents, where the stage presents sheets.
+    pub(in crate::presenter) fn sheet_allocation(&self, modal: NodeKey) -> Option<f32> {
+        let sheet = (self.stage.sheets.iter()).find(|s| s.modal == modal)?;
+        self.stage_presents()
+            .then(|| self.sheet_allocation_height(sheet).round())
     }
 
     /// Note the layout pass the stage's own layout made, which a fit does not read as a change of its content.
@@ -735,8 +740,14 @@ impl<D: DataSource> Presenter<D> {
                 let h = self.sheet_allocation_height(sheet).round();
                 // At its fitted stop a sheet's block is at most its maximum, its content taking its own height, so a
                 // container unit for height looks further out (D2, D7, D16)
-                let fitted = (sheet.words.get(sheet.at))
-                    .is_some_and(|w| w.iter().any(|w| w == "fit-content"))
+                // The sheet's own route at rest at its fitted stop: a route pushed inside it, and a drag, take the
+                // allocation's height (LLP 1123 D7)
+                let dragged = matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, .. }) if *modal == sheet.modal)
+                    || sheet.reader_dragging;
+                let fitted = index == sheet_at
+                    && !dragged
+                    && (sheet.words.get(sheet.at))
+                        .is_some_and(|w| w.iter().any(|w| w == "fit-content"))
                     && (h - sheet.heights[sheet.at].round()).abs() < 0.25;
                 if fitted && index == sheet_at && sheet.carry.is_some() {
                     adopting.push(sheet.modal);
@@ -745,7 +756,7 @@ impl<D: DataSource> Presenter<D> {
                     tactic: Default::default(),
                     width: BlockAxis::Is(width),
                     height: match fitted {
-                        true => BlockAxis::AtMost(sheet.heights[sheet.heights.len() - 1].max(h)),
+                        true => BlockAxis::AtMost(sheet.said.1 .1.max(h)),
                         false => BlockAxis::Is(h),
                     },
                 }
@@ -766,7 +777,7 @@ impl<D: DataSource> Presenter<D> {
             };
             blocks.push((*route, block));
         }
-        let mut changed = false;
+        let mut changed = std::mem::take(&mut self.stage.owed);
         let before = std::mem::take(&mut self.stage.blocks);
         for id in before {
             if !blocks.iter().any(|(b, _)| *b == id) && self.host.kernel().host_block(id).is_some()
@@ -793,8 +804,7 @@ impl<D: DataSource> Presenter<D> {
         for modal in adopting {
             let sheet = (self.stage.sheets.iter_mut()).find(|s| s.modal == modal);
             if let Some(carry) = sheet.and_then(|s| s.carry.take()) {
-                self.host.runner_mut().kernel_mut().adopt_fit(carry);
-                changed = true;
+                changed |= self.host.runner_mut().kernel_mut().adopt_fit(carry);
             }
         }
         // Each sheet's update with its block, before the layout that lays its routes out there, a drag's step with no

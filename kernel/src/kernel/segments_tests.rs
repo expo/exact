@@ -414,3 +414,26 @@ fn a_fitted_route_whose_author_gives_its_height_a_length_keeps_it() {
         assert_eq!(fit.value, value, "{height}: {fit:?}");
     }
 }
+
+#[test]
+fn a_fitted_value_rounds_up_and_its_uncapped_value_does_not() {
+    // 4 is 200.4 points tall: its value is 201, held whole, and the value a terminal `fit-content` weighs its stops by
+    // stays 200.4
+    let mut ops = create(3..=4);
+    ops.push(style(4, vec![], &[(StyleId::Height, "200.4")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 900.0, ops);
+    assert!(k.set_pending(3, true).unwrap());
+    lay_out(&mut k);
+    let limits = FitLimits {
+        seed: 900.0,
+        most: 900.0,
+        pixel: 1.0,
+        invariant: true,
+    };
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+        .unwrap();
+    assert_eq!(fit.value, 201.0, "{fit:?}");
+    assert!((fit.natural - 200.4).abs() < 1e-3, "{fit:?}");
+}

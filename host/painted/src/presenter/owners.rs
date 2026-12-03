@@ -140,10 +140,14 @@ impl<D: DataSource> Presenter<D> {
             };
             let used =
                 (kernel.host_block_size(route)).unwrap_or((node.frame.width, node.frame.height));
-            let (w, h) = (
+            let (w, mut h) = (
                 fixed(given.map(|b| b.width), used.0),
                 fixed(given.map(|b| b.height), used.1),
             );
+            // A presented sheet's allocation is the stage's, its block at most a maximum at its fitted stop (D2)
+            if let Some(allocated) = self.sheet_allocation(modal) {
+                h = allocated;
+            }
             let sample = self.sheet_sample(route, modal);
             // A presented sheet's foot is the page's; a shell with no bars places the author's box where it lies
             let y = match self.stage_presents() {
@@ -386,6 +390,7 @@ impl<D: DataSource> Presenter<D> {
             if let Err(e) = self.host.layout_unauthored() {
                 self.host.log(e);
             }
+            self.stage_laid_out();
             self.dirty = true;
         }
         // A layout here, the split's or the updates', moved what the boxes reach and the scrollers claim
@@ -568,7 +573,10 @@ impl SheetSample {
         };
         // The stage holds the sheet above the keys, so they take nothing of its value (LLP 1123 D7)
         let update = OwnerUpdate {
-            keyboard: KeyboardReport::Dismissed,
+            keyboard: match self.keyboard {
+                Some(_) => KeyboardReport::Dismissed,
+                None => KeyboardReport::Unreported,
+            },
             ..self.update((x, y, width, height), (x, y))
         };
         let (update, covers) = match self.owner_layout {

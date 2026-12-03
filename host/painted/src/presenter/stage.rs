@@ -299,6 +299,8 @@ pub(super) struct State {
     passes: (u64, u64),
     /// Each sheet's block height and drawn top as their owner updates were last staged (`place_sheets`).
     staged: Vec<(NodeKey, f32, f32)>,
+    /// Whether the bars owe a layout, which `place_sheets` makes with the sheets' blocks.
+    owed: bool,
 }
 
 /// What a sheet's heights are computed from: its `navigationDetent`, the

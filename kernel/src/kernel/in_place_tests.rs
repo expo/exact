@@ -303,6 +303,19 @@ fn a_route_presented_over_its_page_block_gives_it_back_and_waits() {
     assert_eq!(k.hold_newly_presented(&receipt.touched), vec![5]);
     assert_eq!(k.host_block(5), None);
     assert!(k.inside_pending(5));
+    // A route pushed above it in its column, which the page held too, waits with it
+    let mut column = stack(true);
+    let mut ops = create([5, 6]);
+    ops.extend([route(5), route(6), children(1, &[2, 3, 5, 6])]);
+    column.apply(1, 1, &ops).unwrap();
+    for id in [5, 6] {
+        column.set_host_block(id, block()).unwrap();
+        column
+            .set_block_space(id, crate::BlockSpace::Document)
+            .unwrap();
+    }
+    let receipt = column.apply(1, 2, &[presented(5)]).unwrap();
+    assert_eq!(column.hold_newly_presented(&receipt.touched), vec![5, 6]);
     let mut own = stack(true);
     let mut ops = create([5]);
     ops.extend([route(5), children(1, &[2, 3, 5])]);

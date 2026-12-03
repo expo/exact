@@ -149,19 +149,18 @@ impl<D: DataSource> Host<D> {
 
     /// Update each open modal sheet's top status-bar overlap for
     /// `navigationFullSizeContent="true"` (LLP 1115.001 D10) and re-project
-    /// bars when any sheet's overlap changed.
+    /// bars when any sheet's overlap changed; whether a layout is owed, which
+    /// the stage makes with the sheets' blocks.
     pub(crate) fn set_sheet_top_insets(
         &mut self,
         insets: BTreeMap<exact_kernel::NodeKey, f32>,
-    ) -> Result<bool, String> {
+    ) -> bool {
         if self.navigation.bars.sheet_top_insets == insets {
-            return Ok(false);
+            return false;
         }
         self.navigation.bars.sheet_top_insets = insets;
-        match self.project_bars() {
-            true => self.layout_unauthored().map(|_| true),
-            false => Ok(false),
-        }
+        // The stage lays out once with the sheets' blocks (`place_sheets`)
+        self.project_bars()
     }
 
     /// The host places status items from now on (LLP 1133.025 D4): each

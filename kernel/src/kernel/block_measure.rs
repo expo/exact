@@ -66,6 +66,12 @@ impl Kernel {
         candidate: &mut dyn FnMut(f32) -> Option<FitCandidate>,
     ) -> Result<FitResult, KernelError> {
         let slot = (self.arena.slot_of(view)).ok_or(LayoutError::UnknownView(view))?;
+        let finite = [limits.seed, limits.most, limits.pixel]
+            .iter()
+            .all(|v| v.is_finite());
+        if !finite || limits.most < 0.0 || limits.pixel <= 0.0 {
+            return Err(LayoutError::InvalidOffer.into());
+        }
         let refused =
             || -> KernelError { LayoutError::HostBlock("the host gave no candidate").into() };
         // Up to the next unit, past what floating point leaves over a whole one
@@ -94,9 +100,10 @@ impl Kernel {
                 let content = k.fit_content_height(key).ok_or_else(refused)?;
                 let clear = k.arena.blocks.cleared(slot);
                 let need = clear[0] + measure.margin[0] + content + measure.margin[2] + clear[2];
-                // Rounded up, so the content is held whole
-                let natural = up((need - c.below).max(0.0));
-                let m = natural.clamp(0.0, limits.most);
+                // The value rounded up, so the content is held whole; unrounded, it decides a terminal `fit-content`'s
+                // stops
+                let natural = (need - c.below).max(0.0);
+                let m = snap(natural);
                 let settled = (m - x).abs() <= limits.pixel / 2.0
                     && !k.arena.observations.unsettled_under(&k.arena, slot);
                 tried.push(x);
@@ -147,9 +154,13 @@ impl Kernel {
             }
             Ok((result, k.arena.observations.inputs_under(&k.arena, slot)))
         })?;
+        let key = self.arena.key(slot);
+        let inputs = (inputs.into_iter())
+            .map(|(s, i)| (self.arena.key(s), i))
+            .collect();
         Ok(FitResult {
             carry: FitCarry {
-                slot,
+                key: Some(key),
                 inputs,
                 rounds: result.rounds,
             },
@@ -164,31 +175,34 @@ impl Kernel {
             .arena
             .slot_of(view)
             .ok_or(LayoutError::UnknownView(view))?;
-        match unsettled {
+        let changed = match unsettled {
             true => self.arena.blocks.fit_unsettled.insert(slot),
             false => self.arena.blocks.fit_unsettled.remove(slot),
         };
+        // `exactSafeAreaUnsettled()` is a fact logic reads, delivered again as it changes (D6)
+        if changed {
+            self.reports.changed(false);
+        }
         Ok(())
     }
 
     /// The readers' inputs a fit's last candidate laid out with taken as the kernel's, as its host publishes that
     /// candidate, so the publication's layout goes on from them and from the round the fit ended at (LLP 1123 D7, "The
     /// start and the end"). Readers that have gone since are left out.
-    pub fn adopt_fit(&mut self, carry: FitCarry) {
-        if self.arena.is_live(carry.slot) {
-            self.arena
-                .observations
-                .starts
-                .insert(carry.slot, carry.rounds);
+    /// Whether it carried any.
+    pub fn adopt_fit(&mut self, carry: FitCarry) -> bool {
+        if let Some(slot) = carry.key.and_then(|key| self.arena.resolve(key)) {
+            self.arena.observations.starts.insert(slot, carry.rounds);
         }
         let inputs: Vec<_> = (carry.inputs.into_iter())
-            .filter(|(s, _)| self.arena.is_live(*s))
+            .filter_map(|(key, i)| Some((self.arena.resolve(key)?, i)))
             .collect();
         let readers: Vec<u32> = inputs.iter().map(|(s, _)| *s).collect();
         self.arena.observations.carry(inputs);
         let captured = crate::kernel::readers::Readers::captured(&mut self.arena, &readers);
         self.restyle_readers(&readers);
         self.restyle_readers(&captured);
+        !readers.is_empty()
     }
 
     /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy.
@@ -392,8 +406,8 @@ pub struct FitLimits {
 /// The readers' inputs a fit's last candidate laid out with, and the rounds it spent, which [`Kernel::adopt_fit`] takes.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FitCarry {
-    slot: u32,
-    inputs: Vec<(u32, crate::kernel::observe::Observed)>,
+    key: Option<crate::NodeKey>,
+    inputs: Vec<(crate::NodeKey, crate::kernel::observe::Observed)>,
     rounds: usize,
 }
 

@@ -107,11 +107,20 @@ impl Kernel {
             {
                 continue;
             }
-            let view = self.arena.local_id(slot);
-            if self.set_host_block(view, None).is_ok()
-                && self.set_pending(view, true).unwrap_or(false)
-            {
-                held.push(view);
+            // The route and each route its column holds above it that the page held, which the presentation shows,
+            // as a pop does
+            for route in std::iter::once(slot).chain(self.column(slot)) {
+                if route != slot
+                    && self.arena.blocks.space(route) != Some(crate::BlockSpace::Document)
+                {
+                    continue;
+                }
+                let view = self.arena.local_id(route);
+                if self.set_host_block(view, None).is_ok()
+                    && self.set_pending(view, true).unwrap_or(false)
+                {
+                    held.push(view);
+                }
             }
         }
         held

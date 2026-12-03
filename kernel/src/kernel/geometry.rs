@@ -298,10 +298,22 @@ impl Kernel {
         }
         let width = width.max(0.0);
         outer.box_sizing = taffy::style::BoxSizing::BorderBox;
+        // A block at most a maximum tall (a fitted sheet's, D2) holds its root in that maximum less its clearance, as
+        // its layout does, so the root's own percentage minimum and maximum resolve against it; the root keeps its
+        // content's height (LLP 1123 D7)
+        let ceiling = block
+            .filter(|b| matches!(b.height, crate::BlockAxis::AtMost(_)))
+            .map(|b| {
+                let cleared = self.arena.blocks.cleared(slot);
+                (b.height.length() - cleared[0] - cleared[2]).max(0.0)
+            });
         outer.size = taffy::geometry::Size {
             width: Dimension::length(width),
-            height: Dimension::auto(),
+            height: ceiling.map_or(Dimension::auto(), Dimension::length),
         };
+        if ceiling.is_some() {
+            outer.align_items = taffy::style::AlignItems::START;
+        }
         outer.min_size = taffy::geometry::Size {
             width: Dimension::auto(),
             height: Dimension::auto(),
@@ -327,7 +339,7 @@ impl Kernel {
         }
         let offer = Offer {
             width: AxisOffer::Definite(width),
-            height: AxisOffer::MaxContent,
+            height: ceiling.map_or(AxisOffer::MaxContent, AxisOffer::Definite),
         };
         tree.compute_mapped(
             holder_node,
