@@ -1853,7 +1853,11 @@ For a switch that asks for confirmation, call `authenticate(reason=)` from
 `@exact/local-auth` first and wait for it to succeed before calling `store.protect`.
 The store's presence policy controls access to the secret.
 `await store.unprotect(name, { reason })` shows the platform's sheet before turning
-the lock off. `store.set` keeps every write in the name's state, a rotated token's too.
+the lock off. A `store.unlock`, `protect` or `unprotect` call that the app aborts or lets go
+leaves its name's queue and rejects with `AbortError`: a queued call never asks the person,
+a withdrawn agent `presence` ticket ends as cancelled, and the next call on the name runs
+at once. A call whose platform check has already started keeps its place until the platform
+answers. `store.set` keeps every write in the name's state, a rotated token's too.
 Keep the value out of every answer: an answer is kept and shown. The web keeps no
 locked secret yet: a name that must be locked is refused there, and
 `localAuthStatus().presenceSecrets` is false. Under the agent the sheet is a
