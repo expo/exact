@@ -635,9 +635,10 @@ pub fn android_write_permissions(
     out
 }
 
-/// The app's source that can call a module name: its `.contract` and
-/// TypeScript files, and its data crate's Rust, where the generated binding
-/// names it in snake case.
+/// The app's source that can call a module name: every `.contract` file in
+/// its tree, its Rust, where the generated binding names it in snake case,
+/// and the scripts its data module imports. A script nothing imports, such
+/// as a stale `dist/*.js`, is not read, so it declares nothing.
 pub fn app_text(app_root: &Path) -> String {
     fn walk(dir: &Path, out: &mut String) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -648,10 +649,7 @@ pub fn app_text(app_root: &Path) -> String {
                 if !(name.starts_with('.') || name == "node_modules" || name == "target") {
                     walk(&path, out);
                 }
-            } else if [".contract", ".ts", ".rs"]
-                .iter()
-                .any(|e| name.ends_with(e))
-            {
+            } else if name.ends_with(".contract") || name.ends_with(".rs") {
                 out.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
                 out.push('\n');
             }
@@ -659,6 +657,7 @@ pub fn app_text(app_root: &Path) -> String {
     }
     let mut out = String::new();
     walk(app_root, &mut out);
+    out.push_str(&crate::sources::data::script_text(app_root));
     out
 }
 
@@ -1031,9 +1030,12 @@ fn check_modules(
         })
         .collect();
     if roster.0.iter().any(|(_, hosts)| hosts.is_some()) {
-        let other = matches!(profile, contract_lower::Profile::Terminal)
-            || app_root.join("terminal.contract").is_file()
-            || manifest.json.get("watch").is_some();
+        let other = match profile {
+            contract_lower::Profile::Terminal | contract_lower::Profile::Watch => true,
+            contract_lower::Profile::Web => {
+                app_root.join("terminal.contract").is_file() || manifest.json.get("watch").is_some()
+            }
+        };
         check_platforms(
             file,
             &roster,

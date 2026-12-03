@@ -65,6 +65,31 @@ impl Kernel {
     /// unavailable, out of a window, no scroller reaches or has a `reserved` term, an owner's
     /// root that scrolls included.
     pub fn scroll_terms(&self, key: NodeKey) -> Option<ScrollTerms> {
+        let mut cache = super::pinned_depth::PinnedCache::default();
+        self.scroll_terms_cached(key, &mut cache)
+    }
+
+    /// [`Self::scroll_terms`] for every live laid-out scroller, sharing one pinned-depth cache
+    /// across all scrollers so paint-order ranks and enclosing-port strips are computed at most
+    /// once per pass.
+    pub fn all_scroll_terms(&self) -> Vec<(NodeKey, ScrollTerms)> {
+        let mut cache = super::pinned_depth::PinnedCache::default();
+        self.arena
+            .reach_slots
+            .0
+            .iter()
+            .filter_map(|slot| {
+                let key = self.arena.key(slot);
+                self.scroll_terms_cached(key, &mut cache).map(|t| (key, t))
+            })
+            .collect()
+    }
+
+    fn scroll_terms_cached(
+        &self,
+        key: NodeKey,
+        cache: &mut super::pinned_depth::PinnedCache,
+    ) -> Option<ScrollTerms> {
         let arena = &self.arena;
         let slot = arena.resolve(key)?;
         if !area::scroll_view(arena, slot) {
@@ -73,7 +98,8 @@ impl Kernel {
         self.laid_out_frame(key)?;
         let space = area::band_at(self, slot);
         let mut terms = self.scroll_terms_without_pinned(slot, &space)?;
-        terms.pinned_depth = super::pinned_depth::pinned_depth(self, slot, &space, &terms);
+        terms.pinned_depth =
+            super::pinned_depth::pinned_depth_cached(self, slot, &space, &terms, cache);
         Some(terms)
     }
 
@@ -96,9 +122,13 @@ impl Kernel {
     /// left; 0 where the band does not reach it past the scrollers above it (`ScrollTerms::band_reaches`) and while the
     /// band is unavailable. `None` where [`Self::scroll_terms`] is.
     pub fn scroll_band(&self, key: NodeKey) -> Option<[f32; 4]> {
-        let terms = self.scroll_terms(key)?;
         let slot = self.arena.resolve(key)?;
+        if !area::scroll_view(&self.arena, slot) {
+            return None;
+        }
+        self.laid_out_frame(key)?;
         let space = area::band_at(self, slot);
+        let terms = self.scroll_terms_without_pinned(slot, &space)?;
         let Some(band) = space.band else {
             return Some([0.0; 4]);
         };

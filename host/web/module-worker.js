@@ -4,7 +4,8 @@
 // security sandbox. Values cross as messages; the page's runner commits.
 // Loaded only after the page's first pixel, by module-glue.js.
 import { bindAnswerStorage, createStorage, finishLetGo } from './storage.js';
-import { agentStream, keyStore, refuseCodeFromStrings } from './storage-environment.js';
+import { keyStore, refuseCodeFromStrings } from './storage-environment.js';
+import { agentStream } from './agent-stream.js';
 import { sameGrantDeclaration } from './grant-admission.js';
 
 // Taken before `init` evaluates the prelude, which wraps `Promise.prototype.then` for app code.
@@ -158,8 +159,9 @@ function init(message) {
       postMessage({ op: 'digest', id, bytes });
     });
   }
-  // Kept keys (LLP 1069.005 D1b): the CryptoKeyPair in this realm's IndexedDB.
-  self.__exact_keys = keyStore(message.storage, self.indexedDB);
+  // Kept keys (LLP 1069.005 D1b): the CryptoKeyPair in this realm's IndexedDB. The store's journal line goes to
+  // the page, which keeps this realm's journal (module-glue.js `prepareWorker`).
+  self.__exact_keys = keyStore(message.storage, self.indexedDB, line => postMessage({ op: 'journal', line }));
   evaluate(message.binary);
   self.__exact_browser_secrets = true;
   self.__exact_fetch_base = () => pageBase;

@@ -1,6 +1,6 @@
-import { test, expect } from 'bun:test';
+import { test, expect, setSystemTime } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { chromium, webChanges, webInputDigests } from '../../scripts/agent-launch.mjs';
@@ -112,6 +112,52 @@ test.each([false, true].flatMap(game => [null, WEB_TOOLCHAIN].map(toolchain => [
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60_000); // Each case builds its fixture with Cargo, cold.
+
+test('web source discovery follows added, rewritten and removed Cargo records', () => {
+  const dir = mkdtempSync(resolve(root, 'target/web-dep-inputs-'));
+  const target = resolve(dir, 'target'), app = { dir, target, manifest: {} };
+  const sourceNames = ['old', 'new', 'added', 'nested', 'removed', 'dropped', 'before', 'change', 'watch', 'ignored'];
+  const unit = hash => `debug/build/exact-web-js/${hash.repeat(16)}`;
+  const cross = 'wasm32-unknown-unknown/web';
+  const dep = (subdir, source, file = 'exact_web_js.d') => write(dir, `target/${subdir}/${file}`,
+    `exact_web_js: host/web-js/src/main.rs ${relative(root, resolve(dir, `${source}.rs`)).replaceAll(' ', '\\ ')}\n`);
+  const inputs = () => webSourceRoots(app, false).map(entry => entry.file).filter(file => file?.startsWith(dir) && file.endsWith('.rs'));
+  try {
+    // A stamp is kept only once it is two seconds old: with the clock ahead, the first call keeps what it reads.
+    const now = Date.now();
+    setSystemTime(new Date(now + 5000));
+    const sources = Object.fromEntries(sourceNames.map(name => [name, write(dir, `${name}.rs`, '')]));
+    write(dir, 'target/debug/.cargo-lock', '');
+    write(dir, `target/${cross}/.cargo-build-lock`, '');
+    dep(`${unit('a')}/out`, 'old');
+    dep(`${unit('b')}/out`, 'removed');
+    const dropped = dep('debug', 'dropped', 'exact-web-js.d');
+    const retimed = dep(`${unit('c')}/out`, 'before');
+    mkdirSync(resolve(target, unit('d'), 'out'), { recursive: true });
+    write(dir, `target/${unit('e')}/run/stdout`, `cargo:rerun-if-changed=${sources.watch}\n`);
+    const obsolete = 'debug/build/exact-web-js-0123456789abcdef';
+    write(dir, `target/${obsolete}/output`, `cargo:rerun-if-changed=${sources.ignored}\n`);
+    for (const subdir of ['debug/deps', 'debug/.fingerprint', obsolete, `${unit('e')}/out`]) dep(subdir, 'ignored');
+    // Use a whole-second mtime so that utimes can restore it exactly.
+    const second = Math.ceil(now / 1000);
+    utimesSync(retimed, second, second);
+    const { mtimeMs, size } = statSync(retimed);
+    expect(new Set(inputs())).toEqual(new Set([sources.old, sources.removed, sources.dropped, sources.before, sources.watch]));
+
+    dep(`${unit('d')}/out`, 'added');
+    dep(`${unit('a')}/out`, 'new');
+    dep(cross, 'nested', 'exact-web-js.d');
+    dep(`${unit('c')}/out`, 'change');
+    utimesSync(retimed, mtimeMs / 1000, mtimeMs / 1000);
+    expect(statSync(retimed)).toMatchObject({ mtimeMs, size });
+    // Only directories below the fixture's target change, so its own listing is the kept one.
+    rmSync(resolve(target, unit('b')), { recursive: true });
+    rmSync(dropped);
+    const updated = inputs();
+    for (const name of ['added', 'new', 'nested', 'change', 'watch']) expect(updated, name).toContain(sources[name]);
+    for (const name of ['old', 'removed', 'dropped', 'before', 'ignored']) expect(updated, name).not.toContain(sources[name]);
+  } finally { setSystemTime(); rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('a relocated warm proof refreshes roots and digests together', async () => {
   const dir = mkdtempSync(resolve(root, 'target/web-relocated-'));
@@ -360,6 +406,7 @@ test('web freshness ignores dev-only bins and foreign dep-info in GPU dependenci
     put('physics/src/bin/trace.rs', 'fn main() {}\n');
     put('physics/src/bin/extra.rs', 'pub fn extra() {}\n');
     // Simulate a prior native build of `trace` leaving dep-info in target/debug.
+    put('target/debug/.cargo-lock', '');
     put('target/debug/trace.d', `target/debug/trace: ${resolve(dir, 'physics/src/bin/trace.rs')} ${resolve(dir, 'physics/src/bin/extra.rs')}\n`);
     const meta = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], { cwd: dir, encoding: 'utf8' });
     expect(meta.status).toBe(0);

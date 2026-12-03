@@ -79,6 +79,7 @@ public final class Agent {
         // from launch (`Agent.systemAppearance`). Reduced motion and
         // transparency start at no-preference (`DisplayPreferences.agent`).
         #if os(iOS) || os(tvOS)
+        _ = KeyboardMotion.shared // an attached agent is made with no `startSocket`
         if ExactEnv.agentMode { systemScheme(dark: false) }
         #endif
     }
@@ -116,6 +117,10 @@ public final class Agent {
     #if os(macOS)
     /// The window that received down owns every phase, even without a target id.
     var contactWindow: NSWindow?
+    #if EXACT_INSPECT
+    /// The contact went down where a person's drag moves the window (`TitleBarAreaMac.windowServerMoves`).
+    var contactMovesWindow = false
+    #endif
     /// The held contact's event time, seconds on `systemUptime`'s clock.
     var contactClock: Double = 0
     /// The modifiers held through the contact: its `down`'s, until a
@@ -230,8 +235,9 @@ public final class Agent {
         else { reply(["malformed": true, "error": "unreadable request: \(line)"]); return }
         if op == "quit" { exitAfterLanding(); return }
         // A slice building off main lands before the agent reads or acts
-        // (LLP 1072 T9); under the agent slices are synchronous, so this is
-        // for a carrier attached to an ordinary run.
+        // (LLP 1072 T9), and the views a reveal took down are removed. Under
+        // the agent's clock both are synchronous, so this is for a carrier on
+        // a run that keeps the platform's timing (`--live`).
         let boundedFrameRead = op == "perf" && req["frames"] as? Bool == true
             && (req["report"] as? Bool == true || req["health"] as? Bool == true || req["capture"] is String || req["track"] is String)
         if !boundedFrameRead { ExactSession.drainAll() }
@@ -651,7 +657,7 @@ public final class Agent {
     /// empty, is a fixed mark whatever its length — the runner's
     /// `agent::MASKED`, by its rule (`agent::shown_value`).
     static func shownValue(_ value: String, of v: NodeView) -> String {
-        v.props["type"] == "password" && v.kind != "textarea" && !value.isEmpty ? "•••" : value
+        v.isPasswordField && !value.isEmpty ? "•••" : value
     }
 
     /// A field's or a text area's row with its editor's text as its `value`,

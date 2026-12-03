@@ -127,27 +127,29 @@ package enum RouteGeometry {
     /// transparent bar, or where the route opts out of its top clearance.
     package static func insetsNoTop(_ route: NodeView) -> Bool { transparentBar(route) || clearanceOff(route) & 1 != 0 }
 
-    /// Whether `v` takes space in its route's flow: not hidden, not laid out
-    /// absolute or fixed (the kernel lays an open popover out of flow, as
-    /// HTML's top layer is, and a closed one not at all), and not a closed
-    /// `dialog`, which the host leaves out of layout (`MenuHost.layOut`), as a
-    /// browser's `dialog:not([open])` is `display: none`. So a route's menus and
-    /// confirmations, written between its header and its scroller or after
-    /// the scroller, leave the scroller its route's top and bottom edges. A
-    /// dialog given back to layout to show in Exact's views counts as laid out.
     /// Whether a computed CSS `position` participates in normal flow.
     package static func isInFlowPosition(_ position: String) -> Bool {
         position != "absolute" && position != "fixed"
     }
 
+    /// Whether `v` is laid out: not `display: none`, and not a closed `dialog`
+    /// or popover, which the host leaves out of layout (`MenuHost.layOut`), as
+    /// a browser's `dialog:not([open])` is `display: none`. One given back to
+    /// layout to show in Exact's views is laid out.
+    package static func laidOut(_ v: NodeView) -> Bool {
+        let dialog = v.props["semanticTag"] == "dialog" || v.props["popover"] != nil
+        return v.style["display"]?.string != "none" && (!dialog || v.presenter?.menus.isLaidOut(v) == true)
+    }
+
+    /// Whether `v` takes space in its route's flow: laid out (`laidOut`) and
+    /// not absolute or fixed (the kernel lays an open popover out of flow, as
+    /// HTML's top layer is, unless sticky: a sticky one is in flow while laid
+    /// out, as a dialog is). So a route's menus and confirmations, written
+    /// between its header and its scroller or after the scroller, leave the
+    /// scroller its route's top and bottom edges.
     package static func inFlow(_ v: NodeView) -> Bool {
         // A head is the document's metadata: no box (LLP 1048.003 D1)
-        if v.kind == "head" { return false }
-        // A popover lays out absolute (`layoutPosition`), unless sticky; a
-        // sticky one is in flow while laid out, as a dialog is (`MenuHost.layOut`).
-        let dialog = v.props["semanticTag"] == "dialog" || v.props["popover"] != nil
-        return v.style["display"]?.string != "none" && isInFlowPosition(v.layoutPosition)
-            && (!dialog || v.presenter?.menus.isLaidOut(v) == true)
+        v.kind != "head" && laidOut(v) && isInFlowPosition(v.layoutPosition)
     }
 
     /// A bar visible in its window, including every ancestor's visibility.
@@ -590,6 +592,8 @@ package protocol NavigationHosting: AnyObject {
     #endif
     #if EXACT_AGENT
     var syncScheduled: Bool { get }
+    /// Whether UIKit is still showing a tab it selected (`NavigationHost.tabSelectionInFlight`).
+    var tabSelectionInFlight: Bool { get }
     /// Every stack Exact built: the tabs' in tab order (or the one), then the sheets'.
     var allNavigations: [UINavigationController] { get }
     /// Whether UIKit's tab bar draws the tablist (not authored chrome, not `appearance: none`).
@@ -656,7 +660,10 @@ package protocol LiftedNodes: AnyObject {
 package protocol HoldsLiftedNodes: UIView {}
 
 /// The view that holds a readout the navigation bar hosts (LLP 1141.004 D3).
-package protocol HoldsBarReadout: HoldsLiftedNodes {}
+package protocol HoldsBarReadout: HoldsLiftedNodes {
+    /// The tint the readout's item has in its bar, as it is before UIKit dims it behind an alert.
+    var barTint: UIColor { get }
+}
 
 extension NodeView {
     /// The readout a navigation bar hosts that holds this node, itself
@@ -925,6 +932,7 @@ package final class NoNavigation: NavigationHosting {
     #endif
     #if EXACT_AGENT
     package var syncScheduled: Bool { false }
+    package var tabSelectionInFlight: Bool { false }
     package var allNavigations: [UINavigationController] { [] }
     package var tabBarShows: Bool { false }
     package var retiringRoots: [NodeView] { [] }

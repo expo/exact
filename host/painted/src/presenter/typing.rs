@@ -131,18 +131,14 @@ impl<D: DataSource> Presenter<D> {
         } else {
             (self.field_text(target), self.field_selection(target))
         };
-        let limit = self
-            .host
-            .kernel()
-            .node(target)
-            .and_then(|n| exact_kernel::control::text_maxlength(n.props));
+        let props = self.host.kernel().node(target).unwrap().props;
+        let limit = exact_kernel::control::text_maxlength(props);
         // A number field keeps what its editor takes (`number.rs`); text
         // with nothing it takes leaves the field as it was.
         let typed = text;
         let numeric;
-        let text = match (self.host.kernel().node(target))
-            .is_some_and(|n| number::Number::of(n.props).is_some())
-        {
+        let number = number::Number::of(props).is_some();
+        let text = match number {
             true => {
                 let (start, end) = (
                     field::byte_at(&value, selection.start),
@@ -154,9 +150,18 @@ impl<D: DataSource> Presenter<D> {
             false => text,
         };
         let refused = text.is_empty() && !typed.is_empty();
+        // A lone LF is a paragraph break to Blink's commit, which an input
+        // does not take: nothing is removed or inserted.
+        let textarea = props.str(PropId::SemanticTag) == Some("textarea");
+        let paragraph = text == "\n" && !textarea;
         // `beforeinput` carries the whole text; what is inserted, and what
-        // `input` carries, is cut to the room left. An empty insertion still
-        // deletes a selected range (Chrome's insertText).
+        // `input` carries, is what the field takes of it, cut to the room
+        // left. An empty insertion still deletes a selected range (Chrome's
+        // insertText).
+        let inserted = match number {
+            true => text.into(),
+            false => field::insertion(textarea, text),
+        };
         let bound = self.bound_text(target);
         let mut edit = InputDetails {
             input_type: "insertText".into(),
@@ -182,19 +187,24 @@ impl<D: DataSource> Presenter<D> {
                 end: boundary(selection.end),
                 ..selection
             };
-            let fitted = field::fit(text, &value, selection, limit);
+            let fitted = field::fit(&inserted, &value, selection, limit);
             let removes =
                 field::byte_at(&value, selection.start) != field::byte_at(&value, selection.end);
-            let (next, _) = field::replace(&value, selection, fitted);
-            // Even a rejected insertion advances by the original text's
-            // UTF-16 length, clamped to the remaining value.
+            let edited = !paragraph && (!fitted.is_empty() || text.is_empty() || removes);
+            let next = if edited {
+                field::replace(&value, selection, fitted).0
+            } else {
+                value
+            };
+            // Even an insertion the field cut or took nothing of advances
+            // by the original text's UTF-16 length, clamped to the value.
             let caret = FieldSelection::caret(
                 selection
                     .start
                     .saturating_add(field::utf16_len(text))
                     .min(field::utf16_len(&next)),
             );
-            if !fitted.is_empty() || text.is_empty() || removes {
+            if edited {
                 edit.data = Some(fitted.to_owned());
                 edit.cancelable = false;
                 if let Some(e) = self.apply_field_edit(
@@ -208,7 +218,7 @@ impl<D: DataSource> Presenter<D> {
                     return Err(e);
                 }
             } else if caret != self.field_selection(target) {
-                self.mark_field(target, &value, caret, false);
+                self.mark_field(target, &next, caret, false);
                 self.hosted_commanded(target, caret);
             }
         }
@@ -467,9 +477,13 @@ impl<D: DataSource> Presenter<D> {
         // `focus()` on one does: the key goes to whatever holds the focus,
         // or to the page's shortcuts when nothing does (pomodoro F5). A
         // surface that refused the key above keeps it refused. Tab, which
-        // no surface is offered, goes on to the first root's `key` handler
-        // and its default.
-        if !self.focusable(id) && self.input_surface(id).is_some() && !self.root_hears_key(id) {
+        // no surface is offered, goes on to its `key` handlers and its
+        // default.
+        if code != "Tab"
+            && !self.focusable(id)
+            && self.input_surface(id).is_some()
+            && !self.root_hears_key(id)
+        {
             return Err(format!("view {id} cannot take focus"));
         }
         // A release goes where its press left the focus: a radio's arrow
@@ -782,8 +796,10 @@ impl<D: DataSource> Presenter<D> {
             if prevented || self.focus.is_some() {
                 return;
             }
-            // Then its `copy`, `cut` or `paste` handler hears the chord.
-            if self.root_clipboard_key(self.chord_key(name, code), now_ms) {
+            // Then the chord's clipboard event: a selection's `copy` goes
+            // from its content (`copy_reader_key`), any other to the root.
+            let chord = self.chord_key(name, code);
+            if self.copy_reader_key(chord) || self.root_clipboard_key(chord, now_ms) {
                 return;
             }
             self.key_default(name, code, repeat, now_ms);
@@ -882,27 +898,14 @@ impl<D: DataSource> Presenter<D> {
                 .runner()
                 .handlers_of(id)
                 .contains(&EventKind::Press);
-        // Read before the press, whose handler may remove it. A link with its
-        // own `press` runs that handler instead of following `href`, matching
-        // the web and Apple hosts.
-        let href = (!pressable)
-            .then(|| node.props.link())
-            .flatten()
-            .filter(|_| name == "Enter")
-            .map(str::to_string);
         if (role == Some("button") || native || pressable && !link) && matches!(name, " " | "Enter")
             || link && name == "Enter"
         {
             self.note_press(id);
-            // A link with no `press` has only its default action, as a
-            // pointer's press on it has.
-            if pressable || href.is_none() {
+            if let Some(link) = (name == "Enter").then(|| self.link_on(id)).flatten() {
+                self.follow_press_link(id, link, now_ms);
+            } else {
                 self.activate_with(id, now_ms, false);
-            }
-            // Enter on an `a[href]` follows it after its press, as a click's
-            // default action follows its listeners (LLP 1038 §7).
-            if let Some(href) = href {
-                self.follow(id, &href, now_ms);
             }
             return;
         }
@@ -988,11 +991,12 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn finish_field_edit(&mut self, id: ViewId) {
         self.dirty = true;
         self.forget_replaced_choices();
-        if self
-            .chosen
-            .get(&id)
-            .is_some_and(|(typed, bound)| typed == bound)
-        {
+        // Typed text that is what the field shows of its bound value is no
+        // draft.
+        let kept = self.chosen.get(&id).zip(self.host.kernel().node(id));
+        if kept.is_some_and(|((typed, bound), node)| {
+            *typed == exact_kernel::control::field_value(node.props, bound)
+        }) {
             self.host.values.watch(id, None);
             self.chosen.remove(&id);
         }

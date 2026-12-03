@@ -32,7 +32,10 @@ and each picture is loaded once and shared by the rows that show it. Its other s
 sides, as Exact's root does. A twin may build fewer layers; that difference is what the bench exists to show. Each
 launch gets its case from the bench: Exact reads
 `app:/data/case.json`, which the bench writes into its container, and the twin reads `SCROLL_RENDER_CASE` from its
-environment. The twins compare the same screen only where they lay it out alike, so a run fails where a row's text at
+environment. Exact keeps no answer of that read (`transient`): a launch that began on the case before it would change
+that case's rows into its own, and such a row can keep layers a row made new does not have. So Exact shows a placeholder
+until the read answers, and a launch at rest is read from its first inventory that shows a scroller, or after 5 s as
+the screen it is. The twins compare the same screen only where they lay it out alike, so a run fails where a row's text at
 the top of a case has another x or width in one app than in the other. Heights are not compared: Exact gives every
 line of a row that says no size UIKit's body pitch, and a `UILabel` leaves that leading off its first line, so
 Exact's row is 1.67 pt the taller.
@@ -258,8 +261,8 @@ what it holds.
 
 `known` holds the recorder's inventory and a stopped recording's (`RenderInventoryIOS.swift`) to one vocabulary on the
 screen of known counts (`Known` in `app.contract`): one each of group opacity, a rounded corner that clips, a mask
-image and a material, a box shadow (which Exact casts through a path from a container masked to outside the border
-box: a second `mask`, and no `shadow`), text, and content below the port. The screen records itself from 1.5 s to 3 s
+image and a material, a box shadow (which Exact casts through a path and covers with this box's opaque fill in place
+of a mask: no second `mask`, no `shadow`), text, and content below the port. The screen records itself from 1.5 s to 3 s
 after it shows. `run.mjs` waits for that recording's trace in the app's temporary directory and then asks the recorder
 for an inventory, so neither the recording's own layers nor a touch's are in either walk. It exits 1 unless the
 recorder's inventory settles and its `mounted`, `layers`, `bounds`, `features` and `private` equal the stopped

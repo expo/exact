@@ -431,12 +431,12 @@ fn under_the_owner_layout_a_zoom_into_a_split_detail_starts_at_its_pane() {
     assert_eq!(item.width, cleared.1, "the detail clears it");
     let (bounds, crossing) = p.zoom_bounds();
     assert!(!bounds.is_empty(), "the detail zooms");
-    assert_eq!((bounds[0].0, bounds[0].2), cleared);
+    assert_eq!((bounds[0].0, bounds[0].2), (pane.0, pane.2));
     let crossing = crossing.expect("the crossing runs");
     assert_eq!(
         (crossing.0, crossing.2),
-        cleared,
-        "and starts there, cleared"
+        (pane.0, pane.2),
+        "and starts at the detail's owner block across its pane"
     );
 }
 
@@ -474,11 +474,7 @@ fn under_the_owner_layout_a_flight_into_a_scaled_split_detail_aims_at_its_pane()
     tap(&mut p, "a");
     after(&mut p, 200.);
     let view = id(&p, "route-item");
-    let posed = (p.boxes().iter())
-        .filter(|b| b.id == view)
-        .last()
-        .unwrap()
-        .rect;
+    let posed = (p.boxes().iter()).rfind(|b| b.id == view).unwrap().rect;
     let rest = p.pane_frame(view).unwrap();
     assert!(posed.2 < rest.width - 1.0, "{posed:?} is scaled");
     let [sx, sy, x, y] = p.brush.shared.frames[0].unpose;

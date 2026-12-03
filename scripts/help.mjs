@@ -41,7 +41,7 @@ const DRIVE = [
   ['--locale <tag> · --format-locale <tag> · --time-zone <zone> · --seed <n>', 'default en-US, the locale (the Region\'s format, exactTime().formatLocale), UTC, 1'],
   ['--fail-fetch <prefix> · --permission <name>=<state> · --notification <entry> · --wake <entry> · --call \'<tool> <json>\'', 'each fetch whose URL starts with it fails, from the first data load · a module\'s permission at the start (geolocation=granted) · a relaunch handed a listed entry, as state.notifications printed it · a cold wake for a registration, as state.backgroundSync printed it · a cold call of a tool, as a system\'s call that started the app'],
   ['--process <target>=<file>|script:<file.json>|real · --login-env NAME=value · --home <dir>', 'macOS, Linux: what a child process is (none runs unnamed; `all=real` runs every one), the login shell\'s variables, home:/ for the data code (LLP 1133.007 §7)'],
-  ['--url <url> · --browser chrome|firefox|webkit', 'web: drive a page already served (the dev loop\'s) instead of building · web (default chrome; bunx playwright@1.65.1 install firefox webkit)'],
+  ['--url <url|path> · --browser chrome|firefox|webkit', 'an http(s) URL: web drives that page, already served (the dev loop\'s), instead of building; a native host follows that dev loop. A path or app scheme (/item/7): the app launches there, and each reload reopens there · web (default chrome; bunx playwright@1.65.1 install firefox webkit)'],
   ['--sim <udid|name> · --variant <name>', 'iOS: which simulator (default: booted) · which app variant'],
   ['--device · --phone <udid|name> · --reader · --headless', 'a connected iPhone (built with ios --device), and which · Android: the APK (an `exact new` app\'s default) · the Linux host under adb shell'],
   ['--plan <file>', 'a compiled plan (contract build -o) in place of the app\'s'],
@@ -386,7 +386,7 @@ Ports    none. Runs to completion.`,
   },
   android: {
     line: 'build the APK and install it (test, agent and verify android drive it)',
-    usage: 'bun exact.mjs android [--run [--url <url>] | --no-install | --bundle] [--release] [--optimize speed|size|balanced] [--headless] [--json]',
+    usage: 'bun exact.mjs android [--run [--url <url>] | --no-install | --bundle] [--release] [--split-bake] [--optimize speed|size|balanced] [--headless] [--json]',
     flags: [
       ['--run', 'launch it once installed'],
       ['--url <url>', 'with --run: the app follows that dev server (web\'s URL) for live reload; a loopback port is reversed onto the device'],
@@ -394,6 +394,7 @@ Ports    none. Runs to completion.`,
       ['--release', 'production Rust profile (balanced by default; speed for games) and full R8; set EXACT_UPDATE_TRUST=production for distribution'],
       ['--optimize speed|size|balanced', 'production Rust profile for --release or --bundle; default balanced (speed for games); app.json host.android.optimize overrides the default'],
       ['--bundle', 'build a production .aab with an upload key; implies --release and no install'],
+      ['--split-bake', 'package baked data separately on supported hosts for this signed production release; lets Cargo reuse the native host'],
       ['--headless', 'build the Linux host for Android instead (agent android --headless runs it under adb shell)'],
       ['--abis <abis>', 'APK or bundle ABIs: arm64-v8a (default), x86_64, or both comma-separated; each needs its Rust target and Hermes bundle when used'],
       ['--write-locks', 'regenerate gradle.lockfile and gradle-verification.xml after graph changes; review and commit both'],
@@ -441,6 +442,7 @@ artifacts under game/target only. Ports none. Runs to completion.`,
                                           --surface terminal: a plan the terminal host runs, to measure a GUI
                                           source there; what a terminal entry refuses is a warning
                                           app.contract: app.ts type-checked too, as every host's build does
+                                          a saved file: what the web's JS target refuses fails it too (web-target)
   types <file.contract> [-o <app.d.ts>]   the types app.ts imports (build app.contract, test, web refresh them)
   vocab [--json] [--all] [<name> …]       no name: the card, what an app writes, in one read (--all: every
                                           tag, attribute, CSS property and function); each name's entry in

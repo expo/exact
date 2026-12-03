@@ -818,3 +818,6 @@ fn fixed_overlay_outside_owners_is_unavailable_when_document_scrolls_and_resolve
     assert_eq!(run("844"), Some(60.0));
     assert_eq!(run("1600"), None);
 }
+
+#[path = "pinned_depth_edge_tests.rs"]
+mod edge;

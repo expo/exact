@@ -28,7 +28,15 @@ package struct ScrollTerms: Equatable {
               let reaches = object["bandReaches"] as? [Bool], let container = object["container"] as? [Bool],
               [reach.count, reserved.count, keyboard.count, reaches.count, container.count] == [4, 4, 4, 4, 4]
         else { return nil }
-        let pinned = (object["pinnedDepth"] as? NSNumber).map { CGFloat($0.doubleValue) }
+        let pinned: CGFloat?
+        if let raw = object["pinnedDepth"], !(raw is NSNull) {
+            guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  n.doubleValue.isFinite, n.doubleValue >= 0
+            else { return nil }
+            pinned = CGFloat(n.doubleValue)
+        } else {
+            pinned = nil
+        }
         self.init(reach: reach.map { $0 ?? 0 }, reserved: reserved, keyboard: keyboard.map { $0 ?? 0 },
                   bandReaches: reaches, container: container, pinnedDepth: pinned)
     }

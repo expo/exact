@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { compilerPaths, cargoInputPaths, depInfoOf, freshCompiler } from './cargo-dep-info.mjs';
 export { freshCompiler } from './cargo-dep-info.mjs';
 import { cargoEnvironment, cargoOnPath } from './cargo-check.mjs';
-import { builtFilesystemHelper, filesystemLock, offlineMiss } from './filesystem.mjs';
+import { builtFilesystemHelper, cacheLockRoot, filesystemLock, offlineMiss } from './filesystem.mjs';
 import { digest, lockClosure, seen, workspaceManifest } from './kept.mjs';
 import { EXE, within } from './paths.mjs';
 import { canonicalBytes } from './deploy-signing.mjs';
@@ -347,16 +347,14 @@ function inputsOf({ depInfo, buildDirs, skip, recipe }) {
     const script = manifest.package?.build ?? (existsSync(resolve(crate, 'build.rs')) ? 'build.rs' : null);
     if (!script) continue;
     take(resolve(crate, script));
-    const name = manifest.package.name, list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
-    // A unit is `<package>-<hash>` (stable Cargo's build directory) or `<package>/<hash>` (the web nightly's).
-    const units = buildDirs.flatMap(builds => list(builds).flatMap(dir => dir === name ? list(resolve(builds, dir)).map(hash => resolve(builds, dir, hash))
-      : dir.replace(/-[0-9a-f]+$/, '') === name ? [resolve(builds, dir)] : []));
-    for (const unit of units) {
-      for (const dir of [unit, resolve(unit, 'out')]) for (const file of list(dir).filter(f => /^build_script_build(-[0-9a-f]+)?\.d$/.test(f))) {
-        for (const path of compilerPaths(readFileSync(resolve(dir, file), 'utf8'), ROOT)) take(path);
-      }
-      for (const output of [resolve(unit, 'output'), resolve(unit, 'run/stdout')].filter(existsSync)) {
-        for (const path of cargoInputPaths(readFileSync(output, 'utf8'), crate)) take(path);
+    const list = dir => { try { return readdirSync(dir); } catch { return []; } };
+    for (const build of buildDirs) {
+      const pkg = resolve(build, manifest.package.name);
+      for (const hash of list(pkg).filter(name => /^[0-9a-f]{16}$/.test(name))) {
+        const unit = resolve(pkg, hash), dep = resolve(unit, 'out/build_script_build.d'), stdout = resolve(unit, 'run/stdout');
+        // A script's run keeps its own files in `out/`; the compiled script's unit has no `run/`.
+        if (existsSync(stdout)) for (const path of cargoInputPaths(readFileSync(stdout, 'utf8'), crate)) take(path);
+        else if (existsSync(dep)) for (const path of compilerPaths(readFileSync(dep, 'utf8'), ROOT)) take(path);
       }
     }
   }
@@ -812,7 +810,7 @@ async function openToolsOrigin(spec) {
 /** Every publisher holds the producer key, so all run on the producer's Mac (D4.2). There they and the pruner of one
  * origin take turns through this lock, so a pruning pass never sees a set half-published. */
 export async function withPublication(origin, fn, env = process.env) {
-  const root = resolve(home(env), '.cache/exact/tools/.publish'), name = sha(origin.describe()).slice(0, 32);
+  const root = cacheLockRoot(resolve(home(env), '.cache/exact/tools/.publish')), name = sha(origin.describe()).slice(0, 32);
   mkdirSync(resolve(root, name), { recursive: true });
   for (let waited = 0; ; waited += 1000) {
     let started = false;

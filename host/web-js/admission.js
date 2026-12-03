@@ -392,10 +392,12 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
   };
   const seen = {
     read: false,
+    // the names read or written, for an answer kept across a refused commit (resources.js `unheard`)
+    names: new Set(),
     get(name) {
       effect('store.get()'); name = String(name);
       if (name.startsWith('exact.kept.')) return null;
-      seen.read = true;
+      seen.read = true; seen.names.add(name);
       return !globalThis.__exactRender && admitsSecret(admitted, name) && !mustLock(admitted, name) ? store.get(name) ?? null : null;
     },
     exclusive(name, work) {
@@ -420,7 +422,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       return leased.finally(() => { if (call?.lease === lease) delete call.lease; });
     },
     has(name) { return seen.get(name) !== null; },
-    locked(name) { effect('store.locked()'); seen.read = true; return false; },
+    locked(name) { effect('store.locked()'); seen.read = true; seen.names.add(String(name)); return false; },
     unlock(name) { try { return Promise.resolve(seen.get(name)); } catch (e) { return Promise.reject(e); } },
     protect(name) { return overlaying.on ? Promise.reject(inOverlay('store.protect()')) : Promise.reject(unsupported(name)); },
     unprotect() { return overlaying.on ? Promise.reject(inOverlay('store.unprotect()')) : Promise.resolve(); },
@@ -429,11 +431,11 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       name = String(name); value = String(value);
       allowed(name);
       if (mustLock(admitted, name)) throw unsupported(name);
-      store.set(name, value, writeCause?.()); keeping(store).delete(name);
+      seen.names.add(name); store.set(name, value, writeCause?.()); keeping(store).delete(name);
     },
     forget(name) {
       effect('store.forget()'); name = String(name); allowed(name);
-      store.set(name, null, writeCause?.()); keeping(store).delete(name);
+      seen.names.add(name); store.set(name, null, writeCause?.()); keeping(store).delete(name);
     },
     // The name holds the new handle only once the key service has the pair, so a refused write leaves the key it
     // held; a later keepKey, set or forget of the name while the pair is written supersedes it.

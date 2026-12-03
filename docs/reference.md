@@ -142,7 +142,8 @@ the native device, the web's wasm, and the
 TypeScript driver an app mounts with `typescript.sources`. The client is its
 own Cargo workspace, `snapback4/`, with its own lock. Direct Cargo commands use
 `--manifest-path snapback4/Cargo.toml`; apps depend on `snapback4/` by path.
-Harmony's crates (`apps/harmony/app/`) link it, so they are a workspace of their
+Harmony, which is also kept outside this repository, links it. Where a checkout
+has Harmony's crates at `apps/harmony/app/`, they are a workspace of their
 own (`apps/harmony/app/Cargo.toml`), which the root `exclude`s: the root lock
 carries no private source, and root Cargo commands need no Snapback access (LLP
 1153 D2.4). Building Harmony or Snapback on a machine without it, a local clone
@@ -398,6 +399,12 @@ same array, one per TypeScript diagnostic (`id` `typescript-TS<n>`). Exit codes 
 0 for success, 1 for compilation/I/O failure, and 2 for invalid arguments.
 `-o <file.plan>` writes the same plan bytes in either output mode.
 
+`bun exact.mjs contract build` also compiles a saved file for the web's JS
+target, and what that target refuses fails the build as `web-target`, at the
+row's source line where the refusal has one. It does not for a plan that
+target never builds: a game's, a widget entry's (`--entry`), or a terminal's
+(`--surface terminal`, or an app's `terminal.contract`).
+
 `--stdin` gives `build` and `symbols` the named file's text on stdin, an
 editor's unsaved buffer, in place of what is saved there:
 
@@ -413,7 +420,8 @@ diagnostics' `file` and ranges and the text form's quoted lines included.
 Only the named file's text is replaced. Unsaved text writes no file but
 `-o`'s: `build` leaves an existing `<file>.d.ts` as it is (so it never says
 it regenerated it), and `bun exact.mjs contract build app.contract --stdin`
-neither refreshes the types `app.ts` imports nor type-checks `app.ts`.
+does not refresh the types `app.ts` imports, type-check `app.ts`, or compile
+for the web's JS target.
 `--stdin` takes no `--entry`.
 
 `build --stdin-as <used.contract>` reads stdin as the text of a file the named
@@ -1165,7 +1173,10 @@ A read holds the configuration of the timeline it was started for, even when
 WidgetKit's list lacks it, and leaves out a placement whose settings do not
 decode. Other hosts have no implementation and answer the declared default,
 an empty list with `readAt` `none`. Under the agent iOS and macOS answer it
-too, unless the drive binds the package (`--bind widgets`).
+too, unless the drive binds the package (`--bind widgets`). A drive's
+`prefer extension widgets.placedWidgets=…` answers every kind's resource with
+the one value, so each of their shapes must take it; the refusal names the
+resource whose shape does not.
 
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value
@@ -1782,7 +1793,9 @@ it from the same bytes. A target directory that has compiled nothing starts
 with the registry crates this machine has compiled, and an app's also with the
 checkout's own crates (runner, kernel, hosts) another app naming that checkout
 compiled, when the app builds in its own `target/` (`~/.cache/exact/kept-crates`; Cargo decides which it can use, and a
-crate edited, pulled or switched since compiles again, across Apple, Android, Linux and Windows development-trust builds). An app's own crates are
+crate edited, pulled or switched since compiles again, across Apple, Android, Linux and Windows development-trust builds).
+A generation copies one target directory's units from
+`<profile>/build/<package>/<hash>/` with their fingerprints, outputs and times. An app's own crates are
 never kept; a checkout unused for 14 days, or gone, is forgotten,
 `EXACT_KEEP_CHECKOUT=0` (`EXACT_APPLE_KEEP_CHECKOUT=0`) keeps registry crates only, and `EXACT_KEPT_CRATES=0` disables the store. Delete either
 directory to compile everything here. Every production Apple build (`--release`,
@@ -2357,7 +2370,7 @@ the app directly with `EXACT_IDENTITY` and `EXACT_PROFILE`.
 From the app's directory, `bun exact.mjs android --release --no-install --json` builds an APK without querying adb. `bun exact.mjs android --bundle --json` builds a production App Bundle (`.aab`) without installing. Both report the
 artifact's absolute path. An outside app's outputs are `target/android/app/outputs/apk/release/app-release.apk` and `target/android/app/outputs/bundle/release/app-release.aab`.
 
-An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity on Android 14 and later. Declare its install-time permission in `host.android` with `"permissions": ["android.permission.DETECT_SCREEN_CAPTURE"]`. The APK merges the app’s and packages’ allow-listed install-time permissions with grant-derived names, writing each permission once. A runtime permission comes from its grant line. Only a package declaring a POI car service may request `androidx.car.app.MAP_TEMPLATES`.
+An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity on Android 14 and later. Declare its install-time permission in `host.android` with `"permissions": ["android.permission.DETECT_SCREEN_CAPTURE"]`. The APK merges the app’s and packages’ allow-listed install-time permissions with grant-derived names, writing each permission once. A runtime permission comes from its grant line. The bake records every Android permission the app needs beyond its grant lines: those its module names derive, those its bound packages' manifests declare, and `host.android.permissions`. `push` refuses an update to a cohort whose installed APK lacks one of them: the message names the permission and says it needs a new APK. This holds for an app with no TypeScript data module too. Only a package declaring a POI car service may request `androidx.car.app.MAP_TEMPLATES`.
 
 For Android package visibility, put `"queries": [{"action": "android.intent.action.TTS_SERVICE"}]` in `host.android`. Entries take `{package}`, `{action}` or `{action, scheme}` under the same allow-list as a bound package's `manifest.queries`. The APK merges matching entries once. A package with a Kotlin POI car service declares `manifest.carAppService` in its Android implementation. [Android module implementations](../host/android/README.md#module-implementations-llp-1133001-d5)
 
@@ -2392,8 +2405,10 @@ iOS simulator, then a macOS library. A route whose xcframework has no slice
 for it, or whose probe does not compile, load or run, falls through to the
 next. The simulator route uses the simulator `--sim` or `EXACT_SIM` names,
 else a booted one, else boots one and shuts it down again, which needs an
-installed iOS runtime. When every route fails, an archive or a `--release`
-build stops; a development build warns and keeps the manifest's
+installed iOS runtime. A tvOS build has one route, an Apple TV simulator
+chosen the same way on an installed tvOS runtime: Swift compiled for a Mac
+leaves out what `#if os(tvOS)` holds. When every route fails, an archive or a
+`--release` build stops; a development build warns and keeps the manifest's
 roster. From the app's directory:
 
 ```sh
@@ -2522,8 +2537,10 @@ directory they publish there while installed apps check AppDrop. AppDrop
 holds update streams only, so `deploy` publishes no web root to it.
 
 `bun exact.mjs serve --origin <dir>` serves a directory that `deploy`
-published a web root to, on this machine (port 8765, loopback unless
-`--lan`). To watch an app take an update locally, name that URL as the
+published a web root to, or that only `push` wrote update streams to, on this
+machine (port 8765, loopback unless `--lan`). A directory with no web root
+and no published stream is refused. To watch an app take an update locally,
+name that URL as the
 channel before the release build (`"prod": "http://127.0.0.1:8765"`): a
 binary built with another URL never asks the local server, and logs `exact
 update: refused:` with the URL it could not reach.
@@ -2549,6 +2566,13 @@ these variables is set.
 `ios`, `mac` or `linux` build of an app writes `"0"` for its platform, and an
 absent `android` is `"0"`, so set `"A"` for each platform that takes updates
 before its release build.
+
+On a channel shared by several binaries, `push --stream <compat id>` (or
+`EXACT_PUSH_STREAM`) keeps one stream, named by its compatibility id or a
+prefix of it. A prefix that matches no stream or several streams is refused.
+`push --check` (or `EXACT_PUSH_CHECK=1`) says which kept streams can take the
+update and publishes nothing. It exits 0 only when every kept stream can take
+it, and it cannot be combined with `--watch`.
 
 When `push` discovers a missing head with signed release history, it stops
 before publishing to any stream. Run `deploy` to repair the head.
@@ -2656,8 +2680,10 @@ and select it with `--variant dev` (or `EXACT_VARIANT=dev`; the flag wins): `bun
 - `env` gives values to settings the manifest's `env` declares. The order is the environment, the variant's
   `env`, `.env.local`, then `.env`.
 
-A data source that names its own id (a Rust `fn app_id`, an app.ts `appId`) keeps naming the base app; the
-build admits it as the variant's. A device build needs a signing profile for each of the variant's ids, as for
+A data source that names its own id (a Rust `fn app_id`, an app.ts `appId`) names the base app or the variant; the
+build admits either as the variant's. An app that composes its Rust source beside app.ts itself
+(`exact_data::Mixed::new`) names it there, as the generated crates do: `exact_data::Placed::named(app, APP_BASE)`.
+A device build needs a signing profile for each of the variant's ids, as for
 the app's; a Mac development build with extensions needs a team for them (`EXACT_IDENTITY=-` builds without
 them). `deploy` and `push` take `--variant` and publish the variant's own update streams from the app's
 deploy policy, never the web root or the association files, which list the app alone. `exact run`, `install`,
@@ -3124,6 +3150,11 @@ Use `tap live {"x":20,"y":40}` for guest viewport CSS pixels, or
 `tap live {"selector":"#save"}` to press an element. These taps report
 `delivery: "synthetic"`. Guest listeners see `event.isTrusted === false`.
 
+`--stdin` reads the drive's operations from standard input, one per line, over one live connection
+(for example `bun scripts/agent.mjs macos --attach --stdin --json`). Give it no positional operations, and do not use it with
+`trace`. An operation that fails is reported (as `{"error": …}` with `--json`) and the drive goes on with the next
+line; the drive ends when stdin ends, and fails if the connection closes.
+
 A drive can fail fetches by URL prefix (LLP 1103): `--fail-fetch <prefix>` (repeatable) arms one before the
 first data load, `fail fetch <prefix> [times <n>]` and `pass fetch <prefix>` arm and clear one mid-drive (a form of `prefer`:
 `{"op":"prefer","faults":{"fail":…,"times":…}}` or `{…{"pass":…}}`), and `state.faults` lists each prefix's `times`, `left`, `hits` and
@@ -3278,8 +3309,9 @@ and leaves box shadows out, the host draws both itself, so a sample reads them
 as the screen shows them.
 
 On iOS and the JS web target, `check` and `verify` count the part of
-`-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
-control takes the overlap. A `target` finding gives both the tap area and the drawn box.
+`-exact-hit-slop` that accepts a press, even if the control's own box is off screen
+or empty. A clip cuts that region, and a front control takes the overlap.
+A `target` finding gives both the tap area and the drawn box.
 
 `perf <target> during "<operation>"`
 reports the work that operation caused in the named subtree. Development measurements
@@ -3415,7 +3447,7 @@ The globals beyond the language are the browser's on the web and these on Hermes
 
 | Available on every executor | Notes on Hermes |
 | --- | --- |
-| `fetch`, `Headers`, `Response` | On the web, a relative URL resolves against the document base before the grant check. Native data modules have no document origin and take absolute URLs. `signal` aborts, and the host cancels the request (below). A request `body` accepts a string, `URLSearchParams`, or bytes from an `ArrayBuffer` or view (such as `storage.fs.readFile`'s bytes). Unless `headers` already names a `Content-Type` (case-insensitively, even an empty value), a string adds `text/plain;charset=UTF-8` and `URLSearchParams` adds `application/x-www-form-urlencoded;charset=UTF-8`, including empty strings and forms. The prelude adds none for bytes or an absent body; on Apple, URLSession adds `application/x-www-form-urlencoded` to an untyped POST with a body, including bytes. As Fetch does, a body on a GET or HEAD, or a view on a `SharedArrayBuffer` or resizable buffer, rejects, and a detached buffer sends no bytes. Natively, in the wasm target's module realms and with `exactStream` on the web JS target, a `ReadableStream` request body rejects with a `TypeError` before sending; collect it with `await new Response(stream).arrayBuffer()` first. Natively a request holds at most 4 MiB, its URL, headers and body together: a larger one is refused before anything is sent (`FetchError`, kind `Refused`, `native request exceeds 4 MiB …`), so send a larger body from a file with `exactBodyFrom`. `exactBodyFrom: "app:/tmp/…"` sends an app file instead: the host opens it when it sends the request, under `fs.read` as `readFile` is, and streams it from disk as the request goes out, with the size it had when opened as its `Content-Length`; the bytes never enter JavaScript, so a 2 MB upload costs the answer's step nothing, and a 300 MB video costs half a megabyte of memory (LLP 1133.008.000 D4). Exact sets no bound on its size; the server answers 413 for one it will not take. A file cut shorter while it is sent fails the request, naming the path; a file changed in place while it is sent sends a mix, so leave it alone until the reply. Two hosts still read the file whole and refuse one over 64 MiB, naming why: the web, for a file the app wrote with `writeFile` or `appendFile` (a picked file, a recorded video or an `exactBodyTo` reply is the browser's own Blob, and streams), and the asynchronous executor (`EXACT_HTTP_ASYNC`), with kind `Unsupported`. With `body`, or on a GET or HEAD, it is a `TypeError`, and a missing file or a denied path rejects the fetch (`FetchError`, kind `Refused`, naming why) before anything is sent, as does a host with no app files (a drive with no scratch store) or none built yet (Windows), with kind `Unsupported`; Exact adds no Content-Type (Apple's POST default above still applies; LLP 1108 D6 R2). An older binary's prelude would send it as an empty body, so a native app with a TypeScript data module carries `typescriptRuntime` in its compatibility id: the first build after this change gives every such app a new id, and each needs a new binary once. `exactBodyTo: "app:/cache/…"` is the reverse, for a download: the host writes a 2xx reply's body into that app file as it arrives, under `fs.write` as `writeFile` is, and the bytes never enter JavaScript, so a large file costs neither the answer's step nor the engine's 64 MiB heap. The body goes to a staging file beside the target, which replaces the target only once the body is complete; a failure, an abort, the deadline or a body over the bound leaves the target as it was. The bound is `exactIndependentHttp.maxResponseBytes`, which may then be up to 1 GiB, or 1 GiB when none is given. The `Response` resolves once the file is in place, with `status`, `ok` and `headers` as received, an empty body, and `exactBodyTo: {path, bytes}`, the bytes written (absent or `null` on any other response). A reply that is not 2xx is not written: the file is untouched and its body is read as usual, at most 1 MiB, so the server's error is readable. A path that is not a plain `app:/` one, a HEAD, or `exactStream` beside it is a `TypeError`; a denied path or a missing folder rejects the fetch (`FetchError`, kind `Refused`) before anything is sent, and a host with no app files does so with kind `Unsupported`. It may come with a `body` or `exactBodyFrom`. On the web the body becomes a Blob the browser holds, stored in the page's store in one transaction (LLP 1108 D6 R2, 2026-10-26). An older prelude would ignore it and read the body into memory, so it moves `typescriptRuntime` to 4. `redirect` is Fetch's: `follow` (the default), `error` (a redirect rejects the fetch), or `manual`, which answers with the 3xx itself; natively its `Location` header is readable (an OAuth step whose redirect names an app scheme), while a browser gives its opaque redirect (status 0, no headers); any other word is a `TypeError`. An older prelude would ignore it and follow, so it moves `typescriptRuntime` to 2: such an app needs a new binary once more, and a cohort on an older binary gets no bundle that relies on it. `cache` is Fetch's `"default"` (unsaid), `"no-store"`, `"reload"`, `"no-cache"`, `"force-cache"` or `"only-if-cached"`, controlling the native cache for a resource's `GET` and the browser's cache on the web; any other value is a `TypeError`, and a module that names it needs `typescriptRuntime` 11. A `Response` has `status`, `ok`, `statusText`, `headers`, `body`, `bodyUsed`, `text()`, `json()`, `arrayBuffer()`, `bytes()`, `blob()`, `clone()`, as Fetch's does: a body reads once, a clone of a read one is a `TypeError`, a fetched reply's headers and a redirect's take no change, and a response's own refuse `Set-Cookie`. `body` is `null` for null-body replies (`HEAD`, 204, 205, 304, `new Response(null)`, `Response.redirect`) and a `ReadableStream` otherwise; on native hosts plain `fetch()` still buffers the reply before resolving (use `exactStream` for open-ended incremental streams; incremental `response.body` streaming is tracked under LLP 1195.000 D5 P0c). `new Response(body, init)`, `Response.json` and `Response.redirect` make a reply as Fetch does (a demo's server in the app), from a string, `URLSearchParams`, bytes or a `ReadableStream`. A stream brings no Content-Type; `text()`, `json()` and `arrayBuffer()` read its `Uint8Array` chunks to the end, rejecting any other chunk with a `TypeError` and propagating stream errors. A locked or already-read stream is refused; `bodyUsed` tracks reads and cancellation, and `clone()` tees an unread, unlocked stream so each response reads independently. A module that names `.clone`, `statusText` or `bodyUsed` needs `typescriptRuntime` 7, as an older prelude makes one with no status and no body, reads a body again, or throws. `Response`, `ReadableStream`, `TransformStream`, `CompressionStream` and `DecompressionStream` require runtime 8 so stream bodies cannot reach an older prelude that stringifies them. Natively and in the wasm target's module realms, `Response.redirect` takes only an absolute URL (a relative one is a `TypeError`; the web JS executor resolves it as the browser does), and natively a fetched reply's `statusText` is `""`; in the wasm target's browser realms, which are not hardened, a `Response`'s headers take no guard, and an app that replaces an intrinsic there (a prototype's method, `Math`, a `WeakMap`'s `get`) changes what `Response` does, as it changes what any code in that realm does, while what an app gives a `Response` (an object's own properties, its iterator, its conversion hooks) is read as Fetch reads it on every host |
+| `fetch`, `Headers`, `Response` | On the web, a relative URL resolves against the document base before the grant check. Native data modules have no document origin and take absolute URLs. `signal` aborts, and the host cancels the request (below). A request `body` accepts a string, `URLSearchParams`, or bytes from an `ArrayBuffer` or view (such as `storage.fs.readFile`'s bytes). Unless `headers` already names a `Content-Type` (case-insensitively, even an empty value), a string adds `text/plain;charset=UTF-8` and `URLSearchParams` adds `application/x-www-form-urlencoded;charset=UTF-8`, including empty strings and forms. The prelude adds none for bytes or an absent body; on Apple, URLSession adds `application/x-www-form-urlencoded` to an untyped POST with a body, including bytes. As Fetch does, a body on a GET or HEAD, or a view on a `SharedArrayBuffer` or resizable buffer, rejects, and a detached buffer sends no bytes. Natively, in the wasm target's module realms and with `exactStream` on the web JS target, a `ReadableStream` request body rejects with a `TypeError` before sending; collect it with `await new Response(stream).arrayBuffer()` first. Natively a request holds at most 4 MiB, its URL, headers and body together: a larger one is refused before anything is sent (`FetchError`, kind `Refused`, `native request exceeds 4 MiB …`), so send a larger body from a file with `exactBodyFrom`. `exactBodyFrom: "app:/tmp/…"` sends an app file instead: the host opens it when it sends the request, under `fs.read` as `readFile` is, and streams it from disk as the request goes out, with the size it had when opened as its `Content-Length`; the bytes never enter JavaScript, so a 2 MB upload costs the answer's step nothing, and a 300 MB video costs half a megabyte of memory (LLP 1133.008.000 D4). Exact sets no bound on its size; the server answers 413 for one it will not take. A file cut shorter while it is sent fails the request, naming the path; a file changed in place while it is sent sends a mix, so leave it alone until the reply. Two hosts still read the file whole and refuse one over 64 MiB, naming why: the web, for a file the app wrote with `writeFile` or `appendFile` (a picked file, a recorded video or an `exactBodyTo` reply is the browser's own Blob, and streams), and the asynchronous executor (`EXACT_HTTP_ASYNC`), with kind `Unsupported`. With `body`, or on a GET or HEAD, it is a `TypeError`, and a missing file or a denied path rejects the fetch (`FetchError`, kind `Refused`, naming why) before anything is sent, as does a host with no app files (a drive with no scratch store) or none built yet (Windows), with kind `Unsupported`; Exact adds no Content-Type (Apple's POST default above still applies; LLP 1108 D6 R2). An older binary's prelude would send it as an empty body, so a native app with a TypeScript data module carries `typescriptRuntime` in its compatibility id: the first build after this change gives every such app a new id, and each needs a new binary once. `exactBodyTo: "app:/cache/…"` is the reverse, for a download: the host writes a 2xx reply's body into that app file as it arrives, under `fs.write` as `writeFile` is, and the bytes never enter JavaScript, so a large file costs neither the answer's step nor the engine's 64 MiB heap. The body goes to a staging file beside the target, which replaces the target only once the body is complete; a failure, an abort, the deadline or a body over the bound leaves the target as it was. The bound is `exactIndependentHttp.maxResponseBytes`, which may then be up to 1 GiB, or 1 GiB when none is given. The `Response` resolves once the file is in place, with `status`, `ok` and `headers` as received, an empty body, and `exactBodyTo: {path, bytes}`, the bytes written (absent or `null` on any other response). A reply that is not 2xx is not written: the file is untouched and its body is read as usual, at most 1 MiB, so the server's error is readable. A path that is not a plain `app:/` one, a HEAD, or `exactStream` beside it is a `TypeError`; a denied path or a missing folder rejects the fetch (`FetchError`, kind `Refused`) before anything is sent, and a host with no app files does so with kind `Unsupported`. It may come with a `body` or `exactBodyFrom`. On the web the body becomes a Blob the browser holds, stored in the page's store in one transaction (LLP 1108 D6 R2, 2026-10-26). An older prelude would ignore it and read the body into memory, so it moves `typescriptRuntime` to 4. `redirect` is Fetch's: `follow` (the default), `error` (a redirect rejects the fetch), or `manual`, which answers with the 3xx itself; natively its `Location` header is readable (an OAuth step whose redirect names an app scheme), while a browser gives its opaque redirect (status 0, no headers); any other word is a `TypeError`. An older prelude would ignore it and follow, so it moves `typescriptRuntime` to 2: such an app needs a new binary once more, and a cohort on an older binary gets no bundle that relies on it. `cache` is Fetch's `"default"` (unsaid), `"no-store"`, `"reload"`, `"no-cache"`, `"force-cache"` or `"only-if-cached"`, controlling the native cache for a resource's `GET` and the browser's cache on the web; any other value is a `TypeError`, and a module that names it needs `typescriptRuntime` 11. A `Response` has `status`, `ok`, `statusText`, `headers`, `body`, `bodyUsed`, `text()`, `json()`, `arrayBuffer()`, `bytes()`, `blob()`, `clone()`, as Fetch's does: a body reads once, a clone of a read one is a `TypeError`, a fetched reply's headers and a redirect's take no change, and a response's own refuse `Set-Cookie`. On native hosts a fetched reply's headers include `Set-Cookie` and `Set-Cookie2`, and `headers.getSetCookie()` returns each `Set-Cookie` value; a browser hides both from scripts. `body` is `null` for null-body replies (`HEAD`, 204, 205, 304, `new Response(null)`, `Response.redirect`) and a `ReadableStream` otherwise; on native hosts plain `fetch()` still buffers the reply before resolving (use `exactStream` for open-ended incremental streams; incremental `response.body` streaming is tracked under LLP 1195.000 D5 P0c). `new Response(body, init)`, `Response.json` and `Response.redirect` make a reply as Fetch does (a demo's server in the app), from a string, `URLSearchParams`, bytes or a `ReadableStream`. A stream brings no Content-Type; `text()`, `json()` and `arrayBuffer()` read its `Uint8Array` chunks to the end, rejecting any other chunk with a `TypeError` and propagating stream errors. A locked or already-read stream is refused; `bodyUsed` tracks reads and cancellation, and `clone()` tees an unread, unlocked stream so each response reads independently. A module that names `.clone`, `statusText` or `bodyUsed` needs `typescriptRuntime` 7, as an older prelude makes one with no status and no body, reads a body again, or throws. `Response`, `ReadableStream`, `TransformStream`, `CompressionStream` and `DecompressionStream` require runtime 8 so stream bodies cannot reach an older prelude that stringifies them. Natively and in the wasm target's module realms, `Response.redirect` takes only an absolute URL (a relative one is a `TypeError`; the web JS executor resolves it as the browser does), and natively a fetched reply's `statusText` is `""`; in the wasm target's browser realms, which are not hardened, a `Response`'s headers take no guard, and an app that replaces an intrinsic there (a prototype's method, `Math`, a `WeakMap`'s `get`) changes what `Response` does, as it changes what any code in that realm does, while what an app gives a `Response` (an object's own properties, its iterator, its conversion hooks) is read as Fetch reads it on every host |
 | `structuredClone` | No transfer list |
 | `ReadableStream`, `WritableStream`, `TransformStream`, their readers, writers and controllers, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | WHATWG Streams, with `pipeTo`, `pipeThrough`, `tee`, `for await` and `ReadableStream.from`. No byte streams: `type: "bytes"` and a BYOB reader are a `TypeError` |
 | `DecompressionStream`, `CompressionStream` | WHATWG Compression's `"deflate"`, `"deflate-raw"` and `"gzip"`, worked by native code in the turn that writes each chunk: 8 MB of JSON inflates from 1.4 MB in about 25 ms of that turn's budget, and writing it in slices with `await scheduler.yield()` between spreads it over turns of their own. Its errors are the standard's `TypeError`s: corrupt data, data after the end, input that ends before its end at `close()`, a chunk that is not an `ArrayBuffer` or view. One stream may span many writes: Discord's `zlib-stream` (one zlib stream across a socket's messages, each ending in a sync flush) inflates message by message, each write's output queued once it settles; keep a `read()` pending, as a write waits for one |
@@ -3530,10 +3562,10 @@ cancellation policy.
 
 A mutation's answer hands over one request at a time, in order.
 To [wait for a click in a frame](recipes/wait-for-a-frame-click.md), arm
-the listener, issue the click, then await its saved promise. Putting the wait
-first in the same answer's `Promise.all` holds the click behind it on native
-hosts and on the Wasm web host. For an external click, give the waiting
-evaluation and the click separate mutation targets.
+the listener, issue the click, then await its saved promise. An answer's package
+calls go one at a time on every host, so putting the wait first in the same
+answer's `Promise.all` holds the click behind it. For an external click, give
+the waiting evaluation and the click separate mutation targets.
 Sends of the same `parallel` mutation overlap, up to three at a time on the
 six shared workers. They wait for everything before them except the other sends of
 their mutation; later work waits for them. Replies retain the order asked.
@@ -3570,7 +3602,9 @@ stream (`exactStream`) counts twice its ceiling on the same budget for as long
 as it is open, and a read whose ceiling does not fit beside the open streams is
 refused when it is made or while it waits if a later stream takes its room.
 A download written to a file (`exactBodyTo`) counts
-only the 1 MiB it can hold, whatever its ceiling. A browser has no lanes and schedules every fetch itself, so
+only the 1 MiB it can hold, whatever its ceiling. When every reader place is busy, a download waits for a free
+one, and fails as a timeout, without contacting the server, if its deadline passes first. A browser has no lanes
+and schedules every fetch itself, so
 there only the ceiling applies. On every host a reply larger than
 `maxResponseBytes` fails as `refused`. The ceiling is 1 byte to 64 MiB (1 GiB
 with `exactBodyTo`), and anything else is a `TypeError`. A `GET` is
@@ -3721,6 +3755,12 @@ Ambient clock and randomness in a data module (LLP 1195.000 D2): `Date.now()`,
 (`epochAtZero + clock_ms` for wall time; `clock_ms` for `performance.now()`)
 and an isolated `--seed` substream (`ts-random` / `ts-init`, separate from
 `crypto.randomUUID()`) under the driver or platform CSPRNG in production.
+Code that a let-go answer left running (a synchronous step after its fetch, for example)
+cannot draw: `crypto.getRandomValues()` and `crypto.randomUUID()` throw `<call> is
+unavailable outside an answer; call it inside an answer`, and a `crypto.subtle` call that
+draws (`generateKey`, and `sign` with a randomized algorithm) rejects with it.
+`exactHost()`, `exactProcess()` and, natively, `authCallback()` throw it too. An `async` step of that answer still
+draws, and the store counts its draws.
 Resources that read the ambient clock or draw ambient randomness are excluded
 from launch bake, excluded from SSR response caching (`keep = 0`), refused in
 `render=build`, and emit a once-per-resource `[ambient-clock]` journal warning
@@ -4250,7 +4290,10 @@ An upload is **asked once for its arguments** while the app runs: nothing
 asks it again at them, in flight, finished or failed (not a store write it
 read, a topic it watches, nor `refresh`), and arguments that come back after
 others answer as their upload ended, without asking the source. Its `with`
-context is not among them: a change there sends nothing. Of a resource's
+context is not among them: a change there sends nothing, and leaves an
+upload in flight with the arguments it was asked at. Its TypeScript mapper
+or Rust `parse` sees the context of that ask, and the newer context shows
+the answer the upload ended with. Of a resource's
 uploads the newest 32 that ended keep their answers; an older one's
 arguments, asked again, fail with `failure(x).reason` `already-sent` and send
 nothing. A plan reload and an update of the data module keep this, but for
@@ -4267,7 +4310,8 @@ request keep the upload already running (LLP 1054.000.000 D3), so a retry
 changes the request itself as well as the arguments: put an attempt number
 in the URL's query or a header. An upload the host refused before it went
 out (a limit, the grants, the local network's rule) was never sent, and
-`refresh` asks it again.
+`refresh` asks it again, as does a `with` context that differs from its
+ask's when it ends.
 
 It must be an `http:` or `https:` request other than GET or HEAD, without
 `exactLongPoll`, and with `redirect` left to follow (XMLHttpRequest can only
@@ -4914,7 +4958,7 @@ any thread.
 
 **On Android** the app links Firebase's messaging client
 (`com.google.firebase:firebase-messaging`) only by importing the package, so
-its first Android build writes the Gradle locks (`bun exact.mjs build android
+its first Android build writes the Gradle locks (`bun exact.mjs android
 --write-locks`). Firebase's configuration is its `google-services.json`, with a
 client whose `package_name` is the app's id: beside `app.json`, or at the path
 `"packages": {"@exact/push": {"android": {"googleServices": "<path>"}}}`
@@ -5535,9 +5579,10 @@ and timed sequence haptics on Android remain unavailable.
 On Android, `"audio_session": "playback"` lets an audible `audio` element
 keep playing when the user goes Home or locks the device. Android's foreground
 media service shows the playback notification and supplies a system pause
-control. A mounted audio element can play with empty bounds, including in
-a covered route, a closed popover or dialog, a canvas that composites its
-children, or a canvas child without a visible placement. `exactPage().frozen`
+control. A mounted audio element can play with empty bounds, under
+`visibility: hidden`, in a covered route, in a closed popover or dialog,
+in a canvas that composites its children, or in a canvas child without a
+visible placement. `exactPage().frozen`
 stays false while the playback service is in the foreground. After audio has started, pausing releases audio focus and keeps the
 system card available for Play for ten minutes of uptime. Deep sleep suspends
 that timer. Replacing a paused source, removing the element, or reaching the
@@ -6887,7 +6932,7 @@ column dragenter=entered dragleave=left drop=took
 | macOS | yes: file URLs, promised files (Photos', an Exact app's), strings and links, a field forwarding a file drag to its `drop` node | file URLs, else PNG or TIFF data written as `image.png` |
 | iOS | yes: files, text and links from another app or this one, each file a copy, no folders; a field keeps text, links, text files and the text of a drag that also carries files, as UIKit's text views do, unless the field declares `drop` | file URLs, else the pasteboard's image as `image.png` |
 | tvOS | none | empty: tvOS has no pasteboard |
-| Windows | yes, files and folders in Explorer selection order, `CF_UNICODETEXT` and the shell's URL, including over an editable field | empty (text only) |
+| Windows | yes, files and folders in Explorer selection order, `CF_UNICODETEXT` and the shell's URL, including over an editable field | the clipboard's PNG, else its bitmap, as `image.png` (at most 64 MiB), only when a `paste` listener on the field, an element around it or, with nothing focused, the root hears the paste; a window keeps at most 128 such images and 256 MiB; otherwise empty (text only) |
 | Android | yes: files, text and links from another app or this one, each file a copy of a `content:` item, no folders and no `file:` paths. Another app's files are copied under the read permission Android grants for the drop; without one, that drop brings its text and link alone. While a drop has no `url`, a text item whose whole last line is an `http://` or `https://` link gives that link as the `url`, and its lines before it, such as the title Chrome sends, as the `text`; a field keeps text, links and text files, as Android's text views do, unless it declares `drop`, and gives a file to the `drop` above it | empty (text only) |
 | Linux | yes, in the Wayland window, from another app or this one, taken as a copy: files and folders in the source's order, plain text, and a link from the URI list or a browser's titled link (`text/x-moz-url`); image data is not taken, so a browser's picture arrives as the link or file it offers beside the data, as on Windows; fields take no drag, so a text drag over one goes to the nearest `drop`; Wayland tells the window no keys, so the modifiers are those it holds; in a Flatpak sandbox the files come from the document portal's file transfer key, else only those the sandbox shares with the host | empty (text only) |
 | terminal | none | empty (text only) |
@@ -7087,10 +7132,11 @@ cargo run -q -p exact-js-bake -- path/to/app --out path/to/new-generation
 ```
 
 The app exports `grants` and an `Answer`-typed `answer`, and may export `appId`,
-which must then be `app.json`'s `app.id` (the build supplies that id when it does
-not); `appId` and `grants` are constants the build reads from syntax without
-running the module: a string, a template or `+` of constants, an array of them
-`.join('\n')`, or a top-level `const` holding one. Numbers keep their type:
+which must then be `app.json`'s `app.id` or, under a variant, the variant's id (the
+build supplies the app's id when it does not); `appId` and `grants` are constants
+the build reads from syntax without running the module, in app.ts or an app-local
+module it imports or re-exports from: a string, a template or `+` of constants, an
+array of them `.join('\n')`, or a top-level `const` holding one. Numbers keep their type:
 `1 + 2` is `3`, while `'a' + 1 + 2` is `'a12'`. Conditional expressions are refused.
 
 Plain `grants` may also use constants imported from app-local modules, including
@@ -7223,7 +7269,9 @@ host answers a launch's value only for a name its grants carry, so nothing else 
 environment is read; app.ts may not write the line, and an update that marks a new name changes
 the grants, which takes a new binary. A name that begins with `EXACT_` is the host's and cannot
 be marked. The build's record (`.exact-build.json`'s and the receipt's `env`) says `"launch":
-true` beside the value and its source. A module that reads one needs `typescriptRuntime` 14: an
+true` beside the setting's SHA-256 digest, byte length and source, never its value; the web build's
+and the web drive's logs print `import.meta.env.NAME (<source>)` without the value. A module that
+reads one needs `typescriptRuntime` 14: an
 older binary's prelude cannot give it the launch's value, so a signed update of it goes to no
 such binary. A drive judges a build by the environment it starts the app with, where a marked
 name set is the launch's, not a change to the build: the Linux, macOS and Windows drives start
@@ -7656,6 +7704,9 @@ the starter's source (the view's shapes are generated into it by `contract rust`
 beside app.json, listed in `.gitignore`, so they use exact2's compiler and the app's `target/`. The
 workspace resolves against exact2's `Cargo.lock` until the crate needs a version that lock lacks; a build
 then stops and says to run `bun exact.mjs lock`, which captures `Cargo.lock` beside app.json. Commit it.
+Run it again when a dependency changes: the lock keeps the versions it holds and takes exact2's for each
+package new to it. Cargo treats both as locked: to use a feature such a version lacks, require a version
+that has it.
 
 An app that `exact new --rust` made with `apple/` and `web/` crates and a root `Cargo.toml`, or one that
 copied the generated workspace up only for a data or GPU crate, moves by hand:
@@ -8174,6 +8225,19 @@ in host adapters; Cargo reuses unchanged helpers, but their dependent loadable
 module still relinks. Independent replacement of several domains requires
 separate loadable artifacts and explicit host composition; a multi-module
 manifest registry is not implemented.
+
+A module whose data crate draws Canvas 2D surfaces declares
+`exact_logic_abi::export_draw!(Data)` beside `export!`, and on a native host a
+replaced native module then draws them. The host's text engine and image table
+do not reach a module yet. A draw that calls `measureText`, or places text by
+a measurement (an alignment that resolves to center or right, a baseline other
+than alphabetic, a maximum width), gets an estimate, and one that asks for an
+image draws without it; the canvas's log says so once a generation (`logs`).
+A draw that records more than 16 MiB of operations (a 2048 × 1024
+`putImageData`) is refused, as its canvas's error in `state canvas`. A module
+with no draw export, or one older than the host's, reports that the same way
+and keeps the rest. So does a replaced module run as wasm on a native host
+(iOS, and `wasm` or `tiered` mode elsewhere), which does not draw yet.
 
 Production capability does not grant store permission to deliver arbitrary
 code updates. Apple's [review guidelines](https://developer.apple.com/app-store/review/guidelines/)

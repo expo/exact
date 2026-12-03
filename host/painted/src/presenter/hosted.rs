@@ -207,6 +207,11 @@ impl<D: DataSource> Presenter<D> {
         !self.hosted.composing.is_empty()
     }
 
+    /// The shell editor's text while it holds a composition.
+    pub(crate) fn hosted_composing_text(&self, id: ViewId) -> Option<&str> {
+        self.hosted.composing.get(&id).map(String::as_str)
+    }
+
     /// The live text fields the shell hosts, in tree order.
     fn hosted_ids(&self) -> Vec<ViewId> {
         let kernel = self.host.kernel();
@@ -483,7 +488,7 @@ impl<D: DataSource> Presenter<D> {
                 .unwrap_or([0x75, 0x75, 0x75, 0xff]),
         };
         let authored = crate::paint::control::accent(&node, dark);
-        let accent = crate::paint::control::accents(authored, dark).0;
+        let accent = crate::paint::control::accents(authored, dark).color;
         let caret = style.caret_color.map_or(accent, |c| rgba(c.resolve(dark)));
         // The selection is the accent, thinned: the `Highlight` role where
         // the accent is the platform's, as Material's is `primary` at 40%.

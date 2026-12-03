@@ -1151,9 +1151,10 @@ component App
                   text n
 ```
 
-- On iOS the field scrolls away with the content while it is empty, as UIKit's does;
-  `position="sticky" top=0` on the `input` keeps it shown (`hidesSearchBarWhenScrolling =
-  false`, React Navigation's `hideWhenScrolling={false}`).
+- Where iOS sets the field under the title, it scrolls away with the content while it is
+  empty, as UIKit's does; `position="sticky" top=0` on the `input` keeps it shown
+  (`hidesSearchBarWhenScrolling = false`, React Navigation's `hideWhenScrolling={false}`).
+  In a bar (a single stack's bottom bar on an iPhone from iOS 26) it stays.
 - `flex-wrap` and `width="100%"` give the field its own line on the web; iOS places it
   itself. A field in the content with a Search button beside it is a web form's, a tell.
 - While the person searches, iOS hides the bar and its buttons
@@ -1600,15 +1601,16 @@ component App
 ```
 
 - iOS, tvOS and macOS post the platform's announcement, the web leaves it to the browser,
-  Android and Windows mark a live region; the Linux host and watchOS say nothing yet
-  (docs/contract-for-agents.md#announcing-a-change; `vocab announce` for the recipe).
+  Android and Windows mark a live region, and on a Wayland desktop Orca reads the announced
+  text; watchOS says nothing yet (docs/contract-for-agents.md#announcing-a-change; `vocab
+  announce` for the recipe).
 
 ## toast: a message that shows for a moment
 names: Toast, snackbar, Snackbar, react-native-toast-message, burnt
 
 No host has a toast control, iOS included. A brief message is an overlay: a root child after
-the page (after the `tablist` in a tab app) shown while state holds the message, and a
-`task … when` that clears it with `after(ms, action)`.
+the page (after the `tablist` in a tab app) that stays mounted and shows while state holds
+the message, and a `task … when` that clears it with `after(ms, action)`.
 
 ```contract
 component App
@@ -1623,14 +1625,19 @@ component App
     column height="100%"
       button press=save testId="save"
         text "Save"
-      if toast != ""
-        text toast position="absolute" bottom=32 left=16 right=16 padding=12 border-radius=12 text-align="center"
-          backgroundMaterial="thin" box-shadow="0 4px 16px rgba(0, 0, 0, 0.2)" pointer-events="none"
-          aria-live="polite" testId="toast"
+      text toast position="absolute" bottom=32 left=16 right=16 border-radius=12 text-align="center"
+        backgroundMaterial="thin" box-shadow="0 4px 16px rgba(0, 0, 0, 0.2)" pointer-events="none"
+        padding=(toast == "" ? 0 : 12) opacity=(toast == "" ? 0 : 1) aria-live="polite" testId="toast"
 ```
 
+- The text is a live region, which a screen reader reads when its words change, so it is
+  mounted before it has any: under an `if` it would arrive holding its words, which not
+  every host reads (`vocab live`). Empty, it draws nothing (`opacity`) and takes no room
+  over the page (`padding`).
 - A material takes the colour of what is behind it, so over a page of its own colour (a thin
   material on a white page) only its shadow sets it apart; the shadow reads in both schemes.
+  On the Mac a `text`'s material covers its words: a `background-color` in its place shows
+  them.
 
 - In a tab app it stands above the tab bar: `bottom="calc(6rem + env(safe-area-inset-bottom))"`
   clears the bar on every host at every text size (the web's bar is 3.5rem tall and grows
@@ -1678,10 +1685,12 @@ component App
 ```
 
 - The operating system sets the caption controls' position and the title bar's height.
-- With `viewport-fit="cover"` and no toolbar, AppKit excludes a standard native button from
-  the title bar's drag region. A painted pressable can fall inside it, even with
-  `app-region="no-drag"`. The Mac agent's `tap` can run the action and report `windowDrag=true`
-  at the same point. Use the tall row for custom pressables. Its empty ground drags the window.
+- Under the Mac title bar, AppKit excludes a standard native button from the region that
+  moves the window. A painted pressable lies in that region. On macOS 27 a click presses
+  it (in an `app-region="drag"` row, once it says `no-drag`), and a drag from it moves the
+  window and presses nothing, `no-drag` or not. A report on macOS 26.6 has the click lost
+  without the tall row, so use the row for custom pressables, and put what takes its own
+  drag below the title bar. The row's empty ground drags the window.
 - More: docs/contract-grammar.md (lengths).
 
 ## share: the share sheet, with a link, words, a file or a picture of an element

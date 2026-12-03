@@ -542,20 +542,25 @@ extension NodeView {
     }
     /// The paragraph as the Numerals capability draws it: its line at the
     /// line's place and baseline, on the display's pixel grid as the raster
-    /// is. Its box is where `textPlace` puts the raster's, and its line
-    /// starts on the device pixel Core Graphics paints the raster's first
-    /// glyph on, the one at or before the line's start. SwiftUI rounds its
-    /// text to device pixels only within its own view, so a view that starts
-    /// between two leaves the glyphs there. SwiftUI's `Text` reads no inline
-    /// box's background, so those are painted here, under it, for the text
-    /// as it now reads; they do not roll.
+    /// is. Its box is where `textPlace` puts the raster's, and its view
+    /// starts on the device pixel at or before the line's start: SwiftUI
+    /// rounds its text to device pixels only within its own view, so a view
+    /// that starts between two leaves the glyphs there. The line starts the
+    /// rest of the way into the view (`lead`), which puts each glyph on the
+    /// fraction of a pixel the raster paints it on, from the line's first to
+    /// its last. The capability leads a line from its text's start. In a
+    /// right-to-left paragraph that is the line's left only where every run
+    /// reads left to right, in the order written; any other line there is
+    /// not led, and only its left is on the raster's pixel. SwiftUI's `Text`
+    /// reads no inline box's background, so those are painted here, under
+    /// it, for the text as it now reads; they do not roll.
     func showNumerals(_ ctx: CGContext) {
         guard let engine = text, let capability = NumeralLink.installed else { return }
         dropTextRaster()
         let spec = paragraphSpec(), mode = style["content_transition"]?.string ?? "numeric"
         let shown = engine.attributed(spec)
         guard let p = paragraphLayout(), let line = p.lines.first else {
-            return capability.show(self, attributed: shown, box: contentBox(), baseline: nil, align: spec.align, mode: mode)
+            return capability.show(self, attributed: shown, box: contentBox(), baseline: nil, lead: nil, align: spec.align, mode: mode)
         }
         // The display's scale, not `ctx`'s: a picture of this layer at another scale draws it too.
         let scale = max(1, window?.screen.scale ?? traitCollection.displayScale)
@@ -563,9 +568,14 @@ extension NodeView {
         TextEngine.draw(p, spec: spec, in: box, context: ctx, pass: .backgrounds)
         let baseline = TextEngine.paintedLine(p.baselines[0], top: box.minY, scale: scale, lineScale: p.lineScale)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        let start = (p.origin(0, align: spec.align, width: box.width) * scale).rounded(.down) / scale
+        let origin = p.origin(0, align: spec.align, width: box.width), start = (origin * scale).rounded(.down) / scale
+        let rightToLeft = shown.length > 0 && (shown.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.baseWritingDirection == .rightToLeft
+        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+        let led = !rightToLeft || !runs.contains { CTRunGetStatus($0).contains(.rightToLeft) }
+            && zip(runs, runs.dropFirst()).allSatisfy { CTRunGetStringRange($0).location < CTRunGetStringRange($1).location }
+        let lead = led ? max(0, origin - start) : nil
         let lineBox = CGRect(x: box.minX + start, y: box.minY, width: max(1, width), height: max(1, p.height, baseline - box.minY))
-        capability.show(self, attributed: shown, box: lineBox, baseline: baseline - box.minY, align: spec.align, mode: mode)
+        capability.show(self, attributed: shown, box: lineBox, baseline: baseline - box.minY, lead: lead, align: spec.align, mode: mode)
     }
     /// The whole paragraph's pixels are up for its current text and box: a
     /// refresh has nothing to do for it until a change clears its key
@@ -644,12 +654,12 @@ extension NodeView {
             drawing.liveCoverage = coverage
         } else if case .coverage(let held) = result.content { coverage = held }
         else { coverage = nil }
-        let shown = textRasterSpec
         textRaster = result.drawing.map(TextInk.drawn) ?? result.content
         textRasterScale = key.scale; textRasterSpec = key.spec
         textMore.inkFrame = result.frame
         textMore.rasterCovered = result.covered; textMore.rasterBand = key.clip != nil; textMore.rasterInk = (result.ink, result.shadows)
         textMore.rasterRoom = key.room ?? key.box
+        textMore.paintedSize = key.box.size
         textRasterReady = true; textRasterFailed = false
         if drewFallbackText {
             drewFallbackText = false
@@ -669,10 +679,8 @@ extension NodeView {
             imageView = nil; ink = textRasterLayer ?? InkLayer()
         }
         hostText(ink)
-        // The fade snapshots the old image at its old frame, before either changes.
-        textBoxLayer?.show(from: shown, to: key.spec)
-        // The box follows UIKit's resize; the cropped ink rectangle changes atomically with its image.
-        // Pixels with no box were placed in the view with the rest (`placeTextRaster`).
+        // `placeTextRaster` places bare ink and updates the clip for a boxed
+        // raster. A boxed raster's local frame changes with its ink and cast.
         let needsFrame = textBoxLayer != nil && ink.frame != result.frame
         if needsFrame || ink.contentsScale != key.scale {
             CATransaction.begin()
@@ -736,22 +744,20 @@ extension NodeView {
         view.clear()
         textRaster = nil; textRasterKey = nil; textRasterReady = false; textRasterFailed = false; textRasterSpec = nil
         textMore.rasterCovered = .null; textMore.rasterRoom = .null; textMore.rasterBand = false
-        textMore.rasterInk = (.null, .null); textMore.rasterFrame = .zero; textMore.rasterScale = 1
+        textMore.rasterInk = (.null, .null); textMore.paintedSize = .zero; textMore.rasterFrame = .zero; textMore.rasterScale = 1
         if specs?.rasterView?.superview !== self { mountTextBox() }
         if needsTransaction { CATransaction.commit() }
         if boxFilter != nil || presenter?.boxFilters != nil { presenter?.boxFilters?.changed(self) }
     }
 
-    /// The paragraph's ink in this view, where the render server has one
-    /// layer to prepare for it, as for a label's: single-colour pixels
-    /// (`CoverageImageView`) while nothing needs their box. Otherwise in the
-    /// lines layer inside its text's box (`makeTextBox`, `placeTextRaster`),
-    /// the box made now if it has none: for multi-colour pixels, a numeral
-    /// roll, a resize UIKit animates (`placeTextRaster`), and a vibrancy view,
-    /// which holds the box when the ink draws in a system colour over a blur
-    /// (`VibrancyIOS.swift`). LLP 1171 D7.
+    /// Single-colour pixels can sit directly in this view with one layer for
+    /// the render server to prepare (LLP 1171 D7). Multi-colour pixels, a
+    /// numeral roll, UIKit resize and vibrancy need a text box. Its inner
+    /// layer clips the ink and cast together during a resize.
     func hostText(_ ink: CALayer) {
-        if textBoxLayer == nil, let view = ink.delegate as? CoverageImageView, (style["content_transition"]?.string ?? "none") == "none" {
+        // A box made here, a vibrancy view's too, takes its place at once.
+        let made = textBoxLayer == nil
+        if made, let view = ink.delegate as? CoverageImageView, (style["content_transition"]?.string ?? "none") == "none" {
             textRasterLayer = ink
             if view.superview !== self {
                 insertSubview(view, at: 0)
@@ -764,7 +770,6 @@ extension NodeView {
                 return
             }
         }
-        let made = textBoxLayer == nil
         if made { CATransaction.begin(); CATransaction.setDisableActions(true) }
         defer { if made { CATransaction.commit() } }
         let box = textBoxLayer ?? makeTextBox()
@@ -777,10 +782,8 @@ extension NodeView {
     }
 
     /// The box, placed and sized as the paragraph's content box, moving and
-    /// resizing in UIKit's animation (`BoxPartLayer`), with its lines at its
-    /// origin, which never move in it. A separate lines layer keeps fade
-    /// snapshots in box-local coordinates while the box moves and resizes;
-    /// a transition on the box can retain its pre-resize geometry.
+    /// resizing in UIKit's animation (`BoxPartLayer`). The lines layer clips
+    /// the ink and cast together during a resize.
     private func makeTextBox() -> TextBoxLayer {
         let view = TextBoxView(), box = view.box
         textMore.rasterView = view
@@ -797,9 +800,8 @@ extension NodeView {
     }
 
     /// Pixels in this view into a text box made now (`makeTextBox`), at the
-    /// place and size they were last placed for: a resize UIKit animates then
-    /// moves and resizes the box and fades its lines (`TextBoxLayer`), and a
-    /// vibrancy view can hold it.
+    /// place and size they were last placed for. UIKit can animate the box's
+    /// position and size, and a vibrancy view can hold it.
     func promoteTextToBox() {
         guard textBoxLayer == nil, let specs, let ink = textRasterLayer, let view = ink.delegate as? CoverageImageView, view.superview === self else { return }
         UIView.performWithoutAnimation {
@@ -808,7 +810,7 @@ extension NodeView {
             let box = makeTextBox(), cast = ink.textCast
             box.position = specs.placedAt
             box.bounds = CGRect(origin: .zero, size: specs.placedSize)
-            specs.rasterView?.lines.frame = box.bounds
+            box.placeLines(around: specs.rasterReach, paintedFor: specs.paintedSize)
             specs.rasterView?.lines.addSubview(view)
             ink.frame = specs.inkFrame
             if let cast {
@@ -871,7 +873,7 @@ extension NodeView {
         if let box = textBoxLayer {
             if box.position != at { box.position = at }
             if box.bounds.size != size { box.bounds = CGRect(origin: .zero, size: size) }
-            if let lines = specs.rasterView?.lines, lines.bounds.size != size { lines.frame = CGRect(origin: .zero, size: size) }
+            box.placeLines(around: specs.rasterReach, paintedFor: specs.paintedSize)
         }
         // What the pixels answer for in this view: the room they were painted
         // for (the view's bounds then, `TextRasterKey.room`) and the ink past

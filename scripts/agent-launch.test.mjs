@@ -502,16 +502,14 @@ test.skipIf(!hasSnapback)('device preflight refuses server skew, stale provenanc
   } finally { server.close(); rmSync(dir, {recursive: true, force: true}); }
 });
 
-test('a store named .locks cannot remove another profile ownership lock', async () => {
+test('a store named .locks cannot remove another profile ownership lock, under a symlinked cache', async () => {
   const { exclusiveWebStore, driveStore } = await import('./agent-launch.mjs');
   const { resolveApp } = await import('./app.mjs');
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { resolve } = await import('node:path');
-  const cache = mkdtempSync(resolve(tmpdir(), 'exact-profile-lock-'));
-  const options = {app: 'caltrain', browser: 'chrome', storage: 'proof', env: {XDG_CACHE_HOME: cache}};
+  const base = mkdtempSync(resolve(tmpdir(), 'exact-profile-lock-')), cache = resolve(base, 'cache');
+  const options = {app: 'caltrain', browser: 'chrome', storage: 'proof', env: {XDG_CACHE_HOME: cache, HOME: cache}};
   let owner, named, competitor;
   try {
+    mkdirSync(resolve(base, 'disk')); symlinkSync(resolve(base, 'disk'), cache, process.platform === 'win32' ? 'junction' : 'dir');
     owner = await exclusiveWebStore(options, async () => ({close: async () => {}}));
     named = await exclusiveWebStore({...options, storage: '.locks'}, async () => {
       rmSync(driveStore(resolveApp(options.app), '.locks', options.env).profile, {recursive: true, force: true});
@@ -523,7 +521,7 @@ test('a store named .locks cannot remove another profile ownership lock', async 
     await expect(attempt).rejects.toThrow('profile lock failed');
     expect(launched).toBe(false);
   } finally {
-    await competitor?.close(); await named?.close(); await owner?.close(); rmSync(cache, {recursive: true, force: true});
+    await competitor?.close(); await named?.close(); await owner?.close(); rmSync(base, {recursive: true, force: true});
   }
 });
 
@@ -1338,7 +1336,7 @@ test('a Linux or Android build is stale when a setting the executable holds has 
   const app={dir,manifest:{env:[name]}}, inlined=value=>JSON.stringify({env:{[name]:{value,source:'environment'}}});
   try {
     // The binary embeds the bytecode its build script baked; the receipt beside it records what that bake inlined.
-    const out=resolve(dir,'target/host-dev/build/envapp-linux-0123/out'), bin=resolve(dir,'target/host-dev/envapp-linux');
+    const out=resolve(dir,'target/host-dev/build/envapp-linux/0123456789abcdef/out'), bin=resolve(dir,'target/host-dev/envapp-linux');
     mkdirSync(out,{recursive:true});
     writeFileSync(resolve(out,'app.hbc'),'');
     writeFileSync(resolve(out,'app.module.json'),inlined('http://a.example'));
