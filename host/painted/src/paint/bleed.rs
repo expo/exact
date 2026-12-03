@@ -115,11 +115,15 @@ impl Painter {
     /// canvas"). A bare sheet route keeps the sheet's ground, a material or CSS `backdrop-filter`
     /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text.
     pub(super) fn suppresses_owner_background(&self, kernel: &Kernel, node: &NodeRef<'_>) -> bool {
-        kernel.owner_block(node.id).is_some()
-            && !self.bare(node)
-            && node.props.str(PropId::BackgroundMaterial).is_none()
-            && node.style.backdrop_filter.is_none()
-            && node.effective_style().background_clip != exact_kernel::BackgroundClip::Text
+        if kernel.owner_block(node.id).is_none()
+            || self.bare(node)
+            || node.props.str(PropId::BackgroundMaterial).is_some()
+        {
+            return false;
+        }
+        let effective = node.effective_style();
+        effective.backdrop_filter.is_none()
+            && effective.background_clip != exact_kernel::BackgroundClip::Text
     }
 
     /// Under the owner layout, paint a content owner root's computed background colour across its

@@ -741,7 +741,7 @@ component App
     main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "home"
-          column navigationKey=`${e.id}` navigationSplit="split" position="absolute" inset=0 background-color="#ffffff"
+          column navigationKey=`${e.id}` navigationSplit="split" position="absolute" inset=0 background-color="rgba(255, 128, 0, 0.5)"
             list testId="list" width="100%" height="100%"
               row testId="row-a" press=open("/detail") height=48
                 text "Item A"
@@ -769,13 +769,13 @@ component App
     let first = p.frame();
     let list_px = pixel(&first, 80, 400);
     let detail_px = pixel(&first, 600, 400);
-    assert_eq!(
-        list_px[0], list_px[2],
-        "list column keeps its own neutral canvas: {list_px:?}"
+    assert!(
+        list_px[0] > list_px[2] + 80 && (120..=136).contains(&list_px[2]),
+        "list column keeps its own single-blended orange canvas: {list_px:?}"
     );
     assert!(
-        detail_px[2] > detail_px[0] + 80,
-        "detail column paints its blue canvas: {detail_px:?}"
+        detail_px[2] > detail_px[0] + 80 && (120..=136).contains(&detail_px[0]),
+        "detail column paints its single-blended blue canvas: {detail_px:?}"
     );
     // Editing text in the detail pane keeps partial flow damage enabled (non-empty damage_rects
     // confined to the detail column) and matches a full repaint.
@@ -888,5 +888,115 @@ component App
     assert!(
         body_px[2] > body_px[0] + 100,
         "inner pushed sheet route canvas is blue: {body_px:?}"
+    );
+}
+
+/// Under the owner layout, rounded crossings — `navigationSource` container transforms and
+/// predictive-Back previews — pose and clip in the owner's full block so the container never
+/// protrudes above its source card at `t = 0` and preserves the D3 canvas in both top and bottom
+/// bands through container push, kept-route return, and rounded predictive-Back preview (LLP 1123 D3).
+#[test]
+fn under_the_owner_layout_container_transform_and_predictive_back_keep_canvas() {
+    let source = r##"routes nav
+  home "/"
+    detail "/detail"
+    plain "/plain"
+component App
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="#ffffff"
+            button id="card" press=open("/detail") testId="open-card" position="absolute" left=40 top=180 width=160 height=80 background-color="#eeeeee"
+              text "Card"
+            button press=open("/plain") testId="open-plain" position="absolute" left=40 top=300 width=160 height=48
+              text "Plain"
+        if e.name == "detail"
+          column navigationKey=`${e.id}` navigationSource="card" testId="route-detail" position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)"
+            text "Detail body"
+        if e.name == "plain"
+          column navigationKey=`${e.id}` testId="route-plain" position="absolute" inset=0 background-color="rgba(0, 128, 255, 0.5)"
+            text "Plain body"
+"##;
+    let (mut p, _) = barred(source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+    p.frame();
+    let card_id = {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_test_id("open-card")[0]).unwrap().id
+    };
+    let card = p.rect_of(card_id).unwrap();
+
+    // 1. Container transform push: at t = 0, no Canvas or blue banner protrudes above the source card.
+    tap(&mut p, "open-card").unwrap();
+    let start = p.frame();
+    let above_card = pixel(&start, (card.0 + 40.0) as u32, (card.1 - 12.0) as u32);
+    assert_eq!(
+        above_card,
+        [255, 255, 255],
+        "container transform must not protrude above its source card at t=0: {above_card:?}"
+    );
+    // Near the end of the 400ms push (t = 0.95, still mid-container-transform), both top and
+    // bottom bands carry the destination canvas.
+    let near_end = p.host().now() + 380.0;
+    p.tick(near_end);
+    let growing = p.frame();
+    let top_px = pixel(&growing, 200, 10);
+    let bottom_px = pixel(&growing, 200, growing.height() - 10);
+    assert!(
+        u16::from(top_px[2]) > u16::from(top_px[0]) + 40,
+        "container transform paints D3 canvas in top band near t=1: {top_px:?}"
+    );
+    assert!(
+        u16::from(bottom_px[2]) > u16::from(bottom_px[0]) + 40,
+        "container transform paints D3 canvas in bottom band near t=1: {bottom_px:?}"
+    );
+
+    // Settle detail route, then pop via system Back (KeptRoute replay through container return).
+    let settled = p.host().now() + 1000.0;
+    p.tick(settled);
+    p.frame();
+    let now = p.host().now();
+    assert!(p.system_back(now));
+    p.tick(now + 40.0);
+    let returning = p.frame();
+    let ret_px = pixel(&returning, (card.0 + 40.0) as u32, (card.1 + 40.0) as u32);
+    assert!(
+        u16::from(ret_px[2]) > u16::from(ret_px[0]) + 20,
+        "kept-route container return keeps its canvas mid-flight: {ret_px:?}"
+    );
+    p.tick(now + 1200.0);
+    let home = p.frame();
+    assert_eq!(pixel(&home, 200, 10), [255, 255, 255]);
+
+    // 2. Plain route predictive-Back preview (`cross.height.is_none() && cross.radius > 0`):
+    //    rounded clip in owner-block space keeps D3 canvas in both top and bottom bands.
+    tap(&mut p, "open-plain").unwrap();
+    let rest = p.host().now() + 1000.0;
+    p.tick(rest);
+    p.frame();
+    let pnow = p.host().now();
+    assert!(p.back_progress(0, 0.0, 0, pnow));
+    assert!(p.back_progress(1, 0.5, 0, pnow + 16.0));
+    let preview = p.frame();
+    // At progress=0.5, scale=0.95 about center: top edge is at 0.025*H (~23px), bottom at 0.975*H (~893px).
+    // Sample inside the shrunk top band (~32px < 52px status/bar) and bottom band (~886px > H-34).
+    let top_y = (preview.height() as f32 * 0.025 + 10.0) as u32;
+    let bot_y = (preview.height() as f32 * 0.975 - 10.0) as u32;
+    let pv_top = pixel(&preview, preview.width() / 2, top_y);
+    let pv_bottom = pixel(&preview, preview.width() / 2, bot_y);
+    assert!(
+        u16::from(pv_top[2]) > u16::from(pv_top[0]) + 40,
+        "predictive-Back rounded clip keeps D3 canvas in top band (y={top_y}): {pv_top:?}"
+    );
+    assert!(
+        u16::from(pv_bottom[2]) > u16::from(pv_bottom[0]) + 40,
+        "predictive-Back rounded clip keeps D3 canvas in bottom band (y={bot_y}): {pv_bottom:?}"
     );
 }

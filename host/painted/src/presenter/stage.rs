@@ -869,7 +869,7 @@ impl<D: DataSource> Presenter<D> {
         let mut stage = Stage::default();
         // Each zoom's route where it lies in the page, through a split's column where it lies in one
         let frames: Vec<_> = (self.stage.zooms.iter())
-            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_frame(n.id)))
+            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_block(n.id)))
             .collect();
         for (source, frame) in self.stage.zooms.iter_mut().zip(frames) {
             if let Some(f) = frame {

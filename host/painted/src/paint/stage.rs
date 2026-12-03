@@ -498,11 +498,15 @@ impl Painter {
             extent,
             |painter, posed| {
                 let unplace = Transform::from_translate(-at.0, -at.1);
+                let (shift_x, shift_y) = match cross.height {
+                    Some(_) => (at.0 + extent.0, at.1 + extent.1),
+                    None => (at.0, at.1),
+                };
                 walk.hit_space = hit_space.map(|(hit, clip)| {
                     (
                         cross
-                            .pose(hit.pre_translate(at.0, at.1))
-                            .pre_concat(unplace),
+                            .pose(hit.pre_translate(shift_x, shift_y))
+                            .pre_concat(Transform::from_translate(-shift_x, -shift_y)),
                         clip,
                     )
                 });
@@ -542,11 +546,18 @@ impl Painter {
     ) {
         self.row_refuse();
         self.damage.unsupported = true;
-        let posed = cross.pose(origin);
+        let (pose_origin, clip_rect, draw_shift) = match cross.height {
+            Some(h) => (
+                origin.pre_translate(extent.0, extent.1),
+                (0.0, 0.0, extent.2, h),
+                Transform::from_translate(-extent.0, -extent.1),
+            ),
+            None => (origin, extent, Transform::identity()),
+        };
+        let posed = cross.pose(pose_origin);
         let rounded = cross.radius > 0.0 || cross.height.is_some();
         if rounded {
-            let height = cross.height.map_or(extent.3, |h| h - extent.1);
-            let shape = Shape::new((extent.0, extent.1, extent.2, height), [cross.radius; 4]);
+            let shape = Shape::new(clip_rect, [cross.radius; 4]);
             self.backend.push_clip(&shape, posed);
             // The shrinking page or growing container is a surface: where its
             // route paints nothing, the page's ground shows, not the route
@@ -569,9 +580,9 @@ impl Painter {
         if fades {
             self.backend.push_opacity(cross.opacity.clamp(0.0, 1.0));
         }
-        draw(self, posed);
+        draw(self, posed.pre_concat(draw_shift));
         if let Some((tape, bar)) = &cross.bar {
-            let ts = cross.bar(origin, *bar);
+            let ts = cross.bar(pose_origin, *bar);
             #[cfg(test)]
             self.stage.bars.push(ts);
             tape.replay(self.backend.as_mut(), &mut self.text.borrow_mut(), ts);
@@ -769,15 +780,32 @@ impl Painter {
             }
             let (x, y, ..) = grid::rect_on_grid(kernel.node(parent)?.frame, offset, grid);
             let space = space::mul3(&space, &affine(Transform::from_translate(x, y)));
+            let kept = self.kept.routes.get(&replay.key)?;
             let origin = space::mul3(&space, &affine(replay.at));
             let cross = &self.stage.crossing[replay.cross];
+            let (origin, draw_shift) = match cross.height {
+                Some(_) => (
+                    space::mul3(
+                        &origin,
+                        &affine(Transform::from_translate(kept.extent.0, kept.extent.1)),
+                    ),
+                    Some(affine(Transform::from_translate(
+                        -kept.extent.0,
+                        -kept.extent.1,
+                    ))),
+                ),
+                None => (origin, None),
+            };
             let motion = affine(cross.motion);
             let posed = match cross.page {
                 true => space::mul3(&motion, &origin),
                 false => space::mul3(&origin, &motion),
             };
             let posed = space::mul3(&unplace, &posed);
-            let kept = self.kept.routes.get(&replay.key)?;
+            let tape_space = match draw_shift {
+                Some(shift) => space::mul3(&posed, &shift),
+                None => posed,
+            };
             let live = tape::Live {
                 scene: walk.scene,
                 scroll_grids: &scroll_grids,
@@ -785,7 +813,7 @@ impl Painter {
                 scale: self.scale,
                 flights: &self.shared.frames,
             };
-            let mut bounds = kept.tape.bounds_in(live, posed);
+            let mut bounds = kept.tape.bounds_in(live, tape_space);
             if let Some(pane) = replay.pane {
                 let matrix = space::mul3(&unplace, &space::mul3(&space, &affine(pane.ts)));
                 if let Some(clip) = space::mapped_bounds(&matrix, pane.rect) {
