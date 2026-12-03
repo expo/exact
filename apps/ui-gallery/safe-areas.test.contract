@@ -3,18 +3,41 @@
 test "the safe areas section opens its scenarios, each with its safe area" on web
   at "/demo/safe-areas"
   clock settle
-  expect text "intro-safe-areas" == "Where each container sets the safe area of what it holds."
-  expect text "inset-here" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
+  expect text "inset-page" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
   tap "safe-open-toolbar"
   clock settle
-  expect text "safe-host-note" == "On iOS, UIKit's container sets this screen's safe area, as the label says. Here the page's bars take their own room, so these are the page's insets."
-  expect text "inset-here" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
+  expect text "inset-toolbar" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
+  tap "safe-toolbar-button"
+  clock settle
+  expect text "safe-toolbar-taps" == "The toolbar's button was pressed 1 time."
   back
   clock settle
   tap "safe-open-sheet"
   clock settle
-  expect text "inset-here" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
+  expect text "inset-sheet" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
   tap "safe-done"
   clock settle
-  expect text "intro-safe-areas" == "Where each container sets the safe area of what it holds."
+  // The page under the sheet takes a press again once the sheet is gone
+  tap "safe-open-search"
+  clock settle
+  type "safe-search-field" "Row 1"
+  clock settle
+  expect text "inset-search" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
+  expect no failures
+
+// A section chosen in the sidebar while a scenario shows replaces the section and its scenario
+test "a section chosen over a scenario shows that section" on web
+  size 1000x700
+  at "/demo/safe-areas"
+  clock settle
+  tap "safe-open-toolbar"
+  clock settle
+  tap "sidebar-typography"
+  clock settle
+  expect text "intro-typography" == "Sizes, weights, scripts, decorations and changing text."
+  // Typography replaced the section and its scenario: it is the only screen over the list
+  expect state nav.tabs.0.stack.1.url == "/demo/typography"
+  tap "sidebar-safe-areas"
+  clock settle
+  expect text "intro-safe-areas" == "How the screen's container sets its safe area."
   expect no failures

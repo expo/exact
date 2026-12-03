@@ -5,6 +5,7 @@ use SafeAreasIndex from "./safe-areas.contract"
 shape Display
   colorGamut: string
   dynamicRange: string
+  keyboardHeight: number
 
 shape NativeFeatures
   reference: bool

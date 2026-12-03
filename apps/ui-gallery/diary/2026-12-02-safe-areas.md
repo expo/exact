@@ -8,7 +8,12 @@ A screen's safe area is its container's on iOS: the navigation bar, a toolbar, a
 
 ### Lean in
 
-Each scenario reads its own insets from boxes sized by `var(--exact-safe-area-inset-*)`, with a `resize` handler, and draws them as strips where the screen clears nothing itself (`-exact-safe-area="none"`). On the iPhone 18 Pro a pushed screen reads 116 at the top and 34 at the bottom; a toolbar, or a search field UIKit carries to the bottom, makes the bottom 86; a sheet reads its own bar and large title, 122, and a popover its own bar with nothing at the bottom; a full-screen cover reads the window's 62 and 34. On the iPhone Duo, closed, a pushed screen reads 82 at the top and the bar strip's 84 on the right; a full-screen cover reads no top inset, as the status bar is in the strip, and a sheet reads 74 at its top and 76 on its right. On the web each reads the page's.
+Each scenario reads its own insets from boxes sized by `var(--exact-safe-area-inset-*)`, with a `resize` handler, and a presented one draws them as strips over a screen that clears none of them itself (`-exact-safe-area="none"`). Driven with UIKit's bars, as top, right, bottom and left:
+
+- iPhone 18 Pro simulator, iOS 27.0, upright: a pushed screen 116, 0, 34, 0; with the toolbar, or the search field UIKit carries to the bottom, 116, 0, 86, 0; a full-screen cover 62, 0, 34, 0; a sheet, a form or page sheet, an edge-attached sheet, the inspector and the popover that adapts all land as sheets, 122, 0, 34, 0; the popover that stays one 116, 0, 0, 0; each arranged pane, under the cover's bar and large title, 168, 0, 34, 0.
+- iPhone Duo simulator, iOS 27.1, open flat: a pushed screen 82, 84, 34, 320, the 320 being the sidebar UIKit floats over the page; with the toolbar 82, 84, 82, 320; the search field stays in the bar, 82, 84, 34, 320; a full-screen cover 0, 84, 34, 0, the status bar in the strip; a sheet 74, 0, 34, 0; the inspector, a column, 134, 84, 34, 0.
+- iPhone Duo simulator, iOS 27.1, closed: a pushed screen 82, 84, 34, 0; a sheet 74, 76, 34, 0.
+- Chromium: every scenario 0, 0, 0, 0, the page's.
 
 ### Needed
 
@@ -20,4 +25,6 @@ Each scenario reads its own insets from boxes sized by `var(--exact-safe-area-in
 
 - reading each container's insets on iOS: smooth once the drive used UIKit's bars
 - a large title on a pushed screen: rough (UI Gallery's pushed screens show inline titles, so the navigation bar scenario says "where UIKit shows one")
+- a tab bar: rough (UIKit makes one only of a root tablist, and the compiler keeps every route of a tabbed root in a tab panel, so a tab bar scenario would make UI Gallery itself a tab container; the section points to Duo Lab, whose screens are tabs)
+- the driver's `back` on the inspector: it refuses where the inspector is a column, so a drive closes presentations with their Done
 - the forms that wait for LLP 1123's owner layout (a box's own partial overlap, authored reservations and bars, a scroller's own insets, the keyboard's insets as a box reads them): listed on the section's page, not shown
