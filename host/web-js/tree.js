@@ -131,7 +131,8 @@ function adopt(p, tag, cls, attrs) {
   Paint?.list(e);
   return e;
 }
-// A region's anchor while adopting: the served comment at the cursor, or one made there for a page served without.
+// A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a page
+// served without.
 export function mark(p) {
   const n = at(p);
   if (n?.nodeType === 8) {
@@ -243,7 +244,7 @@ export function Pf(e, k, f) {
   });
 }
 /** A dynamic prop, by the DOM name the live host uses (`applyProps`). */
-export function P(e, name, f) {
+export function P(e, name, f, fallback) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
   if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
@@ -251,7 +252,10 @@ export function P(e, name, f) {
     let v = f();
     const raw = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
     v = assetUrl(e.localName, name, raw, e);
-    if (name === 'tabindex') e.exactAuthoredTabIndex = v;
+    if (name === 'tabindex') {
+      e.exactAuthoredTabIndex = v;
+      if (v == null && fallback != null) v = fallback;
+    }
     // A URL that navigates is written only if the web host's policy takes it (navigation.js `navigableURL`): a refused
     // link loses its `href`. An iframe's `src` and `sandbox` are iframes.js's `PropHooks`.
     if (name === 'href' && v != null && (!navigable(v) || v === '')) v = null;

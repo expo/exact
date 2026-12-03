@@ -1793,7 +1793,9 @@ it from the same bytes. A target directory that has compiled nothing starts
 with the registry crates this machine has compiled, and an app's also with the
 checkout's own crates (runner, kernel, hosts) another app naming that checkout
 compiled, when the app builds in its own `target/` (`~/.cache/exact/kept-crates`; Cargo decides which it can use, and a
-crate edited, pulled or switched since compiles again, across Apple, Android, Linux and Windows development-trust builds). An app's own crates are
+crate edited, pulled or switched since compiles again, across Apple, Android, Linux and Windows development-trust builds).
+A generation copies one target directory's units from
+`<profile>/build/<package>/<hash>/` with their fingerprints, outputs and times. An app's own crates are
 never kept; a checkout unused for 14 days, or gone, is forgotten,
 `EXACT_KEEP_CHECKOUT=0` (`EXACT_APPLE_KEEP_CHECKOUT=0`) keeps registry crates only, and `EXACT_KEPT_CRATES=0` disables the store. Delete either
 directory to compile everything here. Every production Apple build (`--release`,
@@ -2403,8 +2405,10 @@ iOS simulator, then a macOS library. A route whose xcframework has no slice
 for it, or whose probe does not compile, load or run, falls through to the
 next. The simulator route uses the simulator `--sim` or `EXACT_SIM` names,
 else a booted one, else boots one and shuts it down again, which needs an
-installed iOS runtime. When every route fails, an archive or a `--release`
-build stops; a development build warns and keeps the manifest's
+installed iOS runtime. A tvOS build has one route, an Apple TV simulator
+chosen the same way on an installed tvOS runtime: Swift compiled for a Mac
+leaves out what `#if os(tvOS)` holds. When every route fails, an archive or a
+`--release` build stops; a development build warns and keeps the manifest's
 roster. From the app's directory:
 
 ```sh
@@ -3305,8 +3309,9 @@ and leaves box shadows out, the host draws both itself, so a sample reads them
 as the screen shows them.
 
 On iOS and the JS web target, `check` and `verify` count the part of
-`-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
-control takes the overlap. A `target` finding gives both the tap area and the drawn box.
+`-exact-hit-slop` that accepts a press, even if the control's own box is off screen
+or empty. A clip cuts that region, and a front control takes the overlap.
+A `target` finding gives both the tap area and the drawn box.
 
 `perf <target> during "<operation>"`
 reports the work that operation caused in the named subtree. Development measurements
@@ -8220,6 +8225,19 @@ in host adapters; Cargo reuses unchanged helpers, but their dependent loadable
 module still relinks. Independent replacement of several domains requires
 separate loadable artifacts and explicit host composition; a multi-module
 manifest registry is not implemented.
+
+A module whose data crate draws Canvas 2D surfaces declares
+`exact_logic_abi::export_draw!(Data)` beside `export!`, and on a native host a
+replaced native module then draws them. The host's text engine and image table
+do not reach a module yet. A draw that calls `measureText`, or places text by
+a measurement (an alignment that resolves to center or right, a baseline other
+than alphabetic, a maximum width), gets an estimate, and one that asks for an
+image draws without it; the canvas's log says so once a generation (`logs`).
+A draw that records more than 16 MiB of operations (a 2048 × 1024
+`putImageData`) is refused, as its canvas's error in `state canvas`. A module
+with no draw export, or one older than the host's, reports that the same way
+and keeps the rest. So does a replaced module run as wasm on a native host
+(iOS, and `wasm` or `tiered` mode elsewhere), which does not draw yet.
 
 Production capability does not grant store permission to deliver arbitrary
 code updates. Apple's [review guidelines](https://developer.apple.com/app-store/review/guidelines/)
