@@ -35,7 +35,8 @@ impl Painter {
             || walk.hit_space.is_some()
             || walk.scrollbar_cover
             || walk.scene.focus == Some(node.id)
-            || self.rows.recording.is_some()
+            || self.row_recording()
+            || self.recording().is_some()
             || self.split.is_some()
             || !self.overlays.is_empty()
             || !self.placements.is_empty()
@@ -241,10 +242,11 @@ impl Painter {
             projective: None,
             affine: Some((box_ts, rect)),
             hit: None,
-            unpress: Transform::identity(),
+            unpress: None,
             rect: bbox(box_ts, rect),
             clip: clip_rect,
             scroll: None,
+            claim: None,
         });
         if !visible || w <= 0.0 || h <= 0.0 {
             return true;
@@ -520,109 +522,124 @@ component App
 
     #[test]
     fn leaf_bails_on_inset_border_partial_sides_parent_lower_color_and_samples_callbacks_once() {
-        use std::cell::Cell;
+        use std::cell::{Cell, RefCell};
 
+        // Keep every leaf prop-less (no `testId`) so each one actually enters
+        // `paint_leaf_view` past the `!node.props.is_empty()` guard.
         let source = r##"
 component App
   view
-    view width=160 height=160 position="relative"
-      view testId="inset_box" position="absolute" left=8 top=8 width=40 height=40 background-color="#336699" border-width=3 border-style="inset" border-color="#ffffff"
-      view testId="one_side" position="absolute" left=60 top=8 width=40 height=40 background-color="#336699" border-left-width=4 border-style="solid" border-color="#ffffff" border-radius=6
-      view testId="recolor_parent" position="absolute" left=8 top=60 width=60 height=60
-        view testId="recolor_child" width=40 height=40 background-color="#336699" border-width=2 border-style="solid" border-color="#ffffff" border-radius=8
+    view width=160 height=160 position="relative" background-color="#ffffff"
+      view position="absolute" left=4.5 top=4 width=32 height=20 background-color="#0000ff" border-left-width=4 border-style="solid" border-color="#ff0000"
+      view position="absolute" left=50 top=4 width=40 height=40 background-color="#ffffff" border-width=4 border-style="inset" border-color="#808080"
+      view position="absolute" left=100 top=4 width=40 height=40 background-color="#00aa00"
+      view position="absolute" left=8 top=60 width=40 height=40 padding=20 background-clip="content-box"
+        view position="absolute" left=0 top=0 width=16 height=16 background-color="#336699" border-width=8 border-style="solid" border-color="#ff0000"
 "##;
         let (p, error) = Presenter::boot_with(
             &crate::test_plan(source),
             (),
             (160., 160.),
-            2.,
+            1.,
             std::path::PathBuf::new(),
             PainterChoice::Cpu,
         )
         .unwrap();
         assert!(error.is_none(), "{error:?}");
         let k = p.host().kernel();
-        let parent_id = k
-            .node_by_key(k.find_by_test_id("recolor_parent")[0])
-            .unwrap()
-            .id;
-        let child_id = k
-            .node_by_key(k.find_by_test_id("recolor_child")[0])
-            .unwrap()
-            .id;
+        let root_view = k.roots()[0];
+        let mut kids = k.node(root_view).unwrap().child_nodes();
+        let one_side_leaf = kids.next().unwrap();
+        let inset_leaf = kids.next().unwrap();
+        let clipped_leaf = kids.next().unwrap();
+        let recolor_parent = kids.next().unwrap();
+        let recolor_child = recolor_parent.child_nodes().next().unwrap();
+        assert!(one_side_leaf.props.is_empty());
+        assert!(inset_leaf.props.is_empty());
+        assert!(clipped_leaf.props.is_empty());
+        assert!(recolor_child.props.is_empty());
+
         let roots = k.roots();
         let scaled = Default::default();
         let scroll = BTreeMap::new();
         let images = BTreeMap::new();
         let controls = BTreeMap::new();
         let chosen = BTreeMap::new();
-
-        // 1. Pixel parity between leaf fast path and general walk on inset + 1-sided borders.
-        let render = |disable_fast: bool| {
-            let filter_calls = Cell::new(0usize);
-            let clip_calls = Cell::new(0usize);
-            let filters = |id: ViewId| {
-                if id == child_id {
-                    filter_calls.set(filter_calls.get() + 1);
-                }
-                None
-            };
-            let clips = |id: ViewId| {
-                if id == child_id {
-                    clip_calls.set(clip_calls.get() + 1);
-                }
-                None
-            };
-            let presented = |id: ViewId| {
-                if id == parent_id {
-                    Presented {
-                        lowered: crate::host::lower::LOWER_COLOR,
-                        ..Presented::IDENTITY
-                    }
-                } else {
-                    Presented::IDENTITY
-                }
-            };
-            let scene = Scene {
-                kernel: k,
-                roots: &roots,
-                hidden: &|_| false,
-                presented: &presented,
-                scaled_presented: &scaled,
-                paths: &|_| None,
-                filters: &filters,
-                clips: &clips,
-                scroll: &scroll,
-                page: (0., 0.),
-                images: &images,
-                focus: None,
-                selection: None,
-                caret_upstream: false,
-                pointer: None,
-                controls: &controls,
-                chosen: &chosen,
-                menu: None,
-            };
-            let mut painter = Painter::new(
-                p.text().clone(),
-                2.0,
-                Box::new(crate::raster::Raster::transparent()),
-            );
-            DISABLE_FAST_PATH.with(|c| c.set(disable_fast));
-            let frame = painter.paint(&scene, (160.0, 160.0)).unwrap();
-            DISABLE_FAST_PATH.with(|c| c.set(false));
-            assert!(
-                filter_calls.get() <= 1 && clip_calls.get() <= 1,
-                "callbacks must be sampled at most once per node (filters={}, clips={})",
-                filter_calls.get(),
-                clip_calls.get()
-            );
-            frame.pixmap.data().to_vec()
+        let clip_calls = Cell::new(0usize);
+        let one_shot_clip = RefCell::new(exact_kernel::clip::ClipPath::parse(
+            "inset(0px 32px 32px 0px)",
+        ));
+        assert!(one_shot_clip.borrow().is_some());
+        let clips = |id: ViewId| {
+            if id == clipped_leaf.id {
+                clip_calls.set(clip_calls.get() + 1);
+                return one_shot_clip
+                    .borrow_mut()
+                    .take()
+                    .map(|c| c.resolved(40.0, 40.0).into_owned());
+            }
+            None
         };
-        assert_eq!(render(false), render(true));
+        let scene = Scene {
+            kernel: k,
+            roots: &roots,
+            hidden: &|_| false,
+            presented: &|_| Presented::IDENTITY,
+            scaled_presented: &scaled,
+            paths: &|_| None,
+            filters: &|_| None,
+            clips: &clips,
+            scroll: &scroll,
+            page: (0., 0.),
+            images: &images,
+            focus: None,
+            selection: None,
+            caret_upstream: false,
+            pointer: None,
+            controls: &controls,
+            chosen: &chosen,
+            menu: None,
+        };
+        let mut painter = Painter::new(
+            p.text().clone(),
+            1.0,
+            Box::new(crate::raster::Raster::transparent()),
+        );
+        let frame = painter.paint(&scene, (160.0, 160.0)).unwrap();
+        let pixmap = &frame.pixmap;
+        let px = |x: u32, y: u32| {
+            let c = pixmap.pixel(x, y).unwrap();
+            (c.red(), c.green(), c.blue(), c.alpha())
+        };
 
-        // 2. Inside a parent LOWER_COLOR layer, child with opaque border keeps
-        // background-first RRECT order instead of border-first `paint_opaque_ring`.
+        // 1. One-sided border at x=4.5: unbordered right edge (36, 14) must have no red bleed.
+        let right_edge = px(36, 14);
+        assert_eq!(
+            right_edge.0, right_edge.1,
+            "unbordered right edge must blend blue over white without red border bleed: {right_edge:?}"
+        );
+        assert!(right_edge.2 > right_edge.0);
+
+        // 2. Prop-less `inset` border leaf keeps dark top-left / light bottom-right shading.
+        let inset_top = px(70, 5);
+        let inset_bottom = px(70, 42);
+        assert!(
+            inset_top.0 < 0x60 && inset_bottom.0 > 0xa0,
+            "inset border must shade top dark ({inset_top:?}) and bottom light ({inset_bottom:?})"
+        );
+
+        // 3. One-shot clip callback on prop-less leaf is invoked once and still clips output.
+        assert_eq!(clip_calls.get(), 1);
+        assert_eq!(px(102, 6), (0, 0xaa, 0, 255));
+        assert_eq!(
+            px(130, 30),
+            (255, 255, 255, 255),
+            "area outside 8x8 clip must remain white"
+        );
+
+        // 4. Inside a parent LOWER_COLOR layer whose own background has zero area,
+        // a prop-less bordered child keeps background-first RRECT order.
+        let parent_id = recolor_parent.id;
         let presented = |id: ViewId| {
             if id == parent_id {
                 Presented {

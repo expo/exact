@@ -1147,12 +1147,10 @@ impl Painter {
                 false => [0.0; 4],
             };
             self.row_box_reach(&paint.shadows, surface.outer.rect, geometry.outer.rect, ts);
-            paint.paint(
-                self.backend.as_mut(),
-                &surface,
-                ts,
-                walk.in_recolored_layer || shown.lowered & crate::host::lower::LOWER_COLOR != 0,
-            );
+            let recolors = walk.in_recolored_layer
+                || shown.lowered & crate::host::lower::LOWER_COLOR != 0
+                || self.recording().is_some();
+            paint.paint(self.backend.as_mut(), &surface, ts, recolors);
             let kernel = walk.scene.kernel;
             self.extension_strip(
                 kernel,

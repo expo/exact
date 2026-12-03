@@ -259,7 +259,7 @@ pub(super) struct Rows {
     controls: std::collections::BTreeMap<ViewId, bool>,
     chosen: std::collections::BTreeMap<ViewId, (String, String)>,
     active: bool,
-    pub(super) recording: Option<Capture>,
+    recording: Option<Capture>,
     pub(super) uncached_drag: IdSet<ViewId>,
     freed: Vec<u32>,
     /// The rows drawings kept apart hold, by id.

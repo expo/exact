@@ -168,6 +168,8 @@ impl BoxPaint {
 /// two filled shapes (outer border, then inner background). This encodes in
 /// 28 stream words instead of 40 for a background fill plus a ring op and
 /// avoids ring-path tessellation on backends that fill round rects directly.
+/// Unlike Ink's ring shader (which subtracts inner coverage from outer), two
+/// fills avoid background bleed under antialiased outer border edges.
 pub(super) fn paint_opaque_ring(
     paint: &BoxPaint,
     geometry: &BoxGeometry,
