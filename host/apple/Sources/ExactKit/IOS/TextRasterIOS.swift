@@ -939,7 +939,6 @@ extension Presenter {
         if applying && changedText.contains(node.id) { return }
         if node.isParagraph && textViews[node.id] === node && !node.textRasterSettled && node.usesTextRaster {
             owedText.insert(node.id)
-            visibleTextPaintedValid = false
         } else { owedText.remove(node.id) }
     }
 
@@ -964,6 +963,8 @@ extension Presenter {
     /// during a refresh what the next frames' travel will show.
     func textUrgentRect(_ node: NodeView) -> CGRect { textBand(node, reach: textClips?.soon ?? 0) }
     func textIsVisible(_ node: NodeView) -> Bool { !textScrollportRect(node).isEmpty }
+    /// A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does.
+    func landShownCanvases() { canvas2d.landFirstPixels { views[$0].map(textIsVisible) == true } }
     func textPreparationRect(_ node: NodeView) -> CGRect {
         let visible = textScrollportRect(node)
         guard visible.isEmpty else { return visible }
@@ -987,6 +988,7 @@ extension Presenter {
     @discardableResult
     package func paintVisibleText() -> Bool {
         guard !applying else { return true }
+        landShownCanvases()
         // UIKit may paint a transition after changing the window but before
         // delivering the descendants’ didMoveToWindow callbacks.
         for id in movingText {
@@ -996,13 +998,7 @@ extension Presenter {
         let expected = Set(textViews.values.filter { !$0.textRasterSettled && $0.usesTextRaster }.map(\.id))
         assert(owedText == expected, "text owed: missing \(expected.subtracting(owedText).sorted()), extra \(owedText.subtracting(expected).sorted())")
         #endif
-        guard !owedText.isEmpty else {
-            if viewport.window != nil {
-                visibleTextPaintedEpoch = NodeView.textGeometry &+ Self.scrollOriginEpoch
-                visibleTextPaintedValid = true
-            }
-            return false
-        }
+        guard !owedText.isEmpty else { return false }
         #if DEBUG
         textSurfaceBuilds += 1
         #endif
@@ -1030,10 +1026,6 @@ extension Presenter {
             return true
         }
         if !missing.isEmpty { textRasters.ensureUrgent(missing) }
-        if viewport.window != nil {
-            visibleTextPaintedEpoch = NodeView.textGeometry &+ Self.scrollOriginEpoch
-            visibleTextPaintedValid = true
-        }
         // The refresh has work while a paragraph within its least lead
         // (a viewport) lacks pixels. A nested scroller's own port can be
         // near its paragraphs while an outer scroller clips them all away.

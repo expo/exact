@@ -327,14 +327,26 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   title, as the React Native entry below does with `-exact-hairline`.
 - **A line drawn as a filled box `-exact-hairline` thick can vanish.** In Duo Lab a box
   `-exact-hairline` wide with a `background-color`, placed at 475.5 points on the iPhone
-  Duo (3x), drew nothing. Cause: a box is drawn between its two edges, each taken to 1/64
-  of a point and rounded to a device pixel on its own (`PixelGridIOS.swift`, as WebKit
-  does), and 475.5 and 475.83 both round to pixel 1427. Safari draws the same box at the
-  same place as nothing; Chromium draws any box that is not empty at least a pixel wide.
-  Elsewhere such a box can be two pixels thick. A border is drawn in whole device pixels,
-  at least one, wherever its box starts. Fix: draw a line as a border
-  (`border-left="-exact-hairline solid -exact-separator"`; a line standing alone is a box
-  `1px` wide with `box-sizing="border-box"` and that border) or an `hr`.
+  Duo (3x), drew nothing. Cause: `PixelGrid.place` (`PixelGridIOS.swift`) places the box
+  the iOS host draws between its two edges, each taken to 1/64 of a point and rounded to a
+  device pixel on its own, and 475.5 and 475.83 both round to pixel 1427, so its drawn
+  rectangle had no width; at other offsets the same box can span two device pixels. Safari
+  on the iPhone Duo (iOS 27.1 at 3x) drew the same box at the same place as nothing, as
+  the iOS host does (the header of `PixelGridIOS.swift` says why it keeps the zero). Where
+  a positive length's snapped size is zero, Chromium's `SnapSizeToPixel` keeps it one
+  layout pixel long when, quantized to units of 1/64 layout pixel, it is more than four of
+  them. The Apple hosts round a positive border width down to whole device pixels, at
+  least one. In Safari on the iPhone Duo simulator (iOS 27.1 at 3x), Duo Lab's Fold detail
+  at 475.5 showed no left border, and on test pages a left or top border thinner than
+  about two thirds of a point drew no pixel on a box starting half a point in and one at
+  whole, quarter and three-quarter points, while a right or bottom one drew at all four
+  offsets tested: whole, quarter, half and three-quarter points. Fix: draw a line as a
+  right or bottom border (`border-right="-exact-hairline solid -exact-separator"` or
+  `border-bottom`; a line standing alone is a box `width="1px"` with `border-right` or
+  `height="1px"` with `border-bottom`, the other dimension spanning the seam, with
+  `box-sizing="border-box"`, placed just before the edge it marks, and given
+  `role="separator"` where it replaces an `hr`). An `hr` is a top border on the web, so it
+  may vanish there the same way where it starts half a point down.
 
 ## Lists and scrolling
 
@@ -359,6 +371,14 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   `background-color` to choose it. In a split, the detail's bar colors the toolbar above both columns, so give the
   list's bar the same ground. A header with `backgroundMaterial` lets the page show through it and the toolbar
   alike. (UI Gallery on the iPhone Duo simulator, iOS 27.1, 2026-12-01.)
+- **On the web, a bar fixed to the window's top that pads by the top safe-area inset jumps as Safari's toolbar
+  collapses.** Where Safari's toolbar runs along the window's top, as on an open iPhone Duo, it collapses to a small
+  field over the page as the reader scrolls, and reports a top inset only while collapsed: 31 points under
+  `viewport-fit="cover"`, and 0 expanded. A fixed bar whose padding or height reads `env(safe-area-inset-top)` or
+  `var(--exact-safe-area-inset-top)` grows by that much at once, partway through the toolbar's animation, and its
+  content jumps. Leave the top inset out of such a bar and of what is placed below it (the content's top padding, a
+  menu's top, `scroll-padding-top`): the collapsed field lies over the bar's middle, clear of its controls at either
+  end. The sides and the bottom keep their insets. (The docs site on the iPhone Duo simulator, iOS 27.1, 2026-12-01.)
 
 - Bind both `pinchrelease` and `wheel` on a grid that changes columns, and keep
   column buttons for hosts where `pinchrelease` is silent (Android, Web, desktop).

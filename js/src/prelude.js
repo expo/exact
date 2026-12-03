@@ -45,13 +45,10 @@
   var tracker = global.HermesInternal;
   time.virtualClock(
     tracker,
-    function (kind) {
-      return host(30, kind || "wall", "");
-    },
+    function (kind) { return host(30, kind || "wall", ""); },
     host(12, "bake", "") === "1",
-    function () {
-      return overlaying;
-    }
+    function () { return overlaying; },
+    tracker ? host(12, "timeZone", "") : undefined
   );
   if (tracker && host(12, "locale", "") !== undefined) global.__exact_locale = function () { return host(12, "locale", ""); };
   // What the runtime itself says through `console`: natively a line that is
@@ -402,7 +399,7 @@
       },
     })
   );
-  var responses = binary.responses(blobHelpers),
+  var responses = binary.responses(blobHelpers, function () { return host(12, "locale", "") === undefined; }),
     Response = responses.Response,
     hostReply = responses.reply,
     hostHeaders = responses.headers;
