@@ -3416,7 +3416,13 @@ title collapses, so its content moves twice as far as the finger. Give it
 `-exact-safe-area-track="observed-max"` to hold the largest band the route has had in its
 current bars, title mode, size class, orientation and window size; `exactGeometry` still
 reads the band as it is. Until hosts report the route's configuration (LLP 1123's
-activation) it reads the band as it is too. The web has no counterpart for
+activation) it reads the band as it is too.
+`-exact-safe-area-bar` makes a box a bar on one edge: `none`, or an edge (`top`, `right`, `bottom`, `left`,
+`start` or `end`), then `edge-effect` and `region` if wanted, in that order, as in `bottom edge-effect`; any
+other value is refused with `lower-attr-value`. With `region`, a bar of an owner's root on iOS 27.1 lies on UIKit's
+bar layout region for its edge (`UIView.LayoutRegion.bar(onEdge:extent:)`), between the region's sides and past
+earlier bars on that edge, and reserves only how far it reaches past what is reserved before it. Before iOS 27.1
+and on other hosts it lies as any bar. The web has no counterpart for
 `-exact-safe-area-track` and writes no CSS for it; the JS build warns once when an
 app sets it to anything but its initial value.
 A route that does not scroll (a game's canvas at `inset=0`, `width="100%" height="100%"`) is
