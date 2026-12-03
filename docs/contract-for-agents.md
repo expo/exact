@@ -5173,7 +5173,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   on iOS 26 and later) with the box's fill and the text's `color`, falling back to the
   box's `color` when the text writes none. A custom button named from its content speaks
   the count. Before iOS 26 the bar draws a badge only onto a symbol, so the compiler
-  refuses a badge beside a title alone. Write the item's colour on the
+  refuses a badge beside a title alone. On iOS `aria-pressed` on the button gives
+  its item the toggle button trait and the accessibility value 1 (true), 0 (false)
+  or 2 (mixed). It never selects the item, so the bar draws no selected capsule. Write the item's colour on the
   button (`color`, the item's tint), and on a native button its `font-size` or
   `font-weight` (`buttonStyle="glass" font-size=12` is a small "● Clock" chip, its glass
   fitting the words). The button's own fill, border and padding give way to the bar's
