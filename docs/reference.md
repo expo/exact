@@ -2388,6 +2388,11 @@ requires them; an APK without them uses Android's debug key and cannot be
 submitted to Play. Passwords are passed through the environment, never as
 Gradle command arguments (LLP 1030.003 D6, D8).
 
+`--split-bake` on a signed production build (`--bundle`, or `--release` with an
+upload key and `EXACT_UPDATE_TRUST=production`) links the bake into a separate
+image instead of the Canvas library, so Cargo can reuse the compiled host across
+apps. Any other build refuses the flag.
+
 `--release` selects optimization. For an APK you will distribute, also set
 `EXACT_UPDATE_TRUST=production`; `--bundle` sets it itself. With
 `deploy.store.android` absent or `"0"` the APK has no update store, so every
