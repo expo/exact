@@ -19,6 +19,13 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   tap "safe-done"
   clock settle
   expect state nav.tabs.0.stack.length == 2
+  // A browser's popover stands in the top layer and reads the window's insets
+  tap "safe-open-popover-end"
+  clock settle
+  expect text "inset-popover-end" == "Safe area: top 47 · right 16 · bottom 34 · left 24"
+  tap "safe-done"
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
   tap "safe-open-toolbar"
   clock settle
   tap "safe-toolbar-button"
