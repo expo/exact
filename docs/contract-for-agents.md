@@ -2884,8 +2884,11 @@ literal `display="flex"` and a positive `height` in points, literal or computed
 (`height=(cardW / 0.68)`), takes `estimated-item-width` and CSS's `gap` (or
 `column-gap`) between its cards, a nonnegative number, literal or computed, and
 refuses wrapping, reversed or right-to-left flow, `justify-content` other than
-`flex-start`, and `reorderdrop`. A vertical list is a block, where CSS lays out
-no gap: space its rows with a `margin-bottom` on the row root. An estimate may be
+`flex-start`, `align-content` other than `normal`, and `reorderdrop`. A vertical
+list is a block, where CSS lays out no gap (space its rows with a `margin-bottom`
+on the row root) and ignores `justify-content` (refused); use `align-content="end"`
+(or `"flex-end"`, the only non-start values accepted) to safely bottom-align a
+short vertical list while keeping overflow at positive scroll offsets. An estimate may be
 computed (`estimated-item-width=cardW`): when it changes, unmeasured rows take
 the new estimate while mounted, measured and recalled rows keep their sizes and
 the rows on screen stay where they are; a changed gap moves every card by it.
@@ -7925,7 +7928,13 @@ response limits and native HTTP caching. Native prefetch and its foreground
 fallback use the same fixture. A web response and its clones keep the request URL
 and read-only headers.
 Unmatched URLs still go to the network. `answer fetch` covers buffered HTTP
-responses; redirects and `exactBodyTo` are not supported. For HTTP(S)
+responses (including `exactBodyTo`, writing 2xx bodies to the destination file
+and leaving it untouched on non-2xx); redirects are not supported. To inspect
+loading UI or test `exactTimeout` / `AbortSignal.timeout` deterministically
+without a live server, use `hold fetch "<prefix>" [method <M>]` to park matching
+admitted requests across `clock data` and `clock settle`, then advance virtual
+time with `clock +<ms>` or dispatch parked requests against the current fault
+table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). For HTTP(S)
 `exactStream` event and byte streams, use `answer stream "<prefix>" [method POST]
 with 200` followed by indented `event`, `bytes`, `end` or `fail` lines with
 cumulative `after <ms>` delays, and `pass stream "<prefix>"` to disarm it.
@@ -9210,12 +9219,19 @@ a textarea with no hint, or `enter`, breaks the line itself). A bare number on a
 `line-height`, where it is CSS's multiple of the font size), and the row takes
 CSS's spellings too (`font-size="14px"`, `letter-spacing="-0.5px"`,
 `padding="1.5rem"`; `stroke-width="2px"` but no `rem` there), bound or literal
-(``font-size=`${size}px` ``). A separator's thickness is `-exact-hairline`, one
-device pixel on whatever display the app is on (a third of a point on a phone,
-half on a Retina Mac, a pixel on a 1x screen), where `0.5` is one only at 2x:
+(``font-size=`${size}px` ``). A separator's thickness is `-exact-hairline`, which
+aims at one device pixel (a third of a point at 3x, half at 2x, a pixel at 1x),
+where `0.5` is one only at 2x:
 `border-bottom="-exact-hairline solid -exact-separator"`, or `hr`, which is that
-line with no margin of its own (space around it is the `gap` or `margin` you
-write). Between the rows of a `list` write neither: its children are rows, and
+line as a top border with no margin of its own (space around it is the `gap` or
+`margin` you write). On a test page in Safari on the iPhone Duo simulator (iOS
+27.1 at 3x), a hairline top border drew no pixel on a box whose top edge was at a
+half-point y (`docs/agent-pitfalls.md`, "A line drawn as a filled
+box"), and `hr` is such a border, so where a line may fall there, put
+`border-bottom` on the box that carries the separator, or replace a standalone
+`hr` with the bottom-bordered box that entry describes. The bottom border kept the
+line drawn in that case. Give the standalone replacement for `hr`
+`role="separator"`, which `hr` carries. Between the rows of a `list` write neither: its children are rows, and
 the separator there is the platform's (LLP 1115.000 D16). A row whose value is a number and no text
 (`opacity`, `flex-grow`, `font-weight`, `column-count`,
 `column-rule-width`) takes a number where it is computed: a string-typed
@@ -9297,10 +9313,22 @@ At 1×, AppKit and Linux dot and curved-join pixels have a bounded raster
 difference from Chrome. UIKit uses AppKit's painter; its simulator parity is
 still unmeasured (LLP 1001, border semantics).
 Other CSS border styles are diagnosed as native painter gaps. `text-decoration`
-takes none, underline, line-through, or both lines; solid/currentcolor/auto
-components retain the supported defaults. Color/style/thickness extensions are
-refused by name. Linux paints solid lines with UA metrics and diagnoses its
-missing underline skip-ink behavior in the driver log.
+takes CSS Text Decoration 3/4 components in any order: line (`none`, `underline`,
+`line-through`, or both), style (`solid`, `double`, `dotted`, `dashed`, `wavy`),
+colour (any CSS colour, `light-dark()`, role, or `currentcolor`), and thickness
+(`auto`, `from-font`, a non-negative length, or a non-negative percentage of the
+decorating box's `font-size`), resetting omitted parts to `none`, `solid`,
+`currentcolor`, and `auto` without resetting `text-underline-offset`. The four
+longhands (`text-decoration-line`, `text-decoration-style`, `text-decoration-color`,
+`text-decoration-thickness`) and inherited `text-underline-offset` (`auto`, signed
+length, or percentage of `font-size`) work on web, Apple, Linux, Windows, and
+Android. On Apple, solid `auto`-thickness decorations with `auto` offset stay on
+native CoreText attributes to preserve system skip-ink; other styles, thicknesses,
+and underline offsets paint without skip-ink, as the painted host does (LLP 1001).
+`box-decoration-break` takes `slice` (default, non-inherited) or `clone` on inline
+`text` runs (CSS Fragmentation 3 §5.1, LLP 1093 §5): `clone` applies the inline
+box's padding, border, and `border-radius` independently to every wrapped fragment
+on web, Apple, Linux, Windows, and Android.
 
 A flex shorthand's grow/shrink factors must be adjacent. `width`, `height`,
 their minimums and maximums take `min-content`, `max-content` and

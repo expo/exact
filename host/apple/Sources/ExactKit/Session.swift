@@ -787,7 +787,7 @@ public final class ExactSession {
         presenter.controls.radioGroup = { [unowned self] id in runtime.radioGroup(id) }
         presenter.controls.roleKeys = { [unowned self] id, key, focused in runtime.roleKeys(id, key: key, focused: focused) }
         presenter.buttonFace = { [unowned self] id in runtime.buttonFace(id) }
-        presenter.onIntrinsic = { [unowned self] sizes in let needed = presenter.neededIntrinsics(sizes); if !needed.isEmpty { whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.intrinsics(needed)) } } }
+        presenter.onIntrinsic = { [unowned self] sizes in if !sizes.isEmpty { whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.intrinsics(sizes)) } } }
         // @ref LLP 1075.003 §3.5, Q3 (c) — what a bar covers reaches layout as an intrinsic
         // size does, on AppKit too (LLP 1115.002 D8.1); the hatches replay once the module connects.
         presenter.onCovers = { [unowned self] covers in tellCovers(covers) }
@@ -1132,8 +1132,9 @@ public final class ExactSession {
     /// `apply`'s work; `plan` is the stage the batch passes, if one is open.
     func applyNow(_ batch: Batch, beside plan: StagePlan? = nil, barrier: Bool = false, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
         guard state != .destroyed, !batch.busy, !batch.held else { dropped?(); return }
-        // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then
-        // applies inside its transaction, before its tail: a row and the cell it goes in commit together.
+        // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then applies
+        // before its tail in the same turn: a row and the cell it goes in commit together, in the run loop's transaction.
+        // An explicit `CATransaction` begun with none open would commit at once; none was in UI Gallery or Shelf (iOS 27.1).
         let entering = !insideApply, startEpoch = viewsEpoch; insideApply = true
         var drained = !entering
         func drain() {

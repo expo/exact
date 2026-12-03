@@ -411,14 +411,19 @@ package final class Presenter {
     struct ListTravel {
         var top: CGFloat, time: TimeInterval, velocity: Double = 0, step: Double = 0
     }
+    #if DEBUG
+    var listClock: () -> TimeInterval = CACurrentMediaTime
+    #else
+    @inline(__always) private func listClock() -> TimeInterval { CACurrentMediaTime() }
+    #endif
     var listTravel: [UInt32: ListTravel] = [:]
     package func listVelocity(_ id: UInt32) -> Double {
         guard !ExactEnv.agentFreezes, let travel = listTravel[id],
-              CACurrentMediaTime() - travel.time < 0.15 else { return 0 }
+              listClock() - travel.time < 0.15 else { return 0 }
         return travel.velocity
     }
     private func sampleListTravel(only: UInt32? = nil) {
-        let now = CACurrentMediaTime()
+        let now = listClock()
         for (id, list) in listViews where only == nil || only == id {
             guard let scroll = list.scroll else { continue }
             // Animating to a smooth correction: no travel, and none read
@@ -428,11 +433,23 @@ package final class Presenter {
             // Along the list's own axis (LLP 1070 H3): a row list travels on x.
             let horizontal = collections.snapshot(id)?.horizontal == true
             let at = horizontal ? port.minX : port.minY
+            let length = horizontal ? port.width : port.height
             var travel = listTravel[id] ?? ListTravel(top: at, time: now)
+            // Elastic overscroll past either end returns to the edge it left:
+            // neither the bounce nor the frame that lands back on the edge
+            // is travel for the fill to lead.
+            if let document = scroll.documentView {
+                let insets = scroll.contentInsets
+                let first = horizontal ? -insets.left : -insets.top
+                let last = max(first, (horizontal ? document.frame.width + insets.right : document.frame.height + insets.bottom) - length)
+                if at < first - 0.5 || at > last + 0.5 || travel.top < first - 0.5 || travel.top > last + 0.5 {
+                    listTravel[id] = ListTravel(top: at, time: now)
+                    continue
+                }
+            }
             let delta = at - travel.top, elapsed = now - travel.time
             // A step longer than the port that the travel so far doesn't
             // predict is a jump, not travel (as ScrollPumpIOS.sample).
-            let length = horizontal ? port.width : port.height
             let predicted = CGFloat((travel.velocity != 0 ? travel.velocity : travel.step) * max(elapsed, 0))
             if abs(delta) > length && abs(delta - predicted) > length {
                 listTravel[id] = ListTravel(top: at, time: now, step: elapsed > 0 ? Double(delta) / max(elapsed, refreshInterval / 2) : 0)
@@ -1018,7 +1035,6 @@ package final class Presenter {
         }
     }
     package func intrinsic(_ id: UInt32, _ size: CGSize?) { onIntrinsic?([(id, size)]) }
-    func neededIntrinsics(_ sizes: [(UInt32, CGSize?)]) -> [(UInt32, CGSize?)] { sizes }
     /// Symbols report after the batch that creates them: all sizes from a turn
     /// reach the runner under one layout, as on iOS, not a layout each.
     struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
@@ -1112,6 +1128,8 @@ package final class Presenter {
                 ShadowStand.followAll()
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
+                // A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does
+                canvas2d.landFirstPixels { views[$0].map(textIsVisible) == true }
             }
             // Only scheduled: the hit-test is the next display frame's, and so is a drag's look after a commit (LLP 1094.000 D18).
             if relaid { followPointer() }
