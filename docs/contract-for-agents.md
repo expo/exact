@@ -8570,6 +8570,14 @@ clears a bar.
 A box outside every route clears the status bar with
 `top="var(--exact-safe-area-inset-top)"`.
 
+`-exact-safe-area-aspect-fit` takes `none` or a ratio written as `aspect-ratio` writes one
+(`auto` and a ratio that is not finite and positive are refused). On iOS and tvOS it
+claims the window's aspect-fit guide, and the root is laid out in the guide's rectangle at
+that ratio, while the viewport and the safe-area insets stay the window's. Write it only on
+the app's first root, with a literal `viewport-fit="cover"` on the same root, and not on a
+navigation root. Elsewhere the build refuses it (`lower-attr-value`). The web writes no CSS
+for it. A window has one claim: a second session's first root keeps the whole view.
+
 Sizes, padding and radii clamp negative results to zero; margins and insets keep
 them. `env(titlebar-area-x|y|width|height)` is the title bar beside a Mac window's
 traffic lights under `viewport-fit="cover"`. It is zero in full screen or while the
