@@ -325,14 +325,20 @@ fn an_unread_large_response_leaves_the_connection_pool_usable() {
         let mut stream = server.take(1).pop().unwrap().stream;
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {SIZE}\r\nConnection: close\r\n\r\n").unwrap();
         let bytes: Vec<_> = (0..SIZE).map(|i| (i % 251) as u8).collect();
-        stream.write_all(&bytes[..(3 << 19)]).unwrap();
+        let (resume, resumed) = channel();
+        let writer = std::thread::spawn(move || {
+            stream.write_all(&bytes[..(3 << 19)]).unwrap();
+            resumed.recv_timeout(LIMIT).unwrap();
+            stream.write_all(&bytes[(3 << 19)..]).unwrap();
+        });
         let mut probe = server.take(1).pop().unwrap();
         assert_eq!(probe.path, "probe");
         probe
             .stream
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready")
             .unwrap();
-        stream.write_all(&bytes[(3 << 19)..]).unwrap();
+        resume.send(()).unwrap();
+        writer.join().unwrap();
     });
     settle(&mut runner, &executor);
     peer.join().unwrap();
@@ -495,7 +501,7 @@ component App
     assert_eq!(submit(&mut r, &executor), 1);
     server.release(first);
     pump_until(&mut r, &executor, &mut Default::default(), |r| {
-        r.resource("first").is_some()
+        r.resource("first") == Some(&result("first", "first"))
     });
     for (path, method, before) in [
         ("write", "POST", vec!["first"]),
