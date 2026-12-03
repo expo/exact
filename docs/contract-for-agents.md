@@ -1792,6 +1792,10 @@ web, the page's `localStorage`, readable by any script on that origin; on Linux,
 unencrypted files in the app's data directory, retained across launches (an app
 without an ID keeps them in memory). A drive keeps it, by default,
 only in a named `--storage` store (`EXACT_STORE=real` gives an Apple drive, on a Mac, a simulator or a phone, the Keychain a normal launch reads).
+When the platform cannot read a secret (the iOS Keychain before the device's first
+unlock), `store.get` and `store.has` throw `NotReadableError` and do not answer `null`
+or `false`. They read the secret again after the device unlocks, and a `store.set` of
+the name replaces the unreadable state.
 
 **Web refresh and session tokens belong in an HttpOnly, Secure cookie set by the
 app's server, which the page never reads.** Follow [web sign-in tokens and
