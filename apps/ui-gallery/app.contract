@@ -79,12 +79,12 @@ component UIGallery
   // A Safe areas scenario, over that section's page
   action openSafe(name: string)
     nav = push(nav, path("safe", "safe-areas", name))
-  // A section chosen while one shows replaces it, as a sidebar's row does; any other location (the
-  // browser's Back to the list) goes there
   action follow(url: string)
+    // A section's or scenario's address opens its declared chain over the sections' list, replacing what shows, as a
+    // sidebar's row does; any other location (the browser's Back to the list) goes there
     nav = url.startsWith("/demo/") ? open(nav, url) : go(nav, url)
   view
-    main viewport-fit="cover" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" background-color="light-dark(#ffffff, #000000)" color="light-dark(#111827, #f3f4f6)"
+    main viewport-fit="cover" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="gallery-nav" width="100%" height="100%" background-color="light-dark(#ffffff, #000000)" color="light-dark(#111827, #f3f4f6)"
       for e in stack(nav) key=e.id
         if e.name == "sections"
           column navigationKey=`${e.id}` navigationScroll="gallery-sidebar" padding-top=(host == "macos" ? "env(safe-area-inset-top)" : "0px") position="absolute" inset=0 display="flex" flex-direction="column"

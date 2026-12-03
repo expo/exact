@@ -1,18 +1,25 @@
-// The Safe areas section pushes and presents its scenarios over its page, each reading its own safe area: in a desktop
-// browser the page's, 0 on every edge, but for a route under a transparent bar, whose top the web measures from the
-// bar, 56 points tall
+// The Safe areas section pushes and presents its scenarios over its page, each reading its own safe area. With the
+// browser's insets 47 at the top, 34 at the bottom and 20 on each side, a pushed route reads all four, as does a
+// full-screen cover; a narrow sheet starts below the status bar, so it reads 0 at its top
 test "the safe areas section opens its scenarios, each with its safe area" on web
+  prefer safe-area "47 20 34 20"
   at "/demo/safe-areas"
   clock settle
-  expect text "inset-index" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
-  tap "safe-open-transparent-bar"
+  expect text "inset-index" == "Safe area: top 47 · right 20 · bottom 34 · left 20"
+  tap "safe-open-cover"
   clock settle
-  expect text "inset-transparent-bar" == "Safe area: top 56 · right 0 · bottom 0 · left 0"
-  back
+  expect text "inset-cover" == "Safe area: top 47 · right 20 · bottom 34 · left 20"
+  tap "safe-done"
   clock settle
+  tap "safe-open-sheet"
+  clock settle
+  expect focused "safe-done"
+  expect text "inset-sheet" == "Safe area: top 0 · right 20 · bottom 34 · left 20"
+  tap "safe-done"
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
   tap "safe-open-toolbar"
   clock settle
-  expect text "inset-toolbar" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
   tap "safe-toolbar-button"
   clock settle
   expect text "safe-toolbar-taps" == "The toolbar's button was pressed 1 time."
@@ -20,38 +27,48 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   clock settle
   expect state nav.tabs.0.stack.length == 2
   expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
-  tap "safe-open-sheet"
-  clock settle
-  expect focused "safe-done"
-  expect text "inset-sheet" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
-  tap "safe-done"
-  clock settle
-  expect state nav.tabs.0.stack.length == 2
   tap "safe-open-search"
   clock settle
   type "safe-search-field" "Row 1"
   clock settle
-  // Rows 10 to 19: the first row's label says what it shows, not its number
-  expect text "safe-row-count" == "10 rows"
-  expect tree has "safe-row-12"
-  expect tree missing "safe-row-5"
+  // Row 1 and rows 10 to 19
+  expect text "safe-row-count" == "11 rows"
+  expect text "safe-row-1" == "Row 1"
+  expect text "safe-row-19" == "Row 19"
+  expect tree missing "safe-row-9"
+  expect tree missing "safe-row-20"
   expect no failures
 
-// A scenario's address opens it over its section's page, and a section chosen in the sidebar while it shows
-// replaces the section and its scenario
-test "a section chosen over a scenario shows that section" on web
+// A scenario's address opens it over its section's page, cold or delivered while another section shows, and a section
+// chosen while a scenario shows replaces the section and its scenario. The browser keeps the scenario's entry, as it
+// keeps the page before any link, so its Back returns to the scenario and Forward to the section chosen
+test "a scenario's address opens over its page, and a section replaces both" on web
   size 1000x700
   at "/demo/safe-areas/toolbar"
   clock settle
   expect state nav.tabs.0.stack.length == 3
   expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
-  expect text "inset-toolbar" == "Safe area: top 0 · right 0 · bottom 0 · left 0"
   tap "sidebar-typography"
   clock settle
-  expect text "intro-typography" == "Sizes, weights, scripts, decorations and changing text."
   expect state nav.tabs.0.stack.length == 2
   expect state nav.tabs.0.stack.1.url == "/demo/typography"
-  tap "sidebar-safe-areas"
+  type "gallery-nav" "/demo/safe-areas/sheet"
   clock settle
-  expect text "intro-safe-areas" == "How the screen's container sets its safe area."
+  expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
+  expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/sheet"
+  tap "safe-done"
+  clock settle
+  tap "safe-open-toolbar"
+  clock settle
+  tap "sidebar-typography"
+  clock settle
+  expect state nav.tabs.0.stack.1.url == "/demo/typography"
+  tap "gallery-nav" history -1
+  clock settle
+  expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/toolbar"
+  tap "gallery-nav" history 1
+  clock settle
+  expect state nav.tabs.0.stack.1.url == "/demo/typography"
   expect no failures

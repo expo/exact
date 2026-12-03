@@ -72,9 +72,11 @@ component AndroidGallery
   action openSafe(name: string)
     nav = push(nav, path("safe", "safe-areas", name))
   action follow(url: string)
+    // A section's or scenario's address opens its declared chain over the sections' list, replacing what shows, as a
+    // sidebar's row does; any other location (the browser's Back to the list) goes there
     nav = url.startsWith("/demo/") ? open(nav, url) : go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" background-color="light-dark(#ffffff, #121212)" color="light-dark(#1d1b20, #e6e1e5)"
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="gallery-nav" width="100%" height="100%" background-color="light-dark(#ffffff, #121212)" color="light-dark(#1d1b20, #e6e1e5)"
       for e in stack(nav) key=e.id
         if e.name == "sections"
           column navigationKey=`${e.id}` navigationBar="none" navigationSplit="280" navigationScroll="gallery-sidebar" position="absolute" inset=0 display="flex" flex-direction="column" background-color="light-dark(#f7f2fa, #211f26)"
