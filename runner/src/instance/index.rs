@@ -35,8 +35,13 @@ pub(crate) struct SiteData {
     intersect_nodes: Vec<bool>,
 }
 
-/// Cap total compiled `FastOp`s per plan (~256 KiB at 16 bytes/op).
-pub(crate) const MAX_FAST_OPS: usize = 16_384;
+impl SiteData {
+    /// The compiled program a binding runs on, when it has one.
+    pub(super) fn fast_prog(&self, binding: exact_plan::BindingsId) -> Option<&vm::FastProg> {
+        let at = self.binding_fast_prog[binding.0 as usize];
+        (at != u32::MAX).then(|| &self.fast_progs[at as usize])
+    }
+}
 
 impl SiteIndex {
     /// Index the exact parent/arm pair, preserving authored order and rank
@@ -176,7 +181,7 @@ impl SiteIndex {
             } else {
                 // Decoding stops at the budget left, so no program larger
                 // than the plan's remaining share is ever built.
-                let left = MAX_FAST_OPS - total_fast_ops;
+                let left = vm::MAX_FAST_OPS - total_fast_ops;
                 let compiled = match vm::FastProg::compile(plan.code(b.expr), plan, left) {
                     Some(prog) => {
                         total_fast_ops += prog.len();

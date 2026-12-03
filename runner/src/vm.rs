@@ -17,7 +17,7 @@ mod constants;
 mod decoded;
 mod fast;
 pub(crate) use constants::Constants;
-pub(crate) use fast::FastProg;
+pub(crate) use fast::{FastProg, MAX_FAST_OPS};
 mod list_call;
 mod prepared;
 use decoded::Decoded;

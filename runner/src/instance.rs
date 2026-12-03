@@ -51,8 +51,6 @@ pub use document::{DocNode, DocTree, DocTreeError};
 use exact_kernel::{Kernel, NodeType, Op, StyleProps, ViewId};
 use exact_plan::{ArmsId, BindingKind, Items, NodesId, Plan, RegionKind, RegionsId, Value};
 pub use foresee::Mount;
-#[cfg(test)]
-pub(crate) use index::MAX_FAST_OPS;
 pub(crate) use keys::key_text;
 use keys::{disambiguate, ident, key_text_into, repeated};
 use std::cell::RefCell;
@@ -662,14 +660,11 @@ impl<'a> Update<'a> {
         code: exact_plan::Code,
         frames: &[Frame],
     ) -> Result<Value, Trap> {
-        let idx = binding.0 as usize;
-        let fast_idx = self.sites.data.binding_fast_prog[idx];
-        if fast_idx != u32::MAX {
-            let prog = &self.sites.data.fast_progs[fast_idx as usize];
+        if let Some(prog) = self.sites.data.fast_prog(binding) {
             let env = Env { frames, ..self.env };
             return vm::eval_compiled(prog, self.env.plan.code(code), &env, &mut self.scratch);
         }
-        self.sites.data.projections[idx].eval(
+        self.sites.data.projections[binding.0 as usize].eval(
             self.env.plan.code(code),
             &self.env,
             frames,

@@ -233,6 +233,10 @@ impl FastOp {
     }
 }
 
+/// The most `FastOp`s a plan's compiled programs hold together (256 KiB at
+/// 16 bytes each).
+pub(crate) const MAX_FAST_OPS: usize = 16_384;
+
 /// Pre-compiled, peephole-fused fast bytecode for a single binding expression,
 /// with jump targets resolved to direct instruction indices.
 #[derive(Debug)]

@@ -469,7 +469,7 @@ fn site_index_deduplicates_shared_fast_progs_and_caps_total_ops() {
     let plan2 = b2.finish().unwrap();
     let index2 = crate::instance::SiteIndex::new(&plan2);
     let compiled_ops: usize = index2.data.fast_progs.iter().map(FastProg::len).sum();
-    assert!(compiled_ops <= crate::instance::MAX_FAST_OPS);
+    assert!(compiled_ops <= super::MAX_FAST_OPS);
     assert!(
         index2.data.binding_fast_prog.contains(&u32::MAX),
         "bindings past MAX_FAST_OPS must stay uncompiled"
