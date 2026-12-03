@@ -7926,6 +7926,9 @@ focus leaving it), so an edit saved on `change` needs one of those (on macOS a
 `tap` on a button leaves the focus in the field, and commits the field's `change`
 before the button's `press` runs). A CLI drive's
 input does not wait for a request its action sends; `clock data` lands it.
+A drag starts at a point with `from`, as in `tap stage drag 300 0 from 50 400`.
+`tap stage at 50 400 drag 300 0` is refused. A held contact is `tap stage down at 50 400`,
+then `tap hold <ms>`, `tap move [by] <x> <y> [over <ms>]` and `tap up`.
 `tap <target> drag <dx> <dy> … during "<op>" …` runs the quoted reads after the
 move, with the finger still down, before the hold. Under `--touch platform` the
 lift is scripted, so the reads run inside the hold and `during` needs one
