@@ -4937,7 +4937,10 @@ name; two pages that would share a file are refused.
 release build as deploy makes one (no agent mode): a page for each `render=build` route
 (rendered under Bun unless the app has a render entry of its own), `404.html` for a `notfound`
 route rendered so, `shell.html`, and `routes.json`, the route table in the plan's order with each
-route's pattern, render policy and `notfound`. A route whose render draws randomness
+route's pattern, render policy and `notfound`. When the app has static media (`img`, `video`
+and `audio` sources, a `video` poster), `routes.json` also holds `mediaAssets`, each media
+file's content hash, and the render server writes the hashed URLs into the pages it renders.
+A route whose render draws randomness
 (`crypto.getRandomValues` or `crypto.randomUUID`, for example) cannot be `render=build`, since
 its page would give every reader the same random values: the build fails, naming the route;
 declare it `render=request` or `render=client` instead. A `notfound` route declared `render=build`
