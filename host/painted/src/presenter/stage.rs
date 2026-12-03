@@ -409,7 +409,7 @@ impl<D: DataSource> Presenter<D> {
             let dismissed = (sheet.dismissed.take()).filter(|exit| self.brush.kept(exit.shown));
             let mut exit = dismissed.unwrap_or_else(|| self.sheet_exit(&sheet, now));
             exit.top.start = now;
-            if !still && self.brush.kept(exit.shown) {
+            if !still && !sheet.covered && self.brush.kept(exit.shown) {
                 self.stage.closing.push(exit);
             }
             if matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, .. }) if *modal == sheet.modal)
@@ -778,34 +778,32 @@ impl<D: DataSource> Presenter<D> {
         self.stage_presents() && self.front_sheets().next().is_some()
     }
 
+    fn sheet_visible(&self, kernel: &Kernel, shows: &[ViewId], sheet: &Sheet) -> bool {
+        !sheet.covered
+            || kernel
+                .node_by_key(sheet.shown)
+                .is_some_and(|n| !self.host.route_hidden_but(n.id, shows))
+    }
+
     /// Whether any covered sheet in `self.stage.sheets` is visible beneath what covers it
     /// (for example under a translucent full-screen route or during an exit crossing).
     fn has_visible_covered_sheet(&self) -> bool {
-        let kernel = self.host.kernel();
-        let shows = self.stage_shows();
-        self.stage.sheets.iter().any(|s| {
-            s.covered
-                && kernel
-                    .node_by_key(s.shown)
-                    .is_some_and(|n| !self.host.route_hidden_but(n.id, &shows))
-        })
+        let (kernel, shows) = (self.host.kernel(), self.stage_shows());
+        self.stage
+            .sheets
+            .iter()
+            .any(|s| s.covered && self.sheet_visible(kernel, &shows, s))
     }
 
     pub(super) fn sheet_bar_slots(&self) -> SheetBarSlots {
         let (_, width) = self.sheet_span();
         let top_modal = self.front_sheets().last().map(|s| s.modal);
-        let kernel = self.host.kernel();
-        let shows = self.stage_shows();
+        let (kernel, shows) = (self.host.kernel(), self.stage_shows());
         let sheets = self
             .stage
             .sheets
             .iter()
-            .filter(|s| {
-                !s.covered
-                    || kernel
-                        .node_by_key(s.shown)
-                        .is_some_and(|n| !self.host.route_hidden_but(n.id, &shows))
-            })
+            .filter(|s| self.sheet_visible(kernel, &shows, s))
             .map(|s| (s.modal, s.shown))
             .collect();
         let crossing = (self.stage.shift.as_ref())
@@ -1172,13 +1170,14 @@ impl<D: DataSource> Presenter<D> {
             Item::Fill(shape, [r, g, b, (0.4 * 255.0) as u8], ts)
         };
         let (x, width) = self.sheet_span();
+        let shows = self.stage_shows();
         for sheet in &self.stage.sheets {
             let Some(shown) = kernel.node_by_key(sheet.shown) else {
                 continue;
             };
             // A sheet a full-screen route covers is drawn beneath it where
             // that route lets it show, and takes no touch.
-            if sheet.covered && self.host.route_hidden_but(shown.id, &self.stage_shows()) {
+            if sheet.covered && self.host.route_hidden_but(shown.id, &shows) {
                 continue;
             }
             let mut items = Vec::new();
@@ -1277,7 +1276,7 @@ impl<D: DataSource> Presenter<D> {
                 None => {
                     stage.skip.push(shown.id);
                     stage.bare.push(shown.id);
-                    let tape = !self.motion_off();
+                    let tape = !sheet.covered && !self.motion_off();
                     items.push(Item::Route {
                         id: shown.id,
                         place: Place::Block {
