@@ -1,3 +1,4 @@
+import { swiftProductInputs, widgetDependencyArgs, widgetInputs } from './repack-inputs.mjs';
 import { writePrivacyManifest } from './privacy.mjs';
 // @ref LLP 1126 D2/D8 — one runtime framework, one generated widget bundle.
 import { dirname, resolve } from 'node:path';
@@ -69,7 +70,7 @@ export const widgetsDigest = (app, extensions = [], { read = readFileSync, compa
     controls: controls.length ? controlWidgetsSource(app.id, controls) : null });
   const hash = createHash('sha256').update(JSON.stringify({ version: 2, source, extensions: [...extensions].sort(),
     configured: hasIntents(entries, 'ios'), targets: { compiled: compiledTargets(app, trust).ios, minimumOS: deploymentTargets(app).ios } }));
-  for (const file of [...widgetSwiftSources(activities.length > 0), ...(activities.length ? activityArmSources() : [])]) hash.update(file.slice(root.length)).update(read(file));
+  for (const file of [...widgetSwiftSources(activities.length > 0), ...(trust === 'production' ? [resolve(pkg, 'Sources/ExactWidgetPublication/WidgetPublication.swift')] : []), ...(activities.length ? activityArmSources() : [])]) hash.update(file.slice(root.length)).update(read(file));
   return hash.digest('hex');
 };
 export const widgetGroup = app => `group.${app.widgetAppId ?? app.clipParent ?? app.id}`;
@@ -243,7 +244,7 @@ export function prepareWidgetCore({ directory, swiftBuildRoot, swiftArgs, swiftc
 export function dropLeftoverCore(bin) {
   for (const directory of [bin, resolve(bin, 'Modules')]) for (const name of ['ExactCore.swiftmodule', 'ExactCore.swiftdoc', 'ExactCore.abi.json', 'ExactCore.swiftsourceinfo', 'ExactCore.o']) rmSync(resolve(directory, name), { recursive: true, force: true });
 }
-export function sharedWidgetCore({ app, prepared, libDir, crate, env, runApple, linkedPlan = null, library = null, reserve = false }) {
+export function sharedWidgetCore({ app, prepared, libDir, crate, env, runApple, linkedPlan = null, library = null, reserve = false, appleInputs }) {
   // `reserve`: the core links reserved room for the plan, keyed by its size (sections.mjs), and placeCoreFramework fits
   // the app's plan into its own copy. A plan edit then neither relinks the core nor changes the framework every importer
   // compiles against, which cost ~33 s of Swift per edit of an app with widgets (expo/exact#477).
@@ -293,7 +294,7 @@ export function sharedWidgetCore({ app, prepared, libDir, crate, env, runApple, 
   // Only the extension links the snapshot target. Keeping it out of the shared
   // runtime keeps SwiftUI and WidgetKit out of an ordinary app launch.
   runApple('swift', [...args, ...linkedPlanArgs(stablePlan), '--product', 'ExactSnapshot'], options);
-  const changed = !existsSync(stamp) || readFileSync(stamp, 'utf8') !== digest || !existsSync(resolve(framework, 'ExactCore'));
+  const changed = appleInputs || !existsSync(stamp) || readFileSync(stamp, 'utf8') !== digest || !existsSync(resolve(framework, 'ExactCore'));
   if (changed) {
     const layout = frameworkLayout(framework, 'ExactCore', platform === 'macos' ? 'MacOSX' : 'iPhoneOS');
     const temporary = resolve(base, `ExactCore.${process.pid}.tmp`);
@@ -330,6 +331,8 @@ export function sharedWidgetCore({ app, prepared, libDir, crate, env, runApple, 
     writeFileSync(stamp, digest);
   }
   assertCapabilityFrameworks(resolve(framework, 'ExactCore'), []);
+  if (appleInputs) swiftProductInputs(appleInputs, { bin, product: 'libExactCore', sdk: runApple('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], { read: true }).stdout.trim(), snapshot: true,
+    linked: [stableArchive, ...['app.plan', 'compat.json', 'app.hbc'].map(f => resolve(stablePlan, f))] });
   return { ...prepared, snapshotArchive: resolve(bin, 'libExactSnapshot.a') };
 }
 /** The shared framework's placeholder identifier; no bundle ships it. */
@@ -536,7 +539,7 @@ export function widgetExtensionInfo(app, appInfo, platform = 'ios', fonts = []) 
 
 /** The widget extension: the app's widgets, its Live Activities' configuration and its offered `controls`
  * (controls.mjs). An app with controls alone has no `shared` ExactCore, and its extension links none. */
-export function packageWidgets({ app, bundle, shared, directory, sdk, triple, device, entitlements, sign, runApple, production, symbols = directory, profile = null, platform = 'ios', entries = platformWidgetEntries(app, platform), alarm = null, controls = [] }) {
+export function packageWidgets({ app, bundle, shared, directory, sdk, triple, device, entitlements, sign, runApple, production, symbols = directory, profile = null, platform = 'ios', entries = platformWidgetEntries(app, platform), alarm = null, controls = [], appleInputs }) {
   const mac = platform === 'macos', contents = mac ? resolve(bundle, 'Contents') : bundle;
   const resources = mac ? resolve(contents, 'Resources') : contents;
   const extension = resolve(contents, 'PlugIns/ExactWidgets.appex');
@@ -586,12 +589,14 @@ export function packageWidgets({ app, bundle, shared, directory, sdk, triple, de
   if (configured) { rmSync(intents, { recursive: true, force: true }); mkdirSync(intents, { recursive: true }); }
   const compilation = widgetCompilation({ entries, platform, activities, alarm: alarmMember ? alarm : null, source, values, directory: intents, controls: controls.length > 0, core: !!shared });
   const { moduleName, sources: swiftSources } = compilation;
+  const evidence = resolve(directory, 'widget-dependencies');
   runApple('xcrun', ['--sdk', mac ? 'macosx' : platform === 'watchos' ? (device ? 'watchos' : 'watchsimulator') : device ? 'iphoneos' : 'iphonesimulator', 'swiftc', '-parse-as-library', swiftOptimization(), ...(production ? ['-g'] : []), ...appexArgs, ...keepMain, ...(!production ? ['-D', 'EXACT_INSPECT'] : []), '-target', triple, '-sdk', sdk,
-    ...compilation.args,
+    ...compilation.args, ...(appleInputs ? widgetDependencyArgs(evidence, swiftSources, configured) : []),
     '-module-cache-path', extensionModuleCache, ...(shared ? ['-I', resolve(root, 'host/apple/Sources/CExact'), '-I', resolve(shared.framework, 'Modules'), '-F', resolve(shared.framework, '..'), '-framework', 'ExactCore',
       '-Xlinker', '-rpath', '-Xlinker', mac ? '@executable_path/../../../../Frameworks' : '@executable_path/../../Frameworks'] : []),
     ...(!device && !mac ? ['-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__entitlements', '-Xlinker', entitlementPath] : []),
     ...(shared ? [shared.snapshotArchive] : []), ...swiftSources, '-o', extensionBinary]);
+  if (appleInputs) widgetInputs(appleInputs, evidence, sdk, source, shared);
   if (configured) {
     const metadata = intentsMetadata({ moduleName, dir: intents, sdk, triple, platform, deployment: versions[mac ? 'LSMinimumSystemVersion' : 'MinimumOSVersion'] ?? (mac ? '14.0' : platform === 'watchos' ? WATCH_MINIMUM_OS : '17.0'),
       binary: extensionBinary, sources: swiftSources, values, runApple });

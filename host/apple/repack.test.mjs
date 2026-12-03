@@ -78,6 +78,12 @@ let exactModule: ExactModule.Type = FixtureModule.self
 
     const base = resolve(dir, 'base.ipa'), output = resolve(dir, 'repacked.ipa');
     run(process.execPath, ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', app]);
+    const { appleInputs } = JSON.parse(readFileSync(resolve(dir, 'base.receipt.json'))).build;
+    expect(appleInputs.files['host/apple/include/exact_canvas.h']).toMatch(/^[a-f0-9]{64}$/);
+    expect(appleInputs.targets['host/apple/Sources/ExactHeavyLeaves']).toBeDefined();
+    expect(appleInputs.targets['host/apple/Sources/ExactSnapshot']).toBeDefined();
+    expect(appleInputs.images).toContain('Frameworks/FixtureVendor.framework/FixtureVendor');
+    expect(appleInputs.rustModules['exact-svg-raster']).toMatch(/^[a-f0-9]{64}$/);
     const previous = readFileSync(activity, 'utf8');
     writeFileSync(activity, previous.replace('text label', 'text "Updated departure"'));
     const previousTs = readFileSync(resolve(app, 'app.ts'), 'utf8');
@@ -326,8 +332,18 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-b"\n', 'let svc = "a"\n');
     expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
     const staged = writeLaunchParts(dir, { ...a, id: 'base' });
+    expect(writeLaunchParts(dir, { ...b, id: 'base' })).not.toBe(staged);
     expect(nativeExtras(b, 'ios', {}, [], { release: true, launchPartsDir: staged })).toBe(launchBase);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "b"\n');
+    expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
+    writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "a"\n');
+    const { launchModules, launchServices } = await import('./launch-parts.mjs');
+    const { snapshotSources } = await import('./arms.mjs');
+    const selected = launchModules(b.dir, b.manifest, ['apple']);
+    const services = launchServices(selected, dir);
+    for (const svc of services) svc.sources = snapshotSources(svc.sources, resolve(dir, 'compiled', svc.name)).copies;
+    writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "edited after compile"\n');
+    expect(nativeExtras(b, 'ios', {}, [], { release: true, launchSelection: selected, services })).toBe(launchBase);
     expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "a"\n');
     b.manifest.launch = ['beta', 'alpha'];
@@ -401,6 +417,13 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     writeDual('macos/exact.json', macImpl([{ url: 'https://example.invalid/other-sdk.git', exactVersion: '1.0.0', products: ['MacSDK'] }]));
     expect(nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true })).not.toBe(crossBase);
 
+    const sharedDeclaration = { url: 'https://example.invalid/mac-sdk.git', exactVersion: '1.0.0', products: ['MacSDK'] };
+    writeDual('ios/exact.json', JSON.stringify({ kind: 'implementation', implements: 'dual', platform: 'apple', targets: ['ios'], class: 'IosBridge', sources: { swift: ['Bridge.swift'] }, swiftPackages: [sharedDeclaration] }));
+    writeDual('macos/exact.json', macImpl([]));
+    const implicit = nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true });
+    crossApp.manifest.host = { ios: { swiftPackages: [sharedDeclaration] } };
+    expect(nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true })).not.toBe(implicit);
+
     // 5. designRequiresCompatibility moves nativeExtras, and linkedSdks reads LC_BUILD_VERSION directly.
     const compatOff = makeApp('compat-off', { host: { ios: { minimumOS: '17.0' } } });
     const compatOn = makeApp('compat-on', { host: { ios: { minimumOS: '17.0', designRequiresCompatibility: true } } });
@@ -428,7 +451,7 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     expect(designCompatibilityRefusal(false, linkedSdks(sdk27))).toBeNull();
     expect(designCompatibilityRefusal(false, linkedSdks(sdk18))).toContain('designRequiresCompatibility');
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 // A TypeScript app's full build embeds its module pair in typescript/ with or without widgets (bake widgets.rs), and a
 // repack writes that tree again from its own bake: a base holding it repacks. Recorded launch images and alternate

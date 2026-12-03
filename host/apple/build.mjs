@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { assertPathIndependent, cargoRepackConfiguration, swiftProductInputs } from './repack-inputs.mjs';
 import { moduleCompilationSources, moduleSourceDigest } from './module-sources.mjs';
 import { writePrivacyManifest } from './privacy.mjs';
 import { writeAppleBatchReader } from '../../kernel/build/apple-batch.mjs';
@@ -57,6 +58,7 @@ import { keptCrates } from '../../scripts/kept-crates.mjs';
 import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs';
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
 import { checkPlaybackModes, planArms } from './plan-modules.mjs';
+import { refuse, RepackRefused } from '../../scripts/repack-refusal.mjs';
 import { fitReservedPlan, repackBase, repackReceipt, reservedPlan, requireLinkedPlan, rustCompilationDigest } from './native-extras.mjs';
 import { fitEntitlements, reserveEntitlements } from './sections.mjs';
 import { shippedReceipt } from './buildinfo.mjs';
@@ -775,7 +777,8 @@ async function main(args, lockHeld = false) {
   // SwiftPM compiles Package.swift itself for macOS before applying the iOS product triple; an iPhone
   // SDKROOT in its environment, set here or inherited, breaks that host manifest compile ("Invalid manifest").
   // The target SDK stays in the explicit Swift arguments.
-  const launchPartsDir = writeLaunchParts(pkg, app), swiftEnv = (libDir, composition, link = 'all') => withoutSdkRoot({
+  const launchMods = launchModules(app.dir, app.manifest, ['apple']);
+  const launchPartsDir = writeLaunchParts(pkg, app, launchMods), swiftEnv = (libDir, composition, link = 'all') => withoutSdkRoot({
     ...process.env, ...(launchPartsDir ? { EXACT_LAUNCH_PARTS: launchPartsDir.slice(pkg.length + 1) } : {}),
     EXACT_APPLE_INTENT_FILES: !tv && Object.values(app.manifest.intents?.tools ?? {}).some(f => (!f.doors || f.doors.includes('apple')) && Object.values(f.parameters ?? {}).some(p => p.type === 'file')) ? '1' : '0',
     EXACT_WATCH_SYNC: ios && !tv && watchSyncSelected(app) ? '1' : '0',
@@ -883,6 +886,7 @@ async function main(args, lockHeld = false) {
   const fixedPlan = production && expected.composition === 'embedded';
   cargoEnv.EXACT_APPLE_LINK = linksByPlan(production, args) ? 'plan' : 'all'; // what the archive links (link.mjs)
   const hostModules = embedOnly || fixedPlan ? null : buildModules(['exact-svg-raster', ...(metal ? ['exact-canvas-vello'] : []), ...(ios ? [] : ['exact-listen'])], 'host-modules.log'); // the listener: macOS's (LLP 1133.005 §8)
+  const appleInputs = productionBase ? { files: {}, targets: {}, extensions: [...packaged].sort(), cargo: cargoRepackConfiguration([app.workspace, root], process.env) } : null;
   let compiledRust;
   const buildReceipt = contractLast(() => buildBake(app, ios ? 'ios' : 'macos', target, { env: cargoEnv, profile: cargoProfile, captureNative: productionBase ? inputs => { compiledRust = rustCompilationDigest(inputs); } : undefined, link: !args.includes('--embed'), prepareGpu(product, privacyManifest) {
     return prepareGpuProduct(product, { gpuArtifacts, sha1, app, privacyManifest, frameworkBundles, frameworkPlatform, ios, distribution, unsigned, preparedGpu });
@@ -952,8 +956,11 @@ async function main(args, lockHeld = false) {
   const carries = (module) => embedArms ? embedArms.has(module) : (!settled || reaches.includes(module));
   const packages = appleImplementations(app.dir, tv ? 'tvos' : ios ? 'ios' : 'macos', buildReceipt.graph.extensions);
   const composing = modules.apple.length > 0 || packages.length > 0;
-  const launchMods = launchModules(app.dir, app.manifest);
   const serviceDylibs = launchServices(launchMods, webBuildDir);
+  if (productionBase) {
+    for (const svc of serviceDylibs) svc.sources = snapshotSources(svc.sources, resolve(webBuildDir, 'services', svc.name)).copies;
+    assertPathIndependent([...(launchPartsDir ? readdirSync(launchPartsDir).map(f => resolve(launchPartsDir, f)) : []), ...serviceDylibs.flatMap(svc => svc.sources)]);
+  }
   const { hasWeb, hasVideo, hasSound, hasMidi, hasSvg, canvasGpu, hasListen } = planArms(carries, { ios, tv, metal });
   const emitEmbed = (extra = {}) => writeEmbedBundle({ app, ios, device, tv, target, sdk, sdkName, triple: ios ? iosTripleFor(app, device, tv, compiled.ios) : moduleTripleFor(app, false), crate, libDir, paths, cleanup, buildReceipt, bakedCompat, bakedPlan, composition, optimize, production, distribution, appleLink, swiftCapabilities, gpuArtifacts, hasGpu, loadName, frameworkBundles, frameworkPlatform, svgFilterBuilt, svgFilterLibraryName, library, launchPartsDir, launchModuleNames: launchMods.map(m => m.name), alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null, appleReach, swiftc, linkRoot: paths.scratch, claimedDomains: claimedDomains(app), copyAppleGpuProducts, copyAppleStaticTrees, placeAppleArtifact, receipt, writeUsageStrings, usageKeys, runApple, ...extra });
   const embedNeedsSwift = ios && (hasWeb || hasVideo || hasSound || hasMidi || composing || serviceDylibs.length > 0 || widgets);
@@ -983,6 +990,12 @@ async function main(args, lockHeld = false) {
   const lateCrates = (fixedPlan || embedOnly) ? [...(carries('svg') ? ['exact-svg-raster'] : []), ...(canvasGpu ? ['exact-canvas-vello'] : []), ...(!ios && carries('listen') ? ['exact-listen'] : [])] : [];
   const lateModules = lateCrates.length ? buildModules(lateCrates, 'late-modules.log') : null;
   const env = swiftEnv(libDir, composition, appleLink);
+  if (appleInputs) {
+    appleInputs.link = env.EXACT_APPLE_LINK;
+    appleInputs.testing = env.EXACT_TESTS === '1';
+    appleInputs.intentFiles = env.EXACT_APPLE_INTENT_FILES === '1';
+    appleInputs.rustArchive = createHash('sha256').update(readFileSync(resolve(libDir, `lib${crate.replaceAll('-', '_')}.a`))).digest('hex');
+  }
   // The products: the standalone app, and with --host the sample host too
   // (LLP 1031 D10 — the fixture the smoke drives).
   const products = [ios ? 'ExactIOS' : 'ExactMac', ...(args.includes('--host') ? [ios ? 'ExactHostIOS' : 'ExactHostMac'] : [])];
@@ -1004,7 +1017,7 @@ async function main(args, lockHeld = false) {
   const reserve = ios && (repackable || (!production && !distribution)) && !embedOnly && linkedPlan ? linkedPlan.dir : null;
   let core = null, shared = null;
   try {
-    core = widgets ? sharedWidgetCore({ app, prepared: widgetCore, libDir, crate, env, runApple, linkedPlan, library, reserve: !!reserve }) : null;
+    core = widgets ? sharedWidgetCore({ app, prepared: widgetCore, libDir, crate, env, runApple, linkedPlan, library, reserve: !!reserve, appleInputs }) : null;
     shared = core && { ...core, framework: placeCoreFramework(core.framework, resolve(binDir, 'ExactCore.framework'), app, ios ? 'ios' : 'macos', reserve) };
   } catch (error) { widgetClaim?.(); throw error; } finally { if (embedOnly) widgetClaim?.(); }
   if (shared) env.EXACT_CORE_FRAMEWORK = relative(pkg, shared.xcframework);
@@ -1221,6 +1234,9 @@ async function main(args, lockHeld = false) {
       if (!same) for (const stale of [p, `${p}.linked`]) rmSync(resolve(swiftBinDir, stale), { force: true });
       // The early build was this one's when nothing it linked from has changed.
       if (!(same && linkedEarly && p === sole)) runApple('swift', [...productArgs, '--product', p], { cwd: pkg, env });
+      if (appleInputs && intents?.object) refuse('native App Intents require a full archive');
+      if (appleInputs) swiftProductInputs(appleInputs, { bin: swiftBinDir, product: p, sdk, launchPartsDir,
+        linked: [resolve(libDir, `lib${crate.replaceAll('-', '_')}.a`), shared && resolve(swiftBinDir, 'ExactCore.framework/ExactCore'), ...planArgs(shared ? null : linkedPlan?.dir).filter(a => a.startsWith('/'))] });
       writeFileSync(linked, from);
       const executable = p === 'ExactClip' ? clipBin : resolve(binDir, p === product ? paths.executable : p);
       copyFileSync(resolve(swiftBinDir, p), executable);
@@ -1302,6 +1318,8 @@ async function main(args, lockHeld = false) {
   const canvasGpuLoadName = 'libexact_canvas_gpu.dylib';
   const canvasGpuBuilt = canvasGpu ? resolve(webBuildDir, canvasGpuLoadName) : null;
   if (canvasGpu) copyFileSync(moduleLib['exact-canvas-vello'], canvasGpuBuilt);
+  if (appleInputs) appleInputs.rustModules = Object.fromEntries([['exact-svg-raster', hasSvg && svgBuilt], ['exact-canvas-vello', canvasGpuBuilt]]
+    .filter(([,file]) => file).map(([crate,file]) => [crate, createHash('sha256').update(readFileSync(file)).digest('hex')]));
   if (args.includes('--embed')) {
     emitEmbed({ looseArms, hasSvg, svgBuilt, svgLoadName, canvasGpuBuilt, canvasGpuLoadName, modulesBuilt, modulesLoadName, moduleLibraries, packageLibraries, packageResources, serviceDylibs, rosterKeys, nativeIntents, shared });
     if (embedOnly) { if (args.includes('--json')) reportBuilt({ path: paths.embed, ...built() }); return; }
@@ -1340,7 +1358,7 @@ async function main(args, lockHeld = false) {
     return;
   }
   // An app with widgets fits its plan into its own ExactCore (`reserve`), and a repack keeps its extension's binary.
-  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null, { release: production || distribution, compat: bakedCompat, launchPartsDir }), productionBase ? { productionRepack: true, compiledRust, hostArmInputs } : {});
+  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null, { release: production || distribution, compat: bakedCompat, launchPartsDir, launchSelection: launchMods, services: serviceDylibs }), productionBase ? { productionRepack: true, appleInputs, compiledRust, hostArmInputs } : {});
   const { bundles, frameworkSymbols } = assembleIOS({intents, shared, library, moduleLibraries, packageLibraries, packageResources, serviceDylibs, triple: iosTripleFor(app, device, tv, compiled.ios), app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null, notification: packaged.has('notifications') ? notification : null, watch: archiveWatchCompanion(app, packaged, device, tv)}, bundleTools);
   publishProducts();
   release();
@@ -1476,5 +1494,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(new URL(import
   if (args.includes('--phone') && !args.includes('--device')) throw new Error('--phone needs --device; for a simulator use --sim <udid|name> (or EXACT_SIM)');
   useXcode(); if (args.includes('--release')) process.env.EXACT_UPDATE_TRUST = 'production';
   const earlyRefusal = args.includes('--test') ? (appleBuildRefusal(args) || (process.platform === 'darwin' && xcodeRefusal(args.includes('--ios') ? 'iphonesimulator' : 'macosx'))) : null;
-  if (earlyRefusal) { console.error(earlyRefusal); process.exitCode = 1; } else (args.includes('--test') ? test(args) : main(args)).catch((error) => { console.error(error.rebuild ? `${error.message}: ${rebuildArgs(args)}` : error.message); process.exitCode = 1; });
+  if (earlyRefusal) { console.error(earlyRefusal); process.exitCode = 1; } else (args.includes('--test') ? test(args) : main(args)).catch((error) => { console.error(error.rebuild ? `${error.message}: ${rebuildArgs(args)}` : error.message); process.exitCode = error instanceof RepackRefused ? 3 : 1; });
 }

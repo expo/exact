@@ -1086,6 +1086,7 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
   for (const workspace of graph.cargoGraphs.keys()) for (const file of ['Cargo.toml', 'Cargo.lock']) add(resolve(workspace, file));
   const configuration={target,units:orderedBuild([...new Map(units.map(u=>[canonicalBuild(u),u])).values()]),builders:orderedBuild([...new Map(builders.map(u=>[canonicalBuild(u),u])).values()]),rustc:buildCommand('rustc',['-vV'],app,env).stdout,flags:{...Object.fromEntries(['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','MACOSX_DEPLOYMENT_TARGET','IPHONEOS_DEPLOYMENT_TARGET','TVOS_DEPLOYMENT_TARGET','WATCHOS_DEPLOYMENT_TARGET'].map((k)=>[k,env[k]??null])),...(env.EXACT_WEB_LINK?{EXACT_WEB_LINK:env.EXACT_WEB_LINK}:{}),...(env.EXACT_WEB_SIZE?{EXACT_WEB_SIZE:env.EXACT_WEB_SIZE}:{}),...windowsFlagFingerprint(platform,target,env,[...graph.cargoGraphs.keys()])}};
   const packageRoot = resolve(ROOT, 'host/apple');
+  captureNative?.({ inputs, absent, directories, links, configuration });
   if (platform === 'macos' || platform === 'ios') {
     const swiftEnv = {...env, EXACT_APP_COMPOSITION: compat.inputs.store.L === '0' ? 'embedded' : 'updating'}; delete swiftEnv.SDKROOT;
     const tree=(dir)=>readdirSync(dir,{withFileTypes:true}).flatMap((e)=>e.isDirectory()?tree(resolve(dir,e.name)):[resolve(dir,e.name)]).sort();
@@ -1099,12 +1100,7 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
     }
     const swift=JSON.parse(readFileSync(described,'utf8'));
     swiftTargetInputs(swift, packageRoot, platform === 'ios' ? 'ExactIOS' : 'ExactMac', add);
-    if (captureNative) {
-      for (const recipe of ['Package.swift', 'build.mjs']) add(resolve(packageRoot, recipe));
-      if (app.manifest.widgets?.length || app.manifest.live_activities?.length) swiftTargetInputs(swift, packageRoot, 'ExactSnapshot', add);
-    }
   }
-  captureNative?.({ inputs, absent, directories, links, configuration });
   for (const file of packageGpuInputs(app.manifest)) add(file);
   add(resolve(app.dir,'.exact/backend-origin'),true); // the bake's backend selection, by bytes or absence
   for (const file of app.manifest?.env?.length ? ['.env.local', '.env'] : []) add(resolve(app.dir, file), true); // its settings' files (LLP 1153 D4), likewise

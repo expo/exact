@@ -1,4 +1,5 @@
 // Receipts for the native inputs an Apple repack must preserve.
+import { refuse } from '../../scripts/repack-refusal.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, relative, resolve } from 'node:path';
@@ -63,10 +64,10 @@ function swiftPackagesDigest(app, platform, implementations, extensions) {
   const packages = graph.map(({ path, source, ...pkg }) => pkg);
   const pins = graph.some(pkg => pkg.url) ? sha(readFileSync(resolve(app.dir, 'Package.resolved'))) : null;
   const selected = destinationSwiftPackages(app, implementations, platform, platform, cache);
-  return { packages, pins, selected: selected.map(({identity, products}) => [identity, products]) };
+  return { packages, pins, moduleLinksSwiftPackages: Boolean(app.manifest.host?.[platform]?.swiftPackages?.length), selected: selected.map(({identity, products}) => [identity, products]) };
 }
 
-export function nativeExtras(app, platform = 'ios', extensions, contractSources = [], { release = false, env = process.env, launchPartsDir } = {}) {
+export function nativeExtras(app, platform = 'ios', extensions, contractSources = [], { release = false, env = process.env, launchPartsDir, launchSelection = launchModules(app.dir, app.manifest, ['apple']), services } = {}) {
   // Paths say where a checkout is, not what it holds: every file is named by where it is in its package or app,
   // and by its bytes.
   const named = (value) => typeof value === 'string' && value.startsWith('/') ? (existsSync(value) ? `${basename(value)}:${sha(readFileSync(value))}` : `missing:${basename(value)}`) : Array.isArray(value) ? value.map(named) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, named(v)])) : value;
@@ -75,13 +76,12 @@ export function nativeExtras(app, platform = 'ios', extensions, contractSources 
   const implementations = appleImplementations(app.dir, platform, extensions, contractSources);
   if (release) {
     const objc = implementations.find(impl => impl.objc?.length);
-    if (objc) throw new Error(`production repack has no Clang dependency receipt for ${objc.module}; build a full archive`);
+    if (objc) refuse(`production repack has no Clang dependency receipt for ${objc.module}; build a full archive`);
   }
   const packages = implementations.map(({ swiftPackageRoot, ...impl }) => named(impl));
   const shipped = swiftPackageInventories(app, implementations, platform).map(row => row.identity);
   const swiftPackages = release && swiftPackagesDigest(app, platform, implementations, extensions);
-  const launchSelection = app.manifest?.launch?.length ? launchModules(app.dir, app.manifest, ['apple']) : [];
-  const launch = launchSelection.map(m => ({ name: m.name, service: m.service.map(file => [basename(file), sha(readFileSync(file))]) }));
+  const launch = launchSelection.map(m => ({ name: m.name, service: (services ? services.find(service => service.name === m.name)?.sources ?? [] : m.service).map(file => [basename(file), sha(readFileSync(file))]) }));
   const launchParts = Object.fromEntries(launchPartsDir
     ? readdirSync(launchPartsDir).map(name => [name, sha(readFileSync(resolve(launchPartsDir, name)))])
     : Array.from(launchPartFiles(launchSelection), ([name, text]) => [name, sha(text)]));
@@ -92,6 +92,8 @@ export function nativeExtras(app, platform = 'ios', extensions, contractSources 
   const forma = composing && existsSync(`${app.dir}/app.forma`) ? sha(readFileSync(`${app.dir}/app.forma`)) : null;
   const link = composing && app.manifest?.host?.[platform]?.link?.length ? app.manifest.host[platform].link : [];
   // The packages' configuration, using the same release/development mode as compose.mjs `appleConfig`.
+  if (release && link.some(arg => !/^-l(?:c\+\+|z|sqlite3|xml2|resolv|iconv)$/.test(arg)))
+    refuse('custom app module linker arguments require a full archive');
   const config = composing ? nativePackageConfig(app.manifest, platform, env, !release) : {};
 
   const designCompatible = Boolean(app.manifest?.host?.[platform]?.designRequiresCompatibility);

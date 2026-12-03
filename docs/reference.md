@@ -2436,9 +2436,15 @@ the app's native-module XCFrameworks keep their vendor identifiers and
 versions when their input slices match. Repack writes and verifies the target's
 TypeScript bytecode against its bake receipt and compares the generated Rust
 that Cargo compiled. Production repack runs Cargo incrementally and compares the
-linked units' compiler and build-script inputs with the base receipt. A cold
-Cargo cache can compile those units. Packages compiling Objective-C sources and
-Cargo build scripts linking from untracked search paths require a full archive. The Swift host and extension are reused.
+linked units, the app's static archive and any SVG or Canvas Rust frameworks.
+A cold Cargo cache can compile those units. The Swift host and extension are
+reused. The base records the Swift and Clang dependency files and linker inputs
+from the device build. Repack checks those inputs, the Swift compiler and SDK
+build, and the native images present in the bundle before signing.
+Custom Cargo configuration that supplies flags, link inputs or environment,
+package Objective-C, external Swift package binaries, native App Intents,
+and Swift modules that expose their staged file path require a full archive.
+An unsupported or incompatible base returns exit code 3.
 A Live Activity preview label can change with its bake. Changed native inputs, a compiled reference to the base
 app ID, or a different app privacy manifest require a full build.
 For an app with an update store, pass the target stream's publisher receipt

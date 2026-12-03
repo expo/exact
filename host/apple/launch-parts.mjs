@@ -1,5 +1,6 @@
 // Builds module launch parts and their services for an Apple build.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { basename, dirname, resolve } from 'node:path';
 import { launchModules } from '../../scripts/launch-modules.mjs';
 
@@ -8,17 +9,22 @@ export { launchModules };
 /** Writes a generated SwiftPM target with each module's `apple/launch/*.swift`
  * and a registry of their `ExactLaunchPart` types, in `launch` order. SwiftPM
  * needs it inside the package. Returns its directory, or null if there are none. */
-export function writeLaunchParts(pkg, app) {
-  const modules = launchModules(app.dir, app.manifest, ['apple']);
+export function writeLaunchParts(pkg, app, modules = launchModules(app.dir, app.manifest, ['apple'])) {
   if (!modules.some(m => m.launch.length)) return null;
-  const dir = resolve(pkg, '.launch-parts', app.id);
-  mkdirSync(dir, { recursive: true });
   const files = launchPartFiles(modules);
-  for (const [name, text] of files) {
-    const to = resolve(dir, name);
-    if (!existsSync(to) || readFileSync(to, 'utf8') !== text) writeFileSync(to, text);
-  }
-  for (const f of readdirSync(dir)) if (!files.has(f)) rmSync(resolve(dir, f));
+  // SwiftPM resolves this directory before it compiles. Concurrent apps with the
+  // same ID must never replace the sources under an already resolved target.
+  const key = createHash('sha256').update(JSON.stringify([...files])).digest('hex');
+  const dir = resolve(pkg, '.launch-parts', key);
+  if (existsSync(dir)) return dir;
+  mkdirSync(dirname(dir), { recursive: true });
+  const stage = mkdtempSync(resolve(dirname(dir), '.stage-'));
+  try {
+    for (const [name, text] of files) writeFileSync(resolve(stage, name), text);
+    try { renameSync(stage, dir); } catch (error) {
+      if (!['EEXIST', 'ENOTEMPTY'].includes(error.code) || !existsSync(dir)) throw error;
+    }
+  } finally { rmSync(stage, { recursive: true, force: true }); }
   return dir;
 }
 

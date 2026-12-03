@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeSwiftNames } from '../../scripts/forma-names.mjs';
-import { appleConfig, composedModule, moduleSeam } from './compose.mjs';
+import { isPathSensitive } from './arms.mjs';
+import { refuse } from '../../scripts/repack-refusal.mjs';
+import { appleConfig, packageAdapter, composedModule, moduleSeam } from './compose.mjs';
 import { writeDataKeys } from './data-keys.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -38,11 +40,15 @@ export function moduleCompilationSources({ app, ios, tv, release, extensions, mo
   if (composing) writeDataKeys(app, dataKeys, ios ? 'ios' : 'macos');
   const formaNames = composing ? writeSwiftNames(app, swiftNames, bakedPlan, linkRoot) : null; // @ref LLP 1121 D12
   const moduleSources = composing ? [...moduleSeam(resolve, root), composed, ...(existsSync(formaNames) ? [formaNames] : []), dataKeys, ...copies] : [];
-  return { packageCopies, packageSources, moduleSources, seam };
+  return { packageCopies, packageSources, moduleSources, seam, packages };
 }
 
-export function moduleSourceDigest({ moduleSources, packageSources }) {
+export function moduleSourceDigest({ moduleSources, packageSources, packages }) {
   const files = [...moduleSources, ...packageSources];
-  return createHash('sha256').update(JSON.stringify(files.map(file =>
-    createHash('sha256').update(readFileSync(file)).digest('hex')))).digest('hex');
+  const sources = files.map(file => {
+    const bytes = readFileSync(file);
+    if (isPathSensitive(bytes.toString())) refuse(`Swift source ${basename(file)} embeds its compile path`);
+    return createHash('sha256').update(bytes).digest('hex');
+  });
+  return createHash('sha256').update(JSON.stringify([sources, packages.map(packageAdapter)])).digest('hex');
 }

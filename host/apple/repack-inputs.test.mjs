@@ -1,0 +1,110 @@
+import { expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { RepackRefused } from '../../scripts/repack-refusal.mjs';
+import { machOType } from './assets.mjs';
+import { validateIOSArchive } from './bundle.mjs';
+import { moduleSourceDigest } from './module-sources.mjs';
+import { assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, linkerInputs, swiftProductInputs } from './repack-inputs.mjs';
+
+function fixture(run) {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-evidence-'));
+  try { run(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('a custom Cargo cfg, profile, linker or build-script environment requires a full archive', () => fixture(dir => {
+  const project = resolve(dir, 'project/shell'), config = resolve(dir, 'project/.cargo');
+  mkdirSync(project, { recursive: true });
+  mkdirSync(config);
+  const configuration = () => cargoRepackConfiguration([project], {}, resolve(dir, 'home'));
+  expect(configuration()).toEqual([]);
+  for (const body of ['[build]\nrustflags = ["--cfg", "brand_two"]', '[profile.release]\nlto = true',
+    '[target.aarch64-apple-ios]\nlinker = "custom-ld"', '[env]\nBRAND_LIBRARY = "custom"']) {
+    writeFileSync(resolve(config, 'config.toml'), body);
+    expect(configuration).toThrow(RepackRefused);
+  }
+  rmSync(resolve(config, 'config.toml'));
+  expect(() => cargoRepackConfiguration([project], { CARGO_ENCODED_RUSTFLAGS: '-Clink-arg=/other.a' }, dir)).toThrow(RepackRefused);
+}));
+
+test('a different Swift compiler or SDK cannot restamp an existing executable', () => {
+  const build = { assets: { stamp: 'Swift A' } };
+  const sdk = { DTXcode: '2700', DTXcodeBuild: 'X', DTSDKBuild: 'Y', DTPlatformBuild: 'Y', DTSDKName: 'iphoneos27.0' };
+  assertAppleBuildTools(build, 'Swift A', sdk, sdk);
+  expect(() => assertAppleBuildTools(build, 'Swift B', sdk, sdk)).toThrow(RepackRefused);
+  for (const key of Object.keys(sdk)) expect(() => assertAppleBuildTools(build, 'Swift A', sdk, { ...sdk, [key]: 'other' })).toThrow(RepackRefused);
+});
+
+test('an app without widgets cannot reuse an intents-free host when the target enables intents', () => {
+  const settings = { testing: false, intentFiles: false };
+  const base = { extensions: [], link: 'markdown,video', ...settings };
+  assertSwiftSelection(base, new Set(), base.link, settings);
+  expect(() => assertSwiftSelection(base, new Set(['intents']), base.link, settings)).toThrow(RepackRefused);
+  expect(() => assertSwiftSelection(base, new Set(), 'video', settings)).toThrow(RepackRefused);
+});
+
+test('a native image needs a producer even when it is nested in resources', () => fixture(dir => {
+  const image = Buffer.alloc(16);
+  image.writeUInt32LE(0xfeedfacf); image.writeUInt32LE(2, 12);
+  writeFileSync(resolve(dir, 'Guest'), image);
+  assertImageInventory(dir, ['Guest'], machOType);
+  mkdirSync(resolve(dir, 'assets'));
+  writeFileSync(resolve(dir, 'assets/data'), image);
+  expect(() => assertImageInventory(dir, ['Guest'], machOType)).toThrow(/assets\/data/);
+  rmSync(resolve(dir, 'Guest'));
+  expect(() => assertImageInventory(dir, ['assets/data', 'Guest'], machOType)).toThrow(/missing archive image Guest/);
+}));
+
+test('an app module using a staged file path or a different generated package adapter cannot reuse the base', () => fixture(dir => {
+  const file = resolve(dir, 'Module.swift'), sources = { moduleSources: [file], packageSources: [] };
+  writeFileSync(file, 'let name = #filePath');
+  expect(() => moduleSourceDigest({ ...sources, packages: [] })).toThrow(RepackRefused);
+  writeFileSync(file, 'let name = "Guest"');
+  expect(moduleSourceDigest({ ...sources, packages: [{ className: 'First' }] }))
+    .not.toBe(moduleSourceDigest({ ...sources, packages: [{ className: 'Second' }] }));
+}));
+
+test('the final link selects capability and header dependencies and rejects an unrecorded object', () => fixture(temp => {
+  const dir = realpathSync(temp), root = resolve(import.meta.dir, '../..'), bin = resolve(dir, 'out/Products/Release-iphoneos');
+  const build = resolve(dir, 'out/Intermediates.noindex/Exact.build/Release-iphoneos');
+  const app = resolve(build, 'ExactIOS-p.build/Objects-normal/arm64'), capability = resolve(build, 'ExactMarkdown-t.build/Objects-normal/arm64');
+  const sdk = resolve(dir, 'Developer/Platforms/iPhoneOS.platform/SDK');
+  for (const path of [bin, app, capability, sdk]) mkdirSync(path, { recursive: true });
+  const main = resolve(root, 'host/apple/Sources/ExactIOS/main.swift'), markdown = resolve(root, 'host/apple/Sources/ExactMarkdown/MarkdownHost.swift');
+  const header = 'host/apple/include/exact_canvas.h';
+  writeFileSync(resolve(app, 'ExactIOS-primary.d'), `app.o: ${main}\n`);
+  writeFileSync(resolve(app, 'ExactIOS-OutputFileMap.json'), JSON.stringify({ [main]: { object: resolve(app, 'main.o') } }));
+  writeFileSync(resolve(capability, 'ExactMarkdown-primary.d'), `cap.o: ${markdown} ${resolve(root, header)}\n`);
+  const final = resolve(app, 'ExactIOS_dependency_info.dat');
+  const record = name => writeFileSync(final, Buffer.from(`\x10${resolve(app, 'main.o')}\0\x10${resolve(bin, name)}\0`));
+  const collect = () => {
+    const state = { files: {}, targets: {} };
+    swiftProductInputs(state, { bin, product: 'ExactIOS', sdk });
+    return state;
+  };
+  record('ExactMarkdown.o');
+  const receipt = collect();
+  checkHostInputs(receipt);
+  expect(receipt.targets['host/apple/Sources/ExactMarkdown']).toBeDefined();
+  receipt.files[header] = 'different';
+  expect(() => checkHostInputs(receipt)).toThrow(header);
+  record('NewCapability.o');
+  expect(collect).toThrow(/no compiler dependency output/);
+}));
+
+test('a partial linker dependency record cannot authorize a repack', () => fixture(dir => {
+  const file = resolve(dir, 'link.dat');
+  writeFileSync(file, Buffer.from([0x10, 0x61]));
+  expect(() => linkerInputs(file)).toThrow(RepackRefused);
+  writeFileSync(file, Buffer.from([0x10, 0x61, 0, 0x34, 0x62, 0]));
+  expect(() => linkerInputs(file)).toThrow(RepackRefused);
+}));
+
+test('both iOS archive paths reject a loose dylib and an undeclared bundle resource grant', () => fixture(dir => {
+  mkdirSync(resolve(dir, 'Frameworks'));
+  const validate = grants => validateIOSArchive(dir, null, { manifest: {} }, grants, { production: true, archive: false });
+  expect(() => validate('fs.read bundle:/Resources/private')).toThrow(/no host declares/);
+  writeFileSync(resolve(dir, 'Frameworks/Loose.dylib'), '');
+  expect(() => validate('')).toThrow(/loose libraries/);
+}));

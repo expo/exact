@@ -1,3 +1,4 @@
+import { refuse } from './repack-refusal.mjs';
 // Cargo's exact unit dep-info, including the nightly's copied products.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -248,22 +249,22 @@ export function addCargoLinkInputs(message, libraryCache, add, productionRepack)
   if (productionRepack) {
     for (const line of productionRepack.output.split('\n')) {
       if (/^cargo::?rustc-(?:link-arg|cdylib-link-arg)/.test(line) && !/^cargo::?rustc-link-arg=-Wl,(?:-x|-rpath,@executable_path)$/.test(line))
-        throw new Error(`production repack cannot account for ${line} from ${message.package_id}; build a full archive`);
+        refuse(`production repack cannot account for ${line} from ${message.package_id}; build a full archive`);
     }
   }
   for (const raw of message.linked_paths) {
     const path = raw.replace(/^native=/, ''), dir = resolve(path);
-    if (productionRepack && !isAbsolute(path)) throw new Error(`production repack cannot account for Cargo link search path ${raw} from ${message.package_id}; build a full archive`);
+    if (productionRepack && !isAbsolute(path)) refuse(`production repack cannot account for Cargo link search path ${raw} from ${message.package_id}; build a full archive`);
     if (productionRepack || under(resolve(message.out_dir), dir)) {
       const files = readdirSync(dir).sort();
-      if (productionRepack && files.some(name => name.endsWith('.framework'))) throw new Error(`production repack cannot account for a framework in Cargo link search path ${raw}; build a full archive`);
+      if (productionRepack && files.some(name => name.endsWith('.framework'))) refuse(`production repack cannot account for a framework in Cargo link search path ${raw}; build a full archive`);
       const libraries = files.filter(name => /\.(a|o|dylib|so|lib|obj|dll|tbd)$/.test(name));
       for (const name of libraries) {
         const file = resolve(dir, name);
         if (productionRepack && name.endsWith('.a')) {
           const fd = openSync(file, 'r'), header = Buffer.alloc(8);
           try { readSync(fd, header, 0, header.length, 0); } finally { closeSync(fd); }
-          if (header.toString() === '!<thin>\n') throw new Error(`production repack cannot account for thin archive ${file}; build a full archive`);
+          if (header.toString() === '!<thin>\n') refuse(`production repack cannot account for thin archive ${file}; build a full archive`);
         }
         add(file);
       }

@@ -44,7 +44,18 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appleArtifacts, appClip, COMPATIBLE_SDK, compiledTargets, designCompatible, distributionKeys, entitlements, infoPlist, iosTarget, receipt, shippedReceipt, writeUsageStrings, copyAppleStaticTrees } from './build.mjs';
-import { appleProduction, linkedSdks } from './link.mjs';
+import { refuse, RepackRefused } from '../../scripts/repack-refusal.mjs';
+import { assertAppleBuildTools, assertImageInventory, assertPathIndependent, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs } from './repack-inputs.mjs';
+import { validateIOSArchive } from './bundle.mjs';
+import { moduleFrameworks } from './arms.mjs';
+import { machOType } from './assets.mjs';
+import { appleFaces } from './intents.mjs';
+import { offeredControls } from './controls.mjs';
+import { distributionToolchain } from './sdk.mjs';
+import { launchModules } from './launch-parts.mjs';
+import { dylibArgs } from './modules.mjs';
+import { libraryFor } from '../../scripts/package-libraries.mjs';
+import { appleComposition, appleProduction, hasFileParameters, linkedSdks } from './link.mjs';
 import { modulePlist } from './plist.mjs';
 import { awaitBuildOutput, buildBake, bakedBackendOrigin, bakeOutput, bakeWatchEnv, developmentBuildEnv, appleExecutableName, gpuModules, HOST_DEV, resolveApp, verifyBakeFiles } from '../../scripts/app.mjs';
 import { HOST_MACOS, withHostDeployment } from '../../scripts/filesystem.mjs';
@@ -62,7 +73,6 @@ import { checkPlaybackModes, missingLoadedFrameworks } from './plan-modules.mjs'
 import { captureSwiftNames, wantsSwiftNames } from '../../scripts/forma-names.mjs';
 import { archiveWatchCompanion, watchSyncSelected } from './watch.mjs';
 import { requireLinkedPlan, rustCompilationDigest, nativeExtras, repackFrameworkInputs, privacyDigest } from './native-extras.mjs';
-import { assertActivityRefusals } from './activities.mjs';
 import { signsGrant } from './presence.mjs';
 import { renameZipPrefix } from './zip-rename.mjs';
 import { listAssets } from '../web/serve.mjs';
@@ -72,8 +82,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 /** The device archive and simulator build destinations accepted by repack. */
 const DEVICE = { device: true, target: 'aarch64-apple-ios', sdk: 'iphoneos', platform: 'iPhoneOS', destination: 'ios' };
 const SIMULATOR = { device: false, target: iosTarget, sdk: 'iphonesimulator', platform: 'iPhoneSimulator', destination: 'ios-simulator' };
-export class RepackRefused extends Error { constructor(why) { super(`repack refused: ${why}`); } }
-const refuse = (why) => { throw new RepackRefused(why); };
+export { RepackRefused };
 const tool = (cmd, args, opts = {}) => {
   const r = spawnSync(...appleCargo(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...opts }));
   if (r.status !== 0) throw new Error(`${cmd} ${args[0] ?? ''} failed (${r.status ?? r.error?.message}): ${(r.stderr ?? '').trim().slice(-2000)}`);
@@ -291,7 +300,7 @@ export async function repack(args) {
   if (app.hasGpu || gpuModules(app.manifest).length) refuse('a GPU crate is part of the bundle\'s native build');
   if (existsSync(resolve(app.dir, 'data/Cargo.toml')) || app.manifest.rust?.data) refuse('an app with a Rust data crate bakes with its own compiled code');
   if (production && app.manifest.host?.ios?.resources?.length) refuse('an app with native resource trees builds in full');
-  if (existsSync(resolve(app.dir, 'library')) || app.manifest.library) refuse('a package framework builds in full');
+  if (existsSync(resolve(app.dir, 'library')) || app.manifest.library || (production && libraryFor(app.dir, TARGET))) refuse('a package framework builds in full');
   if (!made.device && widgets) refuse('a simulator build with widgets or Live Activities builds in full');
 
   // The app's build claim, as build.mjs holds it: the one writer of its bake directory (bakeOutside) until this is done.
@@ -319,15 +328,19 @@ export async function repack(args) {
   work = mkdtempSync(resolve(tmpdir(), 'exact-repack-'));
   unzipping = Bun.spawn(['unzip', '-q', resolve(baseIpa), '-d', work], { stdout: 'ignore', stderr: 'pipe' });
   // The development SDK already supplies the bake tool.
-  let baked, compiledRust, swiftNames;
+  let baked, compiledRust, swiftNames, cargoConfig, rustArchive, moduleEnv, archiveLibraries;
+  const profile = production && appleProduction(app, 'ios', args).profile;
   if (production) {
     // Cargo resolves the target units and reports their actual inputs, including native package code.
     // An unchanged native unit is a cache hit. The Swift host and extension are reused from the base.
     const cargoEnv = { ...env, EXACT_WATCH_SYNC: watchSyncSelected(app) ? '1' : '0',
       EXACT_FORMA_SWIFT: wantsSwiftNames(app, app.modulesFor('ios').apple, false) ? '1' : '0' };
     delete cargoEnv.SDKROOT;
-    const build = buildBake(app, 'ios', TARGET, { env: cargoEnv, profile: appleProduction(app, 'ios', args).profile,
+    cargoConfig = cargoRepackConfiguration([app.workspace, root], process.env);
+    moduleEnv = { ...cargoEnv, [`CARGO_PROFILE_${profile.toUpperCase().replaceAll('-', '_')}_STRIP`]: 'false' };
+    const build = buildBake(app, 'ios', TARGET, { env: cargoEnv, profile,
       link: true, captureBake(dir, output, plan) { swiftNames = captureSwiftNames(dir, output, plan); }, captureNative(inputs) { compiledRust = rustCompilationDigest(inputs); } });
+    rustArchive = build.products.find(p => basename(p.path) === `lib${app.crate('ios').replaceAll('-', '_')}.a`)?.sha256;
     try { baked = requireLinkedPlan(build); } catch (error) { refuse(error.message); }
   } else {
     baked = bakeOutside(app, 'ios', TARGET, env, undefined, { toolBuilt: true });
@@ -390,6 +403,26 @@ export async function repack(args) {
           || baseCompat.embedded?.trust !== trust || compat.embedded?.trust !== trust)
         refuse('the production base receipt must match its native image and retain production trust');
       tool('codesign', ['--verify', '--deep', '--strict', base]);
+      const swift = tool('xcrun', ['--sdk', SDK_NAME, 'swiftc', '--version']).stdout;
+      assertAppleBuildTools(baseReceipt.build, swift, distributionToolchain(SDK_NAME), readPlist(resolve(base, 'Info.plist')));
+      const proof = baseReceipt.build.appleInputs;
+      checkHostInputs(proof);
+      if (packaged.has('intents') && (appleFaces(compat).length || offeredControls(compat, 'ios').length)) refuse('native App Intents require a full archive');
+      assertSwiftSelection(proof, packaged, appleComposition(graph, true, app.manifest.link, compat).link,
+        { testing: process.env.EXACT_TESTS === '1', intentFiles: hasFileParameters(app.manifest.intents) });
+      if (canonical(cargoConfig) !== canonical(proof.cargo)) refuse('the Cargo configuration changed');
+      if (!rustArchive || rustArchive !== proof.rustArchive) refuse('the compiled Rust static library differs from the base');
+      assertImageInventory(base, proof.images ?? [], machOType);
+      const metal = metalVersion('macosx').status === 0;
+      const carries = name => compat.inputs.store?.L !== '0' || !Array.isArray(graph.loads) || graph.loads.includes(name);
+      const crates = [...(carries('svg') ? ['exact-svg-raster'] : []), ...(carries('canvas') && metal ? ['exact-canvas-vello'] : [])];
+      if (canonical(crates.sort()) !== canonical(Object.keys(proof.rustModules ?? {}).sort())) refuse('the selected Rust frameworks changed');
+      const targetDir = resolve(process.env.CARGO_TARGET_DIR ?? resolve(root, 'target'), 'apple-modules');
+      for (const crate of crates) {
+        tool('cargo', dylibArgs(crate, profile, TARGET, targetDir, resolve(root, 'Cargo.toml')), { env: moduleEnv });
+        const dylib = resolve(targetDir, TARGET, profile, `lib${crate.replaceAll('-', '_')}.dylib`);
+        if (createHash('sha256').update(readFileSync(dylib)).digest('hex') !== proof.rustModules[crate]) refuse(`the compiled ${crate} framework changed`);
+      }
       if (!compiledRust || compiledRust !== baseReceipt.build.compiledRust)
         refuse("the linked Rust compilation inputs differ from the production base");
       if (!baseReceipt.build.hostArmInputs) refuse('the base has no host arm input record');
@@ -399,8 +432,13 @@ export async function repack(args) {
           refuse(`the host arm input ${path} changed`);
       }
       const modules = app.modulesFor('ios');
+      const implementations = appleImplementations(app.dir, 'ios', graph.extensions);
+      const launch = launchModules(app.dir, app.manifest);
+      assertPathIndependent(launch.flatMap(m => [...m.launch, ...m.service]));
+      const { libraries } = moduleFrameworks(modules.frameworks ?? [], { platform: 'ios', arch: 'arm64' });
+      archiveLibraries = [...libraries, ...implementations.map(p => ({ placed: p.module + '.framework' })), ...(widgets ? [{ placed: 'ExactCore.framework' }] : [])];
       const sources = moduleCompilationSources({ app, ios: true, tv: false, release: true, extensions: graph.extensions,
-        modules, packages: appleImplementations(app.dir, 'ios', graph.extensions), copies: modules.apple, linkRoot: work,
+        modules, packages: implementations, copies: modules.apple, linkRoot: work,
         packageDir: resolve(work, 'package-sources'), swiftNames, bakedPlan: plan });
       if (moduleSourceDigest(sources) !== baseReceipt.build.compiledSwift)
         refuse("the app's compiled Swift module sources or configuration changed");
@@ -411,7 +449,7 @@ export async function repack(args) {
       if (!prebuilt || canonical(repackFrameworkInputs(app)) !== canonical(prebuilt.inputs))
         refuse("the app's prebuilt framework inputs changed");
       const baseFrameworks = existsSync(resolve(base, 'Frameworks')) ? readdirSync(resolve(base, 'Frameworks')) : [];
-      const missingFrameworks = missingLoadedFrameworks(graph.loads, baseFrameworks, metalVersion('macosx').status === 0, compat.inputs.store?.L);
+      const missingFrameworks = missingLoadedFrameworks(graph.loads, baseFrameworks, metal, compat.inputs.store?.L);
       if (missingFrameworks.length) refuse(`the base archive lacks frameworks this bake loads (${missingFrameworks.join(', ')})`);
       const filter = svgFilterLibrary(SDK_NAME, compiledTargets(app, trust).ios, resolve(work, svgFilterLibraryName));
       if (filter && (!existsSync(resolve(base, svgFilterLibraryName)) || !readFileSync(filter).equals(readFileSync(resolve(base, svgFilterLibraryName)))))
@@ -587,11 +625,14 @@ export async function repack(args) {
     // full build makes it so (bundle.mjs: every archive shipped, or only a production one), as the base's is.
     const whole = 'linkedPlan' in (baseReceipt.build ?? {}) || Array.isArray(baseReceipt.build?.binary?.inputs);
     const build = repackedBuild(baseReceipt.build, baked, app, { compat, graph, assets: { key: assetsKey, keys: assetKeys, stamp: swiftc } });
+    if (production) build.appleInputs = { ...build.appleInputs, images: build.appleInputs.images.map(path => path === baseName ? executable : path).sort() };
     mark('entitlements');
     const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: made.destination, target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });
     writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));
     mark('receipt');
-    if (made.device) assertActivityRefusals(bundle, tool, app, compat.inputs?.grantCeiling);
+    if (production) assertImageInventory(bundle, baseReceipt.build.appleInputs.images.map(path => path === baseName ? executable : path), machOType);
+    try { validateIOSArchive(bundle, tool, app, compat.inputs?.grantCeiling, { production, archive: made.device, libraries: archiveLibraries }); }
+    catch (error) { refuse(error.message); }
     tool('codesign', ['--force', '--sign', '-', '--timestamp=none', ...(made.device ? ['--entitlements', ent] : []), bundle], { stdio: 'ignore' });
     mark('sign');
     if (production) {

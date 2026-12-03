@@ -1,6 +1,9 @@
 import { writePrivacyManifest } from './privacy.mjs';
 // Apple bundle assembly. The build owns compilation and artifact publication.
 // @ref LLP 1126 D2/D8 — an extension is packaged inside its app's cohort.
+import { refuse } from '../../scripts/repack-refusal.mjs';
+import { assertImageInventory, bundleImages } from './repack-inputs.mjs';
+import { machOType } from './assets.mjs';
 import { packageActivityArm, assertActivityRefusals } from './activities.mjs';
 import { packageWidgets, packageAlarmExtension, widgetId, entryProfiles, activityEntries, platformWidgetEntries, macWidgetGroup, macWidgetEntitlements, widgetGroup, widgetAppKeys } from './widgets.mjs';
 import { packageNotificationService, packageShareExtension, notificationServiceEntitlements, notificationServiceProfile, shareInfo, shareId, macShareEntitlements } from './extensions.mjs';
@@ -239,10 +242,10 @@ export function placeMacLibraries(frameworks, { library, moduleLibraries = [] },
 }
 
 export function assembleIOS({intents, shared, library, moduleLibraries = [], packageLibraries = [], packageResources = [], serviceDylibs, triple, app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm = null, notification = null, watch = false}, {runApple, appleArtifacts, macInfoPlist, copyAppleStaticTrees, writeUsageStrings, receipt, shippedReceipt, assertAppleIdentity, placeAppleArtifact, infoPlist, distributionKeys, copyAppleGpuProducts, entitlements, appClip}) {
-  assertLibraryNames([library, ...moduleLibraries, ...packageLibraries, shared && { placed: shared.framework }].filter(Boolean));
+  const libraries = [library, ...moduleLibraries, ...packageLibraries, shared && { placed: shared.framework }].filter(Boolean);
+  assertLibraryNames(libraries);
   // The bundle, assembled from scratch (new inodes, see above), with the app's assets (a phone reads no other
   // machine's paths); ad-hoc signed for a simulator, signed with the team's identity, profile, and entitlements for a phone.
-  iosBundleGrants(app.manifest, bakedCompat.inputs?.grantCeiling);
   iosExecutableRefusal(app.manifest, paths.executable);
   const bundle = resolve(binDir, basename(paths.bundle));
   // Keep framework symbols outside the bundle, beside the app's own dSYM (build.mjs).
@@ -352,14 +355,7 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
     }
     verifyBakeFiles(bakedCompat, bakedPlan, listAssets(assembled, true, ['typescript']));
     assertAppleIdentity(app, resolve(assembled, executable), bakedCompat.id);
-    const whole = receipt(app, { compatibilityId: bakedCompat.id, build: buildReceipt, composition,
-      platform: destination, target, sdk, identity: signingIdentity,
-      profile: signingProfile ? { name: signingProfile.name, team: signingProfile.team, expires: signingProfile.expires } : null,
-      entitlements: readFileSync(ent, 'utf8'), gpu: hasGpu ? dylib : null, development: kind === 'app' ? development : null });
-    writeFileSync(resolve(assembled, 'receipt.json'), production ? shippedReceipt(whole) : whole);
     if (production) {
-      const beside = kind === 'clip' && !device ? clipBin : ipa && kind === 'app' ? ipa.replace(/\.ipa$/, '') : resolve(binDir, executable);
-      mkdirSync(dirname(beside), { recursive: true }); writeFileSync(`${beside}.receipt.json`, whole);
       const platform = tv ? (device ? 'AppleTVOS' : 'AppleTVSimulator') : device ? 'iPhoneOS' : 'iPhoneSimulator';
       for (const [loose, name] of [
         ...looseArms.map(([, , load, framework]) => [load, framework]),
@@ -375,7 +371,7 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
     }
     if (shared && kind === 'app' && activityEntries(app).length) packageActivityArm({ app, bundle: assembled, shared, sdk, triple, device, runApple });
     // Controls alone share the extension an alarm's countdown would have had to itself.
-    if ((shared || controls.length) && kind === 'app') packageWidgets({ app, bundle: assembled, shared, directory: linkRoot, sdk, triple, device, alarm: tv ? null : alarm, controls,
+    if ((shared || controls.length) && kind === 'app') packageWidgets({ app, bundle: assembled, shared, appleInputs: buildReceipt.appleInputs, directory: linkRoot, sdk, triple, device, alarm: tv ? null : alarm, controls,
       runApple, production: production || distribution, symbols: keptSymbols ?? linkRoot, profile: provisioned?.extension ?? alarmProfile,
       // The extension's identifier and shared Keychain group under its own profile's prefix (entryProfiles refused a pair whose prefixes differ);
       // an extension of controls alone shares neither.
@@ -431,9 +427,32 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
       manifests: [...(buildReceipt.binary.privacyManifests ?? []).slice(0, 1), ...(loose.some(file => file.endsWith(modulesLoadName)) ? packageManifests : []),
         ...packageLibraries.filter(p => loose.some(file => basename(file) === p.load)).flatMap(p => libraryPrivacyManifests(p, packageManifests))] });
     for (const f of readdirSync(resolve(assembled, 'Frameworks')).filter(f => !gpuArtifacts.some(m => f === (production ? `${m.framework}.framework` : m.load)))) run('codesign', ['--force', '--sign', signingIdentity, '--timestamp=none', resolve(assembled, 'Frameworks', f)], { stdio: 'ignore' });
-    if (production) assertArchiveFrameworks(resolve(assembled, 'Frameworks'));
-    if (ipa) assertActivityRefusals(assembled, runApple, app, bakedCompat.inputs?.grantCeiling);
+    if (buildReceipt.productionRepack) {
+      if (library || packageLibraries.some(p => p.swiftPackage)) refuse('externally built package libraries require a full archive');
+      const names = [...looseArms.filter(([has]) => has).map(a => a[3]), ...(hasSvg ? ['ExactSvg'] : []), ...(canvasGpuBuilt ? ['ExactCanvasGpu'] : []),
+        ...(modulesBuilt ? ['ExactModules'] : []), ...moduleLibraries.map(lib => basename(lib.placed, '.framework')), ...[...serviceDylibs, ...packageLibraries].map(p => p.framework),
+        ...(shared ? ['ExactCore', 'ExactWidgetReload'] : []), ...(shared && activityEntries(app).length ? ['ExactActivity'] : [])];
+      buildReceipt.appleInputs.images = bundleImages(executable, names, !!shared);
+      assertImageInventory(assembled, buildReceipt.appleInputs.images, machOType);
+    }
+    const whole = receipt(app, { compatibilityId: bakedCompat.id, build: buildReceipt, composition,
+      platform: destination, target, sdk, identity: signingIdentity,
+      profile: signingProfile ? { name: signingProfile.name, team: signingProfile.team, expires: signingProfile.expires } : null,
+      entitlements: readFileSync(ent, 'utf8'), gpu: hasGpu ? dylib : null, development: kind === 'app' ? development : null });
+    writeFileSync(resolve(assembled, 'receipt.json'), production ? shippedReceipt(whole) : whole);
+    if (production) {
+      const beside = kind === 'clip' && !device ? clipBin : ipa && kind === 'app' ? ipa.replace(/\.ipa$/, '') : resolve(binDir, executable);
+      mkdirSync(dirname(beside), { recursive: true }); writeFileSync(`${beside}.receipt.json`, whole);
+    }
+    validateIOSArchive(assembled, runApple, app, bakedCompat.inputs?.grantCeiling, { production, archive: !!ipa, libraries });
     run('codesign', ['--force', '--sign', signingIdentity, '--timestamp=none', ...(device ? ['--entitlements', ent] : []), assembled], { stdio: 'ignore' });
   }
   return { bundles, frameworkSymbols: { dir: symbols, count: frameworkSaved.size, saved: [...frameworkSaved.values()].reduce((sum, saved) => sum + saved, 0) } };
+}
+
+export function validateIOSArchive(bundle, runApple, app, grants, { production, archive, libraries = [] }) {
+  assertLibraryNames(libraries);
+  iosBundleGrants(app.manifest, grants);
+  if (production) assertArchiveFrameworks(resolve(bundle, 'Frameworks'));
+  if (archive) assertActivityRefusals(bundle, runApple, app, grants);
 }
