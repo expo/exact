@@ -1989,6 +1989,9 @@ native `foreignObject`.
 On an `iframe`, `zoom` multiplies the frame's own lengths and the guest's page zoom.
 A frame sized by its container keeps that size. On macOS, `zoom` can change where text
 wraps. `scale` preserves the guest's layout and can soften text when enlarged.
+On Android a person's touch reaches the frame. A drag scrolls the frame's page while
+that page can scroll the way the finger goes, and the page around the frame once the
+frame's page is at its edge.
 
 `contract vocab` lists every tag and attribute the compiler admits, including
 `h1`–`h6` and the compile-time attributes `class`, `part` and `-exact-row-look`,
