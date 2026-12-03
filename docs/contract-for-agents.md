@@ -8612,7 +8612,12 @@ picture under the bar:
   and the boxes beside it stay where they were.
 - Where a scroller fills the route's width: on iOS it reaches the display's sides unasked,
   as UIKit's does, its indicator outside the iPhone Duo's side bar and its content clear of
-  it. Padding around the scroller, a border or rounded corners on it, or a box around it
+  it. A box that does not scroll reaches the same way where it paints a plain background
+  colour (no background image, border, radius, shadow or material), does not clip its
+  overflow and is not drawn through a transform, filter, clip path or mask: its fill and
+  touches reach the side while its children stay where layout put them.
+  `-exact-safe-area-reach` sets the edges a box reaches on: `auto`, `none`, or edges such
+  as `top bottom`. Padding around the scroller, a border or rounded corners on it, or a box around it
   that clips keeps it in its own box. To draw its content's background or picture under
   the bar, opt the sides out (`-exact-safe-area="left right"` on the route) and inset the
   rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`, and the same on
