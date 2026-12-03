@@ -5065,7 +5065,11 @@ two nodes: give each screen its own (`list-error`, `detail-error`).
 Content taller than a native route needs a scroll container. An unpresented iOS
 route has a page viewport when its navigation root scrolls, preserving the root's
 scroll axes. Under native chrome, `resizes-visual` also supplies a page viewport
-that accommodates the keyboard without layout reflow. Otherwise put scrolling
+that accommodates the keyboard without layout reflow. On iOS that viewport shows
+the top edge effect of the list the bar follows, in the list's style: it shows
+only while the list is scrolled from its top, and a list that writes nothing
+leaves UIKit's automatic effect. A route node that sets its own edge effect
+stops this. Without a page viewport, put scrolling
 content in a `scroll` or `list` with
 `flex=1 min-height=0` right after its `header`. Use an outer `scroll` when a
 document contains smaller scrollers, so content outside them remains reachable.
