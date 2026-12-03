@@ -427,8 +427,11 @@ pub struct ButtonBadge {
 /// of it — a toolbar item, a tab, a menu row, a swipe action, a shortcut —
 /// read live from its direct children, a custom `button` (`Pressable`) and a
 /// native one (`ControlKind::Button`) alike. A `display: none` child is no
-/// part of it. An `aria-hidden` text is drawn, so it is in the face; leaving
-/// it out of a name is its reader's rule.
+/// part of it, and neither is a text, an image or a badge that `visibility`
+/// hides inside a custom button; a native button's children are read
+/// whatever their `visibility` (`NodeRef::shows_in_face`).
+/// An `aria-hidden` text is drawn, so it is in the face; leaving it out of a
+/// name is its reader's rule.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PressFace {
     /// Its first `text` child's text, processed by its effective `white-space`
@@ -970,6 +973,13 @@ impl Kernel {
     /// second style snapshot that a host could read from a different epoch.
     pub fn button_face_style(&self, view: ViewId) -> Option<crate::ButtonFaceStyle> {
         self.arena().button_face_style(self.arena().slot_of(view)?)
+    }
+
+    /// Whether AppKit places this button's title by its Mac menu row insets.
+    pub fn takes_mac_menu_inset(&self, view: crate::NodeKey) -> bool {
+        self.arena().resolve(view).is_some_and(|slot| {
+            self.arena().mac_menu_part(slot) == Some(crate::arena::alert::MacMenuPart::Button)
+        })
     }
 
     /// The option a select shows: the one whose value its `value` names;

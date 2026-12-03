@@ -583,13 +583,14 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   // The files edited since the last build, by path: only design files may
   // be a value-only edit.
   const edited = new Set(), appeared = new Set();
-  let seq = 1, saved = 0, again = false, timer = null, since = t0;
+  // `seq` counts the builds published: none while the first has failed.
+  let seq = error ? 0 : 1, saved = 0, written = 0, again = false, timer = null, since = t0;
   // `.exact/backend-origin`'s bytes when the last build began (null: none).
   const backendOf = () => { try { return readFileSync(resolve(app.dir, '.exact/backend-origin'), 'utf8'); } catch { return null; } };
   let backendSeen = backendOf();
   const pageEpoch = randomBytes(12).toString('hex');
   let publishedGeneration = !error && generationOf(dist);
-  const pending = new Map(); // seq -> the save it answers
+  const pending = new Map(); // the last reloads published, by seq: when the edit was written (a ctime since the last build began, else when seen), seen and published
   // The variant gallery (dev-gallery.mjs), started by its first page: told of each publication after it is out.
   const previewOptions = { app, root, appDist: dist, channel: () => forma?.channel, design: () => design?.digest ?? null, idleMs: Number(process.env.EXACT_DEV_GALLERY_IDLE_MS) || undefined,
     // (The reader's binary while it is fresh, asked without building it or the reader again; else no table yet.)
@@ -608,7 +609,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   const rebuild = async ({ force = false } = {}) => {
     // A burst a build already took (its timer still armed) is no edit.
     if (stopping || (!force && !edited.size)) return;
-    const at = saved, t = Date.now();
+    const t = Date.now(), at = edited.size ? saved : t, wrote = edited.size ? written : t;
     // A path that existed during the save and is gone by now (an editor's
     // or sed's temporary file) edited nothing; one already gone when its
     // event came (a deleted asset) is an edit.
@@ -781,9 +782,9 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
       const changedTokens = shaped ? next.tokens.filter((tk, i) => !same(tk, from.tokens[i])) : [];
       if (changedTokens.length) forma?.channel.broadcast(framed({ kind: 'forma-batch', structure: next.shape, base: from.digest, design: next.digest, tokens: changedTokens }));
       logicRevision = built.logic;
-      pending.set(++seq, at); publishedGeneration = generationOf(dist);
+      publishedGeneration = generationOf(dist);
       sayReady(`edit → plan ready ${Date.now() - at} ms (rebuilt in ${Date.now() - t} ms) · ${clients.size} page${clients.size === 1 ? '' : 's'} reloading`);
-      warn(built.warnings);
+      warn(built.warnings); pending.set(++seq, { written: wrote, seen: at, published: Date.now() }); while (pending.size > 8) pending.delete(pending.keys().next().value);
       push({ reload: seq, revision: logicRevision }); gallery.appChanged(); // after the app's reload is published
     }
     if (again) { again = false; rebuild(); }
@@ -839,7 +840,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     // A package's events are all edits: a link replaced by one to an older file is newer than nothing.
     if (fresh && name && !backendMoved && !movedSince(path, since)) return;
     if (isFrameOnly(name, path)) { if (name !== 'frames') frames.changed([path]); return; }
-    if (!timer) saved = Date.now();
+    if (!timer) written = saved = Date.now();
     edited.add(path);
     // A resident start that failed is tried again at the next request after
     // an edit: any, once it has exited; one to the app, which it builds
@@ -850,7 +851,8 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     stopYoungBuild();
     // Made since the last build began (a temporary), not an input it had:
     // only such a file gone again edited nothing.
-    try { if (statSync(path).birthtimeMs >= since) appeared.add(path); } catch { /* gone */ }
+    try { const info = statSync(path); if (info.ctimeMs >= since) written = Math.min(written, info.ctimeMs);
+      if (info.birthtimeMs >= since) appeared.add(path); } catch { /* gone */ }
     clearTimeout(timer);
     // An editor's save is one burst of events, well inside 5 ms; an event
     // after the build starts builds again (`again`).
@@ -952,6 +954,9 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   // stage 10 C) reloads afresh, so a reader still sees the new build.
   // A reload waits while text composes, a pointer is down or a drag is under way, then takes the newest build
   // (`replacementBoundary`).
+  // A stream names its loop in its event id, and a loop counts the builds it has published. Another loop's build is
+  // new whatever its number. A loop that has published none (0) leaves the page its document and ends a reload held
+  // for the loop before it.
   // A gallery page's (dev-gallery.mjs): its own stream, design and checkpoint routes, `page: 'gallery'`, no `navigate`.
   const client = (n, revision, { base = '/__dev', stream = '/__dev/page', page = null, key = page, epoch = pageEpoch, numbered = true } = {}) => `<script>(()=>{const fetch=globalThis.fetch.bind(globalThis),seq=${n},logicRevision=${JSON.stringify(revision)},es=new EventSource('${stream}');let reloading=false,latest;const boundary=globalThis.__exactDevReplacement=(${replacementBoundary.toString()})(${engagement.toString()});Promise.resolve().then(()=>ready()).then(()=>Object.assign(globalThis.exact,{replacementBoundary:boundary,devError:show}));
 let overlay;
@@ -982,7 +987,7 @@ const inspector=ready().then(()=>import('/__dev/inspect.js')).then(m=>{m.install
 let due=false;const moved=()=>{if(due||!ch.nonce)return;due=true;setTimeout(()=>{due=false;const b=facts();if(JSON.stringify(b)!==ch.told){ch.told=JSON.stringify(b);rep(b)}},0)},seen=new MutationObserver(moved);if(cp)ready().then(()=>{globalThis.exact.onAsked=moved});seen.observe(document.documentElement,{attributes:true,attributeFilter:['style','data-x-modes']});seen.observe(document.head,{childList:true,subtree:true,characterData:true});for(const k of['pushState','replaceState']){const w=history[k];history[k]=function(...a){const o=w.apply(this,a);moved();return o}}addEventListener('popstate',moved);addEventListener('hashchange',moved);
 const nav=m=>{liveQ=liveQ.then(async()=>{await ready();const mine=()=>m.stream===ch.nonce;if(!mine())return;const x=globalThis.exact,u=new URL(m.location,location.origin),to=u.pathname+u.search,no=d=>{if(mine())rep({kind:'unsupported',what:'navigate',detail:String(d).slice(0,1024),revision:m.seq})};if(u.origin!==location.origin||u.pathname.startsWith('//'))return no("the location is no path on this page's origin");const there=()=>history.state?.url===to||location.pathname+location.search===to,before=history.state?.url;try{if(!there()){const why=typeof x?.goTo==='function'?x.goTo(to):'this page has no router';if(why)return no(why)}for(let i=0;i<100&&!there()&&history.state?.url===before;i++)await new Promise(ok=>setTimeout(ok,10));if(mine()&&there()&&u.hash!==location.hash)history.replaceState(history.state,'',location.origin+location.pathname+location.search+u.hash)}catch(e){return no(String(e))}moved()}).catch(e=>console.error('exact dev:',e))};
 const pin=m=>{liveQ=liveQ.then(async()=>{await ready();const r=document.documentElement.style,p=m.pin,x=globalThis.exact,was=x.held;let rm=0;x.held=cp&&p?Object.fromEntries([['scheme',!!p.scheme],['rootFontSize',!!p.rootFontSize],...Object.keys(p.mode??{}).map(a=>['mode:'+a,true])]):null;ch.before??={fontSize:r.fontSize,hostFont:r.getPropertyValue('--exact-host-font-size'),mode:x?.modes?.read?.()??{}};const sh=document.getElementById('exact-dev-pin')??document.head.appendChild(Object.assign(document.createElement('style'),{id:'exact-dev-pin'}));const fx=document.querySelector('meta[name="color-scheme"]')?.content,sc=p?.scheme&&(cp||!['light','dark'].includes(fx))?p.scheme:null;sh.textContent=sc?':root{color-scheme:'+sc+(cp?'!important':'')+'}':'';if(cp)x.asked?.scheme?.apply();if((x.systemScheme??null)!==sc){x.systemScheme=sc;dispatchEvent(new Event('resize'))}r.removeProperty('font-size');if(cp&&p?.rootFontSize)r.setProperty('font-size',p.rootFontSize+'px','important');else r.fontSize=p?.rootFontSize?p.rootFontSize+'px':ch.before.fontSize;if(p?.rootFontSize)r.setProperty('--exact-host-font-size',r.fontSize);else if(ch.before.hostFont)r.setProperty('--exact-host-font-size',ch.before.hostFont);else r.removeProperty('--exact-host-font-size');const last=ch.pin?.mode??{},back=Object.fromEntries(Object.entries(ch.before.mode??{}).filter(([a])=>a in last&&!(a in(p?.mode??{}))&&!(cp&&x.asked?.['mode:'+a]))),mode=Object.entries(p?(cp?{...back,...(p.mode??{})}:{...ch.before.mode,...(p.mode??{})}):back);if(mode.length&&x?.modes?.set){const why=x.modes.set(mode);if(why){rm=1;rep({kind:'unsupported',what:'pin.mode',detail:why,revision:m.revision});if(!cp)x.modes.set(Object.entries(ch.before.mode));if(x.held){for(const k of Object.keys(x.held))if(k.startsWith('mode:'))delete x.held[k];for(const [k,on]of Object.entries(was??{}))if(on&&k.startsWith('mode:'))x.held[k]=true}}dispatchEvent(new Event('resize'))}if(p?.contrast)rep({kind:'unsupported',what:'pin.contrast',detail:"a web page cannot pin the browser's contrast",revision:m.revision});for(const [f,on]of Object.entries(was??{}))if(on&&!x.held?.[f])x.asked?.[f]?.apply();if(!p)ch.before=null;ch.pin=p?(cp&&rm?{...p,mode:last}:p):null;ch.revision=m.revision;status()}).catch(e=>console.error('exact dev:',e))};
-es.addEventListener('error',()=>am?.then(a=>a.reset()));es.onmessage=e=>{const m=JSON.parse(e.data);if(m.reload>seq)latest=m;if('attach' in m&&m.attach!==at){at=window===parent&&!admission?m.attach:null;am?.then(a=>a.reset())}if(String(m.kind).startsWith('attach-')){if(at)attacher().then(a=>a.frame(m));return}if(m.kind==='forma-batch'||m.kind==='forma-snapshot'){live(m);return}if(m.kind==='pin'){pin(m);return}if(m.kind==='navigate'){m.stream=ch.nonce;nav(m);return}if(m.kind==='inspect'||m.kind==='outline'||m.kind==='hold'){m.stream=ch.nonce;inspector.then(i=>i.frame(m)).catch(e=>rep({kind:'unsupported',what:m.kind,detail:String(e)}));return}if(m.nonce&&m.nonce!==ch.nonce){const n=ch.nonce=m.nonce;ch.owns=e.lastEventId==='${epoch}';ch.registered=ready().then(async()=>{const id=await bid,got=await post(n,{kind:'register',id,host:'web-js',capabilities:${page ? `['pin','inspect','copies','hold'],page:'${page}'` : "['pin','inspect','copies','hold','navigate']"},plan:null,planDigest:globalThis.exact?.plan??null,design:globalThis.exact?.designDigest??null}),ok=got.ok;if(!ok)console.warn('exact dev: the dev loop refused the register of this page ('+got.status+'), so no tool sees it');if(ok&&window!==parent)parent.postMessage({type:'exact-build',id},'*');return ok}).catch(e=>{console.warn('exact dev: this page could not register with the dev loop, so no tool sees it: '+e);return false});status()}if(m.error!==undefined)show(m.error);if(m.reload>seq&&!reloading)reload()};
+es.addEventListener('error',()=>am?.then(a=>a.reset()));es.onmessage=e=>{const m=JSON.parse(e.data),other=!!e.lastEventId&&e.lastEventId!=='${epoch}',newer=m.reload>(other?0:seq);if(newer)latest=m;else if(other&&m.reload===0)latest=null;if('attach' in m&&m.attach!==at){at=window===parent&&!admission?m.attach:null;am?.then(a=>a.reset())}if(String(m.kind).startsWith('attach-')){if(at)attacher().then(a=>a.frame(m));return}if(m.kind==='forma-batch'||m.kind==='forma-snapshot'){live(m);return}if(m.kind==='pin'){pin(m);return}if(m.kind==='navigate'){m.stream=ch.nonce;nav(m);return}if(m.kind==='inspect'||m.kind==='outline'||m.kind==='hold'){m.stream=ch.nonce;inspector.then(i=>i.frame(m)).catch(e=>rep({kind:'unsupported',what:m.kind,detail:String(e)}));return}if(m.nonce&&m.nonce!==ch.nonce){const n=ch.nonce=m.nonce;ch.owns=e.lastEventId==='${epoch}';ch.registered=ready().then(async()=>{const id=await bid,got=await post(n,{kind:'register',id,host:'web-js',capabilities:${page ? `['pin','inspect','copies','hold'],page:'${page}'` : "['pin','inspect','copies','hold','navigate']"},plan:null,planDigest:globalThis.exact?.plan??null,design:globalThis.exact?.designDigest??null}),ok=got.ok;if(!ok)console.warn('exact dev: the dev loop refused the register of this page ('+got.status+'), so no tool sees it');if(ok&&window!==parent)parent.postMessage({type:'exact-build',id},'*');return ok}).catch(e=>{console.warn('exact dev: this page could not register with the dev loop, so no tool sees it: '+e);return false});status()}if(m.error!==undefined)show(m.error);if(newer&&!reloading)reload()};
 // The back-forward cache kept this document: a reload its leaving abandoned runs now.
 addEventListener('pageshow',e=>{if(e.persisted&&latest&&!reloading)reload()});
 const reload=()=>{reloading=true;if(!globalThis.exact){location.reload();return}ready().then(async()=>{let m;
@@ -992,7 +997,7 @@ for(;;){
   boundary.thaw();
   const clear=boundary.wait();
   if(boundary.pending)console.info('exact dev reload: held',boundary.pending);
-  if(!await clear){reloading=false;return}
+  if(!await clear||!latest){reloading=false;return}
   boundary.freeze();
   m=latest;
   const logic=m.revision!==logicRevision,checkpoint=capture(logic),state=stable(checkpoint),id=crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -1265,11 +1270,12 @@ for(;;){
       return;
     }
     if (url.pathname === '/__dev/reloaded') {
-      const n = Number(url.searchParams.get('seq')), at = pending.get(n);
-      if (at) {
-        const total = Number(url.searchParams.get('at')) - at;
-        console.log(`  → page: runtime up ${url.searchParams.get('boot')} ms after its script; edit → first frame in the DOM ${total} ms (budget ${budget}: a rebuild and a reload)`);
-        console.log(`reloaded seq=${n} total_ms=${total}`);
+      const n = Number(url.searchParams.get('seq')), edit = pending.get(n), at = Number(url.searchParams.get('at'));
+      if (edit?.seen && at) {
+        const total = Math.round(at - edit.written), watch = Math.round(edit.seen - edit.written);
+        const build = edit.published - edit.seen, reload = at - edit.published;
+        console.log(`  → page: runtime up ${url.searchParams.get('boot')} ms after its script; edit → first frame in the DOM ${total} ms: the watcher ${watch} ms, the rebuild ${build} ms, the reload ${reload} ms (budget ${budget})`);
+        console.log(`reloaded seq=${n} total_ms=${total} seen_at=${edit.seen} published_at=${edit.published}`);
       }
       res.writeHead(204); res.end(); return;
     }

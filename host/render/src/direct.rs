@@ -121,6 +121,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             paints_boot.then_some(&mut on_boot as &mut dyn FnMut(&mut _)),
             None,
             defer_media,
+            Ids::Any,
         )?
     };
     let tree = match page.runner.document_tree() {
@@ -250,7 +251,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
         &digest,
         activate,
         &wake,
-        &checkpoint,
+        (&state.location, &checkpoint),
         checkpoints,
     );
     let to = boot.as_ref().map(|boot| boot.to(&document.controls));

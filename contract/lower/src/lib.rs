@@ -24,7 +24,7 @@ mod aspect_fit;
 mod atoms;
 mod box_transform;
 mod bundled;
-pub use bundled::image_svg_paths;
+pub use bundled::{image_svg_paths, image_svg_paths_from_view};
 mod buttons;
 mod cells;
 mod class;
@@ -150,7 +150,7 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, RegionKind, StacksId,
     TypeKind, TypesId, Value,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 /// A test's file or directory, removed when dropped (on a panic too).
@@ -199,7 +199,7 @@ pub(crate) struct Lowerer<'a> {
     source_places: Option<&'a contract_syntax::Expanded>,
     /// The app's theme, resolved (LLP 1095 D4).
     pub theme: Vec<theme::ThemeEntry>,
-    var_tokens: var_tokens::FileTokens<'a>,
+    var_tokens: &'a var_tokens::FileTokens<'a>,
     sites: Option<Sites>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
@@ -238,6 +238,8 @@ pub(crate) struct Lowerer<'a> {
     /// index, with the scope in force inside it: what a lifted child state
     /// owned by that arm is initialized in (LLP 1017 P4c).
     pub arm_scopes: BTreeMap<(u32, u8), (exact_plan::ArmsId, Scope)>,
+    /// The arms that own a lifted declaration (`prune::declaration_arms`).
+    declaration_arms: HashSet<(u32, u8)>,
     /// Every generic and declared family name to its stack id.
     pub font_stacks: BTreeMap<String, StacksId>,
     /// Declared families, for the literal weight/style synthesis diagnostic.
@@ -343,7 +345,7 @@ pub fn lower(
 /// appearance decisions. Every row's grammar is linked (LLP 1053.000 §2).
 pub fn lower_all(
     checked: &Checked<'_>,
-    analysis: &Analysis,
+    _analysis: &Analysis,
     asset_root: Option<&Path>,
     output: impl Into<SourceOutput>,
     profile: Profile,
@@ -358,6 +360,9 @@ pub fn lower_all(
             span: checked.expanded.root.span,
         }]);
     }
+    let mut var_tokens = var_tokens::FileTokens::new(checked.file);
+    let (carried, fallbacks) = var_tokens::carry(checked, &mut var_tokens);
+    let checked = carried.as_ref().unwrap_or(checked);
     let pruned = prune::prune_checked(checked);
     let lifted = panels::lift_checked(checked, pruned);
     let checked = lifted.as_ref().unwrap_or(checked);
@@ -372,7 +377,7 @@ pub fn lower_all(
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked,
-        analysis,
+        &var_tokens,
         asset_root,
         output,
         profile,
@@ -380,9 +385,11 @@ pub fn lower_all(
     );
     asset_errors.extend(routes::placed(checked, &mut notes));
     if let Some((selection, out)) = warned {
+        notes.extend(var_tokens::fallback_warning(&fallbacks));
         // Lowering's refusals hold the placement warning (`warnings::with_text_styles`)
         out.extend(warnings::with_text_styles(
             checked,
+            &var_tokens,
             &text_styles,
             result.is_err(),
             notes,
@@ -407,7 +414,7 @@ pub fn lower_all(
 
 fn lower_with_sites(
     checked: &Checked<'_>,
-    _analysis: &Analysis,
+    var_tokens: &var_tokens::FileTokens<'_>,
     asset_root: Option<&Path>,
     output: SourceOutput,
     profile: Profile,
@@ -432,7 +439,7 @@ fn lower_with_sites(
         b: nodes::builder(source_places),
         source_places,
         theme: Vec::new(),
-        var_tokens: var_tokens::FileTokens::new(file),
+        var_tokens,
         sites: (output == SourceOutput::Mapped).then(|| Sites::declared(ex)),
         text_styles,
         types,
@@ -485,6 +492,7 @@ fn lower_with_sites(
         bar_context: false,
         host_transforms: Default::default(),
         arm_scopes: BTreeMap::new(),
+        declaration_arms: prune::declaration_arms(ex),
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),
         font_files: Vec::new(),
@@ -1133,7 +1141,7 @@ impl<'a> Lowerer<'a> {
         if matches!(target, tags::AttrTarget::Styles([])) {
             return Ok(());
         }
-        crate::var_tokens::carried(a, &self.var_tokens)?;
+        crate::var_tokens::carried(a, self.var_tokens)?;
         // @ref LLP 1021 §5.3, LLP 1133.025 D11 item 4 — stable menu ids,
         // never localized titles.
         if a.name == "-exact-menu" {

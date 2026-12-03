@@ -61,6 +61,7 @@ mod visibility;
 pub(crate) use visibility::paints;
 #[cfg(test)]
 pub(crate) use visibility::revealed;
+mod ground;
 pub(crate) mod look;
 pub use look::page_color;
 pub(crate) mod material;
@@ -321,7 +322,7 @@ pub struct PaintedBox {
     /// The scroll offset for a scroll container.
     pub scroll: Option<(f32, f32)>,
     /// A claimed scroller's claim as this picture painted it (LLP 1123 D14).
-    pub(crate) claim: Option<crate::safe_area::ScrollClaim>,
+    pub(crate) claim: Option<Box<crate::safe_area::ScrollClaim>>,
     /// Generic pointer eligibility of this painted scene, including inheritance.
     pub(crate) pointer_hit: bool,
     /// Whether the node showed: by its `visibility` or a ghost's reveal, and
@@ -330,10 +331,10 @@ pub struct PaintedBox {
     /// Rounded box or control face in local space, used for scrollbar coverage.
     rounded_border: Option<Rc<exact_kernel::svg::Path>>,
     shape_clips: Vec<shape::HitClip>,
-    projective: Option<ProjectiveHit>,
+    projective: Option<Box<ProjectiveHit>>,
     affine: Option<(Transform, Rect4)>,
-    unpress: Transform,
-    hit: Option<presented::HitGeometry>,
+    unpress: Option<Box<Transform>>,
+    hit: Option<Box<presented::HitGeometry>>,
 }
 
 mod frame;
@@ -353,6 +354,8 @@ pub struct Painter {
     pub(crate) gpu_canvases: std::collections::BTreeMap<ViewId, bool>,
     pub(crate) media: native::Media,
     boxless_native: Option<Vec<ViewId>>,
+    /// Roots whose players belong to a separate pass of the enclosing painter.
+    apart_pass_roots: Vec<ViewId>,
     pub(crate) alerts: Vec<alert::Picture>,
     markers: HashMap<ViewId, HashMap<ViewId, String>>,
     /// Shared with the kernel measurer.
@@ -394,6 +397,7 @@ pub struct Painter {
     cpu_ms: Option<f64>,
     /// What a reorder lifts: a row in its list, or a ghost over everything.
     pub(crate) lift: Lift,
+    rows_ghost: Option<exact_kernel::NodeKey>,
     pub(crate) shared: SharedState,
     // Accepted owners retain their paragraph leases while a subsequent backend frame fails.
     accepted_text: Rc<BTreeMap<exact_kernel::NodeKey, Rc<Paragraph>>>,
@@ -468,6 +472,10 @@ pub struct Painter {
 
 struct Walk<'a, 'b> {
     scene: &'b Scene<'a>,
+    /// The scheme this walk starts in and the page colour under its roots
+    /// (`ground.rs`).
+    frame_dark: bool,
+    frame_background: [u8; 4],
     /// Offscreen boxes can cover the frame's scrollbars too.
     scrollbar_cover: bool,
     scroll_grids: Vec<(ViewId, Option<f32>)>,
@@ -489,6 +497,8 @@ struct Walk<'a, 'b> {
     dialog: Option<ViewId>,
     fixed: fixed::FixedWalk,
     native_passes: native::Passes,
+    /// In a visit whose audio and module views another walk of the frame names.
+    discard_players: bool,
 }
 
 impl Painter {
@@ -520,6 +530,7 @@ impl Painter {
             gpu_canvases: Default::default(),
             media: Default::default(),
             boxless_native: None,
+            apart_pass_roots: Vec::new(),
             markers: HashMap::new(),
             text,
             scale,
@@ -538,6 +549,7 @@ impl Painter {
             ranks: Rc::default(),
             accepted_text: Rc::default(),
             lift: Lift::default(),
+            rows_ghost: None,
             shared: SharedState::default(),
             region_picture: None,
             region_motion: 0,
@@ -717,7 +729,8 @@ impl Painter {
         let _trace = exact_ink::device::apple::Trace::new(c"paint walk");
         let started = std::time::Instant::now();
         self.viewport = viewport;
-        self.backend.page(page_color(self.dark));
+        let frame_background = page_color(self.dark);
+        self.backend.page(frame_background);
         let partial = if let Some(previous) = self.damage.pixels.as_ref().filter(|_| {
             self.output.rotation == exact_ink::Rotation::R0
                 && !self.damage.next.is_empty()
@@ -758,6 +771,8 @@ impl Painter {
         self.backend.shared_frame(&self.shared);
         let mut walk = Walk {
             scene,
+            frame_dark: self.dark,
+            frame_background,
             scrollbar_cover: self.scrollbars.enabled,
             scroll_grids: grid::page_scroll_grid(self.grid()),
             hit_space: None,
@@ -773,10 +788,12 @@ impl Painter {
             dialog: None,
             fixed: Default::default(),
             native_passes: Default::default(),
+            discard_players: false,
         };
         walk.fixed.push_viewport();
         let old_bars = std::mem::take(&mut self.scrollbars.bars);
         self.held_media(scene.kernel);
+        self.invalidate_ghost_rows(scene.kernel);
         self.rows_begin(&walk);
         let kept = self.kept_places(&walk, None, scene.roots);
         let page = self.drawn_scroll(scene.page);
@@ -858,6 +875,24 @@ impl Painter {
         offset: PaintOffset,
         clip_rect: Option<Rect4>,
     ) {
+        let ghosted = self.ghost_walks_wrapper(walk, id) && walk.reveal != Some(id);
+        let separate = self.apart_pass_roots.contains(&id);
+        if separate {
+            self.note_native_pass(walk, id, false);
+        }
+        self.with_discarded_players(walk, ghosted || separate, |painter, walk| {
+            painter.node_content_inner(walk, id, ts, offset, clip_rect);
+        });
+    }
+
+    fn node_content_inner(
+        &mut self,
+        walk: &mut Walk<'_, '_>,
+        id: ViewId,
+        ts: Transform,
+        offset: PaintOffset,
+        clip_rect: Option<Rect4>,
+    ) {
         if self.placed(walk, id, ts, offset, clip_rect) {
             self.row_refuse();
             return;
@@ -888,6 +923,7 @@ impl Painter {
         let _accent = accent_scope(&node);
         let mut p = (walk.scene.presented)(id);
         self.symbol_effect(&node, &mut p);
+        self.owner_canvas(walk, &node, &p, ts, offset);
         self.row_node(walk, &node, &p);
         // @ref LLP 1077 D8 — turned or moved in space: painted apart, warped.
         if self.spatial(walk, &node, &p, ts, offset, clip_rect) {
@@ -970,29 +1006,29 @@ impl Painter {
                     ts,
                     self.scale,
                 ));
-                presented::HitGeometry {
+                Box::new(presented::HitGeometry {
                     shape_clips: Vec::new(),
                     rect: bbox(hit_ts, reached),
                     clip: hit_clip,
                     affine: Some((hit_ts, reached)),
                     projective: None,
-                }
+                })
             }),
-            unpress: if p.press == 1. {
-                Transform::identity()
-            } else {
+            unpress: (p.press != 1.).then(|| {
                 let rect = (x, y, w, h);
                 let mut base = hit_p;
                 base.press = 1.;
                 base.press_translate = [0.; 4];
-                space::inverse_affine(hit_p.transform(rect, origin))
-                    .map(|inverse| inverse.pre_concat(base.transform(rect, origin)))
-                    .unwrap_or_default()
-            },
+                Box::new(
+                    space::inverse_affine(hit_p.transform(rect, origin))
+                        .map(|inverse| inverse.pre_concat(base.transform(rect, origin)))
+                        .unwrap_or_default(),
+                )
+            }),
             rect: bbox(ts, (x, y, w, h)),
             clip: clip_rect,
             scroll: scrolls.then(|| walk.scene.scroll.get(&id).copied().unwrap_or((0.0, 0.0))),
-            claim: p.scroll,
+            claim: p.scroll.map(Box::new),
         });
         let opacity = if layer.opacity() {
             1.0
@@ -1083,8 +1119,11 @@ impl Painter {
             .presented(&shown.colors)
             .states(node, shown, self.dark)
             .grouped(walk, node.id, self.dark);
-        self.split_row(node, &mut paint);
-        if self.bare(node) {
+        if let Some(color) = split::row_background(self.split.as_ref(), node, self.dark) {
+            paint.background = color;
+        }
+        let owner_canvas = self.suppresses_owner_background(walk.scene.kernel, node);
+        if self.stage.bare(node) || owner_canvas {
             paint.background = [0; 4];
         }
         self.clipped = Some((node.id, paint.background));
@@ -1103,8 +1142,8 @@ impl Painter {
         self.flight_geometry(node, &mut surface);
         // A text node still walks its runs so a visible inline paints.
         if paints_self {
-            // A colour-only extension stands in for the band's bleed (LLP 1123 D13)
-            surface.bleed = match shown.extension == [0.0; 4] {
+            // A colour-only extension or D3 owner canvas stands in for the band's bleed (LLP 1123 D3, D13)
+            surface.bleed = match shown.extension == [0.0; 4] && !owner_canvas {
                 true => self.bleed(walk.scene.kernel, node.id, &surface.outer, ts),
                 false => [0.0; 4],
             };
@@ -1152,7 +1191,10 @@ impl Painter {
         let clip = field::overflow_clip(&port, paint.widths, (ox, oy));
         let mut cover = surface.outer;
         match node.node_type {
-            NodeType::Video if native::is_audio(node) && (content.2 <= 0.0 || content.3 <= 0.0) => {
+            NodeType::Video
+                if native::is_audio(node)
+                    && (!paints_self || content.2 <= 0.0 || content.3 <= 0.0) =>
+            {
                 self.record_boxless_audio(node);
             }
             NodeType::Text => {
@@ -1293,16 +1335,7 @@ impl Painter {
             {
                 self.file_control(node, content, ts);
             }
-            NodeType::Control => {
-                let held = walk.scene.controls.get(&node.id).copied();
-                let hovered = self.feedback.0 == Some(node.id);
-                let backend = self.backend.as_mut();
-                control::paint(
-                    backend, node, content, ts, self.dark, held, hovered, self.scale,
-                );
-                let focused = walk.scene.focus == Some(node.id);
-                self.mark_ripple(node, content, held, focused, ts);
-            }
+            NodeType::Control => self.mark_control(walk, node, content, ts),
             _ => {}
         }
         if walk.scrollbar_cover {

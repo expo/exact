@@ -24,6 +24,7 @@ import { backendOriginSelection, literalBackendOrigin, selectBackendOrigin } fro
 import { besidePattern } from '../host/web/beside.mjs';
 import { chooseSimulator, phone, simulatorLaunch, simulatorTempDirectory } from '../host/apple/devices.mjs';
 import { androidDevice } from './agent-android.mjs';
+import { findLinuxBin } from './app-shells.mjs';
 import { bakeOutput, gpuModules, linuxBinary, moduleDirectory, pendingBuildInputs, readBuilds, resolveApp, windowsFile, shaderWatchRoots, webDist } from './app.mjs';
 import { directoryInputSnapshot, missingInputChanges, outputRoots, packageTests, sameWatchedDirectory, sameWatchedFile, watchedTree, watchLinkTrace, watchOutput } from './cargo-dep-info.mjs';
 import { HOST_CRATES } from './cargo-check.mjs';
@@ -743,14 +744,14 @@ export function depInfoInputs(bin, info = `${bin}.d`, base = process.cwd()) {
   return line.slice(line.indexOf(': ') + 2).split(/(?<!\\) /).filter(Boolean).map(p => resolve(base, p.replace(/\\ /g, ' ')));
 }
 
-// A build script's output (`…/build/<pkg>/out/…`) is rewritten whenever another
+// A build script's output (`…/build/<pkg>/<hash>/out/…`) is rewritten whenever another
 // build reruns that script with other variables (the web build does, for its
 // render pass) without its sources changing; those sources are in the dep-info
 // themselves, so they, not the output, decide. A bake made before Cargo for a
 // linked plan (`….baked/`, scripts/linked-plan.mjs) names its own in its record,
 // and so decides for the copy of it Cargo compiles (`bake-compiled/<digest>/`,
 // `compiledBakeDir`), which the first build of those bytes writes after its start.
-const GENERATED = /\/build\/[^/]+\/out\/|\.baked\/|\/bake-compiled\/[0-9a-f]+\//;
+const GENERATED = /\/build\/[^/]+\/[0-9a-f]{16}\/out\/|\.baked\/|\/bake-compiled\/[0-9a-f]+\//;
 // Bare dep-info records optional directories even while absent and carries no
 // entry types. A receipt's inventory distinguishes a deleted extensionless file.
 const DIRECTORY_WATCH = /\/[^./]+$/;
@@ -874,9 +875,16 @@ function packagedProductChanges(build, directory, app) {
 
 /** The plans a development bake of this app left a source map beside (LLP 1012.001.000 D6), as `sourceMapReader` locators: the Linux binary's own (its dep-info names the plan in OUT_DIR) and each platform's in the bake output (Apple, web). Which one describes the running plan is the reply's digest's to say. */
 export function bakedPlans(linuxBin, bakeDir) {
-  const out = depInfoInputs(linuxBin).filter(p => /[\\/]out[\\/]app\.plan$/.test(p));
+  const out = linuxBin ? depInfoInputs(linuxBin).filter(p => /[\\/]out[\\/]app\.plan$/.test(p)) : [];
   try { for (const f of readdirSync(bakeDir)) if (f.endsWith('.plan.map.json')) out.push(resolve(bakeDir, f.slice(0, -'.map.json'.length))); } catch {}
   return out.filter(p => existsSync(p + '.map.json'));
+}
+
+/** The Linux binary `bakedPlans` reads, or null for an app with no Linux host: a drive of another host still finds that host's maps. */
+export function linuxPlanBinary(a, env = process.env) {
+  if (env.EXACT_LINUX_BIN !== undefined) return env.EXACT_LINUX_BIN;
+  const bin = findLinuxBin(a);
+  return bin === null ? null : linuxBinary(a, bin);
 }
 
 /** Where a trace's source map may be (LLP 1079 D5), when it carries none:
@@ -887,7 +895,7 @@ export function traceLocators(appName) {
   try {
     const a = resolveApp(appName);
     if (a.outside) out.push(resolve(webDist(a), 'app.plan'));
-    out.push(...bakedPlans(process.env.EXACT_LINUX_BIN ?? linuxBinary(a), bakeOutput(a)));
+    out.push(...bakedPlans(linuxPlanBinary(a), bakeOutput(a)));
   } catch {}
   return out;
 }

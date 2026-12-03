@@ -983,7 +983,7 @@ test('lock says when the GPU module links a wasm-bindgen the CLI refuses, and wh
   const write = (file, text) => { mkdirSync(dirname(resolve(dir, file)), { recursive: true }); writeFileSync(resolve(dir, file), text); };
   const run = () => spawnSync(process.execPath, [resolve(import.meta.dir, 'app-cli.mjs'), '--lock', dir], { encoding: 'utf8' });
   const held = () => Bun.TOML.parse(readFileSync(lock, 'utf8')).package.filter((p) => p.name === 'wasm-bindgen').map((p) => p.version);
-  const pin = Bun.TOML.parse(readFileSync(resolve(import.meta.dir, '../game/Cargo.toml'), 'utf8')).workspace.dependencies['wasm-bindgen'].replace(/^=/, '');
+  const pin = Bun.TOML.parse(readFileSync(resolve(import.meta.dir, '../game/Cargo.toml'), 'utf8')).workspace.metadata['sdk-dependencies']['wasm-bindgen'].replace(/^=/, '');
   const crate = (name, deps = '') => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n\n[target.'cfg(target_arch = "wasm32")'.dependencies]\n${deps}`;
   try {
     mkdirSync(dir); pinned(dir);
@@ -1424,8 +1424,8 @@ test('rust.data generates host crates over the data crate, composed with app.ts 
     assert.equal(ensureShells(dir).wrote, true);
     assert.match(read('web/build.rs'), /let source = \|\| -> pins_data::Pins \{ pins_data::Pins::new\(3\) \};\n\s*let rust = exact_js_bake::named!\(pins_data::Pins, source\(\)\);\n\s*exact_js_bake::build_beside\([^]*&rust,\n\s*exact_js_bake::hands_out_work!\(rust\),\n\s*pins_data::RUST_SOURCES,/);
     assert.match(read('apple/src/lib.rs'), /exact_data::Mixed::new\([^]*TYPESCRIPT_SOURCES,\n\s*pins_data::RUST_SOURCES,/);
-    // A data crate that names no app takes the module's identity, which `Mixed` requires both sides to share.
-    for (const [file, expr] of [['web/build.rs', 'source()'], ['apple/src/lib.rs', 'pins_data::Pins::new(3)']]) assert.match(read(file), new RegExp(`Placed::new\\(${expr.replace(/[()]/g, '\\$&')}, [^)]+\\)\\.named\\(&app\\)`));
+    // The data crate takes the module's identity when it names none or, under a variant, the base the bake gives.
+    for (const [file, named] of [['web/build.rs', '(&app, base)'], ['apple/src/lib.rs', '(&app, APP_BASE)'], ['apple/src/lib.rs', '(app, APP_BASE)']]) assert.ok(read(file).includes(`.named${named}`), file);
     assert.match(read('linux/Cargo.toml'), /^exact-js = /m);
     // Without rust.data, the module member goes with it.
     writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest, null, 2));

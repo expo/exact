@@ -17,6 +17,7 @@ pub(crate) use refused::Refused;
 
 use crate::resolve::{resolve, Origin};
 use crate::CompileError;
+use contract_lower::motion;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope};
 use contract_syntax::{File, NameSpans, Span, UseDecl, UseName};
 use std::{
@@ -59,7 +60,7 @@ pub(crate) struct Sources {
     pub(crate) texts: Vec<std::sync::Arc<str>>,
     /// The literals a motion token was written into, or that a component's
     /// argument names one in (LLP 1121 D3): what `uses` reports for one.
-    pub(crate) motion: Vec<contract_lower::motion::Site>,
+    pub(crate) motion: Vec<motion::Site>,
     /// Each `var()` whose fallback the loader dropped (LLP 1153 D6): one
     /// warning says them.
     pub(crate) var_fallbacks: Vec<(Span, String)>,
@@ -296,7 +297,7 @@ impl Loader<'_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        self.motion = contract_lower::motion::tokens(
+        self.motion = motion::tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
@@ -599,6 +600,7 @@ pub(crate) fn graph_base(
     src: &str,
     app_root: &Path,
     frame: Option<&Path>,
+    image_paths: impl FnOnce(&File) -> Vec<String>,
 ) -> GraphBase {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut loader = Loader::new(app_root, path, root_key.clone(), src, &root_key);
@@ -627,9 +629,7 @@ pub(crate) fn graph_base(
         Err(all) => all,
         Ok(()) if loader.refused.errors.is_empty() => loader
             .scope()
-            .map(|(file, _)| {
-                images = contract_lower::image_svg_paths(&file);
-            })
+            .map(|(file, _)| images = image_paths(&file))
             .err()
             .unwrap_or_default(),
         Ok(()) => Vec::new(),
@@ -941,7 +941,7 @@ impl Loader<'_> {
         if self.units.len() == 1 {
             let mut file = self.units.pop().unwrap().file;
             self.vars(&mut file);
-            self.sources.motion = contract_lower::motion::substitute(&mut file, &self.motion);
+            self.sources.motion = motion::substitute(&mut file, &self.motion, self.vars.as_ref());
             contract_syntax::resolve_clock_timelines(&mut file).map_err(|e| vec![e.into()])?;
             file.uses.clear();
             return Ok((file, vec![Scope::default()]));
@@ -1033,7 +1033,7 @@ impl Loader<'_> {
         let mut units = std::mem::take(&mut self.units);
         for unit in units.iter_mut() {
             self.vars(&mut unit.file);
-            let sites = contract_lower::motion::substitute(&mut unit.file, &motion);
+            let sites = motion::substitute(&mut unit.file, &motion, self.vars.as_ref());
             self.sources.motion.extend(sites);
         }
         self.units = units;
@@ -1289,10 +1289,10 @@ impl Loader<'_> {
         let mut files: Vec<File> = self.units.drain(..).map(|unit| unit.file).collect();
         let mut names = NameSpans::default();
         for file in &mut files {
-            names.names.extend(std::mem::take(&mut file.names.names));
-            names
-                .sources
-                .extend(std::mem::take(&mut file.names.sources));
+            let from = std::mem::take(&mut file.names);
+            names.names.extend(from.names);
+            names.sources.extend(from.sources);
+            names.written.extend(from.written);
         }
         let faces = |font: &contract_syntax::FontDecl| {
             let mut faces: Vec<_> = font

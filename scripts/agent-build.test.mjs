@@ -340,7 +340,7 @@ test('a Linux build without a backend record is told the build that writes one',
     await assert.rejects(openStdio({ host: 'linux', app: 'fixture-backend', onProcess: () => assert.fail('refusal must precede spawn') }),
       { message: 'the native build receipt has no backend origin; run bun scripts/build-linux.mjs fixture-backend before driving this app' });
     // What scripts/build-linux.mjs does once Cargo has linked: the record the bake's module names, bound to the executable.
-    const out = resolve(app.target, 'host-dev/build/fixture-backend-linux-0/out');
+    const out = resolve(app.target, 'host-dev/build/fixture-backend-linux/0123456789abcdef/out');
     write(relative(dir, resolve(out, 'app.module.json')), JSON.stringify({ backendOrigin: 'http://127.0.0.1:4400' }));
     write(relative(dir, `${bin}.d`), `${bin}: ${resolve(out, 'app.hbc')}\n`);
     recordBuiltSettings(bin, app);
@@ -795,7 +795,7 @@ test('a plan-only edit runs its bake on the existing build; any other edit, or a
     write('.exact/typescript-inputs.json',JSON.stringify({modules:['app.ts','lib/model.ts','lib/seed.json','lib/format.mjs','lib/digits.mjs'].map(file=>[file,resolve(dir,file)]),types:[['types.ts',resolve(dir,'types.ts')]]}));
     for (const file of ['app.contract', 'app.ts', 'types.ts', 'lib/model.ts', 'lib/seed.json', 'lib/format.mjs', 'lib/digits.mjs', 'scripts/export.mjs', 'server/index.ts', 'server/routes.ts', 'server/fixtures.json', 'app.json', 'exact.mjs']) stamp(file, -60);
     // The build: its receipt names the plan its build script baked, beside which is the module receipt it paired.
-    const target = 'aarch64-apple-ios-sim', out = resolve(app.target, target, 'host-dev/build/plan-log-apple-0123/out');
+    const target = 'aarch64-apple-ios-sim', out = resolve(app.target, target, 'host-dev/build/plan-log-apple/0123456789abcdef/out');
     const module = { version: 1, appId: 'com.exact.plan-log', grants: '', abi: 1, surfaces: {}, bytecodeVersion: 96 };
     mkdirSync(out, { recursive: true });
     writeFileSync(resolve(out, 'app.plan'), 'plan one');
@@ -1377,7 +1377,7 @@ for (const [form, dependencies, api, bundleApi = 30] of [
       ['other', '[dependencies]\nshared = { path = "../shared", features = ["js"] }'],
       ['macros', '[lib]\nproc-macro = true\n[dependencies]\nexact-js = { path = "../js" }']]) {
       mkdirSync(resolve(dir, name, 'src'), { recursive: true });
-      writeFileSync(resolve(dir, name, 'src/lib.rs'), '');
+      writeFileSync(resolve(dir, name, 'src', name === 'linux' ? 'main.rs' : 'lib.rs'), name === 'linux' ? 'fn main() {}\n' : '');
       if (deps !== null) writeFileSync(resolve(dir, name, 'Cargo.toml'), `[package]\nname = "${name === 'js' ? 'exact-js' : name}"\nversion = "0.1.0"\n${deps}\n`);
     }
     // Cargo resolves local fixture crates; the stand-in records the build without compiling them.
@@ -1385,7 +1385,7 @@ for (const [form, dependencies, api, bundleApi = 30] of [
     expect(metadata.status).toBe(0);
     writeFileSync(resolve(tools, 'rustup'), '#!/bin/sh\necho aarch64-linux-android\n', { mode: 0o755 });
     writeFileSync(resolve(tools, 'cargo'), `#!${process.execPath}
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 if (process.argv[2] === 'tree') {
   writeFileSync(${JSON.stringify(resolve(dir, 'tree-call'))}, JSON.stringify(process.argv.slice(2)));
@@ -1396,7 +1396,7 @@ if (process.argv[2] === 'metadata') {
   writeFileSync(${JSON.stringify(resolve(dir, 'metadata-call'))}, JSON.stringify(process.argv.slice(2)));
   console.log(${JSON.stringify(metadata.stdout)});
 }
-else writeFileSync(${JSON.stringify(resolve(dir, 'cargo-call'))}, JSON.stringify({ args: process.argv.slice(2), env: process.env }));
+else { writeFileSync(${JSON.stringify(resolve(dir, 'cargo-call'))}, JSON.stringify({ args: process.argv.slice(2), env: process.env })); mkdirSync(${JSON.stringify(resolve(dir, 'target/aarch64-linux-android/host-dev'))}, { recursive: true }); writeFileSync(${JSON.stringify(resolve(dir, 'target/aarch64-linux-android/host-dev', basename(dir) + '-linux'))}, ''); } // the build recorded, and the host a real one leaves
 `, { mode: 0o755 });
     const built = spawnSync(process.execPath, ['scripts/agent-android.mjs', 'build', dir], { encoding: 'utf8', env: {
       ...process.env, PATH: tools + delimiter + process.env.PATH, ANDROID_NDK_HOME: dir,

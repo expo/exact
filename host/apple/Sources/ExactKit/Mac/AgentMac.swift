@@ -584,12 +584,24 @@ extension Agent {
             contactTracksNative = contactButton != nil
             contactWindow = win
             contact = p
+            #if EXACT_INSPECT
+            // A native button tracks its own contact, and AppKit leaves it out of the region.
+            contactMovesWindow = button == nil && TitleBarAreaMac.windowServerMoves(win, at: toWindow(p))
+            #endif
             send(.leftMouseDown, p)
             return ["contact": Int(v.id), "phase": "down", "at": at(p), "delivery": "platform"]
         case "move":
             guard let from = contact else { return ["error": "no contact is down"] }
             let to = CGPoint(x: req["x"] as? Double ?? from.x + (req["dx"] as? Double ?? 0), y: req["y"] as? Double ?? from.y + (req["dy"] as? Double ?? 0))
             guard to.x.isFinite, to.y.isFinite else { return ["malformed": true, "error": "move needs finite coordinates"] }
+            #if EXACT_INSPECT
+            // The press ends as a person's does when the window moves under it; the contact stays down for its `up` or `cancel`.
+            if contactMovesWindow {
+                presenter.endPresses(in: contactWindow)
+                return ["refused": "window-drag",
+                        "error": "the contact went down under the window's title bar, where a person's drag moves the window and no node follows it. Put what takes a drag below the title bar"]
+            }
+            #endif
             let ms = max(0, req["ms"] as? Double ?? 0)
             if req["modifiers"] != nil { contactFlags = named }
             let steps = max(1, Int(ms / 16))
@@ -624,6 +636,7 @@ extension Agent {
             guard let p = contact else { return ["error": "no contact is down"] }
             contactClock += 1.0 / 60
             presenter.mouseLayoutPan.systemCancel()
+            presenter.endPresses(in: contactWindow) // the release below lands where the contact went down
             contactButton?.cancelHeldContact()
             // End AppKit's tracking loop outside the button's bounds.
             let release = contactTracksNative ? CGPoint(x: -10000, y: -10000) : p
@@ -663,6 +676,10 @@ extension Agent {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "NSAlert"] : ["error": "alert button #\(id) is unavailable"]
         }
         if let node = view(req), presenter.dialogs.blocks(node) { return ["error": "view \(node.id) is inert under the open modal dialog"] }
+        if req["phase"] == nil || req["phase"] as? String == "down",
+           let node = view(req), let button = presenter.toolbar.unseenButton(containing: node) {
+            return ["error": "bar item #\(button.id) is hidden by `visibility`: its bar shows no item to tap"]
+        }
         // A status item and the menu its tap opened are AppKit's (LLP 1133.025 §11).
         if !attached, req["phase"] == nil, req["wheel"] == nil, let node = view(req),
            let clicked = presenter.statusItems.agentClick(node) ?? presenter.statusItems.agentChoose(node) { return clicked }
@@ -909,11 +926,6 @@ extension Agent {
         }
         PartLanding.delivered = true
         PartLanding.point = p
-        #if EXACT_INSPECT
-        let windowDrag = TitleBarAreaMac.windowServerMoves(win, at: p) // read before the click changes anything
-        #else
-        let windowDrag = false
-        #endif
         for clicks in 1...count {
             let t = ProcessInfo.processInfo.systemUptime
             let eventNumber = AgentMouseRelease.nextEventNumber()
@@ -938,8 +950,6 @@ extension Agent {
             }
         }
         var reply: [String: Any] = ["tapped": Int(v.id), "at": at, "delivery": "platform"]
-        // A person's click there may move the window and reach no node (`TitleBarAreaMac.windowServerMoves`).
-        if windowDrag { reply["windowDrag"] = true }
         // Its middle reaches a control inside it: the click landed beside it.
         if let avoided { reply["avoided"] = ["middle": [Agent.r2(center.x), Agent.r2(center.y)], "pressing": avoided.pressing ?? NSNull(), "what": avoided.described] as [String: Any] }
         return reply
@@ -1270,7 +1280,8 @@ extension Agent {
         presenter.canvas2d.waitForReplays()
         guard let path = req["path"] as? String else { return ["malformed": true, "error": "screenshot needs a path"] }
         if req["window"] as? String == "pictureinpicture" { return MediaLink.pictureShot?(self, path, (req["id"] as? NSNumber)?.uint32Value) ?? ["error": "picture in picture is not linked"] } // LLP 1042 §9.1
-        let v = presenter.navigation.stackSplit.agentRoot
+        let split = presenter.navigation.stackSplit
+        let v = split.agentRoot
         if req["window"] as? Bool == true {
             // The window server's picture of this window, with canvas pixels
             // supplied by their readbacks below. A process may read
@@ -1316,8 +1327,8 @@ extension Agent {
         } else {
             picture = Capture.withGuests(of: [session]) { Capture.picture(of: v, flipped: v.isFlipped) }
         }
-        let area = presenter.navigation.stackSplit.agentCaptureArea
-        if presenter.navigation.stackSplit.active || presenter.navigation.stackSplit.hasInspector, let full = picture, let image = full.cgImage {
+        let area = split.agentCaptureArea
+        if split.agentSpansWindow, let full = picture, let image = full.cgImage {
             let scale = CGFloat(full.pixelsWide) / v.bounds.width
             picture = image.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))).map(NSBitmapImageRep.init(cgImage:))
             picture?.size = area.size
@@ -1332,7 +1343,23 @@ extension Agent {
         if let captureNote { r["note"] = captureNote }
         // This is the viewport's own drawing: a dialog's sheet and AppKit's popover are other windows (LLP 1115.002 D7).
         let apart = presenter.sheets(on: v.window).map { String(describing: Swift.type(of: $0)) } + presenter.menus.windowed.map { _ in "NSPopover" }
-        if !apart.isEmpty { r["notShown"] = ["windows": apart, "see": "screenshot <png> window"] as [String: Any] }
+        var notShown: [String: Any] = [:]
+        if !apart.isEmpty { notShown["windows"] = apart }
+        // And what lies left of the page's edge, where the picture starts: the part of a full-screen route's
+        // cover over the sidebar, a sidebar's footer.
+        var leftClipped: CGFloat = 0
+        if area.minX > 0 {
+            let left = v.bounds.minX + area.minX
+            for pane in split.liftedPanes where !pane.isHiddenOrHasHiddenAncestor && pane.isDescendant(of: v) {
+                let rect = v.convert(pane.bounds, from: pane)
+                leftClipped = max(leftClipped, min(left, rect.maxX) - rect.minX)
+            }
+        }
+        if leftClipped > 0 { notShown["leftClippedPoints"] = Agent.r2(leftClipped) }
+        if !notShown.isEmpty {
+            notShown["see"] = "screenshot <png> window"
+            r["notShown"] = notShown
+        }
         return r
     }
 

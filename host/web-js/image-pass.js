@@ -138,18 +138,22 @@ function flush() {
 // Whether the pass waits for the next frame's callbacks, where its read of computed style is the frame's own style
 // pass and the commits before it share one (GitHub #2647). Those callbacks must run before the paint that shows the
 // commit, which is known in two cases: the pass already waits for a frame, or a reader's input is being dispatched,
-// which a browser does in a task of its own or at a frame's start, ahead of its callbacks. Nothing tells a timer's
+// which a browser does in a task of its own or at a frame's start, ahead of its callbacks. The click the input piece
+// dispatches for a reader's key is not trusted, and is told by its own mark (`isInputClick`): a cause says only who
+// armed what runs, and a timer a press armed can fire in a script's click. Nothing tells a timer's
 // or an answer's task from a frame callback or an observer, whose frame has called its callbacks, and script moves
 // focus from those too: every other commit, a focus event's included, is read in its own task. So is one under the
-// agent's clock, whose jump expects the pass within it, and one in a hidden document, which gets no frame. The pass
-// writes a symbol's placeholder, which sizes the symbol in that frame only where an image has a `data:` source's
-// size by the next microtask checkpoint, as Chromium's has; WebKit loads it in a later task, so there no pass waits.
+// agent's clock, whose jump expects the pass within it, and one in a hidden document, which gets no frame. A pass
+// that draws symbols writes a symbol's placeholder, which sizes the symbol in that frame only where an image has a
+// `data:` source's size by the next microtask checkpoint, as Chromium's has; WebKit loads it in a later task, so
+// there no such pass waits. The rasters' pass (`plain`) writes none, and waits in every engine.
 let Framed = 0, Sized;
 function framed() {
   if (!Images.size || clock.agent || document.visibilityState !== "visible") return false;
   if (Framed) return true;
   const e = globalThis.event;
-  if (!e?.isTrusted || !(e instanceof UIEvent) || e instanceof FocusEvent) return false;
+  if (!(e instanceof UIEvent) || e instanceof FocusEvent || !e.isTrusted && !rt.isInputClick(e)) return false;
+  if (Refresh.plain) return true;
   if (Sized === undefined) {
     const probe = new Image();
     Sized = false; probe.src = symbolPlaceholder(1, 1);
@@ -181,7 +185,7 @@ const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"
 let Tints = null, Sheets = [], Counts = [];
 const collect = (rules, into) => { for (const r of rules) { if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) into.add(r.selectorText.replace(/^&\s*/, "")); if (r.cssRules) collect(r.cssRules, into); } };
 const count = sh => { try { return sh.cssRules.length; } catch { return 0; } }; // another origin's sheet gives no rule
-export const tints = () => {
+const tints = () => {
   const sheets = document.styleSheets;
   if (!Tints || sheets.length !== Sheets.length || Sheets.some((sh, i) => sh !== sheets[i] || Counts[i] !== count(sh))) {
     Sheets = [...sheets]; Counts = Sheets.map(count); Tints = new Set();
@@ -195,6 +199,40 @@ const tinted = e => {
   const rules = tints();
   return [...e.classList].some(c => rules.has("." + c));
 };
+// A selector for every picture a rule of the build can fit by its box: the classes and the valued attributes in the
+// selector of each rule whose `--exact-tint-size` is a `var()`, which css.rs writes for `scale-down`. A breakpoint's
+// rule names its pictures by attribute (`[data-exact-media]`, media.rs); what tells a rule's state is left out, so a
+// picture matches whether or not the rule applies now. Read from the sheets `tints` read, and again when it reads
+// them again.
+let Boxed, BoxedOf;
+const boxed = () => {
+  const of = tints();
+  if (BoxedOf !== of) {
+    BoxedOf = of;
+    const found = new Set();
+    const keep = rules => { for (const r of rules) { if (r.style?.getPropertyValue("--exact-tint-size").includes("var(")) for (const c of r.selectorText?.match(/\.[\w-]+|\[[\w-]+="[^"]*"\]/g) ?? []) found.add(c); if (r.cssRules) keep(r.cssRules); } };
+    Sheets.forEach((sh, i) => { if (Counts[i]) keep(sh.cssRules); });
+    Boxed = [...found].join();
+  }
+  return Boxed;
+};
+/** Whether the rasters' pass must read a tinted raster's computed style to fit its mask. The page's rule (index.html)
+ * fits a mask by what a build writes beside `object-fit` and `object-position` (css.rs, style.rs), so most pictures
+ * need no pass and a commit that changes them reads nothing. One needs it that a rule can fit by its box
+ * (`scale-down`, `boxed`), whatever fit is written on it, since the rule may win or come to apply; whose written fit
+ * or position only computed style resolves (a `var()`, a value the browser refuses); whose mask is its class's, which
+ * `tintPass` checks against its source; or that a pass has written a fit to. symbols.js's pass, which reads its
+ * symbols whatever they are, reads every tinted raster with them: a plan that draws symbols links none of this. */
+function unfit(e) {
+  const own = name => e.style.getPropertyValue(name), fit = own("object-fit"), at = own("--exact-object-position");
+  const reads = !own("mask-image") || own("mask-size") || own("mask-position")
+    // A written fit beside the size the build writes for it (style.rs), which `scale-down`'s and a `var()`'s are not.
+    || fit && own("--exact-tint-size") !== ({ fill: "100% 100%", none: "auto" }[fit] ?? fit)
+    || boxed() && e.matches(boxed())
+    || at && (at.includes("(") || !globalThis.CSS?.supports?.("object-position", at));
+  if (!reads) ScaleDown.delete(e);
+  return reads;
+}
 export function template(e, v, literal) {
   if (e.localName !== "img" || !v || !tinted(e)) {
     if (e.$template) {
@@ -217,8 +255,9 @@ export function template(e, v, literal) {
   // The mask's fetch is a CORS one, and so is the picture's, for one response to answer both (element_symbol.rs
   // `image_marks`). The source is written after this, so its fetch starts in that mode.
   if (!e.hasAttribute("crossorigin")) { e.setAttribute("crossorigin", ""); e.$cors = true; }
-  // Its fit is read with the rest's once the tree is whole (`Refresh`): read here, between one picture's writes and
-  // the next's, it would bring style up to date for each. A source that arrives outside a commit asks for that pass.
+  // Where its fit is read at all (`unfit`), it is with the rest's once the tree is whole (`Refresh`): read here,
+  // between one picture's writes and the next's, it would bring style up to date for each. A source that arrives
+  // outside a commit asks for that pass.
   schedule();
 }
 /** Start `refresh`, the pass, after each commit and each change this page's commits do not make. Answers its
@@ -226,6 +265,9 @@ export function template(e, v, literal) {
 export function watch(refresh) {
   Refresh = refresh;
   RefreshAll = true;
+  // A frame the pass before this one waits for (the rasters', where symbols.js arrives after a press) is not this
+  // one's to keep: its first run is scheduled as its own writes need (`framed`).
+  if (Framed) { cancelAnimationFrame(Framed); Framed = 0; schedule(); }
   if (!After.includes(schedule)) After.push(schedule);
   if (typeof window !== "undefined" && !globalThis.__exactRender) {
     (globalThis.exact ??= {}).refreshSymbols = scheduleAll;
@@ -263,9 +305,10 @@ export function rasters() {
   watch(targets => {
     if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document computes no style
     const rasters = [];
-    for (const el of targets ?? Images) if (el.isConnected && el.$template) rasters.push(el);
+    for (const el of targets ?? Images) if (el.isConnected && el.$template && unfit(el)) rasters.push(el);
     tintPass(rasters, ScaleDown);
     taken();
   });
+  Refresh.plain = true;
   return template;
 }
