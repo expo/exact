@@ -5077,7 +5077,9 @@ route that scrolls vertically. On iOS it goes under the bar and collapses a larg
 title, which happens when it is the route's child right after its `header` (in a route
 with no header, its first child); with content between them (a switcher, a filter, an
 error line) the title keeps still and that content sits below the bar, large title
-included; a tap on the status bar, or on the selected
+included. Under `viewport-fit="cover"` the scroller below that content still
+runs under the tab bar and the home indicator, inset by them, while its top and
+the title keep their places; a tap on the status bar, or on the selected
 tab at its root, scrolls it to the top. A route with several scrollers names a
 different one with `navigationScroll`, by its `id`. The compiler refuses a literal
 name that no element of the route carries, or one whose element is a box that never
