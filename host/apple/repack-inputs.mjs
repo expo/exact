@@ -194,12 +194,49 @@ export function swiftProductInputs(state, { bin, product, sdk, linked = [], laun
   }
 }
 
-export function widgetDependencyArgs(directory, sources, wholeModule) {
+/** An ambient search root can change even a conditional Swift import that previously found no module. */
+export function assertRepackIncludePaths(env) {
+  for (const name of ['CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'OBJC_INCLUDE_PATH', 'OBJCPLUS_INCLUDE_PATH']) {
+    if (env[name]) refuse(`custom ${name} requires a full archive`);
+  }
+}
+
+export function moduleDependencyMap(directory, sources) {
   mkdirSync(directory, { recursive: true });
-  const map = Object.fromEntries((wholeModule ? [''] : sources).map((s,i) => [s, { object: resolve(directory, i + '.o'), dependencies: resolve(directory, i + '.d') }]));
+  const map = Object.fromEntries(sources.map((s,i) => [s, { object: resolve(directory, i + '.o'), dependencies: resolve(directory, i + '.d') }]));
   const output = resolve(directory, 'outputs.json');
   writeFileSync(output, JSON.stringify(map));
-  return ['-emit-executable', '-emit-module', '-emit-module-path', resolve(directory, 'ExactWidgets.swiftmodule'), '-emit-dependencies', '-output-file-map', output, '-Xlinker', '-dependency_info', '-Xlinker', resolve(directory, 'link.dat')];
+  return map;
+}
+
+/** A production base compiles its module with dependency output, even when an ordinary archive has cached the dylib. */
+export async function compileRepackModule({ args, directory, sources, sdk, staged, startApple, beside, authored }) {
+  const map = moduleDependencyMap(directory, sources);
+  const step = startApple('xcrun', [...args, '-emit-dependencies', '-output-file-map', resolve(directory, 'outputs.json')],
+    resolve(directory, 'compile.log'), { authored });
+  beside.push(step);
+  await step.done();
+  assertModuleDependencies(map, sdk, sources, staged);
+}
+
+export function assertModuleDependencies(map, sdk, sources, stagedDirectories) {
+  const developer = realpathSync(sdk).split('/Platforms/')[0];
+  const known = new Set(sources.map(file => realpathSync(file)));
+  const staged = stagedDirectories.filter(existsSync).map(dir => realpathSync(dir));
+  for (const { dependencies } of Object.values(map)) {
+    for (const input of compilerPaths(expectedFile(dependencies).toString(), root)) {
+      if (known.has(input)) continue;
+      const path = realpathSync(input);
+      if (!systemPath(path, developer) && !known.has(path) && !staged.some(dir => inside(dir, path)))
+        refuse(`untracked app module compiler input ${input}`);
+      known.add(input);
+    }
+  }
+}
+
+export function widgetDependencyArgs(directory, sources, wholeModule) {
+  moduleDependencyMap(directory, wholeModule ? [''] : sources);
+  return ['-emit-executable', '-emit-module', '-emit-module-path', resolve(directory, 'ExactWidgets.swiftmodule'), '-emit-dependencies', '-output-file-map', resolve(directory, 'outputs.json'), '-Xlinker', '-dependency_info', '-Xlinker', resolve(directory, 'link.dat')];
 }
 
 export function widgetInputs(state, directory, sdk, generated, shared) {

@@ -2440,7 +2440,9 @@ launch/service modules, release package configuration, Swift packages and
 `Package.resolved`, `designRequiresCompatibility`, loaded frameworks, and the
 authored Rust entry have to match the base. Prebuilt device frameworks from
 the app's native-module XCFrameworks keep their vendor identifiers and
-versions when their input slices match. Repack writes and verifies the target's
+versions when their input slices match. The base links and packages a private copy
+of each selected device slice. Both archives preserve the matching vendor dSYM
+when the slice declares one. Repack writes and verifies the target's
 TypeScript bytecode against its bake receipt and compares the generated Rust
 that Cargo compiled. Production repack runs Cargo incrementally and compares the
 linked units, the app's static archive and any SVG or Canvas Rust frameworks.
@@ -2449,7 +2451,8 @@ reused. The base records the Swift and Clang dependency files and linker inputs
 from the device build. Repack checks those inputs, the Swift compiler and SDK
 build, and the native images present in the bundle before signing.
 Custom Cargo configuration that supplies flags, link inputs or environment,
-package Objective-C, external Swift package binaries, native App Intents,
+ambient C header search paths such as `CPATH`, app module imports outside the
+recorded inputs, package Objective-C, external Swift package binaries, native App Intents,
 and Swift modules that expose their staged file path require a full archive.
 An unsupported or incompatible base returns exit code 3.
 A Live Activity preview label can change with its bake. Changed native inputs, a compiled reference to the base

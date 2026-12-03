@@ -1,14 +1,16 @@
 import { checkPlaybackModes, missingLoadedFrameworks } from './plan-modules.mjs';
 import { expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { bindingChanges, copyBakedEntryTrees, copyMatchingSymbols, designCompatibilityRefusal, packagedKinds, purposeOf, rebuiltAssetFiles, repack, repackedBuild, unrebuiltEntry, verifyBakedBytecode, versionsOf } from './repack.mjs';
+import { bindingChanges, copyBakedEntryTrees, designCompatibilityRefusal, packagedKinds, purposeOf, rebuiltAssetFiles, repack, repackedBuild, unrebuiltEntry, verifyBakedBytecode, versionsOf } from './repack.mjs';
+import { moduleFrameworks } from './arms.mjs';
+import { copyMatchingSymbols } from './link.mjs';
 import { frameworkInfo, plistFile } from './assets.mjs';
 import { EXTENSION_KINDS } from './extensions.mjs';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { nativeExtras, repackBase, repackFrameworkInputs, requireLinkedPlan, reservedPlan } from './native-extras.mjs';
+import { nativeExtras, repackBase, repackFrameworkInputs, stageRepackFrameworks, requireLinkedPlan, reservedPlan } from './native-extras.mjs';
 import { xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
 import { writeLaunchParts } from './launch-parts.mjs';
 import { widgetsDigest } from './widgets.mjs';
@@ -66,10 +68,14 @@ test.skipIf(process.platform !== 'darwin')('production archives repack Live Acti
     const vendorSource = resolve(dir, 'vendor.c');
     writeFileSync(vendorSource, 'int exact_repack_fixture_vendor(void) { return 47; }\n');
     writeFileSync(resolve(vendor, 'fixture.txt'), 'vendor resource\n');
-    run('xcrun', ['--sdk', 'iphoneos', 'clang', '-target', 'arm64-apple-ios17.0', '-isysroot',
-      run('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path']), '-g', '-dynamiclib', vendorSource, '-install_name',
-      '@rpath/FixtureVendor.framework/FixtureVendor', '-o', resolve(vendor, 'FixtureVendor')]);
-    run('xcrun', ['xcodebuild', '-create-xcframework', '-framework', vendor, '-output', vendorInput]);
+    const clang = ['--sdk', 'iphoneos', 'clang', '-target', 'arm64-apple-ios17.0', '-isysroot', run('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'])];
+    const vendorObject = resolve(dir, 'vendor.o'), vendorImage = resolve(vendor, 'FixtureVendor'), vendorSymbols = vendor + '.dSYM';
+    run('xcrun', [...clang, '-g', '-c', vendorSource, '-o', vendorObject]);
+    run('xcrun', [...clang, '-dynamiclib', vendorObject, '-install_name', '@rpath/FixtureVendor.framework/FixtureVendor', '-o', vendorImage]);
+    run('xcrun', ['dsymutil', vendorImage, '-o', vendorSymbols]);
+    rmSync(vendorObject);
+    run('xcrun', ['strip', '-S', vendorImage]);
+    run('xcrun', ['xcodebuild', '-create-xcframework', '-framework', vendor, '-debug-symbols', vendorSymbols, '-output', vendorInput]);
     writeFileSync(resolve(moduleDir, 'FixtureBridge.swift'), `final class FixtureModule: ExactModule {}
 let exactModule: ExactModule.Type = FixtureModule.self
 @_silgen_name("exact_repack_fixture_vendor") func fixtureVendor() -> Int32
@@ -77,7 +83,15 @@ let exactModule: ExactModule.Type = FixtureModule.self
 `);
 
     const base = resolve(dir, 'base.ipa'), output = resolve(dir, 'repacked.ipa');
-    run(process.execPath, ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', app]);
+    const archiveArgs = ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', app];
+    updateEnv.CPATH = dir;
+    for (const args of [archiveArgs, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, app]]) {
+      const customInclude = command(process.execPath, args);
+      expect(customInclude.status).toBe(3);
+      expect(customInclude.stderr).toContain('custom CPATH');
+    }
+    delete updateEnv.CPATH;
+    run(process.execPath, archiveArgs);
     const { appleInputs } = JSON.parse(readFileSync(resolve(dir, 'base.receipt.json'))).build;
     expect(appleInputs.files['host/apple/include/exact_canvas.h']).toMatch(/^[a-f0-9]{64}$/);
     expect(appleInputs.targets['host/apple/Sources/ExactHeavyLeaves']).toBeDefined();
@@ -156,6 +170,11 @@ let exactModule: ExactModule.Type = FixtureModule.self
       expect(imageUuid).toMatch(/^[\dA-F-]{36}$/i);
       expect(uuid(resolve(dir, dSYM))).toBe(imageUuid);
     }
+    const address = /^([0-9a-f]+) T _exact_repack_fixture_vendor$/im.exec(run('nm', [vendorImage]))[1];
+    for (const archive of ['base', 'repacked']) {
+      const symbols = resolve(dir, archive + '.dSYMs/FixtureVendor.framework.dSYM');
+      expect(run('dwarfdump', ['--lookup', '0x' + address, symbols])).toMatch(/Line info: file '[^']*vendor\.c', line 1/);
+    }
     run('codesign', ['--verify', '--deep', '--strict', after]);
 
     // The second app advances its own signed stream, independently of the base's genesis.
@@ -183,6 +202,13 @@ let exactModule: ExactModule.Type = FixtureModule.self
     expect(disclosure.stderr).toContain("the app's privacy manifest changed");
     rmSync(privacy);
     const slice = readdirSync(vendorInput).find(entry => entry.startsWith('ios-'));
+    const sharedHeader = resolve(vendorInput, 'shared.h'), sliceHeader = resolve(vendorInput, slice, 'shared.h');
+    writeFileSync(sharedHeader, 'int shared(void);\n');
+    symlinkSync('../shared.h', sliceHeader);
+    const unsupported = command(process.execPath, withOutput(rejected), '4');
+    expect(unsupported.status).toBe(3);
+    expect(unsupported.stderr).toContain('link that leaves');
+    rmSync(sliceHeader);
     writeFileSync(resolve(vendorInput, slice, 'FixtureVendor.framework/fixture.txt'), 'changed vendor resource\n');
     const changed = command(process.execPath, withOutput(rejected), '4');
     expect(changed.status).toBe(3);
@@ -508,19 +534,51 @@ test('static XCFramework HeadersPath changes move xcframeworkSliceDigest and rep
         SupportedArchitectures: ['arm64'], SupportedPlatform: 'ios',
       }],
     }));
-    const app = { modulesFor: () => ({ frameworks: [xcfw] }) };
+    const frameworks = [xcfw];
     writePlist('HeadersA');
     const digestA = xcframeworkSliceDigest(xcfw, { platform: 'ios', arch: 'arm64' });
-    const inputsA = repackFrameworkInputs(app);
+    const inputsA = repackFrameworkInputs(frameworks);
     writePlist('HeadersB');
     const digestB = xcframeworkSliceDigest(xcfw, { platform: 'ios', arch: 'arm64' });
-    const inputsB = repackFrameworkInputs(app);
+    const inputsB = repackFrameworkInputs(frameworks);
     expect(digestA).not.toEqual(digestB);
     expect(inputsA).not.toEqual(inputsB);
     writePlist(undefined);
     expect(xcframeworkSliceDigest(xcfw, { platform: 'ios', arch: 'arm64' })).not.toEqual(digestA);
     writePlist('../escape');
     expect(() => xcframeworkSliceDigest(xcfw, { platform: 'ios', arch: 'arm64' })).toThrow('leaves the slice');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform !== 'darwin')('the device link and its receipt use the same static library when the source changes during an archive', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-static-'));
+  try {
+    const framework = resolve(dir, 'Kit.xcframework'), slice = resolve(framework, 'ios-arm64');
+    mkdirSync(slice, { recursive: true });
+    writeFileSync(resolve(framework, 'Info.plist'), plistFile({ AvailableLibraries: [
+      { LibraryIdentifier: 'ios-arm64', LibraryPath: 'libKit.a', SupportedArchitectures: ['arm64'], SupportedPlatform: 'ios' },
+    ] }));
+    const archive = resolve(slice, 'libKit.a'), source = resolve(dir, 'kit.c'), object = resolve(dir, 'kit.o');
+    const xcrun = args => execFileSync('xcrun', args, { encoding: 'utf8' }).trim();
+    const clang = ['--sdk', 'iphoneos', 'clang', '-target', 'arm64-apple-ios17.0', '-isysroot', xcrun(['--sdk', 'iphoneos', '--show-sdk-path'])];
+    const writeLibrary = name => {
+      writeFileSync(source, `int kit(void) { return 1; } void ${name}(void) {}\n`);
+      xcrun([...clang, '-c', source, '-o', object]);
+      xcrun(['libtool', '-static', '-o', archive, object]);
+    };
+    writeLibrary('first_version');
+    const staged = stageRepackFrameworks([framework], resolve(dir, 'build'));
+    writeLibrary('second_version');
+    const bridge = resolve(dir, 'bridge.c'), image = resolve(dir, 'libBridge.dylib');
+    writeFileSync(bridge, 'extern int kit(void); int bridge(void) { return kit(); }\n');
+    const link = frameworks => {
+      const { args } = moduleFrameworks(frameworks, { platform: 'ios', arch: 'arm64' });
+      xcrun([...clang, '-dynamiclib', bridge, ...args, '-o', image]);
+      return xcrun(['nm', '-gU', image]);
+    };
+    expect(link(staged)).toContain('_first_version');
+    expect(link([framework])).toContain('_second_version');
+    expect(repackFrameworkInputs(staged)).not.toEqual(repackFrameworkInputs([framework]));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

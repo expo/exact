@@ -2,8 +2,31 @@
 // targets it compiles and links for, and the SDK its executable records, with the
 // device launch link of LLP 1047.001.001.
 import { experimental, spawnSync } from './toolchain.mjs';
-import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, statSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { syncMachoUuids } from './sections.mjs';
+import { refuse } from '../../scripts/repack-refusal.mjs';
+import { basename, dirname, resolve } from 'node:path';
+
+export function copyMatchingSymbols(from, to, base, binary) {
+  const dwarf = 'Contents/Resources/DWARF';
+  if (!existsSync(resolve(from, dwarf))) refuse(`missing dSYM for ${basename(base)}: ${basename(from)}`);
+  const files = readdirSync(resolve(from, dwarf));
+  if (files.length !== 1) refuse(`${basename(from)} must contain one DWARF image`);
+  cpSync(from, to, { recursive: true });
+  const image = resolve(to, dwarf, files[0]);
+  // Fitting replaces data at reserved offsets. The original DWARF still describes the same instructions.
+  try { syncMachoUuids(image, base, binary); }
+  catch (error) { if (error.code) throw error; refuse(error.message); }
+  if (basename(base) !== basename(binary)) renameSync(image, resolve(to, dwarf, basename(binary)));
+}
+/** Xcode puts the supplied dSYMs under the slice's DebugSymbolsPath. A vendor may rename the dSYM bundle. */
+export function copyVendorSymbols(directory, dsym, binary) {
+  const name = basename(binary);
+  const matches = existsSync(directory) ? readdirSync(directory).filter(file => file.endsWith('.dSYM') &&
+    existsSync(resolve(directory, file, 'Contents/Resources/DWARF', name))) : [];
+  if (matches.length !== 1) refuse(`expected one vendor dSYM for ${name} in ${directory}`);
+  copyMatchingSymbols(resolve(directory, matches[0]), dsym, binary, binary);
+}
 
 /** Save a distributed image's symbols before removing its local symbol table.
  * `strip` keeps the image's UUID; `strip: false` writes the dSYM alone.

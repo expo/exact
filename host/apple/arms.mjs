@@ -271,7 +271,7 @@ export function moduleFrameworks(frameworks, target) {
     const fwHeaders = framework ? ['Headers', 'Modules'].map(s => resolve(placed, s)).filter(existsSync).flatMap(walk) : [];
     args.push(...(framework ? ['-F', dir, '-framework', link] : [...(headers ? ['-I', headers] : []), '-L', dir, ...files.map(f => `-l${basename(f).slice(3, -2)}`)]));
     for (const f of [...files, ...fwHeaders, ...(headers ? walk(headers) : [])]) stamped.push([relative(dir, f), f]);
-    if (framework && machOType(files[0]) === 6) libraries.push({ placed, link });
+    if (framework && machOType(files[0]) === 6) libraries.push({ placed, link, ...(lib.DebugSymbolsPath ? { debugSymbols: resolve(dir, lib.DebugSymbolsPath) } : {}) });
   }
   if (libraries.length) args.push('-Xlinker', '-rpath', '-Xlinker', target.platform === 'macos' ? '@loader_path/../Frameworks' : '@executable_path/Frameworks');
   return { args, stamped, stamp: contentStamp(stamped), libraries };

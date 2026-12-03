@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { assertPathIndependent, cargoRepackConfiguration, swiftProductInputs } from './repack-inputs.mjs';
+import { assertRepackIncludePaths, compileRepackModule, assertPathIndependent, cargoRepackConfiguration, swiftProductInputs } from './repack-inputs.mjs';
 import { moduleCompilationSources, moduleSourceDigest } from './module-sources.mjs';
 import { writePrivacyManifest } from './privacy.mjs';
 import { writeAppleBatchReader } from '../../kernel/build/apple-batch.mjs';
@@ -59,7 +59,7 @@ import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs'
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
 import { checkPlaybackModes, planArms } from './plan-modules.mjs';
 import { refuse, RepackRefused } from '../../scripts/repack-refusal.mjs';
-import { fitReservedPlan, repackBase, repackReceipt, reservedPlan, requireLinkedPlan, rustCompilationDigest } from './native-extras.mjs';
+import { fitReservedPlan, stageRepackFrameworks, repackFrameworkInputs, repackBase, repackReceipt, reservedPlan, requireLinkedPlan, rustCompilationDigest } from './native-extras.mjs';
 import { fitEntitlements, reserveEntitlements } from './sections.mjs';
 import { shippedReceipt } from './buildinfo.mjs';
 import { appleDeadStrip, recordMinimumOS, stripForDistribution, stripProductionExecutable, appleComposition, appleProduction, appleLaunchFrameworks, appleLaunchLinkArgs, assertCapabilityFrameworks, assertLinkedSdk, compiledTargets, deploymentTargets, iosSimulatorTarget, linksByPlan } from './link.mjs';
@@ -573,8 +573,8 @@ async function main(args, lockHeld = false) {
   // agent's own iteration build that a service re-signs, not an artifact to distribute.
   const developmentArchive = args.includes('--development');
   const appstore = !ios && args.includes('--appstore'), distribution = appstore || (!!ipa && !developmentArchive) || args.includes('--distribution');
-  // Experimental: an archive repack.mjs can rebuild from a later bake reserves its plan's sections (native-extras.mjs).
   const productionBase = args.includes('--repack-base'), repackable = repackBase({ ios, tv, device, ipa, developmentArchive, distribution, productionBase }), reservesPlan = () => repackable && !widgets, planArgs = (dir) => linkedPlanArgs(reservedPlan(dir, reservesPlan()));
+  if (productionBase) assertRepackIncludePaths(process.env);
   // What is stamped `release` or `archive` (buildinfo.mjs) bakes production trust, as --release does, so the stamp and
   // the trust every production policy reads (compat.json's `embedded.trust`) cannot disagree.
   if (distribution && process.env.EXACT_UPDATE_TRUST !== 'production') {
@@ -1053,7 +1053,6 @@ async function main(args, lockHeld = false) {
   { const folder = moduleDirectory(app.dir, tv ? 'tvos' : ios ? 'ios' : 'macos'), serviceFolder = notificationServiceDirectory(app), below = (d, depth = 0) => depth > 3 || d === serviceFolder ? [] : readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() && !/\.(xcframework|framework|bundle|app)$/.test(e.name) ? below(resolve(d, e.name), depth + 1) : e.isFile() && depth && e.name.endsWith('.swift') ? [resolve(d, e.name)] : []); const skipped = existsSync(folder) ? below(folder) : []; if (skipped.length) console.warn(`host/apple: ${skipped.length} Swift file${skipped.length === 1 ? '' : 's'} below ${relative(app.dir, folder)} ${skipped.length === 1 ? 'is' : 'are'} not compiled (${skipped.slice(0, 4).map(f => relative(folder, f)).join(', ')}${skipped.length > 4 ? ', …' : ''}): a module's Swift is the folder's own files, not its subfolders' (LLP 1156.002 D10)`); }
   // Where a module's Swift packages compile (LLP 1133.001 D5), this build's own: an arm's key names it `<packages>`.
   const packageDir = resolve(webBuildDir, 'packages');
-  // A roster probe route's packages compile for its own target, in a directory of its own (`rosterRoutes`).
   const packageTargets = new Map([[packageDir, [sdkName, ios ? ['-target', moduleTripleFor(app, true, device, tv), '-sdk', sdk] : ['-target', moduleTripleFor(app, false)]]]]);
   const hostArmInputs = {};
   const armKeyOptions = (built, extra = '') => ({ built, snapshot, packageDir, packageDirs: [...packageTargets.keys()], linkRoot, swiftc, extra, root, appDir: app.dir, swiftRootDir: swiftRoot(app) });
@@ -1118,18 +1117,16 @@ async function main(args, lockHeld = false) {
   const modulesBuilt = moduleSources.length ? resolve(webBuildDir, modulesLoadName) : null;
   const frameworkTarget = (forIos, simulator, arch) => ({ platform: forIos ? (tv ? 'tvos' : 'ios') : 'macos', variant: forIos && simulator ? (simulator === true ? 'simulator' : simulator) : undefined, arch });
   const frameworkSlice = (fw, forIos, simulator, arch) => moduleFrameworks([fw], frameworkTarget(forIos, simulator, arch));
+  const deviceFrameworks = productionBase ? stageRepackFrameworks(modules.frameworks ?? [], resolve(webBuildDir, 'frameworks')) : null;
+  if (productionBase) buildReceipt.prebuiltFrameworks = { inputs: repackFrameworkInputs(deviceFrameworks) };
   const frameworkSelections = new Map();
   const frameworksFor = (forIos, simulator, arch) => {
     const target = frameworkTarget(forIos, simulator, arch), key = JSON.stringify(target);
-    if (!frameworkSelections.has(key)) frameworkSelections.set(key, moduleFrameworks(modules.frameworks ?? [], target));
+    if (!frameworkSelections.has(key)) frameworkSelections.set(key, moduleFrameworks(deviceFrameworks && target.platform === 'ios' && !target.variant ? deviceFrameworks : modules.frameworks ?? [], target));
     return frameworkSelections.get(key);
   };
-  // Linker flags the manifest declares for the module artifact
-  // (`host.macos.link`, `host.ios.link`; one argument each), for what an
-  // archive needs but cannot say: `-lc++` for a static library with C++ inside.
-  // tvOS links only what a package declares for `tvos`: AlarmKit is iOS's alone.
+  // A static library can require extra linker flags such as -lc++ for the target platform.
   const linkArgs = (forIos, os = forIos ? 'ios' : 'macos') => [...(app.manifest.host?.[os]?.link ?? [])];
-  // What the arm cache must see change: the flags, and each library/interface's bytes.
   const frameworkStamp = (forIos, simulator, arch) => JSON.stringify([linkArgs(forIos), ...frameworksFor(forIos, simulator, arch).stamp]);
   const macArch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
   const simulatorArch = iosTriple.startsWith('arm64') ? 'arm64' : 'x86_64', iosArch = device ? 'arm64' : simulatorArch;
@@ -1147,7 +1144,12 @@ async function main(args, lockHeld = false) {
   const packagesReady = placePackages(packageDir);
   packagesReady.catch(() => {}); background.push(packagesReady);
   const appModuleTarget = ios ? ['-target', moduleTripleFor(app, true, device, tv), '-sdk', sdk] : macTarget;
-  const appModuleTask = modulesBuilt ? ensurePackages().then(() => arm(moduleArgs(sdkName, appModuleTarget, modulesBuilt, ios, ios && !device, ios ? iosArch : macArch), [...moduleSources, ...packageSources], modulesBuilt, frameworkStamp(ios, ios && !device, ios ? iosArch : macArch) + packageStamp(packageDir), true)()) : null;
+  const appModuleTask = modulesBuilt ? ensurePackages().then(() => {
+    const args = moduleArgs(sdkName, appModuleTarget, modulesBuilt, ios, ios && !device, ios ? iosArch : macArch);
+    if (productionBase) return compileRepackModule({ args: armArgs(args, modulesBuilt), directory: resolve(webBuildDir, 'module-dependencies'),
+      sources: moduleSources, sdk, staged: [...deviceFrameworks, packageDir], startApple, beside, authored: snapshot.authored });
+    return arm(args, [...moduleSources, ...packageSources], modulesBuilt, frameworkStamp(ios, ios && !device, ios ? iosArch : macArch) + packageStamp(packageDir), true)();
+  }) : null;
   appModuleTask?.catch(() => {}); if (appModuleTask) background.push(appModuleTask);
   let rosterKeys = {}; if (process.platform === 'linux') rmSync(resolve(linkRoot, 'native-probes.json'), { force: true });
   const probeless = process.platform === 'linux' && !production && !distribution && !process.env.EXACT_NATIVE_ROSTERS;

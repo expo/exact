@@ -20,6 +20,7 @@
 import { spawnSync } from '../host/apple/toolchain.mjs';
 import { dylibInstallNames } from '../host/apple/link.mjs';
 import { createHash } from 'node:crypto';
+import { refuse } from './repack-refusal.mjs';
 import { constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -83,15 +84,17 @@ export function appleSlice(target) {
 /** The library of `slice` in the xcframework at `fw`, from its Info.plist's `AvailableLibraries` (its platform,
  * variant and architectures), never guessed from a directory name: its directory and `LibraryPath`, both inside
  * the xcframework. */
-export function xcframeworkSlice(fw, { platform, variant, arch }) {
+export function xcframeworkSlice(fw, { platform, variant, arch }, fail = message => { throw new Error(message); }) {
   const plist = spawnSync('plutil', ['-convert', 'json', '-o', '-', resolve(fw, 'Info.plist')], { encoding: 'utf8' });
-  if (plist.status !== 0) throw new Error(`${basename(fw)} has no readable Info.plist: ${(plist.stderr || '').trim()}`);
+  if (plist.status !== 0) return fail(`${basename(fw)} has no readable Info.plist: ${(plist.stderr || '').trim()}`);
   let info;
-  try { info = JSON.parse(plist.stdout || '{}'); } catch (e) { throw new Error(`${basename(fw)}'s Info.plist is not a dictionary: ${e.message}`); }
+  try { info = JSON.parse(plist.stdout || '{}'); } catch (e) { return fail(`${basename(fw)}'s Info.plist is not a dictionary: ${e.message}`); }
   const lib = (info.AvailableLibraries ?? []).find(l => l.SupportedPlatform === platform && (l.SupportedPlatformVariant || undefined) === variant && (l.SupportedArchitectures ?? []).includes(arch));
-  if (!lib) throw new Error(`${basename(fw)} has no ${platform}${variant ? ' ' + variant : ''} ${arch} slice in its Info.plist`);
+  if (!lib) return fail(`${basename(fw)} has no ${platform}${variant ? ' ' + variant : ''} ${arch} slice in its Info.plist`);
   const dir = resolve(fw, String(lib.LibraryIdentifier));
-  if (!inside(fw, dir) || !inside(dir, resolve(dir, String(lib.LibraryPath)))) throw new Error(`${basename(fw)}'s ${platform} slice names ${lib.LibraryIdentifier}/${lib.LibraryPath}, outside the xcframework`);
+  if (!inside(fw, dir) || !inside(dir, resolve(dir, String(lib.LibraryPath)))) return fail(`${basename(fw)}'s ${platform} slice names ${lib.LibraryIdentifier}/${lib.LibraryPath}, outside the xcframework`);
+  if (lib.DebugSymbolsPath && (typeof lib.DebugSymbolsPath !== 'string' || (resolve(dir, lib.DebugSymbolsPath) !== dir && !inside(dir, resolve(dir, lib.DebugSymbolsPath)))))
+    return fail(`${basename(fw)}'s DebugSymbolsPath leaves the slice`);
   return { dir, lib };
 }
 
@@ -173,27 +176,19 @@ function treeDigest(root) {
 /** A repack can reuse only the exact device slice, with every link resolved inside the stamped tree,
  * including the `HeadersPath` a static XCFramework selects for Swift's `-I` search path (`arms.mjs`). */
 export function xcframeworkSliceDigest(framework, target) {
-  const { dir, lib } = xcframeworkSlice(framework, target);
-  const realFramework = realpathSync(framework), realDir = realpathSync(dir);
-  if (!inside(realFramework, realDir)) throw new Error(`${framework}: device slice leaves the XCFramework`);
+  const { dir, lib } = xcframeworkSlice(framework, target, refuse);
+  const realFramework = realpathSync(framework);
+  if (!existsSync(dir) || !inside(realFramework, realpathSync(dir))) refuse(`${framework}: device slice is missing or leaves the XCFramework`);
   const escaped = escapingLink(dir);
-  if (escaped) throw new Error(`${framework}: device slice holds a link that leaves it (${escaped})`);
-  let headersPath = null;
-  if (lib.HeadersPath !== undefined && lib.HeadersPath !== '') {
-    if (typeof lib.HeadersPath !== 'string') throw new Error(`${framework}: device slice HeadersPath must be a string`);
-    const resolvedHeaders = resolve(dir, lib.HeadersPath);
-    if (resolvedHeaders !== dir && !inside(dir, resolvedHeaders)) {
-      throw new Error(`${framework}: device slice HeadersPath (${lib.HeadersPath}) leaves the slice`);
-    }
-    if (existsSync(resolvedHeaders)) {
-      const realHeaders = realpathSync(resolvedHeaders);
-      if (realHeaders !== realDir && !inside(realDir, realHeaders)) {
-        throw new Error(`${framework}: device slice HeadersPath (${lib.HeadersPath}) escapes the slice`);
-      }
-    }
-    headersPath = relative(dir, resolvedHeaders).split(sep).join('/') || '.';
-  }
-  return [lib.LibraryPath, headersPath, treeDigest(dir)];
+  if (escaped) refuse(`${framework}: device slice holds a link that leaves it (${escaped})`);
+  const selected = key => {
+    const path = lib[key];
+    if (path === undefined || path === '') return null;
+    if (typeof path !== 'string' || (resolve(dir, path) !== dir && !inside(dir, resolve(dir, path))))
+      refuse(`${framework}: device slice ${key} leaves the slice`);
+    return relative(dir, resolve(dir, path)).split(sep).join('/') || '.';
+  };
+  return [lib.LibraryPath, selected('HeadersPath'), selected('DebugSymbolsPath'), treeDigest(dir)];
 }
 
 /** Check the view at `view` against the hash-checked download, on every build, and lay it out again when it

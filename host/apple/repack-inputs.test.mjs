@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -6,12 +7,28 @@ import { RepackRefused } from '../../scripts/repack-refusal.mjs';
 import { machOType } from './assets.mjs';
 import { validateIOSArchive } from './bundle.mjs';
 import { moduleSourceDigest } from './module-sources.mjs';
-import { assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, linkerInputs, swiftProductInputs } from './repack-inputs.mjs';
+import { assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, linkerInputs, swiftProductInputs } from './repack-inputs.mjs';
 
 function fixture(run) {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-evidence-'));
   try { run(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+
+test.skipIf(process.platform !== 'darwin')('an app module importing a C header outside the staged inputs requires a full archive', () => fixture(dir => {
+  const sdk = execFileSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], { encoding: 'utf8' }).trim();
+  const includes = resolve(dir, 'include'), source = resolve(dir, 'Client.swift'), output = resolve(dir, 'build');
+  mkdirSync(includes);
+  writeFileSync(resolve(includes, 'module.modulemap'), 'module OrderConfig { header "OrderConfig.h" export * }\n');
+  writeFileSync(resolve(includes, 'OrderConfig.h'), 'enum { orderLimit = 31 };\n');
+  writeFileSync(source, 'import OrderConfig\npublic func checkoutLimit() -> Int { Int(orderLimit) }\n');
+  const map = moduleDependencyMap(output, [source]);
+  const env = { ...process.env, CPATH: includes };
+  execFileSync('xcrun', ['--sdk', 'iphoneos', 'swiftc', '-parse-as-library', '-emit-library', '-O', '-target', 'arm64-apple-ios17.0',
+    '-sdk', sdk, '-emit-dependencies', '-output-file-map', resolve(output, 'outputs.json'), source, '-o', resolve(dir, 'Client.dylib')], { env });
+  expect(() => assertModuleDependencies(map, sdk, [source], [])).toThrow(RepackRefused);
+  expect(() => assertModuleDependencies(map, sdk, [source], [includes])).not.toThrow();
+  expect(() => assertRepackIncludePaths(env)).toThrow('custom CPATH');
+}));
 
 test('a custom Cargo cfg, profile, linker or build-script environment requires a full archive', () => fixture(dir => {
   const project = resolve(dir, 'project/shell'), config = resolve(dir, 'project/.cargo');

@@ -1,12 +1,12 @@
 // Receipts for the native inputs an Apple repack must preserve.
 import { refuse } from '../../scripts/repack-refusal.mjs';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { constants, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, relative, resolve } from 'node:path';
 import { appleImplementations } from '../../js/bake/src/typescript.mjs';
 import { nativePackageConfig } from '../../js/bake/src/package-config.mjs';
 import { launchModules, launchPartFiles } from './launch-parts.mjs';
-import { swiftPackageInventories, xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
+import { swiftPackageInventories, xcframeworkSlice, xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
 import { appSwiftPackageGraph, destinationSwiftPackages } from './compose.mjs';
 import { experimental } from './toolchain.mjs';
 import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
@@ -33,10 +33,22 @@ export const fitReservedPlan = (executable, dir) => fitLinkedSections(executable
  * what the extension's binary is generated from (widgetsDigest, over the packaged extension kinds). */
 export const repackReceipt = (app, graph, widgetKinds = null, options = {}) => ({ nativeExtras: nativeExtras(app, 'ios', graph.extensions, graph.contractSources, options), ...(widgetKinds ? { widgets: widgetsDigest(app, widgetKinds, { compat: options.compat, trust: options.release ? 'production' : 'development' }) } : {}) });
 
+const device = { platform: 'ios', arch: 'arm64' };
 /** Link inputs of the device slices, including the resources of each embedded framework. */
-export function repackFrameworkInputs(app) {
-  return app.modulesFor('ios').frameworks.map(path =>
-    [basename(path), ...xcframeworkSliceDigest(path, { platform: 'ios', arch: 'arm64' })]);
+export function repackFrameworkInputs(frameworks) {
+  return frameworks.map(path => [basename(path), ...xcframeworkSliceDigest(path, device)]);
+}
+
+/** The device compiler, bundle and receipt all consume this invocation's copy of the selected slice. */
+export function stageRepackFrameworks(frameworks, directory) {
+  return frameworks.map((source, index) => {
+    const staged = resolve(directory, String(index), basename(source));
+    mkdirSync(staged, { recursive: true });
+    copyFileSync(resolve(source, 'Info.plist'), resolve(staged, 'Info.plist'));
+    const { dir, lib } = xcframeworkSlice(staged, device, refuse);
+    cpSync(resolve(source, lib.LibraryIdentifier), dir, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+    return staged;
+  });
 }
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');

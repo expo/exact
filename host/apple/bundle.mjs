@@ -9,7 +9,7 @@ import { packageWidgets, packageAlarmExtension, widgetId, entryProfiles, activit
 import { packageNotificationService, packageShareExtension, notificationServiceEntitlements, notificationServiceProfile, shareInfo, shareId, macShareEntitlements } from './extensions.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from './toolchain.mjs';
-import { repackBase, repackFrameworkInputs, privacyDigest } from './native-extras.mjs';
+import { repackBase, privacyDigest } from './native-extras.mjs';
 import { resolve, basename, dirname } from 'node:path';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { compiledBakeInputs } from '../../scripts/linked-plan.mjs';
@@ -21,7 +21,7 @@ import { listAssets } from '../web/serve.mjs';
 import { appIcon, buildInfo, iosAssets, appleAssets, appleAssetsKey, bakedAssetInputs, copyNativeResources, IOS_RESOURCE_ROOT, iosBundleGrants, iosExecutableRefusal, shareIosResources, iconFiles, launchImageFiles, signingOrder, helperEntitlements, wrapFramework, assertArchiveFrameworks, plistFile } from './assets.mjs';
 import { allows, profile, identity, embeddedProfile, installedProfiles } from './devices.mjs';
 import { grantEntitlements, grantEntitlementValues, macHostIdentity, namedClip } from './presence.mjs';
-import { stripForDistribution, stripProductionExecutable } from './link.mjs';
+import { copyVendorSymbols, stripForDistribution, stripProductionExecutable } from './link.mjs';
 import { assertLibraryNames, placeLibrary } from '../../scripts/package-libraries.mjs';
 import { embedWatch, watchProfiles, watchSyncKeys, watchSyncSelected } from './watch.mjs';
 import { fileURLToPath } from 'node:url';
@@ -272,7 +272,7 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
   if (buildReceipt.productionRepack) {
     buildReceipt.compiledBake = buildReceipt.linkedPlan && compiledBakeInputs(buildReceipt.linkedPlan)?.key;
     buildReceipt.privacyManifest = privacyDigest(buildReceipt.binary.privacyManifests[0]);
-    buildReceipt.prebuiltFrameworks = { inputs: repackFrameworkInputs(app), embedded: moduleLibraries.map(lib => basename(lib.placed)).sort() };
+    buildReceipt.prebuiltFrameworks.embedded = moduleLibraries.map(lib => basename(lib.placed)).sort();
   }
   const stamp = { ...rosterKeys, ...(production ? distributionKeys(sdkName) : {}), ...buildInfo(app, { root, archive: !!ipa && distribution, production: production || distribution, ...stampSdk }) };
   writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, device, { development, distributed: distribution, reach: appleReach, icon: { ...assetKeys, ...(!tv ? watchSyncKeys(app, bakedCompat.inputs?.grantCeiling) : {}) }, distribution: stamp, tv }));
@@ -409,7 +409,13 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
     if (production) for (const f of readdirSync(resolve(assembled, 'Frameworks')).filter(f => f.endsWith('.framework'))) {
       const unstripped = gpuArtifacts.some(m => f === `${m.framework}.framework`)
         || ['ExactSvg.framework', 'ExactCanvasGpu.framework', basename(library?.placed ?? ''), ...moduleLibraries.map(lib => basename(lib.placed))].includes(f);
-      frameworkSaved.set(f, stripForDistribution(resolve(assembled, 'Frameworks', f, basename(f, '.framework')), resolve(keptSymbols, `${f}.dSYM`), { strip: !unstripped }).saved);
+      const binary = resolve(assembled, 'Frameworks', f, basename(f, '.framework')), dsym = resolve(keptSymbols, `${f}.dSYM`);
+      const vendor = moduleLibraries.find(lib => basename(lib.placed) === f);
+      if (vendor?.debugSymbols) {
+        copyVendorSymbols(vendor.debugSymbols, dsym, binary);
+        frameworkSaved.set(f, 0);
+      }
+      else frameworkSaved.set(f, stripForDistribution(binary, dsym, { strip: !unstripped }).saved);
     }
     const loose = [];
     for (const name of readdirSync(resolve(assembled, 'Frameworks'))) {

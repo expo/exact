@@ -45,7 +45,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appleArtifacts, appClip, COMPATIBLE_SDK, compiledTargets, designCompatible, distributionKeys, entitlements, infoPlist, iosTarget, receipt, shippedReceipt, writeUsageStrings, copyAppleStaticTrees } from './build.mjs';
 import { refuse, RepackRefused } from '../../scripts/repack-refusal.mjs';
-import { assertAppleBuildTools, assertImageInventory, assertPathIndependent, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs } from './repack-inputs.mjs';
+import { assertRepackIncludePaths, assertAppleBuildTools, assertImageInventory, assertPathIndependent, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs } from './repack-inputs.mjs';
 import { validateIOSArchive } from './bundle.mjs';
 import { moduleFrameworks } from './arms.mjs';
 import { machOType } from './assets.mjs';
@@ -55,7 +55,7 @@ import { distributionToolchain } from './sdk.mjs';
 import { launchModules } from './launch-parts.mjs';
 import { dylibArgs } from './modules.mjs';
 import { libraryFor } from '../../scripts/package-libraries.mjs';
-import { appleComposition, appleProduction, hasFileParameters, linkedSdks } from './link.mjs';
+import { copyMatchingSymbols, appleComposition, appleProduction, hasFileParameters, linkedSdks } from './link.mjs';
 import { modulePlist } from './plist.mjs';
 import { awaitBuildOutput, buildBake, bakedBackendOrigin, bakeOutput, bakeWatchEnv, developmentBuildEnv, appleExecutableName, gpuModules, HOST_DEV, resolveApp, verifyBakeFiles } from '../../scripts/app.mjs';
 import { HOST_MACOS, withHostDeployment } from '../../scripts/filesystem.mjs';
@@ -67,7 +67,7 @@ import { EXTENSION_KINDS, packagedKinds, withoutExtensions } from './extensions.
 import { appleAssetsKey, bakedAssetInputs, iconFiles, iosExecutableRefusal, frameworkInfo, frameworkVersions, iosAssets, launchImageFiles, plistFile } from './assets.mjs';
 import { metalVersion, svgFilterLibrary, svgFilterLibraryName } from './svg-filter.mjs';
 import { buildInfo } from './buildinfo.mjs';
-import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections, syncMachoUuids } from './sections.mjs';
+import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
 import { capturePrivacyManifest } from './privacy.mjs';
 import { checkPlaybackModes, missingLoadedFrameworks } from './plan-modules.mjs';
 import { captureSwiftNames, wantsSwiftNames } from '../../scripts/forma-names.mjs';
@@ -259,19 +259,6 @@ function rejectCompiledIdentity(binary, baseId, allowLinked = false) {
     refuse(`the base's ${basename(binary)} names its app id ${baseId} in compiled code`);
 }
 
-export function copyMatchingSymbols(from, to, base, binary) {
-  const dwarf = 'Contents/Resources/DWARF';
-  if (!existsSync(resolve(from, dwarf))) refuse(`missing dSYM for ${basename(base)}: ${basename(from)}`);
-  const files = readdirSync(resolve(from, dwarf));
-  if (files.length !== 1) refuse(`${basename(from)} must contain one DWARF image`);
-  cpSync(from, to, { recursive: true });
-  const image = resolve(to, dwarf, files[0]);
-  // Fitting replaces data at reserved offsets. The original DWARF still describes the same instructions.
-  try { syncMachoUuids(image, base, binary); }
-  catch (error) { if (error.code) throw error; refuse(error.message); }
-  if (basename(base) !== basename(binary)) renameSync(image, resolve(to, dwarf, basename(binary)));
-}
-
 export async function repack(args) {
   if (!experimental()) refuse('repack is experimental: set EXACT_EXPERIMENTAL=1');
   const at = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : null;
@@ -283,6 +270,7 @@ export async function repack(args) {
   if (args.includes('--cross-app') && !production) refuse('--cross-app needs --production');
   if (production && process.platform !== 'darwin') refuse('production repack needs macOS to verify the signed base');
   if (production && !made.device) refuse('--production needs a device archive');
+  if (production) assertRepackIncludePaths(process.env);
   const outputSymbols = production ? symbolsFor(ipa) : [];
   const started = Date.now(), times = {}, mark = (name) => { times[name] = (Date.now() - started) / 1000; };
   const app = resolveApp(appArg);
@@ -435,6 +423,8 @@ export async function repack(args) {
       const implementations = appleImplementations(app.dir, 'ios', graph.extensions);
       const launch = launchModules(app.dir, app.manifest);
       assertPathIndependent(launch.flatMap(m => [...m.launch, ...m.service]));
+      if (!prebuilt || canonical(repackFrameworkInputs(modules.frameworks ?? [])) !== canonical(prebuilt.inputs))
+        refuse("the app's prebuilt framework inputs changed");
       const { libraries } = moduleFrameworks(modules.frameworks ?? [], { platform: 'ios', arch: 'arm64' });
       archiveLibraries = [...libraries, ...implementations.map(p => ({ placed: p.module + '.framework' })), ...(widgets ? [{ placed: 'ExactCore.framework' }] : [])];
       const sources = moduleCompilationSources({ app, ios: true, tv: false, release: true, extensions: graph.extensions,
@@ -446,8 +436,6 @@ export async function repack(args) {
         refuse("the bake's compiled Rust inputs changed or were not recorded by the base");
       if (baseReceipt.build.privacyManifest !== privacyDigest(capturePrivacyManifest(resolve(app.dir, 'PrivacyInfo.xcprivacy'))))
         refuse("the app's privacy manifest changed");
-      if (!prebuilt || canonical(repackFrameworkInputs(app)) !== canonical(prebuilt.inputs))
-        refuse("the app's prebuilt framework inputs changed");
       const baseFrameworks = existsSync(resolve(base, 'Frameworks')) ? readdirSync(resolve(base, 'Frameworks')) : [];
       const missingFrameworks = missingLoadedFrameworks(graph.loads, baseFrameworks, metal, compat.inputs.store?.L);
       if (missingFrameworks.length) refuse(`the base archive lacks frameworks this bake loads (${missingFrameworks.join(', ')})`);
