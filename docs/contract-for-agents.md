@@ -5526,6 +5526,18 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   iOS draws one on a sheet with several detents, which it resizes, and none on a
   sheet of one height; `"visible"` or `"hidden"` says otherwise (UIKit's
   `prefersGrabberVisible`). Draw no grabber of your own.
+- On iOS a route sets its controller's allocation and vertical bar with four
+  attributes, which the build refuses anywhere but on a route.
+  `navigationExtendedLayout` is `all` (the default), `none`, or the edges `top`,
+  `left`, `bottom` and `right`, each once: the edges under whose translucent bars
+  the route's view lies (UIKit's `edgesForExtendedLayout`).
+  `navigationExtendsUnderOpaqueBars="true"` lets it lie under opaque bars too
+  (`extendedLayoutIncludesOpaqueBars`; `"false"` is the default). On the iPhone
+  Duo with iOS 27.1, `navigationVerticalBar` (`automatic`, the default, or
+  `disabled`) says whether the route's bars may move into the vertical bar, and
+  `navigationVerticalBarCompression` (`automatic`, `prefers-bar-items` or
+  `prefers-tab-bar`) says which compresses first where the route's bar items and
+  the tab bar share it.
 - On Android, `navigationFullSizeContent="true"` on a `navigationPresentation="modal"`
   route lets a full-height sheet extend to the top of the screen behind the status bar
   (flushing unauthored top corners on full-width phones, offsetting the grabber and
