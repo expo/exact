@@ -1218,9 +1218,7 @@ package final class Presenter {
                 placeChildren(children, mounted: mounted, in: root, reparented: &reparented)
             case .frame:
                 guard let v = views[id] else { continue }
-                let old = v.frame
                 applyFrame(v, NSRect(x: op.x, y: op.y, width: op.w, height: op.h))
-                if v.scroll != nil, !NSEqualRects(v.frame, old) { ownerTerms.noteMoved(id) }
             case .fieldContent:
                 views[id]?.applyFieldContent(op)
             case .content:
@@ -1273,7 +1271,7 @@ package final class Presenter {
         // Unset, the platform's window background (LLP 1115 D2).
         paintCanvas(canvasColor())
         insetScrollersFromChrome()
-        ownerTerms.writeScrollers()
+        ownerTerms.writeScrollers(geometryChanged: structureChanged || stage != nil || batch.ops.contains { $0.op == .frame })
         let first = root.subviews.first as? NodeView
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }

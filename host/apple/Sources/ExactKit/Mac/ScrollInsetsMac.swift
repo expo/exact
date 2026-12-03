@@ -65,7 +65,7 @@ package struct ScrollInsetsMac: Equatable {
         package let adjusts: Bool, content: NSEdgeInsets, scrollers: NSEdgeInsets
         /// Whether a zoom placed the content insets when the writer first wrote: they were its placement, not the view's own.
         fileprivate let zoomed: Bool
-        fileprivate weak var owner: NSView?
+        package fileprivate(set) weak var owner: NSView?
         fileprivate var terms = ScrollTerms(), rows = Rows(), held: [CGFloat] = [0, 0, 0, 0], consumed: [CGFloat] = [0, 0, 0, 0]
 
         fileprivate init(_ scroll: NSScrollView) {

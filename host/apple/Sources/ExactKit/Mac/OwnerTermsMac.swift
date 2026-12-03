@@ -9,6 +9,8 @@ package final class OwnerTermsMac {
     package private(set) var terms: [UInt32: ScrollTerms] = [:]
     /// The scrollers whose terms the batch brought or withdrew, to write once its frames stand (`writeScrollers`).
     private var queued: [UInt32] = [], queuedSet: Set<UInt32> = []
+    /// Each claimed scroller's last written band and owner view, so geometry changes rewrite only scrollers whose band or owner moved.
+    private var lastBand: [UInt32: [CGFloat]] = [:]
 
     init(_ presenter: Presenter) { self.presenter = presenter }
 
@@ -33,25 +35,32 @@ package final class OwnerTermsMac {
         if queuedSet.insert(id).inserted { queued.append(id) }
     }
 
-    /// A scroller whose frame moved without new kernel terms is queued so its band in its owner is read at its new frame.
-    func noteMoved(_ id: UInt32) {
-        guard terms[id] != nil else { return }
-        if queuedSet.insert(id).inserted { queued.append(id) }
-    }
-
     /// Writes `id` immediately if the kernel has already given it terms (e.g. when it first enters a window).
     func writeIfHeld(_ id: UInt32) {
         guard terms[id] != nil else { return }
         write(id)
     }
 
-    /// Writes the scrollers whose terms or authored rows the batch changed, ancestors first, since a scroller's band
-    /// is read in the view its ancestors' writes have placed.
-    func writeScrollers() {
-        guard !queued.isEmpty else { return }
-        let ids = queued
+    /// Writes the scrollers whose terms or authored rows the batch changed, and when `geometryChanged` any other
+    /// scroller whose owner or band in its owner moved (including ancestor frame changes and reparenting), ancestors
+    /// first, since a scroller's band is read in the view its ancestors' writes have placed.
+    func writeScrollers(geometryChanged: Bool = false) {
+        var ids = queued
+        var seen = queuedSet
         (queued, queuedSet) = ([], [])
-        write(ids: ids)
+        if geometryChanged, !terms.isEmpty {
+            for id in terms.keys where !seen.contains(id) {
+                guard let node = presenter.views[id], let sv = node.scroll, sv.window != nil,
+                      let owner = ownerView(of: node), sv.isDescendant(of: owner) else { continue }
+                let band = ScrollInsetsMac.band(of: sv, in: owner)
+                let claim = ScrollInsetsMac.claim(of: sv)
+                if claim == nil || claim?.owner !== owner || lastBand[id] != band {
+                    seen.insert(id)
+                    ids.append(id)
+                }
+            }
+        }
+        if !ids.isEmpty { write(ids: ids) }
     }
 
     /// Rewrites every claimed scroller inside `owner` against `owner`'s current safe area, ancestors first.
@@ -72,6 +81,7 @@ package final class OwnerTermsMac {
         guard !ids.isEmpty else { return }
         for id in ids {
             terms.removeValue(forKey: id)
+            lastBand.removeValue(forKey: id)
             queuedSet.remove(id)
         }
         queued.removeAll { ids.contains($0) }
@@ -90,12 +100,16 @@ package final class OwnerTermsMac {
     private func write(_ id: UInt32) {
         guard let node = presenter.views[id], let sv = node.scroll else { return }
         guard let t = terms[id] else {
+            lastBand.removeValue(forKey: id)
             node.setReach(NSEdgeInsetsZero)
             ScrollInsetsMac.release(sv)
             return
         }
         node.setReach(Self.edgeInsets(t.reach))
         guard let owner = ownerView(of: node) else { return }
+        if sv.window != nil, sv.isDescendant(of: owner) {
+            lastBand[id] = ScrollInsetsMac.band(of: sv, in: owner)
+        }
         ScrollInsetsMac.write(sv, in: owner, terms: t, rows: .init(style: node.style))
     }
 
@@ -105,7 +119,7 @@ package final class OwnerTermsMac {
     }
 
     /// The runtime is replaced: no terms carry over.
-    func reset() { (terms, queued, queuedSet) = ([:], [], []) }
+    func reset() { (terms, queued, queuedSet, lastBand) = ([:], [], [], [:]) }
 
     static func edgeInsets(_ e: [CGFloat]) -> NSEdgeInsets { NSEdgeInsets(top: e[0], left: e[3], bottom: e[2], right: e[1]) }
 }

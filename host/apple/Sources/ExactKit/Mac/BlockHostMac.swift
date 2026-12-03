@@ -265,6 +265,7 @@ package final class BlockHost {
             presenter?.topLayerChanged()
         } else { node.removeFromSuperview() }
         tell([(node.id, nil)], shows: entry.placeholder ? [(node.id, false)] : [])
+        if presenter?.session?.ownerLayout == true { presenter?.ownerTerms.rewriteAll() }
     }
 
     /// The batch's `block` op: a block's used size.

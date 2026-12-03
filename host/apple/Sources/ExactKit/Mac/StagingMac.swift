@@ -70,9 +70,7 @@ extension Presenter {
             case .children: placeChildren(op, reparented: &reparented)
             case .frame:
                 guard let v = views[id] else { continue }
-                let old = v.frame
                 applyFrame(v, NSRect(x: op.x, y: op.y, width: op.w, height: op.h))
-                if v.scroll != nil, !NSEqualRects(v.frame, old) { ownerTerms.noteMoved(id) }
             case .flow: views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])
             case .content:
                 guard let v = views[id] else { continue }
