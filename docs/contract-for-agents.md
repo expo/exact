@@ -5034,7 +5034,10 @@ a failed render does. Files are still served, and another thread starts. `npm st
 `web-build` without `--out`. A served app builds again before a page when a source
 changed, and also when a shared Contract package its build consumed changed (its
 entry, its `package.json`, a file it looked up and found missing, or the link
-pointing elsewhere).
+pointing elsewhere). `bun exact.mjs web-build --sizes` shows the JS launch script's
+minified bytes by source module, its gzip size, and the Contract bytecode by component. It
+needs a JS target build, so it exits 2 for an app that builds the wasm target and under
+`--check`.
 
 On Apple, a launch that no link starts opens at the manifest's `start_url`
 (for example `"/today"`, `/` by default), as an installed web app does; Apple
