@@ -48,6 +48,9 @@ struct Pull {
     claimed: bool,
 }
 impl Bodies {
+    pub fn contains(&self, token: u64) -> bool {
+        self.pulls.contains_key(&token)
+    }
     pub fn close(&mut self, id: u64) {
         if let Some(body) = self.live.remove(&id) {
             body.reader.cancel();

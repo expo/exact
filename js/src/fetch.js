@@ -70,7 +70,7 @@
         cancelBody(handle);
       }, function () { return !!deref.call(weak); });
     }
-    function responseBody(signal, timed) {
+    function responseBody(signal, timed, moduleCall, report) {
       var handle = host(32, "open", ""), collecting = false;
       var release = function () {};
       function close() {
@@ -86,17 +86,22 @@
             close();
             throw signal.reason;
           }
-          var call = env.current(), ticket = env.nextId();
-          if (!call || call.letGo) {
+          var call = env.current() || moduleCall, ticket = env.nextId(),
+            modulePull = !!moduleCall && call === moduleCall;
+          if (!call || (call.letGo && !moduleCall)) {
             close();
             throw new Error("fetch body read outside a live answer");
           }
           host(32, (collecting ? "collect:" : "") + ticket, handle);
-          call.tickets.push(ticket);
+          if (modulePull) {
+            host(29, String(ticket), "");
+            work.adopted();
+          } else call.tickets.push(ticket);
           return new Promise(function (resolve, reject) {
             pending.set(ticket, {
               call: call, resolve: resolve, reject: reject, release: function () {},
               signal: signal, timed: timed, set: true, early: call.status === "pending",
+              module: modulePull, claimed: modulePull, reportBody: modulePull && report,
             });
           }).then(function (bytes) {
             if (signal && signal.aborted) throw signal.reason;

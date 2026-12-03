@@ -246,7 +246,30 @@ fn revalidate_after_replacement(streamed: bool) {
 }
 
 #[test]
-fn a_late_reader_preserves_a_newer_buffered_fallback() {
+fn both_executors_deliver_a_partial_get_without_waiting_for_eof() {
+    for asynchronous in [false, true] {
+        for mode in [CacheMode::Default, CacheMode::NoStore] {
+            let server = Server::new();
+            let (core, woke) = server.core(asynchronous, true);
+            let (release, wait) = channel();
+            let mut reply = Plan::new(201, &[("Content-Type", "application/octet-stream")], b"A");
+            reply.declares = Some(4);
+            reply.after = Some(wait);
+            server.plan("/partial", reply);
+            core.run(get(&server, "/partial", 1, mode), None).unwrap();
+            let Outcome::FetchBody(BodyDelivery::Head(head, body)) = collect(&core, &woke).1 else {
+                panic!("the executor must expose the head before EOF");
+            };
+            assert_eq!(head.status, 201);
+            assert_eq!(chunk(&body), b"A");
+            body.cancel();
+            release.send(()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_full_reader_pool_refuses_another_body_and_preserves_newer_buffered_replies() {
     let server = Server::new();
     let (core, woke) = server.core(false, true);
     let mut readers = Vec::new();
@@ -265,20 +288,73 @@ fn a_late_reader_preserves_a_newer_buffered_fallback() {
         readers.push(reader(&core, &woke));
     }
     let ticket = crate::STREAMS as u64 + 1;
+    let admitted = server.count();
+    core.run(get(&server, "/menu", ticket, CacheMode::Default), None)
+        .unwrap();
+    assert!(matches!(
+        collect(&core, &woke).1,
+        Outcome::Failed {
+            kind: FailureKind::Refused,
+            ..
+        }
+    ));
+    assert_eq!(server.count(), admitted);
     server.plan("/menu", Plan::new(200, FRESH, b"new"));
-    let (new, _) = ask(
-        &core,
-        &woke,
-        get(&server, "/menu", ticket, CacheMode::Default),
-    );
+    let (new, _) = ask(&core, &woke, job(ticket + 1, server.request("/menu")));
     assert_eq!(new.body, b"new");
     assert_eq!(chunk(&readers[0]), b"old");
     assert!(chunk(&readers[0]).is_empty());
     let (hit, cached) = ask(
         &core,
         &woke,
-        get(&server, "/menu", ticket + 1, CacheMode::OnlyIfCached),
+        get(&server, "/menu", ticket + 2, CacheMode::OnlyIfCached),
     );
     assert!(cached);
     assert_eq!(hit.body, b"new");
+    readers.pop();
+    server.plan("/available", Plan::new(200, FRESH, b"again"));
+    core.run(
+        get(&server, "/available", ticket + 3, CacheMode::Default),
+        None,
+    )
+    .unwrap();
+    assert_eq!(chunk(&reader(&core, &woke)), b"again");
+}
+
+#[test]
+fn observing_an_uncacheable_response_invalidates_the_old_entry_before_a_pull() {
+    for redirect in [false, true] {
+        let server = Server::new();
+        let (core, woke) = server.core(false, true);
+        server.plan("/menu", Plan::new(200, FRESH, b"old"));
+        assert_eq!(
+            ask(&core, &woke, job(1, server.request("/menu"))).0.body,
+            b"old"
+        );
+        if redirect {
+            server.plan("/menu", Plan::new(302, &[("location", "/other")], b""));
+            server.plan("/other", Plan::new(200, FRESH, b"new"));
+        } else {
+            server.plan(
+                "/menu",
+                Plan::new(500, &[("cache-control", "no-store")], b"error"),
+            );
+        }
+        core.run(get(&server, "/menu", 2, CacheMode::Reload), None)
+            .unwrap();
+        let Outcome::FetchBody(BodyDelivery::Head(head, body)) = collect(&core, &woke).1 else {
+            panic!("expected response headers");
+        };
+        assert_eq!(head.status, if redirect { 200 } else { 500 });
+        core.run(get(&server, "/menu", 3, CacheMode::OnlyIfCached), None)
+            .unwrap();
+        assert!(matches!(
+            collect(&core, &woke).1,
+            Outcome::Failed {
+                kind: FailureKind::Network,
+                ..
+            }
+        ));
+        body.cancel();
+    }
 }

@@ -47,21 +47,14 @@ impl StreamStore {
         let run = state.running.iter_mut().find(|run| run.ticket == ticket)?;
         let requested = run.started;
         let exchange = run.cache_exchange.take()?;
-        let cache = state.cache.as_mut()?;
+        let State { cache, running, .. } = &mut *state;
+        let cache = cache.as_mut()?;
         if !exchange.store
             || exchange.superseded
             || (head.status != 200 && !redirected && !Directives::of(&head.headers).no_store)
         {
             return None;
         }
-        let entry = Arc::new(Pending {
-            key: exchange.key,
-            preloads: exchange.previous.as_ref().map_or(0, |entry| entry.preloads),
-            started: exchange.started,
-            requested,
-        });
-        cache.streaming.retain(|live| live.strong_count() != 0);
-        cache.streaming.push(Arc::downgrade(&entry));
         let keep = !redirected
             && head.status == 200
             && freshness(
@@ -75,6 +68,19 @@ impl StreamStore {
             && first(&head.headers, "content-length")
                 .and_then(|v| v.parse::<usize>().ok())
                 .is_none_or(|n| n <= MAX_ENTRY);
+        if !keep {
+            cache.supersede_streams(running, &exchange.key, requested, true);
+            discard_redirected(cache, &exchange.key, true);
+            return None;
+        }
+        let entry = Arc::new(Pending {
+            key: exchange.key,
+            preloads: exchange.previous.as_ref().map_or(0, |entry| entry.preloads),
+            started: exchange.started,
+            requested,
+        });
+        cache.streaming.retain(|live| live.strong_count() != 0);
+        cache.streaming.push(Arc::downgrade(&entry));
         Some(Self {
             shared: Arc::downgrade(shared),
             entry,

@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicUsize;
 #[derive(Default)]
 pub(super) struct TurnRecord {
     pub(super) done: AtomicBool,
+    pub(super) handoffs: Mutex<HashMap<u64, Work>>,
     draws: AtomicUsize,
     clocks: AtomicUsize,
 }
@@ -109,6 +110,7 @@ impl<D: DataSource + 'static> Placed<D> {
         self.sweep_abandoned();
         self.recorded.clear();
         self.hosted.clear();
+        self.worker_work.clear();
         self.sent.clear();
         self.kept.clear();
         self.deliveries.clear();
@@ -348,6 +350,21 @@ impl<D: DataSource + 'static> Placed<D> {
                     } else {
                         Vec::new()
                     };
+                    // The envelope carries tokens. Move their independent host work
+                    // out of the module while it is still on its owner thread.
+                    if let (Ok(source), Ok(Some(Answer::Later(first)))) = (source.as_mut(), &result)
+                    {
+                        for request in std::iter::once(first).chain(&more) {
+                            if let Some(token) = request.continuation.filter(|token| {
+                                request.is_independent_continuation()
+                                    && source.host_continuation(*token)
+                            }) {
+                                if let Dispatch::Run(work) = source.dispatch(token, &local) {
+                                    guard.0.handoffs.lock().unwrap().insert(token, work);
+                                }
+                            }
+                        }
+                    }
                     guard.finish(&local);
                     reply.send(envelope::encode_optional(result, more, &mut local, logs));
                 }

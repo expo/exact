@@ -1431,3 +1431,9 @@ In `transport/darwin_http.mm`, a shared-session exchange pauses its own data
 task when the reader falls behind and resumes below the low watermark. Waiting
 on the shared delegate would also stop unrelated fetches until JavaScript read
 the body. Replay on refresh unless upstream handles slow readers per task.
+
+URLSession can withhold the response delegate callback while it determines the
+MIME type. With no MIME headers, a peer sending one byte and waiting for an
+acknowledgement can stall before Exact sees the head. A server that needs this
+handshake on Apple can send `Content-Type: application/octet-stream`.
+`js/tests/it/network.rs` exercises both wire responses.

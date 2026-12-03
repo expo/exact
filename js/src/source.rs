@@ -193,7 +193,7 @@ impl DataSource for Module {
     }
 
     fn host_continuation(&self, token: u64) -> bool {
-        self.host.secrets.contains(token)
+        self.host.secrets.contains(token) || self.host.bodies.contains(token)
     }
 
     fn configure_storage(

@@ -1373,7 +1373,14 @@ fn execute(
             return fetch_failure(error, abort);
         }
     }
-    let readable = response_body::eligible(&request);
+    let place = if response_body::eligible(&request) {
+        let Some(place) = response_body::reserve(cache_job.0) else {
+            return failed(FailureKind::Refused, "too many open fetch response bodies");
+        };
+        Some(place)
+    } else {
+        None
+    };
     let mut req = fetch_request(request, forced);
     req.body_file = body_file;
     cache::observe(cache_job.0, &mut req);
@@ -1407,12 +1414,13 @@ fn execute(
     } else {
         result
     };
-    if readable
-        && result
+    if let Some(place) = place {
+        if result
             .as_ref()
-            .is_ok_and(|r| response_body::reserve(cache_job.0, r))
-    {
-        return response_body::open(result.unwrap(), cache_job, abort, deadline);
+            .is_ok_and(|r| !matches!(r.status, 204 | 205 | 304))
+        {
+            return response_body::open(place, result.unwrap(), cache_job, abort, deadline);
+        }
     }
     let result = result.and_then(|r| {
         body_to::receive(r, staged, limit, within, || {

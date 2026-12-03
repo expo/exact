@@ -12,27 +12,32 @@ pub(super) fn eligible(r: &Request) -> bool {
         && !r.held
 }
 
-pub(super) fn reserve(shared: &Shared, r: &StreamingResponse) -> bool {
-    !matches!(r.status, 204 | 205 | 304)
-        && shared
-            .body_readers
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < STREAMS).then_some(n + 1)
-            })
-            .is_ok()
+pub(super) struct Place(Arc<AtomicUsize>);
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+pub(super) fn reserve(shared: &Shared) -> Option<Place> {
+    shared
+        .body_readers
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < STREAMS).then_some(n + 1)
+        })
+        .ok()
+        .map(|_| Place(shared.body_readers.clone()))
 }
 
 struct Reader {
     body: Mutex<(Body, Option<cache::StreamStore>)>,
     control: AbortController,
-    count: Arc<AtomicUsize>,
+    _place: Place,
     deadline: Option<Deadline>,
     _retiring: ibex2::stdlib::abort::AbortRegistration,
 }
 impl Drop for Reader {
     fn drop(&mut self) {
         self.control.abort();
-        self.count.fetch_sub(1, Ordering::Release);
     }
 }
 impl BodyReader for Reader {
@@ -77,6 +82,7 @@ impl BodyReader for Reader {
 }
 
 pub(super) fn open(
+    place: Place,
     r: StreamingResponse,
     job: (&Arc<Shared>, u64, RequestClass),
     abort: &AbortController,
@@ -98,7 +104,7 @@ pub(super) fn open(
             }),
             body: Mutex::new((r.body, store)),
             control: abort.clone(),
-            count: shared.body_readers.clone(),
+            _place: place,
             deadline,
         }),
     ))

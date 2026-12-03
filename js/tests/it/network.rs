@@ -216,8 +216,8 @@ fn dispatch_one(
     }
 }
 
-fn submit_parked(
-    r: &mut Runner<Module>,
+fn submit_parked<D: DataSource>(
+    r: &mut Runner<D>,
     executor: &Executor,
     parked: &mut std::collections::BTreeMap<u64, exact_runner::RequestOut>,
 ) -> usize {
@@ -277,6 +277,15 @@ fn result(text: &str, order: &str) -> Value {
 
 #[test]
 fn fetch_exposes_the_head_and_first_byte_before_eof() {
+    assert_early_fetch("");
+}
+
+#[test]
+fn fetch_exposes_a_typed_response_before_eof() {
+    assert_early_fetch("Content-Type: application/octet-stream\r\n");
+}
+
+fn assert_early_fetch(mime_header: &'static str) {
     let server = Server::start();
     let (mut runner, executor) = boot(
         &server,
@@ -291,7 +300,11 @@ fn fetch_exposes_the_head_and_first_byte_before_eof() {
         let arrival = server.take(1).pop().unwrap();
         assert_eq!(arrival.path, "body");
         let mut body = arrival.stream;
-        body.write_all(b"HTTP/1.1 201 Created\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 4\r\nConnection: close\r\n\r\nA").unwrap();
+        write!(
+            body,
+            "HTTP/1.1 201 Created\r\n{mime_header}Content-Length: 4\r\nConnection: close\r\n\r\nA"
+        )
+        .unwrap();
         for path in ["head-201", "first-65"] {
             let mut ack = server
                 .arrivals
@@ -307,6 +320,64 @@ fn fetch_exposes_the_head_and_first_byte_before_eof() {
     settle(&mut runner, &executor);
     peer.join().unwrap();
     assert_eq!(runner.resource("result"), Some(&result("66,0,255", "")));
+}
+
+#[test]
+fn another_answer_can_acknowledge_a_pending_body_read_on_the_same_worker() {
+    let server = Server::start();
+    let src = format!("{SHAPE}component App\n  resource slow = one(\"ORIGIN\", \"held\", \"GET\") as shape Result\n  mutation ack as shape Result\n  action acknowledge\n    send ack = one(\"ORIGIN\", \"ack\", \"GET\")\n  view\n    text slow.text\n").replace("ORIGIN", &server.origin());
+    let plan = contract::compile(&src).unwrap();
+    let mut module = Module::new(HBC.to_vec(), "test.network", MODULE_GRANTS);
+    module.set_budget_ms(f64::INFINITY);
+    let mut data = module.placed(exact_runner::Placement::Worker);
+    data.bind(&plan);
+    data.activate().unwrap();
+    let mut r = Runner::boot(
+        plan,
+        data,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let executor = Executor::start(&format!("net.fetch {}", server.origin()));
+    let peer = std::thread::spawn(move || {
+        let mut first = server.take(1).pop().unwrap();
+        assert_eq!(first.path, "held");
+        first.stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 2\r\nConnection: close\r\n\r\nA").unwrap();
+        let ack = server.take(1).pop().unwrap();
+        assert_eq!(ack.path, "ack");
+        server.release(ack);
+        first.stream.write_all(b"B").unwrap();
+    });
+    let mut parked = std::collections::BTreeMap::new();
+    let until = Instant::now() + LIMIT;
+    loop {
+        let mut pulling = false;
+        for request in r.take_requests() {
+            pulling |= request.request.is_independent_continuation();
+            let dispatch = request
+                .request
+                .continuation
+                .map(|token| r.dispatch_work(token));
+            dispatch_one(&executor, &mut parked, request, dispatch);
+        }
+        if pulling {
+            break;
+        }
+        assert!(Instant::now() < until, "owner did not yield the body pull");
+        executor.wait(until);
+        for (ticket, outcome, elapsed) in executor.drain() {
+            r.fulfill_measured(ticket, outcome, elapsed).unwrap();
+        }
+    }
+    r.act("acknowledge", vec![]).unwrap();
+    pump_until(&mut r, &executor, &mut parked, |r| !r.has_pending());
+    peer.join().unwrap();
+    assert!(r.failed_resources().is_empty());
+    assert!(
+        matches!(r.resource("slow"), Some(Value::Record(fields)) if fields[0].as_str() == Some("AB"))
+    );
 }
 
 #[test]
@@ -649,11 +720,11 @@ component App
     );
 }
 
-fn pump_until(
-    r: &mut Runner<Module>,
+fn pump_until<D: DataSource>(
+    r: &mut Runner<D>,
     executor: &Executor,
     parked: &mut std::collections::BTreeMap<u64, exact_runner::RequestOut>,
-    done: impl Fn(&Runner<Module>) -> bool,
+    done: impl Fn(&Runner<D>) -> bool,
 ) {
     let until = Instant::now() + LIMIT;
     loop {
