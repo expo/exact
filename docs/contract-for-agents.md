@@ -3582,6 +3582,10 @@ sends, follows and accepts is LLP 1011's: macOS and iOS send no cookie and no
 `Referer`, follow redirects to any host (within App Transport Security), take a
 body up to 64 MiB whatever its `Content-Type` and its status, as a browser's `<img>` does
 (a 404 that is an image draws; one that is not is `HTTP 404`), and keep an HTTP cache on disk;
+the painted hosts (Android, Linux, Windows) keep one too, up to 64 MiB in an `image-cache`
+directory beside the app's `app:/cache`, so a remote image survives a launch, and Android 14
+and later downloads `https` images over one HTTP/2 connection for each origin (older Android
+uses HTTP/1.1);
 the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Apple
 and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
