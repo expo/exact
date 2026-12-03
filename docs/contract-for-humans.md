@@ -1888,6 +1888,8 @@ immediately; `--watch` repeats it on save. It needs a production build receipt o
 existing stream and the signing key. It has no dry run and publishes no web root.
 To put an iOS app on someone's iPhone, run `bun exact.mjs share`: it
 builds the app and prints an AppDrop link that installs it with their own Apple ID.
+The AppDrop link's label is the app's version: `version` in `app.json`, else a non-empty
+`EXACT_VERSION`, else `0.1.0`. A share that rebuilds nothing leaves the label as it is.
 
 ## Where to go next
 
