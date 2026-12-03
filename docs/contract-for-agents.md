@@ -6074,7 +6074,10 @@ menus.
 #### A lift's outline and ground
 
 On iOS and iPadOS, UIKit lifts a node in its own outline for a drag and for its context menu:
-its `border-radius`, else its `clip-path`, else its rectangle. `-exact-lift-shape` gives that
+its `border-radius`, else its `clip-path` cut to the node's box (on the node's own fill, or
+clear where it has none, so what the path leaves unpainted shows the screen), else its
+rectangle. A node with a `border-radius`, a filter, or content a canvas places lifts as it
+would with no `clip-path`. `-exact-lift-shape` gives that
 outline instead, as one of `clip-path`'s shapes on the border box, and it may reach past the
 box, so a tile with no background lifts on a padded platter without moving its layout:
 
