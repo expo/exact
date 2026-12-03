@@ -1176,9 +1176,9 @@ line has its source `line` and an `op` (`expect-state`, `only-writes`, `command`
 Values carry a `kind` and, for numbers, strings and bools, a `value`. The device
 runner currently reads the scripts; property checking on a device is a later lane.
 
-`expect refusal "saved"` names a mutation slot, after `clock data` or `clock settle`
-lands its send. It asserts one observed refusal since the previous such assertion for
-that slot. Verify accepts that observed failure; other refusals remain findings. A refused
+`expect refusal "saved"` names a mutation slot or a resource, after `clock data` or
+`clock settle` lands its send or request. It asserts one observed refusal since the previous such assertion for
+that slot or resource. Verify accepts that observed failure; other refusals remain findings. A refused
 send keeps the slot's prior value and skips its `then`; assert the rendered failure code
 or message as well.
 
