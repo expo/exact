@@ -11,7 +11,9 @@ Prefer same-origin; third-party cookies may be blocked.
 Grant `net.fetch https://api.example.com`. The JS target preserves
 `credentials` (default `same-origin`). Cross-origin sign-in, refresh, API and
 logout need `credentials: 'include'` to send and accept cookies.
-Scripts cannot set `Cookie` or read `Set-Cookie`.
+Scripts cannot set `Cookie`. On the web they cannot read `Set-Cookie`. On
+native hosts a fetch response exposes `Set-Cookie` and `Set-Cookie2`, and
+`response.headers.getSetCookie()` returns each `Set-Cookie` value.
 **The wasm target, including workers, ignores `credentials`: cookie sessions
 currently require same-origin endpoints.**
 
