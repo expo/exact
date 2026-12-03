@@ -339,6 +339,8 @@ In every other run it skips, under `EXACT_REQUIRED=1` too.
 
 Tests that declare `missing("touch", …)` run on the selected simulator without
 clones, so their fixture and the touch runner share one screen.
+A touch test calls `TouchRunner.waitForWindow` on a window it has just shown before
+its first gesture: a gesture sent as the window is shown often misses it.
 A test that needs the device turned asks the touch runner (`{"op":"orientation"}`,
 `TabsIOSTests.turn`) and turns it upright again in its `tearDown`: the next test
 gets the same simulator, and UIKit refuses a scene's own request to turn on an iPad.
@@ -524,14 +526,12 @@ still breaks the gate's budget.
   at background QoS, where the kernel coalesces timers: a 10 ms sleep takes
   60–90 ms and every wait inflates. Measure from a terminal or an interactive
   launchd job.
-- **Measure with a pruned `target/`.** Cargo never deletes old object files
-  from `target/debug/deps`, and on macOS a test that touches the main bundle
-  lists that directory, so hundreds of thousands of files there cost seconds
-  of system time per test process. For URLSession startup stalls in
-  `CFBundleCopyBundleLocalizations`, changing the working directory is
-  insufficient: Foundation inspects the executable's directory. Copy the
-  test executable into an empty temporary directory and run that copy with
-  the same filters and deadlines to isolate directory accumulation.
+- **A test that touches the main bundle lists its executable's directory.**
+  On macOS Foundation scans it (`CFBundleCopyBundleLocalizations`, in a
+  URLSession startup stall), whatever the working directory. Cargo puts a test
+  binary in its unit's `target/<profile>/build/<package>/<hash>/out/`. To rule
+  the scan out, copy the test executable into an empty temporary directory and
+  run that copy with the same filters and deadlines.
 - **Gatekeeper scans each newly built binary when it first runs.** After a
   kernel edit, the scans added about 95–130% to the wall time of rebuilding
   and running ten packages' Rust tests. Adding the program that starts the
