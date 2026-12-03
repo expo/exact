@@ -26,7 +26,7 @@ impl Kernel {
         view: ViewId,
         block: HostBlock,
     ) -> Result<BlockMeasure, KernelError> {
-        self.measure_in(view, block, None)
+        self.measure_in(view, block, None, false).map(|(m, _)| m)
     }
 
     /// [`Kernel::measure_block`] for the owner `view` would root in `block`, with what its host
@@ -45,16 +45,36 @@ impl Kernel {
         covers: &[(ViewId, Option<HostCover>)],
     ) -> Result<BlockMeasure, KernelError> {
         self.check_owner_update(view, &update)?;
-        self.measure_in(view, block, Some((update, covers)))
+        self.measure_in(view, block, Some((update, covers)), false)
+            .map(|(m, _)| m)
     }
 
-    /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy.
+    /// [`Kernel::measure_owner`] with the content's demand in that allocation (LLP 1123 D7, "The fitted value"):
+    /// the height a `fit-content` detent asks of the route ([`Kernel::fit_content_height`]) less the room its covers
+    /// take at its foot, as the candidate's block, update and covers give its readers their inputs, apart from the
+    /// used height of the candidate's block. `view` may wait for its block (`set_pending`): the copy lays it out in
+    /// the block it gives, so a presented route is measured before its first layout. The demand is `None` where the
+    /// copy has no frame for it.
+    pub fn measure_owner_fit(
+        &mut self,
+        view: ViewId,
+        block: HostBlock,
+        update: OwnerUpdate,
+        covers: &[(ViewId, Option<HostCover>)],
+    ) -> Result<(BlockMeasure, Option<f32>), KernelError> {
+        self.check_owner_update(view, &update)?;
+        self.measure_in(view, block, Some((update, covers)), true)
+    }
+
+    /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy, and with `fit` the
+    /// content's demand there.
     fn measure_in(
         &mut self,
         view: ViewId,
         block: HostBlock,
         candidate: Option<(OwnerUpdate, &[(ViewId, Option<HostCover>)])>,
-    ) -> Result<BlockMeasure, KernelError> {
+        fit: bool,
+    ) -> Result<(BlockMeasure, Option<f32>), KernelError> {
         let slot = self
             .arena
             .slot_of(view)
@@ -137,6 +157,15 @@ impl Kernel {
                 .and_then(|_| self.measure_trial(slot, node, block)),
             None => self.measure_trial(slot, node, block),
         };
+        // The demand is the copy's, its readers solved in the candidate's block
+        let measured = measured.map(|m| {
+            let key = self.arena.key(slot);
+            let demand = fit
+                .then(|| self.fit_content_height(key))
+                .flatten()
+                .map(|h| (h - self.cover_bottom(key)).max(0.0));
+            (m, demand)
+        });
         let trial = std::mem::replace(&mut self.arena, kept.0);
         (self.layout, self.region) = (kept.1, kept.2);
         // A measurer may hold what the trial measured under the text
