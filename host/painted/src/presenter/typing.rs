@@ -466,8 +466,10 @@ impl<D: DataSource> Presenter<D> {
         // A target that takes no focus leaves it where it is, as the web's
         // `focus()` on one does: the key goes to whatever holds the focus,
         // or to the page's shortcuts when nothing does (pomodoro F5). A
-        // surface that refused the key above keeps it refused.
-        if !self.focusable(id) && self.input_surface(id).is_some() {
+        // surface that refused the key above keeps it refused. Tab, which
+        // no surface is offered, goes on to the first root's `key` handler
+        // and its default.
+        if !self.focusable(id) && self.input_surface(id).is_some() && !self.root_hears_key(id) {
             return Err(format!("view {id} cannot take focus"));
         }
         // A release goes where its press left the focus: a radio's arrow
@@ -500,15 +502,14 @@ impl<D: DataSource> Presenter<D> {
     /// focus is: Some(prevented) when they heard it, None when the target
     /// takes no focus (the world alone has the key, as before). The first
     /// root takes none for its `key` handler and hears the key with nothing
-    /// focused (`key_event`).
+    /// focused (`root_hears_key`).
     fn canvas_key(&mut self, id: ViewId, key: &str, code: &str, repeat: bool) -> Option<bool> {
         if self.focus != Some(id) && self.focusable(id) {
             if let Some(e) = self.set_focus(Some(id), self.host.now()) {
                 eprintln!("exact: {e}");
             }
         }
-        let at_root = self.focus.is_none() && self.host.roots().first() == Some(&id);
-        if self.focus != Some(id) && !at_root {
+        if self.focus != Some(id) && !self.root_hears_key(id) {
             return None;
         }
         let name = if key == "Space" { " " } else { key };
@@ -518,6 +519,17 @@ impl<D: DataSource> Presenter<D> {
             eprintln!("exact: {e}");
         }
         Some(prevented)
+    }
+
+    /// Whether `id` is the first root with a `key` or `keycapture` handler
+    /// while nothing is focused: a key typed at it reaches that handler
+    /// (`key_event`), though the root takes no focus for it.
+    fn root_hears_key(&self, id: ViewId) -> bool {
+        self.focus.is_none()
+            && self.host.roots().first() == Some(&id)
+            && [EventKind::Key, EventKind::Keycapture]
+                .iter()
+                .any(|kind| self.handler_target(id, *kind) == Some(id))
     }
 
     /// A Tab stop (LLP 1088 D7.3), with radio groups, tablists and alert
@@ -740,17 +752,17 @@ impl<D: DataSource> Presenter<D> {
         if repeat && code == "Select" && self.page_inert() {
             return;
         }
-        // An open select's menu takes the keys it uses (`select.rs`).
-        if self.menu_key(name) {
+        // An open select's menu or native shape surface takes every key.
+        if self.menu_key(name) || self.surface_key(name, now_ms) {
             return;
         }
-        // An open surface of the top layer takes every key (`top.rs`).
-        if self.alert_key(name, code, repeat, now_ms) || self.surface_key(name, now_ms) {
-            return;
-        }
-        // The page's shortcuts first, focus or none (`shortcuts.rs`); a
-        // repeat is the shortcut's, and presses nothing.
+        // Shortcuts first (capture order, matching web and Apple), scoped to
+        // the active modal and topmost open layer; repeats stay swallowed.
         if self.shortcut(name, code, repeat, now_ms) {
+            return;
+        }
+        // An open authored dialog or popover takes its keys next (`alert.rs`).
+        if self.alert_key(name, code, repeat, now_ms) {
             return;
         }
         // Then a desktop's Back or Forward key (LLP 1115.000 D5.4, D5.5),
@@ -768,6 +780,10 @@ impl<D: DataSource> Presenter<D> {
                 eprintln!("exact: {e}");
             }
             if prevented || self.focus.is_some() {
+                return;
+            }
+            // Then its `copy`, `cut` or `paste` handler hears the chord.
+            if self.root_clipboard_key(self.chord_key(name, code), now_ms) {
                 return;
             }
             self.key_default(name, code, repeat, now_ms);

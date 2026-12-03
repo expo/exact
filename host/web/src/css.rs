@@ -490,6 +490,12 @@ pub(crate) fn css_text_in(
                 out.push_str("color-scheme:inherit;")
             }
             (StyleId::UserSelect, RowValue::Enum(v)) => selection::push(&mut out, v),
+            (StyleId::BoxDecorationBreak, RowValue::Enum(v)) => push_text!(
+                &mut out,
+                "-webkit-box-decoration-break:{};box-decoration-break:{};",
+                *v,
+                *v
+            ),
             (StyleId::ControlSize, RowValue::Enum(size)) => control_size::push(&mut out, size),
             // LLP 1069.011.001 D9: browser-owned corners.
             // A capsule's ends are half-circles, so it takes no curve (index.html).
@@ -1128,6 +1134,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         // D2); the browser mixes premultiplied, as CSS says (LLP 1066).
         RowValue::BackgroundImage(g) | RowValue::MaskImage(g) => out.push_str(&g.css()),
         RowValue::TextShadow(s) => out.push_str(&s.css()),
+        RowValue::TextDecorationThickness(t) => out.push_str(&t.css()),
         RowValue::FontVariations(v) => out.push_str(&v.css()),
         RowValue::FontFeatures(f) => out.push_str(&f.css()),
         RowValue::BoxShadow(s) => out.push_str(&s.css()),

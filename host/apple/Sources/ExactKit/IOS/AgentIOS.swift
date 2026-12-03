@@ -132,6 +132,9 @@ extension Agent {
     /// a stack write UIKit declined. A queued sync alone leaves the route
     /// available for a confirmation to show (`resumeAfterRouteDismissal`).
     var hostsInTransition: Bool {
+        #if os(iOS)
+        if presenter.carriedFocus?.tabMove == true { return true }
+        #endif
         let navigation = presenter.navigation
         // UIKit's move of a paired split's search ends by itself, unlike a swipe a finger holds
         return navigation.inTransition || navigation.syncScheduled || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
@@ -459,20 +462,8 @@ extension Agent {
 
     /// A named press can reach the front modal and presentations above it, including a lifted popover.
     func inertDialogTap(_ req: [String: Any]) -> [String: Any]? {
-        let menus = presenter.menus
-        let confirmation = menus.nativeConfirmation.flatMap { menus.openModally($0) == true ? $0 : nil }
-        guard let modal = confirmation ?? presenter.dialogs.topDialog,
-              let id = req["id"] as? Int, let target = view(req) ?? flatBoxForRequest(req)?.host else { return nil }
-        if menus.confirmationShows(target) { return nil }
-        let layer = presenter.openTopLayer
-        if let boundary = layer.modal, layer.frames.contains(where: { $0.0 == modal.id }) {
-            for frame in layer.frames[boundary...] {
-                if let root = presenter.views[frame.0], presenter.logicallyWithin(target, root) { return nil }
-            }
-        } else if presenter.logicallyWithin(target, modal) {
-            // An opening sheet or one being swiped down can still be modal without a frame.
-            return nil
-        }
+        guard let id = req["id"] as? Int, let target = view(req) ?? flatBoxForRequest(req)?.host,
+              presenter.inertUnderModalDialog(target) else { return nil }
         return ["error": "view \(id) is inert under the open modal dialog"]
     }
 
@@ -1091,7 +1082,7 @@ extension Agent {
             return reply
         }
         #if os(iOS)
-        if let node = presenter.shortcut(key: device.key, held: held, focus: v) {
+        if let node = presenter.shortcut(key: device.key, code: device.code, held: held, focus: v) {
             // A repeat is not a press, as on every host.
             if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
             reply["shortcut"] = Int(node.id)
@@ -1226,7 +1217,7 @@ extension Agent {
             // The page's shortcuts first, as the web's capture listener and
             // macOS's `routeKey` hear them (gallery F18, ShortcutsIOS).
             #if os(iOS)
-            if phase != "up", let node = presenter.shortcut(key: name, held: held, focus: focus ?? presenter.focusedNode) {
+            if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: focus ?? presenter.focusedNode) {
                 presenter.supersedePress() // a key, as `keyDown` and `performShortcut` take it
                 if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
                 return ["typed": Int(v.id), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]

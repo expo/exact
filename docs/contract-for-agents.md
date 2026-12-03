@@ -1279,6 +1279,16 @@ Computed declarations, including objects that are mutated or escape to other
 code, and a `tools` value whose type has only an index signature keep their
 runtime checks.
 
+`createLanguageModel` is the app's own foreground call on every target, since
+a create may start the model's download: from a tool, a model's tool call (so
+from a handler), a wake or the background it fails `NotAllowedError`. Those
+callers may append to and clone a session the app made, and prompt it where
+the platform generates for them (Android generates only in the foreground). On
+the web a session's browser session is built again after a clone, an aborted
+or failed reply, a failed append or an eviction, and only the app's own
+foreground `prompt`, `promptStreaming` or `prewarmLanguageModel` builds it;
+another caller's prompt that would have to fails `NotAllowedError`.
+
 Choose the mechanism from its lifetime:
 
 | Requirement | Mechanism |
@@ -2765,11 +2775,12 @@ Content pages can use `p`, `strong`, `em`, `blockquote`, `ul`, `ol` and `li`.
 The web emits the corresponding HTML elements in the built page and when the
 app updates it. A paragraph holds a string or text runs. Lists hold `li`
 elements, including items from a keyed `for`. Write `li "First"` for a simple
-item, or nest paragraphs and another list inside it. On a graphical host a
-`ul` draws a bullet outside each item and an `ol` its number; `list-style-type`
-on the list or an item chooses the marker (`none`, `disc`, `circle`, `square`,
-`decimal`). Use `list` for a scrolling app list. Tables and description lists
-also emit their HTML elements.
+item, or nest paragraphs and another list inside it. A `ul` draws a bullet
+outside each item and an `ol` its number; `list-style-type` on the list or an
+item chooses the marker (`none`, `disc`, `circle`, `square`, `decimal`). A
+terminal draws the marker in the cells before the item, one cell apart. Use
+`list` for a scrolling app list. Tables and description lists also emit their
+HTML elements.
 
 Contract spells a few HTML names differently. Write `view` for a plain
 `div`, or `column` and `row` for flex layout. A plain `text` becomes a
@@ -2873,8 +2884,11 @@ literal `display="flex"` and a positive `height` in points, literal or computed
 (`height=(cardW / 0.68)`), takes `estimated-item-width` and CSS's `gap` (or
 `column-gap`) between its cards, a nonnegative number, literal or computed, and
 refuses wrapping, reversed or right-to-left flow, `justify-content` other than
-`flex-start`, and `reorderdrop`. A vertical list is a block, where CSS lays out
-no gap: space its rows with a `margin-bottom` on the row root. An estimate may be
+`flex-start`, `align-content` other than `normal`, and `reorderdrop`. A vertical
+list is a block, where CSS lays out no gap (space its rows with a `margin-bottom`
+on the row root) and ignores `justify-content` (refused); use `align-content="end"`
+(or `"flex-end"`, the only non-start values accepted) to safely bottom-align a
+short vertical list while keeping overflow at positive scroll offsets. An estimate may be
 computed (`estimated-item-width=cardW`): when it changes, unmeasured rows take
 the new estimate while mounted, measured and recalled rows keep their sizes and
 the rows on screen stay where they are; a changed gap moves every card by it.
@@ -4039,7 +4053,12 @@ Keep `id` and `testId` separate:
 Events bind actions (`press=save`, `input=edit(item.id)`). Captured arguments come
 before host payload arguments. Do not add an event object or a JavaScript closure.
 `navigate` is special: no captured arguments and zero or one location parameter.
-`transformgeometry` and `transformrelease` must be paired. The complete payload
+`transformgeometry` and `transformrelease` must be paired on a 2-axis target; a
+1-axis target (`transformDragAxis="x"` or `"y"`, optionally with
+`transformDragBounds="<min> <max>"` in CSS `<length-percentage>` resolved against the
+target's own axis dimension) may omit `transformgeometry`, locks the perpendicular
+axis and scale, clamps live drag and spring return, and yields perpendicular pans
+and pinch (LLP 1057.001 §4). The complete payload
 matrix is in [events](contract-grammar.md#events).
 
 Known host commands are statements, not expression-returning functions. Several
@@ -7633,10 +7652,12 @@ painted popover, as the tap's first step.
 field's rule (LLP 1069.001 D4, amended): the control's own `input` or `change`
 action that assigns a slot its `value` reads shows the committed value, even
 when it assigns the value the slot had, so an action can cap a range or refuse
-a choice. An action that writes nothing, or only sends a mutation whose reply
-will write the value, shows the choice until the bound value changes. This
-holds on every host, and `type` replies with what the control shows. A
-checkbox still snaps back to its bound `checked`.
+a choice. Its `change` carries the value its `input` action left showing. The
+web's colour well, `input type="color"`, follows the rule too. An action that
+writes nothing, or only sends a mutation whose reply will write the value,
+shows the choice until the bound value changes. This holds on every host, and
+`type` replies with what the control shows. A checkbox still snaps back to its
+bound `checked`.
 On a text field or textarea `type` inserts the text, one `input` (in a CLI op the
 text is the rest of the op's words, joined by one space, quotes included:
 `"type new-task buy milk"`;
@@ -7907,7 +7928,13 @@ response limits and native HTTP caching. Native prefetch and its foreground
 fallback use the same fixture. A web response and its clones keep the request URL
 and read-only headers.
 Unmatched URLs still go to the network. `answer fetch` covers buffered HTTP
-responses; redirects and `exactBodyTo` are not supported. For HTTP(S)
+responses (including `exactBodyTo`, writing 2xx bodies to the destination file
+and leaving it untouched on non-2xx); redirects are not supported. To inspect
+loading UI or test `exactTimeout` / `AbortSignal.timeout` deterministically
+without a live server, use `hold fetch "<prefix>" [method <M>]` to park matching
+admitted requests across `clock data` and `clock settle`, then advance virtual
+time with `clock +<ms>` or dispatch parked requests against the current fault
+table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). For HTTP(S)
 `exactStream` event and byte streams, use `answer stream "<prefix>" [method POST]
 with 200` followed by indented `event`, `bytes`, `end` or `fail` lines with
 cumulative `after <ms>` delays, and `pass stream "<prefix>"` to disarm it.
@@ -8820,9 +8847,8 @@ implementation for its supported APIs.
 Other text takes a style by name with `font`, as WebKit's
 `font: -apple-system-headline`: `font="-exact-footnote"` (or
 `"-apple-system-footnote"`) sets the style's size and a `normal` font style, and
-the style's weight and leading as each platform draws it (LLP 1115.000 D12.2:
-the Mac's `headline` bold and its styles' own leading, 13/16 for body; iOS's the
-face's own), beating an inherited weight or line height as CSS's shorthand
+the style's weight and leading as each platform draws it (LLP 1115.000 D12.2),
+beating an inherited weight or line height as CSS's shorthand
 resets them. The styles are `-exact-large-title`, `-exact-title1`, `-exact-title2`,
 `-exact-title3`, `-exact-headline`, `-exact-body`, `-exact-callout`,
 `-exact-subheadline`, `-exact-footnote`, `-exact-caption1`, `-exact-caption2`;
@@ -8837,6 +8863,14 @@ line height written on the node wins either way, and `layout` names each one's
 source (`style`, `heading`, `inherited`, `authored`). `font` takes nothing else
 but `inherit`, the common reset's: a control's text then takes every font
 longhand from the text around it.
+
+On iOS a text style's line height is the pitch UIKit sets the style at for the
+current Dynamic Type size, on every line, and it inherits as a multiple of the
+font size. Text in a system font that says no size and no line height is body
+and takes body's (22 pt at the default 17). A written size that is no text
+style (`font-size=17`, `font-size="1rem"`) and a declared family keep `normal`,
+the face's own metrics; so does text whose font a control or a bar gives.
+
 Bold Text (iOS's setting, Android's font weight adjustment) weights the system
 font one step heavier, a written weight included, as a hand-built app's text
 is, and leaves a family the app names alone: write the weight you mean, not one
@@ -9185,12 +9219,19 @@ a textarea with no hint, or `enter`, breaks the line itself). A bare number on a
 `line-height`, where it is CSS's multiple of the font size), and the row takes
 CSS's spellings too (`font-size="14px"`, `letter-spacing="-0.5px"`,
 `padding="1.5rem"`; `stroke-width="2px"` but no `rem` there), bound or literal
-(``font-size=`${size}px` ``). A separator's thickness is `-exact-hairline`, one
-device pixel on whatever display the app is on (a third of a point on a phone,
-half on a Retina Mac, a pixel on a 1x screen), where `0.5` is one only at 2x:
+(``font-size=`${size}px` ``). A separator's thickness is `-exact-hairline`, which
+aims at one device pixel (a third of a point at 3x, half at 2x, a pixel at 1x),
+where `0.5` is one only at 2x:
 `border-bottom="-exact-hairline solid -exact-separator"`, or `hr`, which is that
-line with no margin of its own (space around it is the `gap` or `margin` you
-write). Between the rows of a `list` write neither: its children are rows, and
+line as a top border with no margin of its own (space around it is the `gap` or
+`margin` you write). On a test page in Safari on the iPhone Duo simulator (iOS
+27.1 at 3x), a hairline top border drew no pixel on a box whose top edge was at a
+half-point y (`docs/agent-pitfalls.md`, "A line drawn as a filled
+box"), and `hr` is such a border, so where a line may fall there, put
+`border-bottom` on the box that carries the separator, or replace a standalone
+`hr` with the bottom-bordered box that entry describes. The bottom border kept the
+line drawn in that case. Give the standalone replacement for `hr`
+`role="separator"`, which `hr` carries. Between the rows of a `list` write neither: its children are rows, and
 the separator there is the platform's (LLP 1115.000 D16). A row whose value is a number and no text
 (`opacity`, `flex-grow`, `font-weight`, `column-count`,
 `column-rule-width`) takes a number where it is computed: a string-typed
@@ -9272,10 +9313,22 @@ At 1×, AppKit and Linux dot and curved-join pixels have a bounded raster
 difference from Chrome. UIKit uses AppKit's painter; its simulator parity is
 still unmeasured (LLP 1001, border semantics).
 Other CSS border styles are diagnosed as native painter gaps. `text-decoration`
-takes none, underline, line-through, or both lines; solid/currentcolor/auto
-components retain the supported defaults. Color/style/thickness extensions are
-refused by name. Linux paints solid lines with UA metrics and diagnoses its
-missing underline skip-ink behavior in the driver log.
+takes CSS Text Decoration 3/4 components in any order: line (`none`, `underline`,
+`line-through`, or both), style (`solid`, `double`, `dotted`, `dashed`, `wavy`),
+colour (any CSS colour, `light-dark()`, role, or `currentcolor`), and thickness
+(`auto`, `from-font`, a non-negative length, or a non-negative percentage of the
+decorating box's `font-size`), resetting omitted parts to `none`, `solid`,
+`currentcolor`, and `auto` without resetting `text-underline-offset`. The four
+longhands (`text-decoration-line`, `text-decoration-style`, `text-decoration-color`,
+`text-decoration-thickness`) and inherited `text-underline-offset` (`auto`, signed
+length, or percentage of `font-size`) work on web, Apple, Linux, Windows, and
+Android. On Apple, solid `auto`-thickness decorations with `auto` offset stay on
+native CoreText attributes to preserve system skip-ink; other styles, thicknesses,
+and underline offsets paint without skip-ink, as the painted host does (LLP 1001).
+`box-decoration-break` takes `slice` (default, non-inherited) or `clone` on inline
+`text` runs (CSS Fragmentation 3 §5.1, LLP 1093 §5): `clone` applies the inline
+box's padding, border, and `border-radius` independently to every wrapped fragment
+on web, Apple, Linux, Windows, and Android.
 
 A flex shorthand's grow/shrink factors must be adjacent. `width`, `height`,
 their minimums and maximums take `min-content`, `max-content` and
