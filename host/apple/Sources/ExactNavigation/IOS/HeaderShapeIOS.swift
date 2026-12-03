@@ -74,16 +74,32 @@ struct HeaderShape: Equatable {
         /// A readout (LLP 1141.004 D1): an item nothing presses, whose
         /// custom view holds the element's own views (BarHostedIOS.swift).
         let hosted: Bool
-        /// The font UIKit draws a plain bar item's title in, which it does
-        /// not publish: the system font at 17 pt, medium in the 26 design and
-        /// bold under Bold Text (both measured on iOS 27,
-        /// `testTheUnsaidTitleFontIsUIKits`); regular before it, semibold
-        /// under Bold Text. A row its author left unsaid keeps this one's
-        /// size or weight; the kernel has stepped the weights it sends.
-        static func titleFont(bold: Bool) -> UIFont {
-            if #available(iOS 26.0, *), LinkedDesign.liquidGlass { return .systemFont(ofSize: 17, weight: bold ? .bold : .medium) }
-            return .systemFont(ofSize: 17, weight: bold ? .semibold : .regular)
+        /// The font UIKit draws a plain bar item's title in at `traits`, which
+        /// it does not publish: the system font at the body style's size, the
+        /// text size held between Large and extra-extra-large
+        /// (`TextEngine.inlineBarPointSize`); medium in the 26 design and bold
+        /// under Bold Text, as `testTheUnsaidTitleFontIsUIKits` reads them
+        /// from a laid-out bar; regular in the design before it, which no test
+        /// links, and semibold under Bold Text. A row its author left unsaid
+        /// keeps this one's size or weight; the kernel has stepped the weights
+        /// it sends.
+        static func titleFont(_ traits: UITraitCollection) -> UIFont {
+            let bold = traits.legibilityWeight == .bold, size = TextEngine.inlineBarPointSize(traits)
+            if #available(iOS 26.0, *), LinkedDesign.liquidGlass { return .systemFont(ofSize: size, weight: bold ? .bold : .medium) }
+            return .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
         }
+        #if os(iOS)
+        /// `font` for the face of `button`: a bar item's, and UIKit's Back title's for the named Back control.
+        static func authoredTitleFont(_ face: ButtonFace?, of button: NodeView) -> UIFont? {
+            guard let rows = face?.rows.title, rows["font_size"] != nil || rows["font_weight"] != nil else { return nil }
+            // At the page's traits, as the kernel's control text is (`controlTextChanged`): the batch a text size
+            // change sends is applied before UIKit gives the button its new traits, and a covered route's button is
+            // in no window to be given them
+            let traits = button.presenter?.session?.view?.traitCollection ?? button.traitCollection
+            return ButtonConfigurationIOS.font(titleFont(traits), rows: rows)
+        }
+        #endif
+
         init(_ button: NodeView, hosted: Bool = false) {
             var symbol: String?, text = "", ink: (NodeView, String)?
             // A native button's children are its face, not views (LLP 1069.011.000 D1).
@@ -168,9 +184,7 @@ struct HeaderShape: Equatable {
             // tvOS's bar title font is not measured: its own stays.
             font = nil
             #else
-            let rows = face?.rows.title ?? [:]
-            font = rows["font_size"] != nil || rows["font_weight"] != nil
-                ? ButtonConfigurationIOS.font(Self.titleFont(bold: button.traitCollection.legibilityWeight == .bold), rows: rows) : nil
+            font = Self.authoredTitleFont(face, of: button)
             #endif
             // The platform's tint unless the author said otherwise (LLP
             // 1115.000 D2): a `color` written on the symbol, else on the title's
@@ -314,7 +328,12 @@ struct HeaderShape: Equatable {
         authoredBack = back != nil && roles.contains { $0.props["id"] == back && !projects($0) }
         let heading = rule.heading.flatMap { projects($0) ? $0 : nil }, titleProjects = heading != nil
         self.heading = heading
+        #if os(tvOS)
+        // tvOS's bar has no search field: none placed.
+        let search: NodeView? = nil
+        #else
         let search = rule.search.flatMap { projects($0) ? $0 : nil }
+        #endif
         let segments = rule.segments.flatMap { projects($0) ? $0 : nil }
         let tap = rule.tap.flatMap { projects($0) ? $0 : nil }
         header = rule.header

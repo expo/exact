@@ -1229,7 +1229,8 @@ impl<D: DataSource> Presenter<D> {
             );
             items.push(Item::Clip(shape, ts));
             let dark = sheet.scheme.unwrap_or(self.dark());
-            items.push(Item::Fill(shape, container(modal, dark), ts));
+            let ground = container(modal, dark);
+            items.push(Item::Fill(shape, ground, ts));
             // A crossing inside this sheet, else the route it shows.
             let inner = (self.stage.shift.as_ref())
                 .filter(|s| s.sheet == Some(sheet.modal))
@@ -1267,7 +1268,7 @@ impl<D: DataSource> Presenter<D> {
                         match live {
                             Some(n) => {
                                 stage.skip.push(n.id);
-                                stage.bare.push(n.id);
+                                stage.bare.push((n.id, ground));
                                 stage.sheet_foot.push((n.id, body.3));
                                 items.push(Item::Route {
                                     id: n.id,
@@ -1289,7 +1290,7 @@ impl<D: DataSource> Presenter<D> {
                 }
                 None => {
                     stage.skip.push(shown.id);
-                    stage.bare.push(shown.id);
+                    stage.bare.push((shown.id, ground));
                     stage.sheet_foot.push((shown.id, body.3));
                     let tape = !sheet.covered && !self.motion_off();
                     items.push(Item::Route {

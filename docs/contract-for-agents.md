@@ -5399,7 +5399,13 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   (`transparent` included) or a `background-image` stands on nothing else: the page it
   covers stays under it, inert, and shows through where its background is translucent
   or while it fades out, as in CSS (a photo viewer's black fading to the chat it came
-  from).
+  from). On the Mac, in a window with a sidebar, a list beside its detail or an
+  inspector, it covers them all: its box is the window's content, the viewport `vw`
+  reads. Escape and Command-period go back from it unless it says `closedby="none"`,
+  and the focus returns to what held it before it opened. Beside a sidebar the
+  driver's `screenshot` starts at the page's edge and says how much lies left of it
+  (`notShown.leftClippedPoints`), `layout` gives the route a negative `x`, and
+  `screenshot <png> window` shows the whole window.
 - A sheet's heights are `navigationDetent`, space-separated words: `large`,
   `medium`, a point height, a percentage of the sheet's maximum height (`"45%"`,
   React Native's `sheetAllowedDetents: [0.45]`; above 0% and at most 100%) or
@@ -5881,9 +5887,11 @@ and `await item.getType("image/png")` to get a sanitized PNG under `app:/tmp/`.
 Use `keycapture=shortcut` on a container when its shortcut must run before
 the focused field's `key=` handler. Capture runs outermost first, then the
 target's capture and `key` handlers, then `key` bubbles outward. A capture
-handler can call `stopPropagation()` to stop later handlers, including the
-target's `key` handler when called there. `preventDefault()` keeps the field
-from editing. The container gains no Tab stop from `keycapture` alone.
+handler can call `stopPropagation()` to end Exact's dispatch to the remaining
+handlers of that key, including the target's `key` handler when called there;
+on the web, the browser goes on delivering the DOM event. `preventDefault()`
+keeps the field from editing. The container gains no Tab stop from `keycapture`
+alone.
 
 `key` is the DOM's keydown and `keyup` its keyup; an action that takes it hears
 a `KeyboardEvent` (`metaKey`, `code`, `repeat`, `isComposing`, …). An Enter or
@@ -8456,10 +8464,12 @@ or its route says `navigationBar="none"`. Routes that all withhold their bars be
 history retains a toolbar bring none; an authored toolbar or sidebar can still
 supply one. With no toolbar of the session's own, `"display_override": ["window-controls-overlay"]`
 in `app.json` gives the page the platform's tall title row and its title-bar area,
-routes or not. In that row the page's presses are its own and its empty ground drags the
-window. With `viewport-fit="cover"` and no toolbar, AppKit leaves a standard native button
-outside the title bar's drag region. A painted pressable can still lie inside it, even
-with `app-region="no-drag"`. The Mac agent reports `windowDrag=true` when it taps there.
+routes or not. The row's empty ground drags the window. Under the title bar, in that row
+or under `viewport-fit="cover"` alone, a standard native button never moves the window.
+On macOS 27 a click presses a box the page paints there (inside an `app-region="drag"`
+region, once the box says `no-drag`), and a drag from it moves the window and presses
+nothing, `no-drag` or not; a report on macOS 26.6 has the click lost without the row.
+The Mac agent refuses a held contact's `move` from there.
 Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
 (write `0px`, not `0`), a `var()` naming neither a design token nor one of those four, more than 32 values or 32 levels (LLP 1001 §2,
 "Comparisons").
@@ -8778,8 +8788,9 @@ moves. The card's `focusin` and `focusout`
 handlers hear the field's focus on every host without making the card a Tab
 stop. `focusout` also fires when focus moves between descendants and when the
 focused node is removed; use its `FocusEvent.relatedTarget` to identify a
-subtree exit. `stopPropagation()` stops a focus event at its current handler;
-autofocus delivers these events too, with IDs read when focus moves.
+subtree exit. `stopPropagation()` ends Exact's dispatch of that focus event to
+further ancestor handlers (on the web, the browser goes on delivering the DOM
+event); autofocus delivers these events too, with IDs read when focus moves.
 An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its accessibility is unchanged. Only
 `none` is admitted.
 

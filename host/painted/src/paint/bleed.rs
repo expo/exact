@@ -124,7 +124,7 @@ impl Painter {
     /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text.
     pub(super) fn suppresses_owner_background(&self, kernel: &Kernel, node: &NodeRef<'_>) -> bool {
         if kernel.owner_block(node.id).is_none()
-            || self.bare(node)
+            || self.stage.bare(node)
             || node.props.str(PropId::BackgroundMaterial).is_some()
         {
             return false;
