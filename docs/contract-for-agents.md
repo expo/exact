@@ -1193,10 +1193,11 @@ locale-aware formatting and accessible labels. See
 ### Rolling digits
 
 `-exact-content-transition="numeric"` on a `text` rolls each digit that changed when
-its string changes, as SwiftUI's numeric text does (LLP 1077 D15). The digits roll up
-when the number rose and down when it fell; `numeric-countdown` always rolls down. The
-host compares the number it drew last with the new one, so the app states no direction
-and writes no animation.
+its string changes, as SwiftUI's numeric text does (LLP 1077 D15). When the number
+rose, each new digit comes in from above as the old one leaves below; when it fell, it
+comes in from below. Under `numeric-countdown` a new digit always comes in from below.
+The host compares the number it drew last with the new one, so the app states no
+direction and writes no animation.
 
 ```contract
 component App
