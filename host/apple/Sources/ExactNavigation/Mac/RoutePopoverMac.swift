@@ -95,6 +95,7 @@ final class RoutePopover: NSObject, NSPopoverDelegate {
         while let scroll = view.enclosingScrollView {
             view.scrollToVisible(rect)
             rect = view.convert(rect, to: scroll).intersection(scroll.bounds)
+            guard !rect.isNull else { break }
             view = scroll
         }
     }

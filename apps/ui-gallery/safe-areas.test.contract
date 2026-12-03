@@ -35,6 +35,12 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   clock settle
   expect state nav.tabs.0.stack.length == 2
   expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
+  tap "safe-open-transparent-bar"
+  clock settle
+  expect text "inset-transparent-bar" == "Safe area: top 103 · right 16 · bottom 34 · left 24"
+  back
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
   tap "safe-open-search"
   clock settle
   type "safe-search-field" "Row 1"
