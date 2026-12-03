@@ -5110,6 +5110,8 @@ On a tab’s keyed route the value must be the literal `"split"`, `"none"` or a 
 width such as `"280"`, or absent.
 To offer both presentations, declare two tabs or two routes. An untabbed route
 can also bind the value. A column width is a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first).
+On iOS, a launch that opens at the manifest's `start_url` (no link started it) shows the list when the split is
+folded, even if `start_url` is a detail. Beside the list the detail is shown with its row selected.
 UIKit keeps the tab bar and collapses the columns in a compact window.
 On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
