@@ -48,6 +48,51 @@ impl StreamRow {
 }
 
 impl Parser {
+    /// Parse `hold fetch "<prefix>" [method <METHOD>]` or `release fetch "<prefix>" [method <METHOD>]` (LLP 1158.000).
+    pub(super) fn hold_or_release_fetch(&mut self, hold: bool, span: Span) -> R<Step> {
+        let verb = if hold { "hold fetch" } else { "release fetch" };
+        self.expect_word("fetch")?;
+        let prefix = self.launch_str(verb, "a URL prefix")?;
+        if prefix.contains(['\t', '\r', '\n']) {
+            return Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: format!("{verb}: URL prefix cannot contain tabs or newlines"),
+                span,
+            });
+        }
+        let method = if self.at_ident("method") {
+            self.next();
+            let (name, mspan) = self.ident()?;
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+.^_`|~-".contains(&b))
+            {
+                return Err(SyntaxError {
+                    id: "syntax-expected-step",
+                    message: format!("{verb}: method must be an HTTP token"),
+                    span: mspan,
+                });
+            }
+            Some(name.to_ascii_uppercase())
+        } else {
+            None
+        };
+        Ok(if hold {
+            Step::HoldFetch {
+                prefix,
+                method,
+                span,
+            }
+        } else {
+            Step::ReleaseFetch {
+                prefix,
+                method,
+                span,
+            }
+        })
+    }
+
     /// Parse `answer stream "<prefix>" [method <METHOD>] with <status> [header "<k>" "<v>"]…`
     /// with either an optional indented schedule block (streaming 2xx) or an inline buffered body.
     pub(super) fn answer_stream(&mut self, span: Span) -> R<Step> {
@@ -85,7 +130,7 @@ impl Parser {
             );
         }
 
-        let mut headers = Vec::new();
+        let mut headers: Vec<(String, String)> = Vec::new();
         let mut explicit_content_type: Option<String> = None;
         while self.at_ident("header") {
             self.next();
@@ -110,16 +155,10 @@ impl Parser {
                     "answer stream: header value contains invalid control characters",
                 );
             }
-            if matches!(name.as_str(), "set-cookie" | "set-cookie2") {
-                return self.err(
-                    "syntax-expected-step",
-                    "answer stream cannot expose set-cookie or set-cookie2 headers on every host",
-                );
-            }
             if name == "content-type" {
                 explicit_content_type = Some(media_type(&value));
             }
-            headers.push(format!("{}:{}", json_string(&name), json_string(&value)));
+            headers.push((name, value));
         }
 
         let stream = if streaming {
@@ -164,7 +203,7 @@ impl Parser {
                 }
             };
             if explicit_content_type.is_none() {
-                headers.push(format!("\"content-type\":{}", json_string(default_ct)));
+                headers.push(("content-type".into(), default_ct.into()));
             }
             let delay = if self.at_ident("after") {
                 let ms = self.parse_after_ms("answer stream")?;
@@ -189,8 +228,8 @@ impl Parser {
                 });
             }
             format!(
-                "{{\"status\":{status},\"headers\":{{{}}},\"body\":{}{delay}}}",
-                headers.join(","),
+                "{{\"status\":{status},\"headers\":{},\"body\":{}{delay}}}",
+                encode_fixture_headers(&headers),
                 json_string(&body)
             )
         };
@@ -354,7 +393,7 @@ impl Parser {
 
 fn encode_stream_schedule(
     status: u16,
-    mut headers: Vec<String>,
+    mut headers: Vec<(String, String)>,
     explicit_content_type: Option<&str>,
     rows: &[StreamRow],
 ) -> R<String> {
@@ -443,7 +482,7 @@ fn encode_stream_schedule(
         } else {
             "text/event-stream"
         };
-        headers.push(format!("\"content-type\":{}", json_string(default_ct)));
+        headers.push(("content-type".into(), default_ct.into()));
     }
 
     let mut steps = Vec::with_capacity(rows.len());
@@ -491,10 +530,32 @@ fn encode_stream_schedule(
     }
 
     Ok(format!(
-        "{{\"status\":{status},\"headers\":{{{}}},\"mode\":\"{mode}\",\"steps\":[{}]}}",
-        headers.join(","),
+        "{{\"status\":{status},\"headers\":{},\"mode\":\"{mode}\",\"steps\":[{}]}}",
+        encode_fixture_headers(&headers),
         steps.join(",")
     ))
+}
+
+/// Encode fixture response headers as a JSON object when names are unique, or as
+/// ordered `[name, value]` pairs when any name repeats (LLP 1158.000 D3, #2721).
+pub(super) fn encode_fixture_headers(headers: &[(String, String)]) -> String {
+    let has_dup = headers
+        .iter()
+        .enumerate()
+        .any(|(i, (k, _))| headers[..i].iter().any(|(prev, _)| prev == k));
+    if has_dup {
+        let items: Vec<String> = headers
+            .iter()
+            .map(|(k, v)| format!("[{},{}]", json_string(k), json_string(v)))
+            .collect();
+        format!("[{}]", items.join(","))
+    } else {
+        let items: Vec<String> = headers
+            .iter()
+            .map(|(k, v)| format!("{}:{}", json_string(k), json_string(v)))
+            .collect();
+        format!("{{{}}}", items.join(","))
+    }
 }
 
 fn media_type(value: &str) -> String {

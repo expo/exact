@@ -127,6 +127,9 @@ mod clip_motion_tests;
 #[cfg(test)]
 #[path = "filter_motion_tests.rs"]
 mod filter_motion_tests;
+#[cfg(test)]
+#[path = "header_opacity_tests.rs"]
+mod header_opacity_tests;
 #[path = "layout.rs"]
 pub(crate) mod layout;
 #[cfg(test)]
@@ -233,7 +236,7 @@ pub struct Host<D: DataSource> {
     /// the store they read; none without I/O.
     widget_changed: Option<fn(&str)>,
     boot_requests: Vec<RequestOut>,
-    preload_content: Vec<String>,
+    preload_content: Vec<crate::launch_preloads::PreloadId>,
     preload_accepted: bool,
     runner: Runner<D>,
     reported_router_revision: u64,

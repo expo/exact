@@ -7,7 +7,7 @@
 //!
 //! Rehydration rebuilds frames and Taffy handles from authored columns.
 
-use crate::id::{BoxInset, IdMap};
+use crate::id::{BoxInset, IdMap, IdSet};
 use crate::shared_style::SharedStyles;
 use crate::sorted::SlotSet;
 use std::rc::Rc;
@@ -87,10 +87,24 @@ pub struct NodeArena {
     /// current role and font, under the measurer's revision the kernel last
     /// measured at (`Kernel::measures_symbol`).
     pub(crate) measured_symbols: SlotSet,
-    /// Segmented groups whose host said it does not draw them as its segmented
-    /// control, with a report of no size: the kernel's height for one
-    /// (`NodeArena::segment_size`) no longer stands.
-    pub(crate) segments_declined: SlotSet,
+    /// The tablists and radio groups, which an Apple host can draw as its
+    /// own segmented control (`Kernel::measure_segments`).
+    pub(crate) segment_groups: SlotSet,
+    /// What the kernel last asked its measurer about each group, and the
+    /// answer (`NodeArena::segment_size`).
+    pub(crate) segment_measures: IdMap<u32, crate::segmented::SegmentMeasure>,
+    /// The size of each group's control in its box that its host last
+    /// reported, which stands (`NodeArena::segment_size`).
+    pub(crate) segment_reports: IdMap<u32, (f32, f32)>,
+    /// The views that handle a press (`Kernel::set_presses`): an Apple host
+    /// draws only those as a segmented control's segments.
+    pub(crate) presses: SlotSet,
+    /// What UIKit draws for each group it draws a control for (`NodeArena::apple_group`).
+    pub(crate) apple_groups: IdMap<u32, crate::segmented::AppleGroup>,
+    /// The groups whose inputs changed since the kernel last decided them (`Kernel::measure_segments`).
+    pub(crate) segments_dirty: SlotSet,
+    /// The groups whose decision changed since their host last read it (`Kernel::take_apple_groups`).
+    pub(crate) apple_changed: SlotSet,
     /// What a host last reported for a mark it sizes alike for every node
     /// (`control::shared_size`), by kind and font size bits.
     pub(crate) mark_sizes: Vec<((crate::ControlKind, u32), (f32, f32))>,
@@ -101,6 +115,8 @@ pub struct NodeArena {
     pub(crate) table_column_widths: IdMap<u32, f32>,
     /// Slots that are `position: sticky` (LLP 1083 D3).
     pub(crate) sticky_slots: SlotSet,
+    /// Live `Text` slots whose `AccessibilityHeadingLevel` is `Int(1)` (LLP 1208.000 D3).
+    pub(crate) heading_slots: IdSet<u32>,
     /// Scrollers, and boxes whose style can reach past their border box (LLP 1123 D13, D14).
     pub(crate) reach_slots: (SlotSet, SlotSet),
     /// Slots whose node carries `navigationBack`, attached or not (bars.rs).
@@ -179,6 +195,9 @@ pub struct NodeArena {
     pub(crate) fit_scales: IdMap<u32, f32>,
     pub(crate) document_language: String,
     pub(crate) document_style: StyleProps,
+    /// iOS's text style rows at the root font size, made when first read
+    /// and dropped when the root changes (`text_style.rs`).
+    pub(crate) ios_text_styles: std::cell::OnceCell<Rc<[StyleProps]>>,
     /// A clone's wide colours, kept while it lives apart from a kernel:
     /// let go once a kernel holding it publishes its own mark.
     pub(crate) kept: crate::style::wide::Keep,
@@ -220,7 +239,13 @@ impl Clone for NodeArena {
             relative: self.relative.clone(),
             symbols_owed: self.symbols_owed.clone(),
             measured_symbols: self.measured_symbols.clone(),
-            segments_declined: self.segments_declined.clone(),
+            segment_groups: self.segment_groups.clone(),
+            segment_measures: self.segment_measures.clone(),
+            segment_reports: self.segment_reports.clone(),
+            presses: self.presses.clone(),
+            apple_groups: self.apple_groups.clone(),
+            segments_dirty: self.segments_dirty.clone(),
+            apple_changed: self.apple_changed.clone(),
             mark_sizes: self.mark_sizes.clone(),
             mark_reports: self.mark_reports.clone(),
             bar_symbols: self.bar_symbols.clone(),
@@ -229,6 +254,7 @@ impl Clone for NodeArena {
             reach_slots: self.reach_slots.clone(),
             navigation_slots: self.navigation_slots.clone(),
             toolbar_slots: self.toolbar_slots.clone(),
+            heading_slots: self.heading_slots.clone(),
             top_layer_slots: self.top_layer_slots.clone(),
             timelines: self.timelines.clone(),
             root_font_size_next: self.root_font_size_next,
@@ -262,6 +288,7 @@ impl Clone for NodeArena {
             fit_scales: self.fit_scales.clone(),
             document_language: self.document_language.clone(),
             document_style: self.document_style.clone(),
+            ios_text_styles: self.ios_text_styles.clone(),
             text_revisions: vec![TextRevisions::default(); self.text_revisions.len()],
             text_domain: TextDomain::default(),
             text_serial: 0,
@@ -326,7 +353,13 @@ impl NodeArena {
         self.relative = Default::default();
         self.symbols_owed.clear();
         self.measured_symbols.clear();
-        self.segments_declined.clear();
+        self.segment_groups.clear();
+        self.segment_measures.clear();
+        self.segment_reports.clear();
+        self.presses.clear();
+        self.apple_groups.clear();
+        self.segments_dirty.clear();
+        self.apple_changed.clear();
         self.mark_sizes.clear();
         self.mark_reports.clear();
         self.bar_symbols.clear();
@@ -337,6 +370,7 @@ impl NodeArena {
         self.top_layer_slots.clear();
         self.navigation_slots.clear();
         self.toolbar_slots.clear();
+        self.heading_slots = IdSet::default();
         self.timelines = Default::default();
         self.shared.unshared.clear();
         for slot in 0..self.live.len() {
@@ -834,7 +868,8 @@ impl NodeArena {
         self.relative.forget(slot);
         self.symbols_owed.remove(slot);
         self.measured_symbols.remove(slot);
-        self.segments_declined.remove(slot);
+        self.forget_segments(slot);
+        self.presses.remove(slot);
         self.button_bases.remove(&slot);
         self.looks.remove(&slot);
         self.fit_scales.remove(&slot);
@@ -955,12 +990,22 @@ impl NodeArena {
         id: PropId,
         value: PropValue,
     ) -> Option<PropValue> {
+        let heading_one = id == PropId::AccessibilityHeadingLevel
+            && self.node_type(slot) == NodeType::Text
+            && value == PropValue::Int(1);
         let old = self.props[slot as usize].set(id, value);
         if old.is_none() {
             bump(&mut self.prop_counts, id as usize, true);
             self.note_navigation(slot, id, true);
             if id == PropId::ToolbarPlacement {
                 self.toolbar_slots.insert(slot);
+            }
+        }
+        if id == PropId::AccessibilityHeadingLevel {
+            if heading_one {
+                self.heading_slots.insert(slot);
+            } else if self.heading_slots.remove(&slot) {
+                self.shrink_headings();
             }
         }
         old
@@ -975,6 +1020,9 @@ impl NodeArena {
             if id == PropId::ToolbarPlacement {
                 self.toolbar_slots.remove(slot);
             }
+            if id == PropId::AccessibilityHeadingLevel && self.heading_slots.remove(&slot) {
+                self.shrink_headings();
+            }
         }
         old
     }
@@ -985,6 +1033,17 @@ impl NodeArena {
         }
         self.navigation_slots.remove(slot);
         self.toolbar_slots.remove(slot);
+        if self.heading_slots.remove(&slot) {
+            self.shrink_headings();
+        }
+    }
+
+    fn shrink_headings(&mut self) {
+        if self.heading_slots.is_empty() {
+            self.heading_slots = IdSet::default();
+        } else if self.heading_slots.capacity() > 2 * self.heading_slots.len().max(16) {
+            self.heading_slots.shrink_to_fit();
+        }
     }
 
     /// Whether any live node (attached or not) has prop `id`.
@@ -1255,6 +1314,7 @@ mod tests {
             (StyleId::TextWrapStyle, text("balance")),
             (StyleId::FontSmoothing, text("antialiased")),
             (StyleId::ListStyleType, text("decimal")),
+            (StyleId::TextUnderlineOffset, text("2px")),
         ];
         let mut covered = StyleMask::EMPTY;
         let insets = crate::kernel::owner::OVERRIDES.map(|id| (id, number(8.0)));

@@ -123,6 +123,7 @@ impl Parser {
                         | Step::AnswerFetch { .. }
                         | Step::AnswerStream { .. }
                         | Step::AnswerSource { .. }
+                        | Step::HoldFetch { .. }
                         | Step::Prefer { .. }
                         | Step::PreferExtension { .. }
                 )
@@ -1123,6 +1124,8 @@ impl Parser {
                 let prefix = self.launch_str("drop stream", "a URL prefix")?;
                 Step::DropStream { prefix, span }
             }
+            "hold" => self.hold_or_release_fetch(true, span)?,
+            "release" => self.hold_or_release_fetch(false, span)?,
             "answer" if self.at_ident("source") => {
                 self.next();
                 let source = self.ident()?.0;
@@ -1150,15 +1153,12 @@ impl Parser {
                     || [301.0, 302.0, 303.0, 307.0, 308.0].contains(&status) {
                     return self.err("syntax-expected-step", "answer fetch takes a status from 200 through 599, excluding redirects (301, 302, 303, 307, 308)");
                 }
-                let mut headers = Vec::new();
+                let mut headers: Vec<(String, String)> = Vec::new();
                 while self.at_ident("header") {
                     self.next();
                     let name = self.str_lit("a header name")?.to_ascii_lowercase();
                     let value = self.str_lit("a header value")?;
-                    if matches!(name.as_str(), "set-cookie" | "set-cookie2") {
-                        return self.err("syntax-expected-step", "answer fetch cannot expose set-cookie or set-cookie2 headers on every host");
-                    }
-                    headers.push(format!("{}:{}", json_string(&name), json_string(&value)));
+                    headers.push((name, value));
                 }
                 let (body, content_type) = match self.peek_kind() {
                     _ if self.at_ident("after") => (String::new(), "text/plain; charset=utf-8"),
@@ -1166,8 +1166,8 @@ impl Parser {
                     TokenKind::Str(_) => (self.str_lit("a text body")?, "text/plain; charset=utf-8"),
                     _ => (self.json_value()?, "application/json"),
                 };
-                if !headers.iter().any(|h| h.starts_with("\"content-type\":")) {
-                    headers.push(format!("\"content-type\":{}", json_string(content_type)));
+                if !headers.iter().any(|(k, _)| k == "content-type") {
+                    headers.push(("content-type".into(), content_type.into()));
                 }
                 let delay = if self.at_ident("after") {
                     self.next();
@@ -1178,7 +1178,11 @@ impl Parser {
                     if self.at_ident("ms") { self.next(); }
                     format!(",\"afterMs\":{ms}")
                 } else { String::new() };
-                let response = format!("{{\"status\":{status},\"headers\":{{{}}},\"body\":{}{delay}}}", headers.join(","), json_string(&body));
+                let response = format!(
+                    "{{\"status\":{status},\"headers\":{},\"body\":{}{delay}}}",
+                    super::steps_stream::encode_fixture_headers(&headers),
+                    json_string(&body)
+                );
                 if body.len() > 65536 || prefix.len() + response.len() + 20 > 65536 {
                     return self.err("syntax-expected-step", "answer fetch: encoded fixture exceeds 64 KiB");
                 }

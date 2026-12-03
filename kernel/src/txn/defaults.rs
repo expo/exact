@@ -90,6 +90,9 @@ pub(super) fn changed(
     touched: &mut Vec<NodeKey>,
     receipt: &mut CommitReceipt,
 ) {
+    if arena.parent(slot).is_none() && !arena.is_root(slot) {
+        crate::segmented::detached_keyed(arena, layout, slot);
+    }
     let after = arena.default_context(slot);
     // Whether a symbol image draws in its colour (LLP 1121 stage 9 B) can
     // change with the colour equal: its images are sent again.
@@ -132,8 +135,7 @@ pub(super) fn changed(
         style_changed(arena, layout, slot, rows, receipt);
         propagate_inherited(arena, layout, slot, rows, touched, receipt);
     }
-    // What is said above changed, if no value here did: a bare text style
-    // below fills what is not (LLP 1115.000 D12.2).
+    // A source can change a descendant's text style with equal values here.
     let said = before
         .said_style
         .minus(after.said_style)
