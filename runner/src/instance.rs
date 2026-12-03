@@ -620,13 +620,9 @@ impl<'a> Update<'a> {
         let idx = binding.0 as usize;
         let fast_idx = self.sites.data.binding_fast_prog[idx];
         if fast_idx != u32::MAX {
+            let prog = &self.sites.data.fast_progs[fast_idx as usize];
             let env = Env { frames, ..self.env };
-            if let Some(v) =
-                self.sites.data.fast_progs[fast_idx as usize].eval(&env, &mut self.scratch)
-            {
-                return Ok(v);
-            }
-            return vm::eval_value_general(self.env.plan.code(code), &env, &mut self.scratch);
+            return vm::eval_compiled(prog, self.env.plan.code(code), &env, &mut self.scratch);
         }
         self.sites.data.projections[idx].eval(
             self.env.plan.code(code),

@@ -245,7 +245,9 @@ impl FastProg {
         self.ops.len()
     }
 
-    pub(crate) fn compile(code: &[u8], plan: &exact_plan::Plan) -> Option<Self> {
+    /// `None` when the code uses what the fast loop does not support, or has
+    /// more than `limit` instructions, which it stops decoding at.
+    pub(crate) fn compile(code: &[u8], plan: &exact_plan::Plan, limit: usize) -> Option<Self> {
         if code.is_empty() {
             return None;
         }
@@ -253,6 +255,9 @@ impl FastProg {
         let mut offsets: Vec<usize> = Vec::new();
         let mut cursor = Reader::new(code);
         while !cursor.is_empty() {
+            if raw.len() >= limit {
+                return None;
+            }
             let pos = cursor.position();
             let ins = decode(&mut cursor).ok()?;
             let op = FastOp::from_instruction(&ins, plan);

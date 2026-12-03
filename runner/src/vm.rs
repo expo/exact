@@ -654,14 +654,25 @@ pub(crate) fn eval_value_reusing(
     Ok(eval_machine(code, env, &[], scratch)?.value)
 }
 
-/// General-VM fallback for callers that already tried a pre-compiled `FastProg`,
-/// avoiding a second fast-path pass on miss.
+/// A binding's value through its compiled program, or, when the program
+/// declines, through the general VM alone, which gives the value or the trap.
 #[inline]
-pub(crate) fn eval_value_general(
+pub(crate) fn eval_compiled(
+    prog: &FastProg,
     code: &[u8],
     env: &Env<'_>,
     scratch: &mut Scratch,
 ) -> Result<Value, Trap> {
+    if let Some(value) = prog.eval(env, scratch) {
+        return Ok(value);
+    }
+    eval_value_general(code, env, scratch)
+}
+
+/// General-VM fallback for callers that already tried a pre-compiled `FastProg`,
+/// avoiding a second fast-path pass on miss.
+#[inline]
+fn eval_value_general(code: &[u8], env: &Env<'_>, scratch: &mut Scratch) -> Result<Value, Trap> {
     if let Some(value) = prepare_projection(code, env, scratch)? {
         return Ok(value);
     }

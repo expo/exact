@@ -171,8 +171,11 @@ impl SiteIndex {
             let idx = if let Some(&cached) = compiled_by_code.get(&key) {
                 cached
             } else {
-                let compiled = match vm::FastProg::compile(plan.code(b.expr), plan) {
-                    Some(prog) if total_fast_ops + prog.len() <= MAX_FAST_OPS => {
+                // Decoding stops at the budget left, so no program larger
+                // than the plan's remaining share is ever built.
+                let left = MAX_FAST_OPS - total_fast_ops;
+                let compiled = match vm::FastProg::compile(plan.code(b.expr), plan, left) {
+                    Some(prog) => {
                         total_fast_ops += prog.len();
                         let id = fast_progs.len() as u32;
                         fast_progs.push(prog);

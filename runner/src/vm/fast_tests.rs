@@ -70,7 +70,7 @@ fn run_both(
         assert_same_value(&fast_val, &exp_val, label);
     }
 
-    let prog = FastProg::compile(code, &plan);
+    let prog = FastProg::compile(code, &plan, usize::MAX);
     if expect_fast_hit {
         assert!(
             prog.is_some(),
@@ -248,7 +248,7 @@ fn owned_slot_bails_out_of_fast_path() {
     plan.slots[slot.0 as usize].owner = Some(ArmsId(0));
     let code = plan.code(code_ref);
     assert!(
-        FastProg::compile(code, &plan).is_none(),
+        FastProg::compile(code, &plan, usize::MAX).is_none(),
         "owned LoadSlot must not compile into FastProg"
     );
     let constants = Arc::new(Constants::new(&plan));
@@ -312,6 +312,31 @@ fn fast_prog_handles_concat_num_with_string_prefix_and_jump_remapping() {
                 let else_lbl = a.label();
                 let join_lbl = a.label();
                 a.load_slot(exact_plan::SlotsId(0))
+                    .load_slot(exact_plan::SlotsId(1))
+                    .jump_if_false(else_lbl)
+                    .number(2.0)
+                    .jump(join_lbl)
+                    .place(else_lbl)
+                    .number(3.0)
+                    .place(join_lbl)
+                    .op(Opcode::Add, &[])
+                    .op(Opcode::Return, &[]);
+                a
+            },
+            &[Value::Number(10.0), Value::Bool(flag)],
+            true,
+            expected_label,
+        );
+        // `(x * 2) + (flag ? 2 : 3)`: `x * 2` fuses into one instruction, so
+        // every later index moves and both jumps must be remapped.
+        run_both(
+            |_| {
+                let mut a = Asm::new();
+                let else_lbl = a.label();
+                let join_lbl = a.label();
+                a.load_slot(exact_plan::SlotsId(0))
+                    .number(2.0)
+                    .op(Opcode::Mul, &[])
                     .load_slot(exact_plan::SlotsId(1))
                     .jump_if_false(else_lbl)
                     .number(2.0)
@@ -409,7 +434,7 @@ fn site_index_deduplicates_shared_fast_progs_and_caps_total_ops() {
         1,
         "20 bindings sharing one Code range must compile one FastProg"
     );
-    assert!(index.data.binding_fast_prog.iter().all(|&id| id == 0));
+    assert_eq!(index.data.binding_fast_prog, vec![0; 20]);
 
     // Distinct bindings past MAX_FAST_OPS are left uncompiled (u32::MAX).
     let mut b2 = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
@@ -449,4 +474,74 @@ fn site_index_deduplicates_shared_fast_progs_and_caps_total_ops() {
         index2.data.binding_fast_prog.contains(&u32::MAX),
         "bindings past MAX_FAST_OPS must stay uncompiled"
     );
+}
+
+#[test]
+fn a_compiled_binding_that_declines_delivers_the_general_vm_trap() {
+    // `x + 1` with `x = true`: the compiled program declines the `Add`, and
+    // the binding's answer is the general VM's trap at that instruction.
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let ty = b.primitive(exact_plan::TypeKind::Number);
+    let init = b.constant(&Value::Number(0.0));
+    let slot = b.slot("x", ty, init);
+    let mut asm = Asm::new();
+    asm.load_slot(slot)
+        .number(1.0)
+        .op(Opcode::Add, &[])
+        .op(Opcode::Return, &[]);
+    let code_ref = b.code(asm);
+    let plan = b.finish().unwrap();
+    let constants = Arc::new(Constants::new(&plan));
+    let strings = Strings::with_constants(&plan, constants);
+    let code = plan.code(code_ref);
+    let slots = [Value::Bool(true)];
+    let env = Env {
+        plan: &plan,
+        strings: &strings,
+        router: None,
+        lists: None,
+        format: None,
+        geometry: None,
+        slots: &slots,
+        derives: &[],
+        resources: (&[]).into(),
+        params: &[],
+        frames: &[],
+        now_ms: 0.0,
+        pending_resources: (&[]).into(),
+        current_resources: (&[]).into(),
+        failed_resources: (&[]).into(),
+        failed_why: (&[]).into(),
+        pending_mutations: &[],
+        failed_mutations: &[],
+        store_dependent_derives: &[],
+        store_dependent_resources: (&[]).into(),
+    };
+    let prog = FastProg::compile(code, &plan, usize::MAX).expect("compiles");
+    let expected = eval_machine(code, &env, &[], &mut Scratch::default()).unwrap_err();
+    assert!(matches!(
+        expected,
+        super::Trap::TypeMismatch {
+            op: Opcode::Add,
+            ..
+        }
+    ));
+    let actual = super::eval_compiled(&prog, code, &env, &mut Scratch::default()).unwrap_err();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn compilation_stops_at_its_instruction_limit() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut asm = Asm::new();
+    asm.number(1.0)
+        .number(2.0)
+        .op(Opcode::Add, &[])
+        .op(Opcode::Return, &[]);
+    let code_ref = b.code(asm);
+    let plan = b.finish().unwrap();
+    let code = plan.code(code_ref);
+    // Five instructions: the builder ends the code with a `Return` of its own.
+    assert!(FastProg::compile(code, &plan, 4).is_none());
+    assert!(FastProg::compile(code, &plan, 5).is_some());
 }
