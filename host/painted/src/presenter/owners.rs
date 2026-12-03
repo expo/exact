@@ -50,8 +50,9 @@ impl<D: DataSource> Presenter<D> {
                 let shown = sheet
                     .and_then(|at| kernel.node(stack[at]))
                     .and_then(|m| Some((m.key, self.sheet_origin(m.key)?)));
-                // A route in a sheet the stage has not placed yet waits for its place, which its update carries
-                if sheet.is_some() && shown.is_none() {
+                // A route in a sheet the stage has not placed yet waits for its place, which its update carries; a shell
+                // with no bars presents no sheet, and lays out the author's box in its page as no owner
+                if sheet.is_some() && (shown.is_none() || !self.stage_presents()) {
                     continue;
                 }
                 if let Some(update) = self.route_update(*route, split, shown) {
@@ -71,6 +72,42 @@ impl<D: DataSource> Presenter<D> {
         updates
     }
 
+    /// What `route`'s update in the sheet `modal` is made of besides its allocation and where it is drawn, taken at
+    /// once so a fit's candidates can each be given one while the kernel weighs them (LLP 1123 D7, D16).
+    pub(super) fn sheet_sample(&self, route: ViewId, modal: exact_kernel::NodeKey) -> SheetSample {
+        let kernel = self.host.kernel();
+        let env = kernel.arena().env().clone();
+        let bars = self.host.bars();
+        let inset = (bars.sheet_top_insets.get(&modal).copied()).unwrap_or(0.0);
+        let mut band =
+            (bars.bands.get(&route).copied()).unwrap_or([env.top, env.right, env.bottom, env.left]);
+        band[0] -= inset;
+        let bar_route = bars.routes.iter().find(|r| r.route == route);
+        let (barred, subtitled) = (
+            bar_route.is_some(),
+            bar_route.is_some_and(|r| r.subtitle.is_some()),
+        );
+        let full_size =
+            (kernel.node_by_key(modal)).is_some_and(|m| super::stage::sheet_full_size(&m));
+        SheetSample {
+            band,
+            full_size,
+            status: self.window_status_bar(),
+            page_top: self.page_window_top(),
+            page: self.page_origin(),
+            viewport: self.viewport.1,
+            keyboard: (self.window()).map(|w| {
+                (
+                    w.size,
+                    self.window.keyboard_progress.unwrap_or(w.keyboard[2]),
+                )
+            }),
+            configuration: self.configuration(barred, subtitled, Placed::Sheet),
+            owner_layout: kernel.owner_layout(),
+            env,
+        }
+    }
+
     /// The update of `route`, a route of `split` or in the sheet `shown` gives (its modal and the sheet's origin), or
     /// else in the page: its allocation is its column, the sheet's block or its parent's box, where the shell shows it,
     /// and its owner space starts at that allocation's origin, the route lying in it where the band clears.
@@ -80,44 +117,31 @@ impl<D: DataSource> Presenter<D> {
         split: Option<&super::split::Split>,
         shown: Option<(exact_kernel::NodeKey, (f32, f32))>,
     ) -> Option<OwnerUpdate> {
-        self.update_in(route, split, shown, None)
-    }
-
-    /// The update a route in a sheet would have in the allocation `candidate` (its origin in the page, its width and
-    /// height), drawn there, which a fitted transaction weighs (LLP 1123 D7).
-    pub(super) fn sheet_candidate_update(
-        &self,
-        route: ViewId,
-        modal: exact_kernel::NodeKey,
-        candidate: (f32, f32, f32, f32),
-    ) -> Option<OwnerUpdate> {
-        self.update_in(route, None, Some((modal, (candidate.0, candidate.1))), Some(candidate))
-    }
-
-    /// [`Self::route_update`], or a sheet's in the allocation `candidate`. A sheet's segments are its allocation's,
-    /// the block it is laid out in with its foot on the page's, and its window map and keyboard where it is drawn: an
-    /// entrance or a detent's glide moves the drawing, not the allocation (LLP 1123 D16).
-    fn update_in(
-        &self,
-        route: ViewId,
-        split: Option<&super::split::Split>,
-        shown: Option<(exact_kernel::NodeKey, (f32, f32))>,
-        candidate: Option<(f32, f32, f32, f32)>,
-    ) -> Option<OwnerUpdate> {
         let kernel = self.host.kernel();
         let node = kernel.node(route)?;
         let env = kernel.arena().env();
         let bars = self.host.bars();
         let column = split.and_then(|s| s.column(route));
         // The allocation where the window shows it: in the page, less what the boxes it lies in scroll (`shown_scroll`)
+        // A sheet's route: its allocation the block the stage gave it, as it gave it, before a layout says its used
+        // size, and its foot on the page's; drawn where the sheet is now (LLP 1123 D16)
+        if let Some((modal, at)) = shown {
+            let given = kernel.host_block(route);
+            let fixed = |axis: Option<BlockAxis>, laid: f32| match axis {
+                Some(BlockAxis::Is(length) | BlockAxis::AtMost(length)) => length,
+                _ => laid,
+            };
+            let used =
+                (kernel.host_block_size(route)).unwrap_or((node.frame.width, node.frame.height));
+            let (w, h) = (
+                fixed(given.map(|b| b.width), used.0),
+                fixed(given.map(|b| b.height), used.1),
+            );
+            let sample = self.sheet_sample(route, modal);
+            return Some(sample.update((at.0, sample.viewport - h, w, h), at));
+        }
         let (x, y, w, h) = match (shown, column) {
-            (Some(_), _) if candidate.is_some() => candidate.expect("a candidate"),
-            (Some((_, at)), _) => {
-                let (w, h) = kernel
-                    .host_block_size(route)
-                    .unwrap_or((node.frame.width, node.frame.height));
-                (at.0, at.1, w, h)
-            }
+            (Some(_), _) => unreachable!("a sheet's route is sampled above"),
             // A column moves with its split's holder, as the split places its panes (`place_split`)
             (None, Some(c)) => {
                 let holder = split.map_or((0.0, 0.0), |s| self.shown_scroll(s.within));
@@ -141,11 +165,6 @@ impl<D: DataSource> Presenter<D> {
                     parent.height,
                 )
             }
-        };
-        // A sheet's block has its foot on the page's
-        let laid = match shown.is_some() && candidate.is_none() {
-            true => self.viewport.1 - h,
-            false => y,
         };
         let page = self.page_origin();
         let (ox, oy) = (page.0 + x, page.1 + y);
@@ -199,7 +218,7 @@ impl<D: DataSource> Presenter<D> {
         Some(OwnerUpdate {
             band: Some(band),
             keyboard: self.owner_keyboard((ox, oy)),
-            segments: owner_segments(&env, (x, laid, w, h)),
+            segments: owner_segments(&env, (x, y, w, h)),
             window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, ox, oy])),
             configuration: Some(self.configuration(barred, subtitled, placed)),
             ..Default::default()
@@ -452,6 +471,102 @@ enum Placed {
 /// The document's segments in `env`, in the viewport's points, clipped to an owner that lies at `(x, y)` in the page and
 /// is `w` by `h`, each in the owner's space: the columns and rows it lies across, or `None` where that is one segment
 /// (D16, LLP 1078).
+/// What a route's update in a sheet is made of besides its allocation and where it is drawn (`sheet_sample`).
+pub(super) struct SheetSample {
+    /// The route's band, less the status bar's overlap of a full-size sheet, which follows its allocation's top.
+    band: [f32; 4],
+    full_size: bool,
+    /// The window's status bar and where the page's top lies in the window, which that overlap reads.
+    status: f32,
+    page_top: f32,
+    /// The page's origin in the window, and its height, at whose foot a sheet's allocation rests.
+    page: (f32, f32),
+    pub(super) viewport: f32,
+    /// The window's size and the keyboard's depth in it, where a shell told a window.
+    keyboard: Option<((f32, f32), f32)>,
+    configuration: u64,
+    owner_layout: bool,
+    env: exact_kernel::Env,
+}
+
+impl SheetSample {
+    /// Whether a candidate's clearance is the same whatever its height: only a full-size sheet's top follows it.
+    pub(super) fn invariant(&self) -> bool {
+        !self.full_size
+    }
+
+    /// The band of an allocation whose top lies `top` down the page.
+    fn band_at(&self, top: f32) -> [f32; 4] {
+        let overlap = match self.full_size {
+            true => (self.status - (self.page_top + top)).clamp(0.0, self.status),
+            false => 0.0,
+        };
+        let mut band = self.band;
+        band[0] += overlap;
+        band
+    }
+
+    /// The update of the route in the allocation `(x, y, w, h)` of the page, drawn at `drawn`: its band, keyboard
+    /// and segments the allocation's, its window map where it is drawn (LLP 1123 D16).
+    pub(super) fn update(
+        &self,
+        (x, y, w, h): (f32, f32, f32, f32),
+        drawn: (f32, f32),
+    ) -> OwnerUpdate {
+        let (px, py) = self.page;
+        let keyboard = match self.keyboard {
+            None => KeyboardReport::Unreported,
+            Some(((width, height), depth)) if depth > 0.0 => KeyboardReport::Shown(Keyboard {
+                frame: [-(px + x), height - depth - (py + y), width, depth],
+                docked: true,
+            }),
+            Some(_) => KeyboardReport::Dismissed,
+        };
+        OwnerUpdate {
+            band: Some(self.band_at(y)),
+            keyboard,
+            segments: owner_segments(&self.env, (x, y, w, h)),
+            window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, px + drawn.0, py + drawn.1])),
+            configuration: Some(self.configuration),
+            ..Default::default()
+        }
+    }
+
+    /// A fit's candidate `value` tall plus the `room` shown below it (the foot's inset, or a keyboard's lift where
+    /// the page overlays the keys), within `most`, at the page's foot, `x` across and `width` wide, the detent leaving
+    /// out the foot's inset, `below` (LLP 1123 D7): its height at most the allocation, as a fitted stop's is, and
+    /// under the owner layout its band in its update, else in its cover.
+    pub(super) fn candidate(
+        &self,
+        route: ViewId,
+        value: f32,
+        (x, width): (f32, f32),
+        (below, room): (f32, f32),
+        most: f32,
+    ) -> exact_kernel::FitCandidate {
+        let height = (value + room).clamp(1.0, most + room);
+        let y = self.viewport - height;
+        let block = HostBlock {
+            tactic: Default::default(),
+            width: BlockAxis::Is(width),
+            height: BlockAxis::AtMost(height),
+        };
+        let (update, covers) = match self.owner_layout {
+            true => (self.update((x, y, width, height), (x, y)), Vec::new()),
+            false => {
+                let cover = exact_kernel::HostCover::Edges(self.band_at(y));
+                (OwnerUpdate::default(), vec![(route, Some(cover))])
+            }
+        };
+        exact_kernel::FitCandidate {
+            block,
+            update,
+            covers,
+            below,
+        }
+    }
+}
+
 fn owner_segments(
     env: &exact_kernel::Env,
     (x, y, w, h): (f32, f32, f32, f32),

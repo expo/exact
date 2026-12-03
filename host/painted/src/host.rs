@@ -1321,7 +1321,7 @@ impl<D: DataSource> Host<D> {
         // A route the commits present waits for the block the stage gives it, so it is laid out once, in that block; a
         // fitted sheet too, which the stage measures in a trial (LLP 1123, "a presented owner waits for its block", D7).
         // A shell with no bars lays out the author's sheet itself
-        if self.navigation.bars.room.is_some() {
+        if self.navigation.bars.presents {
             let created: Vec<exact_kernel::NodeKey> = (receipts.iter())
                 .flat_map(|t| t.receipt.created.iter().copied())
                 .collect();

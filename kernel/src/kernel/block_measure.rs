@@ -66,7 +66,8 @@ impl Kernel {
         candidate: &mut dyn FnMut(f32) -> Option<FitCandidate>,
     ) -> Result<FitResult, KernelError> {
         let slot = (self.arena.slot_of(view)).ok_or(LayoutError::UnknownView(view))?;
-        let refused = || -> KernelError { LayoutError::HostBlock("the host gave no candidate").into() };
+        let refused =
+            || -> KernelError { LayoutError::HostBlock("the host gave no candidate").into() };
         let snap = |v: f32| ((v / limits.pixel).round() * limits.pixel).clamp(0.0, limits.most);
         let first = candidate(snap(limits.seed)).ok_or_else(refused)?;
         self.check_host_block(slot, first.block)?;
@@ -115,10 +116,20 @@ impl Kernel {
                     last = None;
                 }
                 arranged = Some(grid);
-                let stepped = crate::kernel::observe::step(x, m, last, limits.most, limits.pixel / 2.0, spent);
+                let stepped = crate::kernel::observe::step(
+                    x,
+                    m,
+                    last,
+                    limits.most,
+                    limits.pixel / 2.0,
+                    spent,
+                );
                 last = Some((x, m - x));
                 let stepped = snap(stepped);
-                if tried.iter().any(|t| (t - stepped).abs() <= limits.pixel / 2.0) {
+                if tried
+                    .iter()
+                    .any(|t| (t - stepped).abs() <= limits.pixel / 2.0)
+                {
                     break;
                 }
                 x = stepped;
@@ -130,6 +141,20 @@ impl Kernel {
         self.arena.observations.carry(inputs);
         self.restyle_readers(&readers);
         Ok(result)
+    }
+
+    /// Say that `view`, a fitted owner, ended its host's last fitted transaction unsettled, or settled it (LLP 1123 D7,
+    /// "The start and the end"): `exactSafeAreaUnsettled()` lists it until a transaction settles it or it goes.
+    pub fn set_fit_unsettled(&mut self, view: ViewId, unsettled: bool) -> Result<(), KernelError> {
+        let slot = self
+            .arena
+            .slot_of(view)
+            .ok_or(LayoutError::UnknownView(view))?;
+        match unsettled {
+            true => self.arena.blocks.fit_unsettled.insert(slot),
+            false => self.arena.blocks.fit_unsettled.remove(slot),
+        };
+        Ok(())
     }
 
     /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy.
@@ -153,16 +178,17 @@ impl Kernel {
         }
         let direct = candidate.is_none().then_some(block);
         self.in_trial(view, direct, |k, slot, node, placing| {
-            if let Some((update, covers)) = candidate {
-                k.give(view, slot, block, update, covers, placing)?;
+            match candidate {
+                Some((update, covers)) => k.give(view, slot, block, update, covers, placing)?,
+                None if placing => k.placed(slot),
+                None => {}
             }
             k.measure_trial(slot, node, block)
         })
     }
 
     /// The candidate `block`, `update` and `covers` given to the copy's `view` (root `slot`) as its host gives them,
-    /// deriving below a box the trial starts `placing` what giving the block derives: the readers of native targets
-    /// and owner segments where it becomes an owner, else those of owner segments alone.
+    /// with what giving the block derives below a box the trial starts `placing` (`placed`).
     fn give(
         &mut self,
         view: ViewId,
@@ -174,13 +200,19 @@ impl Kernel {
     ) -> Result<(), KernelError> {
         self.set_host_block(view, Some(block))?;
         if placing {
-            match owns(&self.arena, slot) {
-                true => self.targets_moved(slot),
-                false => self.segments_moved(slot),
-            }
+            self.placed(slot);
         }
         (covers.iter()).try_for_each(|(id, cover)| self.set_host_cover(*id, *cover))?;
         self.apply_owner_update(view, update).map(|_| ())
+    }
+
+    /// What giving a block derives below the box `slot` a trial starts placing: the readers of native targets and
+    /// owner segments where it becomes an owner, else those of owner segments alone.
+    fn placed(&mut self, slot: u32) {
+        match owns(&self.arena, slot) {
+            true => self.targets_moved(slot),
+            false => self.segments_moved(slot),
+        }
     }
 
     /// `f` run on copies of the arena and engine tree in place of the kernel's own, which are dropped after, once

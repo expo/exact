@@ -316,8 +316,18 @@ component App
     kernel.set_owner_layout(true);
     let (w, h) = (WINDOW.size.0, WINDOW.size.1);
     let rows = vec![
-        exact_kernel::Rect { x: 0., y: 0., width: w, height: 300. },
-        exact_kernel::Rect { x: 0., y: 312., width: w, height: h - 312. },
+        exact_kernel::Rect {
+            x: 0.,
+            y: 0.,
+            width: w,
+            height: 300.,
+        },
+        exact_kernel::Rect {
+            x: 0.,
+            y: 312.,
+            width: w,
+            height: h - 312.,
+        },
     ];
     kernel.set_segments(1, 2, rows).unwrap();
     p.frame();
@@ -346,7 +356,10 @@ fn a_fitted_sheet_over_a_fold_settles_where_its_content_and_allocation_agree() {
     let (first, body, upper) = fitted(&p);
     let upper = upper.expect("the sheet lies across the fold");
     assert!(near(body, 660.0 + upper * 0.5), "{body} {upper}");
-    assert!(near(first.height, body), "the route holds its body: {first:?} {body}");
+    assert!(
+        near(first.height, body),
+        "the route holds its body: {first:?} {body}"
+    );
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
     let rest = p.stage_settles_at().unwrap() - p.host().now();
     after(&mut p, rest);

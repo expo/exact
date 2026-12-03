@@ -351,13 +351,18 @@ fn a_waiting_route_settles_its_fitted_value_in_a_private_copy() {
         pixel: 1.0 / 3.0,
         invariant: true,
     };
-    let fit = k.solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v))).unwrap();
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+        .unwrap();
     assert!(fit.settled, "{fit:?}");
     assert!((fit.value - 720.0).abs() <= 1.0 / 6.0, "{fit:?}");
     assert!(fit.rounds > 2 && fit.rounds <= 24, "{fit:?}");
     assert_eq!(k.host_block(3), None);
     lay_out(&mut k);
-    assert!(k.laid_out_frame(k.node(3).unwrap().key).is_none(), "it still waits");
+    assert!(
+        k.laid_out_frame(k.node(3).unwrap().key).is_none(),
+        "it still waits"
+    );
 }
 
 #[test]
@@ -375,6 +380,12 @@ fn a_fitted_route_that_reads_nothing_of_its_owner_takes_its_first_measurement() 
         pixel: 1.0 / 3.0,
         invariant: true,
     };
-    let fit = k.solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v))).unwrap();
-    assert_eq!((fit.value, fit.settled, fit.rounds), (500.0, true, 1), "{fit:?}");
+    let fit = k
+        .solve_owner_fit(3, limits, &mut |v| Some(at_the_foot(v)))
+        .unwrap();
+    assert_eq!(
+        (fit.value, fit.settled, fit.rounds),
+        (500.0, true, 1),
+        "{fit:?}"
+    );
 }

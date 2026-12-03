@@ -855,20 +855,6 @@ impl Kernel {
         Ok(changed)
     }
 
-    /// Say that `view`, a fitted owner, ended its host's last fitted transaction unsettled, or settled it (LLP 1123 D7,
-    /// "The start and the end"): `exactSafeAreaUnsettled()` lists it until a transaction settles it or it goes.
-    pub fn set_fit_unsettled(&mut self, view: ViewId, unsettled: bool) -> Result<(), KernelError> {
-        let slot = self
-            .arena
-            .slot_of(view)
-            .ok_or(LayoutError::UnknownView(view))?;
-        match unsettled {
-            true => self.arena.blocks.fit_unsettled.insert(slot),
-            false => self.arena.blocks.fit_unsettled.remove(slot),
-        };
-        Ok(())
-    }
-
     /// Why [`Kernel::set_host_block`] would refuse `block` for the box `slot`: nonfinite or
     /// negative lengths, a root, an inline run, or an ordinary box while a content region is
     /// registered.

@@ -51,9 +51,10 @@ mod touch;
 mod zoom;
 
 use authored::{keys_above, Authored, Pose, Top};
+pub(in crate::presenter) use detents::sheet_full_size;
 pub use detents::SHEET_HANDLE;
 use detents::{
-    fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, sheet_full_size,
+    fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, FitInputs,
     SHEET_CORNER,
 };
 pub(crate) use detents::{sheet_handle, sheet_span};
@@ -185,9 +186,12 @@ struct Sheet {
     top: Glide,
     /// What its heights were computed from: a change places it again.
     said: Said,
-    /// Its route's `fit-content` height, by the fit's inputs it was resolved
-    /// under ([`Presenter::fit_sheet`], `fit_inputs`).
-    measured: Option<(u64, f32)>,
+    /// When its entrance's glide started, while that glide is its `top`'s:
+    /// its allocation is the stop it lands at until then (LLP 1123 D16).
+    entrance: Option<f64>,
+    /// Its route's `fit-content` value, uncapped, by the inputs it was
+    /// resolved under ([`Presenter::fit_sheet`], `fit_inputs`).
+    measured: Option<(FitInputs, f32)>,
     /// A full-screen route presented above it covers it: it is drawn
     /// beneath that route, as it was, and takes no touch.
     covered: bool,
@@ -404,6 +408,10 @@ impl<D: DataSource> Presenter<D> {
             gone
         };
         for mut sheet in gone {
+            // A sheet that went lists its route as unsettled no longer, whether or not its route stays
+            if let Some(route) = self.host.kernel().node_by_key(sheet.modal).map(|n| n.id) {
+                let _ = (self.host.runner_mut().kernel_mut()).set_fit_unsettled(route, false);
+            }
             // The exit its dismissal took where that route's drawing is kept, else its exit now
             let dismissed = (sheet.dismissed.take()).filter(|exit| self.brush.kept(exit.shown));
             let mut exit = dismissed.unwrap_or_else(|| self.sheet_exit(&sheet, now));
@@ -445,13 +453,25 @@ impl<D: DataSource> Presenter<D> {
                 .find(|s| s.modal == keys[i])
                 .and_then(|s| s.measured);
             let measured = match presents && fits(detent.as_deref()) {
-                false => None,
+                // A route that no longer fits is no fitted owner, settled or not
+                false => {
+                    let _ =
+                        (self.host.runner_mut().kernel_mut()).set_fit_unsettled(stack[i], false);
+                    None
+                }
                 true => {
-                    let inputs = self.fit_inputs(width, h, tallest, foot.max(lift));
+                    let inputs = self.fit_inputs(stack[i], keys[i], width, tallest, foot.max(lift));
                     match kept {
                         Some(m) if m.0 == inputs => Some(m),
-                        _ => (self.fit_sheet(stack[i], keys[i], width, h, tallest, foot.max(lift), kept))
-                            .map(|content| (inputs, content)),
+                        _ => (self.fit_sheet(
+                            stack[i],
+                            keys[i],
+                            width,
+                            tallest,
+                            (foot, foot.max(lift)),
+                            kept,
+                        ))
+                        .map(|natural| (inputs, natural)),
                     }
                 }
             };
@@ -534,6 +554,7 @@ impl<D: DataSource> Presenter<D> {
                         words,
                         at,
                         top,
+                        entrance: (!still).then_some(now),
                         said,
                         measured,
                         reader_dragging: false,
@@ -555,82 +576,6 @@ impl<D: DataSource> Presenter<D> {
         self.sync_sheet_top_insets();
         self.place_sheets(&stack, &kinds);
         self.dirty |= was_moving || self.stage_moving();
-    }
-
-    /// The content height a sheet's `fit-content` stop asks of its route, `route` in the sheet `modal`, a detent value
-    /// (LLP 1123 D7): each candidate is laid out in D9's private copy, in the allocation it gives (`width` wide, its
-    /// height the candidate and the `foot` below it within `tallest`, its foot on the page's, `h` tall) with that
-    /// allocation's update, and the content's demand there, rounded to device pixels and capped as the stops cap it,
-    /// is compared with it. The next candidate takes the secant step on the difference, by substitution first and after
-    /// the segments' arrangement changes, from the last accepted value (`kept`) or else the tallest stop's. The fit
-    /// ends where the two agree within half a device pixel, a candidate repeats or D9's rounds run out, and the last
-    /// candidate laid out stands; an end unsettled lists the route in `exactSafeAreaUnsettled()` until a fit settles.
-    #[allow(clippy::too_many_arguments)]
-    fn fit_sheet(
-        &mut self,
-        route: ViewId,
-        modal: NodeKey,
-        width: f32,
-        h: f32,
-        tallest: f32,
-        foot: f32,
-        kept: Option<(u64, f32)>,
-    ) -> Option<f32> {
-        let (x, scale) = (self.sheet_span().0, self.brush.scale.max(1.0));
-        let (most, half) = ((tallest - foot).max(0.0), 0.5 / scale);
-        let snap = |v: f32| ((v * scale).round() / scale).clamp(0.0, most);
-        let mut candidate = snap(kept.map_or(most, |(_, content)| content));
-        let (mut spent, mut tried, mut last, mut settled) = (0, Vec::new(), None, false);
-        while spent < 24 {
-            let height = (candidate + foot).clamp(1.0, tallest).round();
-            let block = HostBlock {
-                tactic: Default::default(),
-                width: BlockAxis::Is(width),
-                height: BlockAxis::Is(height),
-            };
-            let update = self.sheet_candidate_update(route, modal, (x, h - height, width, height))?;
-            let grid = update.segments.as_ref().map(|g| (g.cols, g.rows));
-            let kernel = self.host.runner_mut().kernel_mut();
-            let fit = kernel.measure_owner_fit(route, block, update, &[], spent).ok()?;
-            spent += fit.rounds;
-            tried.push(candidate);
-            let residual = snap(fit.demand?) - candidate;
-            if residual.abs() <= half {
-                settled = true;
-                break;
-            }
-            let next = match last {
-                Some((before, was, arranged)) if arranged == grid && residual != was => {
-                    candidate - residual * (candidate - before) / (residual - was)
-                }
-                _ => candidate + residual,
-            };
-            last = Some((candidate, residual, grid));
-            let next = snap(if next.is_finite() { next } else { candidate + residual });
-            if tried.iter().any(|t: &f32| (t - next).abs() < half) {
-                break;
-            }
-            candidate = next;
-        }
-        let kernel = self.host.runner_mut().kernel_mut();
-        if let Err(e) = kernel.set_fit_unsettled(route, !settled) {
-            self.host.log(format!("sheet: {e:?}"));
-        }
-        tried.last().copied()
-    }
-
-    /// What a sheet's fit reads besides its content's commits: the kernel's incarnation and epoch, the window and its
-    /// environment (its size, insets, traits and fold), the sheet's width, the page's height, its tallest stop and the
-    /// room at its foot. A layout the stage causes changes none of them.
-    fn fit_inputs(&self, width: f32, h: f32, tallest: f32, foot: f32) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let kernel = self.host.kernel();
-        let (incarnation, epoch, _) = kernel.layout_stamp();
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (incarnation, epoch).hash(&mut hasher);
-        [width, h, tallest, foot].map(f32::to_bits).hash(&mut hasher);
-        format!("{:?}", kernel.arena().env()).hash(&mut hasher);
-        hasher.finish()
     }
 
     /// A push or a pop of one route crosses on the shared axis; a switch

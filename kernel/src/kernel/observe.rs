@@ -1081,7 +1081,14 @@ impl Samples {
 
 /// One component's next input `x`, measured `m`, from the input and residual of its round before (`last`), within 0
 /// to `cap`, as [`Samples::step`] says; a fitted owner's candidates step by it too (LLP 1123 D7, "The rounds").
-pub(super) fn step(x: f32, m: f32, last: Option<(f32, f32)>, cap: f32, tolerance: f32, round: usize) -> f32 {
+pub(super) fn step(
+    x: f32,
+    m: f32,
+    last: Option<(f32, f32)>,
+    cap: f32,
+    tolerance: f32,
+    round: usize,
+) -> f32 {
     let r = m - x;
     match last {
         // Keep a settled edge's input while another moves
