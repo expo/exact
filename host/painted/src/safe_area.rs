@@ -53,9 +53,6 @@ pub(crate) struct SafeArea {
     /// `settle_again` for the settlement to end.
     pub(crate) settling: bool,
     pub(crate) settle_again: bool,
-    /// Counts `Presenter::sync_owners` passes so `fit_window` can sync owners when `fit_view` and
-    /// `fit_bars` both return without committing.
-    pub(crate) owner_syncs: u64,
 }
 
 impl SafeArea {

@@ -184,7 +184,7 @@ impl<D: DataSource> Presenter<D> {
         if !self.host.kernel().owner_layout() {
             return false;
         }
-        self.host.safe_area.owner_syncs = self.host.safe_area.owner_syncs.wrapping_add(1);
+        self.window.owner_syncs = self.window.owner_syncs.wrapping_add(1);
         let changed = self.stage_owners();
         if changed {
             if let Err(e) = self.host.layout_unauthored() {
@@ -196,17 +196,35 @@ impl<D: DataSource> Presenter<D> {
         changed
     }
 
-    /// Runs `sync_owners` when `result` succeeded without an intervening `sync_owners` pass since
-    /// `synced`, then returns `result`.
+    /// Runs `sync_owners` when no intervening `sync_owners` pass ran since `synced`, then returns
+    /// `result` (preserving any error without leaving owners with stale window or keyboard state).
     pub(super) fn sync_owners_after(
         &mut self,
         synced: u64,
         result: Option<String>,
     ) -> Option<String> {
-        if result.is_none() && self.host.safe_area.owner_syncs == synced {
+        if self.window.owner_syncs == synced {
             self.sync_owners();
         }
         result
+    }
+
+    /// The bars' rooms as each owner's configuration reads them (`configuration`).
+    pub(super) fn owner_rooms(&self) -> (Option<(f32, f32, f32)>, f32) {
+        let bars = self.host.bars();
+        (bars.room, bars.subtitled_above)
+    }
+
+    /// After `set_bar_rooms` stored rooms without laying out (`Ok(false)`): sync owners when the
+    /// rooms their configurations read changed from `before`.
+    pub(super) fn sync_owners_if_rooms_moved(
+        &mut self,
+        before: (Option<(f32, f32, f32)>, f32),
+    ) -> Option<String> {
+        if self.owner_rooms() != before {
+            self.sync_owners();
+        }
+        None
     }
 
     /// Under the owner layout, each route's block and update as the shell shows the routes now (`sync_owners`), given

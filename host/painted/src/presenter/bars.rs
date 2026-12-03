@@ -235,16 +235,13 @@ impl<D: DataSource> Presenter<D> {
             (frame[1] + frame[3] - (window.1 - safe[2] - look::nav_height(scale))).max(0.0),
             (frame[1] + frame[3] - (window.1 - safe[2])).max(0.0),
         ));
-        let (subtitled, synced) = (
-            (safe[0] + sheet.1 - frame[1]).max(0.0),
-            self.host.safe_area.owner_syncs,
-        );
-        let out = match self.host.set_bar_rooms(rooms, subtitled, sheet) {
+        let (subtitled, rooms_before) =
+            ((safe[0] + sheet.1 - frame[1]).max(0.0), self.owner_rooms());
+        match self.host.set_bar_rooms(rooms, subtitled, sheet) {
             Ok(true) => self.after_commit(),
-            Ok(false) => None,
+            Ok(false) => self.sync_owners_if_rooms_moved(rooms_before),
             Err(e) => Some(e),
-        };
-        self.sync_owners_after(synced, out)
+        }
     }
 
     /// The route whose bar shows: the one of the root's that is neither

@@ -557,7 +557,7 @@ component App
 }
 
 /// Under the owner layout, a first `set_window` whose size and zero insets leave the page frame
-/// unchanged (so `fit_view` returns early) and a later `overlays-content` keyboard change still
+/// unchanged (so `fit_view` lays nothing out) and a later `overlays-content` keyboard change still
 /// deliver owner updates immediately without waiting for a commit (LLP 1123 D7).
 #[test]
 fn under_the_owner_layout_a_first_window_at_the_same_size_delivers_owner_updates() {
@@ -593,7 +593,7 @@ component App
         None,
         "before set_window keyboard is unreported"
     );
-    // First set_window at the exact same size with zero insets leaves fit_view returning early.
+    // First set_window at the exact same size with zero insets lays nothing out in fit_view.
     let mut window = Window {
         size: (412., 840.),
         bars: [0.0; 4],
@@ -622,5 +622,150 @@ component App
         (p.rect_of(probe).unwrap().3 - 280.0).abs() < 0.5,
         "overlays-content keyboard delivers immediately: {:?}",
         p.rect_of(probe)
+    );
+}
+
+/// Under the owner layout, a fit that changes nothing tells the owners nothing (no per-frame
+/// owner-sync work on redraws).
+#[test]
+fn under_the_owner_layout_a_fit_that_changes_nothing_syncs_no_owners() {
+    let (mut p, _) = barred(APP);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    let _ = p.after_commit();
+    let before = p.window.owner_syncs;
+    assert_eq!(p.fit_window(), None);
+    assert_eq!(p.fit_window(), None);
+    assert_eq!(
+        p.window.owner_syncs, before,
+        "a no-op fit re-sent the owners' updates"
+    );
+}
+
+/// Under the owner layout, rooms that `set_bar_rooms` stores without a layout (`Ok(false)`) still
+/// reach the owners, whose configurations read them; the same rooms again sync nothing.
+#[test]
+fn under_the_owner_layout_rooms_stored_without_a_layout_reach_the_owners() {
+    let (mut p, _) = barred(APP);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    let _ = p.after_commit();
+    // Perturb stored rooms without altering any cover: `fit_bars` restores them and
+    // `set_bar_rooms` returns `Ok(false)` under owner_layout, yet configurations read `bars.room`.
+    p.host.navigation.bars.room = Some((0.0, 0.0, 0.0));
+    let before = p.window.owner_syncs;
+    assert_eq!(p.fit_bars(), None);
+    assert_eq!(p.window.owner_syncs, before + 1);
+    assert_eq!(p.fit_bars(), None);
+    assert_eq!(
+        p.window.owner_syncs,
+        before + 1,
+        "unchanged rooms must not re-sync owners"
+    );
+}
+
+/// Under the owner layout and the default `resizes-content`, a route's content root clears the
+/// keyboard as its animation shows it where the page does not (dismissal: window inset already 0),
+/// clears nothing more where the page already ends at the window's inset (rise: no double
+/// clearance), and switching `interactive-widget` on a commit moves clearance between the content
+/// root and the scroller's claim (LLP 1123 D7).
+#[test]
+fn under_the_owner_layout_resizes_content_follows_progress_without_clearing_twice() {
+    let source = r##"routes nav
+  home "/"
+component App
+  state visual = false
+  action back
+    nav = back(nav)
+  action toggle
+    visual = !visual
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" interactive-widget=(visual ? "resizes-visual" : "resizes-content") width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` testId="route-home" position="absolute" inset=0
+            button press=toggle testId="toggle" height=40 flex-shrink=0
+              text "Toggle"
+            column testId="list" flex-grow=1 overflow-y="scroll"
+              column height=1500 flex-shrink=0
+            column testId="probe" height=20 flex-shrink=0
+"##;
+    let (mut p, _) = barred(source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+    let probe = id_of(&p, "probe");
+    let list_key = p.host().kernel().find_by_test_id("list")[0];
+    let base_bottom = {
+        let r = p.rect_of(probe).unwrap();
+        r.1 + r.3
+    };
+    // 1. Dismissal: window keyboard is already 0 while progress is 200; the content root lifts
+    //    above the 200pt keys (replacing the 24pt bottom bar, net rise 176pt).
+    p.set_keyboard_progress(Some(200.0));
+    let during_dismiss = {
+        let r = p.rect_of(probe).unwrap();
+        r.1 + r.3
+    };
+    assert!(
+        (during_dismiss - (base_bottom - (200.0 - 24.0))).abs() < 0.5,
+        "dismissal lifts content root: {during_dismiss} vs base {base_bottom}"
+    );
+    // 2. Progress clears: probe returns to base.
+    p.set_keyboard_progress(None);
+    let restored = {
+        let r = p.rect_of(probe).unwrap();
+        r.1 + r.3
+    };
+    assert!(
+        (restored - base_bottom).abs() < 0.5,
+        "{restored} vs {base_bottom}"
+    );
+    // 3. Rise: window keyboard is 300 (page frame already shortened by 300), progress 100 then
+    //    300: the keys sit at or below the shortened page frame, so no extra clearance is added.
+    let base_window = *p.window().unwrap();
+    let mut risen = base_window;
+    risen.keyboard = [0.0, 0.0, 300.0, 0.0];
+    assert_eq!(p.set_window(risen), None);
+    let page_bottom = p.viewport.1;
+    for progress in [Some(100.0), Some(300.0), None] {
+        p.set_keyboard_progress(progress);
+        let r = p.rect_of(probe).unwrap();
+        assert!(
+            ((r.1 + r.3) - page_bottom).abs() < 0.5,
+            "rise progress {progress:?} must not double-clear: bottom {} vs page {page_bottom}",
+            r.1 + r.3
+        );
+    }
+    // 4. Policy flip on commit: back to window keyboard 0 with progress 180 held, toggling from
+    //    `resizes-content` to `resizes-visual` returns the probe to base and moves the 180pt
+    //    keyboard term onto the scroller's claim.
+    assert_eq!(p.set_window(base_window), None);
+    p.set_keyboard_progress(Some(180.0));
+    let lifted = {
+        let r = p.rect_of(probe).unwrap();
+        r.1 + r.3
+    };
+    assert!((lifted - (base_bottom - (180.0 - 24.0))).abs() < 0.5);
+    let toggle = id_of(&p, "toggle");
+    let tr = p.rect_of(toggle).unwrap();
+    let _ = p.pointer_down(tr.0 + 10.0, tr.1 + 10.0, 0.0);
+    let _ = p.pointer_up(tr.0 + 10.0, tr.1 + 10.0, 0.0);
+    let after_flip_bottom = {
+        let r = p.rect_of(probe).unwrap();
+        r.1 + r.3
+    };
+    assert!(
+        (after_flip_bottom - base_bottom).abs() < 0.5,
+        "resizes-visual keeps content root at base: {after_flip_bottom} vs {base_bottom}"
+    );
+    let claim = p
+        .host()
+        .safe_area
+        .scroll_claim(list_key)
+        .expect("scroller takes keyboard term under resizes-visual");
+    // `list` ends 20pt (probe) + 24pt (bottom bar) above the window's bottom, so 180pt keys
+    // overlap `list` by 180 - 44 = 136pt.
+    assert!(
+        (claim.insets[2] - 136.0).abs() < 0.5,
+        "scroller bottom inset under resizes-visual: {claim:?}"
     );
 }
