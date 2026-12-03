@@ -392,6 +392,263 @@ final class KeyboardFormIOSTests: XCTestCase {
         XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5)
     }
 
+    /// Verifies writer-held reveal edge cases and lifecycle: overlapping insets, negative authored bottom insets with
+    /// `pinnedDepth == 0`, bottom border padding edge, `scrollTerms` withdrawal and backend swap cleanup, `pinnedDepth == nil`
+    /// fixed/scaled fallback vs horizontal-only scrollers, and `CollectionHost` port invariance under held room
+    /// (LLP 1123 D7, D14, "The writer").
+    func testWriterHeldPinnedDepthEdgeCasesAndLifecycle() throws {
+        let p = Presenter()
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        p.viewport.frame = host.view.bounds
+        host.view.addSubview(p.viewport)
+        host.view.addSubview(p.fixedOverlay.viewportHolder)
+        p.fixedOverlay.viewportHolder.frame = host.view.bounds
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll", "scroll_inset_adjustment": "never"]],
+            ["op": "create", "id": 2, "kind": "input", "style": [:]],
+            ["op": "create", "id": 6, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden", "scroll_inset_adjustment": "never"]],
+            ["op": "create", "id": 7, "kind": "view", "style": [:]],
+            ["op": "create", "id": 8, "kind": "view", "style": ["position_type": "fixed", "background_color": "#222222"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 6, "ids": [7]],
+            ["op": "roots", "ids": [1, 6, 8]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 320, "h": 400],
+            ["op": "content", "id": 1, "w": 320, "h": 600],
+            ["op": "frame", "id": 2, "x": 0, "y": 550, "w": 320, "h": 30],
+            ["op": "frame", "id": 6, "x": 0, "y": 0, "w": 320, "h": 400],
+            ["op": "content", "id": 6, "w": 600, "h": 400],
+            ["op": "frame", "id": 7, "x": 0, "y": 350, "w": 320, "h": 30],
+            ["op": "frame", "id": 8, "x": 0, "y": 320, "w": 320, "h": 80],
+        ]))
+        host.view.layoutIfNeeded()
+        let list1 = try XCTUnwrap(p.views[1]), input1 = try XCTUnwrap(p.views[2])
+        let horiz6 = try XCTUnwrap(p.views[6]), child7 = try XCTUnwrap(p.views[7])
+        let fixedBar = try XCTUnwrap(p.views[8])
+        let scroll1 = try XCTUnwrap(list1.scrollView as? ScrollView)
+        let scroll6 = try XCTUnwrap(horiz6.scrollView as? ScrollView)
+
+        let applyTerms = { (node: NodeView, reserved: [CGFloat?], depth: CGFloat?) in
+            node.more.scrollTerms = ScrollTerms(reserved: reserved, pinnedDepth: depth)
+            node.writeTerms()
+        }
+
+        // 1. Overlapping top+bottom insets (100 + 260 > 300) must clamp visible height to 0 (no impossible-fit bypass).
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 0, "w": 320, "h": 300]]))
+        applyTerms(list1, [100, nil, 260, nil], 270)
+        p.keyboardTop = 250
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "overlapping insets leave no visible height")
+
+        // Restore 320x400 frame.
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 0, "w": 320, "h": 400]]))
+        applyTerms(list1, [nil, nil, nil, nil], 80)
+        applyTerms(horiz6, [nil, nil, nil, nil], nil)
+        XCTAssertTrue(scroll1.writerHolds)
+
+        // 2. Negative authored bottom inset with pinnedDepth == 0 must grant no phantom room.
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["overflow_y": "scroll", "scroll_inset_adjustment": "never", "scroll_content_inset_bottom": -30]]]))
+        applyTerms(list1, [nil, nil, nil, nil], 0)
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "pinnedDepth 0 never overrides negative authored inset")
+
+        // 3. Bottom border shifts the reached padding edge up by borderBottom (400 - 12 - 60 = 328 -> offset 260 -> room 60).
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["overflow_y": "scroll", "scroll_inset_adjustment": "never", "border_width_bottom": 12]]]))
+        applyTerms(list1, [nil, nil, nil, nil], 60)
+        scroll1.contentOffset = .zero
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 60, accuracy: 0.5, "pinnedDepth measures from reached padding bottom inside border")
+        XCTAssertEqual(scroll1.contentOffset.y, 260, accuracy: 0.5)
+
+        // Reset plain style with pinnedDepth = 80 -> room = 68; CollectionHost.geometry portMain stays invariant.
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["overflow_y": "scroll", "scroll_inset_adjustment": "never"]]]))
+        applyTerms(list1, [nil, nil, nil, nil], 80)
+        scroll1.contentOffset = .zero
+        let collections = CollectionHost(p)
+        let baseListPort = try XCTUnwrap(collections.geometry(1)?.portMain)
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(collections.geometry(1)?.portMain), baseListPort, accuracy: 0.5, "held room does not shrink windowed list portMain")
+
+        // 4. `scrollTerms` withdrawal + keyboard `release()` must leave contentInset.bottom == 0 (never -68) and pinnedRoom == 0.
+        list1.more.scrollTerms = nil
+        list1.writeTerms()
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "withdrawal forgets held room")
+        XCTAssertEqual(scroll1.contentInset.bottom, 0, accuracy: 0.5)
+        XCTAssertEqual(list1.scrollPortInsets(scroll1).bottom, 0, accuracy: 0.5)
+        p.pinnedRoom.release()
+        XCTAssertEqual(scroll1.contentInset.bottom, 0, accuracy: 0.5, "release after withdrawal never subtracts stale room")
+
+        // 5. Backend swap forgets tracked room so the replacement scroll view does not inherit stale pinnedRoom,
+        // and swapping a legacy (non-writer-held) scroll view restores its direct contentInset.bottom.
+        applyTerms(list1, [nil, nil, nil, nil], 80)
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
+        let alt = UIScrollView(frame: list1.bounds)
+        list1.mountNativeScrollView(alt)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "mounting replacement scroll backend clears room")
+        list1.mountNativeScrollView(nil)
+        list1.writeTerms()
+        let restoredScroll = try XCTUnwrap(list1.scrollView as? ScrollView)
+
+        list1.more.scrollTerms = nil
+        list1.writeTerms()
+        XCTAssertFalse(restoredScroll.writerHolds)
+        p.pinnedRoom.grow(restoredScroll, by: 40)
+        XCTAssertEqual(restoredScroll.contentInset.bottom, 40, accuracy: 0.5)
+        list1.mountNativeScrollView(alt)
+        list1.mountNativeScrollView(nil)
+        XCTAssertEqual(restoredScroll.contentInset.bottom, 0, accuracy: 0.5, "forgetting a legacy scroll view restores its bottom inset")
+        p.writeCarriedScrolls()
+        applyTerms(list1, [nil, nil, nil, nil], 80)
+
+        // 6. `pinnedDepth == nil` fallback: horizontal-only scroller grants 0; vertical scroller detects fixed overlay
+        // in `viewportHolder` and converts window depth back into scaled local coordinates.
+        p.fixedOverlay.viewportHolder.addSubview(fixedBar)
+        fixedBar.frame = CGRect(x: 0, y: 320, width: 320, height: 80)
+        p.reveal(child7)
+        XCTAssertEqual(horiz6.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "horizontal-only scroller never takes vertical pinnedCover room")
+        XCTAssertEqual(scroll6.contentInset.bottom, 0, accuracy: 0.5)
+
+        applyTerms(list1, [nil, nil, nil, nil], nil)
+        restoredScroll.contentOffset = .zero
+        p.viewport.bounds = CGRect(x: 0, y: 0, width: 320, height: 400)
+        p.viewport.center = CGPoint(x: 80, y: 100)
+        p.viewport.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+        fixedBar.frame = CGRect(x: 0, y: 160, width: 160, height: 40)
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 1.0, "scaled fallback converts fixed bar depth into scroll-local coordinates")
+        p.viewport.transform = .identity
+        p.viewport.frame = host.view.bounds
+        p.pinnedRoom.release()
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5)
+    }
+
+    /// Verifies writer-held reveal responder-chain lifecycle and dynamic `scrollTerms` updates: blur release for
+    /// `UITextField` and `UITextView`, `revealFocusedEditor` with nil editor, focus move across scrollers with
+    /// `keyboardInset == 0`, reach-only `scrollTerms` not yanking user scroll, and `pinnedDepth` drops releasing
+    /// held room (LLP 1123 D7, D14, "The writer").
+    func testWriterHeldPinnedDepthResponderAndDynamicTermsLifecycle() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "first-responder lifecycle requires the hosted app responder chain")
+        }
+        let p = Presenter()
+        let host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 400)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        p.viewport.frame = host.view.bounds
+        host.view.addSubview(p.viewport)
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll", "scroll_inset_adjustment": "never"]],
+            ["op": "create", "id": 2, "kind": "input", "style": [:]],
+            ["op": "create", "id": 3, "kind": "textarea", "style": [:]],
+            ["op": "create", "id": 4, "kind": "view", "style": ["overflow_y": "scroll", "scroll_inset_adjustment": "never"]],
+            ["op": "create", "id": 5, "kind": "input", "style": [:]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "children", "id": 4, "ids": [5]],
+            ["op": "roots", "ids": [1, 4]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 320, "h": 400],
+            ["op": "content", "id": 1, "w": 320, "h": 600],
+            ["op": "frame", "id": 2, "x": 0, "y": 550, "w": 320, "h": 30],
+            ["op": "frame", "id": 3, "x": 0, "y": 550, "w": 320, "h": 30],
+            ["op": "frame", "id": 4, "x": 0, "y": 0, "w": 320, "h": 400],
+            ["op": "content", "id": 4, "w": 320, "h": 600],
+            ["op": "frame", "id": 5, "x": 0, "y": 20, "w": 320, "h": 30],
+        ]))
+        host.view.layoutIfNeeded()
+        let list1 = try XCTUnwrap(p.views[1]), input1 = try XCTUnwrap(p.views[2]), area1 = try XCTUnwrap(p.views[3])
+        let list4 = try XCTUnwrap(p.views[4]), input4 = try XCTUnwrap(p.views[5])
+        let scroll1 = try XCTUnwrap(list1.scrollView as? ScrollView)
+        list1.more.scrollTerms = ScrollTerms(pinnedDepth: 80)
+        list1.writeTerms()
+        list4.more.scrollTerms = ScrollTerms(pinnedDepth: 0)
+        list4.writeTerms()
+
+        let drainMain = { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        p.keyboardInset = 0
+        p.keyboardTop = 300
+
+        // Blur release with keyboard still up for UITextField and UITextView.
+        let tf1 = try XCTUnwrap(input1.field)
+        XCTAssertTrue(tf1.becomeFirstResponder())
+        XCTAssertTrue(p.editor === input1)
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
+        tf1.resignFirstResponder()
+        input1.textFieldDidEndEditing(tf1)
+        drainMain()
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "UITextField blur releases room while keyboard stays up")
+
+        let tv1 = try XCTUnwrap(area1.textArea)
+        XCTAssertTrue(tv1.becomeFirstResponder())
+        XCTAssertTrue(p.editor === area1)
+        p.reveal(area1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
+        tv1.resignFirstResponder()
+        area1.textViewDidEndEditing(tv1)
+        drainMain()
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "UITextView blur releases room while keyboard stays up")
+
+        // revealFocusedEditor with nil editor releases held room.
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
+        XCTAssertNil(p.editor)
+        p.revealFocusedEditor()
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "revealFocusedEditor with nil editor releases room")
+
+        // Focus move to another scroller while keyboardInset == 0 (e.g. sheet) releases previous scroller's room.
+        XCTAssertTrue(tf1.becomeFirstResponder())
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
+        let tf4 = try XCTUnwrap(input4.field)
+        XCTAssertTrue(tf4.becomeFirstResponder())
+        XCTAssertTrue(p.editor === input4)
+        input4.textFieldDidBeginEditing(tf4)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "focus move with keyboardInset == 0 releases previous scroller's room")
+        tf4.resignFirstResponder()
+
+        // Dynamic scrollTerms batch update: a reach-only change does not yank user scroll back to the editor,
+        // while dropping pinnedDepth (80 -> 0) releases the held room.
+        XCTAssertTrue(tf1.becomeFirstResponder())
+        XCTAssertTrue(p.editor === input1)
+        p.reveal(input1)
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
+        scroll1.contentOffset.y = 50
+        p.apply(wireBatch([[
+            "op": "scrollTerms", "id": 1,
+            "scrollTerms": [
+                "reach": [12, 0, 0, 0],
+                "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                "keyboard": [0, 0, 0, 0],
+                "bandReaches": [true, true, true, true],
+                "container": [true, true, true, true],
+                "pinnedDepth": 80,
+            ],
+        ]]))
+        XCTAssertEqual(scroll1.contentOffset.y, 50, accuracy: 1.0, "reach-only scrollTerms change does not yank scroll back to editor")
+        p.apply(wireBatch([[
+            "op": "scrollTerms", "id": 1,
+            "scrollTerms": [
+                "reach": [0, 0, 0, 0],
+                "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                "keyboard": [0, 0, 0, 0],
+                "bandReaches": [true, true, true, true],
+                "container": [true, true, true, true],
+                "pinnedDepth": 0,
+            ],
+        ]]))
+        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "scrollTerms update dropping pinnedDepth releases room")
+        tf1.resignFirstResponder()
+    }
+
     func testTheFocusedFieldIsShownAboveABarPinnedOverItsScroller() throws {
         guard hostedWindowScene() != nil else {
             throw missing("scene", "keyboard ownership requires the hosted app responder chain")

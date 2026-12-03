@@ -840,7 +840,7 @@ extension NodeView {
         presenter?.blur(id)
         if let p = presenter {
             DispatchQueue.main.async { [weak p] in
-                if let p, p.editor == nil { p.pinnedRoom.releaseWriterHeld() }
+                p?.reconcileWriterHeldPinnedRoom()
             }
         }
     }

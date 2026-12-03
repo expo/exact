@@ -120,23 +120,51 @@ extension Presenter {
         }.first
     }
 
-    /// How much of the bottom of `sv`'s port content pinned over it hides:
-    /// the tallest box that is painted over the scroller (a later sibling of
-    /// it or of one of its ancestors, taken out of the flow by `position:
-    /// absolute`), spans most of its width and rests on its bottom edge.
-    /// Where a bar rides the keyboard's top over the scroller, the focused
-    /// field is shown above the bar, not under it (book-club's Add button over
-    /// its Author field). A box the field sits in is not a cover for it.
+    /// Whether the keyboard is currently shown for an editor in this session, including an undocked
+    /// keyboard or an embedded session view positioned clear of a docked keyboard (LLP 1123 D7).
+    var keyboardShownForEditor: Bool {
+        if keyboardTop != nil { return true }
+        #if os(iOS)
+        return hasKeyboardEditor && keyboardSampler?.sample != nil
+        #else
+        return false
+        #endif
+    }
+
+    /// Reconciles writer-held reveal rooms against the current editor so blur, focus transfer to
+    /// another scroller, header search, or a native input releases rooms left behind.
+    func reconcileWriterHeldPinnedRoom() {
+        let active: NodeView? = keyboardEditor.flatMap { native in
+            editor.flatMap { native === $0.headerField ? nil : $0 }
+        }
+        pinnedRoom.releaseWriterHeld(notContaining: active)
+    }
+
+    /// How much of the bottom of `sv`'s port content pinned over it hides, in `sv`'s local points:
+    /// the tallest box that is painted over the scroller (a later sibling of it or of one of its
+    /// ancestors, `position: absolute` or `fixed`, or lifted in a `FixedHolder`), spans most of its
+    /// width and rests on its bottom edge. Where a bar rides the keyboard's top over the scroller,
+    /// the focused field is shown above the bar, not under it (book-club's Add button over its
+    /// Author field). A box the field sits in is not a cover for it.
     func pinnedCover(over sv: UIScrollView, field node: NodeView, portInsets: UIEdgeInsets? = nil) -> CGFloat {
         guard let window = sv.window else { return 0 }
         let owner = scrollingNode(of: sv)
-        let port = sv.convert(sv.pageBounds.inset(by: portInsets ?? owner?.scrollPortInsets(sv) ?? sv.adjustedContentInset), to: window)
+        let bounds = sv.pageBounds
+        let insets = portInsets ?? owner?.scrollPortInsets(sv) ?? sv.adjustedContentInset
+        let localPort = CGRect(
+            x: min(bounds.minX + insets.left, bounds.maxX),
+            y: min(bounds.minY + insets.top, bounds.maxY),
+            width: max(0, bounds.width - insets.left - insets.right),
+            height: max(0, bounds.height - insets.top - insets.bottom)
+        )
+        guard localPort.height > 1, localPort.width > 1 else { return 0 }
+        let port = sv.convert(localPort, to: window)
         guard port.height > 1, port.width > 1 else { return 0 }
         var top = port.maxY
         func consider(_ box: NodeView) {
             guard !box.isHidden, box.alpha > 0.01, !box.drawnBySurface, box !== sv, box.window === window, !node.isDescendant(of: box),
                   box.style["pointer_events"]?.string != "none" else { return }
-            let frame = box.convert(box.bounds, to: window)
+            let frame = box.convert(box.laidOutBox, to: window)
             let across = min(frame.maxX, port.maxX) - max(frame.minX, port.minX)
             guard across >= port.width * 0.5, frame.maxY >= port.maxY - 40, frame.minY < port.maxY - 1,
                   frame.minY >= port.minY + port.height * 0.4 else { return }
@@ -145,8 +173,12 @@ extension Presenter {
         var child: UIView = sv, up = sv.superview
         while let parent = up {
             if let at = parent.subviews.firstIndex(of: child) {
-                for case let sibling as NodeView in parent.subviews[(at + 1)...] where sibling.layoutPosition == "absolute" {
+                for case let sibling as NodeView in parent.subviews[(at + 1)...]
+                    where sibling.layoutPosition == "absolute" || sibling.layoutPosition == "fixed" {
                     consider(sibling)
+                }
+                for case let holder as FixedHolder in parent.subviews[(at + 1)...] where fixedOverlay.covers(sv, via: holder) {
+                    for case let fixed as NodeView in holder.subviews { consider(fixed) }
                 }
                 // And those lifted over the tab container, after it (LLP 1083.000 D4)
                 navigation.lifted?.absoluteNodes(after: child, in: parent).forEach(consider)
@@ -154,7 +186,12 @@ extension Presenter {
             child = parent
             up = parent.superview
         }
-        return port.maxY - top
+        if inDocument(sv), fixedOverlay.viewportHolder.window === window {
+            for case let fixed as NodeView in fixedOverlay.viewportHolder.subviews { consider(fixed) }
+        }
+        guard top < port.maxY else { return 0 }
+        let localTop = sv.convert(CGPoint(x: port.midX, y: top), from: window).y
+        return max(0, localPort.maxY - localTop)
     }
 
     /// A grouped list laid out at its offset and the rows of its cells
@@ -228,25 +265,41 @@ extension Presenter {
         let rawMaxY = sv.contentSize.height + (sv.adjustedContentInset.bottom - previousRoom) - sv.bounds.height
         let clampedMaxY = max(minY, rawMaxY)
         let startY = min(max(sv.contentOffset.y, minY), clampedMaxY)
+        let minX = -sv.adjustedContentInset.left
+        let clampedMaxX = max(minX, sv.contentSize.width + sv.adjustedContentInset.right - sv.bounds.width)
+        let startX = min(max(sv.contentOffset.x, minX), clampedMaxX)
         var baseBounds = sv.pageBounds
+        baseBounds.origin.x += startX - sv.contentOffset.x
         baseBounds.origin.y += startY - sv.contentOffset.y
-        var visible = baseBounds.inset(by: basePort)
 
-        let extraCover: CGFloat
-        if keyboardTop != nil {
+        let visibleLeft = baseBounds.minX + basePort.left
+        let visibleRight = baseBounds.maxX - basePort.right
+        let visibleTop = baseBounds.minY + basePort.top
+        let baseBottom = baseBounds.maxY - basePort.bottom
+        let borderBottom = owner.devicePixels(owner.number("border_width_bottom", owner.number("border_width")))
+        let keyboardShown = keyboardShownForEditor
+        let raisedBottom: CGFloat
+        if keyboardShown {
             if let depth = owner.extras?.scrollTerms?.pinnedDepth {
-                extraCover = max(0, depth - basePort.bottom)
+                raisedBottom = depth > 0 ? min(baseBottom, baseBounds.maxY - borderBottom - depth) : baseBottom
             } else if (sv as? ScrollView)?.scrollsY ?? (sv is GroupedScroller || owner.scrollsVertically) {
-                extraCover = pinnedCover(over: sv, field: node, portInsets: basePort)
+                let cover = pinnedCover(over: sv, field: node, portInsets: basePort)
+                raisedBottom = cover > 0 ? baseBottom - cover : baseBottom
             } else {
-                extraCover = 0
+                raisedBottom = baseBottom
             }
         } else {
-            extraCover = 0
+            raisedBottom = baseBottom
         }
-        visible.size.height = max(0, visible.height - extraCover)
+        let raisedByPinned = raisedBottom < baseBottom - 0.001
+        let visible = CGRect(
+            x: min(visibleLeft, baseBounds.maxX),
+            y: min(visibleTop, baseBounds.maxY),
+            width: max(0, visibleRight - visibleLeft),
+            height: max(0, raisedBottom - visibleTop)
+        )
 
-        let canFitTarget = visible.height > 0 && field.height <= visible.height + 0.5
+        let canFitTarget = visible.width > 0 && visible.height > 0 && field.height <= visible.height + 0.5
         let air: CGFloat = canFitTarget ? min(8, max(0, (visible.height - field.height) / 2)) : 0
         var r = field.insetBy(dx: 0, dy: -air)
         if keep, canFitTarget, let span = Self.kept(node, field: field, in: sv) {
@@ -258,25 +311,62 @@ extension Presenter {
             }
         }
 
-        var o = CGPoint(x: sv.contentOffset.x, y: startY)
+        var o = CGPoint(x: startX, y: startY)
         if visible.height > 0 {
             if r.maxY > visible.maxY { o.y += r.maxY - visible.maxY } else if r.minY < visible.minY { o.y -= visible.minY - r.minY }
         }
-        if r.maxX > visible.maxX { o.x += r.maxX - visible.maxX } else if r.minX < visible.minX { o.x -= visible.minX - r.minX }
-
-        if let floating = navigation.floatingSearchKeyboard(in: sv), floating.intersects(field), visible.intersects(floating) {
-            let above = field.maxY - floating.minY + 8, below = floating.maxY - field.minY + 8
-            let left = field.maxX - floating.minX + 8, right = floating.maxX - field.minX + 8
-            let candidates = [
-                CGPoint(x: o.x, y: o.y + above), CGPoint(x: o.x, y: o.y - below),
-                CGPoint(x: o.x + left, y: o.y), CGPoint(x: o.x - right, y: o.y),
-            ].map { PixelGrid.offset($0, in: sv) }.filter {
-                !floating.intersects(field.offsetBy(dx: sv.contentOffset.x - $0.x, dy: sv.contentOffset.y - $0.y))
-            }
-            o = candidates.min { hypot($0.x - o.x, $0.y - o.y) < hypot($1.x - o.x, $1.y - o.y) } ?? o
+        if visible.width > 0 {
+            if r.maxX > visible.maxX { o.x += r.maxX - visible.maxX } else if r.minX < visible.minX { o.x -= visible.minX - r.minX }
         }
 
-        let neededRoom: CGFloat = (keyboardTop != nil && canFitTarget && extraCover > 0 && o.y > clampedMaxY + 0.5)
+        let scale = max(1, sv.traitCollection.displayScale)
+        let canGrantRoom = keyboardShown && canFitTarget && raisedByPinned
+        let oBase = CGPoint(
+            x: PixelGrid.clamp(o.x, minX, clampedMaxX, scale: scale),
+            y: canGrantRoom ? max(PixelGrid.round(o.y, scale: scale), minY) : PixelGrid.clamp(o.y, minY, clampedMaxY, scale: scale)
+        )
+        var floatingUnresolved = false
+        if let rawFloating = navigation.floatingSearchKeyboard(in: sv) {
+            let floatingMaxY = max(clampedMaxY, oBase.y)
+            let clampFloating = { (p: CGPoint) -> CGPoint in
+                CGPoint(
+                    x: PixelGrid.clamp(p.x, minX, clampedMaxX, scale: scale),
+                    y: PixelGrid.clamp(p.y, minY, floatingMaxY, scale: scale)
+                )
+            }
+            let floatingAt = { (cand: CGPoint) in
+                rawFloating.offsetBy(dx: cand.x - sv.contentOffset.x, dy: cand.y - sv.contentOffset.y)
+            }
+            let visibleAt = { (cand: CGPoint) in
+                visible.offsetBy(dx: cand.x - startX, dy: cand.y - startY)
+            }
+            let floatingAtO = floatingAt(oBase)
+            let visAtO = visibleAt(oBase)
+            if floatingAtO.intersects(field), visAtO.intersects(floatingAtO) {
+                let above = field.maxY - floatingAtO.minY + 8, below = floatingAtO.maxY - field.minY + 8
+                let left = field.maxX - floatingAtO.minX + 8, right = floatingAtO.maxX - field.minX + 8
+                let candidates = [
+                    CGPoint(x: oBase.x, y: oBase.y + above), CGPoint(x: oBase.x, y: oBase.y - below),
+                    CGPoint(x: oBase.x + left, y: oBase.y), CGPoint(x: oBase.x - right, y: oBase.y),
+                ].map(clampFloating).filter { cand in
+                    let vis = visibleAt(cand)
+                    let horizOK = field.width <= vis.width + 0.5
+                        ? (field.minX >= vis.minX - 0.5 && field.maxX <= vis.maxX + 0.5)
+                        : (field.maxX > vis.minX && field.minX < vis.maxX)
+                    return !floatingAt(cand).intersects(field)
+                        && field.minY >= vis.minY - 0.5 && field.maxY <= vis.maxY + 0.5
+                        && horizOK
+                }
+                if let best = candidates.min(by: { hypot($0.x - oBase.x, $0.y - oBase.y) < hypot($1.x - oBase.x, $1.y - oBase.y) }) {
+                    o = best
+                } else {
+                    o = oBase
+                    floatingUnresolved = true
+                }
+            }
+        }
+
+        let neededRoom: CGFloat = (canGrantRoom && !floatingUnresolved && o.y > clampedMaxY + 0.5)
             ? max(0, o.y - rawMaxY)
             : 0
         let before = sv.contentOffset
@@ -338,7 +428,9 @@ extension Presenter {
 final class PinnedRoom {
     private struct Grown {
         weak var scroll: UIScrollView?
+        weak var node: NodeView?
         var added: CGFloat
+        var writerHeld: Bool
     }
     private var grown: [ObjectIdentifier: Grown] = [:]
 
@@ -349,17 +441,21 @@ final class PinnedRoom {
     /// to the rest of its inset.
     func grow(_ sv: UIScrollView, by extra: CGFloat) {
         let id = ObjectIdentifier(sv)
-        var room = grown[id] ?? Grown(scroll: sv, added: 0)
-        room.added += extra
-        grown[id] = room
-        #if os(iOS) || os(tvOS)
         if sv.writerHolds {
-            guard let node = scrollingNode(of: sv) else { return }
-            node.more.pinnedRoom = room.added
-            node.writeTerms()
+            guard let node = scrollingNode(of: sv), node.extras?.scrollTerms != nil else { return }
+            let oldRoom = node.extras?.pinnedRoom ?? 0
+            let next = oldRoom + extra
+            node.more.pinnedRoom = next
+            guard node.writeTerms() else {
+                node.more.pinnedRoom = oldRoom
+                return
+            }
+            grown[id] = Grown(scroll: sv, node: node, added: next, writerHeld: true)
             return
         }
-        #endif
+        var room = grown[id] ?? Grown(scroll: sv, node: scrollingNode(of: sv), added: 0, writerHeld: false)
+        room.added += extra
+        grown[id] = room
         sv.contentInset.bottom += extra
     }
 
@@ -369,64 +465,95 @@ final class PinnedRoom {
         let room = max(0, amount)
         let id = ObjectIdentifier(sv)
         if room <= 0.5 {
-            grown.removeValue(forKey: id)
-            #if os(iOS) || os(tvOS)
-            if let node = scrollingNode(of: sv), node.extras?.pinnedRoom != 0 {
+            let prev = grown.removeValue(forKey: id)
+            if let node = scrollingNode(of: sv) ?? prev?.node, node.extras?.pinnedRoom != 0 {
                 node.more.pinnedRoom = 0
                 node.writeTerms()
             }
-            #endif
             return
         }
-        #if os(iOS) || os(tvOS)
         guard let node = scrollingNode(of: sv), node.extras?.scrollTerms != nil else { return }
-        grown[id] = Grown(scroll: sv, added: room)
-        if abs((node.extras?.pinnedRoom ?? 0) - room) > 0.25 {
+        let oldRoom = node.extras?.pinnedRoom ?? 0
+        if abs(oldRoom - room) > 0.25 {
             node.more.pinnedRoom = room
-            node.writeTerms()
+            if !node.writeTerms() {
+                node.more.pinnedRoom = oldRoom
+                if oldRoom <= 0.5 { grown.removeValue(forKey: id) }
+                return
+            }
         }
-        #else
-        grown[id] = Grown(scroll: sv, added: room)
-        #endif
+        grown[id] = Grown(scroll: sv, node: node, added: room, writerHeld: true)
+    }
+
+    /// Drops tracked reveal room when a scroll backend is detached, recycled, or released from terms,
+    /// restoring any legacy direct `contentInset.bottom` contribution so detached backends never leak.
+    func forget(_ sv: UIScrollView?, node: NodeView) {
+        let targetID = sv.map(ObjectIdentifier.init)
+        var remaining: [ObjectIdentifier: Grown] = [:]
+        for (id, room) in grown {
+            if id == targetID || room.node === node {
+                if !room.writerHeld, let scroll = room.scroll {
+                    scroll.contentInset.bottom -= room.added
+                }
+                continue
+            }
+            remaining[id] = room
+        }
+        grown = remaining
+        if node.extras?.pinnedRoom != 0 { node.more.pinnedRoom = 0 }
+    }
+
+    /// Releases writer-held reveal rooms on scrollers not containing `node`.
+    func releaseWriterHeld(notContaining node: NodeView?) {
+        for (id, room) in grown {
+            guard room.writerHeld else { continue }
+            if let node, let sv = room.scroll, node.isDescendant(of: sv) { continue }
+            grown.removeValue(forKey: id)
+            if let owner = room.scroll.flatMap(scrollingNode(of:)) ?? room.node, owner.extras?.pinnedRoom != 0 {
+                owner.more.pinnedRoom = 0
+                owner.writeTerms()
+            }
+        }
     }
 
     /// Releases writer-held reveal rooms on scrollers no longer on the editor's reveal path.
     func releaseWriterHeld(except keep: Set<ObjectIdentifier> = []) {
         for (id, room) in grown where !keep.contains(id) {
-            guard let sv = room.scroll else {
-                grown.removeValue(forKey: id)
-                continue
-            }
-            guard sv.writerHolds else { continue }
+            guard room.writerHeld else { continue }
             grown.removeValue(forKey: id)
-            #if os(iOS) || os(tvOS)
-            if let node = scrollingNode(of: sv), node.extras?.pinnedRoom != 0 {
+            if let node = room.scroll.flatMap(scrollingNode(of:)) ?? room.node, node.extras?.pinnedRoom != 0 {
                 node.more.pinnedRoom = 0
                 node.writeTerms()
             }
-            #endif
         }
     }
 
     /// The keyboard went: each scroller keeps the inset it had, and an offset
-    /// that was past its end goes back to it.
-    func release() {
-        for room in grown.values {
-            guard let sv = room.scroll else { continue }
-            #if os(iOS) || os(tvOS)
-            if sv.writerHolds {
-                // The writer keeps the offset in the range its insets give once the room goes
-                if let node = scrollingNode(of: sv), node.extras?.pinnedRoom != 0 { node.more.pinnedRoom = 0; node.writeTerms() }
+    /// that was past its end goes back to it. When `writerHeld` is `false` (an
+    /// undocked or non-overlapping keyboard is still shown for the editor),
+    /// writer-held rooms stay intact while legacy non-writer rooms release.
+    func release(writerHeld includeWriterHeld: Bool = true) {
+        var kept: [ObjectIdentifier: Grown] = [:]
+        for (id, room) in grown {
+            if room.writerHeld {
+                if !includeWriterHeld {
+                    kept[id] = room
+                    continue
+                }
+                if let node = room.scroll.flatMap(scrollingNode(of:)) ?? room.node, node.extras?.pinnedRoom != 0 {
+                    node.more.pinnedRoom = 0
+                    node.writeTerms()
+                }
                 continue
             }
-            #endif
+            guard let sv = room.scroll else { continue }
             sv.contentInset.bottom -= room.added
             let high = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
             if sv.contentOffset.y > high {
                 ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: high), in: sv) }
             }
         }
-        grown = [:]
+        grown = kept
     }
 
 }
@@ -558,6 +685,8 @@ extension Presenter {
     #if !os(tvOS)
     func updateKeyboardEndFrame(from n: Notification) {
         if let screen = n.object as? UIScreen, let current = viewport.window?.screen, screen !== current { return }
+        if n.name == UIResponder.keyboardWillChangeFrameNotification { owners.keyboardTransitioning = true }
+        else if n.name == UIResponder.keyboardDidChangeFrameNotification { owners.keyboardTransitioning = false }
         guard let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let screenMaxY = (n.object as? UIScreen ?? viewport.window?.screen)?.bounds.maxY ?? .infinity
         keyboardEndFrame = (end.height > 0 && end.minY < screenMaxY) ? end : nil
@@ -565,6 +694,7 @@ extension Presenter {
 
     @objc func keyboardHidden(_ n: Notification) {
         if let screen = n.object as? UIScreen, let current = viewport.window?.screen, screen !== current { return }
+        owners.keyboardTransitioning = false
         keyboardEndFrame = nil
         refitKeyboard(duration: n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0,
                       curve: n.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7)
