@@ -8073,7 +8073,9 @@ naming the targets that had none.
 A stream counts as landed when its first mapped value commits, so for state it
 reaches later (a socket's READY after HELLO),
 wait with `clock until state <path> == <literal> within <ms>`: real time with the clock frozen, polling `state`
-until it equals the JSON literal; a miss fails naming the last value.
+until it equals the literal; a miss fails naming the last value. The literal is a string, a number,
+true, false, null or a list of those (`== []`, `== ["a", 1]`), compared whole; the parser refuses
+anything else.
 `clock settle` also runs the clock to where the last running finite, unpaused
 transition or animation ends, firing the timers due on the way, so a test on a timer's grid moves with it,
 and on past a task due a commit later (`after(1, …)`, which an input or an answer armed) until none is.
