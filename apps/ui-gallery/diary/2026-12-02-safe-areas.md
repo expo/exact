@@ -13,7 +13,9 @@ Each scenario reads its own insets from boxes sized by `var(--exact-safe-area-in
 - iPhone 18 Pro simulator, iOS 27.0, upright: a pushed screen 116, 0, 34, 0; with the toolbar, or the search field UIKit carries to the bottom, 116, 0, 86, 0; a full-screen cover 62, 0, 34, 0; a sheet, a form or page sheet, an edge-attached sheet, the inspector and the popover that adapts all land as sheets, 122, 0, 34, 0; the popover that stays one 116, 0, 0, 0; each arranged pane, under the cover's bar and large title, 168, 0, 34, 0.
 - iPhone Duo simulator, iOS 27.1, open flat: a pushed screen 82, 84, 34, 320, the 320 being the sidebar UIKit floats over the page; with the toolbar 82, 84, 82, 320; the search field stays in the bar, 82, 84, 34, 320; a full-screen cover 0, 84, 34, 0, the status bar in the strip; a sheet 74, 0, 34, 0; the inspector, a column, 134, 84, 34, 0.
 - iPhone Duo simulator, iOS 27.1, closed: a pushed screen 82, 84, 34, 0; a sheet 74, 76, 34, 0.
-- Chromium: every scenario 0, 0, 0, 0, the page's.
+- Chromium, with no inset: every scenario 0, 0, 0, 0, the page's. With the browser's insets set to 47 at the top, 34 at the bottom and 20 on each side: a full-screen cover and a popover read all four; a sheet 0 at its top, the sides and the bottom in a narrow window, and none in a wide one, as a card.
+
+Each presented screen's strips were measured from its screenshot, in light and dark, on the iPhone 18 Pro, the iPhone Duo open and closed, and in Chromium at 390 × 844 and 1000 × 800: 66 screens, each strip's depth the screen's own number to the point. On the iPhone 18 Pro a sheet at its medium detent is laid out 402 points wide and drawn at 386, 96% of that, floating over the page, so its strips are 96% as deep on the screen as in the sheet's own points, where they are 122 and 34.
 
 ### Needed
 

@@ -51,10 +51,10 @@ component InsetReadout
       text label font-size=13 font-weight=600
       text `Safe area: top ${top} · right ${right} · bottom ${bottom} · left ${left}` class=SafeNumbers testId=`inset-${id}`
       column position="absolute" top=0 left=0 width=0 height=0 overflow="hidden" visibility="hidden" aria-hidden=true
-        column position="absolute" width=1 height="var(--exact-safe-area-inset-top)" resize=sized("top")
-        column position="absolute" width=1 height="var(--exact-safe-area-inset-bottom)" resize=sized("bottom")
-        column position="absolute" height=1 width="var(--exact-safe-area-inset-left)" resize=sized("left")
-        column position="absolute" height=1 width="var(--exact-safe-area-inset-right)" resize=sized("right")
+        column position="absolute" width=1 height="var(--exact-safe-area-inset-top)" resize=sized("top") testId=`probe-${id}-top`
+        column position="absolute" width=1 height="var(--exact-safe-area-inset-bottom)" resize=sized("bottom") testId=`probe-${id}-bottom`
+        column position="absolute" height=1 width="var(--exact-safe-area-inset-left)" resize=sized("left") testId=`probe-${id}-left`
+        column position="absolute" height=1 width="var(--exact-safe-area-inset-right)" resize=sized("right") testId=`probe-${id}-right`
 
 // On a host other than iOS, where the numbers come from
 component HostNote
@@ -69,8 +69,8 @@ component HostNote
 component InsetMarks
   view
     column position="absolute" inset=0 pointer-events="none" aria-hidden=true z-index=10 testId="inset-marks"
-      column class=SafeStrip top=0 left=0 right=0 height="var(--exact-safe-area-inset-top)"
-      column class=SafeStrip bottom=0 left=0 right=0 height="var(--exact-safe-area-inset-bottom)"
+      column class=SafeStrip top=0 left=0 right=0 height="var(--exact-safe-area-inset-top)" testId="strip-top"
+      column class=SafeStrip bottom=0 left=0 right=0 height="var(--exact-safe-area-inset-bottom)" testId="strip-bottom"
       column class=SafeStrip top=0 bottom=0 left=0 width="var(--exact-safe-area-inset-left)"
       column class=SafeStrip top=0 bottom=0 right=0 width="var(--exact-safe-area-inset-right)"
 
