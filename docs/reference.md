@@ -2911,6 +2911,14 @@ and `reportEndpoint` must be a bare `https://` origin. Both keys are written onl
 main iOS/iPadOS app bundle (never tvOS, App Clip, or macOS), listed in the reach table,
 and recorded as binary inputs.
 
+`host.ios.calls` sets the CallKit provider's defaults for a cold VoIP push launch:
+`supportsVideo`, `includesCallsInRecents`, `maximumCallGroups`,
+`maximumCallsPerCallGroup`, `supportedHandleTypes` (`generic`, `phoneNumber`,
+`emailAddress`), `ringtoneSound` and `iconTemplateImage`. The build writes them to the
+main iOS/iPadOS bundle only. The grant `device.calls-push` needs `device.calls`
+beside it, names no purpose, signs `aps-environment`, and wakes the app on a VoIP
+push. The bake refuses the grant without a root `callincoming` handler from `@exact/calls`.
+
 ### Language and direction on macOS
 
 The Mac window and a document's unsaid layout direction follow AppKit's process
