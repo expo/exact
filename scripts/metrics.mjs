@@ -129,12 +129,20 @@ if (process.argv.includes('--stress-url')) {
 // The starter's, RealWorld's and Caltrain's were raised the same day by 1,233, 1,278 and 1,278 B (entry) and 1,255,
 // 1,296 and 1,312 B (eager closure): a plan with a navigation root keeps the page's place in each history entry and
 // puts it back on Back and Forward (document-scroll.js `Places`, LLP 1048.003 D4). Hello and the video player link none.
+// A runtime finds the head tags it keeps by name, in whatever order a server left them (expo/exact#3004, document.js
+// `writeTags`): the starter's two were raised by 22 and 28 B, and RealWorld's and Caltrain's lowered by 17 and 13 B and
+// by 132 and 136 B. Hello and the video player do not link it. These six moved by that change's own difference.
+// A row that adopts in a slice keeps to the slice's budget (expo/exact#3009; mount.js `slice`, which every entry
+// links), and the ask after a refused commit calls again a source that used the store the refusal put back
+// (expo/exact#3010; resources.js `unheard`, which a plan with a resource links): hello's two were raised by 3 B and
+// RealWorld's by 22 and 24 B, and the starter's, the video player's and Caltrain's lowered by 45 and 36 B, by 6 and
+// 7 B and by 8 and 8 B. All ten moved by the two changes' own difference.
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10750, eager: 10750 },
-  starter: { target: 45 * 1024, entry: 57977, eager: 71845 },
-  realworld: { target: 45 * 1024, entry: 78338, eager: 101356 },
-  'video-player': { target: 17 * 1024, entry: 35082, eager: 43899 },
-  caltrain: { target: 25 * 1024, entry: 73914, eager: 111593 },
+  hello: { target: 14 * 1024, entry: 10753, eager: 10753 },
+  starter: { target: 45 * 1024, entry: 57954, eager: 71837 },
+  realworld: { target: 45 * 1024, entry: 78343, eager: 101367 },
+  'video-player': { target: 17 * 1024, entry: 35076, eager: 43892 },
+  caltrain: { target: 25 * 1024, entry: 73774, eager: 111449 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
