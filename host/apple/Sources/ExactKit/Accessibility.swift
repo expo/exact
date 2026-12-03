@@ -314,9 +314,11 @@ extension NodeView {
         let description = accessibleDescription
         #if os(macOS)
         // A control's typed values are what AppKit serves its cell.
-        let target: NSView = field ?? presenter?.controls.controls[id] ?? textArea as NSView? ?? self
+        let control = presenter?.controls.controls[id]
+        let target: NSView = field ?? control ?? textArea as NSView? ?? self
         let required = props["accessibilityRequired"] == "true"
-        let enabled = !disabled && !ariaUnavailable
+        // A control a hatch disabled reads disabled, as AppKit reports one.
+        let enabled = !disabled && !ariaUnavailable && control?.isEnabled != false
         if target === self {
             // The host owns these values on the node; native controls still
             // read their cell's values below.
@@ -1345,12 +1347,21 @@ extension Agent {
         var reply = reply
         reply["pending"] = pendingRequests()
         let focus = (stateSections()["focus"] as? [String: Any])?["logical"] as? Int
+        #if os(macOS)
+        // Under a full-screen route's cover nothing else is a target (LLP 1115.002 D7.6).
+        let hasCover = presenter.navigation.stackSplit.blockingCoverPane != nil
+        #endif
         #if os(iOS) || os(tvOS)
         // A header node the navigation bar leaves out (LLP 1116 D2).
         let unshown = presenter.navigation.unshownByBar()
         #endif
         reply["nodes"] = (reply["nodes"] as? [[String: Any]] ?? []).map { row in
             var row = editorValued(row)
+            #if os(macOS)
+            if hasCover, let id = row["id"] as? Int, let node = presenter.textHost(UInt32(id)), presenter.coverBlocks(node) {
+                row["inactive"] = true
+            }
+            #endif
             if let id = row["id"] as? Int, let node = presenter.views[UInt32(id)] {
                 row["focused"] = focus == id
                 if row["type"] as? String == "NativeView" {
