@@ -8752,6 +8752,11 @@ height and `field-sizing="content"` override it. `maxlength=80` on text inputs
 and textareas limits user edits in UTF-16 units; authored `value` updates are
 not truncated. It does not apply to `input type="number"`.
 
+An `input` of type text (the default), search, tel, url, email or password shows,
+measures and edits its bound `value` without U+000A and U+000D, as a browser does
+([HTML's value sanitization algorithm](https://html.spec.whatwg.org/multipage/input.html#value-sanitization-algorithm)),
+so `field-sizing="content"` keeps one line. A `textarea` and an `input type="number"` keep the value as written.
+
 `intersect=seen` observes geometric intersection with the nearest ancestor
 scroll container (or viewport). `action seen(e: IntersectionObserverEntry)`
 reads `e.isIntersecting` and `e.intersectionRatio`; authored arguments precede
