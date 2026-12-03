@@ -1228,7 +1228,8 @@ a `Picked[]` for a file input. An action taking one more parameter also
 hears the target as the event leaves it, an `InputEvent`: its `value` (a
 checkbox's own), `checked`, and a text field's `selectionStart`, `selectionEnd`
 and `selectionDirection` ([form controls](contract-grammar.md#form-controls-radio-inputevent-setselectionrange)).
-`hover` carries a boolean; `key` (keydown) and `keyup` carry a key name, and to an action that
+`hover` carries a boolean, and on the web only a mouse or a pen fires it, not a finger's touch;
+`key` (keydown) and `keyup` carry a key name, and to an action that
 takes one more parameter its `KeyboardEvent` (the modifiers, the physical key `code`,
 whether it is an auto-`repeat`, and `isComposing`, whether an input method was composing). Captured arguments precede
 the payload: `input=edit(item.id)` calls the bound action with the id followed
