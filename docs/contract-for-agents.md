@@ -3318,6 +3318,10 @@ For a form that opens tall and can be dragged down to half height, write
 `dialog`. A sheet with several heights shows a grabber by default.
 `navigationGrabber="visible"` or `"hidden"` chooses its visibility.
 A dialog that omits `navigationDetent` fits its content.
+A dialog's sheet with no ground written by the theme is UIKit's glass while it rests
+below its large detent in a compact width, as a modal route's sheet is, and the system
+background otherwise. A dialog that fits its content rests below that detent, so in a
+compact width it is glass. A dialog that paints its own surface keeps that surface.
 
 A native `select` fits its widest option by default, as on the web
 (LLP 1069.001 D3). Write `field-sizing="content"` to fit the shown value, as a
