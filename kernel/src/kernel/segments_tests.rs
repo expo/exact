@@ -845,7 +845,9 @@ fn a_failing_layout_clears_adopted_fit_state_and_starts() {
         .unwrap();
     assert!(k.adopt_fit(fit.carry));
     assert_eq!(k.pending_fit_starts(), 1);
-    assert!(k.compute_layout(1, Offer::definite(f32::NAN, 900.0)).is_err());
+    assert!(k
+        .compute_layout(1, Offer::definite(f32::NAN, 900.0))
+        .is_err());
     assert_eq!(k.pending_fit_starts(), 0);
     assert!(k.arena.observations.takings.adopted.is_empty());
 }

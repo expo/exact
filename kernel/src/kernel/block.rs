@@ -182,7 +182,10 @@ pub(crate) fn clearance(arena: &NodeArena, slot: u32) -> [f32; 4] {
 
 /// [`clearance`] without the keyboard's occupancy (LLP 1123 D7).
 pub(crate) fn clearance_no_keys(arena: &NodeArena, slot: u32) -> [f32; 4] {
-    arena.blocks.held(slot).map_or([0.0; 4], |b| cleared_taking(arena, b, true, false))
+    arena
+        .blocks
+        .held(slot)
+        .map_or([0.0; 4], |b| cleared_taking(arena, b, true, false))
 }
 
 /// [`clearance`] for `held`'s root, with no search of the blocks.
@@ -249,7 +252,11 @@ fn cleared_taking(arena: &NodeArena, held: &Held, taking: bool, with_keys: bool)
         false => [false; 4],
     };
     let band = std::array::from_fn(|e| if taken[e] { 0.0 } else { band[e] });
-    let cover = if with_keys { super::keyboard::cover(arena, held.slot) } else { [0.0; 4] };
+    let cover = if with_keys {
+        super::keyboard::cover(arena, held.slot)
+    } else {
+        [0.0; 4]
+    };
     // A root its own insets place in from an edge clears only what its box does not of the band and the
     // keyboard there, as UIKit gives a view the safe area its own frame overlaps; its padding stacks after
     let offset = own_offset(arena, held);

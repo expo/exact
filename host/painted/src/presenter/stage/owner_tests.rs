@@ -608,7 +608,10 @@ component App
     let block = p.host().kernel().host_block(inner).expect("inner block");
     assert_eq!(
         (block.width, block.height),
-        (exact_kernel::BlockAxis::Is(320.0), exact_kernel::BlockAxis::Is(240.0))
+        (
+            exact_kernel::BlockAxis::Is(320.0),
+            exact_kernel::BlockAxis::Is(240.0)
+        )
     );
     let modal_key = p.host().kernel().node(modal).unwrap().key;
     assert_eq!(p.sheet_block_origin(modal_key), Some((20.0, 40.0)));
@@ -654,7 +657,10 @@ component App
     let route = id(&p, "route-full");
     assert!(near(top, H - 820.0 - FOOT), "{top} {height}");
     assert!(near(p.stage.sheets[0].top_inset, 0.0));
-    assert_eq!(p.stage.sheets[0].corners, [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0]);
+    assert_eq!(
+        p.stage.sheets[0].corners,
+        [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0]
+    );
     assert!(near(p.host().kernel().node(route).unwrap().frame.y, 0.0));
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
     // Growing to 40 + 810 = 850 enters the 52-point status bar (850 + 24 = 874 -> top 42 < 52), whose overlap pushes
@@ -725,7 +731,12 @@ component App
     after(&mut p, 1000.0);
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
     assert!(near(
-        p.host().kernel().node(id(&p, "reader")).unwrap().frame.height,
+        p.host()
+            .kernel()
+            .node(id(&p, "reader"))
+            .unwrap()
+            .frame
+            .height,
         40.0
     ));
 }
@@ -864,7 +875,7 @@ component App
         )
     };
     let max_content = H - STATUS - SHEET_HANDLE - FOOT; // 792
-    // 50% (396) fits above the 300-point keyboard (tallest 564, content room 516)
+                                                        // 50% (396) fits above the 300-point keyboard (tallest 564, content room 516)
     let mut p = phone_source(&pct_source("50%"));
     p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
@@ -986,10 +997,24 @@ fn a_fitted_sheet_over_a_vertical_hinge_agrees_entering_and_at_rest() {
     let mut p = folded("var(--exact-viewport-segment-width-0-0, 100px)");
     let (w, h) = (WINDOW.size.0, WINDOW.size.1);
     let cols = vec![
-        exact_kernel::Rect { x: 0.0, y: 0.0, width: 314.0, height: h },
-        exact_kernel::Rect { x: 326.0, y: 0.0, width: w - 326.0, height: h },
+        exact_kernel::Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 314.0,
+            height: h,
+        },
+        exact_kernel::Rect {
+            x: 326.0,
+            y: 0.0,
+            width: w - 326.0,
+            height: h,
+        },
     ];
-    p.host.runner_mut().kernel_mut().set_segments(2, 1, cols).unwrap();
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_segments(2, 1, cols)
+        .unwrap();
     p.frame();
     tap(&mut p, "open");
     p.frame();
@@ -997,7 +1022,10 @@ fn a_fitted_sheet_over_a_vertical_hinge_agrees_entering_and_at_rest() {
     let body = id(&p, "fitted-body");
     let first = p.host().kernel().node(route).unwrap().frame.height;
     let first_body = p.host().kernel().node(body).unwrap().frame.height;
-    assert!(near(first, 314.0) && near(first_body, 314.0), "{first} {first_body}");
+    assert!(
+        near(first, 314.0) && near(first_body, 314.0),
+        "{first} {first_body}"
+    );
     after(&mut p, 16.0);
     let entering = p.host().kernel().node(route).unwrap().frame.height;
     assert!(near(entering, 314.0), "{entering}");
@@ -1019,7 +1047,10 @@ fn a_fitted_sheet_wholly_below_a_horizontal_fold_uses_its_fallback() {
     after(&mut p, rest);
     let (route, body, upper) = fitted(&p);
     assert_eq!(upper, None);
-    assert!(near(body, 100.0) && near(route.height, 100.0), "{route:?} {body}");
+    assert!(
+        near(body, 100.0) && near(route.height, 100.0),
+        "{route:?} {body}"
+    );
     let (_, (_, top, _, _)) = p.top_sheet().unwrap();
     assert!(top > 312.0, "wholly below the fold: {top}");
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
@@ -1033,23 +1064,53 @@ fn a_fitted_sheet_over_a_vertical_hinge_updates_on_window_resize() {
     let h = WINDOW.size.1;
     let cols = |w: f32| {
         vec![
-            exact_kernel::Rect { x: 0.0, y: 0.0, width: 200.0, height: h },
-            exact_kernel::Rect { x: 212.0, y: 0.0, width: w - 212.0, height: h },
+            exact_kernel::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: h,
+            },
+            exact_kernel::Rect {
+                x: 212.0,
+                y: 0.0,
+                width: w - 212.0,
+                height: h,
+            },
         ]
     };
-    p.host.runner_mut().kernel_mut().set_segments(2, 1, cols(412.0)).unwrap();
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_segments(2, 1, cols(412.0))
+        .unwrap();
     p.frame();
     tap(&mut p, "open");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
     after(&mut p, rest);
     let route = id(&p, "route-fitted");
-    assert!(near(p.host().kernel().node(route).unwrap().frame.height, 200.0));
+    assert!(near(
+        p.host().kernel().node(route).unwrap().frame.height,
+        200.0
+    ));
     // Resize window from 412 to 420 with the updated right segment (208 = 420 - 212) delivered on the resize
-    p.host.runner_mut().kernel_mut().set_segments(2, 1, cols(420.0)).unwrap();
-    assert_eq!(p.set_window(Window { size: (420.0, h), ..WINDOW }), None);
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_segments(2, 1, cols(420.0))
+        .unwrap();
+    assert_eq!(
+        p.set_window(Window {
+            size: (420.0, h),
+            ..WINDOW
+        }),
+        None
+    );
     p.frame();
     let frame = p.host().kernel().node(route).unwrap().frame;
-    assert!(near(frame.width, 420.0) && near(frame.height, 208.0), "{frame:?}");
+    assert!(
+        near(frame.width, 420.0) && near(frame.height, 208.0),
+        "{frame:?}"
+    );
     let update = (p.owner_updates().into_iter())
         .find(|(v, _)| *v == route)
         .map(|(_, u)| u)

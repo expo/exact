@@ -338,7 +338,11 @@ fn a_fitted_sheets_percentage_root_keeps_its_no_keyboard_basis_and_caps_above_ke
     k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
     lay_out(&mut k);
     let expected = (800.0 - 34.0) * 0.2;
-    assert!((frame(&k, 2).3 - expected).abs() < 1e-3, "{:?}", frame(&k, 2));
+    assert!(
+        (frame(&k, 2).3 - expected).abs() < 1e-3,
+        "{:?}",
+        frame(&k, 2)
+    );
     assert!((k.host_block_size(2).unwrap().1 - (expected + 34.0)).abs() < 1e-3);
     // A 20-point shortcuts bar (less than the 34-point band) keeps 153.2 untouched
     let bar = Keyboard {
@@ -347,7 +351,11 @@ fn a_fitted_sheets_percentage_root_keeps_its_no_keyboard_basis_and_caps_above_ke
     };
     k.set_owner_keyboard(2, Some(bar)).unwrap();
     lay_out(&mut k);
-    assert!((frame(&k, 2).3 - expected).abs() < 1e-3, "{:?}", frame(&k, 2));
+    assert!(
+        (frame(&k, 2).3 - expected).abs() < 1e-3,
+        "{:?}",
+        frame(&k, 2)
+    );
     // A 50-point overlap caps the root at (expected + 34) - 50 without changing the 20% basis
     let overlap = Keyboard {
         frame: [0.0, expected + 34.0 - 50.0, 390.0, 50.0],
@@ -364,7 +372,11 @@ fn a_fitted_sheets_percentage_root_keeps_its_no_keyboard_basis_and_caps_above_ke
     // Dismissing restores 153.2
     k.set_owner_keyboard(2, None).unwrap();
     lay_out(&mut k);
-    assert!((frame(&k, 2).3 - expected).abs() < 1e-3, "{:?}", frame(&k, 2));
+    assert!(
+        (frame(&k, 2).3 - expected).abs() < 1e-3,
+        "{:?}",
+        frame(&k, 2)
+    );
 }
 
 #[test]
@@ -381,8 +393,11 @@ fn a_pending_fitted_sheet_opening_over_a_keyboard_takes_its_reported_bounds() {
     k.set_pending(2, true).unwrap();
     k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
     lay_out(&mut k);
-    k.set_host_block(2, Some(block(BlockAxis::Is(390.0), BlockAxis::AtMost(800.0))))
-        .unwrap();
+    k.set_host_block(
+        2,
+        Some(block(BlockAxis::Is(390.0), BlockAxis::AtMost(800.0))),
+    )
+    .unwrap();
     k.update_owner(
         2,
         crate::OwnerUpdate {

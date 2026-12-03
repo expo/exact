@@ -478,15 +478,30 @@ impl<D: DataSource> Presenter<D> {
                 }
                 true => {
                     let inputs = self.fit_inputs(
-                        stack[i], keys[i], width, tallest, basis, (foot, foot.max(lift)),
+                        stack[i],
+                        keys[i],
+                        width,
+                        tallest,
+                        basis,
+                        (foot, foot.max(lift)),
                     );
                     match kept {
                         Some(m) if m.inputs == inputs => (Some(m), None),
                         _ => match self.fit_sheet(
-                            stack[i], keys[i], width, tallest, basis, (foot, foot.max(lift)), kept,
+                            stack[i],
+                            keys[i],
+                            width,
+                            tallest,
+                            basis,
+                            (foot, foot.max(lift)),
+                            kept,
                         ) {
                             Some((value, natural, carry)) => (
-                                Some(Fitted { inputs, value, natural }),
+                                Some(Fitted {
+                                    inputs,
+                                    value,
+                                    natural,
+                                }),
                                 carry,
                             ),
                             None => (kept, None),
