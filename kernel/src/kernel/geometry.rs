@@ -249,6 +249,11 @@ impl Kernel {
             slot,
             crate::style::style_in_block(&self.arena, slot, intrinsic),
         );
+        // Its content's height, but under a block at most a maximum tall (a fitted sheet's), where the root's own
+        // height stands as written, a percentage of that maximum less its clearance (LLP 1115.002 D8.2, LLP 1123 D7)
+        if !block.is_some_and(|b| matches!(b.height, crate::BlockAxis::AtMost(_))) {
+            style.size.height = Dimension::auto();
+        }
         style.inset.top = LengthPercentageAuto::auto();
         style.inset.bottom = LengthPercentageAuto::auto();
         // The siblings set its width alone: aligned to the start of the

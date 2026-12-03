@@ -671,7 +671,8 @@ impl Kernel {
             self.check_spaces(&laid);
             self.check_reservations();
             self.check_scrollers();
-            let solving = solving.keys().copied();
+            // The readers being solved, and those off at their bound, which a layout another reader moved may settle
+            let solving: Vec<u32> = solving.keys().copied().chain(off.iter().copied()).collect();
             candidates = self.readers_due(slot, &laid, solving, skip);
             takers = self.takers_due(slot, &laid);
             merge(receipt, laid);

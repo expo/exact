@@ -486,12 +486,17 @@ fn a_fit_that_ends_at_the_bound_spends_no_more_rounds_on_its_publication() {
     // Under the route 3, 6 sits beside a 60-point box in a 100-point wrapping row pulled up into the route's band, as
     // wide as 30 points plus twice its top overlap: past 5 it wraps below the 20-point band and back on the first line it overlaps 20, so it has no
     // fixed point (`a_reader_with_no_fixed_point_is_left_unsettled`). The fit spends D9's rounds on it, and the
-    // publication's layout, going on from the round the fit ended at, spends none and leaves it unsettled (LLP 1123 D7)
+    // publication's layout, going on from the round the fit ended at, spends none on it and leaves it unsettled, while 7,
+    // outside the route, 10 points tall plus its top overlap of the page's 20-point band, which comes with the
+    // publication, takes its own rounds
+    // (LLP 1123 D7)
     let width = Node::Sum(vec![
         px(30.0),
         Node::Product(vec![number(2.0), observed(Edge::Top, None)]),
     ]);
-    let mut ops = create(3..=6);
+    let mut ops = create(3..=7);
+    let grows = Node::Sum(vec![px(10.0), observed(Edge::Top, None)]);
+    ops.push(style(7, vec![(StyleId::Height, grows)], &[]));
     ops.push(style(
         4,
         vec![],
@@ -518,7 +523,7 @@ fn a_fit_that_ends_at_the_bound_spends_no_more_rounds_on_its_publication() {
     ));
     ops.extend([
         children(1, &[2]),
-        children(2, &[3]),
+        children(2, &[7, 3]),
         children(3, &[4]),
         children(4, &[5, 6]),
     ]);
@@ -548,8 +553,17 @@ fn a_fit_that_ends_at_the_bound_spends_no_more_rounds_on_its_publication() {
         .unwrap();
     k.set_host_block(3, Some(published)).unwrap();
     k.adopt_fit(fit.carry);
+    k.update_owner(
+        2,
+        OwnerUpdate {
+            band: Some([20.0, 0.0, 0.0, 0.0]),
+            ..OwnerUpdate::default()
+        },
+    )
+    .unwrap();
     lay_out(&mut k);
-    assert_eq!(k.arena.observations.rounds, 0);
+    assert!(k.arena.observations.rounds > 0);
+    assert_eq!(k.node(7).unwrap().frame.height, 30.0);
     assert_eq!(k.safe_area_unsettled(), vec![6]);
 }
 
