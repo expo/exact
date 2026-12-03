@@ -5118,6 +5118,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   badge sits in a glass capsule of its own. A picture (`image url`, an avatar's photo)
   fills the box by its `object-fit`, clipped to its corners; until it loads the face is
   the box's fill. Leave the font unsaid for an ordinary Edit or Done.
+  A header `button` or `link` that `visibility` hides whole is no bar item and keeps no room
+  in the bar, though its box stays in the page. A descendant that computes `visible` still
+  shows it. The platform's own Back is not affected, and a readout keeps its room.
 - A readout (`role="status"`) of words, symbols, dots and one `progress` is an item
   on its side of the heading: its own views in a custom view,
   laid out as written and following the state in place, so its `progress` turns there
