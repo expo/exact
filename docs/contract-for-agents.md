@@ -1123,6 +1123,11 @@ bun scripts/build-linux.mjs "$app"
 bun scripts/agent.mjs linux --app "$app" 'tap compare' 'tap tab-explore' 'clock until state pending == [] within 60000' logs
 ```
 
+An app's Linux host is the binary its `linux/` crate builds from `src/main.rs`. The build
+refuses an app with none before Cargo runs and exits 1, with `<app> has no Linux host:
+<crate> builds no binary from src/main.rs`. It also exits 1 if the build leaves that
+binary missing.
+
 While B waits, release both replies in A within 60 seconds. After both `Held` lines,
 type `/rows/Stocks 200` and press Return, then `/history/Stocks 503` and Return.
 The rows `fulfil` line in B gives its HTTP wall time and delivery wait behind history.
