@@ -444,6 +444,27 @@ struct Walk<'a, 'b> {
     /// In a visit whose audio and module views another walk of the frame names.
     discard_players: bool,
     inherited: Option<visibility::Inherited>,
+    /// True while inside any ancestor layer with `LOWER_COLOR` set, so
+    /// descendant boxes keep background-first order for Android recoloring.
+    in_recolored_layer: bool,
+    /// One-shot cache for `scene.filters` / `scene.clips` sampled by the leaf
+    /// fast-path guard before falling back to the general walk.
+    sampled_filter: Option<(ViewId, Option<exact_motion::FilterValue>)>,
+    sampled_clip: Option<(ViewId, Option<exact_kernel::clip::ClipPath>)>,
+}
+
+impl Walk<'_, '_> {
+    fn take_sampled_filter(&mut self, id: ViewId) -> Option<Option<exact_motion::FilterValue>> {
+        self.sampled_filter
+            .take_if(|(cached, _)| *cached == id)
+            .map(|(_, v)| v)
+    }
+
+    fn take_sampled_clip(&mut self, id: ViewId) -> Option<Option<exact_kernel::clip::ClipPath>> {
+        self.sampled_clip
+            .take_if(|(cached, _)| *cached == id)
+            .map(|(_, v)| v)
+    }
 }
 
 impl Painter {
@@ -736,6 +757,9 @@ impl Painter {
             native_passes: Default::default(),
             discard_players: false,
             inherited: None,
+            in_recolored_layer: false,
+            sampled_filter: None,
+            sampled_clip: None,
         };
         walk.fixed.push_viewport();
         let old_bars = std::mem::take(&mut self.scrollbars.bars);
@@ -929,6 +953,10 @@ impl Painter {
             hit_parent,
             flat,
         );
+        let saved_recolored = walk.in_recolored_layer;
+        if layer.lowered & crate::host::lower::LOWER_COLOR != 0 {
+            walk.in_recolored_layer = true;
+        }
         walk.hit_space = (hit_ts != ts || hit_clip != clip_rect).then_some((hit_ts, hit_clip));
         let scrolls = {
             let (ox, oy) = effective_overflow(&node);
@@ -1010,7 +1038,11 @@ impl Painter {
         }
         // @ref LLP 1043.000 §3 D7 — polygon demo ink and exclusion share an outline.
         let (sx, sy, sw, sh) = surface;
-        let css = shape::shown_clip(walk.scene, &node, sw, sh);
+        let css = match walk.take_sampled_clip(id) {
+            Some(Some(moving)) => std::borrow::Cow::Owned(moving),
+            Some(None) => node.style.rare.clip_path.resolved(sw, sh),
+            None => shape::shown_clip(walk.scene, &node, sw, sh),
+        };
         let clip_ts = ts.pre_translate(sx, sy);
         // A clip that draws no area clips the whole box (CSS Masking 1 §5)
         let hidden = css.draws_nothing();
@@ -1059,6 +1091,9 @@ impl Painter {
         }
         self.layer_close(layer);
         walk.in_drag_transform = prev_drag;
+        walk.in_recolored_layer = saved_recolored;
+        walk.sampled_filter = None;
+        walk.sampled_clip = None;
         walk.inherited = saved_inherited;
     }
 
@@ -1116,7 +1151,7 @@ impl Painter {
                 self.backend.as_mut(),
                 &surface,
                 ts,
-                shown.lowered & crate::host::lower::LOWER_COLOR != 0,
+                walk.in_recolored_layer || shown.lowered & crate::host::lower::LOWER_COLOR != 0,
             );
             let kernel = walk.scene.kernel;
             self.extension_strip(

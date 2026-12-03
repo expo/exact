@@ -164,11 +164,10 @@ impl BoxPaint {
     }
 }
 
-/// Paint an opaque background with an opaque uniform solid border as two
-/// filled shapes (outer border, then inner background). On backends with
-/// hardware rounded-rect fills (Android OpenGL HWUI), filled round rects use
-/// Skia's analytic GPU shader instead of software path-mask rasterization, and
-/// emit fewer ops than a background fill plus a ring.
+/// Paint an opaque background with an opaque uniform 4-sided solid border as
+/// two filled shapes (outer border, then inner background). This encodes in
+/// 28 stream words instead of 40 for a background fill plus a ring op and
+/// avoids ring-path tessellation on backends that fill round rects directly.
 pub(super) fn paint_opaque_ring(
     paint: &BoxPaint,
     geometry: &BoxGeometry,
@@ -177,7 +176,8 @@ pub(super) fn paint_opaque_ring(
 ) -> bool {
     if geometry.bleed != [0.0; 4]
         || paint.background[3] != 255
-        || paint.widths == [0.0; 4]
+        || !paint.widths.iter().all(|&w| w > 0.0)
+        || paint.styles != [BorderStyle::Solid; 4]
         || !paint.gradients.is_empty()
         || paint.shadows.iter().any(|s| s.inset())
         || !matches!(

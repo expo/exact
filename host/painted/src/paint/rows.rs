@@ -259,7 +259,7 @@ pub(super) struct Rows {
     controls: std::collections::BTreeMap<ViewId, bool>,
     chosen: std::collections::BTreeMap<ViewId, (String, String)>,
     active: bool,
-    recording: Option<Capture>,
+    pub(super) recording: Option<Capture>,
     pub(super) uncached_drag: IdSet<ViewId>,
     freed: Vec<u32>,
     /// The rows drawings kept apart hold, by id.
@@ -298,11 +298,6 @@ impl Rows {
     /// Whether the last walk kept rows.
     pub(super) fn active(&self) -> bool {
         self.active
-    }
-
-    /// Whether the walk is currently inside a recorded scroller row.
-    pub(super) fn is_recording(&self) -> bool {
-        self.recording.is_some()
     }
 
     /// The potentials of the kept row at `key` while nothing in it changed.

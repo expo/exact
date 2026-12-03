@@ -31,12 +31,11 @@ impl Painter {
         if node.node_type != NodeType::View
             || node.child_nodes().len() != 0
             || !node.props.is_empty()
+            || walk.in_recolored_layer
             || walk.hit_space.is_some()
             || walk.scrollbar_cover
             || walk.scene.focus == Some(node.id)
-            || (walk.scene.filters)(node.id).is_some()
-            || (walk.scene.clips)(node.id).is_some()
-            || self.rows.is_recording()
+            || self.rows.recording.is_some()
             || self.split.is_some()
             || !self.overlays.is_empty()
             || !self.placements.is_empty()
@@ -116,7 +115,15 @@ impl Painter {
         let widths = s.border_widths();
         let has_border = widths != [0.0; 4];
         let border_colors = if has_border {
-            if bg[3] != 255 {
+            if bg[3] != 255
+                || !widths.iter().all(|&w| w > 0.0)
+                || [
+                    s.border_style_top,
+                    s.border_style_right,
+                    s.border_style_bottom,
+                    s.border_style_left,
+                ] != [exact_kernel::BorderStyle::Solid; 4]
+            {
                 return false;
             }
             let Some(c0) = s.border_color_top else {
@@ -134,6 +141,9 @@ impl Painter {
             }
             Some([bc; 4])
         } else {
+            if s.background_clip != exact_kernel::BackgroundClip::BorderBox {
+                return false;
+            }
             None
         };
 
@@ -202,6 +212,20 @@ impl Painter {
         } else {
             None
         };
+
+        // Sample dynamic filter/clip callbacks last, caching any result on
+        // `walk` so the general walk never invokes the closures twice on fallback.
+        let sampled_filter = (walk.scene.filters)(node.id);
+        if sampled_filter.is_some() {
+            walk.sampled_filter = Some((node.id, sampled_filter));
+            return false;
+        }
+        let sampled_clip = (walk.scene.clips)(node.id);
+        if sampled_clip.is_some() {
+            walk.sampled_filter = Some((node.id, None));
+            walk.sampled_clip = Some((node.id, sampled_clip));
+            return false;
+        }
 
         if p.moves() {
             self.damage.unsupported = true;
@@ -491,6 +515,176 @@ component App
             first_rrect_color,
             Some(0xff33_6699),
             "Layers.kt recolors the first RRECT in LAYER_SET as the box background"
+        );
+    }
+
+    #[test]
+    fn leaf_bails_on_inset_border_partial_sides_parent_lower_color_and_samples_callbacks_once() {
+        use std::cell::Cell;
+
+        let source = r##"
+component App
+  view
+    view width=160 height=160 position="relative"
+      view testId="inset_box" position="absolute" left=8 top=8 width=40 height=40 background-color="#336699" border-width=3 border-style="inset" border-color="#ffffff"
+      view testId="one_side" position="absolute" left=60 top=8 width=40 height=40 background-color="#336699" border-left-width=4 border-style="solid" border-color="#ffffff" border-radius=6
+      view testId="recolor_parent" position="absolute" left=8 top=60 width=60 height=60
+        view testId="recolor_child" width=40 height=40 background-color="#336699" border-width=2 border-style="solid" border-color="#ffffff" border-radius=8
+"##;
+        let (p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (160., 160.),
+            2.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let k = p.host().kernel();
+        let parent_id = k
+            .node_by_key(k.find_by_test_id("recolor_parent")[0])
+            .unwrap()
+            .id;
+        let child_id = k
+            .node_by_key(k.find_by_test_id("recolor_child")[0])
+            .unwrap()
+            .id;
+        let roots = k.roots();
+        let scaled = Default::default();
+        let scroll = BTreeMap::new();
+        let images = BTreeMap::new();
+        let controls = BTreeMap::new();
+        let chosen = BTreeMap::new();
+
+        // 1. Pixel parity between leaf fast path and general walk on inset + 1-sided borders.
+        let render = |disable_fast: bool| {
+            let filter_calls = Cell::new(0usize);
+            let clip_calls = Cell::new(0usize);
+            let filters = |id: ViewId| {
+                if id == child_id {
+                    filter_calls.set(filter_calls.get() + 1);
+                }
+                None
+            };
+            let clips = |id: ViewId| {
+                if id == child_id {
+                    clip_calls.set(clip_calls.get() + 1);
+                }
+                None
+            };
+            let presented = |id: ViewId| {
+                if id == parent_id {
+                    Presented {
+                        lowered: crate::host::lower::LOWER_COLOR,
+                        ..Presented::IDENTITY
+                    }
+                } else {
+                    Presented::IDENTITY
+                }
+            };
+            let scene = Scene {
+                kernel: k,
+                roots: &roots,
+                hidden: &|_| false,
+                presented: &presented,
+                scaled_presented: &scaled,
+                paths: &|_| None,
+                filters: &filters,
+                clips: &clips,
+                scroll: &scroll,
+                page: (0., 0.),
+                images: &images,
+                focus: None,
+                selection: None,
+                caret_upstream: false,
+                pointer: None,
+                controls: &controls,
+                chosen: &chosen,
+                menu: None,
+            };
+            let mut painter = Painter::new(
+                p.text().clone(),
+                2.0,
+                Box::new(crate::raster::Raster::transparent()),
+            );
+            DISABLE_FAST_PATH.with(|c| c.set(disable_fast));
+            let frame = painter.paint(&scene, (160.0, 160.0)).unwrap();
+            DISABLE_FAST_PATH.with(|c| c.set(false));
+            assert!(
+                filter_calls.get() <= 1 && clip_calls.get() <= 1,
+                "callbacks must be sampled at most once per node (filters={}, clips={})",
+                filter_calls.get(),
+                clip_calls.get()
+            );
+            frame.pixmap.data().to_vec()
+        };
+        assert_eq!(render(false), render(true));
+
+        // 2. Inside a parent LOWER_COLOR layer, child with opaque border keeps
+        // background-first RRECT order instead of border-first `paint_opaque_ring`.
+        let presented = |id: ViewId| {
+            if id == parent_id {
+                Presented {
+                    lowered: crate::host::lower::LOWER_COLOR,
+                    ..Presented::IDENTITY
+                }
+            } else {
+                Presented::IDENTITY
+            }
+        };
+        let scene = Scene {
+            kernel: k,
+            roots: &roots,
+            hidden: &|_| false,
+            presented: &presented,
+            scaled_presented: &scaled,
+            paths: &|_| None,
+            filters: &|_| None,
+            clips: &|_| None,
+            scroll: &scroll,
+            page: (0., 0.),
+            images: &images,
+            focus: None,
+            selection: None,
+            caret_upstream: false,
+            pointer: None,
+            controls: &controls,
+            chosen: &chosen,
+            menu: None,
+        };
+        crate::canvas::FINISHED.with(|f| *f.borrow_mut() = None);
+        let mut painter = Painter::new(
+            p.text().clone(),
+            1.0,
+            Box::new(crate::canvas::Recorder::new()),
+        );
+        painter.paint(&scene, (160.0, 160.0)).unwrap();
+        let ops = crate::canvas::FINISHED
+            .with(|f| f.borrow_mut().take())
+            .expect("canvas ops");
+        let mut i = 0;
+        let mut first_rrect_color = None;
+        while i < ops.len() {
+            let next = crate::canvas::stream::end(&ops, i).expect("valid op");
+            if ops[i] == 30 {
+                let body = &ops[i + 3 + 17..next];
+                let mut j = 0;
+                while j < body.len() {
+                    if body[j] == crate::canvas::RRECT {
+                        first_rrect_color = Some(body[j + 1]);
+                        break;
+                    }
+                    j = crate::canvas::stream::end(body, j).expect("valid body op");
+                }
+                break;
+            }
+            i = next;
+        }
+        assert_eq!(
+            first_rrect_color,
+            Some(0xff33_6699),
+            "child inside parent LOWER_COLOR layer must not emit border-first RRECT"
         );
     }
 }

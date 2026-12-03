@@ -255,8 +255,7 @@ impl Recorder {
                 self.ops[at + 2] |= 1 << 8;
             }
         }
-        let cap = self.ops.len();
-        let mut ops = std::mem::replace(&mut self.ops, Vec::with_capacity(cap));
+        let mut ops = std::mem::take(&mut self.ops);
         FINISHED.with(|f| {
             let mut pending = f.borrow_mut();
             let old = pending.take();
