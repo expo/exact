@@ -8608,6 +8608,14 @@ the bars as the host lays them out (a rotation, a bar shown or hidden). Any box 
 set it for its subtree, spelled as it is read:
 `--exact-safe-area-inset-bottom="0px"` (a length, no percentage; one that reads
 itself is ignored, as a CSS cycle is).
+`var(--exact-keyboard-inset-top|right|bottom|left)` is how far the docked keyboard
+reaches into the box from that edge, and
+`var(--exact-keyboard-undocked-inset-top|right|bottom|left)` is the same reading that
+also follows an undocked keyboard. Both take a fallback, which applies where the
+reading is unavailable: `padding-bottom="var(--exact-keyboard-inset-bottom, 8px)"`.
+UIKit's default keyboard guide composes as
+`max(var(--exact-keyboard-inset-bottom), var(--exact-safe-area-inset-bottom))`.
+A scroller passes the reading on only as the keyboard policy lets it.
 
 On Android a bar of your own needs neither `cover` nor a negative margin: a box whose
 edge touches the top or bottom of the page paints its background (colour and gradients,
