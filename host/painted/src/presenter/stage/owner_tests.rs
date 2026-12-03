@@ -465,3 +465,50 @@ fn a_container_height_unit_in_a_fitted_sheet_looks_further_out() {
     assert!(near(body, WINDOW.size.1 * 0.5), "{body}");
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
 }
+
+/// @ref LLP 1123 D7 — an open fitted sheet whose content grows fits again and rests at the new value
+#[test]
+fn a_fitted_sheet_whose_content_grows_fits_again() {
+    let mut p = phone_source(
+        r##"routes nav
+  home "/"
+    fitted "/fitted"
+component App
+  state tall = false
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  action grow
+    tall = true
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0
+            button press=open("/fitted") testId="open" height=40
+              text "Open"
+        if e.name == "fitted"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="fit-content" testId="route-fitted" position="absolute" inset=0
+            button press=grow testId="grow" height=40 flex-shrink=0
+              text "Grow"
+            column testId="fitted-body" flex-shrink=0 height=(tall ? 400 : 200)
+"##,
+    );
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.frame();
+    tap(&mut p, "open");
+    let rest = p.stage_settles_at().unwrap() - p.host().now();
+    after(&mut p, rest);
+    let (_, (_, short, _, _)) = p.top_sheet().unwrap();
+    tap(&mut p, "grow");
+    p.frame();
+    after(&mut p, 1000.0);
+    let (_, (_, tall, _, height)) = p.top_sheet().unwrap();
+    let route = id(&p, "route-fitted");
+    assert!(near(short - tall, 200.0), "{short} {tall}");
+    assert!(
+        near(p.host().kernel().node(route).unwrap().frame.height, 440.0),
+        "{height}"
+    );
+}
