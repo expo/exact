@@ -1889,6 +1889,16 @@ too. A source answer outside the declared vocabulary fails its shape check.
 Generated TypeScript uses the corresponding string literal union. An enum's placeholder
 is its first member. Enums use ordinary string values at the data seam.
 
+A top-level `enum Name` declares a named enum: an indented block of one quoted
+string member per line, at least one, each distinct. `use Name from "./file.contract"`
+imports it the same way as a shape. A named enum is interchangeable with an inline
+`enum<…>` of the same members and with string literals. `contract types` exports it as
+`export type Name = "a" | "b";`. `contract rust` emits a `pub enum Name` with a
+variant for each member (the first is the `Default`), `as_str`, `Display`,
+`FromStr` and conversions to and from a value. An inline `enum<…>` stays a
+`String` there. Two members that become one Rust variant name are refused,
+naming both.
+
 `Router`, `Tab`, `Entry`, and `Params` are introduced by routes. The compiler
 also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
 `{ code: string, message: string, reason: string }`), `MarkdownSelection` (the `select`
