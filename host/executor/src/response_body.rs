@@ -22,14 +22,17 @@ impl Drop for Place {
         self.0.fetch_sub(1, Ordering::Release);
     }
 }
-pub(super) fn reserve(shared: &Shared) -> Option<Place> {
+pub(super) fn admit(shared: &Shared, request: &Request) -> Result<Option<Place>, Outcome> {
+    if !eligible(request) {
+        return Ok(None);
+    }
     shared
         .body_readers
         .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
             (n < OPEN_BODIES).then_some(n + 1)
         })
-        .ok()
-        .map(|_| Place(shared.body_readers.clone()))
+        .map(|_| Some(Place(shared.body_readers.clone())))
+        .map_err(|_| failed(FailureKind::Refused, "too many open fetch response bodies"))
 }
 
 struct Reader {

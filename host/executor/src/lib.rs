@@ -1373,13 +1373,9 @@ fn execute(
             return fetch_failure(error, abort);
         }
     }
-    let place = if response_body::eligible(&request) {
-        let Some(place) = response_body::reserve(cache_job.0) else {
-            return failed(FailureKind::Refused, "too many open fetch response bodies");
-        };
-        Some(place)
-    } else {
-        None
+    let place = match response_body::admit(cache_job.0, &request) {
+        Ok(place) => place,
+        Err(outcome) => return outcome,
     };
     let mut req = fetch_request(request, forced);
     req.body_file = body_file;
@@ -1387,10 +1383,8 @@ fn execute(
     req.max_body = Some(limit);
     // Plain replies share the connection pool, including readers that pause between pulls.
     req.collected = staged.is_none();
-    // The platform's idle timeout (URLSession's, 60 s by default) follows
-    // the deadline a second later: it never ends a request before the
-    // deadline does (so the reply says Timeout, not a network error), and a
-    // deadline over 60 s is not cut short by it.
+    // The transport idle timeout follows the executor deadline by a second
+    // so the guest sees Timeout when its deadline expires.
     req.timeout = timeout.map(|ms| std::time::Duration::from_millis(u64::from(ms) + 1_000));
     let retry = cache::retry_request(cache_job.0, cache_job.1, &req);
     let result = match shared_cache {
@@ -1414,14 +1408,12 @@ fn execute(
     } else {
         result
     };
-    if let Some(place) = place {
-        if result
-            .as_ref()
-            .is_ok_and(|r| !matches!(r.status, 204 | 205 | 304))
-        {
-            return response_body::open(place, result.unwrap(), cache_job, abort, deadline);
+    let result = match (place, result) {
+        (Some(place), Ok(r)) if !matches!(r.status, 204 | 205 | 304) => {
+            return response_body::open(place, r, cache_job, abort, deadline);
         }
-    }
+        (_, other) => other,
+    };
     let result = result.and_then(|r| {
         body_to::receive(r, staged, limit, within, || {
             body_to::admit(cache_job.0, cache_job.1, abort, deadline.as_ref())

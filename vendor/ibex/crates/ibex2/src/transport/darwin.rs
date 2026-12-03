@@ -87,8 +87,9 @@ extern "C" {
 /// platform-controlled.
 ///
 /// CFNetwork can defer its response callback until an initial body byte arrives,
-/// including with an explicit MIME type. `open` returns at that callback, before
-/// body completion. Cancellation also interrupts this pre-header interval.
+/// even with an explicit MIME type. Without a MIME type it may wait for more
+/// bytes or EOF to sniff the type. `open` returns at that callback. Cancellation
+/// also interrupts the pre-header wait.
 ///
 /// Sessions remain ephemeral, with no cookie jar or cache. Creating the pool is
 /// lazy and creating each platform session happens on its first lease, keeping
