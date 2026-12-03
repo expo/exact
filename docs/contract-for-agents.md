@@ -6333,7 +6333,9 @@ it beside its row with `position-area="right span-bottom"`; give its items
 `popovertarget="<outer menu id>" popovertargetaction="hide"` so a choice closes
 the whole menu; write no `press` on the row that opens it (a native menu never
 runs it); and draw the web's `›` as an `aria-hidden` text, since the native
-menus draw their own arrow (LLP 1021 §5.2).
+menus draw their own arrow (LLP 1021 §5.2). A Windows flyout row that opens a
+submenu draws WinUI's chevron at its trailing edge; a row that opens a dialog
+draws none.
 
 Use `aria-keyshortcuts="Mod+Shift+O"` for the primary shortcut on every
 host. On Apple platforms it takes Command and files in the Mac menu bar
