@@ -1,20 +1,20 @@
 // The Safe areas section pushes and presents its scenarios over its page, each reading its own safe area. With the
-// browser's insets 47 at the top, 34 at the bottom and 20 on each side, a pushed route reads all four, as does a
+// browser's insets 47 at the top, 16 at the right, 34 at the bottom and 24 at the left, a pushed route reads all four, as does a
 // full-screen cover; a narrow sheet starts below the status bar, so it reads 0 at its top
 test "the safe areas section opens its scenarios, each with its safe area" on web
-  prefer safe-area "47 20 34 20"
+  prefer safe-area "47 16 34 24"
   at "/demo/safe-areas"
   clock settle
-  expect text "inset-index" == "Safe area: top 47 · right 20 · bottom 34 · left 20"
+  expect text "inset-index" == "Safe area: top 47 · right 16 · bottom 34 · left 24"
   tap "safe-open-cover"
   clock settle
-  expect text "inset-cover" == "Safe area: top 47 · right 20 · bottom 34 · left 20"
+  expect text "inset-cover" == "Safe area: top 47 · right 16 · bottom 34 · left 24"
   tap "safe-done"
   clock settle
   tap "safe-open-sheet"
   clock settle
   expect focused "safe-done"
-  expect text "inset-sheet" == "Safe area: top 0 · right 20 · bottom 34 · left 20"
+  expect text "inset-sheet" == "Safe area: top 0 · right 16 · bottom 34 · left 24"
   tap "safe-done"
   clock settle
   expect state nav.tabs.0.stack.length == 2
@@ -34,7 +34,17 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   // Row 1 and rows 10 to 19
   expect text "safe-row-count" == "11 rows"
   expect text "safe-row-1" == "Row 1"
-  expect text "safe-row-19" == "Row 19"
+  expect tree has "safe-row-10"
+  expect tree has "safe-row-11"
+  expect tree has "safe-row-12"
+  expect tree has "safe-row-13"
+  expect tree has "safe-row-14"
+  expect tree has "safe-row-15"
+  expect tree has "safe-row-16"
+  expect tree has "safe-row-17"
+  expect tree has "safe-row-18"
+  expect tree has "safe-row-19"
+  expect tree missing "safe-row-2"
   expect tree missing "safe-row-9"
   expect tree missing "safe-row-20"
   expect no failures
@@ -48,6 +58,7 @@ test "a scenario's address opens over its page, and a section replaces both" on 
   clock settle
   expect state nav.tabs.0.stack.length == 3
   expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
+  expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/toolbar"
   tap "sidebar-typography"
   clock settle
   expect state nav.tabs.0.stack.length == 2
@@ -70,5 +81,6 @@ test "a scenario's address opens over its page, and a section replaces both" on 
   expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/toolbar"
   tap "gallery-nav" history 1
   clock settle
+  expect state nav.tabs.0.stack.length == 2
   expect state nav.tabs.0.stack.1.url == "/demo/typography"
   expect no failures

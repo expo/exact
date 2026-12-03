@@ -50,6 +50,8 @@ final class NavigationHost {
     /// (RoutePopoverMac.swift).
     var poppedRoute: (base: NodeView, route: NodeView)?
     var routePopover: RoutePopover?
+    /// The popover routes AppKit declined to show beside their anchors, which stay window sheets from then on
+    var declinedPopovers: Set<ObjectIdentifier> = []
     var keptSheets: [UInt32: String] = [:]
     /// A batch that can have changed a header came since the sheets last showed theirs.
     var sheetsRead = false

@@ -26,6 +26,10 @@ final class RoutePopoverMacTests: XCTestCase {
             button testId="open-loose" press=open("loose")
               text "Loose"
             text `screen ${screen}` testId="status"
+            scroll testId="far-list" height=120 flex-shrink=0
+              column height=1000 flex-shrink=0
+              button id="far-anchor" testId="open-far" press=open("far")
+                text "Far"
           if screen == "pick"
             column navigationKey="pick" navigationPresentation="popover" navigationPopoverAnchor="anchor" navigationPopoverArrows="down" navigationFullSizeContent="true" testId="pick" padding=12 gap=8
               text "Choose one" testId="pick-body"
@@ -33,6 +37,10 @@ final class RoutePopoverMacTests: XCTestCase {
                 text "Done"
           if screen == "fixed"
             column navigationKey="fixed" navigationPresentation="popover" navigationPopoverAnchor="anchor" closedby="none" testId="fixed" padding=12
+              button id="back" press=back
+                text "Done"
+          if screen == "far"
+            column navigationKey="far" navigationPresentation="popover" navigationPopoverAnchor="far-anchor" testId="far" padding=12
               button id="back" press=back
                 text "Done"
           if screen == "loose"
@@ -98,6 +106,15 @@ final class RoutePopoverMacTests: XCTestCase {
         XCTAssertEqual(RoutePopover.edge("down left"), .minY, "the first direction")
         XCTAssertEqual(RoutePopover.edge("left"), .maxX)
         XCTAssertEqual(RoutePopover.edge("right"), .minX)
+    }
+
+    func testAPopoverRouteWhoseAnchorIsScrolledOutOfSightBringsItIntoViewFirst() throws {
+        let f = try make()
+        try f.press("open-far")
+        let shown = try XCTUnwrap(f.presenter.navigationHost.routePopover, "an AppKit popover")
+        XCTAssertTrue(shown.popover.isShown)
+        let anchor = try f.node("open-far")
+        XCTAssertTrue(anchor.visibleRect.height >= anchor.bounds.height - 0.5, "the anchor in view: \(anchor.visibleRect)")
     }
 
     func testAPopoverRouteWhoseAnchorIsNowhereIsTheWindowSheet() throws {
