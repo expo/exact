@@ -142,7 +142,8 @@ the native device, the web's wasm, and the
 TypeScript driver an app mounts with `typescript.sources`. The client is its
 own Cargo workspace, `snapback4/`, with its own lock. Direct Cargo commands use
 `--manifest-path snapback4/Cargo.toml`; apps depend on `snapback4/` by path.
-Harmony's crates (`apps/harmony/app/`) link it, so they are a workspace of their
+Harmony, which is also kept outside this repository, links it. Where a checkout
+has Harmony's crates at `apps/harmony/app/`, they are a workspace of their
 own (`apps/harmony/app/Cargo.toml`), which the root `exclude`s: the root lock
 carries no private source, and root Cargo commands need no Snapback access (LLP
 1153 D2.4). Building Harmony or Snapback on a machine without it, a local clone
@@ -1165,7 +1166,10 @@ A read holds the configuration of the timeline it was started for, even when
 WidgetKit's list lacks it, and leaves out a placement whose settings do not
 decode. Other hosts have no implementation and answer the declared default,
 an empty list with `readAt` `none`. Under the agent iOS and macOS answer it
-too, unless the drive binds the package (`--bind widgets`).
+too, unless the drive binds the package (`--bind widgets`). A drive's
+`prefer extension widgets.placedWidgets=…` answers every kind's resource with
+the one value, so each of their shapes must take it; the refusal names the
+resource whose shape does not.
 
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value
@@ -4914,7 +4918,7 @@ any thread.
 
 **On Android** the app links Firebase's messaging client
 (`com.google.firebase:firebase-messaging`) only by importing the package, so
-its first Android build writes the Gradle locks (`bun exact.mjs build android
+its first Android build writes the Gradle locks (`bun exact.mjs android
 --write-locks`). Firebase's configuration is its `google-services.json`, with a
 client whose `package_name` is the app's id: beside `app.json`, or at the path
 `"packages": {"@exact/push": {"android": {"googleServices": "<path>"}}}`
@@ -5535,9 +5539,10 @@ and timed sequence haptics on Android remain unavailable.
 On Android, `"audio_session": "playback"` lets an audible `audio` element
 keep playing when the user goes Home or locks the device. Android's foreground
 media service shows the playback notification and supplies a system pause
-control. A mounted audio element can play with empty bounds, including in
-a covered route, a closed popover or dialog, a canvas that composites its
-children, or a canvas child without a visible placement. `exactPage().frozen`
+control. A mounted audio element can play with empty bounds, under
+`visibility: hidden`, in a covered route, in a closed popover or dialog,
+in a canvas that composites its children, or in a canvas child without a
+visible placement. `exactPage().frozen`
 stays false while the playback service is in the foreground. After audio has started, pausing releases audio focus and keeps the
 system card available for Play for ten minutes of uptime. Deep sleep suspends
 that timer. Replacing a paused source, removing the element, or reaching the
@@ -7656,6 +7661,9 @@ the starter's source (the view's shapes are generated into it by `contract rust`
 beside app.json, listed in `.gitignore`, so they use exact2's compiler and the app's `target/`. The
 workspace resolves against exact2's `Cargo.lock` until the crate needs a version that lock lacks; a build
 then stops and says to run `bun exact.mjs lock`, which captures `Cargo.lock` beside app.json. Commit it.
+Run it again when a dependency changes: the lock keeps the versions it holds and takes exact2's for each
+package new to it. Cargo treats both as locked: to use a feature such a version lacks, require a version
+that has it.
 
 An app that `exact new --rust` made with `apple/` and `web/` crates and a root `Cargo.toml`, or one that
 copied the generated workspace up only for a data or GPU crate, moves by hand:
