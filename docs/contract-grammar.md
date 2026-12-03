@@ -2249,7 +2249,9 @@ selects inside still take focus when clicked), so putting `retainFocus=true` on
 a toolbar container covers every button in it without repeating the attribute.
 On macOS and iOS a click or tap on a button already leaves focus where it was;
 on the web and painted hosts (Linux, Windows, Android) clicking a button without
-`retainFocus=true` focuses it.
+`retainFocus=true` focuses it. On iOS a press on a row of a grouped list ends the
+editing and hides the keyboard unless the row or an ancestor writes
+`retainFocus=true`.
 
 The editor's `select` hands its action a `MarkdownSelection` when the selection
 or the source changes: `formats`, space-separated (the inline command names,
