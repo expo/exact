@@ -220,6 +220,11 @@ writeFileSync(
   `# Page not found\n\nNo page has this path. The pages are listed in [llms.txt](${ORIGIN}/llms.txt), and the home page is [${site.name}](${ORIGIN}/).\n`
 );
 
+const contentNamed = new Set(Object.values(JSON.parse(readFileSync(join(DIST, 'routes.json'), 'utf8')).files as Record<string, string>));
+const rootFilesNotContentNamed = readdirSync(DIST).filter(f => /\.(js|css)$/.test(f) && !contentNamed.has(f));
+if (rootFilesNotContentNamed.length) throw new Error(`_headers caches every root .js and .css file as immutable, and routes.json does not list ${rootFilesNotContentNamed.join(', ')} as named by its content`);
+const CACHE_CONTENT_NAMED = '  Cache-Control: public, max-age=31536000, immutable';
+
 writeFileSync(
   join(DIST, '_headers'),
   [
@@ -231,6 +236,12 @@ writeFileSync(
     `  Origin-Trial: ${site.webmcpOriginTrialToken}`,
     '/*.md',
     '  Content-Type: text/markdown; charset=utf-8',
+    '/*.js',
+    CACHE_CONTENT_NAMED,
+    '/*.css',
+    CACHE_CONTENT_NAMED,
+    '/assets/*',
+    '  ! Cache-Control',
     "# A font the browser must revalidate is requested again when the runtime replaces the page's sheet, and the text falls back when that answer is late.",
     '/assets/fonts/*',
     '  Cache-Control: public, max-age=604800',
