@@ -108,6 +108,10 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             guard results.leaveSearchContainer(search), releaseResults(results, in: search) else { return nil }
             results.prepareDetailBar()
         }
+        // A transition that snapshots its destination takes ready pixels first (LLP 1145 D6).
+        if let root = arriving ? results.root : (next.last as? RouteController)?.node {
+            results.host?.presenter.session?.rasters?.takeReadyPixels(under: root)
+        }
         // A close under a chosen result keeps it on top: nothing shows a change to fade
         let cover = detail.topViewController === next.last ? nil : view.snapshotView(afterScreenUpdates: false)
         if let cover {
@@ -595,6 +599,14 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     var inTransition: Bool {
         adapting || controller.transitionCoordinator != nil
             || [list, detail].contains { $0.transitionCoordinator?.presentationStyle == UIModalPresentationStyle.none }
+    }
+
+    /// Whether UIKit is running an interactive navigation transition on the on-window split or its columns.
+    var interactiveTransition: Bool {
+        controller.viewIfLoaded?.window != nil && [controller, list, detail].contains {
+            guard $0.viewIfLoaded?.window != nil, let coordinator = $0.transitionCoordinator else { return false }
+            return coordinator.isInteractive && coordinator.presentationStyle == .none
+        }
     }
 
     /// How deep the stack is that `nav`'s pop recognizer pops, for the gate

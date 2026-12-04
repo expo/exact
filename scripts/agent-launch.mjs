@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { types as utilTypes } from 'node:util';
 import { cacheLockRoot, filesystemLock } from './filesystem.mjs';
+import { RustMissing } from './tools.mjs';
 import { webPackageBindingChanged } from '../js/bake/src/package-config.mjs';
 import { boundSettings, isSettingInput, settingInputs, sourceInputChanges } from '../js/bake/src/__exact_env.mjs';
 export { bakedSettingChanges, builtSettingLines } from '../js/bake/src/__exact_env.mjs';
@@ -313,7 +314,10 @@ export async function exclusiveWebStore(options, launch) {
   const lifetime = new Promise(resolve => { release = resolve; });
   const holding = filesystemLock(locks, `${options.storage}/.lock`, async () => { acquired(); await lifetime; });
   try { await Promise.race([ready, holding]); }
-  catch (error) { throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`); }
+  catch (error) {
+    if (error instanceof RustMissing) throw error;
+    throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`);
+  }
   const unlock = async () => { release(); await holding; };
   let recording = false, started = false;
   try {
@@ -1055,8 +1059,9 @@ export function receiptChanges(receipt, app, { hashed = false, launch, retained 
   // (LLP 1116.008 D2): the build's own start bounds it, else (an older receipt) the receipt's time.
   const since = Math.min(statSync(receipt).mtimeMs, Date.parse(started) || Infinity);
   // A Contract file the build did not compile (one no `use` reaches) is no input of it; a receipt without the list keeps all.
-  const compiled = build?.graph?.contractSources;
-  const ignored = notBuildInput(app.dir, shaderWatchRoots(app), compiled?.length ? new Set(compiled.map(path => resolve(path))) : null);
+  const { contractSources, watchContractSources } = build?.graph ?? {};
+  const compiled = new Set([...(contractSources ?? []), ...(watchContractSources ?? [])].map(path => resolve(path)));
+  const ignored = notBuildInput(app.dir, shaderWatchRoots(app), compiled.size ? compiled : null);
   // A game's proof, pins and helper scripts are not native inputs either
   // (game/proof.mjs shares gameNonInput). A non-game keeps every real source.
   const game = path => Boolean(app.manifest?.game) && gameNonInput(relative(app.dir, path));

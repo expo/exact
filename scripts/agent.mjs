@@ -93,6 +93,7 @@ import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, faultRe
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { open } from './agent-session.mjs';
+import { RustMissing } from './tools.mjs';
 import { attachUnsupported } from './agent-attach.mjs';
 export {
   sourceMapReader,
@@ -235,6 +236,7 @@ export async function main(argv, injected = {}) {
       resolveApp(flags.app).dir,
       async (running, appServerUrl) => {
         const r = await (injected.runTests ?? runTests)({
+          onMissingCompiler: error => { throw error; },
           atLine,
           atResult: (t) => { at = null; report(t); },
           host,
@@ -379,6 +381,8 @@ export async function main(argv, injected = {}) {
             "close (the window's close button, asking its beforeunload: web, macOS)",
             "session <label> (the later ops go to the window that label names: main, a link's target, window-<n>; a sample host's pane; macOS, iOS and the sample hosts)",
             "back (the platform's Back: an open dialog's cancel, else the top sheet dismissed, else the pushed route popped)",
+            'keyboard height <points|clear> (synthetic resting keyboard overlap in logical points, or clear back to host geometry; LLP 1039 D11)',
+            'await keyboard overlap|no overlap (wait on iOS simulator or Android API 31+ for resting overlap > 0 or == 0; LLP 1039 D11)',
             'prefer <media feature, page fact, posture folded|continuous, segments <cols>x<rows> [gap <points>]> […] (visibility-state and frozen substitute facts; neither suspends the driven process)',
             'prefer extension <extension>.<source>=<JSON>|clear (the source of a native module, LLP 1124 D7)',
             "prefer permission.<name> granted|denied|prompt (the permission of a module; --permission <name>=<state> sets it at launch, --bind <extension> answers it from its implementation on Apple and Android; its tickets are `tap @t allow|deny|cancel` and `type @t <value>`, LLP 1133.002 §6; a module's listed entry, `state.notifications`, is `tap @ref`, and --notification '<entry>' hands a relaunch one, LLP 1133.004 §7)",
@@ -642,6 +646,24 @@ export async function main(argv, injected = {}) {
       case 'prefer':
         r = await s.prefer(parsePreferArgs(trimmed));
         break;
+      case 'keyboard': {
+        if (args[0] !== 'height' || args.length !== 2)
+          throw new MalformedOperation('keyboard height <points|clear>: finite logical points from 0 up, or clear');
+        if (args[1] === 'clear') r = await s.keyboardHeight(null);
+        else {
+          const n = Number(args[1]);
+          if (!Number.isFinite(n) || n < 0)
+            throw new MalformedOperation(`keyboard height: expected a finite number of logical points from 0 up or clear, got ${args[1]}`);
+          r = await s.keyboardHeight(n);
+        }
+        break;
+      }
+      case 'await': {
+        if (args[0] === 'keyboard' && args.length === 2 && args[1] === 'overlap') r = await s.awaitKeyboard(true);
+        else if (args[0] === 'keyboard' && args.length === 3 && args[1] === 'no' && args[2] === 'overlap') r = await s.awaitKeyboard(false);
+        else throw new MalformedOperation('await keyboard overlap | await keyboard no overlap');
+        break;
+      }
       // A system's call of a tool (LLP 1133.023 §10): `call <tool> <json> [--door <door>]`, run as the door would.
       case 'call': {
         const door = trimmed.match(/\s--door\s+(\S+)\s*$/);
@@ -686,7 +708,7 @@ export async function main(argv, injected = {}) {
         );
       default:
         throw new MalformedOperation(
-          `unknown op: ${op} (tree, layout, state, logs, check, screenshot, sample, tap, type, post, pick, reload, clock, background, fold, rotate, resize, close, back, session, prefer, call, perf, fail fetch, pass fetch, hold fetch, release fetch)`,
+          `unknown op: ${op} (tree, layout, state, logs, check, screenshot, sample, tap, type, post, pick, reload, clock, background, fold, rotate, keyboard, await, resize, close, back, session, prefer, call, perf, fail fetch, pass fetch, hold fetch, release fetch)`,
         );
     }
     return [op, r, how];
@@ -773,6 +795,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     .then(
       code => finish(code),
       e => {
+        if (e instanceof RustMissing) { e.say(); return finish(); }
         if (refusalMessage(e.reply)) console.error(refusalMessage(e.reply));
         else console.error(e.message);
         if (process.env.EXACT_AGENT_DEBUG || process.argv.includes('--json')) console.error(e.stack);

@@ -589,7 +589,7 @@ fn svg_geometry_attributes_preserve_css_lengths() {
             has_looks: false,
         };
         let mut out = super::SortedMap::new();
-        super::svg_props_of(&|_, _| None, &facts, &mut out, true);
+        super::svg_props_of(&|_, _| None, &facts, &mut out, Some(facts.id));
         assert_eq!(
             out.get("height").map(String::as_str),
             Some(expected),
@@ -639,7 +639,7 @@ fn complex_svg_geometry_attributes_take_the_initial_value() {
                 has_looks: false,
             };
             let mut out = super::SortedMap::new();
-            super::svg_props_of(&|_, _| None, &facts, &mut out, true);
+            super::svg_props_of(&|_, _| None, &facts, &mut out, Some(facts.id));
             assert!(out.get(name).is_none(), "{kind:?}: {length}");
         }
     }
@@ -939,4 +939,21 @@ fn every_attribute_props_of_derives_is_one_data_can_give() {
         }
     }
     assert_eq!(missing, Vec::<String>::new());
+}
+
+#[test]
+fn decoding_prop_projects_valid_words_and_defaults_others_to_async() {
+    for (input, expected) in [
+        ("sync", "sync"),
+        ("auto", "auto"),
+        ("async", "async"),
+        ("bogus", "async"),
+    ] {
+        let out = written(
+            NodeType::Image,
+            PropId::Decoding,
+            PropValue::Str(input.into()),
+        );
+        assert_eq!(out.get("decoding").map(String::as_str), Some(expected));
+    }
 }

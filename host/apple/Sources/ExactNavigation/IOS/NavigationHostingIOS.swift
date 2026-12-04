@@ -14,7 +14,7 @@ extension HeaderSearch: BarSearchOwner {
 #endif
 
 extension RouteController: RouteSurface {
-    var safeAreaPending: Bool { safeAreaOwed || safeAreaNeedsLayout }
+    var safeAreaPending: Bool { safeAreaNeedsLayout }
     var headerSearchEditor: UIView? {
         #if os(iOS)
         search?.field?.headerField
@@ -97,6 +97,32 @@ extension NavigationHost: NavigationHosting {
         pairedSearch?.results?.block.map { ($0.root, $0.view) }
         #else
         nil
+        #endif
+    }
+
+    var compactSearchResultsContainer: UIView? {
+        #if os(iOS)
+        guard let search = pairedSearch, let results = search.results, results.exposed else { return nil }
+        if let split, results.parent === split.detail { return nil }
+        return results.viewIfLoaded?.superview
+        #else
+        nil
+        #endif
+    }
+
+    var revealTransitionOpen: Bool {
+        #if os(iOS)
+        return splitSearchTransition || presenter.modalHost.inTransition || (split?.adapting == true)
+        #else
+        return presenter.modalHost.inTransition
+        #endif
+    }
+
+    var hasPendingSplitProjection: Bool {
+        #if os(iOS)
+        return split?.searchState.pending == true
+        #else
+        return false
         #endif
     }
 
@@ -377,6 +403,16 @@ extension NavigationHost: NavigationHosting {
 
     func arrangementPeers(in route: RouteController) -> [NodeView] {
         arrangementScrollers(in: route, top: true) + arrangementScrollers(in: route, top: false)
+    }
+
+    /// Whether a non-fullscreen modal's animated push or pop holds `node`'s autofocus until the transition ends:
+    /// raising a previously split keyboard mid-push inside a presented sheet crashes CoreAutoLayout on iOS 27.
+    func defersAutofocus(_ node: NodeView) -> Bool {
+        guard let modal = modalNavigation, presenter.modalHost.presentation != "fullscreen",
+              let transition = pushOrPop(on: modal),
+              let route = transition.viewController(forKey: transition.isCancelled ? .from : .to) as? RouteController
+        else { return false }
+        return presenter.authored(node, inside: route.node)
     }
 
     #if os(iOS)

@@ -900,30 +900,33 @@ final class TextClips {
     private struct Entry {
         /// Local-to-viewport translation; nil under a transform (convert).
         var shift: CGPoint?
-        /// Clips at or above this view per reach, in viewport space; `.null` if hidden.
-        var clips: [CGRect]
+        /// Clips at or above this view per reach (0, soon, reach), in viewport space; `.null` if hidden.
+        var c0: CGRect
+        var c1: CGRect
+        var c2: CGRect
     }
     private var memo: [ObjectIdentifier: Entry] = [:]
     unowned let viewport: UIView
     /// No reach, the travel the next frames will show, and the lead's.
-    let reaches: [CGFloat]
-    var soon: CGFloat { reaches[1] }
-    var reach: CGFloat { reaches[2] }
+    let soon: CGFloat
+    let reach: CGFloat
     package init(_ viewport: UIView, soon: CGFloat, reach: CGFloat) {
-        self.viewport = viewport; reaches = [0, soon, reach]
+        self.viewport = viewport; self.soon = soon; self.reach = reach
     }
 
     private func entry(_ view: UIView?) -> Entry {
-        guard let view else { return Entry(shift: nil, clips: reaches.map { _ in .infinite }) }
+        guard let view else { return Entry(shift: nil, c0: .infinite, c1: .infinite, c2: .infinite) }
         if let known = memo[ObjectIdentifier(view)] { return known }
         var result = entry(view.superview)
         // The document's mount stands in the viewport's place (`DocumentMountIOS.swift`).
         result.shift = view === viewport || view is DocumentMount ? .zero : shift(view, above: result.shift)
         if view.isHidden || view.alpha == 0 {
-            result.clips = reaches.map { _ in .null }
-        } else if !result.clips[0].isNull && (view.clipsToBounds || view is UIWindow) {
+            result.c0 = .null; result.c1 = .null; result.c2 = .null
+        } else if !(result.c0.isNull && result.c1.isNull && result.c2.isNull) && view.clipsTextRaster {
             let box = rect(view.bounds, of: view, shift: result.shift)
-            result.clips = zip(result.clips, reaches).map { $0.intersection(box.insetBy(dx: -$1, dy: -$1)) }
+            result.c0 = result.c0.intersection(box)
+            result.c1 = result.c1.intersection(box.insetBy(dx: -soon, dy: -soon))
+            result.c2 = result.c2.intersection(box.insetBy(dx: -reach, dy: -reach))
         }
         memo[ObjectIdentifier(view)] = result
         return result
@@ -945,13 +948,17 @@ final class TextClips {
     /// viewport's space (a rotated parent's covers a corner its own bounds
     /// do not) and only the walk is exact.
     func band(_ node: NodeView, reach: CGFloat) -> CGRect? {
-        guard let index = reaches.firstIndex(of: reach) else { return nil }
+        let index: Int
+        if reach == 0 { index = 0 }
+        else if reach == soon { index = 1 }
+        else if reach == self.reach { index = 2 }
+        else { return nil }
         if node.isHidden || node.alpha == 0 { return .zero }
         let above = entry(node.superview)
-        let clip = above.clips[index]
+        guard let own = shift(node, above: above.shift) else { return nil }
+        let clip = index == 0 ? above.c0 : (index == 1 ? above.c1 : above.c2)
         guard !clip.isNull else { return .zero }
         if clip.isInfinite { return node.bounds }
-        guard let own = shift(node, above: above.shift) else { return nil }
         let band = rect(node.bounds, of: node, shift: own).intersection(clip)
         guard !band.isNull else { return .zero }
         return band.offsetBy(dx: -own.x, dy: -own.y).intersection(node.bounds)
@@ -977,7 +984,7 @@ extension Presenter {
         var ancestor: UIView? = node
         while let view = ancestor {
             if view.isHidden || view.alpha == 0 { return .zero }
-            if view !== node && (view.clipsToBounds || view is UIWindow) {
+            if view !== node && view.clipsTextRaster {
                 result = result.intersection(node.convert(view.bounds, from: view).insetBy(dx: -reach, dy: -reach))
             }
             ancestor = view.superview
@@ -1037,9 +1044,9 @@ extension Presenter {
         var owed = false
         // A paragraph that never rasters (it truncates as it paints, say)
         // is out before its geometry, which is most of a scan's cost.
-        func unsettled(_ node: NodeView) -> Bool { owedText.contains(node.id) && !node.bounds.isEmpty && node.canRasterText }
+        func unsettled(_ node: NodeView) -> Bool { !node.bounds.isEmpty && node.canRasterText }
         var missing: [NodeView] = []
-        textIndex.visit(textViews, reach: 0, viewport: viewport) { node in
+        textIndex.visitOwed(owedText, in: textViews, reach: 0, viewport: viewport) { node in
             guard unsettled(node) else { return true }
             let c = clips ?? TextClips(viewport, soon: 0, reach: port.height)
             clips = c; textClips = c
@@ -1051,12 +1058,15 @@ extension Presenter {
             missing.append(node)
             return true
         }
-        if !missing.isEmpty { textRasters.ensureUrgent(missing) }
+        if !missing.isEmpty {
+            missing.sort { $0.id < $1.id }
+            textRasters.ensureUrgent(missing)
+        }
         // The refresh has work while a paragraph within its least lead
         // (a viewport) lacks pixels. A nested scroller's own port can be
         // near its paragraphs while an outer scroller clips them all away.
         if !owed {
-            textIndex.visit(textViews, reach: port.height, viewport: viewport) { node in
+            textIndex.visitOwed(owedText, in: textViews, reach: port.height, viewport: viewport) { node in
                 guard unsettled(node) else { return true }
                 if clips == nil { clips = TextClips(viewport, soon: 0, reach: port.height); textClips = clips }
                 owed = !textBand(node, reach: port.height).isEmpty
@@ -1127,8 +1137,8 @@ extension Presenter {
         func presented(_ node: UIView) -> Bool { presentations.contains { node.isDescendant(of: $0.view) } }
         if textRasters.inFlight > 0 { textRasters.abandonStale { !presented($0) && passed(clips.frame($0)) } }
         var ranked: [(distance: CGFloat, node: NodeView)] = []
-        textIndex.visit(textViews, reach: reach, viewport: viewport) { node in
-            guard owedText.contains(node.id), !node.bounds.isEmpty, node.canRasterText else { return true }
+        textIndex.visitOwed(owedText, in: textViews, reach: reach, viewport: viewport) { node in
+            guard !node.bounds.isEmpty, node.canRasterText else { return true }
             let r = clips.frame(node)
             let distance = presented(node) ? 0 : max(0, port.minY - r.maxY, r.minY - port.maxY)
             guard !(culls && distance > reach), (presented(node) || !passed(r)), !textBand(node, reach: reach).isEmpty else { return true }

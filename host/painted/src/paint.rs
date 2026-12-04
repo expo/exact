@@ -56,12 +56,13 @@ pub(crate) mod inline;
 pub(crate) mod inline_frame;
 pub(crate) mod inline_opacity;
 mod layer;
+mod leaf;
 mod lift;
 mod visibility;
-pub(crate) use visibility::paints;
 #[cfg(test)]
 pub(crate) use visibility::revealed;
 mod ground;
+pub(crate) use visibility::{accent_of, accent_scope, paints};
 pub(crate) mod look;
 pub use look::page_color;
 pub(crate) mod material;
@@ -233,34 +234,6 @@ impl BoxPaint {
             ),
         }
     }
-    fn paint(&self, backend: &mut dyn Backend, geometry: &BoxGeometry, ts: Transform) {
-        // The outer shadows, the list's first on top: by the backend's blur
-        // where it has one, else as bands.
-        for s in self.shadows.iter().rev().filter(|s| !s.inset()) {
-            let bands = || s.fills(&geometry.outer, self.widths);
-            backend.box_shadow(s.blurred(&geometry.outer), &geometry.outer, &bands, ts);
-        }
-        // @ref LLP 1053.000 D2 — the backdrop filters under the background.
-        if !self.backdrop.is_none() {
-            backend.backdrop_filter(&geometry.outer, &self.backdrop, ts);
-        }
-        let back = bleed::geometry(geometry);
-        self.emit(&back, |shape, color| backend.fill(&shape, color, ts));
-        // The last layer first, so the first is on top (LLP 1077 D5), within
-        // the background's clip (D6).
-        if let Some(clip) = self.background_shape(&back) {
-            for g in self.gradients.iter().rev() {
-                gradient::paint(g, &back.outer, &clip, self.widths, backend, ts);
-            }
-        }
-        for s in self.shadows.iter().rev().filter(|s| s.inset()) {
-            let bands = || s.fills(&geometry.outer, self.widths);
-            backend.box_shadow(None, &geometry.outer, &bands, ts);
-        }
-        for part in self.borders(geometry) {
-            backend.fill_border(&part, ts);
-        }
-    }
     /// The background colour: within its `background-clip` (LLP 1077 D6).
     fn emit(&self, geometry: &BoxGeometry, mut emit: impl FnMut(Shape, [u8; 4])) {
         let Some(shape) = self.background_shape(geometry) else {
@@ -269,37 +242,6 @@ impl BoxPaint {
         if self.background[3] > 0 && shape.rect.2 > 0.0 && shape.rect.3 > 0.0 {
             emit(shape, self.background);
         }
-    }
-    /// The outer `box-shadow`s, under everything else (LLP 1064 D2), the
-    /// list's first on top (LLP 1077 D4).
-    fn shadow_fills(&self, geometry: &BoxGeometry) -> Vec<border::BorderFill> {
-        self.shadows
-            .iter()
-            .rev()
-            .filter(|s| !s.inset())
-            .flat_map(|s| s.fills(&geometry.outer, self.widths))
-            .collect()
-    }
-    /// The inset `box-shadow`s, over the background and under the border.
-    fn inset_shadow_fills(&self, geometry: &BoxGeometry) -> Vec<border::BorderFill> {
-        self.shadows
-            .iter()
-            .rev()
-            .filter(|s| s.inset())
-            .flat_map(|s| s.fills(&geometry.outer, self.widths))
-            .collect()
-    }
-    /// The border, one fill per colour, joined as the web joins sides.
-    fn borders(&self, geometry: &BoxGeometry) -> Vec<border::BorderFill> {
-        let mut fills =
-            border::border_fills_styled(&geometry.outer, self.widths, self.colors, self.styles);
-        fills.extend(border::pattern_fills(
-            &geometry.outer,
-            self.widths,
-            self.colors,
-            self.styles,
-        ));
-        fills
     }
 }
 type ProjectiveHit = ([f32; 9], Rect4, Option<Rect4>, [[f32; 3]; 2]);
@@ -339,6 +281,7 @@ pub struct PaintedBox {
 
 mod frame;
 pub(crate) mod grid;
+pub(crate) mod reveal_walk;
 pub use crate::canvas2d::CanvasUpdate;
 pub use backend::{Backend, FrameTarget, WindowLayer, POINTER};
 pub use exact_ink::Rotation;
@@ -480,6 +423,7 @@ struct Walk<'a, 'b> {
     scrollbar_cover: bool,
     scroll_grids: Vec<(ViewId, Option<f32>)>,
     hit_space: Option<(Transform, Option<Rect4>)>,
+    in_drag_transform: bool,
     boxes: Vec<PaintedBox>,
     text: BTreeMap<exact_kernel::NodeKey, Rc<Paragraph>>,
     fields: HashMap<ViewId, Rc<field::PaintedField>>,
@@ -499,6 +443,25 @@ struct Walk<'a, 'b> {
     native_passes: native::Passes,
     /// In a visit whose audio and module views another walk of the frame names.
     discard_players: bool,
+    inherited: Option<visibility::Inherited>,
+    /// One-shot cache for `scene.filters` / `scene.clips` sampled by the leaf
+    /// fast-path guard before falling back to the general walk.
+    sampled_filter: Option<(ViewId, Option<exact_motion::FilterValue>)>,
+    sampled_clip: Option<(ViewId, Option<exact_kernel::clip::ClipPath>)>,
+}
+
+impl Walk<'_, '_> {
+    fn take_sampled_filter(&mut self, id: ViewId) -> Option<Option<exact_motion::FilterValue>> {
+        self.sampled_filter
+            .take_if(|(cached, _)| *cached == id)
+            .map(|(_, v)| v)
+    }
+
+    fn take_sampled_clip(&mut self, id: ViewId) -> Option<Option<exact_kernel::clip::ClipPath>> {
+        self.sampled_clip
+            .take_if(|(cached, _)| *cached == id)
+            .map(|(_, v)| v)
+    }
 }
 
 impl Painter {
@@ -761,11 +724,11 @@ impl Painter {
             self.markers.clear();
             self.refresh_ranks(scene.kernel);
             self.order_shared(scene);
-            self.paint_epoch = Some(scene.kernel.epoch());
             #[cfg(test)]
             {
                 self.rank_passes += 1;
             }
+            self.paint_epoch = Some(scene.kernel.epoch());
         }
         self.drop_unrendered_flights(scene);
         self.backend.shared_frame(&self.shared);
@@ -776,6 +739,7 @@ impl Painter {
             scrollbar_cover: self.scrollbars.enabled,
             scroll_grids: grid::page_scroll_grid(self.grid()),
             hit_space: None,
+            in_drag_transform: false,
             boxes: Vec::with_capacity(self.boxes_hint),
             text: BTreeMap::new(),
             fields: HashMap::new(),
@@ -789,6 +753,9 @@ impl Painter {
             fixed: Default::default(),
             native_passes: Default::default(),
             discard_players: false,
+            inherited: None,
+            sampled_filter: None,
+            sampled_clip: None,
         };
         walk.fixed.push_viewport();
         let old_bars = std::mem::take(&mut self.scrollbars.bars);
@@ -919,9 +886,27 @@ impl Painter {
         if self.unpainted_if_hidden(walk, &node) || self.paint_fixed_enter(walk, &node) {
             return;
         }
-        // The roles drawn in the accent read the nearest authored accent color.
-        let _accent = accent_scope(&node);
+        // A ghost reveals the wrapper's inherited visibility (LLP 1094).
+        let (visible, pointer_events, _accent, saved_inherited) = visibility::Inherited::enter(
+            &mut walk.inherited,
+            walk.scene.kernel,
+            &node,
+            walk.reveal,
+        );
         let mut p = (walk.scene.presented)(id);
+        if self.paint_leaf_view(
+            walk,
+            &node,
+            &p,
+            visible,
+            pointer_events,
+            ts,
+            offset,
+            clip_rect,
+        ) {
+            walk.inherited = saved_inherited;
+            return;
+        }
         self.symbol_effect(&node, &mut p);
         self.owner_canvas(walk, &node, &p, ts, offset);
         self.row_node(walk, &node, &p);
@@ -929,6 +914,7 @@ impl Painter {
         if self.spatial(walk, &node, &p, ts, offset, clip_rect) {
             self.row_refuse();
             self.damage.unsupported = true;
+            walk.inherited = saved_inherited;
             return;
         }
         let flat = self.flatten == Some(id);
@@ -952,36 +938,22 @@ impl Painter {
         let (hit_parent, hit_clip) = walk.hit_space.unwrap_or((ts, clip_rect));
         let mut hit_p = p;
         hit_p.press_translate = [0.; 4];
-        let layer = match flat {
-            true => layer::Opened { lowered: 0 },
-            false => self.box_layer(node.key, &p, (x, y, w, h), origin, ts),
-        };
-        self.damage.unsupported |= layer.lowered != 0;
-        let ts = if layer.transform() {
-            // The layer turns it; a layout transition's offset is drawn.
-            ts.pre_translate(p.layout[0], p.layout[1])
-        } else if p.moves() && !flat {
-            // About `transform-origin`, the centre unless authored (LLP 1061 D6).
-            ts.pre_concat(p.transform((x, y, w, h), origin))
-        } else {
-            ts
-        };
-        let hit_ts = if flat {
-            hit_parent
-        } else if layer.transform() {
-            hit_parent.pre_translate(p.layout[0], p.layout[1])
-        } else if !hit_p.moves() {
-            hit_parent
-        } else {
-            hit_parent.pre_concat(hit_p.transform((x, y, w, h), origin))
-        };
+        let (layer, ts, hit_ts, prev_drag) = self.enter_box_layer(
+            walk,
+            node.key,
+            &p,
+            &hit_p,
+            (x, y, w, h),
+            origin,
+            ts,
+            hit_parent,
+            flat,
+        );
         walk.hit_space = (hit_ts != ts || hit_clip != clip_rect).then_some((hit_ts, hit_clip));
         let scrolls = {
             let (ox, oy) = effective_overflow(&node);
             ox != Overflow::Visible || oy != Overflow::Visible
         };
-        // A ghost reveals the wrapper's inherited visibility (LLP 1094).
-        let visible = paints(walk.scene.kernel, id, walk.reveal);
         let hit_start = walk.boxes.len();
         walk.boxes.push(PaintedBox {
             baseline: None,
@@ -990,13 +962,13 @@ impl Painter {
             rounded_border: None,
             shape_clips: Vec::new(),
             id,
-            pointer_hit: node
-                .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
-                != exact_kernel::PointerEvents::None
-                && visible,
+            pointer_hit: pointer_events != exact_kernel::PointerEvents::None && visible,
             visible,
             projective: None,
-            affine: Some((ts, (x, y, w, h))),
+            affine: Some((
+                if walk.in_drag_transform { hit_ts } else { ts },
+                (x, y, w, h),
+            )),
             // A reaching box takes the hits in its reached frame, snapped outward as it is painted; what reads its
             // geometry keeps its laid-out box
             hit: (walk.hit_space.is_some() || p.claimed()).then(|| {
@@ -1025,8 +997,15 @@ impl Painter {
                         .unwrap_or_default(),
                 )
             }),
-            rect: bbox(ts, (x, y, w, h)),
-            clip: clip_rect,
+            rect: bbox(
+                if walk.in_drag_transform { hit_ts } else { ts },
+                (x, y, w, h),
+            ),
+            clip: if walk.in_drag_transform {
+                hit_clip
+            } else {
+                clip_rect
+            },
             scroll: scrolls.then(|| walk.scene.scroll.get(&id).copied().unwrap_or((0.0, 0.0))),
             claim: p.scroll.map(Box::new),
         });
@@ -1051,7 +1030,11 @@ impl Painter {
         }
         // @ref LLP 1043.000 §3 D7 — polygon demo ink and exclusion share an outline.
         let (sx, sy, sw, sh) = surface;
-        let css = shape::shown_clip(walk.scene, &node, sw, sh);
+        let css = match walk.take_sampled_clip(id) {
+            Some(Some(moving)) => std::borrow::Cow::Owned(moving),
+            Some(None) => node.style.rare.clip_path.resolved(sw, sh),
+            None => shape::shown_clip(walk.scene, &node, sw, sh),
+        };
         let clip_ts = ts.pre_translate(sx, sy);
         // A clip that draws no area clips the whole box (CSS Masking 1 §5)
         let hidden = css.draws_nothing();
@@ -1099,6 +1082,10 @@ impl Painter {
             None => {}
         }
         self.layer_close(layer);
+        walk.in_drag_transform = prev_drag;
+        walk.sampled_filter = None;
+        walk.sampled_clip = None;
+        walk.inherited = saved_inherited;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1113,7 +1100,10 @@ impl Painter {
         shown: &Presented,
     ) {
         let owner = walk.boxes.len() - 1;
-        let paints_self = paints(walk.scene.kernel, node.id, walk.reveal);
+        let paints_self = walk.inherited.filter(|i| i.node == node.id).map_or_else(
+            || paints(walk.scene.kernel, node.id, walk.reveal),
+            |i| i.visible,
+        );
         // States follow motion (LLP 1061 D7, LLP 1121 D8).
         let mut paint = BoxPaint::capture(node, walk.scene.kernel, self.dark)
             .presented(&shown.colors)
@@ -1466,18 +1456,6 @@ pub fn content_size(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
         },
         &Default::default(),
     )
-}
-
-/// The painting scope for `node` (`roles::authored_accent`): the roles drawn
-/// in the accent read the nearest `accent-color` it or an ancestor authored,
-/// as Apple's tint and the web's `var(--exact-accent, AccentColor)` do.
-pub(crate) fn accent_scope(node: &NodeRef<'_>) -> exact_kernel::style::roles::AccentScope {
-    exact_kernel::style::roles::authored_accent(accent_of(node))
-}
-
-/// The nearest `accent-color` `node` or an ancestor authored.
-pub(crate) fn accent_of(node: &NodeRef<'_>) -> Option<exact_kernel::ColorValue> {
-    node.computed_row(StyleId::AccentColor, |s| s.accent_color)
 }
 
 /// A kernel color's channels.

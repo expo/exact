@@ -1007,6 +1007,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                     Ty::Bool
                 }
                 BinOp::Eq | BinOp::Ne => {
+                    held::compared(&ta, &tb, *span)?;
                     if ta.unify(&tb).is_none() {
                         let note = records::nominal_note(&ta, &tb, shapes);
                         return err(
@@ -1469,6 +1470,7 @@ fn check_root(
     let scope = types.component_scope(&expanded.root, &types.components[0]);
     let root = &file.components[0];
     uses::check_uses(&root.view, &scope, types, file, sink);
+    held::root_derives(&expanded.root, &types.components[0], sink);
     let invalid = check_injects(root, &scope, types, file, sink, refused_bindings);
     (independent, invalid)
 }

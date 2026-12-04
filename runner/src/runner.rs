@@ -45,6 +45,7 @@ mod pointer;
 pub use pointer::{AtomEvent, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent};
 mod intersect;
 mod mounted_reorder;
+mod observations;
 mod reorder;
 mod reorder_codec;
 mod reorder_group;
@@ -351,22 +352,21 @@ impl PendingReq {
         self.upload || self.stream.is_none_or(|s| s.messages == 0)
     }
 
-    /// Waited on by a clock (a jump, `clock settle`, `clock data`): in flight, not held (D8, D9),
-    /// not a re-ask's wait (no I/O: the agent's settle goes to its time, `overrun.rs`).
-    fn waited(&self) -> bool {
-        self.in_flight()
-            && !self.quiet()
-            && !self.replied
-            && !self.fixture_opened
-            && self.reask_at.is_none()
+    fn unsent(&self) -> bool {
+        self.reask_at.is_some()
     }
 
-    /// A request with effects the host has not refused at admission, and no
-    /// re-ask's wait (never sent), so it may reach its server: one let go is
-    /// offered to its source to keep, and the app is held open while it is
-    /// out (LLP 1146 D2).
+    /// Waited on by a clock (a jump, `clock settle`, `clock data`): sent and in
+    /// flight, with a reply the clock still needs (D8, D9).
+    fn waited(&self) -> bool {
+        self.in_flight() && !self.quiet() && !self.replied && !self.fixture_opened && !self.unsent()
+    }
+
+    /// A sent request with effects that may reach its server: one let go is
+    /// offered to its source to keep, and the app stays open while it is out
+    /// (LLP 1146 D2).
     fn admitted_effects(&self) -> bool {
-        self.effects && self.refusal.is_none() && !self.refused && self.reask_at.is_none()
+        self.effects && self.refusal.is_none() && !self.refused && !self.unsent()
     }
 }
 
@@ -393,6 +393,7 @@ pub struct Runner<D: DataSource> {
     keeps_midi: std::cell::OnceCell<bool>,
     action_binding_origin: std::rc::Rc<()>,
     detached_focus: Vec<(ViewId, FocusPath)>,
+    drag_leaves: std::collections::BTreeMap<ViewId, event::DragLeave>,
     floating_videos: std::collections::BTreeMap<ViewId, event::FloatingVideo>,
     data: D,
     bake_warnings: Vec<String>,
@@ -438,7 +439,7 @@ pub struct Runner<D: DataSource> {
     /// Where the host last showed each scroller (`frame`, LLP 1051.000 D1).
     scrolled: crate::geometry::Scrolled,
     /// Each `resize` handler's node and the content box last delivered.
-    resized: resize::Resized,
+    resize_observations: observations::Observations<Option<ResizeRect>>,
     intersections: intersect::Intersections,
     /// Refused requests, for `state` (LLP 1070.000 §2.2).
     into_view_refused: std::collections::VecDeque<String>,
@@ -888,6 +889,7 @@ impl<D: DataSource> Runner<D> {
             action_binding_origin: std::rc::Rc::new(()),
             completion_identity: Default::default(),
             detached_focus: Vec::new(),
+            drag_leaves: Default::default(),
             floating_videos: Default::default(),
             data,
             kernel,
@@ -929,7 +931,7 @@ impl<D: DataSource> Runner<D> {
             fonts: Default::default(),
             into_view: Vec::new(),
             scrolled: Default::default(),
-            resized: Vec::new(),
+            resize_observations: Default::default(),
             intersections: Default::default(),
             into_view_refused: Default::default(),
             surfaces: Vec::new(),

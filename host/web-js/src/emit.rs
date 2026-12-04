@@ -481,7 +481,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     }
     // Symbols (symbols.js, or image-source.js ahead of it): a bound source
     // picks its role, or an icon token (LLP 1121 D10), from the plan's own table.
-    let symbols = em.symbols.link(plan);
+    let sheet = crate::symbols::Sheet::new(&em.classes, &em.media_rules);
+    let symbols = em.symbols.link(plan, &sheet);
     body.push_str(symbols.as_ref().map_or("", |s| &s.1));
     if paint {
         let painting = em.uses.rt("usePaint");
@@ -909,9 +910,7 @@ impl Em<'_> {
             attrs.push(("data-exact-view".into(), String::new()));
         }
         crate::symbols::path_in_source(&mut attrs);
-        if element == "img" && exact_runner::rows::repeated(plan, exact_plan::NodesId(i)) {
-            attrs.push(("loading".into(), "lazy".into()));
-        }
+        let (repeated_img, defer_src) = rows::image_hints(plan, element, NodesId(i), &mut attrs);
         let mut css = parts.css.clone();
         css.push_str(&extra);
         if !self.drag_timelines {
@@ -1170,13 +1169,16 @@ impl Em<'_> {
             }
             let admitted = b.kind == BindingKind::Prop && admitted_on_the_page(b.id);
             if let Some(v) = style::literal(plan, plan.code(b.expr)).filter(|_| !admitted) {
+                let defer_img_src =
+                    defer_src && b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16;
                 if markdown && b.kind == BindingKind::Prop && b.id == PropId::Text as u16 {
                     let source = serde_json::to_string(v.as_str().unwrap_or_default()).unwrap();
                     self.markdown(i, &e, &format!("()=>{source}"), plan.code(b.expr));
                 }
                 // Refused SVG literals still run their binding to journal the refusal.
                 let svg_animation = self.needs_svg_animation_guard(node_type, b.kind, b.id);
-                if !svg_animation
+                if !defer_img_src
+                    && !svg_animation
                     && !(b.kind == BindingKind::Prop
                         && b.id == PropId::AccessibilityKeyShortcuts as u16
                         && v.as_str().is_some_and(exact_plan::shortcut::portable))
@@ -1197,7 +1199,7 @@ impl Em<'_> {
                     .map_err(|x| format!("node {i}: {x}"))?;
                 self.counted(i, &e, k, scope, f)
             };
-            self.paint_binding(node_type, &b, &e, &f);
+            self.paint_binding(i, node_type, &b, &e, &f);
             match b.kind {
                 BindingKind::Prop if markdown && b.id == PropId::Text as u16 => {
                     self.markdown(i, &e, &f, plan.code(b.expr))
@@ -1243,6 +1245,10 @@ impl Em<'_> {
                     self.nodes.prop(i, prop);
                     let fallback = if default_tab_stop && prop == PropId::TabIndex {
                         ",\"0\""
+                    } else if prop == PropId::Decoding && repeated_img {
+                        ",\"lazy\""
+                    } else if prop == PropId::Href && commands::link_role(plan, row, &parts) {
+                        ",\"link\""
                     } else {
                         ""
                     };
@@ -1392,7 +1398,7 @@ impl Em<'_> {
                 | EventKind::Capture // and the runtime refusing a capture (`onFrameCapture`)
                 | EventKind::Userpromptopened // @ref LLP 1020.002 D9: the browser's own dialogs
                 | EventKind::Historyswipe // @ref LLP 1115.000 D5.5: the browser shows its own arrow
-                | EventKind::Swipe | EventKind::Select => {} // @ref LLP 1057.001 §8.1 (swipe)
+                | EventKind::Swipe | EventKind::Select | EventKind::Keyboardgeometrychange => {} // @ref LLP 1057.001 §8.1 (swipe), LLP 1039 D11
                 // The motion piece's: the swipe's holds, a pan's velocity.
                 EventKind::Swiperight
                 | EventKind::Swipeleft

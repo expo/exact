@@ -46,8 +46,7 @@ impl<D: DataSource> Host<D> {
         let continuing = admitted.continuing;
         let mut out = self.advanced(admitted.advanced);
         if continuing {
-            out.pop();
-            out.push_str(",\"waitContinue\":true}");
+            crate::batch::mark_wait_continue(&mut out);
         }
         out
     }
@@ -123,7 +122,10 @@ impl<D: DataSource> Host<D> {
         let motion = self.motion_onto(&mut batch);
         let out = batch.finish(deadline, motion, self.runner.now_ms(), error);
         if let Some(key) = key {
-            self.quiet_collection = Some((key, out.clone()));
+            let bin = (out == crate::batch::BIN_MARKER)
+                .then(crate::batch::peek_binary_wire)
+                .flatten();
+            self.quiet_collection = Some((key, out.clone(), bin));
         }
         out
     }
@@ -172,6 +174,9 @@ impl<D: DataSource> Host<D> {
         // These geometry rows will be withheld. Force a settled retry to
         // publish them even if the kernel's last guessed boxes compare equal.
         self.layout_withheld = true;
+        if !self.flat.hits.is_empty() {
+            self.flat.dirty_hits_all = true;
+        }
         for (_, published) in self.flat.hits.values_mut() {
             *published = false;
         }
@@ -731,11 +736,21 @@ impl<D: DataSource> Host<D> {
                 return Ok(());
             }
             self.collection_heads = Some(heads);
+            if batch.is_binary() {
+                let snaps = self.runner.collections();
+                if self.collections_last.as_ref() != Some(&snaps) {
+                    batch.collections_bin(&snaps);
+                    self.collections_last = Some(snaps);
+                    self.collections_json.clear();
+                }
+                return Ok(());
+            }
             self.runner.collections_json()
         };
         if collections != self.collections_json {
             batch.collections("items", &collections);
             self.collections_json = collections;
+            self.collections_last = None;
         }
         Ok(())
     }

@@ -5,7 +5,6 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.Choreographer
-import java.nio.ByteOrder
 import java.nio.IntBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.FutureTask
@@ -31,6 +30,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * paint took 5-10 ms and its response missed the frame after the tap; with the hint, 1.8-2 GHz and 2-3 ms). */
     private val boost = intent("boost") != "0"
     private var session: Boolean? = null
+    private var lastDragBoost = 0L
 
     /** A press, release or key arrived: the threads that answer it clocked up now. (A host library without these
      * calls, an older exact2, goes without.) */
@@ -40,6 +40,13 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             val made = session ?: Native.hintSession(intArrayOf(thread.threadId, android.os.Process.myPid()), 4_000_000L).also { session = it }
             if (made) Native.inputHint()
         } catch (e: UnsatisfiedLinkError) { session = false }
+    }
+
+    /** Keep ADPF clocks and fast-core placement warm while a drag is actively moving. */
+    fun dragInput() {
+        held(true)
+        val now = System.nanoTime()
+        if (now - lastDragBoost >= 100_000_000L) { lastDragBoost = now; input() }
     }
 
     /** mainfast=0: the main thread wakes for a release where the scheduler puts it, to compare. Otherwise it is kept to
@@ -403,12 +410,91 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         handler.post { Native.keyboardProgress(depth) }
     }
 
+    /** LLP 1039 D11: IME motion started or a late callback installed, queued FIFO on the exact thread. */
+    fun keyboardMotion(windowToken: Long, generation: Long, lateInstallUnknown: Boolean) {
+        handler.post {
+            try { Native.keyboardMotion(windowToken, generation, lateInstallUnknown) } catch (_: UnsatisfiedLinkError) {}
+            checkKeyboardWaiters()
+        }
+    }
+
+    /** LLP 1039 D11: dedicated resting IME sample carrying `(windowToken, generation)`, queued FIFO behind [window]. */
+    fun keyboardResting(windowToken: Long, generation: Long, imeBottomPx: Int, seedSilent: Boolean) {
+        handler.post {
+            try { Native.keyboardResting(windowToken, generation, imeBottomPx, seedSilent) } catch (_: UnsatisfiedLinkError) {}
+            if (watching) produce()
+            checkKeyboardWaiters()
+        }
+    }
+
+    private class KeyboardWaiter(val wantOverlap: Boolean) {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        @Volatile var reply: JSONObject? = null
+    }
+
+    private val keyboardWaiters = java.util.concurrent.CopyOnWriteArrayList<KeyboardWaiter>()
+
+    /** LLP 1039 D11: `await keyboard [no] overlap` (called from `AgentDrive` thread, off `Owner` looper).
+     * Registers before sampling, checks immediately, and wakes on reconciliation up to [timeoutMs]. */
+    fun awaitKeyboard(wantOverlap: Boolean, timeoutMs: Long = 5_000L): JSONObject {
+        val waiter = KeyboardWaiter(wantOverlap)
+        // Register BEFORE sampling (LLP 1039 D11).
+        keyboardWaiters.add(waiter)
+        handler.post { checkKeyboardWaiters() }
+        val completed = try {
+            waiter.latch.await(timeoutMs.coerceAtLeast(10L), java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            false
+        }
+        keyboardWaiters.remove(waiter)
+        if (completed) {
+            waiter.reply?.let { return it }
+        }
+        val status = try {
+            ask { try { Native.keyboardWaitStatus() } catch (_: UnsatisfiedLinkError) { intArrayOf(0, 0, 0, 0, 0) } }
+        } catch (_: Exception) {
+            intArrayOf(0, 0, 0, 0, 0)
+        }
+        val accepted = Float.fromBits(status[1])
+        val resting = if (status[3] != 0) formatOverlap(Float.fromBits(status[2])) else "none"
+        val motion = if (status[0] == 0) " (in motion)" else ""
+        val label = if (wantOverlap) "overlap" else "no overlap"
+        val seconds = if (timeoutMs % 1000L == 0L) "${timeoutMs / 1000L}" else "${timeoutMs / 1000.0}"
+        return JSONObject().put(
+            "error",
+            "await keyboard $label: timed out after ${seconds}s (last accepted overlap: ${formatOverlap(accepted)}, last resting overlap: $resting$motion)",
+        )
+    }
+
+    private fun formatOverlap(v: Float): String =
+        if (v == v.toInt().toFloat()) v.toInt().toString() else String.format(java.util.Locale.US, "%.2f", v)
+
+    private fun checkKeyboardWaiters() {
+        if (keyboardWaiters.isEmpty()) return
+        val status = try { Native.keyboardWaitStatus() } catch (_: UnsatisfiedLinkError) { return }
+        if (status.size < 5) return
+        val restingKnown = status[0] != 0 && status[4] == 0
+        if (!restingKnown) return
+        val accepted = Float.fromBits(status[1])
+        for (waiter in keyboardWaiters) {
+            val matches = if (waiter.wantOverlap) accepted > 0f else accepted == 0f
+            if (matches && keyboardWaiters.remove(waiter)) {
+                waiter.reply = JSONObject().put(
+                    "keyboard",
+                    JSONObject().put("height", accepted.toDouble()).put("resting", true),
+                )
+                waiter.latch.countDown()
+            }
+        }
+    }
+
     fun window(width: Int, height: Int, scale: Float, insets: IntArray) {
         val number = ++windowSent
         handler.post {
             Native.window(width, height, scale, insets)
             windowRead = number
             if (watching) produce()
+            checkKeyboardWaiters()
         }
     }
 
@@ -660,7 +746,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** Run [f] on the exact thread and wait for it (Back, a surface's window): rare, and the answer is needed now. */
     fun <T> sync(publish: Boolean = true, f: () -> T): T {
         if (Looper.myLooper() == thread.looper) return f()
-        return waitForOwner(null) { f().also { if (publish) produce() } }
+        return waitForOwner(null) { f().also { if (publish) produce(); checkKeyboardWaiters() } }
     }
 
     private fun <T> waitForOwner(waitMs: Long?, work: () -> T): T {
@@ -699,7 +785,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         if (fresh == null && (told != null || fields != null || bars != null || access != null)) {
             if (bars != null) {
                 val pics = Native.pendingPictures()
-                if (pics.isNotEmpty()) traceSection("exact pictures") {
+                if (pics != null && pics.isNotEmpty()) traceSection("exact pictures") {
                     for (k in pics.indices step 3) if (!made.containsKey(pics[k])) made[pics[k]] = makePicture(pics[k], pics[k + 1], pics[k + 2], hwbuf)
                 }
             }
@@ -708,13 +794,10 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             if (!notifying.getAndSet(true)) postMain { notifying.set(false); published() }
         }
         if (fresh != null) {
-            // A heap copy: no native allocation or Cleaner per stream, at up to a stream a frame.
-            val words = IntArray(fresh.capacity() / 4)
-            fresh.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(words)
-            val ints = IntBuffer.wrap(words)
+            val ints = IntBuffer.wrap(fresh)
             // The pictures this stream announces, made here before the main thread needs them.
             val pics = Native.pendingPictures()
-            if (pics.isNotEmpty()) {
+            if (pics != null && pics.isNotEmpty()) {
                 android.os.Trace.beginSection("exact pictures")
                 for (k in pics.indices step 3) if (!made.containsKey(pics[k])) made[pics[k]] = makePicture(pics[k], pics[k + 1], pics[k + 2], hwbuf)
                 android.os.Trace.endSection()
