@@ -2488,7 +2488,11 @@ Copy `supabase.ts` whole, this section's code and the next one's. The origin and
 `"env": ["SUPABASE_URL", "SUPABASE_KEY"]` in app.json, their values in
 `.env.local`. Each Auth call keeps its reply under the `secret.keep` name; a
 change to the session holds that name's lease (`store.exclusive`, LLP 1146 D5),
-whose work must not throw after a request, or the secret is forgotten.
+which ends when its callback settles. The lease arms recovery at its first write
+that changes the value or at a request with effects, on every host: from then on
+a callback that fails loses the secret, and one that fails before then keeps it.
+A lease inside another lease of the same answer is refused with "nested secret
+leases are unsupported".
 
 ```ts
 import { PostgrestClient } from '@supabase/postgrest-js';
