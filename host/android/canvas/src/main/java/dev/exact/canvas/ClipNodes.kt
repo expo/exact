@@ -70,6 +70,9 @@ internal class ClipNodes {
             return false
         }
         if (sx != sy || rx != ry) return false
+        // Skia shrinks overlapping radii in the path's local coordinates, where at a large offset the corner
+        // points can round to a radius other than the outline's.
+        if (2.0 * rx > rect.width() || 2.0 * ry > rect.height()) return false
         val rad = rx.toDouble() * sx
         if (rad <= 0.0 || !rad.isFinite()) return false
         val fl = rect.left.toDouble() * sx + vals[2]

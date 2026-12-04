@@ -919,10 +919,10 @@ internal class Player(private val fonts: Map<Int, Font>) {
     internal val clipNodes = ClipNodes()
     private val identityMatrix = Matrix()
 
-    /** A border ring: square, as up to four rects; else double round rect. */
+    /** A border ring: square, as up to four rects; rounded, as a double round rect (both analytic in HWUI). With no
+     * hole it is the outer shape's fill, drawn as op 2 draws one. */
     private fun ring(canvas: Canvas, b: IntBuffer, i: Int) {
-        val color = b.get(i + 1)
-        fill.color = color
+        fill.color = b.get(i + 1)
         val outerSquare = readRRect(b, i + 2)
         var innerSquare = true
         inner.set(f(b, i + 14), f(b, i + 15), f(b, i + 14) + f(b, i + 16), f(b, i + 15) + f(b, i + 17))
@@ -1099,12 +1099,10 @@ internal class Player(private val fonts: Map<Int, Font>) {
                     i += 16 + (b.get(i + 15) + 3) / 4
                 }
                 2 -> {
-                    val color = b.get(i + 1)
-                    val square = readRRect(b, i + 2)
-                    fill.color = color
+                    fill.color = b.get(i + 1)
                     if (tint < 1f) fill.alpha = Math.round(fill.alpha * tint)
                     fill.shader = shader
-                    if (square) c.drawRect(rect, fill)
+                    if (readRRect(b, i + 2)) c.drawRect(rect, fill)
                     else if (uniform()) c.drawRoundRect(rect, radii[0], radii[1], fill)
                     else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.drawPath(path, fill) }
                     fill.shader = null; shader = null
@@ -1137,7 +1135,6 @@ internal class Player(private val fonts: Map<Int, Font>) {
                             clipNodes.setParentPlacements(children); children = null; inRootPlacements = false
                         }
                         unwind.add(3); c = clipNodes.activeCanvas!!
-                        matrixDirty = false
                     } else {
                         c.save()
                         path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path)

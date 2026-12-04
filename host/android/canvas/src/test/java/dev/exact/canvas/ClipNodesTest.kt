@@ -304,6 +304,8 @@ class ClipNodesTest {
         outerCanvas.clipRect(0, 0, 25, 100)
         assertFalse(clipNodes.tryPush(outerCanvas, identity, RectF(10f, 10f, 60f, 60f), 8f, 8f, 1, null))
         outerCanvas.restore()
+        // Radii that overlap: Skia shrinks them in the path's coordinates.
+        assertFalse(clipNodes.tryPush(outerCanvas, identity, RectF(0f, 0f, 20f, 10f), 8f, 8f, 1, null))
         val rotated = Matrix().apply { setRotate(15f) }
         assertFalse(clipNodes.tryPush(outerCanvas, rotated, RectF(0f, 0f, 20f, 20f), 4f, 4f, 1, null))
         val swCanvas = Canvas(Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888))
