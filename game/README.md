@@ -323,7 +323,7 @@ it while the world runs.
 drawing. Return true when nothing it shows is changing (the dice lie still). The
 canvas draws until both ticks it interpolates between are idle, then asks the
 host for no frame until input, a bind, an asset, a resize or a render hook's
-`Needs::ANIMATE` or `Needs::PENDING` wakes it. Painted hosts tick queued input
+`Needs::ANIMATE`, `Needs::PENDING` or `Hooks::render_scale` change wakes it. Painted hosts tick queued input
 before drawing a resting canvas. Input that wakes the world draws on that
 callback, and a pending hold or tap keeps it drawing. The first frame after a
 wake advances one display period. Input from the idle interval lands on its
@@ -357,7 +357,8 @@ module loads (`high` until then). A rung clamps only what the game left unsaid:
 What the game says stands on every rung: an inserted `Shadows` resource (but for
 its local lights' layer size, which `Low` caps at 1024² and `Mid` at 2048²), an
 inserted `AmbientOcclusion`, and any `render_scale` the game returns (the default,
-`AUTO_RENDER_SCALE`, leaves the scale to the rung). `Low` leaves out a `Water`'s
+`AUTO_RENDER_SCALE`, leaves the scale to the rung; a render hook's `Hooks::render_scale`
+overrides both when valid). `Low` leaves out a `Water`'s
 caustics and shafts at present time (`Renderer::set_water_effects`): the saved
 resource keeps them. The rung is read once, from the
 canvas's first arguments, when its renderer is made: a player's setting read in
