@@ -4100,6 +4100,10 @@ headless Linux, which has no player. An empty `src` fails (`error`
 `src-not-supported`), as HTML's does, so render the element once it has a
 source. On Apple, a bundled or `app:/` HLS playlist fails with
 `src-not-supported`; use a bundled MP4 or serve the HLS playlist over HTTP(S).
+On Android a `video` plays an `http(s)` source as a URL and an `app:/` source from
+the app's files. A source with no scheme is a file under the asset root, its leading
+slashes dropped and `..` and symbolic links resolved, and one that leaves the root
+is refused. Any other scheme is refused.
 A bound `currentTime` seeks when its value changes; to seek to the same
 time again (a skip back, "start over", a scrubber let go where it was grabbed)
 call `fastSeek(id, seconds)`, which seeks each time it runs. `load(id)` loads the
