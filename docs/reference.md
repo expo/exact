@@ -5392,6 +5392,11 @@ On Apple, a record whose transfer stored no body (a failure or an abort before a
 body came) names no file in its `path`, even if the file `saveTo` names holds an older
 one ([recipe](recipes/background-transfers.md)).
 
+On Apple, `backgroundFetch` with an id that already has a finished record replaces
+that record. A refused start (`TypeError` for a URL that is not `http` or `https`,
+`NotAllowedError` for a `bodyFrom` that cannot be copied, `UnknownError` for a disk
+failure) leaves the earlier record and its files as they were.
+
 ### Local network
 
 Services on the local network are found by DNS-SD through `@exact/local-network`
