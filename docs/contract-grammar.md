@@ -718,7 +718,9 @@ follow-up when a kept plain HTTP read lands or fails. A change confined to call
 arguments earns none. Streams follow their existing rules. Admission of an
 eligible persisted answer at boot (LLP 1027.005) and `current` (below) compare
 the call arguments alone. The call may be empty. `with` requires at least one
-expression. `else` follows the shape.
+expression. `else` follows the shape. A clause written after its place is
+refused with `syntax-resource-clause-order`, which names the order: `with`,
+`when`, `as shape`, `else`, then `transient` or `keep`.
 
 A resource's optional `when cond`, before `as shape`, asks it only while `cond`, a
 `bool`, holds (LLP 1161.002; `type-when-not-bool`). While it is false the resource
