@@ -14,7 +14,7 @@ Built around the agent loop: coding agents build, run, see, operate, and verify 
 
 ### Platform native
 
-UIKit on iOS, AppKit on macOS, and the DOM on the web. Apps use each platform's native defaults, and you can style them with web-standard CSS, SVG, Canvas, and shaders.
+UIKit on iOS, AppKit on macOS, and the DOM on the web. Apps use each platform's native defaults, with full control over layout, motion, graphics, shaders, and native APIs whenever you want it.
 
 ## Set up Exact
 
