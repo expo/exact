@@ -2292,6 +2292,9 @@ set-env PATH "$PATH"
 ```
 
 The installer also installs the host Hermes bundle used to bake TypeScript.
+When `SSL_CERT_FILE` is set, the download trusts the PEM certificates in that
+file instead of the default roots, which lets it pass a proxy with a private CA.
+The pinned SHA-256 still decides what is extracted.
 `setup --check` reports a registry that lacks any of Exact's locked crates
 on its `Cargo crates` row.
 If the launcher or Cargo manifests still name a developer's checkout, run
