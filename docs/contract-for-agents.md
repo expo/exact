@@ -2983,7 +2983,10 @@ budget; a larger image uses a smaller decode so it can still be displayed.
 
 `background-image` takes up to four linear, radial, conic or repeating linear
 gradients; `mask-image` takes one. Stops take percentages, or px lengths for
-linear/radial gradients (unitless zero is allowed). For example,
+linear/radial gradients (unitless zero is allowed). A `radial-gradient()` takes
+CSS's explicit radii before `at <position>`, with or without the shape keyword:
+one px length for a circle, two px or % lengths for an ellipse. A size CSS does
+not allow is refused. A gradient with px stops, for example:
 `background-image="repeating-linear-gradient(-45deg, transparent 0 4.243px, #e6e6e6 4.243px 5.657px)"`.
 A repeating gradient’s px period stays fixed as a box resizes; mixed px/%
 and omitted stops use CSS fix-up after layout. A zero period paints its last
