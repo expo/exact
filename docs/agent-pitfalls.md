@@ -2599,8 +2599,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 ## Games
 
 - **`exact new --game` refuses `--name` and `--bundle-id`.** Those flags name an app.
-  Create the game with `exact new <path> --game`, then set `app.name` and `app.id`
-  in its generated `app.json` before the first build. (Camera fixture, 2026-11-12.)
+  Create the game with `exact new <path> --game`. Its id is `com.exact.<name>` until
+  `app.json` says otherwise. Before the first build, set `app.name` and `app.id` in its
+  `app.json` (create the file if it is absent). (Camera fixture, 2026-11-12.)
 
 - **Game wrappers under `.shells/` are regenerated.** Edit the root `app.json`,
   `app.contract` and `logic/`, or an authored `render/` crate. Put added logic
