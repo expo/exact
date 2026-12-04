@@ -186,6 +186,7 @@ impl<D: DataSource> Host<D> {
             self.lowered_changed.remove(node);
             self.drag_layers.remove(node);
             self.drag_retiring.remove(node);
+            self.drag_springs.remove(node);
             if self.lowered.remove(node).is_some() | self.played.remove(node).is_some() {
                 self.lowered_epoch += 1;
             }
@@ -248,7 +249,6 @@ impl<D: DataSource> Host<D> {
                 self.lowered_changed.insert(*node, self.lowered_epoch);
             }
         }
-        self.reconcile_drag_layers();
     }
 
     /// Reclaim lowered animations whose `animation-timeline` was bound by
@@ -301,16 +301,53 @@ impl<D: DataSource> Host<D> {
             | self.drag_retiring.get(&node).copied().unwrap_or(0)
     }
 
+    /// Ancestor `ViewId`s of every live drag-transform layer (or its returning
+    /// spring) so its owning scroller row stays out of the kept-row cache.
+    pub(crate) fn drag_row_ancestors(&self) -> Vec<exact_kernel::ViewId> {
+        if !self.lowering
+            || (self.drag_layers.is_empty()
+                && self.drag_retiring.is_empty()
+                && self.drag_springs.is_empty())
+        {
+            return Vec::new();
+        }
+        let kernel = self.runner.kernel();
+        let mut out = Vec::new();
+        let nodes = self
+            .drag_layers
+            .iter()
+            .filter(|(_, m)| **m & LOWER_DRAG_TRANSFORM != 0)
+            .map(|(&n, _)| n)
+            .chain(
+                self.drag_retiring
+                    .iter()
+                    .filter(|(_, m)| **m & LOWER_DRAG_TRANSFORM != 0)
+                    .map(|(&n, _)| n),
+            )
+            .chain(self.drag_springs.iter().copied());
+        for node in nodes {
+            let mut cur = kernel
+                .node_by_key(exact_kernel::motion::node_key(node))
+                .map(|n| n.id);
+            while let Some(id) = cur {
+                out.push(id);
+                cur = kernel.node(id).and_then(|n| n.parent);
+            }
+        }
+        out
+    }
+
     /// Promote boxes whose transform or opacity actually changed during an
     /// active `pan` commit into retained reader layers so subsequent drag frames
     /// update `LAYER_BASE` without re-recording their drawings.
-    pub(super) fn promote_drag_layers(&mut self, sync: &MotionSync) {
+    pub(super) fn promote_drag_layers(&mut self, sync: &MotionSync, pan: bool) {
         if !self.lowering {
             return;
         }
         for node in &sync.removed {
             self.drag_layers.remove(node);
             self.drag_retiring.remove(node);
+            self.drag_springs.remove(node);
         }
         for (node, prop) in &sync.retired {
             let bit = drag_bit(*prop);
@@ -332,17 +369,24 @@ impl<D: DataSource> Host<D> {
                         self.drag_retiring.remove(node);
                     }
                 }
+                if bit == LOWER_DRAG_TRANSFORM && self.drag_springs.remove(node) {
+                    changed = true;
+                }
                 if changed {
                     self.row_dirty.node(exact_kernel::motion::node_key(*node));
                 }
             }
         }
-        if !self.pan_active {
+        if !pan {
             return;
         }
         for c in &sync.changes {
             let bit = drag_bit(c.property);
             if bit == 0 {
+                continue;
+            }
+            // Already promoted for this property: avoid rescanning its subtree.
+            if self.drag_layers.get(&c.node).is_some_and(|m| *m & bit != 0) {
                 continue;
             }
             // Newly mounted boxes have no previous slot; only promote boxes
@@ -365,55 +409,118 @@ impl<D: DataSource> Host<D> {
                         self.drag_retiring.remove(&c.node);
                     }
                 }
+                if bit == LOWER_DRAG_TRANSFORM {
+                    self.drag_springs.remove(&c.node);
+                }
             }
         }
     }
 
-    /// Re-check retained drag layers after style or subtree changes (for
-    /// example, a card gaining a `backdrop-filter` or overlapping children).
-    fn reconcile_drag_layers(&mut self) {
+    /// Incrementally re-check retained drag layers against only the nodes
+    /// created or touched in `receipt` (`O(touched * depth)` on drag moves).
+    pub(super) fn reconcile_drag_layers(&mut self, receipt: &exact_kernel::CommitReceipt) {
         if self.drag_layers.is_empty() && self.drag_retiring.is_empty() {
             return;
         }
         let mut dirty = Vec::new();
-        let active: Vec<(u64, u8)> = self.drag_layers.iter().map(|(&n, &m)| (n, m)).collect();
-        for (node, mask) in active {
-            let keep = self.eligible_drag_mask(node, mask);
-            if keep != mask {
-                if keep == 0 {
-                    self.drag_layers.remove(&node);
-                } else {
-                    self.drag_layers.insert(node, keep);
+        let mut revoke_ancestors = Vec::new();
+        let mut revoke_opacity_parents = Vec::new();
+        {
+            let kernel = self.runner.kernel();
+            for &key in &receipt.created {
+                let Some(n) = kernel.node_by_key(key) else {
+                    continue;
+                };
+                if has_own_backdrop(&n) {
+                    revoke_ancestors.push(n.id);
                 }
-                dirty.push(node);
+                if let Some(pid) = n.parent {
+                    if let Some(p) = kernel.node(pid) {
+                        revoke_opacity_parents.push(node_u64(p.key));
+                    }
+                }
+            }
+            for &key in &receipt.touched {
+                let Some(n) = kernel.node_by_key(key) else {
+                    continue;
+                };
+                if has_own_backdrop(&n) {
+                    revoke_ancestors.push(n.id);
+                }
+                let node = node_u64(key);
+                let active_mask = self.drag_layers.get(&node).copied();
+                let retiring_mask = self.drag_retiring.get(&node).copied();
+                if active_mask.is_some() || retiring_mask.is_some() {
+                    let check = |mask: u8| {
+                        let mut keep = 0;
+                        if mask & LOWER_DRAG_TRANSFORM != 0
+                            && self.drag_layer_eligible_self(node, &n, Property::Translate)
+                        {
+                            keep |= LOWER_DRAG_TRANSFORM;
+                        }
+                        if mask & LOWER_OPACITY != 0
+                            && self.drag_layer_eligible_self(node, &n, Property::Opacity)
+                        {
+                            keep |= LOWER_OPACITY;
+                        }
+                        keep
+                    };
+                    let keep_active = active_mask.map(check);
+                    let keep_retiring = retiring_mask.map(check);
+                    if let (Some(mask), Some(keep)) = (active_mask, keep_active) {
+                        if keep != mask {
+                            if keep == 0 {
+                                self.drag_layers.remove(&node);
+                            } else {
+                                self.drag_layers.insert(node, keep);
+                            }
+                            dirty.push(node);
+                        }
+                    }
+                    if let (Some(mask), Some(keep)) = (retiring_mask, keep_retiring) {
+                        if keep != mask {
+                            if keep == 0 {
+                                self.drag_retiring.remove(&node);
+                            } else {
+                                self.drag_retiring.insert(node, keep);
+                            }
+                            dirty.push(node);
+                        }
+                    }
+                }
+            }
+            for start in revoke_ancestors {
+                let mut cur = Some(start);
+                while let Some(id) = cur {
+                    let Some(n) = kernel.node(id) else {
+                        break;
+                    };
+                    let node = node_u64(n.key);
+                    if self.drag_layers.remove(&node).is_some()
+                        | self.drag_retiring.remove(&node).is_some()
+                    {
+                        dirty.push(node);
+                    }
+                    cur = n.parent;
+                }
             }
         }
-        let retiring: Vec<(u64, u8)> = self.drag_retiring.iter().map(|(&n, &m)| (n, m)).collect();
-        for (node, mask) in retiring {
-            let keep = self.eligible_drag_mask(node, mask);
-            if keep != mask {
-                if keep == 0 {
-                    self.drag_retiring.remove(&node);
-                } else {
-                    self.drag_retiring.insert(node, keep);
+        for node in revoke_opacity_parents {
+            for map in [&mut self.drag_layers, &mut self.drag_retiring] {
+                if let Some(m) = map.get_mut(&node) {
+                    if *m & LOWER_OPACITY != 0 {
+                        *m &= !LOWER_OPACITY;
+                        if *m == 0 {
+                            map.remove(&node);
+                        }
+                        dirty.push(node);
+                    }
                 }
-                dirty.push(node);
             }
         }
         for node in dirty {
             self.row_dirty.node(exact_kernel::motion::node_key(node));
         }
-    }
-
-    fn eligible_drag_mask(&self, node: u64, mask: u8) -> u8 {
-        let mut keep = 0;
-        if mask & LOWER_DRAG_TRANSFORM != 0 && self.drag_layer_eligible(node, Property::Translate) {
-            keep |= LOWER_DRAG_TRANSFORM;
-        }
-        if mask & LOWER_OPACITY != 0 && self.drag_layer_eligible(node, Property::Opacity) {
-            keep |= LOWER_OPACITY;
-        }
-        keep
     }
 
     /// Promote a `transformDragFor` target into a retained transform layer for
@@ -435,6 +542,7 @@ impl<D: DataSource> Host<D> {
                     self.drag_retiring.remove(&node);
                 }
             }
+            self.drag_springs.remove(&node);
         }
     }
 
@@ -459,13 +567,15 @@ impl<D: DataSource> Host<D> {
         if handoff != 0 {
             *self.drag_retiring.entry(node).or_insert(0) |= handoff;
         } else {
+            if has_played_transform(&self.played, node) {
+                self.drag_springs.insert(node);
+            }
             self.row_dirty.node(target);
         }
     }
 
     /// End pan-driven retained layers when a drag finishes or a touch ends.
     pub(crate) fn end_drag_layers(&mut self) -> bool {
-        self.pan_active = false;
         let active_transform = self.transform_bindings.active_target().map(node_u64);
         let mut retired = Vec::new();
         self.drag_layers.retain(|&node, &mut mask| {
@@ -483,6 +593,12 @@ impl<D: DataSource> Host<D> {
             let handoff = self.waiting_playable_transition_mask(node, mask);
             if handoff != 0 {
                 *self.drag_retiring.entry(node).or_insert(0) |= handoff;
+            }
+            if mask & LOWER_DRAG_TRANSFORM != 0
+                && handoff & LOWER_DRAG_TRANSFORM == 0
+                && has_played_transform(&self.played, node)
+            {
+                self.drag_springs.insert(node);
             }
             if handoff != mask {
                 self.row_dirty.node(exact_kernel::motion::node_key(node));
@@ -521,18 +637,26 @@ impl<D: DataSource> Host<D> {
         waiting
     }
 
+    fn drag_layer_eligible_self(
+        &self,
+        node: u64,
+        n: &exact_kernel::NodeRef<'_>,
+        property: Property,
+    ) -> bool {
+        !self.spatial_rotation(node)
+            && !n.node_type.is_svg_element()
+            && n.props.str(exact_kernel::PropId::SharedElement).is_none()
+            && n.style.mix_blend_mode == exact_kernel::MixBlendMode::Normal
+            && !has_own_backdrop(n)
+            && (property != Property::Opacity || single_flat_paint(n))
+            && playable(self.runner.kernel(), n, &[property])
+    }
+
     fn drag_layer_eligible(&self, node: u64, property: Property) -> bool {
-        if self.spatial_rotation(node) {
-            return false;
-        }
         let key = exact_kernel::motion::node_key(node);
         self.runner.kernel().node_by_key(key).is_some_and(|n| {
-            !n.node_type.is_svg_element()
-                && n.props.str(exact_kernel::PropId::SharedElement).is_none()
-                && n.style.mix_blend_mode == exact_kernel::MixBlendMode::Normal
+            self.drag_layer_eligible_self(node, &n, property)
                 && !has_backdrop_filter(self.runner.kernel(), &n)
-                && (property != Property::Opacity || single_flat_paint(&n))
-                && playable(self.runner.kernel(), &n, &[property])
         })
     }
 
@@ -635,6 +759,12 @@ impl<D: DataSource> Host<D> {
             for (node, mask) in retiring {
                 let keep = self.waiting_playable_transition_mask(node, mask);
                 if keep != mask {
+                    let dropped = mask & !keep;
+                    if dropped & LOWER_DRAG_TRANSFORM != 0
+                        && has_played_transform(&self.played, node)
+                    {
+                        self.drag_springs.insert(node);
+                    }
                     if keep == 0 {
                         self.drag_retiring.remove(&node);
                     } else {
@@ -642,6 +772,20 @@ impl<D: DataSource> Host<D> {
                     }
                     self.row_dirty.node(exact_kernel::motion::node_key(node));
                 }
+            }
+        }
+        if !self.drag_springs.is_empty() {
+            let mut finished = Vec::new();
+            let played = &self.played;
+            self.drag_springs.retain(|&node| {
+                let active = has_played_transform(played, node);
+                if !active {
+                    finished.push(node);
+                }
+                active
+            });
+            for node in finished {
+                self.row_dirty.node(exact_kernel::motion::node_key(node));
             }
         }
     }
@@ -993,6 +1137,13 @@ fn drag_bit(property: Property) -> u8 {
     }
 }
 
+fn has_own_backdrop(n: &exact_kernel::NodeRef<'_>) -> bool {
+    !n.style.backdrop_filter.is_none()
+        || n.props
+            .str(exact_kernel::PropId::BackgroundMaterial)
+            .is_some()
+}
+
 /// Whether `n` or any descendant reads its backdrop (`backdrop-filter` or a
 /// material): promoting an ancestor into an isolated layer hides everything
 /// behind the ancestor from that backdrop.
@@ -1002,12 +1153,7 @@ fn has_backdrop_filter(kernel: &exact_kernel::Kernel, n: &exact_kernel::NodeRef<
         let Some(cur) = kernel.node(id) else {
             continue;
         };
-        if !cur.style.backdrop_filter.is_none()
-            || cur
-                .props
-                .str(exact_kernel::PropId::BackgroundMaterial)
-                .is_some()
-        {
+        if has_own_backdrop(&cur) {
             return true;
         }
         stack.extend(cur.children());
@@ -1015,12 +1161,13 @@ fn has_backdrop_filter(kernel: &exact_kernel::Kernel, n: &exact_kernel::NodeRef<
     false
 }
 
-/// Whether `n` draws at most one flat fill with no overlapping children or
-/// decorations, so `RenderNode.alpha` (without an offscreen group) matches
-/// group opacity compositing.
+/// Whether `n` draws at most one flat fill with no overlapping children,
+/// decorations, or state looks (e.g. `:hover` inset shadows), so
+/// `RenderNode.alpha` matches group opacity compositing.
 fn single_flat_paint(n: &exact_kernel::NodeRef<'_>) -> bool {
     n.node_type == NodeType::View
         && n.children().is_empty()
+        && n.looks().is_empty()
         && n.style.background_image == Default::default()
         && n.style.border_widths().iter().all(|w| *w <= 0.0)
         && n.style.box_shadow.0.is_empty()
@@ -1214,6 +1361,16 @@ fn in_header(kernel: &exact_kernel::Kernel, n: &exact_kernel::NodeRef<'_>) -> bo
         up = a.parent;
     }
     false
+}
+
+fn has_played_transform(
+    played: &std::collections::HashMap<u64, Vec<(Property, exact_motion::PlayedTransition)>>,
+    node: u64,
+) -> bool {
+    played.get(&node).is_some_and(|t| {
+        t.iter()
+            .any(|(p, _)| matches!(p, Property::Translate | Property::Scale | Property::Rotate))
+    })
 }
 
 #[cfg(test)]

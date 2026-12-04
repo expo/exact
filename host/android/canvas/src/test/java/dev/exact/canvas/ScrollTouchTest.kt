@@ -1307,6 +1307,8 @@ class ScrollTouchTest {
     }
 
     @Test fun lateMoveAfterExpiredHoldRestartsExpiryCallback() {
+        val warmField = ExactView::class.java.getDeclaredField("warm").apply { isAccessible = true }
+        warmField.setBoolean(view, true)
         val holdMethod = ExactView::class.java.getDeclaredMethod("hold").apply { isAccessible = true }
         val holdFromField = ExactView::class.java.getDeclaredField("holdFrom").apply { isAccessible = true }
         val holdScheduledField = ExactView::class.java.getDeclaredField("holdScheduled").apply { isAccessible = true }
@@ -1327,6 +1329,18 @@ class ScrollTouchTest {
         holdScheduledField.setBoolean(view, false)
         holdMethod.invoke(view)
         assertEquals(false, thread.heldStates.lastOrNull())
+    }
+
+    @Test fun disabledWarmHoldUnpinsWithoutFrameCallbacks() {
+        val warmField = ExactView::class.java.getDeclaredField("warm").apply { isAccessible = true }
+        val holdScheduledField = ExactView::class.java.getDeclaredField("holdScheduled").apply { isAccessible = true }
+        warmField.setBoolean(view, false)
+        down(200f); answer(reply())
+        move(220f)
+        assertFalse("warm=0 must not schedule Choreographer wakeups", holdScheduledField.getBoolean(view))
+        assertEquals(true, thread.heldStates.lastOrNull())
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(450))
+        assertEquals("delayed unpin clears held after HOLD_MS", false, thread.heldStates.lastOrNull())
     }
 
     private fun ExactView.scrolling(): Scrolling =

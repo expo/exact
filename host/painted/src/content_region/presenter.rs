@@ -261,6 +261,8 @@ impl<D: DataSource> Presenter<D> {
         let press_generation = self
             .carries_press(target)
             .then(|| self.host.press_generation());
+        self.brush
+            .set_drag_row_ancestors(self.host.drag_row_ancestors());
         let host = &self.host;
         let presented = |id: ViewId| host.presented(id);
         let page = if deferred {

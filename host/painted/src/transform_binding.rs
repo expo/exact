@@ -144,12 +144,12 @@ impl<D: DataSource> Host<D> {
         if let Some(active) = self.transform_bindings.active {
             if !self.transform_hold_live(active.held, active.binding) {
                 self.transform_bindings.active = None;
-                self.retire_transform_drag_layer(active.binding.target);
                 for start in [active.held.translate(), active.held.scale()] {
                     let _ = self
                         .engine
                         .end_hold(start.token, self.engine.now(), HoldEnd::Cancel);
                 }
+                self.retire_transform_drag_layer(active.binding.target);
             }
         }
     }

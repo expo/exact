@@ -986,7 +986,10 @@ impl Painter {
                 && visible,
             visible,
             projective: None,
-            affine: Some((ts, (x, y, w, h))),
+            affine: Some((
+                if walk.in_drag_transform { hit_ts } else { ts },
+                (x, y, w, h),
+            )),
             // A reaching box takes the hits in its reached frame, snapped outward as it is painted; what reads its
             // geometry keeps its laid-out box
             hit: (walk.hit_space.is_some() || p.claimed()).then(|| {

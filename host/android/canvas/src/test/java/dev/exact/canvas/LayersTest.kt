@@ -600,6 +600,11 @@ class LayersTest {
         assertEquals(8f, out.left, 1e-3f)
         assertEquals(32f, out.right, 1e-3f)
 
+        // An unclipped row (e.g. UNCLIPPED bit 30) must measure as unbounded so enclosing layers don't clip it.
+        val unclippedRow = RenderNode("row").apply { setPosition(0, 0, 100, 116); setClipToBounds(false) }
+        val rowBounds = Bounds().apply { row = { if (it == 5) unclippedRow else null } }
+        assertFalse(rowBounds.measure(IntBuffer.wrap(intArrayOf(17, 5, 0, 0)), 0, 4, android.graphics.RectF()))
+
         // 4. ExactView.keepSlots walks past op 34 with negative tx and keeps later slot sets.
         val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).get()
         activity.intent.putExtra("async", "0")

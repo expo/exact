@@ -261,7 +261,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         touching(false) // a stopped activity hears no lift
         frames.removeFrameCallback(turn); turnPosted = false
         frames.removeFrameCallback(sampler); samplerPosted = false
-        frames.removeFrameCallback(holder); holdScheduled = false; holdFrom = 0L
+        frames.removeFrameCallback(holder); removeCallbacks(unpin); holdScheduled = false; holdFrom = 0L
         removeCallbacks(timer); removeCallbacks(refiner)
         pendingStream = null
         if (host && owner == null && started) schedule()
@@ -354,13 +354,13 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             // comes with the next frame): no frame is held by the wait, and the release's response finds the GPU
             // awake (warm=0: the press waits, as a release does).
             val press = action == 0 && warm
-            if (action == 2) { o.dragInput(); holdFrom = System.nanoTime(); if (!holdScheduled) hold() } else o.input()
+            if (action == 2) { o.dragInput(); armHold() } else o.input()
             if (press) {
-                warmer.poke(); holdFrom = System.nanoTime(); holdFrames = 0
-                android.view.Choreographer.getInstance().removeFrameCallback(holder); holdScheduled = false; hold()
+                warmer.poke(); holdFrames = 0
+                android.view.Choreographer.getInstance().removeFrameCallback(holder); holdScheduled = false; armHold()
                 o.held(true)
             }
-            if (action == 1 || action == 3) { holdFrom = 0L; if (holdScheduled) { android.view.Choreographer.getInstance().removeFrameCallback(holder); holdScheduled = false } }
+            if (action == 1 || action == 3) { holdFrom = 0L; removeCallbacks(unpin); if (holdScheduled) { android.view.Choreographer.getInstance().removeFrameCallback(holder); holdScheduled = false } }
             val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample))
             if (action == 1 || action == 3) o.held(false)
             if (answered) publish()
@@ -504,14 +504,17 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
      * and the response frame's first submit took 1-4.4 ms (Pixel 10 Pro XL), 0.6-0.9 ms kept warm. Every third frame
      * kept it as warm as every frame for a fraction of the CPU (warmhold=N: every N frames; 0: only at the press). */
     private val holdEvery = (context as Activity).intent.getStringExtra("warmhold")?.toIntOrNull() ?: 3
-    private var holdFrom = 0L
-    private var holdFrames = 0
-    private var holdScheduled = false
+    private var holdFrom = 0L; private var holdFrames = 0; private var holdScheduled = false
+    private val unpin = Runnable { holdFrom = 0L; owner?.held(false) }
     private val holder = android.view.Choreographer.FrameCallback { holdScheduled = false; hold() }
+    private fun armHold() {
+        holdFrom = System.nanoTime()
+        if (warm && holdEvery > 0) { if (!holdScheduled) hold() } else { removeCallbacks(unpin); postDelayed(unpin, HOLD_MS) }
+    }
     private fun hold() {
-        if (holdFrom == 0L) return
+        if (!warm || holdEvery <= 0 || holdFrom == 0L) return
         if (System.nanoTime() - holdFrom > HOLD_MS * 1_000_000) { owner?.held(false); return }
-        if (holdEvery > 0 && holdFrames > 0 && holdFrames % holdEvery == 0) warmer.poke()
+        if (holdFrames > 0 && holdFrames % holdEvery == 0) warmer.poke()
         holdFrames++
         if (!holdScheduled) { holdScheduled = true; android.view.Choreographer.getInstance().postFrameCallback(holder) }
     }
@@ -542,7 +545,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         scrolling.stopped()
         val frames = android.view.Choreographer.getInstance()
         for (callback in listOf(laterFrame, regroupFrame, turn, sampler, holder)) frames.removeFrameCallback(callback)
-        laterPosted = false; regrouping = false; turnPosted = false; samplerPosted = false; holdScheduled = false; holdFrom = 0L
+        laterPosted = false; regrouping = false; turnPosted = false; samplerPosted = false; holdScheduled = false; holdFrom = 0L; removeCallbacks(unpin)
         warmer.destroy()
         worker.shutdown()
         super.onDetachedFromWindow()
@@ -1184,7 +1187,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                                     ingest(b, j + 3, j + 3 + l); j += 3 + l }
                                 30 -> { val l = b.get(j + 2); laterLayers.put(b.get(j + 1), wait)?.takeIf { it !== wait }?.let { makeOne(it) }; layerDefs(b, j, l); j += 3 + l }
                                 31 -> { laterLayers.put(b.get(j + 1), wait)?.takeIf { it !== wait }?.let { makeOne(it) }; j += 3 + b.get(j + 2) }
-                                33, 34 -> { laterLayers.put(b.get(j + 1), wait)?.takeIf { it !== wait }?.let { makeOne(it) }; j += if (b.get(j) == 33) 3 else 10 }
+                                33 -> j += 3
+                                34 -> { laterLayers.put(b.get(j + 1), wait)?.takeIf { it !== wait }?.let { makeOne(it) }; j += 10 }
                                 else -> break@sets
                             }
                         }

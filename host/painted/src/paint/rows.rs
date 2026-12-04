@@ -222,12 +222,11 @@ impl RowPin {
 
 /// A row being recorded.
 #[derive(Default)]
-pub(super) struct Capture {
+struct Capture {
     clip: Option<Rect4>,
     refused: bool,
     split_sections: bool,
     may_have_hit_slop: bool,
-    pub(super) drag_transform: bool,
     /// What it paints past its boxes, in the walk's coordinates, such as
     /// filters (`box_filter.rs`), shadows, overflowing lines and a surface
     /// a layout transition holds larger: every `row_reach` call.
@@ -260,7 +259,8 @@ pub(super) struct Rows {
     controls: std::collections::BTreeMap<ViewId, bool>,
     chosen: std::collections::BTreeMap<ViewId, (String, String)>,
     active: bool,
-    pub(super) recording: Option<Capture>,
+    recording: Option<Capture>,
+    pub(super) uncached_drag: IdSet<ViewId>,
     freed: Vec<u32>,
     /// The rows drawings kept apart hold, by id.
     pins: HashMap<u32, std::rc::Weak<RowPin>>,
@@ -387,7 +387,7 @@ pub(super) fn union(a: Option<Rect4>, b: Rect4) -> Rect4 {
     }
 }
 
-fn within(a: Option<Rect4>, outer: Option<Rect4>) -> Option<Rect4> {
+pub(super) fn within(a: Option<Rect4>, outer: Option<Rect4>) -> Option<Rect4> {
     match (a, outer) {
         (Some(a), Some(b)) => Some(intersect(a, b)),
         (a, None) => a,
@@ -1097,6 +1097,7 @@ impl Painter {
             || (walk.scene.hidden)(id)
             || node.layout_position() == PositionType::Fixed
             || (split_sections && node.layout_position() == PositionType::Sticky)
+            || self.rows.uncached_drag.contains(&id)
             || (!split_sections
                 && self.backend.rows()
                 && self.backend.can_group()
@@ -1166,10 +1167,7 @@ impl Painter {
             for b in &row.boxes {
                 let mut b = b.clone();
                 b.place_row(dx, dy);
-                b.clip = within(b.clip, clip_rect);
-                if let Some(hit) = b.hit.as_mut() {
-                    hit.clip = within(hit.clip, clip_rect);
-                }
+                b.clip_within(clip_rect);
                 walk.boxes.push(b);
             }
             for (k, p) in &row.text {
@@ -1296,13 +1294,16 @@ impl Painter {
         let row_unsupported = std::mem::replace(&mut self.damage.unsupported, unsupported);
         self.damage.unsupported |= row_unsupported;
         for b in &mut walk.boxes[start..] {
-            b.clip = within(b.clip, clip_rect);
-            if let Some(hit) = b.hit.as_mut() {
-                hit.clip = within(hit.clip, clip_rect);
-            }
+            b.clip_within(clip_rect);
         }
-        let (covered, dragged_cull) =
-            super::layer::row_drag_bounds(&boxes, content, MARGIN, capture.drag_transform);
+        let covered = boxes
+            .iter()
+            .filter_map(|b| match b.clip {
+                None => Some(b.rect),
+                Some(c) => Some(intersect(b.rect, c)).filter(|r| r.2 > 0.0 && r.3 > 0.0),
+            })
+            .fold(None, |u, r| Some(union(u, r)))
+            .unwrap_or((content.0, content.1, 0.0, 0.0));
         let placed = sticky(
             walk.scene,
             id,
@@ -1339,10 +1340,9 @@ impl Painter {
         if let Some(old) = previous.filter(|old| *old != rid) {
             self.rows.freed.push(old);
         }
-        let at_origin = |r: Rect4| (r.0 + origin.0, r.1 + origin.1, r.2, r.3);
-        let cull = dragged_cull.map_or(bounds, |r| union(Some(bounds), r));
-        if !self.backend.row_culled(at_origin(cull)) {
-            self.backend.row_draw(rid, origin, at_origin(bounds));
+        let page = (bounds.0 + origin.0, bounds.1 + origin.1, bounds.2, bounds.3);
+        if !self.backend.row_culled(page) {
+            self.backend.row_draw(rid, origin, page);
         }
         let keep = !capture.refused && boxes.iter().all(|b| b.projective.is_none());
         if !keep {
@@ -1381,7 +1381,7 @@ impl Painter {
                 scrolls: capture.scrolls,
                 sticky: capture.sticky,
                 unsupported: row_unsupported,
-                bounds: cull,
+                bounds,
                 seen: frame,
                 stale: false,
                 order,

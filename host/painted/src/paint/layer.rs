@@ -89,78 +89,25 @@ impl Opened {
     }
 }
 
-/// Whether `ts`'s linear part is a similarity (uniform scale, no skew).
-fn is_similarity(ts: Transform) -> bool {
-    let u2 = ts.sx * ts.sx + ts.ky * ts.ky;
-    let v2 = ts.kx * ts.kx + ts.sy * ts.sy;
-    let dot = ts.sx * ts.kx + ts.ky * ts.sy;
-    let scale = u2.max(v2).max(1.0);
-    dot.abs() <= 1e-4 * scale && (u2 - v2).abs() <= 1e-4 * scale
-}
-
-fn union_rect(a: Option<Rect4>, b: Rect4) -> Rect4 {
-    match a {
-        None => b,
-        Some(a) => {
-            let l = a.0.min(b.0);
-            let t = a.1.min(b.1);
-            let r = (a.0 + a.2).max(b.0 + b.2);
-            let bot = (a.1 + a.3).max(b.1 + b.3);
-            (l, t, r - l, bot - t)
-        }
-    }
-}
-
-/// Static recording coverage for a kept row (`row_end`), and expanded culling
-/// bounds when the row contains a live drag-transform layer.
-pub(super) fn row_drag_bounds(
-    boxes: &[super::PaintedBox],
-    content: (f32, f32),
-    margin: f32,
-    drag_transform: bool,
-) -> (Rect4, Option<Rect4>) {
-    let covered = boxes
-        .iter()
-        .filter_map(|b| {
-            let rect = if drag_transform {
-                b.affine.map_or(b.rect, |(t, r)| super::bbox(t, r))
-            } else {
-                b.rect
-            };
-            let clip = if drag_transform && b.hit.is_some() {
-                None
-            } else {
-                b.clip
-            };
-            match clip {
-                None => Some(rect),
-                Some(c) => Some(super::intersect(rect, c)).filter(|r| r.2 > 0.0 && r.3 > 0.0),
-            }
-        })
-        .fold(None, |u, r| Some(union_rect(u, r)))
-        .unwrap_or((content.0, content.1, 0.0, 0.0));
-    let dragged = drag_transform.then(|| {
-        boxes
-            .iter()
-            .filter(|b| b.hit.is_some())
-            .filter_map(|b| match b.clip {
-                None => Some(b.rect),
-                Some(c) => Some(super::intersect(b.rect, c)).filter(|r| r.2 > 0.0 && r.3 > 0.0),
-            })
-            .fold(None, |u, r| Some(union_rect(u, r)))
-            .map(|r| {
-                (
-                    r.0 - content.0 - margin,
-                    r.1 - content.1 - margin,
-                    r.2 + 2.0 * margin,
-                    r.3 + 2.0 * margin,
-                )
-            })
-    });
-    (covered, dragged.flatten())
+/// Whether `ts`'s linear part is a positive uniform scale (no rotation,
+/// reflection, skew, or nonuniform scale), so the reader's post-multiplied
+/// layer rotation and scale match `ts * own` identically.
+fn is_positive_uniform_scale(ts: Transform) -> bool {
+    let scale = ts.sx.abs().max(ts.sy.abs()).max(1.0);
+    ts.sx > 0.0
+        && ts.sy > 0.0
+        && ts.kx.abs() <= 1e-4 * scale
+        && ts.ky.abs() <= 1e-4 * scale
+        && (ts.sx - ts.sy).abs() <= 1e-4 * scale
 }
 
 impl Painter {
+    /// Keep rows containing live drag-transform layers out of the cached-row path.
+    pub(crate) fn set_drag_row_ancestors(&mut self, ancestors: Vec<exact_kernel::ViewId>) {
+        self.rows.uncached_drag.clear();
+        self.rows.uncached_drag.extend(ancestors);
+    }
+
     /// Open a box's layer and compute its recording (`ts`) and hit (`hit_ts`) spaces.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn enter_box_layer(
@@ -183,9 +130,6 @@ impl Painter {
         let prev_drag = walk.in_drag_transform;
         if layer.drag_transform() {
             walk.in_drag_transform = true;
-            if let Some(c) = &mut self.rows.recording {
-                c.drag_transform = true;
-            }
         }
         let ts = if layer.transform() {
             // The layer turns it; a layout transition's offset is drawn.
@@ -219,11 +163,11 @@ impl Painter {
         ts: Transform,
     ) -> Opened {
         let mut lowered = p.lowered;
-        // The reader applies layer rotation/scale after `ts`, which only matches
-        // `ts * own` when `ts` is a similarity (uniform scale, no skew). Under
-        // a nonuniformly scaled or skewed ancestor, keep drag transforms inline
-        // so pixels and hit-testing agree.
-        if lowered & LOWER_DRAG_TRANSFORM != 0 && !is_similarity(ts) {
+        // The reader applies layer rotation/scale after `ts`, which matches
+        // `ts * own` only when `ts` is a positive uniform scale (no rotation,
+        // reflection, skew, or nonuniform scale). Otherwise keep drag
+        // transforms inline so pixels and hit-testing agree.
+        if lowered & LOWER_DRAG_TRANSFORM != 0 && !is_positive_uniform_scale(ts) {
             lowered &= !LOWER_DRAG_TRANSFORM;
         }
         if lowered == 0 || lowered & (LOWER_R | LOWER_DASH | LOWER_MOVE) != 0 {
@@ -260,9 +204,6 @@ impl Painter {
             .layer_begin(motion_node(key), ts, pivot, (w, h), base);
         if taken && lowered & LOWER_COLOR != 0 {
             self.backend.layer_recolored();
-        }
-        if taken && lowered & LOWER_DRAG_TRANSFORM != 0 {
-            self.backend.layer_drag_transform();
         }
         Opened {
             lowered: if taken { lowered } else { 0 },

@@ -61,10 +61,6 @@ pub(super) struct Layers {
     rows: HashMap<u32, Vec<u32>>,
     row: Vec<u32>,
     frame: Vec<u32>,
-    /// Whether the recording row contains a drag-transform layer, and which
-    /// kept rows were recorded with `UNCLIPPED`.
-    row_drag: bool,
-    unclipped_rows: HashSet<u32>,
 }
 
 struct Open {
@@ -125,33 +121,11 @@ impl Layers {
         self.sets.clear();
         self.frame.clear();
         self.row.clear();
-        self.row_drag = false;
-    }
-
-    pub(super) fn row_begin(&mut self) {
-        self.row_drag = false;
-    }
-
-    pub(super) fn note_drag_transform(&mut self) {
-        self.row_drag = true;
-    }
-
-    pub(super) fn take_row_drag(&mut self) -> bool {
-        std::mem::take(&mut self.row_drag)
-    }
-
-    pub(super) fn row_unclipped(&self, id: u32) -> bool {
-        self.unclipped_rows.contains(&id)
     }
 
     /// The recording row ended as kept row `id`.
-    pub(super) fn row_end(&mut self, id: u32, unclipped: bool) {
+    pub(super) fn row_end(&mut self, id: u32) {
         self.rows.insert(id, std::mem::take(&mut self.row));
-        if unclipped {
-            self.unclipped_rows.insert(id);
-        } else {
-            self.unclipped_rows.remove(&id);
-        }
     }
 
     /// Row `id` is drawn this frame: its layers are alive while the reader
@@ -169,7 +143,6 @@ impl Layers {
     /// Kept row `id` is gone.
     pub(super) fn row_free(&mut self, id: u32) {
         self.rows.remove(&id);
-        self.unclipped_rows.remove(&id);
     }
 
     /// The innermost open layer is recorded again by its reader in a colour
@@ -1106,11 +1079,19 @@ component App
         box width=40 height=40 background-color="#000000"
       box width=100 height=50 scale="2 1" transform-origin="0 0"
         box testId="nonuniform" width=40 height=20 rotate=`${rot}deg` transform-origin="0 0" background-color="#224466"
+      box width=100 height=50 rotate="90deg" transform-origin="0 0"
+        box testId="rotatedChild" width=40 height=20 scale=`${open ? "2 1" : "1 1"}` transform-origin="0 0" background-color="#446622"
+      box testId="hoverTile" width=40 height=20 opacity=alpha background-color="#333333"
+        :hover
+          box-shadow = "inset 0 0 4px #000000"
       column testId="blurParent" width=60 height=40 translate=`${x}px 0px`
         box width=40 height=20 backdrop-filter="blur(4px)"
-      column testId="card" width=80 height=40 translate=`${x}px 0px` backdrop-filter=(blur ? "blur(4px)" : "none") background-color="#ffffff"
+      column testId="card" width=80 height=60 translate=`${x}px 0px` backdrop-filter=(blur ? "blur(4px)" : "none") background-color="#ffffff"
         button testId="btn" press=toggleBlur width=30 height=20
           text "Go"
+        text width=80 height=20
+          text "Visit "
+          text testId="link" press=toggleBlur "Docs"
       if open
         box testId="mounted" width=40 height=20 background-color="#aaaaaa"
 "##;
@@ -1135,13 +1116,25 @@ component App
             .unwrap()
             .id;
         let group_fade = p.host().kernel().find_by_test_id("groupFade")[0];
+        let hover_tile = p.host().kernel().find_by_test_id("hoverTile")[0];
         let nonuniform = p.host().kernel().find_by_test_id("nonuniform")[0];
         let blur_parent = p.host().kernel().find_by_test_id("blurParent")[0];
         let card = p.host().kernel().find_by_test_id("card")[0];
         let btn = p.host().kernel().find_by_test_id("btn")[0];
         let btn_id = p.host().kernel().node_by_key(btn).unwrap().id;
+        let link_id = p
+            .host()
+            .kernel()
+            .node_by_key(p.host().kernel().find_by_test_id("link")[0])
+            .unwrap()
+            .id;
         let (before_nodes, _, _) = p.access_tree();
         let before_x = before_nodes.iter().find(|n| n.view == btn_id).unwrap().rect[0];
+        let before_link_x = before_nodes
+            .iter()
+            .find(|n| n.view == link_id)
+            .unwrap()
+            .rect[0];
 
         assert!(p
             .host_mut()
@@ -1153,6 +1146,11 @@ component App
             p.host().layer_mask(group_fade),
             0,
             "multi-child opacity keeps group compositing"
+        );
+        assert_eq!(
+            p.host().layer_mask(hover_tile),
+            0,
+            "tile with :hover shadow keeps group compositing"
         );
         assert_eq!(
             p.host().layer_mask(blur_parent),
@@ -1170,19 +1168,24 @@ component App
         );
         p.frame();
         let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
-        // Only `card` opens a layer (`nonuniform` skips drag-transform layering under scale="2 1").
+        // Only `card` opens a layer (`nonuniform` under scale="2 1" and `rotatedChild` under rotate="90deg" stay inline).
         assert_eq!(sets(&ops).len(), 1);
         assert_eq!(
             p.host().layer_mask(nonuniform),
             crate::host::lower::LOWER_DRAG_TRANSFORM
         );
 
-        // TalkBack / accessibility bounds track the live dragged button position.
+        // TalkBack / accessibility bounds track both buttons and inline text links.
         let (after_nodes, _, _) = p.access_tree();
         let after_x = after_nodes.iter().find(|n| n.view == btn_id).unwrap().rect[0];
+        let after_link_x = after_nodes.iter().find(|n| n.view == link_id).unwrap().rect[0];
         assert!(
             (after_x - (before_x + 100.)).abs() < 1.0,
             "expected shifted access x, got {before_x} -> {after_x}"
+        );
+        assert!(
+            (after_link_x - (before_link_x + 100.)).abs() < 1.0,
+            "expected shifted inline link access x, got {before_link_x} -> {after_link_x}"
         );
 
         // Dynamically gaining backdrop-filter revokes the drag layer mask immediately.
@@ -1311,12 +1314,14 @@ component App
         assert_eq!(ALIVE.with(|a| a.borrow()[0].0), drag_id);
     }
 
-    /// A kept row holding a dragged child:
-    /// - sets `UNCLIPPED` so visible overflow is not clipped at the row margin,
-    /// - keeps scrollport hit clipping when the kept row is replayed, and
-    /// - invalidates and emits `LAYER_FREE` on a no-op release.
+    /// A dragged row inside a scroller (even with a sticky sibling):
+    /// - stays out of the cached-row path while its drag layer is live,
+    /// - updates via `LAYER_BASE` past the 48-point margin without re-recording,
+    /// - keeps its scrollport clip materialized before `LAYER_REF` (cannot escape the port),
+    /// - clips drag hits to the scrollport on sibling repaints, and
+    /// - emits `LAYER_FREE` on a no-op release.
     #[test]
-    fn kept_row_drag_unclipped_scrollport_hit_clip_and_noop_release() {
+    fn drag_row_stays_uncached_past_margin_and_keeps_scrollport_clip() {
         use crate::presenter::{PainterChoice, Presenter};
         use exact_runner::Event;
         let source = r##"component App
@@ -1332,7 +1337,8 @@ component App
     column width=300 height=300
       button testId="sibling" press=bump width=60 height=20
         text note
-      scroll testId="port" width=100 height=100
+      scroll testId="port" width=100 height=120
+        box position="sticky" top=0 width=100 height=10 background-color="#cccccc"
         box testId="row" width=100 height=20 pan=drag panrelease=noop
           box testId="child" width=40 height=20 translate=`0px ${dy}px` background-color="#2266aa"
         box width=100 height=180 pointer-events="none" background-color="#eeeeee"
@@ -1351,12 +1357,8 @@ component App
         p.frame();
         let _ = FINISHED.with(|f| f.borrow_mut().take());
 
-        let row_id = p
-            .host()
-            .kernel()
-            .node_by_key(p.host().kernel().find_by_test_id("row")[0])
-            .unwrap()
-            .id;
+        let row_key = p.host().kernel().find_by_test_id("row")[0];
+        let row_id = p.host().kernel().node_by_key(row_key).unwrap().id;
         let sibling_id = p
             .host()
             .kernel()
@@ -1365,45 +1367,62 @@ component App
             .id;
         let child = p.host().kernel().find_by_test_id("child")[0];
 
-        // Drag child 90px down: partly beyond the 100px scrollport (y=20..120, child at y=110..130).
+        // First move: child stays within the 48pt margin; row leaves the kept-row cache.
         assert!(p
             .host_mut()
-            .dispatch_at(row_id, Event::Pan(0., 90.), 16.)
+            .dispatch_at(row_id, Event::Pan(0., 20.), 16.)
             .is_none());
         p.after_commit();
         p.frame();
-        let drag_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
-        // Any recorded ROW_BEGIN containing the dragged layer must carry UNCLIPPED (bit 30).
-        let mut at = 0;
-        let mut saw_unclipped = false;
-        while at < drag_ops.len() {
-            if drag_ops[at] == super::super::ROW_BEGIN
-                && drag_ops[at + 2] & super::super::UNCLIPPED != 0
-            {
-                saw_unclipped = true;
-            }
-            at = end(&drag_ops, at).unwrap();
-        }
+        let first_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert_eq!(sets(&first_ops).len(), 1);
         assert!(
-            saw_unclipped,
-            "kept row with dragged transform layer must be UNCLIPPED"
+            p.brush.retained_row_id(row_key).is_none(),
+            "dragged row must stay out of the kept-row cache"
         );
 
-        // Repaint an unrelated sibling so the kept row replays; the portion clipped
-        // beyond the scrollport (y=125) must still NOT receive a hit.
+        // Second move: push child +80px more (total dy=100, well past the 48pt margin and
+        // straddling the 120px scrollport edge at y=140: child sits at y=130..150).
         assert!(p
             .host_mut()
-            .dispatch_at(sibling_id, Event::Press, 32.)
+            .dispatch_at(row_id, Event::Pan(0., 80.), 32.)
+            .is_none());
+        p.after_commit();
+        p.frame();
+        let second_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        assert!(
+            sets(&second_ops).is_empty(),
+            "moving past 48pt margin still updates via LAYER_BASE without LAYER_SET"
+        );
+        // Verify scrollport CLIP precedes LAYER_REF in the root stream.
+        let (mut at, mut saw_clip, mut clip_before_ref) = (0, false, false);
+        while at < second_ops.len() {
+            match second_ops[at] {
+                super::super::CLIP_RRECT | super::super::CLIP_PATH => saw_clip = true,
+                LAYER_REF => clip_before_ref = saw_clip,
+                _ => {}
+            }
+            at = end(&second_ops, at).unwrap();
+        }
+        assert!(
+            clip_before_ref,
+            "scrollport clip must be materialized before LAYER_REF even with a sticky sibling"
+        );
+
+        // Repaint an unrelated sibling; visible part (y=135) hits child, clipped part (y=145) does not.
+        assert!(p
+            .host_mut()
+            .dispatch_at(sibling_id, Event::Press, 48.)
             .is_none());
         p.after_commit();
         p.frame();
         let _ = FINISHED.with(|f| f.borrow_mut().take());
         let inside_hit = p
-            .hit(20., 115.)
+            .hit(20., 135.)
             .and_then(|id| p.host().kernel().node(id))
             .map(|n| n.key);
         let outside_hit = p
-            .hit(20., 125.)
+            .hit(20., 145.)
             .and_then(|id| p.host().kernel().node(id))
             .map(|n| n.key);
         assert_eq!(
@@ -1414,21 +1433,24 @@ component App
         assert_ne!(
             outside_hit,
             Some(child),
-            "clipped part past scrollport must not hit after replay"
+            "clipped part past scrollport must not hit"
         );
 
-        // A no-op release changes no row content, yet must invalidate the kept row
-        // and emit LAYER_FREE on the next frame.
+        // No-op release frees the layer and lets the row return to the kept-row cache.
         assert!(p
             .host_mut()
-            .dispatch_at(row_id, Event::PanRelease(0., 0.), 48.)
+            .dispatch_at(row_id, Event::PanRelease(0., 0.), 64.)
             .is_none());
         p.after_commit();
         p.frame();
         let release_ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
         assert!(
             release_ops.windows(2).any(|w| w[0] == LAYER_FREE),
-            "no-op release must invalidate kept row and emit LAYER_FREE"
+            "no-op release must emit LAYER_FREE"
+        );
+        assert!(
+            p.brush.retained_row_id(row_key).is_some(),
+            "row returns to kept-row cache after drag ends"
         );
     }
 }

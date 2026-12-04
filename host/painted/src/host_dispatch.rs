@@ -160,22 +160,39 @@ impl<D: DataSource> Host<D> {
         // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
         // The checks above read the event as it is; the person's act marks it for the runner.
         let event = event.acted(self.acts.open);
-        let a = crate::traced(c"exact dispatch", || match committed {
-            Some(committed) => {
+        let a = crate::traced(c"exact dispatch", || {
+            if pan || pan_release {
+                let flag = std::sync::Arc::clone(&self.pan_state);
                 self.runner
-                    .dispatch_at_with_receipt(view, event, self.now_ms, committed)
+                    .dispatch_at_with_receipt(view, event, self.now_ms, move |ic| {
+                        if pan && matches!(ic, exact_runner::InputCommit::Committed { .. }) {
+                            flag.fetch_or(
+                                crate::host::PAN_COMMITTED,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        } else if pan_release {
+                            flag.fetch_or(
+                                crate::host::PAN_RELEASE_DONE,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        }
+                        if let Some(cb) = committed {
+                            cb(ic);
+                        }
+                    })
+            } else {
+                match committed {
+                    Some(committed) => {
+                        self.runner
+                            .dispatch_at_with_receipt(view, event, self.now_ms, committed)
+                    }
+                    None => self.runner.dispatch_at(view, event, self.now_ms),
+                }
             }
-            None => self.runner.dispatch_at(view, event, self.now_ms),
         });
-        let prev_pan = self.pan_active;
-        if pan {
-            self.pan_active = true;
-        }
+        self.pan_dispatch = pan;
         let error = self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")));
-        self.pan_active = prev_pan;
-        if pan_release {
-            self.end_drag_layers();
-        }
+        self.pan_dispatch = false;
         error
     }
 
