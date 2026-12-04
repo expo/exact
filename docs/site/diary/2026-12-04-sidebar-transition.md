@@ -20,6 +20,19 @@ task: fix sidebar and rail icon glitches when hiding and showing the docs sideba
   `-exact-layout-transition` let CSS's shortened reversal duration outrun the frame border on mid-flight reversal.
   Driving the sidebar's `left` offset with `-exact-layout-transition` keeps both on the same timing and reversal path
   without creating a stand-in surface (`dw = 0`, `dh = 0`).
+- Toggling the sidebar on a scrolled page (and at the bottom edge even at `scrollY = 0`) made `page-frame`
+  (`position="fixed"`) drop its rounded border and outer mask for the whole transition. `host/web/presence-glue.js`
+  built layout-transition stand-ins with `position: absolute; z-index: -1`: `cover()` subtracted the stand-in's
+  document offset from `page-frame`'s viewport offset (shifting the stand-in off-screen by `-scrollY`), and
+  `z-index: -1` dropped the stand-in behind the earlier route column sibling. Fixed in `host/web/presence-glue.js`
+  by keeping `position: fixed` (`left: 0; top: 0`) for fixed elements and matching the element's effective `z-index`
+  before it in tree order.
+- Between `840px` and `1385px`, `main` narrows when the sidebar opens (`dw != 0`). Running `-exact-layout-transition`
+  on `main` translated the newly wider box by its left-edge delta, pushing `main` over the TOC rail at `1280px` and
+  past the right frame edge at `1000px`. Gating `main` and `Rail` transitions behind `steady` (widths where `main`
+  keeps its full `max-width` with the sidebar open) avoids both, and adding `[data-testid=page-frame]` and
+  `[data-testid=page-layout]` rules to `tools/postbuild.ts` prevents pre-paint jump when reloading with the sidebar
+  hidden.
 
 ### Lean in
 

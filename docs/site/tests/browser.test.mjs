@@ -241,6 +241,99 @@ test('hiding and showing the sidebar keeps rail icons on-screen, avoids sidebar-
   });
 });
 
+test('toggling the sidebar keeps the page frame pinned when scrolled, avoids narrow-desktop overflow, and preserves pre-paint alignment', async () => {
+  const sampleFrame = async (page, trigger, settled) => {
+    await page.evaluate(() => {
+      window.__frameSamples = [];
+      window.__samplingFrame = true;
+      const read = () => {
+        const frame = document.querySelector('[data-testid="page-frame"]');
+        const stand = frame?.previousElementSibling?.hasAttribute('data-exiting') ? frame.previousElementSibling : null;
+        const shown = (stand?.firstElementChild ?? frame).getBoundingClientRect();
+        const main = document.querySelector('[data-testid="page"]').getBoundingClientRect();
+        const tocEl = document.querySelector('[data-testid="toc"]');
+        const toc = tocEl && tocEl.getBoundingClientRect().width > 0 ? tocEl.getBoundingClientRect() : null;
+        window.__frameSamples.push({
+          standPosition: stand ? getComputedStyle(stand).position : null,
+          standZIndex: stand ? getComputedStyle(stand).zIndex : null,
+          top: Math.round(shown.top),
+          right: Math.round(shown.right),
+          bottom: Math.round(shown.bottom),
+          mainRight: Math.round(main.right),
+          tocLeft: toc ? Math.round(toc.left) : null,
+        });
+        if (window.__samplingFrame) requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    });
+    await trigger();
+    await page.waitForFunction(settled);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => { window.__samplingFrame = false; done(); })));
+    return page.evaluate(() => window.__frameSamples);
+  };
+
+  for (const [label, viewport, scrollY] of [
+    ['scrolled-1440', { width: 1440, height: 900 }, 1200],
+    ['roomy-1280', { width: 1280, height: 900 }, 0],
+    ['narrow-1000', { width: 1000, height: 900 }, 0],
+  ]) {
+    await withPage({ viewport }, async page => {
+      await visit(page, '/start');
+      if (scrollY) await page.evaluate(y => window.scrollTo(0, y), scrollY);
+      const close = await sampleFrame(
+        page,
+        () => page.getByTestId('sidebar-hide').click(),
+        () => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56
+          && !document.querySelector('[data-testid="page-frame"]').previousElementSibling?.hasAttribute('data-exiting'),
+      );
+      const open = await sampleFrame(
+        page,
+        () => page.getByTestId('sidebar-show').click(),
+        () => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 266
+          && !document.querySelector('[data-testid="page-frame"]').previousElementSibling?.hasAttribute('data-exiting'),
+      );
+      for (const [direction, samples] of [['close', close], ['open', open]]) {
+        for (const s of samples) {
+          if (s.standPosition) expect([label, direction, s.standPosition, s.standZIndex !== '-1']).toEqual([label, direction, 'fixed', true]);
+          expect([label, direction, s.top, s.right, s.bottom]).toEqual([label, direction, 16, viewport.width - 16, viewport.height - 16]);
+          expect([label, direction, s.mainRight <= s.right]).toEqual([label, direction, true]);
+          if (s.tocLeft !== null) expect([label, direction, s.mainRight <= s.tocLeft]).toEqual([label, direction, true]);
+        }
+      }
+    });
+  }
+
+  // Reloading with the sidebar hidden paints the frame and article in their collapsed places before hydration.
+  await withPage({}, async page => {
+    await visit(page, '/start');
+    await page.getByTestId('sidebar-hide').click();
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56);
+    const release = Promise.withResolvers();
+    await page.route(/\/[A-Za-z0-9_-]+\.js$/, async route => {
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await page.goto(origin + '/start', { waitUntil: 'domcontentloaded' });
+      const prepaint = await page.evaluate(() => ({
+        booted: document.getElementById('exact-root').hasAttribute('data-boot-ms'),
+        frameLeft: Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left),
+        mainLeft: Math.round(document.querySelector('[data-testid="page"]').getBoundingClientRect().left),
+      }));
+      release.resolve();
+      await page.waitForSelector('#exact-root[data-boot-ms]');
+      const booted = await page.evaluate(() => ({
+        frameLeft: Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left),
+        mainLeft: Math.round(document.querySelector('[data-testid="page"]').getBoundingClientRect().left),
+      }));
+      expect(prepaint).toEqual({ booted: false, frameLeft: 56, mainLeft: booted.mainLeft });
+      expect(booted.frameLeft).toBe(56);
+    } finally {
+      release.resolve();
+    }
+  });
+});
+
 test("a sidebar group's chevron sits at the right end of its row, after a one-line title too", () => withPage({}, async page => {
   await visit(page, '/reference/contract-grammar');
   const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle =>
