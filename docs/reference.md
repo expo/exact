@@ -1929,6 +1929,12 @@ when assembling a Mac bundle: place helpers in `host.macos.resources` instead.
 The release signs GPU modules before baking their digests and preserves those
 signatures through packaging. iOS archives package primary and named GPU modules
 as signed frameworks; development builds keep their loose dylibs.
+A development run of an app with a GPU module records the Metal shader sources it
+compiled under `<app>/.exact/metal/`, and each Apple build compiles them for its SDK
+into the bundle's `exact-metal/`, so a fresh install does not compile them on first
+launch. A build ships what development runs drew: a shader that changed, or that runs
+on a changed OS, compiles at run time. Without Xcode's Metal toolchain the build
+warns and the shaders compile at run time.
 Combining `--device --archive out.ipa --embed` produces both the IPA and the
 embed directory without a connected phone. On iOS, `--embed` emits a complete
 App Store-ready artifact directory (`LLP 1031.000`):
