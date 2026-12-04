@@ -1840,7 +1840,9 @@ cleartext `http` reaches only a local host, and only with `app.json`'s
 `host.ios.localNetworking` set, unless ATS is off (below); a device on the local
 network the person names or the app finds is `net.fetch local-network` with
 `device.local-network purpose.<key>`, whose text is the platform's prompt on macOS
-and iOS ([recipe](recipes/local-network.md)); the app's own `http` to any other
+and iOS ([recipe](recipes/local-network.md)); `net.fetch local-network` never admits a
+cloud metadata address (169.254.169.254, its IPv4-mapped form or `[fd00:ec2::254]`);
+the app's own `http` to any other
 host, such as a server the person types in, needs each Apple platform's
 `appTransportSecurity` (`host.macos`, `host.ios`) set to
 `{ "allowsArbitraryLoads": true }`, which turns ATS off for every connection the
