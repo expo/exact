@@ -5105,7 +5105,9 @@ rendered page served at a path that is not its own, `404.html` or `index.html` a
 fallback, starts its runtime after first paint, whatever its `activate`, and draws the path asked
 for. For
 a route declared `render=request` or `cached`, the home route's too, `serve` renders the page for
-the request under Bun from the build it serves (a `cached` page kept 60 s), so it arrives with
+the request under Bun from the build it serves (a `cached` page kept 60 s, unless its render drew
+randomness or read the ambient clock: such a page is sent `no-store`, kept for no one, and
+rendered again on each request), so it arrives with
 its data; so is a miss, with 404, when the `notfound` route is declared so. A static host serves
 their shell. `serve` renders these pages in one worker thread. A promise rejection that cannot be
 traced to its page, or a thread that holds a request and says nothing for 10 s, ends that thread,
