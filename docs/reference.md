@@ -524,7 +524,7 @@ host. All three take the same command line (LLP 1101.003; `--help` lists it):
   `navigation` and `exit`) and exits. `exactViewport().update` is `"none"`.
   The exit status is 1 when the active `head`'s `status` is 404, 410 or
   503 or the runner refused something, 2 for a usage error, 124 after
-  `--timeout` (120 s by default; `0` for none), 130 or 143 on SIGINT or
+  `--timeout` (120 s by default; `0` for none; a value too large to schedule, such as `1e300`, is a usage error), 130 or 143 on SIGINT or
   SIGTERM, 141 when stdout closes; at exit every `beforeunload` hears it.
   `--color=auto` writes SGR to a terminal and plain text elsewhere;
   `always` and `never` force it.
