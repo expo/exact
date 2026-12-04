@@ -2720,6 +2720,12 @@ A check runs when the app comes to the foreground, at most once a minute,
 and every `deploy.check.interval` seconds (900 by default) while it stays
 there; never in the background. `deliveryCheck()` checks at once.
 
+A second copy of the app, started while the first runs (two launches of a Linux
+desktop app, `open -n` on a Mac), boots the update the first copy runs, over the
+same app storage. It writes nothing to the update store, so it stages, checks and
+activates no update. The first update fetches only the assets whose bytes differ
+from the binary's, and takes the rest from the binary.
+
 ## Install a development build beside the release one (variants)
 
 A variant is the app under another identity, so a development or staging build installs beside the store's
