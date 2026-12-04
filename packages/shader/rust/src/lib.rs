@@ -73,6 +73,7 @@ impl Shader {
         let message = message.to_string();
         self.report = Some(SurfaceError(format!("{}: {message}", self.arguments.src)));
         self.state.fail(message);
+        self.timeline.play(self.rate(), None);
     }
 
     fn prepare(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
@@ -226,6 +227,7 @@ impl Surface for Shader {
                 if let Some(error) = self.state.error() {
                     self.report = Some(SurfaceError(format!("{}: {error}", self.arguments.src)));
                 }
+                self.timeline.play(self.rate(), None);
             }
             Err(error) => self.fail(error),
         }

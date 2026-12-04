@@ -450,6 +450,37 @@ fn a_replacement_takes_its_rate_at_the_frame_that_adopts_it() {
 }
 
 #[test]
+fn a_reload_keeps_the_shown_pictures_rate_until_a_frame_adopts_it() {
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    let rate = |rate: f64| {
+        let mut inputs = inputs(None, &[]);
+        inputs[5] = Value::Number(rate);
+        inputs
+    };
+    let broken = "@fragment fn broken() -> @location(0) vec4f { return wrong; }";
+    for (drawn, bound, reload, reds, runs) in [
+        (rate(0.), rate(2.), broken, [0, 0], false),
+        (rate(2.), rate(0.), broken, [128, 191], true),
+        (inputs(Some("paused"), &[]), inputs(None, &[]), broken, [0, 0], false),
+        (rate(1.), rate(3.), TIME, [128, 223], true),
+    ] {
+        let mut surface = exact_shader::surface();
+        surface.bind(&drawn, None).unwrap();
+        surface.asset("test.wgsl", Ok(TIME.as_bytes()));
+        draw(&gpu, surface.as_mut(), &frame(0.));
+        surface.bind(&bound, Some(1000.)).unwrap();
+        surface.asset("test.wgsl", Ok(reload.as_bytes()));
+        for (now, red) in [2000., 2500.].into_iter().zip(reds) {
+            let (pixels, wants) = fixture::render(&gpu, surface.as_mut(), &frame(now)).unwrap();
+            near(pixels.at(8, 6), [red, 0, 0, 255]);
+            assert_eq!(wants, runs);
+        }
+    }
+}
+
+#[test]
 fn a_new_source_keeps_the_adopted_uniforms_and_clock_until_ready() {
     let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
         return;
