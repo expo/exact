@@ -3524,7 +3524,9 @@ beneath (`nav = go(nav, url)` pops to it), or, with no handler, the runner pops 
 router itself, as `nav = back(nav)` would (LLP 1115 D5). On the web the browser's
 Forward and a `link` to a declared route do the same with no handler: the runner goes
 there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
-still needs the handler. A web page reloaded on a deep route launches with the page's
+still needs the handler. A native host's Forward takes the nearest of the locations that
+Back left, as a browser's does, and adds none, whatever the handler's `go` does to a stack
+that repeats a location. A web page reloaded on a deep route launches with the page's
 earlier visits beneath it, as the runner's own `go` to each in turn leaves them, so the
 browser's Back still pops, and the app bar's steps back to the entry beneath rather than
 pushing one (games, on the wasm target, launch with the URL's chain alone). A declared but disabled
