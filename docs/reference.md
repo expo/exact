@@ -3386,7 +3386,9 @@ as the screen shows them.
 On iOS and the JS web target, `check` and `verify` count the part of
 `-exact-hit-slop` that accepts a press, even if the control's own box is off screen
 or empty. A clip cuts that region, and a front control takes the overlap.
-A `target` finding gives both the tap area and the drawn box.
+A `target` finding gives both the tap area and the drawn box. A game's web
+build, or any `--wasm` build, is the wasm target and carries no `check`: `agent web
+check` fails and names `agent ios check`.
 
 `perf <target> during "<operation>"`
 reports the work that operation caused in the named subtree. Development measurements
