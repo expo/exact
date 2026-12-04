@@ -2785,6 +2785,10 @@ names `apple`, `android` or `web` takes strings, numbers, bools and enums. No ho
 - A face parameter's `title` and `description` are its input schema's
   (`"page": { "title": "Page", "description": "The page you have read up
   to.", "type": "integer" }`); App Intents shows the same two words.
+- A face that reaches `web` needs a `tool` line whose description is not
+  blank (`intents-web-description`) and whose name is at most 128 characters
+  (`intents-web-name`), as WebMCP requires; shorten or fill the `tool` line,
+  or leave `web` out of the face's `doors`.
 - A route with no `activate=` that would wait for the reader is `idle` in
   an app with a faced tool on the web door, so the agent finds the tools
   once the page has loaded. A declared `activate` is kept.
