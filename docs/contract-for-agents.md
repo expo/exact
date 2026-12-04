@@ -420,11 +420,11 @@ compile. Shape fields, named arguments and members take any word
 ([grammar](contract-grammar.md#lexical-rules)).
 
 A `shape` also cannot take the name of a shape the compiler declares. Every app has
-`Geometry`, `Failure`, `Picked`, `Selection` and the event payloads such as
-`MouseEvent` (`type-duplicate-shape`). An app that declares `routes` also has `Router`,
-`Tab`, `Entry`, `Params` and `SharedFiles` (`type-shape-reserved`), so a shape named
-`Entry` compiles until the app gets routes. Give the app's shape a longer name, such as
-`LogEntry`.
+`Geometry`, `Failure`, `Picked`, `Selection`, `DOMRect`, the event payloads such as
+`MouseEvent` and others; the refusal (`type-duplicate-shape`) names the clash. An app
+that declares `routes` also has `Router`, `Tab`, `Entry`, `Params` and `SharedFiles`
+(`type-shape-reserved`), so a shape named `Entry` compiles until the app gets routes.
+Give the app's shape a longer name, such as `LogEntry`.
 
 `contract vocab` prints the card, what an app writes in one read (at most 12 KB: every
 function, the tags with their attributes and events, each part's call, the test steps,
