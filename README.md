@@ -10,7 +10,7 @@ Everything in Exact is built around three priorities:
 
 1. **[Agent Native](#1-agent-native)** — Built from the ground up so coding agents can build, run, see, operate, and verify real apps on every platform through one deterministic loop.
 2. **[Speed is King](#2-speed-is-king)** — 100 ms cold starts, 100 ms edit-to-present reloads, zero app JavaScript before first pixel, and a ~20 KB web runtime, held to hard budgets.
-3. **[Platform Native](#3-platform-native)** — UIKit on iOS, AppKit on macOS, and the DOM on the web. Apps use each platform's native defaults, and you can style them with web-standard CSS, SVG, Canvas, and shaders.
+3. **[No Compromises — Build Exactly What You Want](#3-no-compromises--build-exactly-what-you-want)** — Native platform controls with zero tells when you leave presentation unsaid; full creative control over layout, motion, graphics, shaders, and native platform objects whenever you want it.
 
 > [!NOTE]
 > Exact is pre-1.0 and changes daily. There is no packaged release, API stability guarantee, or backwards-compatibility layer yet — you build from a checkout of this repository.
@@ -53,7 +53,7 @@ The repository also ships **tvOS** and **watchOS** hosts, **Android TV** support
 - [Why Exact?](#why-exact)
   - [1. Agent Native](#1-agent-native)
   - [2. Speed is King](#2-speed-is-king)
-  - [3. Platform Native](#3-platform-native)
+  - [3. No Compromises — Build Exactly What You Want](#3-no-compromises--build-exactly-what-you-want)
   - [All-platform vs. cross-platform](#all-platform-vs-cross-platform)
 - [Quick start](#quick-start)
 - [The agent loop](#the-agent-loop)
@@ -95,9 +95,9 @@ How Exact hits those numbers:
 - **Pay only for what you use.** Heavy capabilities — `wgpu` GPU canvases, the Markdown editor, text-around-shapes, browser SQLite, and the optional game engine — ship as separate on-demand artifacts rather than bloating every app.
 - **Measured against real apps.** On the RealWorld ("Conduit") benchmark, Exact's web build ships 26 KB of code against React 19's 81 KB and becomes interactive ~300 ms before React SSR finishes hydrating.
 
-### 3. Platform Native
+### 3. No Compromises — Build Exactly What You Want
 
-Exact refuses the classic false choice between "looks native, can't customize" and "fully custom, feels foreign." It makes every platform first-class:
+Exact refuses the classic false choice between "looks native, can't customize" and "fully custom, feels foreign." It makes every platform first-class so you never have to settle:
 
 - **Native excellence with zero tells.** Precedence is **author → platform → default**. One test settles any dispute: *would someone who knows the platform notice?* Leave colors, type sizes, and control chrome unsaid and each host uses its real controls, bars, typography, gestures, haptics, keyboard behavior, and accessibility — UIKit on iOS, AppKit on macOS, the browser's own DOM on the web. Saying less makes an app feel completely at home.
 - **Full creative control when you want it.** When you *do* want a bespoke design, Exact gives you the full power of web-standard layout and styling (verified against Chrome), complete SVG, Canvas 2D on every host, spring physics and velocity-preserving gestures, text flowing around arbitrary shapes, custom fonts, and `wgpu` GPU shaders (Metal on Apple, WebGPU on the web).
