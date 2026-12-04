@@ -661,7 +661,9 @@ may refuse it while the caller's read still runs. Forgetting or aborting the cal
 leaves the preload running.
 
 A reply is held for ten seconds after completion, within the cache's byte limits.
-A refresh of the same request or a send to its URL drops it. Eight prefetch preloads
+A refresh of the same request or a send to its URL drops it. A read that was still
+running, queued or waiting when the refresh was asked does not store its older reply;
+it still answers its own caller. Eight prefetch preloads
 fit beside the launch's eight: a ninth evicts the oldest complete one; with eight
 in flight it starts no preload. Prefetches have no name; `exactPreload` keeps its
 usual meaning on the caller's read. These native executors hold replies
