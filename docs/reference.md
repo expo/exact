@@ -8089,6 +8089,13 @@ and supply no paths usable by `std::fs` or native SQLite.
 `exact-gpu` 0.4 carries the hook and the native `gpu_storage` export; rebuild GPU
 artifacts with the host.
 
+On Apple, a GPU module keeps a Metal pipeline archive in the app's cache directory
+(`~/Library/Caches/exact-gpu-<app hash>`; `XDG_CACHE_HOME` replaces the parent), so a
+warm launch compiles fewer pipelines. A shader change misses the archive and compiles
+normally. To preseed a matching install, put the `exact-*.bin` files in the bundle's
+`exact-pipelines/` resources, or point `EXACT_GPU_CACHE_SEED` at that directory. A seed
+is read-only and must match the device and OS build. The simulator keeps no archive.
+
 ### An authored workspace
 
 An app whose host crate does what no generated one does (its own `build.rs` or render entry, or a
