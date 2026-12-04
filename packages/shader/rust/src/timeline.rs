@@ -5,6 +5,7 @@ pub(crate) struct Timeline {
     last_ms: Option<f64>,
     elapsed_ms: f64,
     rate: f64,
+    resuming: bool,
 }
 
 #[cfg(test)]
@@ -27,6 +28,31 @@ mod tests {
         timeline.play(1., None);
         timeline.play(2., Some(70000.));
         assert_eq!(timeline.at(71000.), 5.);
+    }
+
+    #[test]
+    fn a_frame_older_than_a_paused_draw_does_not_count_the_pause() {
+        let mut timeline = Timeline::default();
+        timeline.play(1., None);
+        timeline.at(0.);
+        timeline.play(0., Some(1000.));
+        assert_eq!(timeline.at(3000.), 1.);
+        timeline.play(1., None);
+        assert_eq!(timeline.at(1500.), 1.);
+        assert_eq!(timeline.at(3000.), 1.);
+        assert_eq!(timeline.at(4000.), 2.);
+    }
+
+    #[test]
+    fn a_stamped_bind_at_the_same_rate_ends_an_unstamped_resume() {
+        let mut timeline = Timeline::default();
+        timeline.play(1., None);
+        timeline.at(0.);
+        assert_eq!(timeline.at(1000.), 1.);
+        timeline.play(0., None);
+        timeline.play(1., None);
+        timeline.play(1., Some(5000.));
+        assert_eq!(timeline.at(6000.), 2.);
     }
 
     #[test]
@@ -93,6 +119,13 @@ mod tests {
         timeline.play(1., Some(1000.));
         assert_eq!(timeline.at(999.), f64::from(f32::MAX));
         assert_eq!(timeline.at(2000.), f64::from(f32::MAX));
+        let mut rounded = Timeline::default();
+        rounded.play(f64::from(f32::MAX) * (1. - 2f64.powi(-27)), None);
+        rounded.at(0.);
+        let time = rounded.at(1000.);
+        assert!(time < f64::from(f32::MAX));
+        assert_eq!(time as f32, f32::MAX);
+        assert!(rounded.stopped());
     }
 
     #[test]
@@ -110,30 +143,35 @@ mod tests {
 
 impl Timeline {
     pub fn play(&mut self, rate: f64, at_ms: Option<f64>) {
-        if self.rate == rate {
+        if self.rate == rate && !self.resuming {
             return;
         }
-        if let Some(at) = at_ms.or(self.last_ms) {
-            self.at(at);
-        }
-        if self.rate == 0.0 && at_ms.is_none() {
+        match at_ms {
+            Some(at) => {
+                self.at(at);
+            }
             // A resting host need not draw between pause and resume.
-            self.last_ms = None;
+            None if self.rate == 0.0 => self.resuming = true,
+            None => {}
         }
         self.rate = rate;
     }
 
     pub fn at(&mut self, now_ms: f64) -> f64 {
         let last = self.last_ms.unwrap_or(now_ms);
-        let gained = self.rate * (now_ms - last);
-        if gained > 0.0 {
-            self.elapsed_ms = (self.elapsed_ms + gained).min(F32_LIMIT_MS);
+        if !self.resuming {
+            let gained = self.rate * (now_ms - last);
+            if gained > 0.0 {
+                self.elapsed_ms = (self.elapsed_ms + gained).min(F32_LIMIT_MS);
+            }
+        } else if now_ms >= last {
+            self.resuming = false;
         }
         self.last_ms = Some(now_ms.max(last));
         self.elapsed_ms / 1000.0
     }
 
     pub fn stopped(&self) -> bool {
-        self.elapsed_ms >= F32_LIMIT_MS
+        (self.elapsed_ms / 1000.0) as f32 >= f32::MAX
     }
 }
