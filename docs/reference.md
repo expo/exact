@@ -2523,6 +2523,10 @@ ships), bake production trust: with an update store (`deploy.store.ios` not
 `"0"`) each needs `EXACT_UPDATE_RECEIPT` or `EXACT_UPDATE_GENESIS=1`. A cold
 build compiles Rust and the Swift host. Cache reuse depends on the source,
 toolchain, paths and build mode; see [native CI preparation](#native-ci-preparation).
+`EXACT_BUILD_STEPS=1` prints one `exact-step <phase>` line as each phase of an iOS
+or Mac build starts: `prepare`, `cargo`, `swift`, `arms`, `modules`, `package`.
+Without a Metal toolchain, an iOS build ships SVG filters on Core Image and canvases
+on Core Graphics. `EXACT_APPLE_METAL_REQUIRED=1` makes that an error instead.
 Export compliance is the developer's answer, so a production iOS or tvOS build
 (`--release`, `--archive`, `--distribution`) writes `ITSAppUsesNonExemptEncryption`
 into Info.plist only when `EXACT_NON_EXEMPT_ENCRYPTION` is `true` or `false` in its
