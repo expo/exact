@@ -5491,7 +5491,9 @@ write (LLP 1133.007 D7, §9). The mapper receives `spawn`, `stdout` and `stderr`
 chunks, `exit`, `close`, `drain`, `ready` and `ready-timeout` in order, with
 that incarnation's handle (`write`, `end`, `kill`); a mutation writes through
 a kept handle, staged with its commit. A `write` that answers `false` hears
-`drain` once the child's stdin queue is empty, as Node's does. `exactRestart`
+`drain` once the child's stdin queue is empty, as Node's does. A write to a child
+that closed its stdin is dropped (`EPIPE`), not held, so the queue never grows past
+its 1 MiB limit and a `write` that answered `false` still hears `drain`. `exactRestart`
 and `exactReady` keep a service alive and say when it serves. Only a person's
 input or the app's own code starts, writes to, ends or signals a child (the
 package declares those names `"origin": "app"`, as a module declares its
