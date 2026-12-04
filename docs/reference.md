@@ -5553,6 +5553,11 @@ control transfer whose length or data is over 65,535 bytes. It refuses a bulk tr
 over what usbfs takes (`usbcore.usbfs_memory_mb`, 16 MB unless set). A length that is
 not a whole non-negative number is also `TypeError`.
 
+On Linux and macOS a USB record and an opened connection answer the device's active
+`configuration`, and none while the device is unconfigured (0 reads as none). Select a
+configuration only when none is active. On Linux a record's USB specification version
+is read as the device reports it, such as 2.10.
+
 ### Apple Health
 
 Exact has no Health API: the app's own Swift module (LLP 1067) calls
