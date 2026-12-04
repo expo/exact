@@ -529,6 +529,11 @@ public final class ExactLaunch: NSObject {
             return ExactJournal.shared.loadEnded(s.module, nil)
         }
         ExactJournal.shared.attach(service)
+        #if os(iOS)
+        // Loaded after the app left the foreground (it went during startup): the replayed
+        // `background` event sends without the background task that `background()` holds.
+        if UIApplication.shared.applicationState == .background { service.background() }
+        #endif
     }
 
     private func stopWatching() {

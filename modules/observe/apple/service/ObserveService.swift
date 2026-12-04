@@ -304,11 +304,16 @@ final class ObserveService {
         let base = (config["endpoint"] as? String ?? "https://o.expo.dev").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         gate.after = nil
         sending = true
+        let from = (store.cursor("metrics"), store.cursor("logs"))
         send("metrics", url: "\(base)/\(project)/v1/metrics", limit: ObserveWire.chunk) { [self] in
             send("logs", url: "\(base)/\(project)/v1/logs", limit: ObserveWire.chunk) { [self] in
                 sending = false
                 if only != nil { skipToFeedback() }
                 if store.cursor("metrics") < store.maxId("metrics") || store.cursor("logs") < store.maxId("logs") {
+                    // A background task that joined this pass waits for rows stored during it,
+                    // while a pass still sends something.
+                    let moved = (store.cursor("metrics"), store.cursor("logs")) != from
+                    if !finished.isEmpty && gate.after == nil && moved { return dispatch() }
                     scheduleDispatch(after: gate.after?.timeIntervalSinceNow ?? 5)
                 }
                 finish()
