@@ -39,8 +39,71 @@ mod tests {
         assert_eq!(timeline.at(3000.), 1.);
         timeline.play(1., None);
         assert_eq!(timeline.at(1500.), 1.);
-        assert_eq!(timeline.at(3000.), 1.);
-        assert_eq!(timeline.at(4000.), 2.);
+        assert_eq!(timeline.at(4000.), 1.);
+        assert_eq!(timeline.at(5000.), 2.);
+    }
+
+    #[test]
+    fn a_stamp_that_keeps_the_rate_is_a_moment_the_clock_has_reached() {
+        let mut running = Timeline::default();
+        running.play(1., None);
+        running.at(0.);
+        running.play(1., Some(3000.));
+        running.play(0., Some(500.));
+        assert_eq!(running.at(4000.), 3.);
+        let mut paused = Timeline::default();
+        paused.play(1., None);
+        paused.at(0.);
+        paused.play(0., Some(1000.));
+        paused.play(0., Some(3000.));
+        paused.play(1., None);
+        assert_eq!(paused.at(2000.), 1.);
+        assert_eq!(paused.at(3500.), 1.);
+        assert_eq!(paused.at(4500.), 2.);
+    }
+
+    #[test]
+    fn no_order_of_frames_and_binds_adds_time_its_rates_do_not_allow() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = |bound: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % bound
+        };
+        for _ in 0..20_000 {
+            let mut timeline = Timeline::default();
+            let (mut reached, mut rate, mut allowed_ms) = (None::<f64>, 0., 0.);
+            let (mut clock, mut shown, mut log) = (0., 0., Vec::new());
+            for _ in 0..12 {
+                clock += next(4) as f64 * 250.;
+                let time = (clock - (next(3) * next(5)) as f64 * 250.).max(0.);
+                let to = [0., 0., 0.5, 1., 2.][next(5) as usize];
+                let event = next(4);
+                if event != 0 {
+                    allowed_ms += rate * (time - reached.unwrap_or(time)).max(0.);
+                    reached = Some(reached.map_or(time, |reached: f64| reached.max(time)));
+                }
+                match event {
+                    0 => {
+                        log.push(format!("play {to}"));
+                        timeline.play(to, None);
+                        rate = to;
+                    }
+                    1 => {
+                        log.push(format!("play {to} at {time}"));
+                        timeline.play(to, Some(time));
+                        rate = to;
+                    }
+                    _ => {
+                        log.push(format!("frame {time}"));
+                        let now = timeline.at(time);
+                        assert!(now >= shown && now <= allowed_ms / 1000., "{now}: {log:?}");
+                        shown = now;
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -73,14 +136,18 @@ mod tests {
     }
 
     #[test]
-    fn a_time_that_is_not_finite_is_no_frame() {
-        for first in [f64::NAN, f64::INFINITY] {
+    fn a_time_that_is_not_finite_is_no_frame_and_no_stamp() {
+        for time in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut timeline = Timeline::default();
-            assert_eq!(timeline.at(first), 0.);
+            assert_eq!(timeline.at(time), 0.);
             timeline.play(1., None);
-            assert_eq!(timeline.at(1000.), 0., "{first}");
-            assert_eq!(timeline.at(first), 0., "{first}");
-            assert_eq!(timeline.at(2000.), 1., "{first}");
+            assert_eq!(timeline.at(1000.), 0., "{time}");
+            assert_eq!(timeline.at(time), 0., "{time}");
+            assert_eq!(timeline.at(2000.), 1., "{time}");
+            timeline.play(0., Some(2000.));
+            timeline.play(1., Some(time));
+            assert_eq!(timeline.at(5000.), 1., "{time}");
+            assert_eq!(timeline.at(5500.), 1.5, "{time}");
         }
     }
 
@@ -172,13 +239,13 @@ mod tests {
 
 impl Timeline {
     pub fn play(&mut self, rate: f64, at_ms: Option<f64>) {
-        if let Some(at) = at_ms {
-            if self.rate != rate || self.resuming {
+        match at_ms.filter(|at| at.is_finite()) {
+            Some(at) => {
                 self.at(at);
             }
-        } else if self.rate == 0.0 {
             // A resting host need not draw between pause and resume.
-            self.resuming = true;
+            None if self.rate == 0.0 => self.resuming = true,
+            None => {}
         }
         self.resuming &= rate != 0.0;
         self.rate = rate;
@@ -188,10 +255,12 @@ impl Timeline {
         if now_ms.is_finite() {
             let last = self.last_ms.unwrap_or(now_ms);
             let gained = self.rate * (now_ms - last);
-            if self.resuming {
+            if !self.resuming {
+                if gained > 0.0 {
+                    self.elapsed_ms = (self.elapsed_ms + gained).min(F32_LIMIT_MS);
+                }
+            } else if now_ms >= last {
                 self.resuming = false;
-            } else if gained > 0.0 {
-                self.elapsed_ms = (self.elapsed_ms + gained).min(F32_LIMIT_MS);
             }
             self.last_ms = Some(now_ms.max(last));
         }
