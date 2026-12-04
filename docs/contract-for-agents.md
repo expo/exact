@@ -437,7 +437,10 @@ test; `docs/card.md` is the same text, checked in); `contract vocab --all` lists
 property and standard function the compiler accepts, with each property's value kind and
 default and each function's signature; `contract vocab <name>` answers for one (a function's rules and
 an example too: `contract vocab formatDate`), or says what to write instead
-(`contract vocab sort`). Check there before guessing at CSS or a function.
+(`contract vocab sort`). For an enum property `contract vocab` lists the keywords the
+compiler admits and names those it refuses (`; refused: …` in text, `refused` in `--json`);
+`--json` carries each row's keywords as `values`, `buttonStyle`'s too. Check there before
+guessing at CSS or a function.
 
 ## Values, expressions, and functions
 
