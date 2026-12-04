@@ -3673,7 +3673,10 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   without pressing (Left/Right, mirrored in RTL, or Up/Down with
   `aria-orientation="vertical"`), with Home/End reaching its ends. A `role="menu"`
   painted in the page moves by Up/Down and Home/End among its buttons, links
-  and `menuitem`s without pressing, and each item stays a Tab stop.
+  and `menuitem`s without pressing, and each item stays a Tab stop. On the painted
+  hosts, a link in a line of text (an `a[href]`, which lowers with no role) takes
+  focus as on the web: the menu's arrows reach it, Tab stops on it, and Enter
+  follows it.
 - **Claiming a key.** An action run by a `key` event that calls the host
   command `preventDefault()` is the handler's `event.preventDefault()`: that
   default does not happen. Ancestors' handlers still hear the key, as they do
