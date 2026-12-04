@@ -7386,7 +7386,11 @@ Set `host.macos.layoutDirection: "rtl"` in `app.json` to mirror the whole window
 including the split view, toolbar and sidebar, even with an English table.
 Omission or `"auto"` keeps AppKit's direction; a launch argument naming either
 `AppleTextDirection` or `NSForceRightToLeftWritingDirection` takes precedence.
-Elsewhere the direction is the table's. A `direction` you write
+Elsewhere the direction is the table's. On iOS a language change also turns the
+navigation bar's Back, the tab bar's order and each sheet Exact presents with the
+document's direction, and builds a grouped list again where its direction turned,
+keeping its scroll. The embedder's window and other sessions keep their own
+direction. A `direction` you write
 wins on every host. `language.dir` is the layout direction: on the Mac, text
 under no written `direction` takes each paragraph's base direction from its
 first letter, as an `NSTextField` does, so an Arabic sentence in a left-to-right
