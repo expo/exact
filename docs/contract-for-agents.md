@@ -6087,7 +6087,9 @@ The agent's clock still seeks these animations; taking the clock returns
 transitions to the engine.
 
 As in CSS, a `transition` or `animation` value's units, keywords and function
-names read in any ASCII case (`0.3S EASE` is `0.3s ease`), its numbers are CSS's
+names read in any ASCII case (`0.3S EASE` is `0.3s ease`), as do a `keyframes`
+declaration's `from` and `to` selectors, units and keywords (`FROM opacity=0`);
+the value's numbers are CSS's
 (`1.s` and `infs` are no times), and a keyframes name keeps its case: in
 `animation="Spin 1s EASE"` the name is `Spin` and `EASE` is the easing.
 
