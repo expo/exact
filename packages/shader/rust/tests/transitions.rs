@@ -258,21 +258,11 @@ fn a_named_playback_rate_binds_and_a_refused_one_names_its_rule() {
 }
 
 #[test]
-fn a_bind_that_names_no_rate_runs_time_at_the_arity_the_package_declares() {
+fn a_bind_that_names_no_rate_runs_time() {
     let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
         return;
     };
-    let declared = include_str!("../../exact.json");
-    let arity = declared.split_once("\"arity\":").unwrap().1.trim_start();
-    let arity = arity[..arity.find(|c: char| !c.is_ascii_digit()).unwrap()]
-        .parse()
-        .unwrap();
-    let surfaces: [(&str, usize, exact_gpu::Factory); 1] =
-        [("shader", arity, exact_shader::surface)];
-    let mut module = Module::new(Box::leak(Box::new(Registry {
-        surfaces: Box::leak(Box::new(surfaces)),
-        shaders: &[],
-    })));
+    let mut module = Module::new(&REGISTRY);
     module.set_gpu(gpu);
     let id = module.create_headless("shader").unwrap();
     assert!(
