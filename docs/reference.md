@@ -3907,6 +3907,10 @@ links unused code: adding `sqlite.open` changes the compatibility identity and
 requires a new binary, even when SQLite was linked. Development builds and
 builds with unknown grants keep it. The bake refuses SQL grants that exceed
 the linked composition with `Unlinked("sqlite")`.
+A native app crate whose manifest names a native host but not `ibex2-sqlite`
+(one written before native apps selected SQLite) is refused when its entry
+builds. The message names the manifest. Run `bun exact.mjs update` in the app to
+add the dependency. Do not use `cargo add`: the crate is Exact's vendored copy.
 
 The host sets a database's options (foreign keys on, temporary data in memory),
 and app SQL may not change them or reach another file. `ATTACH`, virtual tables,
