@@ -3944,7 +3944,10 @@ button as Space does, before a dialog's default button, as Chromium presses a fo
 `<button>` on Enter. The web does that already, and other hosts ignore the property.
 A `tabindex` you write wins either way: `0` or more is always a stop, a negative one never. A button that
 `focus(id)` or `autofocus` reached while it is no stop still goes on to the next stop
-with Tab, and back to the one before with Shift-Tab. Under the agent the setting is the
+with Tab, and back to the one before with Shift-Tab. On the Mac, Tab and Shift-Tab after a
+fragment navigation start at the fragment's target, as HTML's sequential focus navigation
+starting point does. A fragment navigation leaves focus that is in a text control, in
+another session or in the containing app where it is. Under the agent the setting is the
 drive's, off unless it says `prefer keyboard-navigation true` (`state.focus.keyboardNavigation`
 reads it); a `type <id> key Tab` after that walks every control.
 
