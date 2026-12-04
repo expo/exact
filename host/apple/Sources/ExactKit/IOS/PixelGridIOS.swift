@@ -184,7 +184,7 @@ extension Presenter {
         v.grid = place
         // A frame is set untransformed (UIKit's `frame` is undefined
         // under a transform); the presentation goes back on after.
-        v.transform = .identity
+        if v.transform != .identity { v.transform = .identity }
         // A box that does not scroll is drawn past its frame by its reach (LLP 1123 D13)
         let reached = v.reached(place)
         let framed = reached?.frame ?? v.unreachedFrame(at: place)
@@ -192,6 +192,10 @@ extension Presenter {
             natives.resize(v) { v.frame = framed }
         } else if v.frame != framed {
             v.frame = framed
+        }
+        if v.kind == "image" {
+            v.hasPresenterFrame = true
+            if v.hasLayoutBox, v.bounds.width <= 0 || v.bounds.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
         }
         if let origin = reached?.origin ?? (v.reach != .zero && v.scrollView == nil ? .zero : nil), v.bounds.origin != origin { v.bounds.origin = origin }
         v.textRasterGeometryChanged()

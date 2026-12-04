@@ -88,6 +88,7 @@ final class NodeAside {
     package var fitContentHeight: CGFloat?
     var image: UIImage?
     var raster: (any ImageLease)?
+    package var displayedSource: String?
     package var imageLayer: CALayer?
     package var imageSource: String?
     package var loadGeneration = 0
@@ -112,6 +113,8 @@ final class NodePaintExtras {
     var shadowCaster: ShadowCaster?
     /// Inset `box-shadow`s (LLP 1077 D4).
     var insetCaster: InsetShadowCaster?
+    /// Whether this node owns an attached SVG scene root (`SvgLink.rootName`).
+    var hasSvgScene = false
 }
 
 final class NodeExtras {
@@ -358,6 +361,7 @@ extension NodeView {
         get { aside?.raster }
         set {
             if newValue != nil || aside != nil { asideMade.raster = newValue }
+            if newValue == nil { aside?.displayedSource = nil; presenter?.session?.rasters?.rasterCleared(id) }
             if newValue == nil, let l = imageLayer { l.removeFromSuperlayer(); imageLayer = nil }
             // An extension's mirror shows the picture as well (`placeMirror`)
             if newValue == nil { (boxExtension?.view as? ExtensionView)?.dropPicture() }
@@ -369,6 +373,7 @@ extension NodeView {
     /// An image's pixels as a sublayer's contents (`applyImageLayer`).
     package var imageLayer: CALayer? { get { aside?.imageLayer } set { if newValue != nil || aside != nil { asideMade.imageLayer = newValue } } }
     package var imageSource: String? { get { aside?.imageSource } set { if newValue != nil || aside != nil { asideMade.imageSource = newValue } } }
+    package var displayedSource: String? { get { aside?.displayedSource } set { if newValue != nil || aside != nil { asideMade.displayedSource = newValue } } }
     package var loadGeneration: Int { get { aside?.loadGeneration ?? 0 } set { if newValue != 0 || aside != nil { asideMade.loadGeneration = newValue } } }
     var paintGhosts: Int { get { aside?.paintGhosts ?? 0 } set { if newValue != 0 || aside != nil { asideMade.paintGhosts = newValue } } }
     var ghostParent: NodeView? { get { aside?.ghostParent } set { if newValue != nil || aside != nil { asideMade.ghostParent = newValue } } }
@@ -403,6 +408,7 @@ extension NodeView {
     var aimedGradient: AimedGradient? { get { paintExtras?.aimedGradient } set { if newValue != nil || paintExtras != nil { paintMore.aimedGradient = newValue } } }
     var shadowCaster: ShadowCaster? { get { paintExtras?.shadowCaster } set { if newValue != nil || paintExtras != nil { paintMore.shadowCaster = newValue } } }
     var insetCaster: InsetShadowCaster? { get { paintExtras?.insetCaster } set { if newValue != nil || paintExtras != nil { paintMore.insetCaster = newValue } } }
+    package var hasSvgScene: Bool { get { paintExtras?.hasSvgScene ?? false } set { if newValue || paintExtras != nil { paintMore.hasSvgScene = newValue } } }
     package var clipBox: PlainView? { get { extras?.clipBox } set { if newValue != nil || extras != nil { more.clipBox = newValue } } }
     var layoutOffset: CGPoint { get { extras?.layoutOffset ?? .zero } set { if newValue != .zero || extras != nil { more.layoutOffset = newValue } } }
     package var stickyOffset: CGPoint { get { extras?.stickyOffset ?? .zero } set { if newValue != .zero || extras != nil { more.stickyOffset = newValue } } }
