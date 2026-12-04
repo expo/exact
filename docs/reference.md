@@ -7968,6 +7968,14 @@ inputs even when their RGBA is unchanged. A straight linear-sRGB working
 texture can use the input directly. For transparency leave `Surface::opaque()`
 false. On an opaque-only target the helper writes straight colour at full alpha.
 
+`Surface::color_space()` requests `ColorSpace::Srgb` (the default) or
+`ColorSpace::DisplayP3` for an SDR target. The host grants P3 only when the target
+advertises it, and falls back to sRGB otherwise. `Surface::color_space_granted(space)`
+reports the granted primaries after `device_ready` and before drawing, also on
+reattachment, device restoration and a GPU tier change. Choose shader output from the
+grant, not the request. Offscreen and Android hardware-buffer targets and every native
+readback report sRGB. A granted `high_dynamic_range()` request keeps extended sRGB.
+
 The opaque board matched its sibling in light, dark and after an ancestor pin
 changed on macOS Metal, Chrome WebGPU, the iOS 27.2 simulator, the painted
 Linux host running on macOS and Android API 35 and 36 emulators.
