@@ -57,7 +57,8 @@ What to know:
 
 - **The first frame.** A kept value of the state's type replaces the declared one.
   A missing value keeps the declared one, and so does a value of another shape
-  (the state's type changed since it was kept); `logs` names that one.
+  (the state's type changed since it was kept) or an enum member the app no
+  longer declares; `logs` names that one.
 - **Where.** The page's `localStorage`, Apple's `UserDefaults`, or a Linux file.
   Renaming the state forgets its value.
 - **Only small settings.** A number, string or bool, or an option or list of one,
