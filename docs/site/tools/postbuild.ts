@@ -221,8 +221,10 @@ writeFileSync(
 );
 
 const contentNamed = new Set(Object.values(JSON.parse(readFileSync(join(DIST, 'routes.json'), 'utf8')).files as Record<string, string>));
-const rootFilesNotContentNamed = readdirSync(DIST).filter(f => /\.(js|css)$/.test(f) && !contentNamed.has(f));
-if (rootFilesNotContentNamed.length) throw new Error(`_headers caches every root .js and .css file as immutable, and routes.json does not list ${rootFilesNotContentNamed.join(', ')} as named by its content`);
+const unhashedCachedAssets = readdirSync(DIST, { recursive: true, encoding: 'utf8' })
+  .map(f => f.split('\\').join('/'))
+  .filter(f => /\.(js|css)$/.test(f) && !f.startsWith('assets/') && !contentNamed.has(f));
+if (unhashedCachedAssets.length) throw new Error(`_headers caches every .js and .css file outside /assets/ as immutable, and routes.json does not list ${unhashedCachedAssets.join(', ')} as named by its content`);
 const CACHE_CONTENT_NAMED = '  Cache-Control: public, max-age=31536000, immutable';
 
 writeFileSync(
