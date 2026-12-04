@@ -3212,6 +3212,10 @@ On the web, a menu that a pointer opens highlights no row until the pointer or a
 moves to one, as on the Mac and iOS (a row with no button style, or any row under forced
 colours, shows the browser's focus ring at once); a menu that a key opens highlights its first row.
 
+On the web, a `button` or `a[href]` row of a `role="menu"` with no role of its own
+takes the role `menuitem`, as the rows of NSMenu and UIMenu are menu items. A role
+you write on the row replaces it, and the agent's tree does not show the host's role.
+
 On macOS, iOS and the web, an action can call `showModal(id)` or `close(id)`
 for a `dialog`. macOS and the web follow the invoker's modal focus path. On
 iOS a confirmation opens as an alert. Bare `close()` closes the window.
