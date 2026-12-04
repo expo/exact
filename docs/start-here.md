@@ -48,7 +48,10 @@ bun exact.mjs pattern      # lists the starters; `pattern <name>` writes one; so
 bun exact.mjs ios --prebuild  # the first iOS build: ten to fifteen minutes, in the background; it names iOS in app.json
 ```
 
-`new` also takes `--name Groceries --bundle-id com.yourcompany.groceries --with ios,android`. The folder's name is lowercase with hyphens, without a `-web`, `-apple`, `-linux` or `-gpu` suffix.
+`new` also takes `--name Groceries --bundle-id com.yourcompany.groceries --with ios,android`.
+A repeated `--with` adds its platforms. A second `--name`, `--bundle-id` or `--port` is
+refused, as each takes one value.
+The folder's name is lowercase with hyphens, without a `-web`, `-apple`, `-linux` or `-gpu` suffix.
 For an SDK-named folder such as `exact`, `--name Everbloom` supplies the crate prefix `everbloom`;
 a prefix that still collides gains `-app`. The prefix stays in `package.json`'s `name` across
 updates and directory renames. Authored host crates keep their own names.
