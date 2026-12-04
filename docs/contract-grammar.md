@@ -703,7 +703,8 @@ expanded in place: the callee's statements run where the call stands, in the
 caller's one commit, reading the state the action started with. Its arguments
 complete the callee's parameters after any curried where it was bound; no event
 payload is appended. A call gives no value (`type-call-value`), passes no action
-as an argument (`type-call-action-arg`), and never recurses, directly or through
+as an argument (`type-call-action-arg`; an alias of an action is refused too, and a list
+or option that holds an action is `type-action-held`), and never recurses, directly or through
 other actions (`syntax-call-cycle`). An action whose calls would expand past
 1,024 statements is `syntax-call-size`. `let` is recognized as the
 local-declaration statement when followed by a name; a writable slot named `let`
