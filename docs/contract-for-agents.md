@@ -8274,6 +8274,11 @@ so it differs between hosts and runs. On Linux, Windows and Android a tap on a d
 or time control holds its picker the same way, by the control's kind: `type @date
 2026-10-23`, `type @time 09:30`, `tap @date clear`, `tap @date cancel`.
 
+Under the driver, with `device.geolocation`, an `@exact/geolocation` request for precise
+location while the status is approximate waits on a `precision` ticket: `tap @t allow`,
+`deny` or `cancel`. With only `device.geolocation-approximate` the request offers no
+`precision` ticket and returns the approximate status.
+
 Authored tests are a smaller language over that API:
 
 ```contract-test
