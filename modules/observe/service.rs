@@ -173,7 +173,6 @@ pub fn launch(ctx: LaunchContext) {
 /// The log name of `Observe.reportFeedback`, which is sent out of the sample too.
 const FEEDBACK: &str = "expo.feedback";
 
-/// Observe's custom-event validation, copied from expo-app-metrics (`LogEvents`).
 /// When a startup metric ended: the event's `wall` less the time from the metric's end
 /// mark to `reported`, the mark at which the host recorded the event. Each metric then
 /// sits at its own place in a session's timeline, as expo-observe's do.
@@ -191,16 +190,24 @@ fn startup_time(marks: &Value, name: &str, wall: f64) -> f64 {
     }
 }
 
+/// Observe's custom-event validation, copied from expo-app-metrics (`LogEvents`).
 mod rules {
     use super::*;
 
-    /// A UUID in its 8-4-4-4-12 hex form, as Observe's ingest requires of an id.
+    /// A UUID as Observe's ingest accepts one, in any case: 8-4-4-4-12 hex digits with
+    /// version 1 to 8 and the RFC 9562 variant, or the nil or max UUID.
     pub fn uuid(s: &str) -> bool {
-        s.len() == 36
-            && s.char_indices().all(|(i, c)| match i {
-                8 | 13 | 18 | 23 => c == '-',
+        let s = s.to_ascii_lowercase();
+        let b = s.as_bytes();
+        let shaped = b.len() == 36
+            && b.iter().enumerate().all(|(i, c)| match i {
+                8 | 13 | 18 | 23 => *c == b'-',
                 _ => c.is_ascii_hexdigit(),
-            })
+            });
+        shaped
+            && ((b'1'..=b'8').contains(&b[14]) && b"89ab".contains(&b[19])
+                || s == "00000000-0000-0000-0000-000000000000"
+                || s == "ffffffff-ffff-ffff-ffff-ffffffffffff")
     }
 
     pub fn name(raw: &str) -> Option<String> {
@@ -874,9 +881,11 @@ impl Service {
                 continue;
             };
             if !self.sessions.contains_key(crashed) {
-                // The device's metadata is this process's; the build's is the record's.
+                // The device's metadata is this process's; the build's is the record's,
+                // which has no EAS build id when the build that crashed had none.
                 let mut meta = self.sessions[&self.session]["meta"].clone();
                 if let (Some(meta), Some(build)) = (meta.as_object_mut(), o["meta"].as_object()) {
+                    meta.remove("easBuildId");
                     meta.extend(build.clone());
                 }
                 self.sessions.insert(

@@ -26,6 +26,16 @@ enum ObserveWire {
 
     static func nanos(_ seconds: Double) -> UInt64 { UInt64((seconds * 1000).rounded()) * 1_000_000 }
 
+    /// A UUID as Observe's ingest accepts one, in any case: version 1 to 8 and the RFC 9562
+    /// variant, or the nil or max UUID (`service.rs` `rules::uuid`).
+    static func ingestUUID(_ s: String) -> Bool {
+        let s = s.lowercased()
+        if s == "00000000-0000-0000-0000-000000000000" || s == "ffffffff-ffff-ffff-ffff-ffffffffffff" { return true }
+        guard UUID(uuidString: s) != nil else { return false }
+        let c = Array(s)
+        return ("1"..."8").contains(c[14]) && "89ab".contains(c[19])
+    }
+
     static func stringAttr(_ key: String, _ value: String) -> [String: Any] {
         ["key": key, "value": ["stringValue": value]]
     }
@@ -63,8 +73,8 @@ enum ObserveWire {
         a.append(stringAttr("expo.eas_client.id", clientId))
         s("service.name", "appIdentifier"); s("service.version", "appVersion")
         s("expo.app.name", "appName"); s("expo.app.build_number", "appBuildNumber")
-        // Observe drops a whole resource whose build id is not a UUID.
-        if let id = meta["easBuildId"] as? String, UUID(uuidString: id) != nil { a.append(stringAttr("expo.eas_build.id", id)) }
+        // Observe drops a whole resource whose build id it does not accept.
+        if let id = meta["easBuildId"] as? String, ingestUUID(id) { a.append(stringAttr("expo.eas_build.id", id)) }
         s("expo.environment", "environment")
         return ["attributes": a]
     }

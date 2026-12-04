@@ -418,7 +418,12 @@ final class ObserveService {
         ]
         #if os(iOS)
         m["osName"] = "iOS"
+        #if targetEnvironment(simulator)
+        // As expo-observe names a simulator.
+        m["deviceName"] = "\(UIDevice.current.model) (Simulator)"
+        #else
         m["deviceName"] = UIDevice.current.model
+        #endif
         #else
         m["osName"] = "macOS"
         m["deviceName"] = "Mac"

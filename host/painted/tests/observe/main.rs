@@ -68,8 +68,13 @@ mod android {
         );
     }
 
+    /// `EXACT_EAS_BUILD_ID` is process-wide: the tests that set it take turns.
+    static EAS_BUILD_ID: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    const BUILD_ID: &str = "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10";
+
     #[test]
     fn an_eas_build_id_is_sent_only_as_a_uuid() {
+        let _env = EAS_BUILD_ID.lock().unwrap_or_else(|e| e.into_inner());
         let dir = crate::TestDir::new("observe-android-eas-build");
         let service = Service::new(
             Map::new(),
@@ -90,12 +95,41 @@ mod android {
                 .find(|a| a["key"] == "expo.eas_build.id")
                 .map(|a| a["value"]["stringValue"].clone())
         };
-        let id = "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10";
-        assert_eq!(build_id(id), Some(json!(id)));
+        assert_eq!(build_id(BUILD_ID), Some(json!(BUILD_ID)));
         assert_eq!(
-            build_id("local-build"),
+            build_id(&BUILD_ID.to_uppercase()),
+            Some(json!(BUILD_ID.to_uppercase()))
+        );
+        // Observe would drop the resource: not a UUID, and one whose variant is not RFC 9562's.
+        assert_eq!(build_id("local-build"), None);
+        assert_eq!(build_id("0b4c5a1e-3f0d-4c62-0d1a-7e2f8b6c4d10"), None);
+    }
+
+    #[test]
+    fn a_crash_keeps_its_own_builds_eas_build_id() {
+        let _env = EAS_BUILD_ID.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::TestDir::new("observe-android-crash-eas-build");
+        let app = json!({ "id": "com.example.app" });
+        let record = json!({
+            "session": "crashed", "sessionStart": 1.0, "time": 2.0, "type": "panic", "message": "boom",
+            "meta": build_meta(&app, &json!({}), false),
+        });
+        std::fs::write(dir.join("pending-crashed.json"), record.to_string()).unwrap();
+        std::env::set_var("EXACT_EAS_BUILD_ID", BUILD_ID);
+        let s = Service::new(
+            Map::new(),
+            &app,
+            false,
+            dir.to_path_buf(),
+            "next".into(),
+            3.0,
+        );
+        std::env::remove_var("EXACT_EAS_BUILD_ID");
+        assert_eq!(s.sessions["next"]["meta"]["easBuildId"], BUILD_ID);
+        assert_eq!(
+            s.sessions["crashed"]["meta"].get("easBuildId"),
             None,
-            "Observe would drop the resource"
+            "the build that crashed had none"
         );
     }
 

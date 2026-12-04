@@ -319,6 +319,10 @@ mod tests {
         }
         assert_eq!(marks.report()["tti"], "settled");
         assert!(marks.take_done());
+        assert!(
+            marks.reported_at >= marks.interactive,
+            "`reported` is when TTI was taken"
+        );
         assert!(!marks.take_done());
         assert_eq!(marks.timeout_ms(), None);
 
