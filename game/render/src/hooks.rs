@@ -255,9 +255,9 @@ pub struct FrameView<'a> {
     pub depth_format: wgpu::TextureFormat,
     /// Geometry pipeline sample count. Fullscreen post uses one sample.
     pub sample_count: u32,
-    /// Active quality rung (`Rung::level`: `Game::quality` resolved against the
-    /// device tier, or `GpuTier::High` without one), not the raw device tier.
-    pub tier: exact_gpu::GpuTier,
+    /// The quality rung this frame draws at (`quality::Rung::level`): `Game::quality`
+    /// resolved against the device's tier, `High` until a binding resolves it.
+    pub rung: exact_gpu::GpuTier,
     pub(crate) poses: &'a Poses,
 }
 impl FrameView<'_> {

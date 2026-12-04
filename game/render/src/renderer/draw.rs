@@ -196,7 +196,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             color_format: wgpu::TextureFormat::Rgba16Float,
             depth_format: wgpu::TextureFormat::Depth32Float,
             sample_count: self.pipelines.samples,
-            tier: self.tier,
+            rung: self.rung,
             poses,
         };
         let mut times = [None; 6];

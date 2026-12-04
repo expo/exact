@@ -76,7 +76,7 @@ impl Hooks for StageTierRecorder {
         view: &FrameView<'_>,
         _: &RenderWorld<'_>,
     ) -> Result<(), crate::RenderError> {
-        self.stages[0] = Some(view.tier);
+        self.stages[0] = Some(view.rung);
         self.pixels = view.pixels;
         self.capacity = view.capacity;
         self.saw_cache = Some(gpu.pipeline_cache().is_some());
@@ -162,7 +162,7 @@ impl Hooks for StageTierRecorder {
         _: &mut wgpu::CommandEncoder,
         view: &FrameView<'_>,
     ) -> Result<(), crate::RenderError> {
-        self.stages[1] = Some(view.tier);
+        self.stages[1] = Some(view.rung);
         if self.fail_compute {
             return Err(crate::RenderError::Scene("injected compute failure".into()));
         }
@@ -174,7 +174,7 @@ impl Hooks for StageTierRecorder {
         _: &mut wgpu::RenderPass<'_>,
         view: &FrameView<'_>,
     ) -> Result<(), crate::RenderError> {
-        self.stages[2] = Some(view.tier);
+        self.stages[2] = Some(view.rung);
         Ok(())
     }
 
@@ -183,7 +183,7 @@ impl Hooks for StageTierRecorder {
         _: &mut wgpu::RenderPass<'_>,
         view: &FrameView<'_>,
     ) -> Result<(), crate::RenderError> {
-        self.stages[3] = Some(view.tier);
+        self.stages[3] = Some(view.rung);
         Ok(())
     }
 
@@ -193,7 +193,7 @@ impl Hooks for StageTierRecorder {
         _: &SceneCopy<'_>,
         view: &FrameView<'_>,
     ) -> Result<(), crate::RenderError> {
-        self.stages[4] = Some(view.tier);
+        self.stages[4] = Some(view.rung);
         Ok(())
     }
 
@@ -203,7 +203,7 @@ impl Hooks for StageTierRecorder {
         inputs: &PostInputs<'_>,
         view: &FrameView<'_>,
     ) -> Result<(), crate::RenderError> {
-        self.stages[5] = Some(view.tier);
+        self.stages[5] = Some(view.rung);
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("hook post clear"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -227,7 +227,7 @@ impl Hooks for StageTierRecorder {
 }
 
 #[test]
-fn frame_view_exposes_resolved_tier_across_stages_retier_look_and_default() {
+fn frame_view_exposes_resolved_rung_across_stages_retier_look_and_default() {
     let Some(gpu) = gpu() else { return };
 
     // Auto follows thread tier across all six hook stages, and explicit Quality overrides it.

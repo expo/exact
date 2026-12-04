@@ -1353,7 +1353,7 @@ fn public_hooks_api_reexports_gpu_tier_render_scale_and_pipeline_cache() {
 
     #[derive(Default)]
     struct PublicScalingHook {
-        seen_tier: Option<GpuTier>,
+        seen_rung: Option<GpuTier>,
         seen_cache: Option<bool>,
         scale: Option<f32>,
     }
@@ -1364,10 +1364,10 @@ fn public_hooks_api_reexports_gpu_tier_render_scale_and_pipeline_cache() {
             view: &FrameView<'_>,
             _: &RenderWorld<'_>,
         ) -> Result<(), RenderError> {
-            self.seen_tier = Some(view.tier);
+            self.seen_rung = Some(view.rung);
             let cache: Option<&wgpu::PipelineCache> = gpu.pipeline_cache();
             self.seen_cache = Some(cache.is_some());
-            self.scale = Some(match view.tier {
+            self.scale = Some(match view.rung {
                 GpuTier::Low => 0.5,
                 GpuTier::Mid => 0.75,
                 GpuTier::High => 0.875,
@@ -1390,7 +1390,7 @@ fn public_hooks_api_reexports_gpu_tier_render_scale_and_pipeline_cache() {
     let (_, wants) = fixture::render(&gpu, &mut surface, &frame()).unwrap();
     assert!(surface.error().is_none(), "{:?}", surface.error());
     assert!(!wants, "scale stayed 0.75 on paused game");
-    assert_eq!(surface.render_hooks().seen_tier, Some(GpuTier::Mid));
+    assert_eq!(surface.render_hooks().seen_rung, Some(GpuTier::Mid));
     if !gpu
         .device
         .features()

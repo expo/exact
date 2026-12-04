@@ -475,7 +475,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
         };
         let mut input = feed.frame_pixels(sim.world(), sim.alpha(), points);
         input.headroom = frame.headroom;
-        renderer.tier = self.rung.map_or(crate::GpuTier::High, |rung| rung.level);
+        renderer.rung = self.rung.map_or(crate::GpuTier::High, |rung| rung.level);
         if let Some(rung) = self.rung {
             let authored = sim.world().try_resource::<exact_game::Shadows>().is_some();
             rung.clamp(&mut input, authored);
