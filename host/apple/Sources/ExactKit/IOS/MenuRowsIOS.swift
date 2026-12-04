@@ -22,11 +22,12 @@ extension MenuHost {
         guard row.isButton else { return "" }
         if let symbol = row.face?.symbol { return symbol }
         guard !row.isNativeButton, let img = Self.firstImage(in: row) else { return "" }
-        return "\(img.imageSource ?? "")|\(img.image != nil || img.raster != nil)|\(Self.isTemplateRaster(img))"
+        if img.imageSource?.hasPrefix("symbol:") == true { return "\(img.imageSource ?? "")|\(img.image != nil)" }
+        return "\(img.imageSource ?? "")|\(img.raster != nil)|\(img.raster != nil && Self.isTemplateRaster(img))"
     }
     /// A menu row draws an image at its own size: fit it in the row's icon
     /// box, keeping its ratio. Template rasters leave their ink to UIKit.
-    static func rowImage(_ bitmap: CGImage, template: Bool = false) -> UIImage {
+    static func rowImage(_ bitmap: CGImage, template: Bool) -> UIImage {
         let side: CGFloat = 24, natural = CGSize(width: bitmap.width, height: bitmap.height)
         let scale = min(side / max(natural.width, 1), side / max(natural.height, 1))
         let size = CGSize(width: natural.width * scale, height: natural.height * scale)

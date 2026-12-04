@@ -460,13 +460,8 @@ final class ChooserMacTests: XCTestCase {
                        "a Cancel action with a handler remains an item")
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let cg = try XCTUnwrap(ctx.makeImage())
-        let image = MenuHost.rowImage(cg)
+        let image = MenuHost.rowImage(try XCTUnwrap(ctx.makeImage()), template: false)
         XCTAssertEqual(image.size, NSSize(width: 16, height: 8), "fitted to a menu image, its ratio kept")
-        XCTAssertFalse(image.isTemplate, "an untinted bitmap keeps its own colours")
-        let template = MenuHost.rowImage(cg, template: true)
-        XCTAssertEqual(template.size, NSSize(width: 16, height: 8))
-        XCTAssertTrue(template.isTemplate, "a tinted bitmap renders as a template")
     }
 
     func testATintedRasterMenuRowUsesTemplateImageAndUpdatesImageKey() throws {

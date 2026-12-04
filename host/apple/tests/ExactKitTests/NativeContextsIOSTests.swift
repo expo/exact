@@ -906,14 +906,8 @@ final class NativeContextsIOSTests: XCTestCase {
         XCTAssertTrue(try row().image === img.image, "a symbol img, as itself")
         let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 256,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let cg = try XCTUnwrap(context.makeImage())
-        let original = MenuHost.rowImage(cg)
-        XCTAssertEqual(original.size, CGSize(width: 24, height: 12),
+        XCTAssertEqual(MenuHost.rowImage(try XCTUnwrap(context.makeImage()), template: false).size, CGSize(width: 24, height: 12),
                        "a bitmap, fit in the row's icon box with its ratio kept")
-        XCTAssertEqual(original.renderingMode, .alwaysOriginal, "an untinted bitmap keeps its own colours")
-        let template = MenuHost.rowImage(cg, template: true)
-        XCTAssertEqual(template.size, CGSize(width: 24, height: 12))
-        XCTAssertEqual(template.renderingMode, .alwaysTemplate, "a tinted bitmap renders as a template")
     }
 
     func testATintedRasterMenuRowUsesTemplateRenderingAndUpdatesImageKey() throws {

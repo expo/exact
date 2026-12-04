@@ -94,11 +94,10 @@ extension MenuHost {
         return nil
     }
 
-    /// Whether a menu row's raster image is a template (`-exact-tint-color`,
-    /// LLP 1011 §3), so the platform menu tints its alpha mask with the row's ink.
+    /// Whether a menu row's raster image carries `-exact-tint-color`
+    /// (LLP 1011 §3), so the platform menu tints its alpha mask with the row's ink.
     static func isTemplateRaster(_ img: NodeView) -> Bool {
-        img.imageSource?.hasPrefix("symbol:") != true
-            && img.style["tint_color"].map { $0 != .null } == true
+        img.style["tint_color"].map { $0 != .null } == true
     }
 
     /// A menu item shows a native button's face. In a custom row, two stacked
