@@ -8700,6 +8700,15 @@ the bars as the host lays them out (a rotation, a bar shown or hidden). Any box 
 set it for its subtree, spelled as it is read:
 `--exact-safe-area-inset-bottom="0px"` (a length, no percentage; one that reads
 itself is ignored, as a CSS cycle is).
+A box may also declare its own custom property, `--name="<length>"`, on the node or
+in a `style` class. The name must not start with `--exact-`. A length in its subtree reads
+the property as `var(--name)` or `var(--name, 5px)`, and the nearest node that declares
+the name gives the value. A value's `var()`s are substituted where it is declared, so
+`--hero-top="var(--exact-safe-area-inset-top)"` keeps that node's inset for its
+subtree. A value is a length: no container unit, and no `env()` with a fallback.
+A property in a cycle, or one whose value reads an undeclared name with no fallback, is
+invalid, and a `var()` of it takes its fallback. The compiler warns `lower-var-undeclared`
+at a `var()` that names an undeclared property and gives a fallback.
 `var(--exact-keyboard-inset-top|right|bottom|left)` is how far the docked keyboard
 reaches into the box from that edge, and
 `var(--exact-keyboard-undocked-inset-top|right|bottom|left)` is the same reading that
@@ -8811,7 +8820,8 @@ release, so the window's own title-bar action (zoom, minimize or fill) does not 
 Ground with no listener keeps the title-bar action the person set. The Mac agent refuses a
 held contact's `move` from there.
 Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
-(write `0px`, not `0`), a `var()` naming neither a design token nor one of those four, more than 32 values or 32 levels (LLP 1001 §2,
+(write `0px`, not `0`), a `var()` naming neither a design token, one of those four,
+nor an author's `--name` property, more than 32 values or 32 levels (LLP 1001 §2,
 "Comparisons").
 
 `translate` takes one or two lengths, each in px, a percentage of the box's own
