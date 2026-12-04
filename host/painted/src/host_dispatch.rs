@@ -160,17 +160,25 @@ impl<D: DataSource> Host<D> {
         // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
         // The checks above read the event as it is; the person's act marks it for the runner.
         let event = event.acted(self.acts.open);
+        let this_pan = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let a = crate::traced(c"exact dispatch", || {
             if pan || pan_release {
                 let flag = std::sync::Arc::clone(&self.pan_state);
+                let this_pan_cb = std::sync::Arc::clone(&this_pan);
+                let pending = std::sync::Arc::clone(&self.pending_pan_releases);
+                if pan_release {
+                    pending.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 self.runner
                     .dispatch_at_with_receipt(view, event, self.now_ms, move |ic| {
                         if pan && matches!(ic, exact_runner::InputCommit::Committed { .. }) {
+                            this_pan_cb.store(true, std::sync::atomic::Ordering::Relaxed);
                             flag.fetch_or(
                                 crate::host::PAN_COMMITTED,
                                 std::sync::atomic::Ordering::Relaxed,
                             );
                         } else if pan_release {
+                            pending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                             flag.fetch_or(
                                 crate::host::PAN_RELEASE_DONE,
                                 std::sync::atomic::Ordering::Relaxed,
@@ -190,7 +198,7 @@ impl<D: DataSource> Host<D> {
                 }
             }
         });
-        self.pan_dispatch = pan;
+        self.pan_dispatch = pan && this_pan.load(std::sync::atomic::Ordering::Relaxed);
         let error = self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")));
         self.pan_dispatch = false;
         error

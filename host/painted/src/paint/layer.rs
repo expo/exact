@@ -93,7 +93,7 @@ impl Opened {
 /// reflection, skew, or nonuniform scale), so the reader's post-multiplied
 /// layer rotation and scale match `ts * own` identically.
 fn is_positive_uniform_scale(ts: Transform) -> bool {
-    let scale = ts.sx.abs().max(ts.sy.abs()).max(1.0);
+    let scale = ts.sx.abs().max(ts.sy.abs());
     ts.sx > 0.0
         && ts.sy > 0.0
         && ts.kx.abs() <= 1e-4 * scale

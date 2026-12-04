@@ -338,11 +338,19 @@ impl<D: DataSource> Host<D> {
                 )
                 .map_err(|e| format!("transform end: {e:?}"))?;
         }
-        if let Some(active) = self.transform_bindings.active.filter(|a| a.held == held) {
+        let retiring = self
+            .transform_bindings
+            .active
+            .filter(|a| a.held == held)
+            .map(|a| a.binding.target);
+        if retiring.is_some() {
             self.transform_bindings.active = None;
-            self.retire_transform_drag_layer(active.binding.target);
         }
         self.now_ms = now_ms;
-        self.present_hold()
+        let presented = self.present_hold();
+        if let Some(target) = retiring {
+            self.retire_transform_drag_layer(target);
+        }
+        presented
     }
 }

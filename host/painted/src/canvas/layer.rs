@@ -972,7 +972,8 @@ component App
     }
 
     /// `transformDragFor` keeps its target in a retained layer updated by `LAYER_BASE`
-    /// while `lowered_mask` remains 0, and retires it on `transform_drag_end`.
+    /// while `lowered_mask` remains 0, keeps its enclosing scroller row uncached across a
+    /// fling release spring (immediate `t.waits == false`), and clears once settled.
     #[test]
     fn transform_drag_promotes_and_retires_retained_layer() {
         use crate::presenter::{PainterChoice, Presenter};
@@ -984,9 +985,9 @@ component App
   action rel(nx: number, ny: number, s: number, vx: number, vy: number, vs: number)
     x = nx
   view
-    box width=300 height=200
-      box width=200 height=150 overflow="hidden"
-        box id="target" testId="target" width="100%" height="100%" box-sizing="border-box" translate=`${x}px 0px` scale=1 transition="translate 300ms linear, scale 300ms linear" background-color="#336699"
+    scroll width=300 height=200
+      box testId="row" width=200 height=150 overflow="hidden"
+        box id="target" testId="target" width="100%" height="100%" box-sizing="border-box" translate=`${x}px 0px` scale=1 transition="translate -exact-spring(300, 30, 1), scale 300ms linear" background-color="#336699"
           box testId="handle" height=40 transformDragFor="target" transformgeometry=geom transformrelease=rel
 "##;
         let (mut p, error) = Presenter::boot_with(
@@ -1000,9 +1001,16 @@ component App
         .unwrap();
         assert!(error.is_none(), "{error:?}");
         p.host_mut().lowering = true;
+        p.host_mut().frame_clock(true);
         p.frame();
         let _ = FINISHED.with(|f| f.borrow_mut().take());
 
+        let row = p
+            .host()
+            .kernel()
+            .node_by_key(p.host().kernel().find_by_test_id("row")[0])
+            .unwrap()
+            .id;
         let handle = p.host().kernel().find_by_test_id("handle")[0];
         let binding = p.host().transform_drag_binding(handle).unwrap();
         let held = p
@@ -1024,7 +1032,7 @@ component App
             .transform_drag_update(
                 held,
                 binding,
-                [Value::new(40., 0.), Value::new(1., 1.)],
+                [Value::new(70., 0.), Value::new(1., 1.)],
                 32.
             )
             .unwrap());
@@ -1044,8 +1052,25 @@ component App
         }
         assert_eq!(bases, 1);
 
-        p.host_mut().transform_drag_end(held, None, 48.).unwrap();
-        assert_eq!(p.host().layer_mask(binding.target), 0);
+        // Fling release starts an immediate (`t.waits == false`) returning spring: the row
+        // must stay in `drag_row_ancestors` across ticks until the spring settles.
+        p.host_mut()
+            .transform_drag_end(held, Some([Value::new(500., 0.), Value::ZERO]), 48.)
+            .unwrap();
+        assert!(
+            p.host().drag_row_ancestors().contains(&row),
+            "scroller row stays uncached during immediate transformDragFor fling spring"
+        );
+        p.host_mut().tick(100.);
+        assert!(
+            p.host().drag_row_ancestors().contains(&row),
+            "scroller row remains uncached mid-spring"
+        );
+        p.host_mut().tick(5000.);
+        assert!(
+            !p.host().drag_row_ancestors().contains(&row),
+            "scroller row returns to kept-row cache after spring settles"
+        );
     }
 
     /// Regression suite for PR #2593 review findings:
@@ -1224,9 +1249,10 @@ component App
         );
     }
 
-    /// Releasing a `transformDragFor` hold at rest into a waiting spring on a live
-    /// display preserves the layer ID across the waiting picture (no `LAYER_FREE`),
-    /// then hands off to `played` after presentation.
+    /// Releasing a `pan` drag at rest into a waiting spring on a live display
+    /// preserves the layer ID across the waiting picture (no `LAYER_FREE`),
+    /// keeps its enclosing scroller row uncached across hand-off, and hands off
+    /// to `played` after presentation.
     #[test]
     fn release_spring_preserves_layer_id_across_waiting_frame() {
         use crate::presenter::{PainterChoice, Presenter};
@@ -1241,8 +1267,9 @@ component App
     settling = true
     x = 0
   view
-    box testId="stage" width=300 height=200 pan=drag panrelease=release
-      box testId="target" width=100 height=80 translate=`${x}px 0px` transition=(settling ? "translate -exact-spring(1, 100, 10)" : "none") background-color="#336699"
+    scroll width=300 height=200
+      box testId="stage" width=300 height=200 pan=drag panrelease=release
+        box testId="target" width=100 height=80 translate=`${x}px 0px` transition=(settling ? "translate -exact-spring(1, 100, 10)" : "none") background-color="#336699"
 "##;
         let (mut p, error) = Presenter::boot_with(
             &crate::test_plan(source),
@@ -1312,6 +1339,10 @@ component App
             "spring hand-off must not re-record LAYER_SET"
         );
         assert_eq!(ALIVE.with(|a| a.borrow()[0].0), drag_id);
+        assert!(
+            p.host().drag_row_ancestors().contains(&stage),
+            "scroller row stays uncached while release spring plays"
+        );
     }
 
     /// A dragged row inside a scroller (even with a sticky sibling):

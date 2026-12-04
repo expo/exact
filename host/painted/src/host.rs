@@ -146,7 +146,9 @@ pub struct Host<D: DataSource> {
     lowered: std::collections::HashMap<u64, u8>,
     /// Set by `dispatch_at_with_receipt` when `Event::Pan` commits or `Event::PanRelease` finishes.
     pub(super) pan_state: std::sync::Arc<std::sync::atomic::AtomicU8>,
-    /// True while committing the receipts returned directly by `dispatch_at(Event::Pan)`.
+    /// Count of queued `Event::PanRelease` dispatches awaiting their `InputCommit` callback.
+    pub(super) pending_pan_releases: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// True while committing the receipts returned directly by a committed `dispatch_at(Event::Pan)`.
     pub(super) pan_dispatch: bool,
     /// Retained layers held for active `pan` / `transformDragFor` drags.
     pub(super) drag_layers: std::collections::HashMap<u64, u8>,
@@ -398,6 +400,7 @@ impl<D: DataSource> Host<D> {
             lowering: false,
             lowered: Default::default(),
             pan_state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            pending_pan_releases: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             pan_dispatch: false,
             drag_layers: Default::default(),
             drag_retiring: Default::default(),

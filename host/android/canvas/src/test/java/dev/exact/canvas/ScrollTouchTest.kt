@@ -1341,6 +1341,10 @@ class ScrollTouchTest {
         assertEquals(true, thread.heldStates.lastOrNull())
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(450))
         assertEquals("delayed unpin clears held after HOLD_MS", false, thread.heldStates.lastOrNull())
+        move(240f)
+        assertEquals(true, thread.heldStates.lastOrNull())
+        view.running(false, host = false)
+        assertEquals("running(false) unpins immediately", false, thread.heldStates.lastOrNull())
     }
 
     private fun ExactView.scrolling(): Scrolling =

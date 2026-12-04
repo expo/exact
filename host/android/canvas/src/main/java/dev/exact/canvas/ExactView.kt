@@ -261,7 +261,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         touching(false) // a stopped activity hears no lift
         frames.removeFrameCallback(turn); turnPosted = false
         frames.removeFrameCallback(sampler); samplerPosted = false
-        frames.removeFrameCallback(holder); removeCallbacks(unpin); holdScheduled = false; holdFrom = 0L
+        frames.removeFrameCallback(holder); removeCallbacks(unpin); holdScheduled = false; holdFrom = 0L; owner?.held(false)
         removeCallbacks(timer); removeCallbacks(refiner)
         pendingStream = null
         if (host && owner == null && started) schedule()
@@ -545,7 +545,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         scrolling.stopped()
         val frames = android.view.Choreographer.getInstance()
         for (callback in listOf(laterFrame, regroupFrame, turn, sampler, holder)) frames.removeFrameCallback(callback)
-        laterPosted = false; regrouping = false; turnPosted = false; samplerPosted = false; holdScheduled = false; holdFrom = 0L; removeCallbacks(unpin)
+        laterPosted = false; regrouping = false; turnPosted = false; samplerPosted = false; holdScheduled = false; holdFrom = 0L; removeCallbacks(unpin); owner?.held(false)
         warmer.destroy()
         worker.shutdown()
         super.onDetachedFromWindow()
