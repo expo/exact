@@ -3216,6 +3216,10 @@ On the web, a `button` or `a[href]` row of a `role="menu"` with no role of its o
 takes the role `menuitem`, as the rows of NSMenu and UIMenu are menu items. A role
 you write on the row replaces it, and the agent's tree does not show the host's role.
 
+On the Mac, an ordinary `button` row of a `role="menu"` popover chooses on Return and Space as
+a `menuitem` does, with no role written. A button in a popover nested in the menu keeps its
+ordinary Return behaviour.
+
 On macOS, iOS and the web, an action can call `showModal(id)` or `close(id)`
 for a `dialog`. macOS and the web follow the invoker's modal focus path. On
 iOS a confirmation opens as an alert. Bare `close()` closes the window.
