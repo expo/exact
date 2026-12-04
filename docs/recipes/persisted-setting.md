@@ -57,11 +57,11 @@ What to know:
 
 - **The first frame.** A kept value of the state's type replaces the declared one.
   A missing value keeps the declared one, and so does a value of another shape
-  (the state's type changed since it was kept) or an enum member the app no
-  longer declares; `logs` names either.
+  (the state's type changed) or an enum member the app dropped; `logs` names
+  either.
 - **Where.** The page's `localStorage`, Apple's `UserDefaults`, or a Linux file.
   Renaming the state forgets its value.
-- **Only small settings.** A number, string (an `enum<…>` too) or bool, or an
+- **Only small settings.** A number, string, `enum<…>` or bool, or an
   option or list of one, at most 16 KB as JSON. `persist` on a record or a list
   of records is refused (`type-persist-type`): keep app data in a source. A child
   component's state cannot persist (`type-persist-child`): keep the setting in the
