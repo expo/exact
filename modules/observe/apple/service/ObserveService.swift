@@ -481,7 +481,7 @@ public func exactServiceBackground(_ state: UnsafeMutableRawPointer?) {
     let service = Unmanaged<ObserveService>.fromOpaque(state).takeUnretainedValue()
     #if os(iOS)
     // Called on the main thread as the app leaves the foreground. Without a background task,
-    // iOS suspends the app before the send finishes and the rows wait for the next launch.
+    // iOS can suspend the app mid-send, and the rows wait until the app runs again.
     var task = UIBackgroundTaskIdentifier.invalid
     let end = {
         let finish = {

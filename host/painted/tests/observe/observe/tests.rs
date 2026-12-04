@@ -236,18 +236,29 @@ fn a_failed_export_retries_while_idle() {
 #[test]
 fn going_to_the_background_sends_without_the_debounce() {
     let (posted, received) = mpsc::channel();
-    let (url, _seen) = sink(move |_| {
+    let (url, seen) = sink(move |_| {
         posted.send(()).unwrap();
         (200, "")
     });
-    let (mut s, _dir) = service(&url, "background");
-    s.event(&json!({ "kind": "app.event", "name": "before.background" }));
-    s.event(&json!({ "kind": "background" }));
+    let (s, _dir) = service(&url, "background");
     let (events, idle) = mpsc::channel();
+    for e in [
+        json!({ "kind": "app.event", "name": "before.background" }),
+        json!({ "kind": "background" }),
+        json!({ "kind": "app.event", "name": "queued.behind" }),
+    ] {
+        events.send(e).unwrap();
+    }
     let worker = std::thread::spawn(move || s.run(idle));
     received
         .recv_timeout(DEBOUNCE / 2)
         .expect("sent before the debounce");
+    let (path, rows, _) = seen.lock().unwrap()[0].clone();
+    assert!(path.ends_with("/v1/logs"), "{path}");
+    assert_eq!(
+        rows, 2,
+        "the send carries the event queued behind `background`"
+    );
     drop(events);
     worker.join().unwrap();
 }
