@@ -8101,7 +8101,11 @@ canvases are hidden or interrupted (iOS) or the activity is paused (Android). Th
 texture message starts it again.
 
 A surface opts into raw input with `Surface::wants_input`. On macOS the canvas
-also dispatches Contract pointer, wheel and context menu events. [GPU module recipe](recipes/gpu-module.md)
+also dispatches Contract pointer, wheel and context menu events. After each
+`Surface::input`, the host asks `Surface::input_changed`. It answers `true` by
+default, so every input draws a frame. A surface at rest answers `false` for an
+input that changed nothing (a sensor sample it ignores, a touch that lands on
+nothing) and the host draws no frame for it. A frame already owed is still drawn. [GPU module recipe](recipes/gpu-module.md)
 
 `Surface::reduced_motion(&mut self, reduce: bool)` tells a surface whether the person
 asked for less motion. The host calls it when the surface is made and whenever the
