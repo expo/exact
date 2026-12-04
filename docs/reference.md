@@ -2658,7 +2658,10 @@ restore that evidence at the current sequence when the bundle is current.
 prints what each stream takes as an update and what needs a new binary. For
 iOS it compiles the device target, which a Mac set up only for the simulator
 lacks: `bun <exact2>/scripts/exact.mjs setup --check` names what is missing,
-and `--platform <p>`, repeated, publishes only the platforms named.
+and `--platform <p>`, repeated, publishes only the platforms named. Only the
+named platforms' `deploy` entries are checked, so an entry for a platform this
+repo cannot build (such as `windows`) refuses a deploy that does not name
+`--platform`, and not one that names only other platforms.
 
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
 when the files it reads differ from that commit. Files git ignores count as
