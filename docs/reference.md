@@ -6988,6 +6988,9 @@ is refused with code `ECHANGED` and nothing is written (a file that is gone
 refuses `ENOENT`). The comparison and the write are queued together but are
 not one atomic step; what they close is the time an editor spends editing.
 Read the new file and let the person choose.
+On the web, a document held in memory (one the agent hands in, or one saved
+where the browser has no save picker) keeps its modification time until a
+write to it completes, so a write that expects what it read is not refused.
 
 **Documents kept across launches** (LLP 1069.010.000 stage 2; macOS, the
 web, and Linux in a desktop session). An
