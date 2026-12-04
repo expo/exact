@@ -174,7 +174,8 @@ exit status: 0 success, 1 compilation/I/O failure, 2 invalid invocation. Read al
 diagnostics, including related locations, before making the next repair. Each has
 a `severity`: `"error"` refuses the build; `"warning"` (after the errors, also on a
 success) builds and runs but is not what you meant, such as a header node the iOS
-bar hides (`lower-header-unplaced`: beside the heading in its own box), a route's `header` a box below the route,
+bar hides (`lower-header-unplaced`: beside the heading in its own box, except a
+symbol image the title draws beside its text), a route's `header` a box below the route,
 which iOS leaves in the page (`lower-header-nested`), a heading header at the head of
 an app with no navigation route (`lower-header-routeless`: a lone `navigationKey`
 is only a root; add a navigation root holding
@@ -4315,7 +4316,10 @@ restart, start another drive on the same `--storage`. See [host commands](contra
   items. A readout (`role="status"`) is the only item drawn as written. An unsupported
   element outside the heading's box fails the build of an app that ships iOS
   (`lower-header-item`). Inside that box, what the title does not show is hidden on iOS
-  (`lower-header-unplaced`).
+  (`lower-header-unplaced`). A symbol image beside the heading in a flex row whose
+  other shown children are bar items or symbol images is the title's: iOS draws it
+  before or after the title's text, and no warning names it. A symbol in a column,
+  a picture, or a symbol beside a text the title does not take is still named.
 
 ### A horizontal strip in a sheet
 
@@ -5462,7 +5466,8 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     or minimum you write wins, and the item takes that size. A trailing or bottom
     `margin` on it is not kept; use `padding`.
   - **Inside the heading's own box only the title shows**: the rest is hidden
-    (`lower-header-unplaced`). Put an item outside that box.
+    (`lower-header-unplaced`), except a symbol image the title draws beside its text
+    ([above](#bar-buttons-glass-and-the-search-field)). Put an item outside that box.
   - **On iOS, leave a readout's type and colour unsaid for the bar's own**: a bar button
     title's size and weight, the label colour, and UIKit's grey spinner. It grows with the
     text size only as far as the bar's own titles do; at the accessibility sizes a long
