@@ -3668,8 +3668,10 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   a character is typed into the focused field, Backspace deletes, Enter
   commits an input (its `change`, when its value changed, as HTML's does)
   and then submits it (`submit`), breaks a textarea's line (a textarea has no
-  `submit`, as in HTML) or presses a button, Space presses a button (Enter
-  and Space press any element with a `press` handler as they do a button,
+  `submit`, as in HTML) or presses a button, Space presses a button (on the painted
+  hosts Space also toggles a focused checkbox or switch, with its `press`, then
+  `input` and `change`, and Enter toggles neither; Enter and Space press any
+  element with a `press` handler as they do a button,
   Enter alone a `role="link"`; give it `role="button"` to be announced as one),
   Tab moves the focus, arrows move the caret; on the web arrows, Space and
   the page keys also scroll the page or the focus's scroller (a native
