@@ -97,6 +97,7 @@ pub struct LaunchMarks {
     /// A frame was submitted since the screen was last presented.
     changed: bool,
     /// The last presented frame was ready when painted, at this time.
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
     ready_at: Option<f64>,
     trace: Vec<String>,
     reported: bool,
@@ -152,6 +153,7 @@ impl LaunchMarks {
     /// readiness is read when it is painted, before the runner hears that
     /// it, or an earlier frame, was presented; work that starts then (a
     /// task on `page.presented`) holds TTI, as on Apple.
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
     pub(crate) fn settle_presented(&mut self, outstanding: &[String]) {
         let Some(at) = self.ready_at.take() else {
             return;
@@ -163,7 +165,8 @@ impl LaunchMarks {
     }
 
     /// A flip completed at `at` (`CLOCK_MONOTONIC`). If nothing is outstanding
-    /// and the data module is active, TTI is this flip's time.
+    /// once the runner heard the present, and the data module is active, TTI
+    /// is this flip's time.
     #[cfg(target_os = "linux")]
     pub fn flipped(&mut self, at: Duration, outstanding: &[String]) {
         self.presented(monotonic_to_boottime(at), outstanding.is_empty(), false);
