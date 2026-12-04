@@ -585,8 +585,8 @@ impl<D: DataSource> Bridge<D> {
             // their targets, toggle (50), scrollend (51), a file drag's enter
             // and leave (55, 56), a paste with files (57), an iframe's record (58), an atom's press (59),
             // a left swipe (61), a scroll drag's start (62) and release (63), a drag source's start (69) and end
-            // (70), and a drag's `dragover` (71) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 => {
+            // (70), `dragover` (71) and `keyboardgeometrychange` (73) (`Event::of_host_kind`).
+            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 | 73 => {
                 match Event::of_host_kind(kind, &payload) {
                     Ok(event) => event,
                     Err(error) => return self.refuse(error),
@@ -1209,11 +1209,7 @@ macro_rules! host {
             EXACT_BRIDGE.with(|b| b.borrow_mut().fonts())
         }
 
-        /// Whether the booted plan needs the presence module (`presence::needed`): 1 or 0.
-        #[no_mangle]
-        pub extern "C" fn exact_presence() -> u32 {
-            EXACT_BRIDGE.with(|b| b.borrow().presence())
-        }
+        $crate::presence_exports!();
 
         /// Dispatch an event; returns the batch's length.
         #[no_mangle]

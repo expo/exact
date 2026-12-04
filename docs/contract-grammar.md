@@ -813,7 +813,7 @@ to the children's level.
 A repeated attribute on one element is refused. A component use takes named
 arguments; its name starts uppercase to distinguish it from an element.
 
-A `for` key is a string, number, or boolean, with unique stable values required
+A `for` key is a string, finite number, or boolean, with unique stable values required
 for useful row identity. Its optional second binding is the numeric row index.
 `if` conditions are boolean. Match an option with `case some(value)` and
 `case none`. Match `page.platform` with a quoted host name per case. Root regions are
@@ -953,12 +953,17 @@ extension-key = ? a drive key of the form extension.name or extension.name#impor
 step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
                                                      (* bytes into an input; or clock ticks: bpm, ms *)
               | "tap" STRING ( IDENT | STRING ) NL   (* when target starts with `@`: answer a held ticket by capability or target, e.g. `tap "@browser" dismissed` *)
-              | "tap" STRING [ "hover" | "dblclick" | "contextmenu"
+              | "tap" "listed" IDENT STRING [ "kind" ( IDENT | STRING ) ] [ IDENT | STRING ] NL
+              | "tap" STRING [ "dblclick" | "contextmenu" ] [ tap-point ] NL
+              | "tap" STRING ( "hover" | "dblclick" "touch"
                   | "pinch" NUMBER [ "at" NUMBER NUMBER ]
+                  | "swipe" ( "left" | "right" | "up" | "down" ) [ "at" NUMBER NUMBER ]
                   | "wheel" [ "-" ] NUMBER [ "-" ] NUMBER
                   | "history" [ "-" ] NUMBER
                   | "into" STRING
-                  | "modifiers" STRING | "mediasession" STRING [ NUMBER ] ] NL
+                  | "modifiers" STRING | "mediasession" STRING [ NUMBER ]
+                  | "drop" ( "file" | "text" | "url" ) STRING
+                      { ( "file" | "text" | "url" ) STRING } ) NL
               | "tap" STRING "drag" ( "to" STRING [ "at" NUMBER NUMBER ]
                   | [ "-" ] NUMBER [ "-" ] NUMBER )
                   { ( "press" | "over" | "hold" ) NUMBER | "modifiers" STRING
@@ -1025,6 +1030,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "expect" "midi" ( "sent" | "missing" ) STRING HEX { HEX } [ "at" NUMBER ] NL
               | "expect" "mediasession" ( IDENT "==" ( STRING | "none" )
                   | ( "has" | "missing" ) STRING ) NL ;
+tap-point     = "at" [ "-" ] NUMBER [ "-" ] NUMBER ;
 measure       = "width" | "height" | "x" | "y" | "left" | "right" | "top" | "bottom" | "centerX" | "centerY" | "baseline" ;
 midi-fact     = "midi.state" ( "prompt" | "granted" | "denied" | "unavailable" )
               | ( "midi.inputs" | "midi.outputs" ) STRING ;  (* names, comma-separated *)
@@ -1289,7 +1295,13 @@ sets the top, right, bottom and left safe-area insets for CSS `env()` and
 `exactViewport()`, even at the same viewport size. Each inset is a whole number
 from 0 to 10,000 CSS pixels. Starting a fresh session clears the override.
 Native hosts use the device's insets. Folds (`posture`, `segments`, `gap`) and mode
-pins require a drive. Defaults
+pins require a drive. `keyboard height <points>` sets a synthetic resting keyboard overlap
+in logical points (0 up) and commits it through `exactViewport().keyboardHeight` before
+delivering `keyboardgeometrychange` if it changed; `keyboard height clear` restores the
+host's own keyboard geometry. `await keyboard overlap` and `await keyboard no overlap` wait
+on iOS Simulator and Android API 31+ for the current generation's resting overlap to be
+above zero or zero (5 s bound, refused inside `perf` blocks, and failing immediately naming
+`keyboard height` on hosts with no resting samples). Defaults
 merge by resolved fact name, so aliases override each other; duplicate leading
 lines for one fact are errors. A bad name or value fails that test at its line.
 A package substitute uses the drive's key `<extension>.<name>[#<import-path>]`.
@@ -1455,8 +1467,10 @@ outside `answer stream`.
 answer in `contract verify`. It applies to every argument list for that source.
 An omitted record field keeps its previous value for those arguments, or the
 seeded value on the first call. Verify checks the named fields against the
-declared result type before running the test. A failed expectation in a test
-that supplies a source answer fails verification.
+declared result type before running the test. If the run installs a source
+answer or asks the oracle nothing, a false expectation, refused boot or
+poisoned step fails verification. A refused boot or poisoned step reports
+the runner's reason and any source site it names.
 
 A leading line supplies the answer at boot. A test's leading line replaces the
 file's default for that source. After boot the line changes the answer and asks
@@ -1500,11 +1514,27 @@ step); `mouse` makes it the left button on the web, with the page's pointer
 with the mouse anyway). A finger's drag the browser takes to scroll an
 ancestor ends in `panrelease` and a `pan cancelled` journal line naming the
 `touch-action` that keeps it. `during "op" …`: each quoted op is a read
-(`tree`, `layout`, `state`, `logs`, `screenshot`) or `clock`, run while the finger
-is down, after its leg's move and before its hold. A test file runs these reads
-and compares nothing, and refuses an `expect` there; a drive returns them in its
-reply's `during` list (`bun exact.mjs agent macos 'tap knob drag 0 40 mouse hold
-300 during "state"'`), which is how to inspect what a drag shows while it is held.
+(`tree`, `layout`, `state`, `logs`, `screenshot`), `clock`, or — on a leg that
+moves — a single-reply expectation (`expect state …`, `expect tree has|missing
+"…"`, `expect text "…" == "…"`), run while the contact is down, after its leg's
+move and before its hold (LLP 1080.000 §11 AR6). Plain reads return their
+replies in a drive's `during` list (`bun exact.mjs agent macos 'tap knob drag 0
+40 mouse hold 300 during "state"'`) and are not compared in a test file. A
+checkpoint expectation sends the same plain `state` or `tree` read at the
+waypoint, keeps its reply, and compares it once in order after the drag lifts —
+one sample with no retry (an ordinary `expect` step after the drag reads the
+state after lift), failing with its leg number (`checkpoint 1: moves is 0,
+expected >= 1`). Because a plain `state` read masks live password field values,
+a checkpoint `expect state` whose state operand contains a masked value is refused by
+leg number without printing either value (authored literals are not checked). What a
+checkpoint asserts is the reply read at that waypoint and nothing about how the
+drag ended: the drag step itself passes or fails exactly as a plain `during`
+drag does, so a test that cares how the gesture ended asserts it with an
+`expect` after the step. Stationary legs (`dx` and `dy` both 0, including a
+`drag to` whose resolved delta is zero, which is refused before pointer input is
+sent), more than 32
+checkpoint expectations on one leg, and every other `expect` form (such as
+`expect layout`, `expect sample` and `expect screenshot`) are refused by name.
 The gesture takes its `press`,
 `over` and `hold` on the test's clock, so `performanceNow()` in the app's pointer
 actions reads them: a move's samples are a frame apart on the clock, the first
@@ -1549,8 +1579,14 @@ from another app carrying the files, each `file` once and its path from the
 test file's folder, the plain text and the link, at least one of them
 ([Pointer](#pointer), `drop`). It runs where drops do
 ([the reference's table](reference.md#files-dropped-or-pasted)).
-`tap "id" dblclick` and `contextmenu` are the driver's forms of the same names
-(no Linux carrier double-clicks). `tap "list" into "key"` brings a virtualized
+`tap "id"`, `tap "id" contextmenu`, and `tap "id" dblclick` accept a final
+`at <x> <y>`. Offsets are in CSS pixels from the target's
+top-left corner. Use Contract numbers, such as `0.05`. A leading minus is
+accepted by the parser. For inputs a carrier supports, the agent refuses points
+outside the target or covered by another view and reports the reason on the
+test step. The compiler refuses `hover` with a point. Positioned double
+clicks use the Chromium, macOS or iOS carrier. Linux does not carry double clicks.
+`tap "list" into "key"` brings a virtualized
 list's row into view by its key, so a row outside the rendered window can be
 tapped by its own id on the next step. For a mounted target, `scroll "id"`
 brings its middle into view through the enclosing scrollers without pressing it.
@@ -1617,12 +1653,10 @@ painted dialog) is refused: `view <id> is inert under the open modal dialog`. Se
 dialog has closed, the same `tap` runs.
 An input step ends with what it settled (an answer given in the input's turn,
 and its mutation's `then`; on a native host, not one given while another
-answer's storage is in flight, LLP 1097); otherwise the clock stands still between steps:
-what an input starts (a reply on real time, a transition) lands at a `clock`
-step, as `clock settle` (or `clock data`, which lands replies and their `then`s
-without moving the clock); a timer fires when the clock reaches or passes its time
-(`clock +N`), and `clock settle` fires one only if it reaches it while advancing
-to a motion's end.
+answer's storage is in flight, LLP 1097). Use `clock data` to land pending
+replies and run their `then` actions at the current virtual time. `clock settle`
+can advance virtual time for motion and can reach a task due within 1 ms even
+without motion. Use `clock +N` to advance to a timer's due time directly.
 `expect text` reads the node's text, else a control's value (a `select`'s chosen
 value, not its options), else its descendants' text in order (a button's label),
 else a field's value: the text in its editor, which is not its bound `value`
@@ -2070,11 +2104,15 @@ image its author wrote otherwise stays the author's on every host, iOS's carried
 included.
 
 An `image` takes no `loading` attribute: Exact decides when its picture is fetched
-(LLP 1048.007 D5). On the web a lone image loads with the page, and the page's first
-one is preloaded at high priority. An image a `for` repeats is written `loading="lazy"`, the first
-screen's rows included: the browser fetches those at the page's first layout, not
-while it parses the document, and the rest as they come near. Native hosts fetch the
-picture of every image that is mounted.
+(LLP 1048.007 D5). It takes HTML's `decoding` attribute: `"async"` (the default),
+`"sync"`, or `"auto"` (LLP 1145 D6). On the web a lone image loads with the page, and
+the page's first one is preloaded at high priority. An image a `for` repeats is written
+`loading="lazy"` unless it sets `decoding="sync"`, the first screen's rows included: the
+browser fetches lazy rows at the page's first layout, not while it parses the document,
+and the rest as they come near. Web targets pass the authored `decoding` word (defaulting
+to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts take
+`"auto"` as `"async"`, decode displayed pictures as they arrive, and may wait briefly
+(up to 4 ms) on a discrete-input reveal for small on-device `"sync"` still rasters.
 
 A `button` is the platform's own control by default (LLP
 1104 D1). Your bare box
@@ -2552,6 +2590,7 @@ its `href` without reaching an ancestor's `press` handler.
 | Zero or one `AtomEvent` (the action takes it or leaves it) | `atompress`, on a node with `atoms=` ([inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)) |
 | Zero or one frame record (the action takes it or leaves it) | on an `iframe`: `currententrychange`, `navigatesuccess` and `navigateerror` (`FrameNavigation`), `capture` (`FrameCapture`), `download` (`FrameDownload`), `newwindow` (`FrameNewWindow`) and `userpromptopened` (`FrameUserPrompt`) |
 | Zero or one `MIDIMessageEvent` (the action takes it or leaves it) | `midimessage`, on an element with `midiinputs=` ([MIDI](#midi-exactmidi-sendmidi-midimessage)) |
+| Zero or one `KeyboardGeometryEvent` (the action takes it or leaves it) | `keyboardgeometrychange`, on the root `main`: `height` (number), the committed resting overlap `exactViewport().keyboardHeight` now holds, in logical points (iOS, Android API 31+, web; macOS, desktop Linux, Windows and tvOS emit none outside `keyboard height`) |
 | Zero or one `MouseEvent` (the action takes it or leaves it) | `press`: the modifier keys held, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (a shift-click, a ⌘-click; all false from a keyboard or assistive activation), and where the pointer was, `clientX`, `clientY`, from the viewport (0, 0 from a keyboard or assistive activation, as Chrome's; a popover's `left`/`top` can open it there, LLP 1021 D2) |
 | None | `enterpictureinpicture`, `leavepictureinpicture`, `beforeunload`, `cancel`, `close`, `scrollend`, `scrolldragstart`, `focus`, `blur`, `submit`, `load`, `dblclick`, `swipe`, `refresh`, `loadedmetadata`, `play`, `playing`, `pause`, `ended`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange`, `canplay`, `reachstart`, `reachend` |
 
@@ -2833,7 +2872,9 @@ opens no menu. On a Mac and in a browser on one it comes on the button's down, a
 `pointerdown`.
 A Control-click there is a secondary click too: where a `contextmenu` or
 `contextPopover` answers it, it holds the primary button and Control, and
-nothing presses. A secondary click in a modal dialog reaches an ancestor's
+nothing presses. On Android, a recognized long press carries the held point in
+client and content-box coordinates with `button` -1, `buttons` 0, `pressure` 0
+and the contact's `pointerType`. A secondary click in a modal dialog reaches an ancestor's
 `contextmenu` behind it, but that ancestor's `contextPopover` stays shut,
 since the modal makes it inert; a press bubbling to an invoker behind the
 modal follows the same rule ([Events](#events)).
@@ -2900,10 +2941,10 @@ web a field takes only plain text, as HTML inserts it, so a link with no
 plain text goes to the `drop` above; a macOS field takes links too. On
 Windows a field takes no drag, so any drag goes to the `drop` above unless
 the field itself declares `drop`. On Android a field keeps a drag only over
-its content box: over its padding the drag goes to the `drop` above. While a drop waits for its files, the
-nodes it was over defer the next drag's `dragenter`, so the waiting drop's
-action cannot clear what the next drag drew: it is heard when the waiting
-drops land or when the next drag drops, and the next drag's leave cancels it. Web, macOS
+its content box: over its padding the drag goes to the `drop` above. While a drop waits for its files,
+the taker on the web and the nodes it was over on native hosts defer the next drag's `dragenter`.
+They hear it when the waiting drops land or the next drag drops. The next drag's leave cancels the
+deferred enter. Web, macOS
 and Windows deliver files in the order the source supplies them, and macOS
 receives a promised file (Photos', an Exact app's) before the action runs.
 A browser without `getAsFileSystemHandle` hands the app read-only copies.
@@ -2933,11 +2974,20 @@ folders (not on iOS or Android), text and a link, at least one of them, as a tes
 moves between its own descendants (the `currentTarget.contains(relatedTarget)`
 test a drop overlay makes): a node that declares one hears `dragenter` when
 a drag from another app comes over its box, and `dragleave` when it leaves
-the box or is cancelled. A drop a node takes sends `drop` and no
-`dragleave`, as the DOM's does: the drop's action clears what the enter drew,
-an ancestor's overlay included, since it is the app's state. A drop no node
-takes, one a field takes, and one that carried nothing that arrived send
-`dragleave` instead. Their `DragEvent` has the point and the modifiers and
+the box or is cancelled. On both web targets, each `dragenter` ends with one
+`drop` or `dragleave`. A node that starts to retire ends its visit with
+`dragleave`, including when its exit animation keeps it on the page.
+An exiting node cannot start a new visit.
+The taker claims the browser's drop and alone receives its payload, even
+if it becomes disabled while the files arrive. Other entered nodes still
+on the page, including ancestors, hear `dragleave` at the claim. If delivery
+fails, the taker hears `dragleave`. Retirement ends a taker's waiting visit
+before its files can be delivered. After an unclaimed
+release, a newer drag's `dragenter` waits for the earlier `dragleave`
+unless the newer drag drops first. On macOS, iOS, iPadOS, Android, Linux and Windows, a drop
+delivered to a descendant sends no end event to its ancestors. A drop no
+node takes, including one a field keeps, leaves the entered nodes. The `DragEvent` for
+`dragenter` and `dragleave` has the point and the modifiers and
 no data (`files` `[]`, `text` and `url` `""`, `dropEffect` `"none"`), which
 the DOM keeps from a page until the drop. They are heard whether or not a `drop` will take the drag, so
 an overlay can say where it would land:
@@ -3946,7 +3996,7 @@ argument validation. Use the working implementation when selecting arguments:
 | `startTrace_EXPERIMENTAL()`, `stopTrace_EXPERIMENTAL()`: experimental, so named while the trace's fields may still change; a recording of each UI update UIKit makes, observed without asking for one or for a frame rate (iOS and tvOS 18 and later), elsewhere of each display-link callback, from which it estimates the frames the display showed again, from an app's own control and in any build, a production one included; `stopTrace_EXPERIMENTAL()` puts the trace on the clipboard as compact JSON and in a `trace-recording-*.json` file in the app's temporary directory; `stopTrace_EXPERIMENTAL(maxBytes)` copies it cut to that many bytes (its totals and scroll segments as rows, then the frames late the longest first, as many as fit), for a conversation that limits a message (a budget too small for its totals gets a note naming the size that fits them; that note can exceed the requested budget), and still saves the whole trace. On iOS it splits each scroll a person makes of an element's scroller, a route's page or the document into its drag and its glide, with its frame rate and delay relative to the display’s fastest rate; a Mac recording follows no scroller. It lists each late frame with its cause, its scroll offset, its update's phases, the main thread's busy time, its overrun and commit time, batches and host phases; [Frame trace fields](#frame-trace-fields) says what each field means. Apple hosts (tvOS, with no clipboard, only saves the file); the web and Linux refuse it in the journal | [`TraceRecording.swift`](../host/apple/Sources/ExactKit/TraceRecording.swift) |
 | `openURL(url[, id][, target="_self" \| "_blank"])`: an absolute `http`, `https`, `mailto` or `tel` URL, or one of a scheme app.json's `open_url.schemes` declares (`"open_url": {"schemes": ["vscode", "zed"]}`, an editor's deep link), opened by whatever the system registered for it; the web's JS target, Android, macOS and iOS open declared schemes and journal one nothing could open. On the web the browser asks first. Under the agent these hosts journal the declared scheme instead (`openURL vscode: …`). With `target="_self"` (literal `"_self"` or `"_blank"`, default `"_blank"`), the web hosts accept only an absolute `http` or `https` URL and navigate the current tab via `location.assign` so Back returns to the app (for post-fetch redirects such as hosted checkouts or SAML/OAuth hand-backs; sign-in uses `@exact/oauth` / `openAuthSession`), and under the agent journal target and origin only (`openURL _self <origin> …`) without navigating; native hosts ignore `target` and open via the system handler as today. Under the agent an `http` or `https` URL with the default `"_blank"` opens in the driver's browser on the web, in a tab the drive does not control, while macOS and iOS journal it and open nothing, so a test cannot go on in the opened page. `openURL(url, id)` also says whether it opened, as Electron's `shell.openExternal` does: `change` at the element `id` names hears `opened` when the system took the URL, or `failed` when it was refused or nothing could open it (no app registered for its scheme, a host with no browser). The web hears `opened` for any URL it hands the browser, which does not say what opened it. Where the agent's drive journals an open instead, macOS answers whether an app is registered for the URL and the other hosts answer `opened`. A link's `href` of a declared scheme opens on macOS and iOS, which hand followed links to `openURL`; Android and the web keep inline links to the four ordinary schemes. `file`, `javascript`, `data` and the other schemes that run or read content cannot be declared. Any other scheme is refused in the journal (LLP 1133.000 §2) | No Contract fixture; the hosts' dispatch, such as [`host/web-js/commands.js`](../host/web-js/commands.js), [`OpenURL.swift`](../host/apple/Sources/ExactKit/OpenURL.swift) |
 | `setScheme(scheme)`: the app's scheme, `"light"`, `"dark"` or `"system"` (follow the system's appearance) | [Caltrain](../apps/caltrain/app.contract), [Markdown](../apps/markdown/app.contract) |
-| `setLocale(tag)`: the language the app's strings read, over the host's locale: `t(…)` texts, `lang`, `dir` and `exactTime().resolvedLocale` follow the table `tag` resolves to, by the lookup the host's locale takes (`"de-AT"`, then `"de"`, then the base). `exactTime().locale` and `formatLocale` stay the device's. The choice is kept across launches and applies before the first frame of the next; `setLocale("")` forgets it and follows the host's locale. A literal tag is checked here (`type-set-locale`), a computed one in the log when it runs; an app with no strings tables is refused (`type-strings-missing`) | [strings tests](../contract/cli/tests/it/strings.rs) |
+| `setLocale(tag)`: the language the app's strings read, over the host's locale: `t(…)` texts, `lang`, `exactPage().lang` and `exactTime().resolvedLocale` follow the table `tag` resolves to, by the lookup the host's locale takes (`"de-AT"`, then `"de"`, then the base); `dir` and `exactPage().dir` follow that table's script direction except where the host fixes its process direction at launch (such as macOS, where `NSApp.userInterfaceLayoutDirection` stands). `exactTime().locale` and `formatLocale` stay the device's. The choice is kept across launches and applies before the first frame of the next; `setLocale("")` forgets it and follows the host's locale. A literal tag is checked here (`type-set-locale`), a computed one in the log when it runs; an app with no strings tables is refused (`type-strings-missing`) | [strings tests](../contract/cli/tests/it/strings.rs) |
 | `setMode(axis, value)`: sets one of the window's app modes, an axis of the app's design (`app.forma`) to one of its values, as `setMode("dark-style", "dim")`; a subtree pins its own with `-exact-mode` (LLP 1121 D5) | [Forma recipe](recipes/forma.md), [compiler tests](../contract/cli/tests/it/forma.rs) |
 | `setRootFontSize(px)`, `setRootFontSize("125%")`, `setRootFontSize("medium")`: CSS's `:root { font-size }`, the root font size every `rem` follows, in px above 0, laid out in the action's own commit; `px` lengths stay. It stands over the host's own size (the browser's setting, iOS Dynamic Type, 16 on macOS and Linux), as an author's `html { font-size: 20px }` stands over a browser's font-size setting, and `"medium"` hands the size back to the host. A percentage (CSS's number syntax, above 0) is that share of the host's size and follows it as the host's changes (LLP 1121 D6). A literal of 0 or less is refused here, a computed one in the log when it runs. Not kept across a launch: set it again from a mount task (LLP 1069.000 D3) | [rem tests](../contract/cli/tests/it/rem.rs) |
 | `setPageZoom(factor)`: the window's page zoom, as View ▸ Zoom In sets it and Electron's `webContents.setZoomFactor`: a CSS px is `factor` points, so the viewport, media queries, `px` and `rem` all follow; `setPageZoom(1)` is Actual Size, and a factor is clamped to 0.25–5. For an app whose own ⌘0, ⌘= and ⌘- commands keep their own steps ([The Mac's menu bar](#keys)). The Mac's; iOS, Linux, Windows and the web refuse it in the journal (LLP 1021 §5.3.1) | [`PageZoomMacTests`](../host/apple/tests/ExactKitTests/PageZoomMacTests.swift) |

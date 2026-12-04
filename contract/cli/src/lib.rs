@@ -667,8 +667,18 @@ pub fn compile_watch(app: &Path, entry: &manifest::WatchEntry) -> Result<Plan, V
             related: Box::default(),
         }]);
     }
-    compile_path_checked(&path, &src, false, true, contract_lower::Profile::Watch)
-        .map(|(plan, _)| plan)
+    compile_path_warned(
+        &path,
+        &src,
+        false,
+        true,
+        contract_lower::Profile::Watch,
+        None,
+        None,
+        None,
+        Some(app),
+    )
+    .map(|(plan, _)| plan)
 }
 
 /// The buttons whose `aria-keyshortcuts` chord types a key the game's
@@ -767,11 +777,10 @@ pub type Warned = (
 );
 
 /// [`compile_path_all_unchecked`], with the warnings beside the result
-/// (LLP 1116 D6): every one the checked file earns, at most
-/// [`contract_lower::MAX_WARNINGS`], whether lowering then succeeded or
-/// refused. A file the type checker refuses has none.
+/// (LLP 1116 D6), in rank order, whether lowering succeeded or refused.
+/// A file the type checker refuses has none.
 pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, mapped, false, None)
+    compile_path_all_warned_with(path, None, mapped, false, None)
 }
 
 /// [`compile_path_all`], surface arguments checked, with the warnings beside
@@ -779,16 +788,24 @@ pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
 /// web's, a bake) prints, so they reach whoever ran it and not only
 /// `contract build` (LLP 1116.004 D7).
 pub fn compile_path_all_with_warnings(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, mapped, true, None)
+    compile_path_all_warned_with(path, None, mapped, true, None)
+}
+
+/// [`compile_path_all_with_warnings`] for an entry belonging to `app` (such as
+/// a nested `--contract views/detail.contract`): the manifest is read from
+/// `app`, never from an `app.json` beside the entry file.
+pub fn compile_path_in_app_with_warnings(path: &Path, app: &Path, mapped: bool) -> Warned {
+    compile_path_all_warned_with(path, Some(app), mapped, true, None)
 }
 
 /// Compile the frame's component tree with the declarations and data of the app at `path`.
 pub fn compile_frame_with_warnings(path: &Path, frame: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, mapped, true, Some(frame))
+    compile_path_all_warned_with(path, None, mapped, true, Some(frame))
 }
 
 fn compile_path_all_warned_with(
     path: &Path,
+    app: Option<&Path>,
     mapped: bool,
     surfaces: bool,
     frame: Option<&Path>,
@@ -804,10 +821,24 @@ fn compile_path_all_warned_with(
             Some(&mut warned),
             frame,
             None,
+            app,
         )
     });
     warned.sort_by_key(warning_rank);
     (result, warned)
+}
+
+pub(crate) fn canonical_dir(dir: &Path, file: &Path) -> Result<PathBuf, Vec<CompileError>> {
+    dir.canonicalize().map_err(|e| {
+        vec![CompileError {
+            pass: "use",
+            id: "contract-use-unreadable".into(),
+            message: format!("{}: {e}", dir.display()),
+            span: Span::default(),
+            file: Some(file.into()),
+            related: Box::new([]),
+        }]
+    })
 }
 
 pub(crate) fn app_root(path: &Path) -> Result<PathBuf, Vec<CompileError>> {
@@ -815,16 +846,7 @@ pub(crate) fn app_root(path: &Path) -> Result<PathBuf, Vec<CompileError>> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    source_root.canonicalize().map_err(|e| {
-        vec![CompileError {
-            pass: "use",
-            id: "contract-use-unreadable".into(),
-            message: format!("{}: {e}", source_root.display()),
-            span: Span::default(),
-            file: Some(path.into()),
-            related: Box::new([]),
-        }]
-    })
+    canonical_dir(source_root, path)
 }
 
 fn compile_path_checked(
@@ -834,7 +856,7 @@ fn compile_path_checked(
     surfaces: bool,
     profile: contract_lower::Profile,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_warned(path, src, mapped, surfaces, profile, None, None, None)
+    compile_path_warned(path, src, mapped, surfaces, profile, None, None, None, None)
 }
 
 enum CompileCapture<'a> {
@@ -852,8 +874,10 @@ fn compile_path_warned(
     warned: Option<&mut Vec<CompileError>>,
     frame: Option<&Path>,
     capture: Option<CompileCapture<'_>>,
+    app_dir: Option<&Path>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let app_root = app_root(path)?;
+    let manifest = reach::ManifestScope::resolve(path, &app_root, app_dir)?;
     // A file's syntax refusals do not stop the passes after it: they check
     // what parsed, and the refusals lead what they report (`Refused::join`).
     let mut refused = sources::Refused::default();
@@ -868,11 +892,15 @@ fn compile_path_warned(
             Some(CompileCapture::Watch(output)) if refused.errors.is_empty() => Some(output),
             _ => None,
         };
-        let warned = warned
-            .is_some()
-            .then_some((contract_lower::MAX_WARNINGS, &mut own));
+        let selection = warned.as_ref().map(|_| {
+            contract_lower::WarningSelection::new(
+                usize::MAX,
+                sources.texts.iter().map(AsRef::as_ref),
+            )
+        });
+        let warned = selection.as_ref().map(|selection| (selection, &mut own));
         compile_loaded(
-            path, &app_root, file, sources, mapped, surfaces, profile, warned, watch,
+            path, &app_root, &manifest, file, sources, mapped, surfaces, profile, warned, watch,
         )
     });
     // A warning about a program some of which was refused may be about what
@@ -887,12 +915,13 @@ fn compile_path_warned(
 fn compile_loaded(
     path: &Path,
     app_root: &Path,
+    manifest: &reach::ManifestScope,
     file: File,
     sources: sources::Sources,
     mapped: impl Into<SourceOutput>,
     surfaces: bool,
     profile: contract_lower::Profile,
-    warned: Option<(usize, &mut Vec<CompileError>)>,
+    warned: Option<(&contract_lower::WarningSelection, &mut Vec<CompileError>)>,
     watch: Option<rerun::WatchOutput>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let views = native::check(&file, app_root, profile).map_err(|all| {
@@ -945,16 +974,13 @@ fn compile_loaded(
         let undeclared = contract_lower::var_tokens::undeclared_warning(&sources.var_undeclared);
         own.extend(undeclared.map(CompileError::warning));
     }
-    let selection = warned.as_ref().map(|(limit, _)| {
-        contract_lower::WarningSelection::new(*limit, sources.texts.iter().map(AsRef::as_ref))
-    });
     let compiled = compile_file_warned(
         &file,
         Some(app_root),
         strings,
         mapped,
         profile,
-        selection.as_ref().map(|selection| (selection, &mut own)),
+        warned.as_ref().map(|(selection, _)| (*selection, &mut own)),
         watch,
     );
     if let Some((_, warned)) = warned {
@@ -988,7 +1014,7 @@ fn compile_loaded(
         );
     }
     native::implementation_imports(path, app_root, &mut plan)?;
-    reach::from_manifest(path, app_root, &file, &mut plan)?;
+    reach::from_manifest(path, manifest, &file, &mut plan)?;
     Ok((plan, sites.map(|sites| SourceMap::new(sites, sources))))
 }
 

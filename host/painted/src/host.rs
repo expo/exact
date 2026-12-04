@@ -193,6 +193,8 @@ pub struct Host<D: DataSource> {
     pub(crate) values: value_watch::ValueWatch,
     /// The plan marks nodes `hatch` (`presenter/hatches.rs` says what follows).
     pub(crate) hatched: bool,
+    /// Discrete person input eligible to arm a D6 reveal wait on the next visible paint.
+    pub(crate) reveal_cause: Option<crate::image::reveal::RevealCause>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -425,6 +427,7 @@ impl<D: DataSource> Host<D> {
             media_mounts: Default::default(),
             values: Default::default(),
             hatched,
+            reveal_cause: None,
         };
         host.runner
             .set_canvas_limits(exact_runner::Limits::native(physical_memory(), false));
@@ -456,7 +459,7 @@ impl<D: DataSource> Host<D> {
         host.presence
             .layout
             .adopt(host.runner.kernel(), host.keys.keys().copied());
-        host.project_navigation();
+        host.project_navigation(false);
         host.reconcile_height_bindings();
         host.reconcile_transform_bindings();
         if let Some(registration) = region {
@@ -1035,10 +1038,11 @@ impl<D: DataSource> Host<D> {
             .kernel_mut()
             .set_env(env)
             .map_err(|e| format!("safe area: {e:?}"))?;
-        if self.navigation.bars.room.is_some()
-            && [top, right, bottom, left] != [before.top, before.right, before.bottom, before.left]
-        {
-            restyled |= self.project_bars();
+        if [top, right, bottom, left] != [before.top, before.right, before.bottom, before.left] {
+            self.safe_area.owner_snapshot = None;
+            if self.navigation.bars.room.is_some() {
+                restyled |= self.project_bars();
+            }
         }
         match self
             .runner
@@ -1130,6 +1134,7 @@ impl<D: DataSource> Host<D> {
             Err(e) => return Some(format!("viewport: {e:?}")),
         };
         self.viewport = (width, height);
+        self.safe_area.owner_snapshot = None;
         self.presence.snap = true;
         if let Some(receipt) = receipt {
             return self.commit(
@@ -1341,7 +1346,7 @@ impl<D: DataSource> Host<D> {
         for line in store_writer::submit(&app_id, writes) {
             self.runner.log(line);
         }
-        paint |= self.project_navigation();
+        paint |= self.project_navigation(!receipts.is_empty());
         // A route the commits present waits for the block the stage gives it, so it is laid out once, in that block; a
         // fitted sheet too, which the stage measures in a trial (LLP 1123, "a presented owner waits for its block", D7).
         // A shell with no bars lays out the author's sheet itself

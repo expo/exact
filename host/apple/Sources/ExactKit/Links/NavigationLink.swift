@@ -508,6 +508,7 @@ package protocol NavigationHosting: AnyObject {
     /// Whether `controller` presents a route that is closed and yet to be dismissed.
     func retires(_ controller: UIViewController) -> Bool
     func isArriving(_ node: NodeView) -> Bool
+    func defersAutofocus(_ node: NodeView) -> Bool
 
     // The boot owner: `bootOwnerDrawn` answers true only when it holds `ready`.
     func finishBootOwner()
@@ -576,6 +577,12 @@ package protocol NavigationHosting: AnyObject {
     func setAppDelegate(_ controller: AnyObject, _ delegate: AnyObject?)
     /// The nodes it lifts out of their parents to paint over its tab container.
     var lifted: (any LiftedNodes)? { get }
+    /// Compact search results' enclosing container view for D6 scoped layout.
+    var compactSearchResultsContainer: UIView? { get }
+    /// Whether a native navigation or modal transition is open (D6 skips wait).
+    var revealTransitionOpen: Bool { get }
+    /// Whether a split search projection is scheduled for a later turn (D6).
+    var hasPendingSplitProjection: Bool { get }
     #if os(tvOS)
     /// The Siri remote's Menu goes back in a pushed stack.
     var menuGoesBack: Bool { get }
@@ -851,6 +858,7 @@ package final class NoNavigation: NavigationHosting {
     package var transitioning: Bool { false }
     package var hasInteractiveTransition: Bool { false }
     package func isArriving(_ node: NodeView) -> Bool { false }
+    package func defersAutofocus(_ node: NodeView) -> Bool { false }
 
     package func finishBootOwner() {}
     package func bootOwnerDrawn(_ ready: @escaping () -> Void) -> Bool { false }
@@ -920,6 +928,9 @@ package final class NoNavigation: NavigationHosting {
     package func tabIntent(_ kind: UInt32, _ text: String) -> Bool { false }
     package func setAppDelegate(_ controller: AnyObject, _ delegate: AnyObject?) {}
     package var lifted: (any LiftedNodes)? { nil }
+    package var compactSearchResultsContainer: UIView? { nil }
+    package var revealTransitionOpen: Bool { presenter.modals.inTransition }
+    package var hasPendingSplitProjection: Bool { false }
     #if os(tvOS)
     package var menuGoesBack: Bool { false }
     package func menuBack() {}

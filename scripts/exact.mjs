@@ -53,7 +53,7 @@ import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
 import { grantAdvice } from './grant-advice.mjs';
-import { checkoutPath, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, writtenPath } from './paths.mjs';
+import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, writtenPath } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
 import { addOutside, installIn, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
@@ -646,7 +646,9 @@ export async function contract(args, env = process.env, { debug } = {}) {
   const preferDebug = args[0] === 'forma' && args[1] === 'serve';
   const tool = contractTool({ env, json, file: input ?? '', preferDebug, debug });
   if (!tool || !prepareContractGame(args)) return 1;
-  const result = spawnSync(tool.cmd, [...tool.pre, ...args], {stdio: ['inherit', json ? 'pipe' : 'inherit', 'inherit'], env: tool.env, encoding: 'utf8', maxBuffer: 1 << 26});
+  const script = env.EXACT_CONTRACT_SCRIPT ?? (import.meta.main ? relative(process.cwd(), process.argv[1]) : null);
+  const compilerEnv = script ? { ...tool.env, ...contractLauncherEnv(script, env) } : tool.env;
+  const result = spawnSync(tool.cmd, [...tool.pre, ...args], {stdio: ['inherit', json ? 'pipe' : 'inherit', 'inherit'], env: compilerEnv, encoding: 'utf8', maxBuffer: 1 << 26});
   if (result.error) throw new Error(`${tool.cmd}: ${result.error.message}${tool.cmd === 'cargo' ? ' (install rustup from https://rustup.rs)' : ''}`);
   // Cargo's own failures exit 101; one that is not rustup's refuses `+<pin>` before the compiler runs.
   if (result.status === 101 && tool.cmd === 'cargo') { const fault = cargoProxyFault(tool.pin, tool.env); if (fault) console.error(`exact contract: ${fault}`); }
@@ -765,7 +767,7 @@ async function newApp(path, {update = false, without = null, with: platforms = [
       console.log(wireSnapback(path, {artifactOnly:true}));
     // A file names what it uses (LLP 1091 D1): an app written before module
     // scope gets the `use` lines its files lack, as `contract fmt --uses` writes them.
-    if (await contract(['fmt', '--uses', resolve(path, 'app.contract')]) !== 0)
+    if (await contract(['fmt', '--uses', resolve(path, 'app.contract')]) !== 0 && !process.exitCode)
       console.log('The `use` lines above that no rule writes are the author\'s; `bun exact.mjs contract build app.contract` names them.');
     return;
   }
@@ -1242,7 +1244,7 @@ export function pattern(args, say = console.log) {
   const { said, next } = applyPattern(dir, name, { force: args.includes('--force') });
   say(said);
   refreshTypes(dir);
-  say(next);
+  if (!process.exitCode) say(next);
 }
 /** The guides `docs` reads, in the order a tie is settled: what a builder looks a section up in. */
 const GUIDES = ['docs/start-here.md', 'docs/start-here-site.md', 'docs/contract-for-agents.md', 'docs/contract-grammar.md', 'docs/agent-pitfalls.md', 'docs/game-pitfalls.md', 'docs/reference.md'];

@@ -1082,6 +1082,7 @@ impl Painter {
         offset: PaintOffset,
         clip_rect: Option<Rect4>,
     ) {
+        use PositionType::{Fixed, Sticky};
         if self.rows.refer.is_some() {
             return self.row_referred(walk, id, ts, offset, clip_rect);
         }
@@ -1095,8 +1096,7 @@ impl Painter {
             || ts.kx != 0.0
             || ts.ky != 0.0
             || (walk.scene.hidden)(id)
-            || node.layout_position() == PositionType::Fixed
-            || (split_sections && node.layout_position() == PositionType::Sticky)
+            || matches!(node.layout_position(), Fixed | Sticky)
             || self.rows.uncached_drag.contains(&id)
             || (!split_sections
                 && self.backend.rows()
