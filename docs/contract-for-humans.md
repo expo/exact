@@ -1389,7 +1389,11 @@ a `none` arm keeps the platform padding. Other expressions keep that padding
 because they may evaluate to `none`. Write explicit padding to control it.
 The title-to-subtitle gap stays the platform's
 unless you write your own gap. A row's own `min-height` alone still works
-on a standard cell. A section written `background-color="transparent"` has no card: its rows sit on the list's background with no separators or corners, as a profile header does (LLP 1084 §6.2). That literal is the only `background-color` a section takes, and not beside a `class`; a section that gains and loses its card is two sections under `if`.
+on a standard cell. A section written `background-color="transparent"` has no card: its rows sit on the list's background with no separators or corners, as a profile header does (LLP 1084 §6.2). That literal is the only `background-color` a section takes, written as is, and not beside
+a `class`: another colour is refused because the system draws the card, and a computed
+value is refused even when it comes to `"transparent"`, because whether a section has a
+card is fixed when the app is built. A section that gains and loses its card is two
+sections under `if`.
 
 ```text
 list appearance="auto" listStyle="inset-grouped" flex=1
