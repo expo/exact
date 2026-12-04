@@ -1821,7 +1821,9 @@ crate edited, pulled or switched since compiles again, across Apple, Android, Li
 A generation copies one target directory's units from
 `<profile>/build/<package>/<hash>/` with their fingerprints, outputs and times. An app's own crates are
 never kept; a build with `CARGO_TARGET_DIR` set keeps no crates, since such a target may be
-shared, and takes only registry crates; a checkout unused for 14 days, or gone, is forgotten,
+shared, and takes only registry crates (two apps outside the checkout that name their crates
+the same, such as copies of one app, cannot share one `CARGO_TARGET_DIR`: the second is
+refused, naming both directories, so give each its own or unset it); a checkout unused for 14 days, or gone, is forgotten,
 `EXACT_KEEP_CHECKOUT=0` (`EXACT_APPLE_KEEP_CHECKOUT=0`) keeps registry crates only, and `EXACT_KEPT_CRATES=0` disables the store. Delete either
 directory to compile everything here. Every production Apple build (`--release`,
 `--archive`, `exact release`, or `EXACT_UPDATE_TRUST=production`) uses the whole-module
