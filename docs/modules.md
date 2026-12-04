@@ -93,7 +93,7 @@ recipe when one exists.
 | [`@exact/geolocation`](recipes/permissions.md) | Where the device is. |
 | `@exact/geocoding` | Places for an address or a coordinate, from the platform's geocoder. |
 | `@exact/geofencing` | Regions the platform watches while the app is closed, with an event when the device enters or leaves one. |
-| `@exact/maps` | The `exact-map` view: MapKit on Apple, the Maps SDK on Android, and the app's raster tiles on the web. A `MapMarker` can carry a `badge` (a text pill with `label`, `backgroundColor`, `color`, `borderColor` and `selected` colours) and a `zIndex` that orders markers. |
+| `@exact/maps` | The `exact-map` view: MapKit on Apple, the Maps SDK on Android, and the app's raster tiles on the web. A `MapMarker` can carry a `badge` (a text pill with `label`, `backgroundColor`, `color`, `borderColor` and `selected` colours) and a `zIndex` that orders markers. An Android development build with no Maps key makes no map: the view's box shows text saying the key is missing, a log line says so, and no `load` is raised. |
 
 On the web, an `exact-map` with `position="static"` places its surface against the nearest positioned ancestor, so use `position="relative"` to keep the surface inside the map while keeping the map in normal flow.
 
