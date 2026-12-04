@@ -2550,17 +2550,15 @@ build refuses a lock that lowers a dependency of the Android shell
 (`Gradle lock lowers shell dependency`), naming the declaration, the locked version and
 the command that refreshes the locks: `--write-locks`.
 
-When `bun exact.mjs update` or `new <path> --update` rewrites the app's `exact.mjs` with a
-different or unknown Exact commit, and the app's `app.json` declares Android and its
-directory has a `gradle.lockfile`, the command prints a notice to run `bun exact.mjs android --write-locks`.
-It prints the notice when a watched file differs between the two commits, including a
-comment-only edit. The watched files are the `.gradle`, `.gradle.kts`, `.toml`,
-`gradle.properties` and `gradle-wrapper.properties` files under `host/android/`, a bundled
-package's `android/exact.json`, and Exact's Android packager and dependency-selection
-scripts. It also prints the notice when the two commits cannot be compared, for example
-when the previous `exact.mjs` records no commit. The notice never runs Gradle and does not
-change the exit status. Packaging still catches a dependency change from a third-party
-package or the plan.
+When `bun exact.mjs update` or `new <path> --update` pins an app whose `app.json` declares
+Android and whose directory has a `gradle.lockfile` to another Exact commit, it prints a
+notice to run `bun exact.mjs android --write-locks` if a watched file differs between the
+two commits, even by a comment, or if the two cannot be compared (the previous `exact.mjs`
+records no commit, for example). The watched files are Exact's `.gradle`, `.gradle.kts`,
+`.toml`, `gradle.properties` and `gradle-wrapper.properties` files under `host/android/`,
+each bundled package's `android/exact.json`, and Exact's Android packager and
+dependency-selection scripts. The notice runs no Gradle and leaves the exit status alone;
+packaging still catches a dependency change that a third-party package or the plan makes.
 
 `--split-bake` on a signed production build (`--bundle`, or `--release` with an
 upload key and `EXACT_UPDATE_TRUST=production`) links the bake into a separate
