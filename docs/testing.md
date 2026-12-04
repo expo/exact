@@ -451,8 +451,9 @@ change the native state inside that pair, then wait for the runner to apply it
   SwiftShader, whose fallback adapter a GPU app takes and then draws wrong),
   `pdf` (the PDF viewer), `hevc`, `bfcache` (the shell restores no page from the
   back/forward cache) and `perf` (timings that should match a person's
-  browser). A web drive of an app with a GPU module asks for `gpu` itself
-  (`webNeeds`).
+  browser). The tree inspector at `chrome://accessibility/` uses the
+  `accessibility` need. A web drive of an app with a GPU module asks for
+  `gpu` itself (`webNeeds`).
 - **A Playwright test takes `suiteBrowser()`.** It shares one browser in the
   process for each engine, build and set of launch options. `newPage` and
   `newContext` each make a browser context that belongs to the suite; `close`
@@ -462,6 +463,18 @@ change the native state inside that pair, then wait for the runner to apply it
   exit outside Bun's test runner. A test about the browser process (it kills
   the browser, or needs a kept profile, a headed window or flags of its own)
   launches its own.
+- **A persistent WebKit context takes `webkitHome(directory)` in its launch
+  options** (`scripts/agent-launch.mjs`), with a directory the test removes:
+  its profile is one. On macOS, Playwright's WebKit keeps part of a persistent
+  context outside the profile it is given: origin-private files go to
+  `~/Library/WebKit/org.webkit.Playwright`, which every such context of the
+  user shares and nothing empties. The first time an origin is granted quota
+  (a Cache Storage write is enough), WebKit adds up every file in that store
+  on the one queue its storage runs on. Until that ends, `localStorage` blocks
+  and a new page does not navigate: about 41 s on a Mac where tests had left
+  53 GB there in 618,610 files and directories (2026-12-04). The options name
+  the directory as WebKit's home (`CFFIXED_USER_HOME`), so its whole store is
+  under it.
 - **A test's Chromium lays out no scrollbar.** `cdpBrowser()` and the agent's
   web host pass `--hide-scrollbars` (`NO_SCROLLBARS`), as Playwright's headless
   launch does. A Mac draws its scrollbars over the content or, with a mouse

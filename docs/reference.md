@@ -4143,10 +4143,13 @@ not an existing folder returns `'ENOENT'`. Linux reads `$XDG_CONFIG_HOME/user-di
 (default `~/.config`), expanding only `$HOME`; unset, relative and disabled
 entries return `'ENOENT'`. Linux's `screenshots:` is the Pictures folder's
 untranslated `Screenshots`, and returns `'ENOENT'` when absent. Under the agent,
-all seven resolve inside `--home`, or its temporary home, never the person's folders.
-Links below the drive's home are refused. Windows asks `SHGetKnownFolderPath`
-on each use, following redirected folders, and creates Screenshots if Pictures
-exists. Controlled folder access may refuse a write with `'EACCES'`.
+all seven resolve inside `--home`, or a fresh, empty temporary home created
+exclusively for the drive and removed on orderly exit (best effort; Windows
+writes any non-`NotFound` removal error to stderr without changing the exit
+status), never the person's folders. Links below the drive's home are refused.
+In an ordinary launch, Windows asks `SHGetKnownFolderPath` on each use, following
+redirected folders, and creates Screenshots if Pictures exists. Controlled
+folder access may refuse a write with `'EACCES'`.
 
 Windows folder writes are implemented but remain unqualified on Windows.
 Run `cargo run -p exact-windows --example known-folders` there with a
@@ -7234,7 +7237,10 @@ end of the text when `url` is not mapped. On Apple it is the first web link the 
 attached, without any userinfo: `https://name:password@x.test/trip` arrives as
 `https://x.test/trip`. An Apple build derives a share extension
 from the member and an Android build its intent filters; the web's member takes the
-text members only. `apps/fieldnotes` receives text and files this way.
+text members only. Set `share_target.hosts` to a non-empty list of hosts
+(`"ios"`, `"macos"`, `"android"`, `"web"`) to register only on those
+hosts; omitting `hosts` registers on every supporting host. `apps/fieldnotes` receives
+text and files this way.
 
 On iOS and macOS the extension saves the share in an inbox. By default (`"claim": "delivered"`),
 the app claims each share once and removes its inbox record when it delivers the action route and
@@ -7252,7 +7258,7 @@ until app data code explicitly acknowledges it (LLP 1133.024 D1, D3, D4):
 - The build refuses `"claim": "acknowledged"` beside `share_target.handle`, refuses the reserved
   parameter name `_exact_share` in `share_target.params`, strips `claim` on the web (where
   `acknowledgeShare` rejects with `NotSupportedError`, `status: 501`), and refuses
-  `"claim": "acknowledged"` on Android.
+  `"claim": "acknowledged"` when the share target registers on Android.
 The extension’s checkmark means the share reached the inbox; the app’s submission may still be
 pending.
 

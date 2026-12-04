@@ -75,6 +75,18 @@ impl<K: VisitSpans + Ord, V: VisitSpans> VisitSpans for std::collections::BTreeM
     }
 }
 
+impl<K: VisitSpans + Ord> VisitSpans for std::collections::BTreeSet<K> {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        *self = std::mem::take(self)
+            .into_iter()
+            .map(|mut key| {
+                key.visit_spans(visit);
+                key
+            })
+            .collect();
+    }
+}
+
 macro_rules! leaves {
     ($($ty:ty),* $(,)?) => { $(
         impl VisitSpans for $ty {
@@ -84,6 +96,7 @@ macro_rules! leaves {
 }
 leaves!(
     String,
+    Box<str>,
     bool,
     f64,
     u8,
@@ -119,8 +132,8 @@ macro_rules! structs {
     )* };
 }
 structs! {
-    NameSpans { names, sources, written, view_ranges }
-    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, tests, properties, launch, components, members, deferred }
+    NameSpans { names, sources, written, view_ranges, margin_values, var_rewritten }
+    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, design_searched, package_designs, library, library_packages, fns, sources, modules, tests, properties, launch, components, members, deferred }
     KeyframesDecl { name, frames, span }
     TimelineDecl { name, span }
     ColorProfileDecl { name, attrs, span }

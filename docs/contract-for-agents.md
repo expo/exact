@@ -169,7 +169,8 @@ and serve the output directory. The app supplies the design, theme and declared
 data sources. A frame that needs navigation declares its own routes.
 
 Use `build --json` before and after the edit. It returns one JSON array with the
-compiler's errors and every unaccepted warning.
+compiler's errors and every unaccepted warning. Diagnostics with the same id,
+file, line, column and message appear once, and limits count distinct entries.
 An empty array means there were no diagnostics. Text builds show the first 20
 ranked warnings and report how many were left out. With `--json`, stderr stays
 empty apart from a note if the compiler itself needs to build. The app launcher
@@ -739,9 +740,17 @@ component App
   one of another shape (the state's type changed since), which `logs` names
   (`persisted state units: the stored value does not fit string: …`).
 - After a commit changes the state, a value within the limit is saved to the page's
-  `localStorage` (`exact.state.<name>`), the app's `UserDefaults` domain on Apple
-  (never the Keychain), or a file under the app's data directory on Linux. The key
-  is the state's name, so renaming the state forgets what was kept.
+  `localStorage`, the app's `UserDefaults` domain on Apple, or a file under the app's
+  data directory on Linux. Renaming the state forgets what was kept.
+- A release JS web build uses `exact.app/<app-id>/state.<name>`, or
+  `exact.app/<app-id>/state.#window.<name>` in `sessionStorage` for `persist window`.
+  `setScheme` saves the colour scheme under `exact.app/<app-id>/state.#scheme`, and
+  `setLocale` saves the chosen language under `exact.app/<app-id>/state.#locale`.
+  Apps with the same ID on one origin share their stored settings. Set distinct
+  `app.id` values to keep them separate. Without a manifest, the build resolves
+  `com.exact.<name>` from the app selector. A path uses the selected directory's name.
+  Values saved under the old release keys stay in storage. The app starts with its
+  defaults when its new keys are empty.
 - Small settings only: a number, string (an `enum<…>` too) or bool, or an option or
   list of one, at most 16 KB as JSON. A kept enum member a later version dropped is
   of another shape: the initializer's value stands. A longer value leaves the last stored value intact, and
@@ -1448,7 +1457,7 @@ Choose the mechanism from its lifetime:
 | Pending indicator | `pending(resourceOrMutationName)` |
 | "Loading" for a new question, not for a refresh | `not current(resourceName)`: false while it shows its placeholder, an answer to other call arguments, or a value kept across `when`'s idleness; a refresh of the same arguments leaves it true |
 | Resource request failed without an answer | `failed(resourceOrMutationName)` |
-| Why it failed, to branch on or show | `failure(resourceOrMutationName)`: `none`, or `some({ code, message, reason })`, `code` a domain refusal code when supplied, otherwise one of `offline`, `timeout`, `refused`, `shape`, `storage`, `error`; `reason` a Snapback refusal's code (`SLOT_FULL`), else `""` |
+| Why it failed, to branch on or show | `failure(resourceOrMutationName)`: `none`, or `some({ code, message, reason })`, `code` a nonempty domain `reason` when supplied, otherwise one of `offline`, `timeout`, `refused`, `shape`, `storage`, `error`; `reason` the thrown error's string `reason` (such as an `OAuthError` or Snapback refusal code), else `""` |
 | Initial resource fallback | `else empty(field=constant)`, or `else source(values)` answered once at build |
 
 A timer's step that reloads a resource runs the data module before the next frame, and
@@ -1473,8 +1482,8 @@ field by field (`({ id: row.id, title: row.title })`).
 `failure(x)` says why, for the view to branch on: `none` while `x` has not
 failed, else `some` of a `Failure`, whose `code` is the nonempty domain `reason`, or the infrastructure class the same on every host (`docs/contract-grammar.md`), whose `message`
 is the text `state.failed` shows (for a developer; it differs by host), and
-whose `reason` is the string the source's error carried as `reason` (a
-Snapback refusal's code), else `""`:
+whose `reason` is the string the source's error carried as `reason` (an
+`OAuthError` or Snapback refusal code, for example), else `""`:
 
 ```contract
 shape Item
@@ -1494,12 +1503,18 @@ component Items
 
 `offline`, `timeout`, `refused` and `storage` reach the view only when the
 TypeScript module lets the `fetch` or storage rejection through (rethrows it, or
-does not catch it): an error it makes of its own, one for an HTTP 500 among
-them, is `error`. Its own error keeps its `message`, and `failure(x).message`
-is that text. An error with a string `reason` property keeps that too, as
-`failure(x).reason`: the snapback4 driver's `refused` throws a server's
-refusal with its code there, so a query's `require … else NOT_MANAGER` is
-`f.code == "NOT_MANAGER"` in the view. Mutations expose their latest admitted request failure too; a new send, assignment or success clears it. `bun scripts/agent.mjs web "fail fetch https://api…"` fails
+does not catch it): an error it makes of its own without a nonempty `reason`,
+such as a plain `Error` thrown on an HTTP 500, is `error`. Its own error keeps
+its `message`, and `failure(x).message` is that text. An error with a nonempty
+string `reason` property exposes that string as both `failure(x).code` and
+`failure(x).reason`; an empty `reason` (`""`) leaves `failure(x).reason` as `""`
+and falls back to the infrastructure class (`error` for a source's own error).
+`@exact/oauth`'s `OAuthError` sets `reason` to its `code` (`signed_out`,
+`network`, `server` on a 500 from `provider.json()`, …), `@exact/convex`'s
+`ConvexFailure` sets `reason` to `""` (Convex supplies no domain code, so
+`failure(x).code` is `"error"`), and the snapback4 driver's `refused` throws a
+server's refusal with its code there, so a query's `require … else NOT_MANAGER`
+is `f.code == "NOT_MANAGER"` in the view. Mutations expose their latest admitted request failure too; a new send, assignment or success clears it. `bun scripts/agent.mjs web "fail fetch https://api…"` fails
 those fetches as a lost connection, so the banner says "You're offline".
 
 `with` takes one or more expressions, before `as shape`, and appends them to the
@@ -2064,7 +2079,10 @@ discard a retained provider-logout hint.
 A `provider.fetch` or `provider.json` request that gets a 401 after the person signed
 out, or signed in again, is not sent again. It throws `OAuthError` with code
 `signed_out`, or `session_changed` when a new sign-in has replaced the one that sent
-it. A new sign-in as the same account counts too.
+it. A new sign-in as the same account counts too. Every `OAuthError` also sets
+`reason` to its `code`, so a resource or mutation source that throws it exposes a
+nonempty `code` as `failure(x).code` and `failure(x).reason` (an empty `code` falls
+back to `failure(x).code == "error"`).
 
 Every option, with what it does, is in `@exact/oauth`'s `index.d.ts`.
 
@@ -2402,7 +2420,8 @@ out (LLP 1157).
   `bigint` or bytes: map a result with `cx.query`'s fourth argument. A value
   outside its shape fails that resource; the socket goes on.
 - **Failures.** A failed query throws `ConvexFailure`: the resource fails and
-  keeps what it showed. A mutation or an action rejects with one when Convex
+  keeps what it showed (its `reason` is `""`, since Convex supplies no domain
+  code, so `failure(x).code` is `"error"`). A mutation or an action rejects with one when Convex
   refuses it (`message` is Convex's, `data` a `ConvexError`'s payload), when
   the socket is not open (nothing was sent), and when the socket closes before
   the answer. That last one may have run, and the module sends nothing again
@@ -2967,6 +2986,13 @@ A literal `role` must name a concrete ARIA role, or it is refused.
 `aria-activedescendant` names the active option while a field keeps focus
 ([combobox recipe](recipes/combobox.md)); the web exposes it, and other hosts carry it
 without using it.
+On the web, an empty string (`""`) — literal or bound — on a string-valued `aria-*`
+attribute (such as `aria-activedescendant`, `aria-current`, `aria-keyshortcuts`, or
+`aria-valuenow`) or on a field hint (`spellcheck`, `autocapitalize`, `autocorrect`,
+`enterkeyhint`, `inputmode`) omits or removes the DOM attribute rather than writing it
+empty; `aria-labelledby`, `aria-controls`, `aria-label`, `aria-orientation`, `aria-invalid`,
+and boolean or integer `aria-*` attributes (`aria-expanded`, `aria-level`, `aria-posinset`,
+`aria-setsize`) keep their values as written.
 
 Content pages can use `p`, `strong`, `em`, `blockquote`, `ul`, `ol` and `li`.
 The web emits the corresponding HTML elements in the built page and when the
@@ -3059,7 +3085,13 @@ any drawn gradient does there.
 
 For scrolling, provide a bound and inspect measured layout. For virtualized
 lists, use `list virtualized=true` (no other tag takes it), one direct keyed
-`for`, and one flow root per row. A vertical list with `appearance="none"`
+`for`, and one flow root per row. On the web, give each row of a
+`role="listbox"` list `role="option"`, on the row itself or on the element named
+by its `swipeContent`. The option reports its position and the size of the full
+list while mounted; native HTML item roles (such as a radio in a `radiogroup`)
+and plain buttons in a menu report the same values. Under a non-list role, an
+element authored with `role="none"` or `role="presentation"` receives no
+generated position. A vertical list with `appearance="none"`
 may also hold fixed content before and after that `for`; a second direct `for`
 needs an element around it (all its rows mount). Fixed content cannot hold a
 virtualized list. Fixed roots require nonnegative margin lengths, including percentages and
@@ -3092,8 +3124,15 @@ literal `display="flex"` and a positive `height` in points, literal or computed
 `column-gap`) between its cards, a nonnegative number, literal or computed, and
 refuses wrapping, reversed or right-to-left flow, `justify-content` other than
 `flex-start`, `align-content` other than `normal`, and `reorderdrop`. A vertical
-list is a block, where CSS lays out no gap (space its rows with a `margin-bottom`
-on the row root) and ignores `justify-content` (refused); use `align-content="end"`
+list is a block, where CSS lays out no gap. Space its rows with `margin-bottom`
+on the row root. Each side authored with `margin`, `margin-top` or `margin-bottom`
+takes a fixed nonnegative length that is the same for every row, such as a
+number of points, `"1px"`, `"0.5px"`, `"-exact-hairline"` (one device pixel), or
+a length token with a fixed value across app modes on each host. A terminal row
+can use fixed cell lengths (`"1lh"`, `"2ch"`) and base scale tokens
+(`"space.lg"`). Include the row's main-axis margins in `estimated-item-height`
+or `estimated-item-width`.
+A vertical list refuses `justify-content`. Use `align-content="end"`
 (or `"flex-end"`, the only non-start values accepted) to safely bottom-align a
 short vertical list while keeping overflow at positive scroll offsets. An estimate may be
 computed (`estimated-item-width=cardW`): when it changes, unmeasured rows take
@@ -4689,10 +4728,18 @@ entry, built-in inputs only, one `@location(0) vec4f` output and at most one
 resource: a uniform struct at group 0, binding 0. Members may be `f32`, `i32`,
 `u32` or `vec2f`–`vec4f`, without aliases,
 `@align` or `@size`. `time` and `devicePixelRatio` must be `f32`; `resolution` must
-be `vec2f`. `src`, `maxFps`, `animationPlayState` and `alphaMode` are reserved surface
-arguments, and the compiler refuses a literal value of the last three that the surface would
-refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
-colour already multiplied by alpha.
+be `vec2f`. `src`, `maxFps`, `animationPlayState`, `alphaMode` and `renderScale` are reserved
+surface arguments, and the compiler refuses a literal value of the last four that the surface
+would refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
+colour already multiplied by alpha. `renderScale` is a number above 0 and at most 1 (the
+default): the picture is drawn at that fraction of the canvas's device pixels each way and
+stretched to the canvas, and `resolution` is the drawn picture's size. The uniform
+`devicePixelRatio` is the drawn picture's pixels per CSS pixel, which is the display's ratio
+at scale 1. `exactCanvasPerformance` calls that number `effectivePixelRatio`, and its
+`devicePixelRatio` is the display's. A shader that needs the display's ratio binds a member
+of its own from `exactViewport().devicePixelRatio`. Linux and Windows draw the shader at full
+size whatever the scale, as Apple does for a canvas inside a canvas whose surface draws its
+children, so `renderScale` saves no GPU time there.
 Other named arguments bind members, with a CSS colour accepted for a `vec4f`.
 The compiler checks literal values and compares the uniform reader's layout with
 naga. Failures report `analyze-surface-shader` at the shader declaration or canvas,
@@ -5349,6 +5396,7 @@ route rendered so, `shell.html`, and `routes.json`, the route table in the plan'
 route's pattern, render policy and `notfound`. When the app has static media (`img`, `video`
 and `audio` sources, a `video` poster), `routes.json` also holds `mediaAssets`, each media
 file's content hash, and the render server writes the hashed URLs into the pages it renders.
+The output directory must be new, empty, or contain an earlier Exact web build, and must not itself be a symbolic link.
 A route whose render draws randomness
 (`crypto.getRandomValues` or `crypto.randomUUID`, for example) cannot be `render=build`, since
 its page would give every reader the same random values: the build fails, naming the route;
@@ -9841,7 +9889,22 @@ A row's own value may be a `calc()`, `min()`, `max()` or `clamp()` over length
 tokens (`margin-top="calc(var(--space-2) * -1)"`, or `calc(space-2 * -1)`):
 each token is read where the row is drawn, so a `rem` token stays `rem` and
 one that varies by mode follows it. A value computed from state or data
-names a token only whole.
+names a token only whole. When an ordinary length or colour row written directly
+as a whole string literal names an unknown dotted Forma token
+(`width="space.missing"`, `background-color="surface.muted"`), Contract reports
+`forma-unknown-token` at that literal. An unknown undotted Forma colour name
+(`color="brnad"`) gets `forma-unknown-token` only when a non-empty theme table
+is bound (for example from `app.forma`, an inline `theme`, a linked package
+design, or a theme-bound component param such as `color` or `length`; a
+`duration`- or `easing`-only param binds no table, leaving undotted colour typos
+as `lower-attr-value`); when the app supplied neither `app.forma` nor an inline
+`theme`, that `forma-unknown-token` is reworded to name the missing app design.
+When building `app.contract` with no design, the diagnostic directs you to
+`app.forma`'s `theme` block; when building any other entry that loaded no app
+design, it states that no app design was loaded for this entry. Malformed
+values, rows rewritten from `var(...)`, substituted component arguments,
+specific authoring refusals, state-part rows, pre-fold declared names and names
+under a loaded library or unparsed package namespace keep their own diagnostics.
 A component's argument may hold a token among other words
 (`Card(shadow="0 1px 3px var(--ink)")`, where `Card` writes
 `box-shadow=shadow`): the row reads it as the same value written in the row,
