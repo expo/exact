@@ -162,7 +162,9 @@ A `use` names one of three things:
 
 A library can supply components, shapes, functions, styles, keyframes and
 timelines. Its components may own resources and mutations using sources declared
-by its own package's module, with the app supplying the required grants. They may
+by its own package's module, and may `send` through a send that module
+declares once its file `use`s that send, with the app supplying
+the required grants. They may
 also own tasks at bounded uses, or take data through props, `inject` and slots.
 Fonts it names are the app's to supply.
 Contract never imports JavaScript or TypeScript. Import cycles and unknown names
@@ -1552,8 +1554,12 @@ top does not add a duplicate visit. The [router corpus](../contract/corpus/route
 shows a full retained navigation stack and tab UI.
 
 A `head` element declares document metadata: `title`, `description`, `canonical`,
-`image`, `robots`, and `status` (a literal 404, 410 or 503). The innermost active
-declaration wins field by field. The title updates the browser tab, the macOS
+`image`, `robots`, `themeColor`, and `status` (a literal 404, 410 or 503). The innermost
+active declaration wins field by field. `themeColor` sets the browser's toolbar colour
+on the web. It takes a colour, `light-dark(…)`, `var(…)` or an `-exact-*` role. While it
+is active, it replaces the manifest's `theme_color` tags, which return when it is no
+longer active. Without it and without a manifest `theme_color`, the toolbar colour
+follows the root background. The title updates the browser tab, the macOS
 window and the iOS scene. On Windows, it sets the window caption and the
 window's UI Automation name. An empty title clears both, and removing the title
 restores the app name. On Android, it sets the activity title. An empty title
@@ -1771,7 +1777,12 @@ A browser or server-rendered web page reports `web`, a terminal app reports
 on an Android phone therefore reports `web`.
 
 `exactPage` answers the page's facts by the web's names: `visibilityState`
-(`"visible"` or `"hidden"`), `onLine`, `canShare`, `canOpenFiles`, and
+(`"visible"` or `"hidden"`), `onLine`, `canShare`, `canOpenFiles`, `lang` (the
+page's language: the resolved strings table when the app has tables, else
+`app.json`'s `lang`, defaulting to `"en"`), `dir` (`"ltr"` or `"rtl"`, the page's
+writing direction; `string` or `enum<"ltr", "rtl">`: the host's process direction
+where fixed at launch, such as macOS, else the resolved strings table's script
+direction, else `"ltr"`), and
 `hasFocus`, which is `document.hasFocus()`: true while the app's window has the
 system's focus, false while another app or window is in front. An app that
 tells the person something can show it in the window while it has focus and
@@ -1812,8 +1823,10 @@ the exact tag to shorter tags, then to the base. An app's own language setting
 calls `setLocale("de")` in its action, and `setLocale("")` for "System": the
 choice stands over the host's locale, is kept across launches, and applies before
 the next launch's first frame, so the setting needs no mount task.
-`exactTime().resolvedLocale` follows it; `locale` and `formatLocale` stay the
-device's. See
+`exactTime().resolvedLocale` (which is `""` when the app has no strings tables)
+and `exactPage().lang` follow it; `exactPage().dir` follows the selected table's
+script direction except where the host fixes its process direction at launch (as
+macOS does); `locale` and `formatLocale` stay the device's. See
 [the locale fixture](../host/web-js/conformance/locale) and
 [the string tests](../contract/cli/tests/it/strings.rs).
 
@@ -1884,6 +1897,15 @@ immediately; `--watch` repeats it on save. It needs a production build receipt o
 existing stream and the signing key. It has no dry run and publishes no web root.
 To put an iOS app on someone's iPhone, run `bun exact.mjs share`: it
 builds the app and prints an AppDrop link that installs it with their own Apple ID.
+With `EXACT_EXPERIMENTAL=1`, `share` builds on Exact Build when this machine cannot build
+for iOS (no Xcode on a Mac, no Apple cross SDK on Linux, or another system), or on any
+machine when `EXACT_BUILD=1` is also set. The first such share stops with code `exact_build_login`
+and names a page where you sign in to Expo; then run
+`bun exact.mjs share --login <the number the page shows>`, which saves the token to
+`~/.exact-build-token`. `EXACT_BUILD_URL` names another instance of the service, whose
+token goes in a file of its own.
+The AppDrop link's label is the app's version: `version` in `app.json`, else a non-empty
+`EXACT_VERSION`, else `0.1.0`. A share that rebuilds nothing leaves the label as it is.
 
 ## Where to go next
 

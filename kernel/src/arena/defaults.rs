@@ -151,10 +151,16 @@ impl NodeArena {
     /// The sets a slot's style puts it in: sticky, a scroller, a box that can reach.
     pub(crate) fn refresh_style_sets(&mut self, slot: u32) {
         // Sticky for layout: a popover's platform start's sticky is not.
-        if crate::style::top_layer::layout_position(self, slot) == crate::PositionType::Sticky {
+        let pos = crate::style::top_layer::layout_position(self, slot);
+        if pos == crate::PositionType::Sticky {
             self.sticky_slots.insert(slot);
         } else {
             self.sticky_slots.remove(slot);
+        }
+        if pos.is_out_of_flow() {
+            self.pinned_slots.insert(slot);
+        } else {
+            self.pinned_slots.remove(slot);
         }
         self.refresh_reach_sets(slot);
         // What moves a box in or out of sticky moves it out of or into the
@@ -504,23 +510,33 @@ impl NodeArena {
         }
         // Only inherited rows walk ancestors. Use row IDs to skip providers
         // without building their styles or consulting the session's theme.
+        static STARTS: std::sync::LazyLock<[StyleMask; 4]> = std::sync::LazyLock::new(|| {
+            [
+                inherited_structural_rows(),
+                super::text_style::start_rows(),
+                super::control_text::start_rows(),
+                super::bar_text::rows(),
+            ]
+        });
         let inherited = id.inherited();
-        let mut starts = if inherited {
-            static STARTS: std::sync::LazyLock<[StyleMask; 4]> = std::sync::LazyLock::new(|| {
-                [
-                    inherited_structural_rows(),
-                    super::text_style::start_rows(),
-                    super::control_text::start_rows(),
-                    super::bar_text::rows(),
-                ]
-            });
-            STARTS.map(|mask| mask.has(id))
-        } else {
-            [true; 4]
-        };
+        let mut starts = STARTS.map(|mask| mask.has(id));
+        if !inherited {
+            starts[0] = true;
+        }
         starts[0] &= self.has_structural_candidates();
         starts[3] &= self.bar_text.start.is_some();
         let check_starts = starts != [false; 4];
+        if !inherited {
+            if check_starts && !original.written.has(id) {
+                if let Some(start) = self
+                    .style_starts_for(slot, starts)
+                    .find(|start| start.mask.has(id))
+                {
+                    return start;
+                }
+            }
+            return original;
+        }
         let mut cur = Some(slot);
         while let Some(s) = cur {
             let own = &self.styles[s as usize];
@@ -534,9 +550,6 @@ impl NodeArena {
                 if let Some(start) = start {
                     return start;
                 }
-            }
-            if !inherited {
-                return own;
             }
             cur = self.parents[s as usize];
         }

@@ -298,6 +298,7 @@ pub struct Host<D: DataSource> {
     roots: Vec<ViewId>,
     /// Last published common collection snapshot; refreshed only after layout.
     collections_json: String,
+    collections_last: Option<Vec<exact_runner::CollectionSnapshot>>,
     collection_heads: Option<Vec<exact_runner::CollectionSnapshot>>,
     /// Section indices and mounted cells in the last batch for Mac split lists.
     #[cfg(target_os = "macos")]
@@ -365,7 +366,7 @@ pub struct Host<D: DataSource> {
     /// Deadline at the last successful finish with no pending resize notifications;
     /// only a receipt-free collection report can reuse its settled passes.
     finished_deadline: Option<Option<f64>>,
-    quiet_collection: Option<([u64; 8], String)>,
+    quiet_collection: Option<([u64; 8], String, Option<Vec<u8>>)>,
     resize_pending: bool,
     #[cfg(test)]
     finish_passes: usize,
@@ -710,6 +711,7 @@ impl<D: DataSource> Host<D> {
             ranks: IdMap::default(),
             roots: Vec::new(),
             collections_json: "[]".into(),
+            collections_last: Some(Vec::new()),
             collection_heads: Some(Vec::new()),
             #[cfg(target_os = "macos")]
             section_tables: Default::default(),
@@ -1375,7 +1377,7 @@ impl<D: DataSource> Host<D> {
     }
 
     fn emit_language(&mut self, batch: &mut Batch) {
-        let language = self.runner.resolved_locale();
+        let language = self.runner.page_lang();
         if self.language.as_deref() != Some(language) {
             batch.language(language, self.runner.direction());
             self.language = Some(language.into());

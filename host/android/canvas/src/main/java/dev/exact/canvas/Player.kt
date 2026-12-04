@@ -161,6 +161,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
     }
     private fun restoreMatrix() { current.set(savedMatrices[--matrixDepth].matrix) }
     private val backdropBounds = RectF()
+    private val backdropInv = Matrix()
+    private val sampleValues = FloatArray(9)
 
     /** [anim] over [bounds]: drawn at the origin, under a translation, with bounds of its size alone. Android 10's
      * `AnimatedImageDrawable` drew a strip of its frames, or nothing, at bounds away from the origin. */
@@ -194,7 +196,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
      * hardware bitmap is drawn without a readback. */
     private inline fun sampleImage(c: Canvas, width: Int, height: Int, target: RectF, live: Boolean = false, draw: (Canvas, RectF, Paint) -> Unit) {
         if (imageMode != 2 || width <= 0 || height <= 0) { draw(c, target, imagePaint); return }
-        val matrixValues = FloatArray(9)
+        val matrixValues = sampleValues
         current.getValues(matrixValues)
         val nx = kotlin.math.floor(target.width() * layerScale * kotlin.math.hypot(matrixValues[0], matrixValues[3]) / width + 0.5f).coerceAtLeast(1f)
         val ny = kotlin.math.floor(target.height() * layerScale * kotlin.math.hypot(matrixValues[1], matrixValues[4]) / height + 0.5f).coerceAtLeast(1f)
@@ -293,8 +295,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
         c.setMatrix(here)
         path.rewind(); path.addRoundRect(savedRect, savedRadii, Path.Direction.CW); c.clipPath(path)
         // Back to this canvas's own coordinates, where the node sits at (l, t).
-        val inv = Matrix(); here.invert(inv)
-        c.concat(inv)
+        here.invert(backdropInv)
+        c.concat(backdropInv)
         c.drawRenderNode(node)
         c.restore()
     }
@@ -305,6 +307,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         var parentPlacements: ArrayList<PaintedOrigins.Placement>? = null
     }
     private val filters = ArrayList<Filtered>()
+    private val openGroups = ArrayList<OpenGroup>(4)
 
     /**
      * A box's CSS `filter` (op 53 at [at], LLP 1172.023.001 D1): what follows up to its op 54 is recorded into a node
@@ -620,6 +623,10 @@ internal class Player(private val fonts: Map<Int, Font>) {
     private var circleStart = 0f
     private var circleDir = 1f
     private val oval = RectF()
+    private val circlePx = FloatArray(5)
+    private val circlePy = FloatArray(5)
+    private val circleMx = FloatArray(4)
+    private val circleMy = FloatArray(4)
 
     private fun findCircle(b: IntBuffer, at: Int) {
         circle = false
@@ -630,7 +637,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val x0 = f(b, i + 1); val y0 = f(b, i + 2)
         i += 3
         // The on-curve points, then each cubic's midpoint.
-        val px = FloatArray(5); val py = FloatArray(5); val mx = FloatArray(4); val my = FloatArray(4)
+        val px = circlePx; val py = circlePy; val mx = circleMx; val my = circleMy
         px[0] = x0; py[0] = y0
         for (k in 0 until 4) {
             if (b.get(i) != 2) return
@@ -797,14 +804,25 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val h = Math.ceil(((iconBounds.bottom + grow) * sy + v[5]).toDouble()).toInt() + 1 - t.toInt()
         if (w <= 0 || h <= 0 || w > Icons.MAX || h > Icons.MAX) return false
         var h1 = 1125899906842597L; var h2 = 0x9E3779B97F4A7C15uL.toLong()
-        fun mix(x: Int) { h1 = 31 * h1 + x; h2 = (h2 xor x.toLong()) * 0x100000001b3L }
-        for (k in from until to) mix(b.get(k))
-        mix(paint.color); mix(sx.toRawBits()); mix(sy.toRawBits()); mix(path.fillType.ordinal)
+        for (k in from until to) {
+            val x = b.get(k); h1 = 31 * h1 + x; h2 = (h2 xor x.toLong()) * 0x100000001b3L
+        }
+        val c0 = paint.color; h1 = 31 * h1 + c0; h2 = (h2 xor c0.toLong()) * 0x100000001b3L
+        val c1 = sx.toRawBits(); h1 = 31 * h1 + c1; h2 = (h2 xor c1.toLong()) * 0x100000001b3L
+        val c2 = sy.toRawBits(); h1 = 31 * h1 + c2; h2 = (h2 xor c2.toLong()) * 0x100000001b3L
+        val c3 = path.fillType.ordinal; h1 = 31 * h1 + c3; h2 = (h2 xor c3.toLong()) * 0x100000001b3L
         if (paint.style == Paint.Style.STROKE) {
-            mix(paint.strokeWidth.toRawBits()); mix(paint.strokeCap.ordinal); mix(paint.strokeJoin.ordinal); mix(paint.strokeMiter.toRawBits()); mix(7)
+            val s0 = paint.strokeWidth.toRawBits(); h1 = 31 * h1 + s0; h2 = (h2 xor s0.toLong()) * 0x100000001b3L
+            val s1 = paint.strokeCap.ordinal; h1 = 31 * h1 + s1; h2 = (h2 xor s1.toLong()) * 0x100000001b3L
+            val s2 = paint.strokeJoin.ordinal; h1 = 31 * h1 + s2; h2 = (h2 xor s2.toLong()) * 0x100000001b3L
+            val s3 = paint.strokeMiter.toRawBits(); h1 = 31 * h1 + s3; h2 = (h2 xor s3.toLong()) * 0x100000001b3L
+            h1 = 31 * h1 + 7; h2 = (h2 xor 7L) * 0x100000001b3L
         }
         // The fraction of a pixel it sits at is part of the picture.
-        mix(((v[2] - Math.floor(v[2].toDouble()).toFloat()) * 8f).toInt()); mix(((v[5] - Math.floor(v[5].toDouble()).toFloat()) * 8f).toInt())
+        val fx = ((v[2] - Math.floor(v[2].toDouble()).toFloat()) * 8f).toInt()
+        val fy = ((v[5] - Math.floor(v[5].toDouble()).toFloat()) * 8f).toInt()
+        h1 = 31 * h1 + fx; h2 = (h2 xor fx.toLong()) * 0x100000001b3L
+        h1 = 31 * h1 + fy; h2 = (h2 xor fy.toLong()) * 0x100000001b3L
         val key = Icons.Key(h1, h2, to - from)
         var e = Icons.map[key]
         if (e == null) {
@@ -839,9 +857,9 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val inner = Math.max(0f, hw - half); val outer = hw + half
         val n = k / 4 * 18
         if (mesh.size < n * 2) { mesh = FloatArray(n * 2); meshColors = IntArray(n) }
+        val dst = mesh; val dstCol = meshColors
         val solid = stroke.color; val clear = solid and 0x00ffffff
         var q = 0; var m = 0; var v = 0
-        fun put(x: Float, y: Float, col: Int) { mesh[m] = x; mesh[m + 1] = y; m += 2; meshColors[v++] = col }
         while (q < k) {
             val x0 = s[q]; val y0 = s[q + 1]; val x1 = s[q + 2]; val y1 = s[q + 3]
             val dx = x1 - x0; val dy = y1 - y0
@@ -849,14 +867,25 @@ internal class Player(private val fonts: Map<Int, Font>) {
             if (len > 0f) {
                 val ux = -dy / len; val uy = dx / len
                 val ix = ux * inner; val iy = uy * inner; val ox = ux * outer; val oy = uy * outer
+                val x0p = x0 + ix; val y0p = y0 + iy; val x0m = x0 - ix; val y0m = y0 - iy
+                val x1p = x1 + ix; val y1p = y1 + iy; val x1m = x1 - ix; val y1m = y1 - iy
+                val x0op = x0 + ox; val y0op = y0 + oy; val x0om = x0 - ox; val y0om = y0 - oy
+                val x1op = x1 + ox; val y1op = y1 + oy; val x1om = x1 - ox; val y1om = y1 - oy
                 // Core.
-                put(x0 + ix, y0 + iy, solid); put(x0 - ix, y0 - iy, solid); put(x1 + ix, y1 + iy, solid)
-                put(x0 - ix, y0 - iy, solid); put(x1 - ix, y1 - iy, solid); put(x1 + ix, y1 + iy, solid)
+                dst[m] = x0p; dst[m + 1] = y0p; dst[m + 2] = x0m; dst[m + 3] = y0m; dst[m + 4] = x1p; dst[m + 5] = y1p
+                dst[m + 6] = x0m; dst[m + 7] = y0m; dst[m + 8] = x1m; dst[m + 9] = y1m; dst[m + 10] = x1p; dst[m + 11] = y1p
+                dstCol[v] = solid; dstCol[v + 1] = solid; dstCol[v + 2] = solid
+                dstCol[v + 3] = solid; dstCol[v + 4] = solid; dstCol[v + 5] = solid
                 // The two edges.
-                put(x0 + ox, y0 + oy, clear); put(x0 + ix, y0 + iy, solid); put(x1 + ox, y1 + oy, clear)
-                put(x0 + ix, y0 + iy, solid); put(x1 + ix, y1 + iy, solid); put(x1 + ox, y1 + oy, clear)
-                put(x0 - ix, y0 - iy, solid); put(x0 - ox, y0 - oy, clear); put(x1 - ix, y1 - iy, solid)
-                put(x0 - ox, y0 - oy, clear); put(x1 - ox, y1 - oy, clear); put(x1 - ix, y1 - iy, solid)
+                dst[m + 12] = x0op; dst[m + 13] = y0op; dst[m + 14] = x0p; dst[m + 15] = y0p; dst[m + 16] = x1op; dst[m + 17] = y1op
+                dst[m + 18] = x0p; dst[m + 19] = y0p; dst[m + 20] = x1p; dst[m + 21] = y1p; dst[m + 22] = x1op; dst[m + 23] = y1op
+                dstCol[v + 6] = clear; dstCol[v + 7] = solid; dstCol[v + 8] = clear
+                dstCol[v + 9] = solid; dstCol[v + 10] = solid; dstCol[v + 11] = clear
+                dst[m + 24] = x0m; dst[m + 25] = y0m; dst[m + 26] = x0om; dst[m + 27] = y0om; dst[m + 28] = x1m; dst[m + 29] = y1m
+                dst[m + 30] = x0om; dst[m + 31] = y0om; dst[m + 32] = x1om; dst[m + 33] = y1om; dst[m + 34] = x1m; dst[m + 35] = y1m
+                dstCol[v + 12] = solid; dstCol[v + 13] = clear; dstCol[v + 14] = solid
+                dstCol[v + 15] = clear; dstCol[v + 16] = clear; dstCol[v + 17] = solid
+                m += 36; v += 18
             }
             q += 4
         }
@@ -971,10 +1000,10 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val base = canvas.save()
         val matrixBase = matrixDepth
         val filterBase = filters.size
+        val groupBase = openGroups.size
         // Each recording starts locally; stream matrices supply the device coordinates.
         current.reset(); canvas.setMatrix(current)
         var c: Canvas = canvas
-        val openGroups = ArrayList<OpenGroup>(2)
         try {
         // Each edge carries the enclosing canvas clip in its recording's coordinates.
         // Inside a scroll group, derive rectangular clips from the stream stack rather than
@@ -987,7 +1016,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
             }
             val clip = if (!origins.frameClips) null
             else if (hasPort) port?.let { android.graphics.Rect(it) }
-            else if (openGroups.isNotEmpty() || inGroup) scrollPort(b, openGroups.lastOrNull()?.clipBase ?: matrixBase)
+            else if (openGroups.size > groupBase || inGroup) scrollPort(b, if (openGroups.size > groupBase) openGroups[openGroups.lastIndex].clipBase else matrixBase)
             else if (c.saveCount > (if (c === canvas) base + 1 else 1) + saves) {
                 val save = c.save()
                 c.setMatrix(null)
@@ -1002,7 +1031,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 children = filter.parentPlacements
                 var nestedFilter = false
                 for (k in filterBase until filters.size - 1) if (filters[k].node != null) { nestedFilter = true; break }
-                inRootPlacements = openGroups.isEmpty() && !nestedFilter
+                inRootPlacements = openGroups.size == groupBase && !nestedFilter
                 filter.parentPlacements = null
             }
             c = filterClose(c)
@@ -1054,18 +1083,19 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val d = density()
                         val plain = values[1] == 0f && values[3] == 0f && values[6] == 0f && values[7] == 0f && values[8] == 1f &&
                             Math.abs(values[0] - d) < 1e-4f && Math.abs(values[4] - d) < 1e-4f
-                        val m = Matrix()
                         if (plain) {
                             current.mapRect(backdropBounds, rect)
                             val x = Math.round(backdropBounds.left).toFloat()
                             val y = Math.round(backdropBounds.top).toFloat()
-                            m.setTranslate(x, y)
+                            matrix.setTranslate(x, y)
                             placed(node, x, y)
+                            c.setMatrix(matrix)
                         } else {
-                            m.set(current); m.preTranslate(rect.left, rect.top); m.preScale(1f / d, 1f / d)
-                            placed(node, 0f, 0f, matrix = m)
+                            val m = if (origins != null) Matrix(current) else matrix.apply { set(current) }
+                            m.preTranslate(rect.left, rect.top); m.preScale(1f / d, 1f / d)
+                            if (origins != null) placed(node, 0f, 0f, matrix = m)
+                            c.setMatrix(m)
                         }
-                        c.setMatrix(m)
                         c.drawRenderNode(node)
                         c.restore()
                     }
@@ -1340,7 +1370,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                     }
                 }
                 21 -> {
-                    if (openGroups.isNotEmpty()) {
+                    if (openGroups.size > groupBase) {
                         val og = openGroups.removeAt(openGroups.lastIndex)
                         if (!og.reused) {
                             og.node.endRecording()
@@ -1348,13 +1378,13 @@ internal class Player(private val fonts: Map<Int, Font>) {
                             children = og.parentChildren
                             var nestedFilter = false
                             for (k in filterBase until filters.size) if (filters[k].node != null) { nestedFilter = true; break }
-                            inRootPlacements = openGroups.isEmpty() && !nestedFilter
+                            inRootPlacements = openGroups.size == groupBase && !nestedFilter
                             c = og.outer
                             restoreMatrix()
                             shiftX = og.shiftX; shiftY = og.shiftY
                             layerFallback = og.fallback
                         }
-                        val portBase = openGroups.lastOrNull()?.clipBase ?: matrixBase
+                        val portBase = if (openGroups.size > groupBase) openGroups[openGroups.lastIndex].clipBase else matrixBase
                         val box = scrollPort(b, portBase)
                         placed(og.node, -shiftX, -shiftY, port = box, hasPort = true)
                         drawScrollPort(c, holder?.invoke(og.id) ?: og.node, box)
@@ -1373,7 +1403,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         }
         // A backdrop's replay of what is under it can stop inside a filter.
         while (filters.size > filterBase) closeFilter()
-        while (openGroups.isNotEmpty()) {
+        while (openGroups.size > groupBase) {
             val og = openGroups.removeAt(openGroups.lastIndex)
             if (!og.reused) {
                 og.node.endRecording()
@@ -1384,10 +1414,25 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 layerFallback = og.fallback
             }
         }
-        canvas.restoreToCount(base)
-        matrixDepth = matrixBase
         origins?.record(into, placements ?: emptyList())
-        } finally { layerFallback = prevFallback }
+        } finally {
+            while (filters.size > filterBase) {
+                filters.last().parentPlacements = null
+                c = filterClose(c)
+            }
+            while (openGroups.size > groupBase) {
+                val og = openGroups.removeAt(openGroups.lastIndex)
+                if (!og.reused) {
+                    og.node.endRecording()
+                    c = og.outer
+                    restoreMatrix()
+                    shiftX = og.shiftX; shiftY = og.shiftY
+                }
+            }
+            canvas.restoreToCount(base)
+            matrixDepth = matrixBase
+            layerFallback = prevFallback
+        }
     }
 
     private companion object {

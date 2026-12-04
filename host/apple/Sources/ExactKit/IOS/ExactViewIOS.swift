@@ -39,7 +39,7 @@ public final class ExactView: UIView {
     private(set) var fitPending = false
     /// A fit owed when the presenter finishes applying its batch
     private var fitAfterBatch = false
-    private var fitting = false
+    private(set) var fitting = false
     /// The canvas's colour, which this view shows wherever the viewport does
     /// not reach (`paintUnderKeys`).
     private var canvas: UIColor?
@@ -55,8 +55,6 @@ public final class ExactView: UIView {
     private var lastRegions: [CGFloat]?
     private var lastFold = ViewportFold.flat
     private var lastScreen: CGSize?
-    /// The keyboard's overlap last told (`exactViewport().keyboardHeight`).
-    private var lastKeyboard: CGFloat = 0
     /// The window's aspect-fit guide the first root claims, and its rectangle as last told (LLP 1123 D16).
     private let aspectFit = AspectFitIOS()
     private var lastAspectFit: CGRect?
@@ -80,6 +78,7 @@ public final class ExactView: UIView {
     private var lastDisplayScale: CGFloat = 0
     private var keyboardProbe: UIView?
     var hasKeyboardGuide: Bool { keyboardProbe != nil }
+    var keyboardProbeAnimating: Bool { !(keyboardProbe?.layer.animationKeys()?.isEmpty ?? true) }
     /// What this view adds beside the viewport, for `layout agree` (LLP 1080.001 D3).
     var inspectionOwned: [UIView] { keyboardProbe.map { [$0] } ?? [] }
     private var editingObservers: [NSObjectProtocol] = []
@@ -141,6 +140,7 @@ public final class ExactView: UIView {
         #if os(iOS)
         session.presenter.onStatusBar = { [weak self] choice in self?.onStatusBarStyle?(choice.style) }
         KeyboardWindow.watch() // before an editor in this view takes the keys (KeysCoverIOS.swift)
+        KeyboardGeometryCoordinatorIOS.shared.watch()
         #endif
         #if !os(tvOS)
         editingObservers = [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification,
@@ -149,6 +149,9 @@ public final class ExactView: UIView {
                 MainActor.assumeIsolated {
                     // Reconcile after UIKit finishes handing focus to the next responder
                     self?.setNeedsLayout()
+                    DispatchQueue.main.async { [weak self] in
+                        self?.session.presenter.reconcileWriterHeldPinnedRoom()
+                    }
                 }
             }
         }
@@ -556,12 +559,21 @@ public final class ExactView: UIView {
         // What the keys cover of the page, whatever is presented over it: the
         // fact (`exactViewport().keyboardHeight`, LLP 1039 D9). Avoidance leaves
         // the page alone while a dialog sheet, which ends at the keys itself, is up.
+        #if DEBUG && os(iOS)
+        let covered: CGFloat
+        if let override = KeyboardGeometryCoordinatorIOS.shared.guideOverlapOverrideForTests?(session) {
+            covered = CGFloat(KeyboardGeometryState.normalize(override))
+        } else {
+            covered = top.map { min(max(0, frame.maxY - max($0, frame.minY)), frame.height) } ?? 0
+        }
+        #else
         let covered = top.map { min(max(0, frame.maxY - max($0, frame.minY)), frame.height) } ?? 0
+        #endif
         keyboardCovers = covered
         let overlap = presenter.dialogs.top == nil ? covered : 0
         presenter.setKeyboardInset(overlap)
         presenter.keyboardToolbars.ride(overlap: overlap)
-        if top == nil { presenter.pinnedRoom.release() }
+        if top == nil { presenter.pinnedRoom.release(writerHeld: !presenter.keyboardShownForEditor) }
         return (top, oldTop != presenter.keyboardTop || oldOverlap != presenter.keyboardInset)
     }
 
@@ -583,8 +595,9 @@ public final class ExactView: UIView {
             return
         }
         fitting = true
-        defer { fitting = false }
         fitSession(boot: boot)
+        fitting = false
+        if session.state != .destroyed { session.presenter.owners.finishFitReveal() }
     }
 
     private func fitSession(boot: Bool = true) {
@@ -808,10 +821,13 @@ public final class ExactView: UIView {
         }
         let resized = reportAll || size != lastSize
         if resized { lastSize = size; change.size = size }
-        // LLP 1039 D9: what the keys cover, a dialog sheet's editor's too.
-        if reportAll || keyboardCovers != lastKeyboard {
-            lastKeyboard = keyboardCovers
-            change.keyboard = lastKeyboard
+        // LLP 1039 D9 & D11: what the keys cover, or the agent's synthetic overlap;
+        // recorded in `keyboardGeometry.acceptedOverlap` only once `session.view` accepts it.
+        let effectiveKeyboard = session.keyboardGeometry.effectiveOverlap(host: keyboardCovers)
+        if reportAll || Double(effectiveKeyboard) != session.keyboardGeometry.acceptedOverlap {
+            change.keyboard = effectiveKeyboard
+        } else {
+            session.keyboardGeometry.clearSupersededPendingCommit(matching: Double(effectiveKeyboard))
         }
         // Rects that change on the same grid (a keyboard ending the
         // segments, a resize) are told with the viewport, in its one layout;
@@ -839,7 +855,8 @@ public final class ExactView: UIView {
         }
         if keyboard.changed || resized {
             presenter.menus.rehostPopovers()
-            presenter.revealEditorAsTheKeysMove()
+            if session.fillInFlight { presenter.owners.revealOnceTold() }
+            if presenter.revealEditorAsTheKeysMove() { presenter.owners.clearDeferredTermsChanged() }
         }
         paintUnderKeys()
     }
@@ -907,7 +924,6 @@ public final class ExactView: UIView {
             session.segments(lastFold)
         }
         primedGeometry = false
-        lastKeyboard = 0  // as the new runner holds
         lastAspectFit = nil  // the new runner fits no root: the next fit tells it the guide
         reportScheme()
         fit()

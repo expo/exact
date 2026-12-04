@@ -43,7 +43,7 @@ export const classifications = [
     ["painted:host/painted/src/bars.rs", "Host::bars Host::project_bars Host::set_bar_room Host::set_bar_rooms"],
     ["painted:host/painted/src/canvas.rs", "CanvasHost::roles_here CanvasHost::set_borrowed"],
     ["painted:host/painted/src/canvas/colors.rs", "CanvasHost::set_colors"],
-    ["painted:host/painted/src/canvas/device.rs", "CanvasHost::chrome CanvasHost::configure CanvasHost::set_keyboard_progress CanvasHost::set_window"],
+    ["painted:host/painted/src/canvas/device.rs", "CanvasHost::chrome CanvasHost::configure CanvasHost::keyboard_motion CanvasHost::keyboard_resting CanvasHost::keyboard_wait_status CanvasHost::set_keyboard_progress CanvasHost::set_window"],
     ["painted:host/painted/src/canvas/frames.rs", "CanvasHost::frame_period CanvasHost::frame_rates CanvasHost::frame_turn CanvasHost::window_frames"],
     ["painted:host/painted/src/canvas/jni.rs", "Java_dev_exact_canvas_Native_bar Java_dev_exact_canvas_Native_bars"],
     ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_holdReplacement Java_dev_exact_canvas_Native_moduleSizes Java_dev_exact_canvas_Native_orientationApplied"],
@@ -70,10 +70,10 @@ export const classifications = [
     ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_run_at Presenter::run_link_target Presenter::set_file_viewer Presenter::set_url_opener"],
     ["painted:host/painted/src/presenter/palette.rs", "Presenter::accent_seed Presenter::set_palette"],
     ["painted:host/painted/src/presenter/pointer.rs", "Presenter::set_pointer_kind"],
-    ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_live Presenter::follow_local_offset Presenter::page_execution Presenter::refresh_place Presenter::refresh_windows_place " +
-      "Presenter::restore_time Presenter::set_modes Presenter::set_page " +
+    ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_live Presenter::follow_local_offset Presenter::page_execution Presenter::refresh_place Presenter::refresh_windows_place Presenter::restore_time Presenter::set_modes Presenter::set_page " +
       "Presenter::set_place Presenter::set_preferences Presenter::set_root_font_size Presenter::set_safe_area Presenter::set_segments Presenter::set_system_scheme " +
       "Presenter::set_time Presenter::set_view_scheme"],
+    ["painted:host/painted/src/presenter/keyboard.rs", "Presenter::android_keyboard_motion Presenter::android_keyboard_resting Presenter::clear_synthetic_keyboard_height Presenter::keyboard_geometry_root Presenter::keyboard_wait_status Presenter::overlap_for_ime_bottom Presenter::reconcile_keyboard_geometry Presenter::set_synthetic_keyboard_height Presenter::wants_keyboard_resting"],
     ["painted:host/painted/src/presenter/scrollbar.rs", "Presenter::set_scrollbars"],
     ["painted:host/painted/src/presenter/titlebar.rs", "Presenter::window_drag_hit Presenter::uses_window_drag_regions"],
     ["painted:host/painted/src/presenter/top.rs", "Presenter::present"],
@@ -101,7 +101,7 @@ export const classifications = [
     ["runner:runner/src/runner/surface_colors.rs", "Runner::refresh_surface_colors"],
     ["runner:runner/src/runner/surface_record.rs", "Runner::set_surface_record Runner::surface_refusals"],
     ["runner:runner/src/runner/theme.rs", "Runner::set_token Runner::set_tokens"],
-    ["runner:runner/src/runner/time.rs", "Runner::chosen_locale Runner::direction Runner::place Runner::resolved_locale Runner::set_place Runner::set_place_formatted Runner::set_time Runner::wall_time"],
+    ["runner:runner/src/runner/time.rs", "Runner::chosen_locale Runner::direction Runner::page_lang Runner::place Runner::resolved_locale Runner::set_place Runner::set_place_formatted Runner::set_time Runner::wall_time"],
     ["runner:runner/src/runner/viewport.rs", "Runner::refresh_geometry Runner::set_fold Runner::set_keyboard_height Runner::set_preferences Runner::set_view Runner::set_viewport Runner::viewport"],
     ["runner:runner/src/page.rs", "Keyboard::from_code"],
     ["runner:runner/src/viewport.rs", "ScreenOrientation::from_code ScreenOrientation::rotated"],
@@ -127,7 +127,7 @@ export const classifications = [
       "Java_dev_exact_canvas_Native_fieldEdited Java_dev_exact_canvas_Native_fieldFocused Java_dev_exact_canvas_Native_fieldInput " +
       "Java_dev_exact_canvas_Native_fieldScrolled Java_dev_exact_canvas_Native_fieldSelected Java_dev_exact_canvas_Native_finger Java_dev_exact_canvas_Native_scroll Java_dev_exact_canvas_Native_touch " +
       "Java_dev_exact_canvas_Native_touching"],
-    ["painted:host/painted/src/canvas/jni_keys.rs", "Java_dev_exact_canvas_Native_key Java_dev_exact_canvas_Native_namedKey"],
+    ["painted:host/painted/src/canvas/jni_keys.rs", "Java_dev_exact_canvas_Native_key Java_dev_exact_canvas_Native_keyboardMotion Java_dev_exact_canvas_Native_keyboardResting Java_dev_exact_canvas_Native_keyboardWaitStatus Java_dev_exact_canvas_Native_namedKey"],
     ["painted:host/painted/src/canvas/jni_pad.rs", "Java_dev_exact_canvas_Native_pad"],
     ["painted:host/painted/src/canvas/jni_scroll.rs", "Java_dev_exact_canvas_Native_scrollDrag Java_dev_exact_canvas_Native_sheetDrag Java_dev_exact_canvas_Native_snapTarget"],
     ["painted:host/painted/src/canvas/keys.rs", "CanvasHost::back CanvasHost::back_progress CanvasHost::key CanvasHost::named_key CanvasHost::open CanvasHost::pad"],
@@ -687,7 +687,7 @@ export const classifications = [
     ["runner:runner/src/runner/commit.rs", "Runner::append_request#next_ticket:1"],
     ["runner:runner/src/runner/reply.rs", "Runner::fulfill Runner::fulfill_measured"],
     ["web:host/web/src/abi.rs", "exact_fulfill"],
-    ["painted:host/painted/src/presenter/pump.rs", "Presenter::pump Presenter::pump_with_clock"],
+    ["painted:host/painted/src/presenter/pump.rs", "Presenter::pump Presenter::pump_without_activation Presenter::pump_with_clock"],
   ], "durable when the ticket names background/tool work or retained effectful module work; see reply.rs:70-88 and module_work.rs. Not all tool handlers survive session teardown."),
   group("request lifecycle", ["one-shot", "subscription", "durable operation"], "pending ticket, queued turn or held executor request", "UI-owned",
     "runner/src/runner/admission.rs and in_flight.rs tie admission, aborts and retirement to pending tickets. queue.rs restores a refused commit's queued-send deadlines with their owners. Retained effectful work is separately represented by module_work.rs. presenter/pump.rs release_held_work resumes requests retained by runner.holds.", [
@@ -808,9 +808,9 @@ export const classifications = [
     ["painted:host/painted/src/presence.rs", "Host::advance_in_layout_steps"],
     ["painted:host/painted/src/presenter/clock.rs", "Presenter::tick Presenter::tick_turn"],
     ["painted:host/painted/src/presenter/clock.rs",
-      "Presenter::admit_idle_timer Presenter::admit_timer_waits Presenter::advance Presenter::advance_yielding Presenter::animation_frame Presenter::land_yielding Presenter::clock Presenter::clock_until_request " +
+      "Presenter::admit_idle_timer Presenter::admit_idle_timer_yielding Presenter::admit_timer_waits Presenter::advance Presenter::advance_yielding Presenter::animation_frame Presenter::land_yielding Presenter::clock Presenter::clock_until_request " +
       "Presenter::fire_native_timer Presenter::land_due_queues Presenter::land_then Presenter::native_timer_generation Presenter::set_live_clock Presenter::timer_observation " +
-      "Presenter::timer_visibility Presenter::use_native_timers"],
+      "Presenter::request_turn Presenter::timer_visibility Presenter::use_native_timers"],
     ["painted:host/painted/src/presenter/collection.rs", "Presenter::sync_authored_scroll"],
     ["painted:host/painted/src/presenter/hatch.rs", "Presenter::timer_due_ms"],
     ["painted:host/painted/src/presenter/painter.rs", "Presenter::present_statistics Presenter::screenshot"],
@@ -940,14 +940,14 @@ export const classifications = [
     ["painted:host/painted/src/fetch.rs", "fetch_app fetch_changed fetch_design is_url Poller::due_in Poller::new Poller::poll Poller::say Poller::says"],
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
-    "host/painted/src/image.rs and image/{workers,remote,package}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
+    "host/painted/src/image.rs and image/{workers,remote,package,waits}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
     ["painted:host/painted/src/canvas.rs", "pending_pictures Recorder::new"],
     ["painted:host/painted/src/canvas/jni_picture.rs", "pixels"],
     ["painted:host/painted/src/canvas/picture.rs", "Picture::height Picture::width"],
     ["painted:host/painted/src/canvas/stream.rs", "drawing"],
-    ["painted:host/painted/src/image.rs",
-      "Images::assets Images::diagnostics Images::fit Images::has_refusals Images::new Images::paint_with Images::pending Images::poll Images::renew Images::reset " +
-      "Images::resolve Images::retry_due_in Images::stats Images::sync Images::wait"],
+    ["painted:host/painted/src/image.rs", "Images::assets Images::diagnostics Images::fit Images::has_refusals Images::new Images::paint_with Images::poll Images::renew Images::reset " +
+      "Images::resolve Images::stats Images::sync"],
+    ["painted:host/painted/src/image/waits.rs", "Images::pending Images::retry_due_in Images::wait"],
     ["painted:host/painted/src/image/assets.rs", "Assets::embedded Assets::path Assets::read Assets::read_asset Assets::root Assets::selected Assets::take_refusal"],
     ["painted:host/painted/src/package.rs", "Context::publish_image Notifier::picture_changed Notifier::publish_image"],
     ["painted:host/painted/src/image/published.rs", "PublishedImage::new"],
@@ -1342,7 +1342,7 @@ export const classifications = [
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. host/painted/src/image.rs and image/{workers,remote,package}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
-    ["painted:host/painted/src/presenter/images.rs", "Presenter::apply_reports Presenter::sync_images_policy"],
+    ["painted:host/painted/src/presenter/images.rs", "Presenter::apply_reports Presenter::reveal_before_frame_paint Presenter::sync_images_policy"],
     ["painted:host/painted/src/presenter/pictures.rs", "Presenter::pictures_out Presenter::resync_pictures"],
   ]),
   group("picker results", ["one-shot"], "current picker/share request and its app file roots", "UI-owned",

@@ -67,9 +67,9 @@ use std::fmt;
 /// A projected document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
-    /// The resolved strings table, or unknown language without tables.
+    /// The document's language (`Runner::page_lang`): resolved strings table, else `app.json`'s `lang` (default `"en"`).
     pub lang: String,
-    /// CSS direction compiled from the table locale.
+    /// CSS direction (`Runner::direction`): host launch direction where set, else compiled from the table locale, else `"ltr"`.
     pub dir: String,
     /// What `#exact-root` holds: the roots' elements, in order, with no
     /// whitespace between elements (a parser keeps whitespace as text).
@@ -318,7 +318,7 @@ pub fn project_tree<D: DataSource>(
         writing,
     )?;
     let document = Document {
-        lang: runner.resolved_locale().into(),
+        lang: runner.page_lang().into(),
         dir: runner.direction().into(),
         viewport_fit: first_prop(tree, tree.roots(), PropId::ViewportFit),
         interactive_widget: first_prop(tree, tree.roots(), PropId::InteractiveWidget),
@@ -426,7 +426,7 @@ fn walk<D: DataSource>(
         },
     )?;
     let document = Document {
-        lang: runner.resolved_locale().into(),
+        lang: runner.page_lang().into(),
         dir: runner.direction().into(),
         root: out,
         viewport_fit: first_prop(&src, &roots, PropId::ViewportFit),
@@ -921,10 +921,21 @@ impl<S: Source> Walk<'_, '_, S> {
             .map(|z| z.clamp(-paint_order::Z_MAX, paint_order::Z_MAX));
         let z = z.map_or_else(|| "null".into(), |z| z.to_string());
         let mut attrs: Vec<(String, Option<String>)> = Vec::new();
+        if element == "img" {
+            let decoding = match props.get("decoding").map(String::as_str) {
+                Some(w @ ("sync" | "auto" | "async")) => w,
+                _ => "async",
+            };
+            attrs.push(("decoding".into(), Some(decoding.into())));
+            if decoding != "sync" && (self.lazy)(id) {
+                attrs.push(("loading".into(), Some("lazy".into())));
+            }
+        }
         let mut content: Option<String> = None;
         let mut markup: Option<String> = None;
         for (name, value) in &props {
             match name.as_str() {
+                "decoding" if element == "img" => {}
                 "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
                 // As the JavaScript runtime keeps it (focus.js `autofocusProp`): the browser
                 // focuses the served field at load, and a false one is kept for the agent's tree.
@@ -1051,12 +1062,6 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
             tables.write(site.0, &node, &mut attrs, &mut style);
-        }
-        if element == "img" {
-            attrs.push(("decoding".into(), Some("async".into())));
-            if (self.lazy)(id) {
-                attrs.push(("loading".into(), Some("lazy".into())));
-            }
         }
         // `attach`: the view id, and a tab stop for an element that hears
         // focus, blur or keys and is not one already.
