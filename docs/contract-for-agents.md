@@ -845,6 +845,8 @@ To choose between actions, pass one action that makes the choice in its body.
 A conditional supplied as an action prop or inject, including through a derive,
 is refused at the argument or provider binding.
 A child derive that aliases an action name or captured call can supply either binding.
+A derive of the root whose value is an action (`derive x = bump` or `derive x = b(1)`)
+is refused at its line (`type-action-held`).
 
 Value props and injects replace value reads only: beside `min: number`,
 `min(4, 9)` still calls the function, in views and actions alike.
@@ -1891,6 +1893,7 @@ A mixed app imports `TypeScriptSources` and `TypeScriptAnswer` from
 Run `bun exact.mjs contract build app.contract` to generate and check that narrowed
 declaration. Standalone `contract types` has no Rust roster; `Sources` always
 describes the complete seam. See [the provider types](reference.md#generate-typescript-data-source-types).
+Use [feature sources](recipes/feature-sources.md) to compose `app.ts`'s answer table from feature files.
 A shape has no exported name in the `.d.ts`: name one by its source,
 `type Recipe = Result<'recipe'>` (a list's element: `Result<'recipes'>[number]`;
 an optional answer is `… | null`, so `NonNullable<Result<'find'>>`).
@@ -3085,7 +3088,13 @@ any drawn gradient does there.
 
 For scrolling, provide a bound and inspect measured layout. For virtualized
 lists, use `list virtualized=true` (no other tag takes it), one direct keyed
-`for`, and one flow root per row. A vertical list with `appearance="none"`
+`for`, and one flow root per row. On the web, give each row of a
+`role="listbox"` list `role="option"`, on the row itself or on the element named
+by its `swipeContent`. The option reports its position and the size of the full
+list while mounted; native HTML item roles (such as a radio in a `radiogroup`)
+and plain buttons in a menu report the same values. Under a non-list role, an
+element authored with `role="none"` or `role="presentation"` receives no
+generated position. A vertical list with `appearance="none"`
 may also hold fixed content before and after that `for`; a second direct `for`
 needs an element around it (all its rows mount). Fixed content cannot hold a
 virtualized list. Fixed roots require nonnegative margin lengths, including percentages and
@@ -3447,6 +3456,14 @@ Scrolling moves the selected option without changing its sizing region until
 another option wins. Flips transform margins before percentages resolve there;
 `flip-start` also exchanges `width`/`height`,
 `min-width`/`min-height` and `max-width`/`max-height`.
+
+For a viewport-wide card that follows its source vertically on the web, leave
+`position-area` unset and write `left=14 right=14 top="anchor(bottom)"`. Open
+it with `showPopover(id, source=wordId)`, use `position-try-fallbacks="flip-block"`
+to flip above the source when it overflows below, and use `margin-top` or
+`margin-bottom` for a gap that follows the flip. Both web targets place these
+insets; native builds emit `style-undrawn` (LLP 1159.000) and terminal entries
+refuse them. See [Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
 
 A route with `navigationPresentation="modal"` is the same sheet on the Mac
 (LLP 1115.002 D7.4), as large as its content (an authored `width` or `height`
@@ -4518,9 +4535,15 @@ device's wallpaper palette (LLP 1115.001 D4); a root `accent-color` only tints.
 Keep `id` and `testId` separate:
 
 - `id`: host command target, geometry, cross-node references.
-- `testId`: driver/test target and stable inspection name. On the web it is
-  `data-testid`, not the DOM `id`: a brief that asks for element ids wants `id=`
-  (and `testId=` too where tests target the node).
+- `testId`: driver/test target and platform automation identifier. On the web it
+  is `data-testid`, not the DOM `id` (a brief that asks for element ids wants
+  `id=`, and `testId=` too where tests target the node); on Apple hosts
+  (iOS, macOS, tvOS) it is `accessibilityIdentifier` (XCUITest and Maestro);
+  on Android it is `AccessibilityNodeInfo.viewIdResourceName` formatted as
+  `<package>:id/<testId>`, matching a native view with `android:id`
+  (UI Automator's `By.res(package, testId)` and Maestro's `id:`); on Linux
+  (AT-SPI) and Windows (UI Automation) it is not yet published on the
+  accessibility tree, and on the terminal host it is a driver target only.
 - `for` key: data identity for row lifetime, not either node id.
 
 Events bind actions (`press=save`, `input=edit(item.id)`). Captured arguments come
@@ -5572,6 +5595,12 @@ folded, even if `start_url` is a detail. Beside the list the detail is shown wit
 UIKit keeps the tab bar and collapses the columns in a compact window.
 On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
+An iPad outside a tab also splits a first route that holds a list whose rows push,
+without `navigationSplit`. It keeps that stack pushed at every width when the list
+is a grid of columns: `display="grid"` with two or more `grid-template-columns`
+tracks, an `auto-fill` or `auto-fit` repeat, or `grid-auto-flow="column"` (or
+`"column dense"`). A grouped list is never a grid of columns. To split a grid, write
+`navigationSplit="split"` or a column width on its route.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
 
 On the web, across two viewport segments side by side, a stack that splits shows its list
@@ -5637,7 +5666,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   button with `appearance="none"` stays authored in place while the rest
   of the header still projects. A title button keeps its contents; an authored Back
   replaces UIKit’s Back. Search or a header tablist can opt out on that element
-  (a tab button alone does not opt its parent out of segments). Tabs retain their
+  or on a box around it (a tab button alone does not opt its parent out of
+  segments). One that opts out stays in the page and takes no place in the bar:
+  the next search field (on iOS) or tablist (on iOS and tvOS) that does not opt
+  out is the bar's. Tabs retain their
   panels and stacks; other styling alone does not opt a header out. The `opacity`
   of the header's heading, a box around it, its avatar or its subtitle (written,
   bound, transitioned or driven by a scroll timeline) shows on the bar's title
@@ -5713,9 +5745,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   below the `header` into the route's content, or say `navigationBar="none"` on the
   route's element and draw the header yourself. The compiler reads each arm of an `if`
   or a `match` as if taken, so a branch does not get past it. An app that does not ship
-  iOS, and a header that is not the bar (no heading, two headings, `appearance="none"`
-  on it), draw the header as written. What the compiler cannot see (a value computed as
-  the app runs) iOS keeps out of the bar.
+  iOS, a watch entry (`app.json` `watch`), a terminal entry, and a header that is not
+  the bar (no heading, two headings, `appearance="none"` on it), draw the header as
+  written. What the compiler cannot see (a value computed as the app runs) iOS keeps
+  out of the bar.
 - On the other targets:
   - **Android's top app bar and tvOS's bar leave out a readout**, and Android also leaves
     out the title's avatar, glyph-line subtitles and tap on the title (plain-text subtitles
@@ -5736,7 +5769,8 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     symbols, dots and at most one picture, readouts of words, symbols and dots, one
     search field and a tablist of two or more tabs that each show a title alone.
     Anything else (a readout holding a spinner, a pressable title, a tablist of one tab,
-    a second search field) sends the whole header to the page. For the targets your app
+    a second search field, a search field or tablist that writes `appearance="none"` or
+    sits in a box that does) sends the whole header to the page. For the targets your app
     ships, the compiler names each readout Android or tvOS leaves out and the first part
     the Mac has no place for, once a header (`header-item-left-out`, information); it
     does not name the title's own parts, and where an `if` or a `match` decides which
@@ -7361,10 +7395,11 @@ installed cohort (dropping or reordering fields is admitted, while reading a
 field or type absent from the installed binary is refused and requires a new
 binary).
 
-`exactViewport().displayMode` is a string: the current CSS display
-mode on the web, `fullscreen`, `window-controls-overlay` (the tall title row
-`display_override` asks for) or `standalone` on macOS, `standalone` on other
-native hosts. Declare it on the resource's shape; `state.device.displayMode`
+`exactViewport().displayMode` reads the current CSS display mode on the web.
+macOS and Windows report `fullscreen` while the window is in full screen,
+`window-controls-overlay` when the overlay is enabled, and `standalone`
+otherwise. Other native hosts report `standalone`. Declare the string on the
+resource's shape. `state.device.displayMode`
 reports it too. `prefer display-mode standalone` substitutes it on Apple and
 in Chrome, from a page's boot and through a reload, so a test on the web
 reaches an app's standalone branch; the browser's own `display-mode` media
@@ -9883,7 +9918,22 @@ A row's own value may be a `calc()`, `min()`, `max()` or `clamp()` over length
 tokens (`margin-top="calc(var(--space-2) * -1)"`, or `calc(space-2 * -1)`):
 each token is read where the row is drawn, so a `rem` token stays `rem` and
 one that varies by mode follows it. A value computed from state or data
-names a token only whole.
+names a token only whole. When an ordinary length or colour row written directly
+as a whole string literal names an unknown dotted Forma token
+(`width="space.missing"`, `background-color="surface.muted"`), Contract reports
+`forma-unknown-token` at that literal. An unknown undotted Forma colour name
+(`color="brnad"`) gets `forma-unknown-token` only when a non-empty theme table
+is bound (for example from `app.forma`, an inline `theme`, a linked package
+design, or a theme-bound component param such as `color` or `length`; a
+`duration`- or `easing`-only param binds no table, leaving undotted colour typos
+as `lower-attr-value`); when the app supplied neither `app.forma` nor an inline
+`theme`, that `forma-unknown-token` is reworded to name the missing app design.
+When building `app.contract` with no design, the diagnostic directs you to
+`app.forma`'s `theme` block; when building any other entry that loaded no app
+design, it states that no app design was loaded for this entry. Malformed
+values, rows rewritten from `var(...)`, substituted component arguments,
+specific authoring refusals, state-part rows, pre-fold declared names and names
+under a loaded library or unparsed package namespace keep their own diagnostics.
 A component's argument may hold a token among other words
 (`Card(shadow="0 1px 3px var(--ink)")`, where `Card` writes
 `box-shadow=shadow`): the row reads it as the same value written in the row,

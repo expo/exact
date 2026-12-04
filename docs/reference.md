@@ -290,6 +290,42 @@ instead of 238.6. Versioned builds, stage files whose names match their content,
 and the files a JavaScript build names by content (`routes.json` `files`, LLP
 1153.004) are cached as immutable; other files revalidate.
 
+## Keep a card under its source
+
+Open the card with `showPopover("card", source="word")`. Give it independent
+inline insets so its width follows the viewport.
+
+```text
+column id="card" popover="auto" left=14 right=14 top="anchor(bottom)" position-try-fallbacks="flip-block"
+  text definition
+```
+
+`top="anchor(bottom)"` places the card below the source. The flip tries the
+card above the source when its margin box overflows below. Add `margin-top=8`
+for an 8 px gap; the flip applies it as a bottom margin. The source's laid-out
+bounds track scrolling, viewport size, and layout, and a plain opposite inset
+stays fixed to its viewport edge as the anchor moves. When `display="none"`
+removes the source's box, the queried inset becomes `auto`. Removing the source
+element or switching away from its route dismisses the card.
+
+Both web targets (JS and wasm) place these block insets with native CSS and log
+`popover-anchor-inset` if the browser cannot position a popover against its
+implicit source. Chrome shipped
+[`anchor()` in 125](https://developer.chrome.com/release-notes/125) and
+[implicit popover anchors in 133](https://developer.chrome.com/release-notes/133);
+[Firefox 147](https://www.firefox.com/en-US/firefox/147.0/releasenotes/) and
+[Safari 26](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/) also
+ship CSS anchor positioning, and the web host opts into the implicit source
+with `position-anchor: auto` as required by
+[Firefox 151](https://www.firefox.com/en-US/firefox/151.0/releasenotes/) and
+[Safari 27](https://webkit.org/blog/18325/webkit-features-for-safari-27-0/).
+Apps shipping Apple or painted native targets receive an LLP 1159.000
+`style-undrawn` build note (`contract vocab top` and `contract vocab bottom`
+list the native gaps) until those hosts implement block anchor insets; terminal
+entries refuse them with `terminal-anchor-inset`. See
+[the grammar](contract-grammar.md#literal-popover-anchor-insets) for the
+admitted forms.
+
 ## Inspect and format Contract
 
 The author guide shows how to [compose copied parts](contract-for-agents.md#compound-parts-and-copied-components)
@@ -2423,6 +2459,27 @@ The JSON object has `version: 1`, `status`, `dryRun`, `target` and three lists.
 0 for `ok`, 2 for `refused`, and 1 for `busy` or `failed`. On failure,
 `error` gives the cause and `remove` lists the paths already moved.
 
+### Native builds at once
+
+Development native builds on one machine share a few slots, whichever
+checkout or app they build, so that builds in several worktrees do not run
+out of memory together. The Apple, Android and Linux builds take a
+`native-build` slot for the compile and packaging and free it before a
+`--run` or `--logs` launch. A cold simulator boot takes a `sim-boot` slot.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `EXACT_MAX_NATIVE_BUILDS` | one per 16 GB of memory, 1 to 3 | `0` turns the limit off |
+| `EXACT_MAX_SIM_BOOTS` | 1 with 16 GB or less, else 2 | `0` turns the limit off |
+| `EXACT_SLOTS_DIR` | `~/.cache/exact/slots` | where the slot locks are |
+
+A build that waits says which builds hold the slots. It gives up when no slot
+has changed hands for 30 minutes (15 for a simulator boot), naming the
+holders. While several builds hold slots, each gets the machine's CPUs
+divided among them as `CARGO_BUILD_JOBS` and SwiftPM's `-j`, unless
+`CARGO_BUILD_JOBS` is set. A build script that a holder starts shares its
+slot.
+
 ### Import an iOS signing identity on a CI worker
 
 For the iOS recipe, save this as `.ci/sign-ios.sh`. Source it in the build
@@ -2492,6 +2549,16 @@ an APK and reports `current`, or names the tools it needs; it never rewrites the
 build refuses a lock that lowers a dependency of the Android shell
 (`Gradle lock lowers shell dependency`), naming the declaration, the locked version and
 the command that refreshes the locks: `--write-locks`.
+
+When `bun exact.mjs update` or `new <path> --update` pins an app whose `app.json` declares
+Android and whose directory has a `gradle.lockfile` to another Exact commit, it prints a
+notice to run `bun exact.mjs android --write-locks` if a watched file differs between the
+two commits, even by a comment, or if the two cannot be compared (the previous `exact.mjs`
+records no commit, for example). The watched files are Exact's `.gradle`, `.gradle.kts`,
+`.toml`, `gradle.properties` and `gradle-wrapper.properties` files under `host/android/`,
+each bundled package's `android/exact.json`, and Exact's Android packager and
+dependency-selection scripts. The notice runs no Gradle and leaves the exit status alone;
+packaging still catches a dependency change that a third-party package or the plan makes.
 
 `--split-bake` on a signed production build (`--bundle`, or `--release` with an
 upload key and `EXACT_UPDATE_TRUST=production`) links the bake into a separate
@@ -3646,7 +3713,7 @@ The globals beyond the language are the browser's on the web and these on Hermes
 | `setTimeout`, `clearTimeout` | Inside an answer, on the app's clock (below) |
 | `queueMicrotask`, `Promise` | |
 | `scheduler.yield()` | Ends the answer's turn; it goes on in a new one with a budget of its own (below). Outside an answer's turn it resolves at once; for an answer let go it rejects with an `AbortError`. `scheduler.postTask` refuses |
-| `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.Collator`, `localeCompare`, `toLocaleString` | On Android, the pinned v7 bundle carries receipt-bound English ICU data: Hermes's ICU backend supplies `Collator` and Ibex supplies `NumberFormat` and `DateTimeFormat`, and a locale other than English formats as `en-US`. Linux links the bundle's full ICU data, so every locale formats in its own forms; they are ICU 74.2's, and a few differ from a current browser's (Spanish compact currency is `14 MUS$` where Chrome writes `14 M US$`, and German `{ month: "2-digit", year: "2-digit" }` is `03.26` where Chrome writes `03/26`). A formatter, `toLocaleString` or `localeCompare` given no locale uses the platform's: the device's, which on Linux is the environment's (`LC_ALL`, then `LC_MESSAGES`, then `LANG`). On the render host it uses the page's language instead, the base strings table's or en-US with no table, whatever the server's environment, and Linux's `localeCompare` collates as en-US there; the reader's browser then uses the reader's locale when it asks the source again. A source that should answer the same in both names its locale (`exactTime`'s `resolvedLocale`). Date formatting needs an explicit timestamp. No `Intl.PluralRules`, `RelativeTimeFormat`, `ListFormat`, `Segmenter` or `DisplayNames` (Apple's engine; Linux's is built `--intl`). `Intl.Locale` is the prelude's on every Hermes host (the engine has none): a tag parsed and canonicalized as Chrome does, its options and getters, and `getWeekInfo()` with Chrome's `{firstDay, weekend}` from CLDR's week data, by the tag's region, its `-u-rg-`, or its language's likely region (two-letter languages and a few others; another reads Monday and a Saturday-Sunday weekend), and `-u-fw-`. It has no `maximize`, `minimize` or other `get…()` list, does not canonicalize aliases (`iw` stays `iw`, `en-840` keeps `840`, and its week is then the default, Monday, where Chrome's is `en-US`'s), a formatter given a `Locale` object rather than its string uses the default locale, and `structuredClone` copies a `Locale` as `{}` where Chrome refuses it. Apple's `ja-JP` long date puts a space before the weekday (`10月6日 火曜日`, Chrome `10月6日火曜日`). Apple's engine has no `notation: "compact"`: the prelude formats its short display as Chrome does for a decimal in en, en-GB, en-IN, de, fr, fr-CA, es, es-MX, it, pt, pt-PT, nl, sv, da, nb, fi, pl, ru, uk, cs, tr, ja, zh, zh-TW, ko, hi, he, id, th and vi (and their regions); `compactDisplay: "long"`, another locale or a compact currency is printed in full and said once in the logs. Apple's engine rounds a tie to even and ignores `roundingMode` (`$0.82` for 0.825 dollars, Chrome `$0.83`); the prelude rounds the number first, as Chrome does: from its shortest digits, by the formatter's `roundingMode` (half away from zero unless it names another), which `resolvedOptions()` then reports; a compact it prints in full rounds so too, to its style's digits (`$0.83` for a compact 0.825 dollars). A `unit` keeps the engine's rounding, since that engine converts it to the locale's unit (`0.622mi` for 1 kilometer). Apple's engine has no `formatToParts` |
+| `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.Collator`, `localeCompare`, `toLocaleString` | On Android, the pinned v7 bundle carries receipt-bound English ICU data: Hermes's ICU backend supplies `Collator` and Ibex supplies `NumberFormat` and `DateTimeFormat`, and a locale other than English formats as `en-US`. Linux links the bundle's full ICU data, so every locale formats in its own forms; they are ICU 74.2's, and a few differ from a current browser's (Spanish compact currency is `14 MUS$` where Chrome writes `14 M US$`, and German `{ month: "2-digit", year: "2-digit" }` is `03.26` where Chrome writes `03/26`). A formatter, `toLocaleString` or `localeCompare` given no locale uses the platform's: the device's, which on Linux is the environment's (`LC_ALL`, then `LC_MESSAGES`, then `LANG`). On the render host it uses the page's language instead, the base strings table's or en-US with no table, whatever the server's environment, and Linux's `localeCompare` collates as en-US there; the reader's browser then uses the reader's locale when it asks the source again. A source that should answer the same in both names its locale (`exactTime`'s `resolvedLocale`). Date formatting needs an explicit timestamp. No `Intl.PluralRules`, `RelativeTimeFormat`, `ListFormat`, `Segmenter` or `DisplayNames` (Apple's engine; Linux's is built `--intl`). `Intl.Locale` is the prelude's on every Hermes host (the engine has none): a tag parsed and canonicalized as Chrome does, its options and getters, and `getWeekInfo()` with Chrome's `{firstDay, weekend}` from CLDR's week data, by the tag's region, its `-u-rg-`, or its language's likely region (two-letter languages and a few others; another reads Monday and a Saturday-Sunday weekend), and `-u-fw-`. It has no `maximize`, `minimize` or other `get…()` list, does not canonicalize aliases (`iw` stays `iw`, `en-840` keeps `840`, and its week is then the default, Monday, where Chrome's is `en-US`'s), a formatter given a `Locale` object rather than its string uses the default locale, and `structuredClone` copies a `Locale` as `{}` where Chrome refuses it. Apple's `ja-JP` long date puts a space before the weekday (`10月6日 火曜日`, Chrome `10月6日火曜日`). Apple's engine has no `notation: "compact"`: the prelude formats its short display as Chrome does for a decimal in en, en-GB, en-IN, de, fr, fr-CA, es, es-MX, it, pt, pt-PT, nl, sv, da, nb, fi, pl, ru, uk, cs, tr, ja, zh, zh-TW, ko, hi, he, id, th and vi (and their regions); `compactDisplay: "long"`, another locale or a compact currency is printed in full and said once in the logs. Apple's engine formats a currency with `notation: "scientific"` or `"engineering"` in standard notation (`$1,234.50` for 1234.5 dollars, Chrome `$1.235E3`). Apple's engine rounds a tie to even and ignores `roundingMode` (`$0.82` for 0.825 dollars, Chrome `$0.83`); the prelude rounds the number first, as Chrome does: from its shortest digits, by the formatter's `roundingMode` (half away from zero unless it names another), which `resolvedOptions()` then reports; a compact it prints in full rounds so too, to its style's digits (`$0.83` for a compact 0.825 dollars). A `unit` keeps the engine's rounding, since that engine converts it to the locale's unit (`0.622mi` for 1 kilometer). Apple's engine has no `formatToParts` |
 | `console` | To the runner's logs after each answer and reply, including refused calls; available through the agent's `logs` on native hosts. Each line the app's code logs also goes to the system's log: on Apple the unified log, subsystem the app's bundle identifier, category `console` (`console.debug` at debug level, `console.error` at error, the rest at the default level); on Android logcat, tagged with the app's package name (`adb logcat -s com.example.app`), at the method's priority; and on Linux and Windows standard error, as `console: …`. Every build writes them, where anyone with the device can read them. Outside a drive the web writes it to the browser's console too |
 
 A `net.fetch` line names one origin (`https://api.example.com`), every host
@@ -7237,7 +7304,10 @@ end of the text when `url` is not mapped. On Apple it is the first web link the 
 attached, without any userinfo: `https://name:password@x.test/trip` arrives as
 `https://x.test/trip`. An Apple build derives a share extension
 from the member and an Android build its intent filters; the web's member takes the
-text members only. `apps/fieldnotes` receives text and files this way.
+text members only. Set `share_target.hosts` to a non-empty list of hosts
+(`"ios"`, `"macos"`, `"android"`, `"web"`) to register only on those
+hosts; omitting `hosts` registers on every supporting host. `apps/fieldnotes` receives
+text and files this way.
 
 On iOS and macOS the extension saves the share in an inbox. By default (`"claim": "delivered"`),
 the app claims each share once and removes its inbox record when it delivers the action route and
@@ -7255,7 +7325,7 @@ until app data code explicitly acknowledges it (LLP 1133.024 D1, D3, D4):
 - The build refuses `"claim": "acknowledged"` beside `share_target.handle`, refuses the reserved
   parameter name `_exact_share` in `share_target.params`, strips `claim` on the web (where
   `acknowledgeShare` rejects with `NotSupportedError`, `status: 501`), and refuses
-  `"claim": "acknowledged"` on Android.
+  `"claim": "acknowledged"` when the share target registers on Android.
 The extension’s checkmark means the share reached the inbox; the app’s submission may still be
 pending.
 
