@@ -6800,7 +6800,9 @@ drops on a node with `drop` or pastes (below), arrives as a `doc:/<n>/<name>`
 path (LLP 1069.010 D1). `storage.fs` reaches it,
 and paths beneath a chosen folder, under the grants `fs.read doc:/` and
 `fs.write doc:/` — the same grants, operations, refusals and codes whether the
-data module is TypeScript or Rust, on every host:
+data module is TypeScript or Rust, on every host. The bake refuses a `doc:` grant with an
+empty segment (`doc:/photos//2024`), a backslash or a NUL, as the native hosts do. This
+listing reads a chosen folder:
 
 ```ts
 export const grants = 'fs.read doc:/';
