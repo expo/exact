@@ -2753,6 +2753,12 @@ cancelling an intent's task, cancels the call (the door sends
 commit has landed and what it started is the app's to finish; its record
 says `cancelled: true`, and the journal that the caller left.
 
+**A face's doors.** `doors` defaults to `apple`, `android` (AppFunctions: not
+built yet) and `web`; a `destroys` tool's is `apple` alone. `mcp` (MCP clients
+on the same Mac) is never a default, and a `destroys` tool may name it. A face
+that names only `mcp` keeps the plan's types in its parameters; a face that also
+names `apple`, `android` or `web` takes strings, numbers, bools and enums. No host serves the `mcp` door yet.
+
 **On the web**, each faced tool is registered with `document.modelContext`:
 
 - `readOnlyHint` for a `reads` tool whose reach (its action, the actions
