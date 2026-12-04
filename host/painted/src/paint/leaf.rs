@@ -6,6 +6,8 @@ use super::*;
 std::thread_local! {
     /// Test-only switch to force the general walk for leaf parity comparisons.
     pub(crate) static DISABLE_FAST_PATH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The views the fast path painted, so a parity test can show it ran.
+    pub(crate) static PAINTED: std::cell::RefCell<Vec<ViewId>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl Painter {
@@ -46,6 +48,8 @@ impl Painter {
             || self.held_press == Some(node.id)
             || crate::hatches::reader::hosted(node.id).is_some()
             || self.ripples.on(node).is_some()
+            // A content owner's background fills its block (`owner_canvas`).
+            || walk.scene.kernel.owner_block(node.id).is_some()
         {
             return false;
         }
@@ -101,10 +105,7 @@ impl Painter {
                 exact_kernel::PositionType::Fixed | exact_kernel::PositionType::Sticky
             )
             || s.mask.has(StyleId::ViewTransitionNew)
-            || !matches!(
-                s.background_clip,
-                exact_kernel::BackgroundClip::BorderBox | exact_kernel::BackgroundClip::PaddingBox
-            )
+            || s.background_clip != exact_kernel::BackgroundClip::BorderBox
         {
             return false;
         }
@@ -114,16 +115,15 @@ impl Painter {
         let bg = rgba(bg_val.resolve(self.dark));
         let widths = s.border_widths();
         let has_border = widths != [0.0; 4];
+        // Only one solid colour on every side, which `simple_ring` draws as
+        // one ring; `inset` and `outset` shade their sides.
         let border_colors = if has_border {
-            if walk.no_two_fill
-                || bg[3] != 255
-                || !widths.iter().all(|&w| w > 0.0)
-                || [
-                    s.border_style_top,
-                    s.border_style_right,
-                    s.border_style_bottom,
-                    s.border_style_left,
-                ] != [exact_kernel::BorderStyle::Solid; 4]
+            if [
+                s.border_style_top,
+                s.border_style_right,
+                s.border_style_bottom,
+                s.border_style_left,
+            ] != [exact_kernel::BorderStyle::Solid; 4]
             {
                 return false;
             }
@@ -136,15 +136,8 @@ impl Painter {
             {
                 return false;
             }
-            let bc = rgba(c0.resolve(self.dark));
-            if bc[3] != 255 {
-                return false;
-            }
-            Some([bc; 4])
+            Some([rgba(c0.resolve(self.dark)); 4])
         } else {
-            if s.background_clip != exact_kernel::BackgroundClip::BorderBox {
-                return false;
-            }
             None
         };
 
@@ -199,19 +192,13 @@ impl Painter {
             radii,
             corners: None,
         };
-        let ring = if let Some(colors) = border_colors {
-            let styles = [
-                s.border_style_top,
-                s.border_style_right,
-                s.border_style_bottom,
-                s.border_style_left,
-            ];
-            let Some(ring) = border::simple_ring(&outer, widths, colors, styles) else {
-                return false;
-            };
-            Some(ring)
-        } else {
-            None
+        let styles = [exact_kernel::BorderStyle::Solid; 4];
+        let ring = match border_colors {
+            Some(colors) => match border::simple_ring(&outer, widths, colors, styles) {
+                Some(ring) => Some((ring, colors)),
+                None => return false,
+            },
+            None => None,
         };
 
         // Sample dynamic clip/filter callbacks last in the same order as the
@@ -249,32 +236,25 @@ impl Painter {
             scroll: None,
             claim: None,
         });
+        #[cfg(test)]
+        PAINTED.with(|p| p.borrow_mut().push(node.id));
         if !visible || w <= 0.0 || h <= 0.0 {
             return true;
         }
-        if let Some((border_color, ((outer_rect, outer_radii), (inner_rect, inner_radii)))) = ring {
-            self.backend.fill(
-                &Shape {
-                    rect: outer_rect,
-                    radii: outer_radii,
-                    corners: None,
-                },
-                border_color,
-                box_ts,
-            );
-            if inner_rect.2 > 0.0 && inner_rect.3 > 0.0 {
-                self.backend.fill(
-                    &Shape {
-                        rect: inner_rect,
-                        radii: inner_radii,
-                        corners: None,
-                    },
-                    bg,
-                    box_ts,
-                );
-            }
-        } else if bg[3] > 0 {
+        // As `BoxPaint::paint` draws them: the background, then the border.
+        if bg[3] > 0 {
             self.backend.fill(&outer, bg, box_ts);
+        }
+        match ring {
+            Some(((color, ring), _)) if self.backend.supports_ring() => {
+                self.backend.fill_ring(color, &ring, box_ts);
+            }
+            Some((_, colors)) => {
+                for part in border::border_fills_styled(&outer, widths, colors, styles) {
+                    self.backend.fill_border(&part, box_ts);
+                }
+            }
+            None => {}
         }
         true
     }
@@ -282,7 +262,7 @@ impl Painter {
 
 #[cfg(test)]
 mod tests {
-    use super::DISABLE_FAST_PATH;
+    use super::{DISABLE_FAST_PATH, PAINTED};
     use crate::paint::{PaintedBox, Painter, Presented, Scene};
     use crate::presenter::{PainterChoice, Presenter};
     use exact_kernel::ViewId;
@@ -312,6 +292,8 @@ component App
       view position="absolute" left=10 top=10 width=40.5 height=40.5 background-color="#336699" border-radius="50%" border-width=2 border-style="solid" border-color="#ffffff"
       view position="absolute" left=70 top=10 width=30 height=30 background-color="#ee4444" translate="0px 0px 12px"
       view position="absolute" left=0 top=0 width=20 height=20 background-color="#445566"
+      view position="absolute" left=110.5 top=20 width=50 height=30 background-color="#33669980" border-radius=12 border-width=3 border-style="solid" border-color="#ff000080"
+      view position="absolute" left=110 top=60.25 width=50 height=30 box-sizing="border-box" background-color="#336699" border-top-left-radius=8 border-bottom-right-radius=20 border-bottom-left-radius=4 border-style="solid" border-top-width=0 border-right-width=0 border-bottom-width=4 border-left-width=2 border-color="#ffffff"
       list position="absolute" left=10 top=70 width=100 height=60
         view width=100 height=24 background-color="#22aa22"
 "##;
@@ -327,8 +309,15 @@ component App
         assert!(error.is_none(), "{error:?}");
         let k = p.host().kernel();
         let root_view = k.roots()[0];
-        let leaf = k.node(root_view).unwrap().child_nodes().nth(0).unwrap().id;
-        let filtered_leaf = k.node(root_view).unwrap().child_nodes().nth(2).unwrap().id;
+        let kids: Vec<ViewId> = k
+            .node(root_view)
+            .unwrap()
+            .child_nodes()
+            .map(|n| n.id)
+            .collect();
+        let (leaf, filtered_leaf) = (kids[0], kids[2]);
+        // The bordered leaves: round, translucent, and one with unequal sides.
+        let bordered = [kids[0], kids[3], kids[4]];
 
         for pixel_grid in [false, true] {
             for translate in [(0.0f32, 0.0f32), (17.25, -4.5)] {
@@ -396,7 +385,13 @@ component App
                     DISABLE_FAST_PATH.with(|c| c.set(false));
                     (frame.pixmap.data().to_vec(), box_summary(&frame.boxes))
                 };
+                let fast_painted = || {
+                    let painted = PAINTED.with(|p| std::mem::take(&mut *p.borrow_mut()));
+                    bordered.iter().all(|id| painted.contains(id))
+                };
+                PAINTED.with(|p| p.borrow_mut().clear());
                 let (fast_pix, fast_boxes) = paint_raster(false);
+                assert!(fast_painted(), "the fast path paints every bordered leaf");
                 let (gen_pix, gen_boxes) = paint_raster(true);
                 assert_eq!(fast_boxes, gen_boxes, "boxes differ (grid={pixel_grid})");
                 assert_eq!(fast_pix, gen_pix, "pixels differ (grid={pixel_grid})");
@@ -422,6 +417,7 @@ component App
                     (ops, box_summary(&frame.boxes))
                 };
                 let (fast_ops, fast_rec_boxes) = paint_recorder(false);
+                assert!(fast_painted(), "the fast path records every bordered leaf");
                 let (gen_ops, gen_rec_boxes) = paint_recorder(true);
                 assert_eq!(fast_rec_boxes, gen_rec_boxes);
                 assert_eq!(fast_ops, gen_ops, "canvas ops differ (grid={pixel_grid})");
@@ -522,7 +518,7 @@ component App
     }
 
     #[test]
-    fn leaf_bails_on_inset_border_partial_sides_parent_lower_color_and_samples_callbacks_once() {
+    fn leaf_borders_clips_and_lowered_parents_paint_as_the_general_walk() {
         use std::cell::{Cell, RefCell};
 
         // Keep every leaf prop-less (no `testId`) so each one actually enters
@@ -822,5 +818,167 @@ component App
             Some(0xff33_6699),
             "retained Tape recording must keep background-first RRECT order for later recolor replay"
         );
+    }
+
+    /// Under the owner layout a content owner paints its background across its
+    /// whole block (LLP 1123 D3), which only the general walk does.
+    #[test]
+    fn leaf_content_owner_keeps_its_canvas() {
+        let source = r##"
+component App
+  view
+    view width=120 height=120
+      view width=60 height=60 background-color="#0000ff" border-radius=20
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (120., 120.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let root_view = p.host().kernel().roots()[0];
+        let owner = p
+            .host()
+            .kernel()
+            .node(root_view)
+            .unwrap()
+            .child_nodes()
+            .next()
+            .unwrap()
+            .id;
+        let kernel = p.host.runner_mut().kernel_mut();
+        kernel.set_owner_layout(true);
+        let axis = exact_kernel::BlockAxis::Is(100.0);
+        let block = exact_kernel::HostBlock {
+            tactic: Default::default(),
+            width: axis,
+            height: axis,
+        };
+        kernel.set_host_block(owner, Some(block)).unwrap();
+        kernel
+            .compute_layout(root_view, exact_kernel::Offer::definite(120.0, 120.0))
+            .unwrap();
+        let k = p.host().kernel();
+        assert!(k.owner_block(owner).is_some());
+        let roots = k.roots();
+        let scaled = Default::default();
+        let scroll = BTreeMap::new();
+        let images = BTreeMap::new();
+        let controls = BTreeMap::new();
+        let chosen = BTreeMap::new();
+        let scene = Scene {
+            kernel: k,
+            roots: &roots,
+            hidden: &|_| false,
+            presented: &|_| Presented::IDENTITY,
+            scaled_presented: &scaled,
+            paths: &|_| None,
+            filters: &|_| None,
+            clips: &|_| None,
+            scroll: &scroll,
+            page: (0., 0.),
+            images: &images,
+            focus: None,
+            selection: None,
+            caret_upstream: false,
+            pointer: None,
+            controls: &controls,
+            chosen: &chosen,
+            menu: None,
+        };
+        let paint = |disable: bool| {
+            DISABLE_FAST_PATH.with(|c| c.set(disable));
+            let mut painter = Painter::new(
+                p.text().clone(),
+                1.0,
+                Box::new(crate::raster::Raster::new()),
+            );
+            let frame = painter.paint(&scene, (120.0, 120.0)).unwrap();
+            DISABLE_FAST_PATH.with(|c| c.set(false));
+            frame.pixmap.data().to_vec()
+        };
+        let general = paint(true);
+        // The block's corner, outside the view's radius, takes its colour.
+        let corner = &general[..4];
+        assert_eq!(
+            corner,
+            [0, 0, 255, 255],
+            "the canvas fills the block's corner"
+        );
+        assert!(
+            paint(false) == general,
+            "the fast path paints as the general walk"
+        );
+    }
+
+    /// A fractional `overflow: hidden` edge masks with partial coverage, so a
+    /// bordered box under it must not show its border colour along that edge.
+    #[test]
+    fn bordered_leaf_under_a_fractional_clip_shows_no_border_colour_inside() {
+        let source = r##"
+component App
+  view
+    view width=60 height=60 background-color="#ffffff"
+      view width=20.5 height=60 overflow="hidden"
+        view width=40 height=40 box-sizing="border-box" background-color="#0000ff" border-width=4 border-style="solid" border-color="#ff0000"
+"##;
+        let (p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (60., 60.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let k = p.host().kernel();
+        let roots = k.roots();
+        let scaled = Default::default();
+        let scroll = BTreeMap::new();
+        let images = BTreeMap::new();
+        let controls = BTreeMap::new();
+        let chosen = BTreeMap::new();
+        let scene = Scene {
+            kernel: k,
+            roots: &roots,
+            hidden: &|_| false,
+            presented: &|_| Presented::IDENTITY,
+            scaled_presented: &scaled,
+            paths: &|_| None,
+            filters: &|_| None,
+            clips: &|_| None,
+            scroll: &scroll,
+            page: (0., 0.),
+            images: &images,
+            focus: None,
+            selection: None,
+            caret_upstream: false,
+            pointer: None,
+            controls: &controls,
+            chosen: &chosen,
+            menu: None,
+        };
+        for disable in [false, true] {
+            DISABLE_FAST_PATH.with(|c| c.set(disable));
+            let mut painter = Painter::new(
+                p.text().clone(),
+                1.0,
+                Box::new(crate::raster::Raster::new()),
+            );
+            let frame = painter.paint(&scene, (60.0, 60.0)).unwrap();
+            DISABLE_FAST_PATH.with(|c| c.set(false));
+            let c = frame.pixmap.pixel(20, 20).unwrap();
+            let (r, g, b) = (c.red(), c.green(), c.blue());
+            // Half blue over white, as the background alone gives.
+            assert!(
+                r == g && b == 255 && (120..=135).contains(&r),
+                "(20, 20) is ({r}, {g}, {b}) (fast path off: {disable})"
+            );
+        }
     }
 }

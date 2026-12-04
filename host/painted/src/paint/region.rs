@@ -1011,7 +1011,7 @@ impl<'a> Replay<'a> {
                             )
                         });
                     }
-                    n.paint.paint(painter.backend.as_mut(), g, parent, false);
+                    n.paint.paint(painter.backend.as_mut(), g, parent);
                     // The overflow clip holds a text's own lines, as the
                     // live walk clips them (CSS Overflow 3 §3), and the
                     // children; the leave pops it.

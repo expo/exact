@@ -444,9 +444,6 @@ struct Walk<'a, 'b> {
     /// In a visit whose audio and module views another walk of the frame names.
     discard_players: bool,
     inherited: Option<visibility::Inherited>,
-    /// True inside a `LOWER_COLOR` ancestor layer or a non-rectangular/rotated
-    /// clip, where two-fill opaque borders must fall back to background + ring.
-    no_two_fill: bool,
     /// One-shot cache for `scene.filters` / `scene.clips` sampled by the leaf
     /// fast-path guard before falling back to the general walk.
     sampled_filter: Option<(ViewId, Option<exact_motion::FilterValue>)>,
@@ -757,7 +754,6 @@ impl Painter {
             native_passes: Default::default(),
             discard_players: false,
             inherited: None,
-            no_two_fill: false,
             sampled_filter: None,
             sampled_clip: None,
         };
@@ -953,8 +949,6 @@ impl Painter {
             hit_parent,
             flat,
         );
-        let saved_no_two_fill = walk.no_two_fill;
-        walk.no_two_fill |= layer.lowered & crate::host::lower::LOWER_COLOR != 0;
         walk.hit_space = (hit_ts != ts || hit_clip != clip_rect).then_some((hit_ts, hit_clip));
         let scrolls = {
             let (ox, oy) = effective_overflow(&node);
@@ -1045,7 +1039,6 @@ impl Painter {
         // A clip that draws no area clips the whole box (CSS Masking 1 §5)
         let hidden = css.draws_nothing();
         let path_clip = !hidden && css.has_path() && self.backend.push_css_clip(&css, clip_ts);
-        walk.no_two_fill |= path_clip;
         let pushed_block = walk.fixed.push_block(
             walk.scene.kernel,
             &node,
@@ -1090,7 +1083,6 @@ impl Painter {
         }
         self.layer_close(layer);
         walk.in_drag_transform = prev_drag;
-        walk.no_two_fill = saved_no_two_fill;
         walk.sampled_filter = None;
         walk.sampled_clip = None;
         walk.inherited = saved_inherited;
@@ -1146,10 +1138,7 @@ impl Painter {
                 false => [0.0; 4],
             };
             self.row_box_reach(&paint.shadows, surface.outer.rect, geometry.outer.rect, ts);
-            let recolors = walk.no_two_fill
-                || shown.lowered & crate::host::lower::LOWER_COLOR != 0
-                || self.recording().is_some();
-            paint.paint(self.backend.as_mut(), &surface, ts, recolors);
+            paint.paint(self.backend.as_mut(), &surface, ts);
             let kernel = walk.scene.kernel;
             self.extension_strip(
                 kernel,
@@ -1349,15 +1338,10 @@ impl Painter {
                 *hit_clip = Some(hit_clip.map_or(own, |c| intersect(c, own)));
             }
         }
-        let saved_no_two_fill = walk.no_two_fill;
         let clips = clip.is_some();
         let mut child_rect = clip_rect;
         if let Some(clip) = &clip {
             self.backend.push_clip(clip, ts);
-            walk.no_two_fill |= clip.radii != [(0.0, 0.0); 4]
-                || clip.corners.is_some()
-                || ts.kx != 0.0
-                || ts.ky != 0.0;
             let own = bbox(ts, clip.rect);
             child_rect = Some(match clip_rect {
                 Some(c) => intersect(c, own),
@@ -1387,7 +1371,6 @@ impl Painter {
         if pushed_cb {
             self.flush_fixed(walk);
         }
-        walk.no_two_fill = saved_no_two_fill;
         if clips {
             walk.fixed.pop_clip();
         }

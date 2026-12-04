@@ -117,7 +117,6 @@ impl BoxPaint {
         backend: &mut dyn super::Backend,
         geometry: &BoxGeometry,
         ts: tiny_skia::Transform,
-        recolors: bool,
     ) {
         // The outer shadows, the list's first on top: by the backend's blur
         // where it has one, else as bands.
@@ -128,11 +127,6 @@ impl BoxPaint {
         // @ref LLP 1053.000 D2 — the backdrop filters under the background.
         if !self.backdrop.is_none() {
             backend.backdrop_filter(&geometry.outer, &self.backdrop, ts);
-        }
-        // A lowered `background-color` layer (`Layers.kt`) recolors its first `RRECT`,
-        // so the background fill must precede the border.
-        if !recolors && paint_opaque_ring(self, geometry, backend, ts) {
-            return;
         }
         let back = super::bleed::geometry(geometry);
         self.emit(&back, |shape, color| backend.fill(&shape, color, ts));
@@ -162,62 +156,6 @@ impl BoxPaint {
             backend.fill_border(&part, ts);
         }
     }
-}
-
-/// Paint an opaque background with an opaque uniform 4-sided solid border as
-/// two filled shapes (outer border, then inner background). This encodes in
-/// 28 stream words instead of 40 for a background fill plus a ring op and
-/// avoids ring-path tessellation on backends that fill round rects directly.
-/// Unlike Ink's ring shader (which subtracts inner coverage from outer), two
-/// fills avoid background bleed under antialiased outer border edges.
-pub(super) fn paint_opaque_ring(
-    paint: &BoxPaint,
-    geometry: &BoxGeometry,
-    backend: &mut dyn super::Backend,
-    ts: tiny_skia::Transform,
-) -> bool {
-    if geometry.bleed != [0.0; 4]
-        || paint.background[3] != 255
-        || !paint.widths.iter().all(|&w| w > 0.0)
-        || paint.styles != [BorderStyle::Solid; 4]
-        || !paint.gradients.is_empty()
-        || paint.shadows.iter().any(|s| s.inset())
-        || !matches!(
-            paint.clip,
-            exact_kernel::BackgroundClip::BorderBox | exact_kernel::BackgroundClip::PaddingBox
-        )
-    {
-        return false;
-    }
-    let Some((border_color, ((outer_rect, outer_radii), (inner_rect, inner_radii)))) =
-        simple_ring(&geometry.outer, paint.widths, paint.colors, paint.styles)
-    else {
-        return false;
-    };
-    if border_color[3] != 255 {
-        return false;
-    }
-    backend.fill(
-        &Shape {
-            rect: outer_rect,
-            radii: outer_radii,
-            corners: None,
-        },
-        border_color,
-        ts,
-    );
-    if inner_rect.2 > 0.0 && inner_rect.3 > 0.0 {
-        backend.fill(
-            &Shape {
-                rect: inner_rect,
-                radii: inner_radii,
-                corners: None,
-            },
-            paint.background,
-            ts,
-        );
-    }
-    true
 }
 
 pub(crate) fn resolve_radii(
