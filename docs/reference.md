@@ -3067,6 +3067,9 @@ server listens; `--no-interactive` turns the keys off.
 
 A development `ios --run` or `mac --run` without `--url` connects to a dev loop already
 running for the app and prints its URL; `--no-live` launches the app standalone instead.
+A Mac `--run` exits with the app's exit status, or 128 plus the signal number when a
+signal ended it. It reports a launch failure and a signal, and for a fatal signal also
+names the crash reports it finds.
 A development iOS `--run` reuses the existing simulator build when nothing changed since
 that build, or only the Contract or TypeScript did; `--rebuild` forces a full native build.
 `--pick` chooses a simulator on a TTY, and `--logs` streams the simulator app's logs until
