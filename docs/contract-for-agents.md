@@ -3029,6 +3029,14 @@ same forms) is where its `scrollIntoView` aligns a row, as CSS's snapport:
 with `scroll-padding-top` equal to a header's height, the first row's
 `block="start"` is `scrollTop` 0. Any scroll container takes it, not only a
 virtualized list.
+
+On Android a list that hears `refresh` pulls as Material 3's `PullToRefreshBox` does: a
+downward drag at the top draws a 40 dp disc over the list without moving the list, and
+`refresh` runs when the finger lets go past the 80 dp threshold (iOS sends it during the
+pull). The disc turns while `refreshing` is true and goes up when `refreshing` turns false,
+or 350 ms after the release if the app never sets `refreshing`. A list that is already
+refreshing stretches instead, and an empty list or one shorter than its box still pulls.
+
 A scroller's `border-radius` clips its content on iOS and macOS as it does on the
 web: at the padding edge, whose corners are the box's less the borders beside them.
 A translucent border shows the box's background under it and none of the content,
