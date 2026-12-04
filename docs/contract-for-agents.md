@@ -1639,6 +1639,12 @@ files for the type check. This applies to installed packages and linked `file:`
 or workspace dependencies, including packages outside the app folder. The checker
 stages package manifests and `.d.ts`, `.d.mts` and `.d.cts` files; it does not stage
 package source (LLP 1027 D5). The bundler captures runtime code separately.
+The checker stages the declarations of every package that any `.ts` or `.js` file in
+the app folder imports, whether or not `app.ts` reaches that file. Past 64 MiB the build
+stops with `package declarations exceed 64 MiB` and names the three largest
+packages, the package that reached each and the captured file that started it. Keep
+a folder that is not the app's (such as a web page's source) outside the app folder,
+or in a folder at the app's root whose name starts with a dot, which no capture reads.
 
 For example, a package with `index.ts` and `index.d.ts` can export:
 
