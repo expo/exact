@@ -49,7 +49,8 @@ A shader runs its fragment once for each device pixel. Where a full-screen pictu
 such as fog, write `renderScale=0.5` beside `src`: the shader draws a quarter of the pixels
 and the host stretches the picture to the canvas, whose layout does not change. The value is
 above 0 and at most 1, the default. `u.resolution` and `devicePixelRatio` are then the smaller
-picture's, so `pixel.xy / u.resolution` still works. Linux and Windows still draw every pixel.
+picture's, so `pixel.xy / u.resolution` still works. Linux and Windows still draw every pixel,
+as Apple does for a canvas inside a canvas whose surface draws its children.
 
 A shader's canvas is opaque: the alpha it returns is ignored. For a soft or irregular edge
 over the page, write `alphaMode="premultiplied"` beside `src` (WebGPU's
