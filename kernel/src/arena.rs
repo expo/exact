@@ -7,7 +7,7 @@
 //!
 //! Rehydration rebuilds frames and Taffy handles from authored columns.
 
-use crate::id::{BoxInset, IdMap, IdSet};
+use crate::id::{BoxInset, IdMap, IdSet, RetiredViews};
 use crate::shared_style::SharedStyles;
 use crate::sorted::SlotSet;
 use std::rc::Rc;
@@ -115,6 +115,8 @@ pub struct NodeArena {
     pub(crate) table_column_widths: IdMap<u32, f32>,
     /// Slots that are `position: sticky` (LLP 1083 D3).
     pub(crate) sticky_slots: SlotSet,
+    /// Slots whose layout position is `absolute` or `fixed` (LLP 1123 D14, pinned depth).
+    pub(crate) pinned_slots: SlotSet,
     /// Live `Text` slots whose `AccessibilityHeadingLevel` is `Int(1)` (LLP 1208.000 D3).
     pub(crate) heading_slots: IdSet<u32>,
     /// Scrollers, and boxes whose style can reach past their border box (LLP 1123 D13, D14).
@@ -180,6 +182,7 @@ pub struct NodeArena {
     free: Vec<u32>,
     roots: Vec<u32>,
     by_local: IdMap<ViewId, u32>,
+    pub(crate) retired_views: Option<RetiredViews>,
     live_count: usize,
     /// The page's environment (LLP 1001 §2): what `env()` lengths resolve
     /// to. The host's, not the tree's — a reset keeps it.
@@ -254,6 +257,7 @@ impl Clone for NodeArena {
             bar_symbols: self.bar_symbols.clone(),
             table_column_widths: self.table_column_widths.clone(),
             sticky_slots: self.sticky_slots.clone(),
+            pinned_slots: self.pinned_slots.clone(),
             reach_slots: self.reach_slots.clone(),
             navigation_slots: self.navigation_slots.clone(),
             toolbar_slots: self.toolbar_slots.clone(),
@@ -282,6 +286,7 @@ impl Clone for NodeArena {
             free: self.free.clone(),
             roots: self.roots.clone(),
             by_local: self.by_local.clone(),
+            retired_views: self.retired_views.clone(),
             live_count: self.live_count,
             env: self.env.clone(),
             control_styles: self.control_styles.clone(),
@@ -370,6 +375,7 @@ impl NodeArena {
         self.bar_text.flips.clear();
         self.table_column_widths.clear();
         self.sticky_slots.clear();
+        self.pinned_slots.clear();
         self.reach_slots = Default::default();
         self.top_layer_slots.clear();
         self.navigation_slots.clear();
@@ -404,6 +410,9 @@ impl NodeArena {
         self.free = (0..self.live.len() as u32).rev().collect();
         self.roots.clear();
         self.by_local.clear();
+        if let Some(retired) = &mut self.retired_views {
+            *retired = RetiredViews::default();
+        }
         self.live_count = 0;
     }
     /// Slots the columns hold (live plus free).
@@ -878,7 +887,7 @@ impl NodeArena {
         self.readers.forget(slot);
         self.observations.forget(slot);
         self.frag.forget(slot);
-        self.relative.forget(slot);
+        self.relative.forget(slot, Some(self.key(slot)));
         self.symbols_owed.remove(slot);
         self.measured_symbols.remove(slot);
         self.forget_segments(slot);
@@ -894,6 +903,7 @@ impl NodeArena {
         }
         self.scaled.remove(slot);
         self.sticky_slots.remove(slot);
+        self.pinned_slots.remove(slot);
         self.reach_slots.0.remove(slot);
         self.reach_slots.1.remove(slot);
         self.top_layer_slots.remove(slot);
@@ -903,7 +913,12 @@ impl NodeArena {
         }
         let s = slot as usize;
         debug_assert!(self.live[s], "free of a dead slot");
-        self.by_local.remove(&self.local_ids[s]);
+        let id = self.local_ids[s];
+        let removed = self.by_local.remove(&id);
+        debug_assert_eq!(removed, Some(slot));
+        if let Some(retired) = &mut self.retired_views {
+            retired.insert(id);
+        }
         self.live[s] = false;
         bump(&mut self.type_counts, self.node_types[s] as usize, false);
         self.uncount_props(slot);

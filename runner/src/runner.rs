@@ -5,7 +5,7 @@
 //! Kernel validation precedes every write; a refusal leaves the kernel untouched.
 mod admission;
 mod advance;
-pub use advance::{Advanced, DueMode, Timed};
+pub use advance::{Advanced, DueMode, NativeNavigation, Timed};
 mod capture;
 mod native_timers;
 mod retirement;
@@ -45,6 +45,7 @@ mod pointer;
 pub use pointer::{AtomEvent, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent};
 mod intersect;
 mod mounted_reorder;
+mod observations;
 mod reorder;
 mod reorder_codec;
 mod reorder_group;
@@ -88,8 +89,8 @@ mod snapshot;
 mod source;
 mod tabs;
 pub use source::{
-    Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper, GrantsData,
-    InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
+    names_app, Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper,
+    GrantsData, InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
     QueuedSendReplacer, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
     BACKGROUND,
 };
@@ -351,22 +352,21 @@ impl PendingReq {
         self.upload || self.stream.is_none_or(|s| s.messages == 0)
     }
 
-    /// Waited on by a clock (a jump, `clock settle`, `clock data`): in flight, not held (D8, D9),
-    /// not a re-ask's wait (no I/O: the agent's settle goes to its time, `overrun.rs`).
-    fn waited(&self) -> bool {
-        self.in_flight()
-            && !self.quiet()
-            && !self.replied
-            && !self.fixture_opened
-            && self.reask_at.is_none()
+    fn unsent(&self) -> bool {
+        self.reask_at.is_some()
     }
 
-    /// A request with effects the host has not refused at admission, and no
-    /// re-ask's wait (never sent), so it may reach its server: one let go is
-    /// offered to its source to keep, and the app is held open while it is
-    /// out (LLP 1146 D2).
+    /// Waited on by a clock (a jump, `clock settle`, `clock data`): sent and in
+    /// flight, with a reply the clock still needs (D8, D9).
+    fn waited(&self) -> bool {
+        self.in_flight() && !self.quiet() && !self.replied && !self.fixture_opened && !self.unsent()
+    }
+
+    /// A sent request with effects that may reach its server: one let go is
+    /// offered to its source to keep, and the app stays open while it is out
+    /// (LLP 1146 D2).
     fn admitted_effects(&self) -> bool {
-        self.effects && self.refusal.is_none() && !self.refused && self.reask_at.is_none()
+        self.effects && self.refusal.is_none() && !self.refused && !self.unsent()
     }
 }
 
@@ -393,6 +393,7 @@ pub struct Runner<D: DataSource> {
     keeps_midi: std::cell::OnceCell<bool>,
     action_binding_origin: std::rc::Rc<()>,
     detached_focus: Vec<(ViewId, FocusPath)>,
+    drag_leaves: std::collections::BTreeMap<ViewId, event::DragLeave>,
     floating_videos: std::collections::BTreeMap<ViewId, event::FloatingVideo>,
     data: D,
     bake_warnings: Vec<String>,
@@ -408,6 +409,8 @@ pub struct Runner<D: DataSource> {
     reorder_owner: Option<exact_kernel::NodeKey>,
     reorder_target: Option<exact_kernel::NodeKey>,
     reorder_ops: Vec<exact_kernel::Op>,
+    // Keeping the boxes lets the next update reuse each patch allocation.
+    #[allow(clippy::vec_box)]
     pub(crate) patch_pool: Vec<Box<exact_kernel::StyleProps>>,
     /// The wide colours the queued patches hold, kept from the table's sweep.
     reorder_kept: exact_kernel::style::wide::Keep,
@@ -438,7 +441,7 @@ pub struct Runner<D: DataSource> {
     /// Where the host last showed each scroller (`frame`, LLP 1051.000 D1).
     scrolled: crate::geometry::Scrolled,
     /// Each `resize` handler's node and the content box last delivered.
-    resized: resize::Resized,
+    resize_observations: observations::Observations<Option<ResizeRect>>,
     intersections: intersect::Intersections,
     /// Refused requests, for `state` (LLP 1070.000 §2.2).
     into_view_refused: std::collections::VecDeque<String>,
@@ -450,6 +453,8 @@ pub struct Runner<D: DataSource> {
     shown: crate::list_api::RowsShown,
     /// Retiring list rows are rebound to new items ([`Runner::set_row_reuse`]).
     reuse: bool,
+    /// Exact rows built or rebound by the last collection feedback or continuation turn.
+    last_collection_built: usize,
     /// The 2D canvases (LLP 1056 D4), when Canvas 2D is linked.
     canvases: Option<Box<dyn canvas2d::CanvasEngine>>,
     canvas_owner: std::sync::Arc<()>,
@@ -772,19 +777,7 @@ impl<D: DataSource> Runner<D> {
         // data crate naming another is a poisoned boot — the seam's names
         // and shapes cannot be trusted to line up.
         if !plan.is_app(data.app_id()) {
-            return Err(RunnerError::AppMismatch {
-                plan: plan.app_id.clone(),
-                host: data.app_id().to_string(),
-                fix: format!(
-                    "the plan names {plan:?} and this binary's data source {host:?}. If the plan is this app's own \
-                     (baked from its app.json), the data source is wrong: a Rust data crate's `fn app_id` (one copied \
-                     from a sample keeps the sample's) or app.ts's `appId`, its own or one it re-exports from shared \
-                     code, must say {plan:?}, or not be exported, to take app.json's. If the plan came from elsewhere (another app's dev server, \
-                     update or link), the plan is the wrong one: change nothing in the app",
-                    plan = plan.app_id,
-                    host = data.app_id()
-                ),
-            });
+            return Err(RunnerError::app_mismatch(&plan.app_id, data.app_id()));
         }
         let roots = plan
             .nodes
@@ -900,6 +893,7 @@ impl<D: DataSource> Runner<D> {
             action_binding_origin: std::rc::Rc::new(()),
             completion_identity: Default::default(),
             detached_focus: Vec::new(),
+            drag_leaves: Default::default(),
             floating_videos: Default::default(),
             data,
             kernel,
@@ -941,7 +935,7 @@ impl<D: DataSource> Runner<D> {
             fonts: Default::default(),
             into_view: Vec::new(),
             scrolled: Default::default(),
-            resized: Vec::new(),
+            resize_observations: Default::default(),
             intersections: Default::default(),
             into_view_refused: Default::default(),
             surfaces: Vec::new(),
@@ -949,6 +943,7 @@ impl<D: DataSource> Runner<D> {
             renewed: Vec::new(),
             shown: Default::default(),
             reuse: false,
+            last_collection_built: 0,
             canvases: links.canvas.map(|engine| engine()),
             canvas_owner: std::sync::Arc::new(()),
             canvas_captures: Vec::new(),

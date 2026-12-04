@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -49,7 +49,7 @@ test("a failed build's summary keeps the compiler's first error", () => {
 // mixed app's bake says its refusals there (js/bake, the generated shell's build.rs).
 test("a failed build script's stderr is said under Cargo's line", () => {
   const line = 'error: failed to run custom build command for `demo-web v0.1.0 (/app/.exact/shells/web)`';
-  const ran = "process didn't exit successfully: `/app/target/debug/build/demo-web-1/build-script-build` (exit status: 1)";
+  const ran = "process didn't exit successfully: `/app/target/debug/build/demo-web/0123456789abcdef/out/build_script_build` (exit status: 1)";
   const failed = (stderr, { stdout = ['cargo:rerun-if-env-changed=EXACT_VARIANT'], causes = [ran], note = false } = {}) => [
     '   Compiling demo-web v0.1.0 (/app/.exact/shells/web)',
     line,
@@ -79,7 +79,7 @@ test("a failed build script's stderr is said under Cargo's line", () => {
   expect(webBuildFailure(failed(['refused'], { stdout: ['cargo:rerun-if-changed=x', 'error: on stdout'] }))).toEqual(said('error: on stdout', 'refused'));
   // A script that wrote nothing to stderr: how it ended, and what it wrote to stdout besides Cargo's directives.
   expect(webBuildFailure(failed(null, { stdout: ['cargo:rerun-if-changed=x', 'error: missing schema'] }))).toEqual(said(ran, 'error: missing schema'));
-  const never = ['could not execute process `/app/target/debug/build/demo-web-1/build-script-build` (never executed)', '', 'Caused by:', 'Permission denied (os error 13)'];
+  const never = ['could not execute process `/app/target/debug/build/demo-web/0123456789abcdef/out/build_script_build` (never executed)', '', 'Caused by:', 'Permission denied (os error 13)'];
   expect(webBuildFailure(failed(null, { stdout: null, causes: never }))).toEqual(said(never[0], never[3]));
   // A colour warning the script quotes is its own line, not a site the colours' one line folds in.
   const colour = (n) => `app.contract:${n}:3 warning [lower-colour-one-scheme] colour ${n}`;
@@ -333,6 +333,8 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
     writeFileSync(resolve(dir, 'app.contract'), 'component App\n  text "Ready"\n');
     const source = resolve(dir, 'native.swift'); writeFileSync(source, 'native source');
     const base = resolveApp(dir);
+    const withFrameworkLink = host === 'macos' && process.platform !== 'win32';
+    const frameworkVersions = 'Contents/Frameworks/Fixture.framework/Versions';
     const drive = async (plan = false, exit = 0, app = base) => {
       const module = { appId: app.id, abi: 1, grants: '', surfaces: {}, bytecodeVersion: 96 };
       const owned = privateNativeBuild(app, 'agent'); outputs.push(owned);
@@ -347,6 +349,12 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
         const paths = appleArtifacts(app, { destination: host === 'ios' ? 'ios-simulator' : 'macos' });
         const bin = host === 'ios' ? resolve(paths.bundle, paths.executable) : resolve(paths.bundle, 'Contents/MacOS', paths.executable);
         mkdirSync(resolve(bin, '..'), { recursive: true }); writeFileSync(bin, 'executable');
+        if (withFrameworkLink) {
+          const versions = resolve(paths.bundle, frameworkVersions);
+          mkdirSync(resolve(versions, 'A'), { recursive: true });
+          const current = resolve(versions, 'Current');
+          if (!existsSync(current)) symlinkSync('A', current, 'dir');
+        }
         const generated = resolve(owned.env.EXACT_BAKE_OUTPUT, 'module.bin');
         mkdirSync(resolve(generated, '..'), { recursive: true }); writeFileSync(generated, 'captured input');
         const linked = linkedBakeDir(process.env, host, paths.target);
@@ -367,6 +375,7 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
       if (plan) expect(planOverride(host, app, state)).not.toBeNull();
       else expect(state.changed).toEqual([]);
       const paths = appleArtifacts(app, { destination: host === 'ios' ? 'ios-simulator' : 'macos' });
+      if (withFrameworkLink) expect(readlinkSync(resolve(paths.bundle, frameworkVersions, 'Current'))).toBe('A');
       expect(readFileSync(host === 'ios' ? resolve(paths.bundle, 'receipt.json') : resolve(paths.bundle, 'Contents/Resources/receipt.json'), 'utf8')).toBe(receipts.get(app.id));
       owned.close(exit);
       expect(existsSync(owned.env.EXACT_APPLE_OUTPUT)).toBe(false);
@@ -375,6 +384,9 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
     const cache = resolve(base.target, 'native-reuse', identity, host, 'development/current');
     await drive();
     const firstArtifact = readFileSync(resolve(cache, 'artifact.json'), 'utf8');
+    if (withFrameworkLink) {
+      expect(JSON.parse(firstArtifact).files.find(([path]) => path.endsWith(`/${frameworkVersions}/Current`))?.slice(1)).toEqual(['link', 'A']);
+    }
     await drive();
     expect(readFileSync(resolve(cache, 'artifact.json'), 'utf8')).toBe(firstArtifact);
     expect(builds).toBe(1);
@@ -495,25 +507,28 @@ test('paired module capture includes bytecode named only by the embedded receipt
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('JS Rust producers generate privately and read grants from their captured module', async () => {
-  const { cpSync } = await import('node:fs');
+test('JS Rust producers generate privately and read grants and host imports from their captured module', async () => {
+  const { copyBytes } = await import('../host/web-js/glue.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/web-js/build.mjs'), 'utf8');
   const start = source.indexOf('if (rustLinked) {\n  mkdirSync');
   const body = source.slice(start, source.indexOf('// The granted secrets:', start));
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-rust-owner-')), out = resolve(dir, 'out'), gen = resolve(out, '.gen');
   try {
-    mkdirSync(gen, { recursive: true }); writeFileSync(resolve(gen, 'app.bind.plan'), 'plan');
-    const env = { resolve, mkdirSync, existsSync, dirname: path => resolve(path, '..'), cpSync, readFileSync, createHash,
-      rustLinked: true, root: dir, sep: '/', moduleSourceDirs: () => [], devReload: true, production: false, devLogic: [], opt: () => null, out, gen, app: 'fixture', canvas2d: false, appDir: dir, ts: false,
+    let read, inspected;
+    const env = { resolve, mkdirSync, copyBytes,
+      rustLinked: true, devReload: true, production: false, devLogic: [], out, ts: false,
       normalizeGrants: () => ({ entries: [] }),
       builtModule() {
         const at = resolve(gen, 'rust-module'); mkdirSync(at, { recursive: true });
         const path = resolve(at, 'app.module.wasm'); writeFileSync(path, 'captured'); return path;
       },
-      async moduleGrants(path) { expect(path).toBe(resolve(out, 'rust/wasm/app.module.wasm')); return ''; },
+      async moduleGrants(path) { read = [path, readFileSync(path, 'utf8')]; return ''; },
+      moduleHostImports(path) { inspected = [path, readFileSync(path, 'utf8')]; return { loader: 'rust-data.js', clock: false, sha256: 'captured' }; },
     };
-    await new Function('env', `return (async () => {const {${Object.keys(env).join(',')}} = env; let moduleStorage, rustGrants, rustGrantSet; ${body}})();`)(env);
-    expect(readFileSync(resolve(out, 'rust/wasm/app.module.wasm'), 'utf8')).toBe('captured');
+    await new Function('env', `return (async () => {const {${Object.keys(env).join(',')}} = env; let moduleStorage, rustGrants, rustHost, rustGrantSet; ${body}})();`)(env);
+    expect(read).toEqual([resolve(out, 'rust/wasm/app.module.wasm'), 'captured']);
+    expect(inspected).toEqual(read);
+    expect(env.devLogic).toEqual([['rust', 'captured']]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -521,16 +536,24 @@ test('a Rust module holds its Cargo product claim from writing inputs through ca
   const { awaitBuildOutput } = await import('./app.mjs');
   const { lockHeld } = await import('../host/web/build-lock.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/web-js/module.mjs'), 'utf8');
-  const body = source.slice(source.indexOf('function module('), source.indexOf('\nexport function buildModule'));
+  // A top-level function's source runs to the first line that is only `}`, its own closing brace.
+  const body = ['module', 'prepareModule'].map((name) => {
+    const start = source.indexOf(`\nfunction ${name}(`);
+    expect(start).toBeGreaterThan(-1);
+    return source.slice(start, source.indexOf('\n}\n', start) + 2);
+  }).join('');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-rust-cargo-')), out = resolve(dir, 'private');
-  const lock = resolve(dir, '.claims/fixture.lock.flock');
+  const lock = resolve(dir, '.claims/fixture.lock.flock'), manifest = resolve(dir, 'Cargo.toml');
   try {
-    const env = { TARGET: dir, WEB: 'fixture', createHash, readFileSync, writeFileSync,
+    const env = { TARGET: dir, createHash, readFileSync, writeFileSync,
       WASM_OPT: () => 'fixture', OPT: [],
-      moduleMetadata: () => ({ metadata: { packages: [] }, locked: false }), refreshCargoRustBindings() {},
-      resolve, dirname: path => resolve(path, '..'), realpathSync, mkdirSync, cpSync, existsSync, statSync, awaitBuildOutput, moduleDepInfo: new Map(),
-      fresh: () => false, cargoWasm() {
+      moduleMetadata: () => ({ metadata: { packages: [] }, locked: false }), refreshCargoRustBindings() {}, usesWasmGetrandom: () => false,
+      checkWasmModuleImports() { expect(lockHeld(lock)).toBe(true); },
+      resolve, dirname: path => resolve(path, '..'), mkdirSync, existsSync, awaitBuildOutput, moduleDepInfo: new Map(),
+      cpSync(...args) { expect(lockHeld(lock)).toBe(true); cpSync(...args); },
+      cargoWasm() {
         expect(lockHeld(lock)).toBe(true);
+        expect(readFileSync(manifest, 'utf8')).toBe('wrapper manifest');
         const wasm = resolve(dir, 'wasm32-unknown-unknown/release/fixture.wasm');
         mkdirSync(resolve(wasm, '..'), { recursive: true }); writeFileSync(wasm, 'module');
         return { status: 0 };
@@ -538,7 +561,6 @@ test('a Rust module holds its Cargo product claim from writing inputs through ca
       replace: (path, write) => write(path), optimize(from, to) { expect(lockHeld(lock)).toBe(true); writeFileSync(to, 'captured module'); },
     };
     const build = new Function('env', `const {${Object.keys(env).join(',')}} = env; ${body}; return module;`)(env);
-    const manifest = resolve(dir, 'Cargo.toml');
     const built = build(manifest, 'fixture', out, 'fixture', () => {
       expect(lockHeld(lock)).toBe(true);
       writeFileSync(manifest, 'wrapper manifest');
@@ -628,7 +650,7 @@ test.each([
     const warnings = [];
     const env = { process: { platform: 'win32', argv: [], env: { ...build.env, EXACT_UPDATE_TRUST: trust } }, guardFlags: () => args, resolveApp: () => app, noWindowsHost: () => null, prepareShaders() {},
       bakeTarget: () => 'x86_64-pc-windows-msvc', prepareWindowsIcon: () => '', resolve, tmpdir, mkdirSync, realpathSync: p => p, developmentBuildEnv: () => build.env,
-      copyFileSync, readFileSync, writeFileSync, createHash, windowsFile: (_app, path) => path.endsWith('.exe') ? 'fixture.exe' : basename(path), closeOpened() {}, syncStaticTree() {}, copyShaders() {},
+      copyFileSync, readFileSync, writeFileSync, createHash, windowsFile: (_app, path) => path.endsWith('.exe') ? 'fixture.exe' : basename(path), closeOpened() {}, packageStaticTrees() {}, copyShaders() {},
       awaitBuildOutput: () => () => {}, readPackagedProducts, assertNoVcRuntimeImports, writeAtomic,
       windowsRuntime: target => { runtimeCalls++; return windowsRuntime(target, { VCToolsRedistDir: redist }); },
       removeStalePackagedDlls: (out, prev, kept, opts) => removeStalePackagedDlls(out, prev, kept, { ...opts, warn: line => warnings.push(line) }),

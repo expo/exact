@@ -40,14 +40,14 @@ import { packageConfigs, sourceString } from '../js/bake/src/package-config.mjs'
 import { recordBuiltSettings } from '../js/bake/src/__exact_env.mjs';
 export { composeArgs } from './android-manifest.mjs';
 import { androidLibraryArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
-import { mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
+import { APP_ANDROID_LOCK_COMMAND, mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
 import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
-import { copyStaticTreeIfPresent } from '../host/web/serve.mjs';
+import { packageStaticTrees } from '../host/web/serve.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
 
 /** The oldest Android the binary runs on (the NDK's clang wrapper names it). */
@@ -884,7 +884,7 @@ export function runGradle(args, options, platform = process.platform, { studio, 
   return gradle.status === 0;
 }
 
-const ANDROID_ICONS = ['icons-v2-filtered', LAYER, MASKABLE];
+const ANDROID_ICONS = ['icons-v3', LAYER, MASKABLE];
 /** A CSS hex colour (#RGB, #RRGGBB or #RRGGBBAA) as an Android colour resource's #AARRGGBB. */
 const androidColour = (css) => {
   const hex = css.length === 4 ? [...css.slice(1)].map((c) => c + c).join('') : css.slice(1);
@@ -919,7 +919,8 @@ export function androidIcons(manifest, dir, res) {
     const cached = readFileSync(`${res}.key`, 'utf8');
     if (cached === key || (opaqueKey && cached === opaqueKey)) return refs;
   }
-  rmSync(res, { recursive: true, force: true });
+  // The key goes first and is written last, so a build that stops partway leaves no directory a later one accepts.
+  for (const stale of [`${res}.key`, res]) rmSync(stale, { recursive: true, force: true });
   const write = (path, bytes) => { mkdirSync(dirname(resolve(res, path)), { recursive: true }); writeFileSync(resolve(res, path), bytes); };
   const onLayer = (art) => placeRgba(LAYER, LAYER, art, (LAYER - MASKABLE) / 2, (LAYER - MASKABLE) / 2);
   if (adaptive) {
@@ -1151,7 +1152,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
   const started = new Date().toISOString(), uses = planUses(out);
   const kotlinRoots = [...READER_SOURCES, resolve(app.dir, 'modules/android')];
   const kotlin = {paths:kotlinRoots, missing:kotlinRoots.filter(path => !existsSync(path)), watchedDirectories:packageDirectories(kotlinRoots), products:[]};
-  copyStaticTreeIfPresent(resolve(app.dir, 'assets'), resolve(staged, 'assets/app/assets'));
+  packageStaticTrees(app.dir, resolve(staged, 'assets/app'), ['assets']);
   // The modules' shader text (LLP 1030 D8), which the host registers from `shaders/` under the asset root.
   if (gpu.length) copyShaders(app, resolve(staged, 'assets/app/shaders'));
   // The library's baked identity is the one the APK installs under, as `assertAppleIdentity` holds an Apple build to it
@@ -1199,7 +1200,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
 
 /** Where to run the lock-writing command, through the app's launcher or this repository. */
 export function androidLockCommand(app) {
-  if (existsSync(resolve(app.dir, 'exact.mjs'))) return `in ${quote(app.dir)}: bun exact.mjs android --write-locks`;
+  if (existsSync(resolve(app.dir, 'exact.mjs'))) return `in ${quote(app.dir)}: ${APP_ANDROID_LOCK_COMMAND}`;
   // The name alone finds only `apps/<name>`; any other directory is named in EXACT_APP_DIR, said in words
   // because a shell and PowerShell assign a variable differently.
   const root = resolve(READER, '../..'), named = resolve(app.dir) === resolve(root, 'apps', app.name);

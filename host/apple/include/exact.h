@@ -129,16 +129,18 @@ typedef struct ExactRasterDemand {
     uint32_t variant;  /* storage (LLP 1100 D7): 1 sRGB8, 2 own-space 8, 3 deep 16F, 4 HDR 16F, 5 reduced 8 */
     uint64_t encoded_bytes, header_bytes, stride, scratch_bytes;
     uint32_t rank;     /* viewport order within priority (smaller = closer / more urgent) */
+    uint32_t reveal;   /* 1 reveal priority & reserve (LLP 1145 D6), 0 ordinary */
 } ExactRasterDemand;
 typedef struct ExactRasterWork {
     uint64_t permit, session, source, generation, charge;
     uint32_t width, height, variant;
 } ExactRasterWork;
-typedef struct ExactRasterReady { uint64_t lease, payload; } ExactRasterReady;
+typedef struct ExactRasterReady { uint64_t lease, payload, request, sequence; } ExactRasterReady;
 typedef struct ExactRasterStats {
     uint64_t resident_bytes, reserved_bytes, pinned_bytes, cold_bytes, retiring_bytes, peak_bytes;
     uint64_t queued, running, ready, delivery_cells, pending_jobs, subscribers, cold_entries;
     uint64_t dedup_hits, cancelled, evicted, process_running, last_refusal, waiting_budget;
+    uint64_t session_sequence;
 } ExactRasterStats;
 /* A session holding up to `budget` decoded bytes (at least 32 MiB): what
    views pin plus a cache of what they left. */
@@ -152,7 +154,8 @@ void exact_raster_session_trim_generation(uint64_t session, uint64_t generation)
 /* Forget a source's decoded entries, preserving surviving backing charges. */
 void exact_raster_session_retire_generation(uint64_t session, uint64_t generation);
 /* 0 reset, 1 pause, 2 resume, 3 shutdown, 4 trim, 5 wake a worker (a source to read),
-   6 set process decode concurrency (first argument is the running limit, clamped to 1..4). */
+   6 set process decode concurrency (first argument is the running limit, clamped to 1..4),
+   7 notify a waiting presenter on this session, 8 detach all reveal interests in this session. */
 void exact_raster_session_control(uint64_t session, uint32_t op);
 uint64_t exact_raster_request(uint64_t session, ExactRasterDemand demand);
 void exact_raster_cancel(uint64_t session, uint64_t request);
@@ -510,7 +513,9 @@ void exact_set_fonts(ExactRuntime rt, ExactFontsFn fonts, void *ctx);
  * called on the executor's thread with a long native call's JSON body; the
  * host dispatches it to the main thread and returns. Each reply is answered
  * exactly once, from any thread, with exact_app_reply: status 200 carries
- * the JSON answer, any other status a refusal message. call(ctx, body, len,
+ * the JSON answer, status 600 a refusal's error record ({"error": name,
+ * "message"?}), which rejects with an error of that name, and any other
+ * status a refusal message. call(ctx, body, len,
  * slot) is a native.call on the source's thread: the host answers it on the
  * main thread with exact_app_answer before returning. An interim status 102
  * reports library-load seconds as UTF-8 before the final answer (LLP 1067.000.001 D7).
@@ -1156,16 +1161,17 @@ uint32_t exact_radio_group(ExactRuntime rt, uint32_t view);
  * not the group's. */
 uint32_t exact_role_keys(ExactRuntime rt, uint32_t view, uint32_t focused, size_t len);
 /* The runner's answer for the stack whose root route is `view` (LLP 1115.002 D4, LLP 1127 D1), JSON in the
- * output buffer, not a batch: {"asked":bool,"placeholder":view|null,"list":view|null,"width":number|null,
- * "rows":[[route,row]...],"locations":[[route,url]...],"current":view|null}: whether
+ * output buffer, not a batch: {"asked":bool,"placeholder":view|null,"list":view|null,"grid":bool,
+ * "width":number|null,"rows":[[route,row]...],"locations":[[route,url]...],"current":view|null}: whether
  * the root route asks for the split (LLP 1127 D1), the route's own placeholder box, which the split shows
- * while nothing is selected, the list whose row pushes,
+ * while nothing is selected, the list whose row pushes, whether that list is written as a grid of columns,
  * the list column's width where `navigationSplit` names one, each route above the
  * root that is a row's detail with that row, each route above the root with its
  * location, and the current row. null for a view that is
  * no route, for a root route presented as a sheet (`modal`, `fullscreen`) or saying "none", and for one
  * that does not ask and has no list whose rows push, nor an eligible `retained` list. Each host admits a split from the answer by its own
- * rule (LLP 1127 D22): the Mac where `asked` or where `list` is found. */
+ * rule (LLP 1127 D22): the Mac where `asked` or where `list` is found, an iPad outside a tab where `asked` or
+ * where `list` is found and is no `grid` (D19). */
 /* `retained` is a previous list to keep while empty and still eligible, or 0; `results` is a subtree excluded from
  * the list search, or 0. */
 uint32_t exact_stack_split(ExactRuntime rt, uint32_t view, uint32_t retained, uint32_t results);

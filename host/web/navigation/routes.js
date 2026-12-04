@@ -2,7 +2,7 @@ import { leaving, live, liveChildren, viewChildren, viewParent } from "./lists.j
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, foldColumns, launched, onFold, launchLocation, launchVisits } from "./environment.js";
 import { contentScroller, offerPage, ownPosition, projected } from "./page-scroll.js";
-import { agentParameters, editQuery } from "./agent-parameters.js";
+import { agentParameters, editQuery } from "../agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
 import { forgetDetent, inspectorColumn, selectedDetent, sheetsLeft, slideAway, slidesEnd, stackSheets, watchSheetDismiss } from "./sheet-stack.js";
@@ -501,8 +501,8 @@ function barItems(route, header) {
       }
       if (child.matches(`[role=tablist], input[type="search"], ${authored}`)) {
         placed++;
-        // The bar has one place for a search field and one for a tablist: a second is unplaced.
-        if (child.matches('input[type="search"]') && searches++ || child.matches("[role=tablist]") && tablists++) unplaced = true;
+        // The bar has one place for a search field and one for a tablist: a second is unplaced. One its author keeps in the page takes neither.
+        if (!child.matches(authored) && (child.matches('input[type="search"]') && searches++ || child.matches("[role=tablist]") && tablists++)) unplaced = true;
         continue;
       }
       // a layer, the bar's segments, its search field, or what its author wrote `appearance: none` on (iOS projects none of it): no item

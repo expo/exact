@@ -73,6 +73,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/table-access.contract'), '-o', env[`${prefix}_TABLE_ACCESS_PLAN`] = resolve(dir, 'table-access.plan')]);
   contract([resolve(root, 'scripts/fixtures/prose-list.contract'), '-o', env[`${prefix}_PROSE_LIST_PLAN`] = resolve(dir, 'prose-list.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/body-leading.contract'), '-o', env[`${prefix}_BODY_LEADING_PLAN`] = resolve(dir, 'body-leading.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/keyboard-geometry.contract'), '-o', env[`${prefix}_KEYBOARD_GEOMETRY_PLAN`] = resolve(dir, 'keyboard-geometry.plan')]);
   if (prefix === 'TEST_RUNNER_EXACT') {
     contract([resolve(root, 'host/apple/tests/fixtures/media-cover.contract'), '-o', env[`${prefix}_MEDIA_COVER_PLAN`] = resolve(dir, 'media-cover.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/header-family.contract'), '-o', env[`${prefix}_HEADER_FAMILY_PLAN`] = resolve(dir, 'header-family.plan')]);
@@ -103,6 +104,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/bottom-toolbar.contract'), '-o', env[`${prefix}_BOTTOM_TOOLBAR_PLAN`] = resolve(dir, 'bottom-toolbar.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/bottom-toolbar-tabs.contract'), '-o', env[`${prefix}_BOTTOM_TOOLBAR_TABS_PLAN`] = resolve(dir, 'bottom-toolbar-tabs.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/bottom-toolbar-live.contract'), '-o', env[`${prefix}_BOTTOM_TOOLBAR_LIVE_PLAN`] = resolve(dir, 'bottom-toolbar-live.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/bottom-toolbar-split.contract'), '-o', env[`${prefix}_BOTTOM_TOOLBAR_SPLIT_PLAN`] = resolve(dir, 'bottom-toolbar-split.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/overflowing-tabs.contract'), '-o', env[`${prefix}_OVERFLOWING_TABS_PLAN`] = resolve(dir, 'overflowing-tabs.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/shop-scroll.contract'), '-o', env[`${prefix}_SHOP_SCROLL_PLAN`] = resolve(dir, 'shop-scroll.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/quiet-scroll.contract'), '-o', env[`${prefix}_QUIET_SCROLL_PLAN`] = resolve(dir, 'quiet-scroll.plan')]);
@@ -247,6 +249,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['split-boot', 'SPLIT_BOOT'],
     ['split-change', 'SPLIT_CHANGE'],
     ['split-late', 'SPLIT_LATE'],
+    ['split-grid', 'SPLIT_GRID'],
     ['split-ground', 'SPLIT_GROUND'],
     ['search-levels', 'SEARCH_LEVELS'],
   ];
@@ -322,6 +325,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/timer-admission.contract'), '-o', env[`${prefix}_TIMER_ADMISSION_PLAN`] = resolve(dir, 'timer-admission.plan')]);
   // NativeTargetIOSTests': four boxes, each padding one edge by a registered target's inset.
   contract([resolve(root, 'host/apple/tests/fixtures/registered-target.contract'), '-o', env[`${prefix}_REGISTERED_TARGET_PLAN`] = resolve(dir, 'registered-target.plan')]);
+  // LocalInsetsIOSTests': a route placed by its own left inset.
+  contract([resolve(root, 'host/apple/tests/fixtures/route-own-inset.contract'), '-o', env[`${prefix}_ROUTE_OWN_INSET_PLAN`] = resolve(dir, 'route-own-inset.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/reset-gate.contract'), '-o', env[`${prefix}_RESET_GATE_PLAN`] = resolve(dir, 'reset-gate.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/still-page.contract'), '-o', env[`${prefix}_STILL_PAGE_PLAN`] = resolve(dir, 'still-page.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/reset-gate-admission.contract'), '-o', env[`${prefix}_RESET_GATE_ADMISSION_PLAN`] = resolve(dir, 'reset-gate-admission.plan')]);
@@ -339,6 +344,11 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   // NavigationBarIOSTests': a header's title drawn as a face, in an ink per scheme.
   contract([resolve(root, 'host/apple/tests/fixtures/bar-face-scheme.contract'), '-o', env[`${prefix}_BAR_FACE_SCHEME_PLAN`] = resolve(dir, 'bar-face-scheme.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/nav-back-guard.contract'), '-o', env[`${prefix}_NAV_BACK_GUARD_PLAN`] = resolve(dir, 'nav-back-guard.plan')]);
+  // NavigationBackIOSTests': the named Back control's written font, in a stack and with `home` as a split's list.
+  const backFont = resolve(root, 'host/apple/tests/fixtures/back-font.contract'), backFontSplit = resolve(dir, 'back-font-split.contract');
+  contract([backFont, '-o', env[`${prefix}_BACK_FONT_PLAN`] = resolve(dir, 'back-font.plan')]);
+  writeFileSync(backFontSplit, readFileSync(backFont, 'utf8').replace('testId="home"', 'testId="home" navigationSplit="split"'));
+  contract([backFontSplit, '-o', env[`${prefix}_BACK_FONT_SPLIT_PLAN`] = resolve(dir, 'back-font-split.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/split-back-guard.contract'), '-o', env[`${prefix}_SPLIT_BACK_GUARD_PLAN`] = resolve(dir, 'split-back-guard.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/dialog-sheet-reads.contract'), '-o', env[`${prefix}_DIALOG_SHEET_READS_PLAN`] = resolve(dir, 'dialog-sheet-reads.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/route-backdrop.contract'), '-o', env[`${prefix}_ROUTE_BACKDROP_PLAN`] = resolve(dir, 'route-backdrop.plan')]);
@@ -364,8 +374,14 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/progress-contexts.contract'), '-o', env[`${prefix}_PROGRESS_CONTEXTS_PLAN`] = resolve(dir, 'progress-contexts.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-unmounted.contract'), '-o', env[`${prefix}_AGENT_UNMOUNTED_PLAN`] = resolve(dir, 'agent-unmounted.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-password-state.contract'), '-o', env[`${prefix}_AGENT_PASSWORD_STATE_PLAN`] = resolve(dir, 'agent-password-state.plan')]);
+  const perspectiveBehind = resolve(root, 'host/apple/tests/fixtures/agent-perspective-behind.contract');
+  contract([perspectiveBehind, '-o', env[`${prefix}_AGENT_PERSPECTIVE_BEHIND_PLAN`] = resolve(dir, 'agent-perspective-behind.plan')]);
+  const perspectivePlain = resolve(dir, 'agent-perspective-plain.contract');
+  writeFileSync(perspectivePlain, readFileSync(perspectiveBehind, 'utf8').split('\n').filter((line) => !line.includes('testId="wide"') && !line.includes('testId="eye"')).join('\n'));
+  contract([perspectivePlain, '-o', env[`${prefix}_AGENT_PERSPECTIVE_PLAIN_PLAN`] = resolve(dir, 'agent-perspective-plain.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/fractional-borders.contract'), '-o', env[`${prefix}_FRACTIONAL_BORDERS_PLAN`] = resolve(dir, 'fractional-borders.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/painted-groups.contract'), '-o', env[`${prefix}_PAINTED_GROUPS_PLAN`] = resolve(dir, 'painted-groups.plan')]);
+  if (prefix === 'EXACT') contract([resolve(root, 'host/apple/tests/fixtures/painted-menu.contract'), '-o', env.EXACT_PAINTED_MENU_PLAN = resolve(dir, 'painted-menu.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/top-layer-pins.contract'), '-o', env[`${prefix}_TOP_LAYER_PINS_PLAN`] = resolve(dir, 'top-layer-pins.plan')]);
   // PositionAreaRegionIOSTests' pages: Chrome's position-area table, and mirrored.
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region.contract'), '-o', env[`${prefix}_POSITION_AREA_PLAN`] = resolve(dir, 'position-area-region.plan')]);

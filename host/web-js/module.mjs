@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 // them, so a prebuild optimizes and keeps what an app's build would.
 import { awaitBuildOutput, cargoCheckout, refuseStdLockfile, WEB_STD, WEB_SIZE, WEB_TOOLCHAIN, shaderRoots, shaderPreludeFiles, injectedProfiles, resolveApp, wasmRemapFlags, webToolchainEnv } from '../../scripts/app.mjs';
 import { rustDataOf, undeclaredDataCrate } from '../../scripts/app-shells.mjs';
+import { namesApp } from '../../scripts/variants.mjs';
 import { appCrates, linkedCrate } from '../../scripts/cargo-check.mjs';
 import { SETUP_FETCHES, filesystemRead, withHostDeployment } from '../../scripts/filesystem.mjs';
 import { withoutBase } from './route-pattern.js';
@@ -140,7 +141,7 @@ export async function recordFrameAssets(gen, appDir, manifest, rustModule, gpuCr
     for (const entry of [...(icons.icons ?? []), ...(icons.color_scheme_dark?.icons ?? [])]) baked.push(entry.src);
   }
   inputs.baked = baked.filter(Boolean).map(name => resolve(appDir, name));
-  const depFiles = rustModule ? [moduleDepInfo.get(rustModule).depInfo] : [];
+  const depFiles = rustModule ? [moduleDepInfo.get(rustModule)] : [];
   if (gpuCrates.length) {
     const app = resolveApp(appDir);
     for (const crate of gpuCrates) depFiles.push(resolve(app.target, 'wasm32-unknown-unknown/web', crate.replaceAll('-', '_') + '.d'));
@@ -356,22 +357,8 @@ function devMarked(bytes) {
   const name = [...new TextEncoder().encode(DEV_MARK)], body = [...leb(name.length), ...name];
   return Buffer.concat([bytes, Buffer.from([0, ...leb(body.length), ...body])]);
 }
-/** The dep-info and generated wrapper of each module, by its staged path. */
+/** Cargo's dep-info for each module `buildModule` built, by its staged path. */
 const moduleDepInfo = new Map();
-/** The module's package directories for the dev watcher (LLP 1153.003 D1.6).
- * The generated wrapper is a build output. */
-export function moduleSourceDirs(built) {
-  try {
-    const { depInfo, wrapper } = moduleDepInfo.get(built);
-    const text = readFileSync(depInfo, 'utf8');
-    const files = text.slice(text.indexOf(': ') + 2).trim().split(/(?<!\\)\s+/).map(f => f.replace(/\\ /g, ' '));
-    const dirs = [...new Set(files.map(crateDir).filter(Boolean))];
-    if (!wrapper) return dirs;
-    return dirs.filter(dir => {
-      try { return realpathSync(dir) !== wrapper; } catch { return true; }
-    });
-  } catch { return []; }
-}
 /** An unchanged generated crate keeps its mtime for Cargo. */
 const keep = (path, text) => { if (!existsSync(path) || readFileSync(path, 'utf8') !== text) writeFileSync(path, text); };
 /** A generated crate's `Cargo.lock`: the workspace's, again whenever the
@@ -443,7 +430,7 @@ function module(manifest, name, out, label, writeInputs, dev = false) {
       const args = locked ? ['--locked'] : [];
       if (cargoWasm(manifest, args, dev ? devProfile('release') : undefined, extra).status !== 0) throw new Error(`${label} did not build`);
     });
-    moduleDepInfo.set(done, { depInfo: wasm.replace(/\.wasm$/, '.d'), wrapper: writeInputs ? realpathSync(crate) : undefined });
+    moduleDepInfo.set(done, wasm.replace(/\.wasm$/, '.d'));
     return done;
   } finally { release(); }
 }
@@ -456,7 +443,7 @@ const ALLOWED_MODULE_IMPORTS = { exact_data: ['random', 'agent_seed'], exact_clo
 export function checkWasmModuleImports(wasm, label = 'Rust module') {
   const compiled = wasm instanceof WebAssembly.Module ? wasm : new WebAssembly.Module(wasm);
   const bad = WebAssembly.Module.imports(compiled)
-    .filter(i => i.kind !== 'function' || !ALLOWED_MODULE_IMPORTS[i.module]?.includes(i.name));
+    .filter(i => i.kind !== 'function' || !Object.hasOwn(ALLOWED_MODULE_IMPORTS, i.module) || !ALLOWED_MODULE_IMPORTS[i.module].includes(i.name));
   if (!bad.length) return compiled;
   const names = bad.map(i => `${i.module}.${i.name}`);
   const hasBindgen = bad.some(i => i.module === 'wbg' || i.name.startsWith('__wbindgen_') || i.module.startsWith('./'));
@@ -515,7 +502,7 @@ export function buildModule(app, out, draw = false, dir = resolve(root, 'apps', 
     const manifestPath = resolve(crate, 'Cargo.toml'), name = Bun.TOML.parse(readFileSync(manifestPath, 'utf8')).package.name;
     const wasm = resolve(resolved.target, 'wasm32-unknown-unknown', dev ? DEV_PROFILE : 'web', `${name.replaceAll('-', '_')}.wasm`), done = resolve(out, 'app.module.wasm');
     mkdirSync(out, { recursive: true });
-    moduleDepInfo.set(done, { depInfo: wasm.replace(/\.wasm$/, '.d') });
+    moduleDepInfo.set(done, wasm.replace(/\.wasm$/, '.d'));
     const release = awaitBuildOutput(resolved, resolve(resolved.target, '.claims', `${name}.lock`));
     try {
       keep(resolve(crate, 'src/lib.rs'), lib);
@@ -625,10 +612,31 @@ export async function moduleGrants(path, { production = false } = {}) {
   return moduleMeta(instance, path)?.grants ?? '';
 }
 
+/** The built module a build was given, or null: the one under `data` (`--data`; a synthetic plan takes its own's),
+ * or with none the one beside the baked plan, under `bake`. A release over a bake ships the bake's `rust` directory
+ * (build.mjs), so there the bake's module is read first. */
+export function givenModule(data, bake, production) {
+  const at = dir => dir && existsSync(resolve(dir, 'rust/wasm/app.module.wasm')) ? resolve(dir, 'rust/wasm/app.module.wasm') : null;
+  return (production && at(bake)) || at(data ?? bake);
+}
+
+/** What a logic module imports of the host, which decides what its page links: `loader`, the module that installs
+ * it (rust-host.js supplies the host table, which a module that imports nothing has no use for), and `clock`,
+ * whether it imports the seed or the clock (`exact_data.agent_seed`, `exact_clock.now`, `exact_clock.epoch`), which
+ * the entry answers through rust-link.js. `exact_data.random` reads the browser's entropy and nothing of the
+ * runtime's. `sha256` is of the bytes read, by which a build knows the module it ships is the one it read. */
+export function moduleHostImports(path) {
+  const wasm = readFileSync(path), imports = WebAssembly.Module.imports(checkWasmModuleImports(wasm, path));
+  return {
+    loader: imports.length ? 'rust-host.js' : 'rust-data.js',
+    clock: imports.some(i => i.module === 'exact_clock' || (i.module === 'exact_data' && i.name === 'agent_seed')),
+    sha256: createHash('sha256').update(wasm).digest('hex'),
+  };
+}
+
 /** The sources a module beside app.ts answers, as its `exact_logic_abi::export_sources!` carries them, or null for a
  * module that carries none. The module is refused what a native host's composition refuses (`exact_data::Mixed::new`
- * over `Placed::named`): a source named twice or empty, and data whose app id is neither empty nor app.ts's, which is
- * `manifest.app.id` (the selected variant's) as the page runs it. */
+ * over `Placed::named`): a source named twice or empty, and data whose app id is not the app (`namesApp`). */
 export async function moduleSources(path, manifest) {
   const module = checkWasmModuleImports(readFileSync(path), path);
   const instance = await WebAssembly.instantiate(module, INSPECT_IMPORTS);
@@ -636,9 +644,9 @@ export async function moduleSources(path, manifest) {
   if (!section) return null;
   const names = JSON.parse(new TextDecoder().decode(section)), bad = names.find((name, i) => !name || names.indexOf(name) !== i);
   if (bad !== undefined) throw new Error(`RUST_SOURCES names ${bad ? `\`${bad}\` twice` : 'an empty source'}: name each source once`);
-  const meta = moduleMeta(instance, path), id = manifest.app.id;
+  const meta = moduleMeta(instance, path);
   if (!meta) throw new Error('its Rust module did not answer `meta`, the seam\'s first call');
-  if (meta.appId && meta.appId !== id) throw new Error(`its Rust data's app_id is ${JSON.stringify(meta.appId)}, but app.ts's is ${JSON.stringify(id)}${manifest.variant ? ` (variant ${manifest.variant.name})` : ''}: the two halves of a mixed app declare one identity, so return the same id or an empty one`);
+  if (!namesApp(meta.appId, manifest)) throw new Error(`its Rust data's app_id is ${JSON.stringify(meta.appId)}, but app.ts's is ${JSON.stringify(manifest.app.id)}${manifest.variant ? ` (a variant of ${JSON.stringify(manifest.variant.base)})` : ''}: the two halves of a mixed app declare one identity, so return ${manifest.variant ? 'either id' : 'the same id'} or an empty one`);
   return names;
 }
 

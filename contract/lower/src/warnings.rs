@@ -26,6 +26,7 @@ mod fixed_beside;
 mod geometry;
 pub(crate) mod header_bar;
 mod header_face;
+mod header_rows;
 mod launch;
 pub(crate) mod line_height;
 mod miswiring;
@@ -62,6 +63,7 @@ pub const MAX_WARNINGS: usize = 20;
 pub struct WarningSelection {
     limit: usize,
     accepted: BTreeMap<(u32, u32), String>,
+    omitted: std::cell::Cell<usize>,
 }
 
 impl WarningSelection {
@@ -83,7 +85,16 @@ impl WarningSelection {
                 }
             }
         }
-        Self { limit, accepted }
+        Self {
+            limit,
+            accepted,
+            omitted: std::cell::Cell::new(0),
+        }
+    }
+
+    /// The number of ranked warnings beyond the limit in the last collection.
+    pub fn omitted(&self) -> usize {
+        self.omitted.get()
     }
 
     pub(crate) fn accepts(&self, id: &str, span: Span) -> bool {
@@ -99,6 +110,7 @@ pub fn warnings(checked: &Checked<'_>, selection: &WarningSelection) -> Vec<Lowe
     let checked = lifted.as_ref().unwrap_or(checked);
     crate::control_roles::unlowered();
     crate::icons::clear(None);
+    crate::theme::set_shown(crate::params::tokens(checked.file));
     with_text_styles(
         checked,
         &FileTokens::new(checked.file),
@@ -296,14 +308,13 @@ pub(crate) fn with_text_styles(
             let route = in_root && keyed && !has(attrs, "navigationBack");
             // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
             let no_bar = literal(attrs, "navigationBar") == Some("none");
+            let headers = if route && !no_bar {
+                header_bar::route_headers(visit.regions()[0], &checked.file.styles)
+            } else {
+                Vec::new()
+            };
             if route && !no_bar {
-                header_bar::route_header(
-                    visit.regions()[0],
-                    &checked.file.styles,
-                    back,
-                    lowered,
-                    &mut out,
-                );
+                header_bar::route_header(&headers, back, lowered, &mut out);
                 route_untitled::head_before_header(visit.regions()[0], &mut out);
                 nested_header::nested_header(visit.regions()[0], &mut out);
                 fixed_beside::fixed_beside(visit, &mut out);
@@ -317,11 +328,18 @@ pub(crate) fn with_text_styles(
                 let written = checked.file.routes.as_ref().is_some_and(|r| r.span == span);
                 if names_history && !written && !route_untitled::presented(attrs) {
                     pushed.insert(span);
-                    if route_untitled::unnamed(visit, no_bar) && untitled.insert(span) {
+                    if route_untitled::unnamed(visit, no_bar, &headers) && untitled.insert(span) {
                         unnamed.push(route_untitled::warning(span));
                     }
                 }
-                owner_env::env_in_owner(visit, no_bar, &checked.file.styles, &mut owned, &mut out);
+                owner_env::env_in_owner(
+                    visit,
+                    no_bar,
+                    &headers,
+                    &checked.file.styles,
+                    &mut owned,
+                    &mut out,
+                );
             }
             // @ref LLP 1123 D4 — a side's clearance turned off, and its inset read nowhere.
             if fresh && has(attrs, "-exact-safe-area") {
@@ -401,7 +419,10 @@ pub(crate) fn with_text_styles(
     }
     let unaccepted = |w: &LowerError| !selection.accepts(w.id, w.span);
     out.retain(unaccepted);
+    out.retain(crate::theme::first_shown());
+    let ranked = out.len();
     crate::warning_rank::keep_first(&mut out, selection.limit);
+    selection.omitted.set(ranked - out.len());
     crate::control_roles::unreachable(&checked_view, &checked.file.styles, &mut platform);
     crate::style_hosts::undrawn(&checked_view, &checked.file.styles, &mut platform);
     out.extend(platform.into_iter().filter(unaccepted));

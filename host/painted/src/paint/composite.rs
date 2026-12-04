@@ -20,9 +20,12 @@ impl Walk<'_, '_> {
     pub(super) fn apart(&mut self) -> Self {
         Self {
             scene: self.scene,
+            frame_dark: self.frame_dark,
+            frame_background: self.frame_background,
             scrollbar_cover: self.scrollbar_cover,
             scroll_grids: self.scroll_grids.clone(),
             hit_space: None,
+            in_drag_transform: false,
             boxes: Vec::new(),
             text: BTreeMap::new(),
             fields: HashMap::new(),
@@ -36,6 +39,9 @@ impl Walk<'_, '_> {
             fixed: fixed::FixedWalk::default(),
             native_passes: std::mem::take(&mut self.native_passes),
             discard_players: self.discard_players,
+            inherited: None,
+            sampled_filter: None,
+            sampled_clip: None,
         }
     }
 

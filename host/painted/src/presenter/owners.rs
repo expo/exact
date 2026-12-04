@@ -50,7 +50,15 @@ impl<D: DataSource> Presenter<D> {
                 let shown = sheet
                     .and_then(|at| kernel.node(stack[at]))
                     .and_then(|m| Some((m.key, self.sheet_origin(m.key)?)));
-                // A route in a sheet the stage has not placed yet waits for its place, which its update carries
+                // A route in a sheet the stage has not placed yet waits for its place, which its update carries. A shell
+                // with no bars presents no sheet: the author's box is laid out in its page as no owner, and a route
+                // pushed inside it is an owner where that box lies
+                let shown = match (sheet, self.stage_presents()) {
+                    (Some(at), false) if at == index => continue,
+                    (Some(at), false) => (kernel.node(stack[at]))
+                        .and_then(|m| Some((m.key, self.sheet_block_origin(m.key)?))),
+                    _ => shown,
+                };
                 if sheet.is_some() && shown.is_none() {
                     continue;
                 }
@@ -71,6 +79,39 @@ impl<D: DataSource> Presenter<D> {
         updates
     }
 
+    /// What `route`'s update in the sheet `modal` is made of besides its allocation and where it is drawn, taken at
+    /// once so a fit's candidates can each be given one while the kernel weighs them (LLP 1123 D7, D16).
+    pub(super) fn sheet_sample(&self, route: ViewId, modal: exact_kernel::NodeKey) -> SheetSample {
+        let kernel = self.host.kernel();
+        let env = kernel.arena().env().clone();
+        let bars = self.host.bars();
+        let inset = (bars.sheet_top_insets.get(&modal).copied()).unwrap_or(0.0);
+        let mut band =
+            (bars.bands.get(&route).copied()).unwrap_or([env.top, env.right, env.bottom, env.left]);
+        band[0] -= inset;
+        let bar_route = bars.routes.iter().find(|r| r.route == route);
+        let (barred, subtitled) = (
+            bar_route.is_some(),
+            bar_route.is_some_and(|r| r.subtitle.is_some()),
+        );
+        let full_size =
+            (kernel.node_by_key(modal)).is_some_and(|m| super::stage::sheet_full_size(&m));
+        SheetSample {
+            band,
+            full_size,
+            status: self.window_status_bar(),
+            page_top: self.page_window_top(),
+            page: self.page_origin(),
+            viewport: self.viewport.1,
+            // A sheet's keyboard is the final keyboard the stage placed it against (LLP 1123 D16),
+            // never mid-dismissal progress over a sheet already resting at its no-keyboard stop.
+            keyboard: (self.window()).map(|w| (w.size, w.keyboard[2])),
+            configuration: self.configuration(barred, subtitled, Placed::Sheet),
+            owner_layout: kernel.owner_layout(),
+            env,
+        }
+    }
+
     /// The update of `route`, a route of `split` or in the sheet `shown` gives (its modal and the sheet's origin), or
     /// else in the page: its allocation is its column, the sheet's block or its parent's box, where the shell shows it,
     /// and its owner space starts at that allocation's origin, the route lying in it where the band clears.
@@ -86,13 +127,34 @@ impl<D: DataSource> Presenter<D> {
         let bars = self.host.bars();
         let column = split.and_then(|s| s.column(route));
         // The allocation where the window shows it: in the page, less what the boxes it lies in scroll (`shown_scroll`)
-        let (x, y, w, h) = match (shown, column) {
-            (Some((_, at)), _) => {
-                let (w, h) = kernel
-                    .host_block_size(route)
-                    .unwrap_or((node.frame.width, node.frame.height));
-                (at.0, at.1, w, h)
+        // A sheet's route: its allocation the block the stage gave it, as it gave it, before a layout says its used
+        // size, and its foot on the page's; drawn where the sheet is now (LLP 1123 D16)
+        if let Some((modal, at)) = shown {
+            let given = kernel.host_block(route);
+            let fixed = |axis: Option<BlockAxis>, laid: f32| match axis {
+                Some(BlockAxis::Is(length) | BlockAxis::AtMost(length)) => length,
+                _ => laid,
+            };
+            let used =
+                (kernel.host_block_size(route)).unwrap_or((node.frame.width, node.frame.height));
+            let (w, mut h) = (
+                fixed(given.map(|b| b.width), used.0),
+                fixed(given.map(|b| b.height), used.1),
+            );
+            // A presented sheet's allocation is the stage's, its block at most a maximum at its fitted stop (D2)
+            if let Some(allocated) = self.sheet_allocation(modal) {
+                h = allocated;
             }
+            let sample = self.sheet_sample(route, modal);
+            // A presented sheet's foot is the page's; a shell with no bars places the author's box where it lies
+            let y = match self.stage_presents() {
+                true => sample.viewport - h,
+                false => at.1,
+            };
+            return Some(sample.update((at.0, y, w, h), at));
+        }
+        let (x, y, w, h) = match (shown, column) {
+            (Some(_), _) => unreachable!("a sheet's route is sampled above"),
             // A column moves with its split's holder, as the split places its panes (`place_split`)
             (None, Some(c)) => {
                 let holder = split.map_or((0.0, 0.0), |s| self.shown_scroll(s.within));
@@ -108,12 +170,17 @@ impl<D: DataSource> Presenter<D> {
                 let scrolled = parent
                     .as_ref()
                     .map_or((0.0, 0.0), |p| self.shown_scroll(p.id));
-                let parent = parent.map_or(node.frame, |p| p.frame);
+                let (px, py, pw, ph) = page_area(kernel, self.viewport, route).unwrap_or((
+                    node.frame.x,
+                    node.frame.y,
+                    node.frame.width,
+                    node.frame.height,
+                ));
                 (
-                    parent.x - self.page.0 - scrolled.0,
-                    parent.y - self.page.1 - scrolled.1,
-                    parent.width,
-                    parent.height,
+                    px - self.page.0 - scrolled.0,
+                    py - self.page.1 - scrolled.1,
+                    pw,
+                    ph,
                 )
             }
         };
@@ -122,40 +189,46 @@ impl<D: DataSource> Presenter<D> {
         let safe = bars
             .window_safe
             .unwrap_or([env.top, env.right, env.bottom, env.left]);
-        let mut band = (bars.bands.get(&route).copied()).unwrap_or(safe);
-        // A split's block takes the window's unsafe strips only as far as its allocation, where the window shows it,
-        // reaches into them, and its own bars' room besides
-        if column.is_some() {
-            let window = self.window().map_or(self.viewport, |w| w.size);
-            // An inset's strip runs from the window's edge to the inset's inner edge; where it meets the allocation,
-            // which lies `distance` in from that edge (less than 0 where a scroll moved it past), it reaches the inset
-            // less that distance into it, within the allocation; an empty strip meets nothing
-            let strip = |inset: f32, distance: f32, extent: f32| match inset > 0.0
-                && distance < inset
-                && distance + extent > 0.0
-            {
-                true => (inset - distance).clamp(0.0, extent),
-                false => 0.0,
-            };
-            // A strip reaches an allocation that lies across the window on the other axis
-            let across = (ox < window.0 && ox + w > 0.0, oy < window.1 && oy + h > 0.0);
-            let system = [
-                if across.0 { strip(safe[0], oy, h) } else { 0.0 },
-                if across.1 {
-                    strip(safe[1], window.0 - ox - w, w)
-                } else {
-                    0.0
-                },
-                if across.0 {
-                    strip(safe[2], window.1 - oy - h, h)
-                } else {
-                    0.0
-                },
-                if across.1 { strip(safe[3], ox, w) } else { 0.0 },
-            ];
-            let chrome = bars.chrome.get(&route).copied().unwrap_or_default();
-            band = std::array::from_fn(|e| chrome[e].max(system[e]));
-        }
+        // Each non-sheet block (a page route's parent or a split's column) takes the window's unsafe strips
+        // and its own projected bars' rooms only as far as its allocation, where the window shows it, reaches into them
+        let window = self.window().map_or(self.viewport, |w| w.size);
+        let chrome = bars.chrome.get(&route).copied().unwrap_or_default();
+        let top = if chrome[0] > 0.0 {
+            safe[0].max(page.1 + chrome[0])
+        } else {
+            safe[0]
+        };
+        let bottom = if chrome[2] > 0.0 {
+            safe[2].max(window.1 - (page.1 + self.viewport.1 - chrome[2]))
+        } else {
+            safe[2]
+        };
+        // An inset's strip runs from the window's edge to the inset's inner edge; where it meets the allocation,
+        // which lies `distance` in from that edge (less than 0 where a scroll moved it past), it reaches the inset
+        // less that distance into it, within the allocation; an empty strip meets nothing
+        let strip = |inset: f32, distance: f32, extent: f32| match inset > 0.0
+            && distance < inset
+            && distance + extent > 0.0
+        {
+            true => (inset - distance).clamp(0.0, extent),
+            false => 0.0,
+        };
+        // A strip reaches an allocation that lies across the window on the other axis
+        let across = (ox < window.0 && ox + w > 0.0, oy < window.1 && oy + h > 0.0);
+        let band = [
+            if across.0 { strip(top, oy, h) } else { 0.0 },
+            if across.1 {
+                strip(safe[1], window.0 - ox - w, w)
+            } else {
+                0.0
+            },
+            if across.0 {
+                strip(bottom, window.1 - oy - h, h)
+            } else {
+                0.0
+            },
+            if across.1 { strip(safe[3], ox, w) } else { 0.0 },
+        ];
         let bar_route = bars.routes.iter().find(|r| r.route == route);
         let barred = bar_route.is_some();
         let subtitled = bar_route.is_some_and(|r| r.subtitle.is_some());
@@ -170,6 +243,7 @@ impl<D: DataSource> Presenter<D> {
             segments: owner_segments(env, (x, y, w, h)),
             window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, ox, oy])),
             configuration: Some(self.configuration(barred, subtitled, placed)),
+            bounds: Some((w, h)),
             ..Default::default()
         })
     }
@@ -185,15 +259,20 @@ impl<D: DataSource> Presenter<D> {
             return false;
         }
         self.window.owner_syncs = self.window.owner_syncs.wrapping_add(1);
+        let split = self.host.navigation.split.active.clone();
+        let preplaced = preplace_page_routes(self, split.as_ref());
         let changed = self.stage_owners();
         if changed {
             if let Err(e) = self.host.layout_unauthored() {
                 self.host.log(e);
             }
+            self.stage_laid_out();
             self.dirty = true;
+        } else if preplaced {
+            self.stage_laid_out();
         }
         self.sync_reach();
-        changed
+        preplaced || changed
     }
 
     /// Runs `sync_owners` when no intervening `sync_owners` pass ran since `synced`, then returns
@@ -234,33 +313,15 @@ impl<D: DataSource> Presenter<D> {
         if !self.host.kernel().owner_layout() {
             return false;
         }
-        let kernel = self.host.kernel();
-        let split = self.host.navigation.split.active.as_ref();
-        let mut blocks = Vec::new();
-        if let Some(root) = (kernel.preorder_where(&self.host.roots(), |_, props| {
-            props.str(PropId::NavigationBack).is_some()
-        }))
-        .first()
-        .copied()
-        {
-            for stack in &crate::navigation::stacks(kernel, root).1 {
-                let kinds: Vec<Presented> = (stack.iter())
-                    .map(|r| {
-                        kernel
-                            .node(*r)
-                            .map_or(Presented::Pushed, |n| Presented::of(&n))
-                    })
-                    .collect();
-                for (index, route) in stack.iter().enumerate() {
-                    if sheet_of(&kinds, index).is_some()
-                        || split.is_some_and(|s| s.column(*route).is_some())
-                    {
-                        continue;
-                    }
-                    blocks.extend(self.page_block(*route).map(|block| (*route, block)));
-                }
-            }
-        }
+        let routes = page_routes(
+            self.host.kernel(),
+            &self.host.roots(),
+            self.host.navigation.split.active.as_ref(),
+        );
+        let blocks: Vec<(ViewId, HostBlock)> = routes
+            .into_iter()
+            .filter_map(|id| self.page_block(id).map(|block| (id, block)))
+            .collect();
         let policy = self.window_keyboard_policy();
         let kernel = self.host.runner_mut().kernel_mut();
         let mut changed = kernel.set_keyboard_policy(policy);
@@ -297,12 +358,62 @@ impl<D: DataSource> Presenter<D> {
         self.host.safe_area.owner_anchors = (anchors.into_iter())
             .map(|a| (a, self.anchor_scroll(a)))
             .collect();
+        let (rooms, tabs_shown, window_safe, env_safe, viewport) = {
+            let bars = self.host.bars();
+            let env = self.host.kernel().arena().env();
+            (
+                (bars.room, bars.subtitled_above, bars.sheet_above),
+                bars.tabs.is_some(),
+                bars.window_safe,
+                [env.top, env.right, env.bottom, env.left],
+                self.host.viewport(),
+            )
+        };
+        let mut route_meta = Vec::with_capacity(updates.len());
+        {
+            let bars = self.host.bars();
+            let kernel = self.host.kernel();
+            for (id, _) in &updates {
+                let key = kernel.node(*id).map(|n| n.key);
+                let bar_shape = bars
+                    .routes
+                    .iter()
+                    .find(|r| r.route == *id)
+                    .map(|r| r.subtitle.is_some());
+                let sheet = bars.sheet_modals.get(id).copied();
+                let band = bars.bands.get(id).copied();
+                route_meta.push((key, bar_shape, sheet, band));
+            }
+        }
         let kernel = self.host.runner_mut().kernel_mut();
         let mut owed = false;
-        for (id, update) in updates {
-            owed |= kernel.update_owner(id, update).unwrap_or(false);
+        let mut routes = std::collections::HashMap::with_capacity(updates.len());
+        for ((id, update), (key, bar_shape, sheet, band)) in updates.into_iter().zip(route_meta) {
+            if let Ok(changed) = kernel.update_owner(id, update.clone()) {
+                owed |= changed;
+                if let (Some(key), Some(band)) = (key, band) {
+                    routes.insert(
+                        key,
+                        crate::safe_area::SettledRoute {
+                            update,
+                            bar_shape,
+                            sheet,
+                            band,
+                        },
+                    );
+                }
+            }
         }
-        owed || kernel.facts_await_layout()
+        let await_layout = kernel.facts_await_layout();
+        self.host.safe_area.owner_snapshot = Some(crate::safe_area::OwnerSnapshot {
+            rooms,
+            tabs_shown,
+            window_safe,
+            env_safe,
+            viewport,
+            routes,
+        });
+        owed || await_layout
     }
 
     /// Under the owner layout, after a scroll: the split decided again and each owner's update sent again where the
@@ -355,6 +466,7 @@ impl<D: DataSource> Presenter<D> {
             if let Err(e) = self.host.layout_unauthored() {
                 self.host.log(e);
             }
+            self.stage_laid_out();
             self.dirty = true;
         }
         // A layout here, the split's or the updates', moved what the boxes reach and the scrollers claim
@@ -372,12 +484,11 @@ impl<D: DataSource> Presenter<D> {
 
     /// The block of `route` in the page: its parent's size, the page's area it fills.
     pub(super) fn page_block(&self, route: ViewId) -> Option<HostBlock> {
-        let kernel = self.host.kernel();
-        let parent = kernel.node(route)?.parent.and_then(|p| kernel.node(p))?;
+        let (_, _, w, h) = page_area(self.host.kernel(), self.viewport, route)?;
         Some(HostBlock {
             tactic: Default::default(),
-            width: BlockAxis::Is(parent.frame.width),
-            height: BlockAxis::Is(parent.frame.height),
+            width: BlockAxis::Is(w),
+            height: BlockAxis::Is(h),
         })
     }
 
@@ -453,6 +564,147 @@ enum Placed {
 /// The document's segments in `env`, in the viewport's points, clipped to an owner that lies at `(x, y)` in the page and
 /// is `w` by `h`, each in the owner's space: the columns and rows it lies across, or `None` where that is one segment
 /// (D16, LLP 1078).
+/// What a route's update in a sheet is made of besides its allocation and where it is drawn (`sheet_sample`).
+pub(super) struct SheetSample {
+    /// The route's band, less the status bar's overlap of a full-size sheet, which follows its allocation's top.
+    band: [f32; 4],
+    full_size: bool,
+    /// The window's status bar and where the page's top lies in the window, which that overlap reads.
+    status: f32,
+    page_top: f32,
+    /// The page's origin in the window, and its height, at whose foot a sheet's allocation rests.
+    page: (f32, f32),
+    pub(super) viewport: f32,
+    /// The window's size and the keyboard's depth in it, where a shell told a window.
+    keyboard: Option<((f32, f32), f32)>,
+    configuration: u64,
+    owner_layout: bool,
+    env: exact_kernel::Env,
+}
+
+impl SheetSample {
+    /// Fingerprint of every sample field that a sheet route's owner update reads (`place_sheets`).
+    pub(super) fn key(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        for b in self.band {
+            b.to_bits().hash(&mut h);
+        }
+        self.full_size.hash(&mut h);
+        self.status.to_bits().hash(&mut h);
+        self.page_top.to_bits().hash(&mut h);
+        self.page.0.to_bits().hash(&mut h);
+        self.page.1.to_bits().hash(&mut h);
+        self.viewport.to_bits().hash(&mut h);
+        self.keyboard
+            .map(|((w, ht), d)| (w.to_bits(), ht.to_bits(), d.to_bits()))
+            .hash(&mut h);
+        self.configuration.hash(&mut h);
+        self.owner_layout.hash(&mut h);
+        self.env.cols.hash(&mut h);
+        self.env.rows.hash(&mut h);
+        for r in &self.env.segments {
+            (
+                r.x.to_bits(),
+                r.y.to_bits(),
+                r.width.to_bits(),
+                r.height.to_bits(),
+            )
+                .hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Whether a candidate's clearance is the same whatever its height: only a full-size sheet's top follows it.
+    pub(super) fn invariant(&self) -> bool {
+        !self.full_size
+    }
+
+    /// The band of an allocation whose top lies `top` down the page.
+    fn band_at(&self, top: f32) -> [f32; 4] {
+        let overlap = match self.full_size {
+            true => (self.status - (self.page_top + top)).clamp(0.0, self.status),
+            false => 0.0,
+        };
+        let mut band = self.band;
+        band[0] += overlap;
+        band
+    }
+
+    /// The update of the route in the allocation `(x, y, w, h)` of the page, drawn at `drawn`: its band, keyboard
+    /// and segments the allocation's, its window map where it is drawn (LLP 1123 D16).
+    pub(super) fn update(
+        &self,
+        (x, y, w, h): (f32, f32, f32, f32),
+        drawn: (f32, f32),
+    ) -> OwnerUpdate {
+        let (px, py) = self.page;
+        let keyboard = match self.keyboard {
+            None => KeyboardReport::Unreported,
+            Some(((width, height), depth)) if depth > 0.0 => KeyboardReport::Shown(Keyboard {
+                frame: [-(px + x), height - depth - (py + y), width, depth],
+                docked: true,
+            }),
+            Some(_) => KeyboardReport::Dismissed,
+        };
+        OwnerUpdate {
+            band: Some(self.band_at(y)),
+            keyboard,
+            segments: owner_segments(&self.env, (x, y, w, h)),
+            window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, px + drawn.0, py + drawn.1])),
+            configuration: Some(self.configuration),
+            bounds: Some((w, h)),
+            ..Default::default()
+        }
+    }
+
+    /// A fit's candidate `value` tall plus the `room` shown below it (the foot's inset, or a keyboard's lift where
+    /// the page overlays the keys), within `most`, at the page's foot, `x` across and `width` wide, the detent leaving
+    /// out the foot's inset, `below`, and `basis` the no-keyboard maximum height in the sheet's current clearance
+    /// (LLP 1123 D7): its block at most `basis`, as a fitted stop's is, and under the owner layout its band in its
+    /// update, else in its cover.
+    pub(super) fn candidate(
+        &self,
+        route: ViewId,
+        value: f32,
+        (x, width): (f32, f32),
+        (below, room): (f32, f32),
+        most: f32,
+        basis: f32,
+    ) -> exact_kernel::FitCandidate {
+        let height = (value + room).clamp(1.0, most + room);
+        let y = self.viewport - height;
+        // At most the sheet's no-keyboard maximum, as D2 and D7 give a fitted sheet's block, so the content takes its
+        // own height and a percentage reads the no-keyboard maximum content-root height while a container unit for
+        // height reads no candidate
+        let block = HostBlock {
+            tactic: Default::default(),
+            width: BlockAxis::Is(width),
+            height: BlockAxis::AtMost(basis),
+        };
+        // The stage holds the sheet above the keys, so they take nothing of its value (LLP 1123 D7)
+        let update = OwnerUpdate {
+            keyboard: match self.keyboard {
+                Some(_) => KeyboardReport::Dismissed,
+                None => KeyboardReport::Unreported,
+            },
+            ..self.update((x, y, width, height), (x, y))
+        };
+        let (update, covers) = match self.owner_layout {
+            true => (update, Vec::new()),
+            false => {
+                let cover = exact_kernel::HostCover::Edges(self.band_at(y));
+                (OwnerUpdate::default(), vec![(route, Some(cover))])
+            }
+        };
+        exact_kernel::FitCandidate {
+            block,
+            update,
+            covers,
+            below,
+        }
+    }
+}
+
 fn owner_segments(
     env: &exact_kernel::Env,
     (x, y, w, h): (f32, f32, f32, f32),
@@ -492,6 +744,306 @@ fn owner_segments(
     })
 }
 
+/// Whether `slot` is hidden from layout by `NodeFlags::HIDDEN`, `display: none`, or a replacing host
+/// cover on itself or an ancestor (`Whole`/`Bar`, or `Room` strictly above it).
+fn parent_hidden(kernel: &exact_kernel::Kernel, slot: u32) -> bool {
+    let arena = kernel.arena();
+    if arena.flags(slot).has(exact_kernel::NodeFlags::HIDDEN) {
+        return true;
+    }
+    let mut at = Some(slot);
+    while let Some(s) = at {
+        let above = s != slot;
+        match arena.cover(s) {
+            Some(exact_kernel::HostCover::Whole | exact_kernel::HostCover::Bar) => return true,
+            Some(exact_kernel::HostCover::Room(_)) if above => return true,
+            _ => {}
+        }
+        if arena.style(s).display == exact_kernel::Display::None {
+            return true;
+        }
+        at = arena.parent(s);
+    }
+    false
+}
+
+/// Whether `id`'s `vertical` (height) or horizontal (width) axis is content-sized (indefinite), so
+/// taking an in-flow route out of it collapses it and it cannot supply an ancestor fallback size.
+fn axis_indefinite(kernel: &exact_kernel::Kernel, id: ViewId, vertical: bool) -> bool {
+    let Some(node) = kernel.node(id) else {
+        return false;
+    };
+    if let Some(block) = kernel.host_block(id) {
+        let axis = if vertical { block.height } else { block.width };
+        return !matches!(
+            axis,
+            BlockAxis::Is(_) | BlockAxis::Fill(_) | BlockAxis::Stretch(_)
+        );
+    }
+    let s = node.style;
+    let pos = node.layout_position();
+    let cb = || -> Option<ViewId> {
+        match pos {
+            exact_kernel::PositionType::Fixed => match node.fixed_containing_block() {
+                Some(
+                    exact_kernel::FixedContainingBlock::Ancestor(p)
+                    | exact_kernel::FixedContainingBlock::Block(p),
+                ) => Some(p),
+                _ => None,
+            },
+            exact_kernel::PositionType::Absolute => {
+                let mut root = None;
+                for p in std::iter::successors(node.parent, |&p| kernel.node(p)?.parent) {
+                    root = Some(p);
+                    if kernel.host_block(p).is_some()
+                        || kernel.node(p).is_some_and(|n| {
+                            n.layout_position() != exact_kernel::PositionType::Static
+                        })
+                    {
+                        return Some(p);
+                    }
+                }
+                root
+            }
+            _ => node.parent,
+        }
+    };
+    let dim = if vertical { &s.height } else { &s.width };
+    match dim {
+        exact_kernel::Dimension::Auto => {
+            if pos.is_out_of_flow() {
+                let (a, b) = if vertical {
+                    (&s.top, &s.bottom)
+                } else {
+                    (&s.left, &s.right)
+                };
+                if *a != exact_kernel::Dimension::Auto && *b != exact_kernel::Dimension::Auto {
+                    return cb().is_some_and(|p| axis_indefinite(kernel, p, vertical));
+                }
+                return true;
+            }
+            if let Some(pid) = node.parent {
+                if let Some(parent) = kernel.node(pid) {
+                    let ps = parent.style;
+                    if ps.display == exact_kernel::Display::Flex {
+                        let col = matches!(
+                            ps.flex_direction,
+                            exact_kernel::FlexDirection::Column
+                                | exact_kernel::FlexDirection::ColumnReverse
+                        );
+                        if col == vertical && s.flex_grow > 0.0 {
+                            return axis_indefinite(kernel, pid, vertical);
+                        }
+                        let stretched_cross = col != vertical
+                            && matches!(
+                                s.align_self,
+                                exact_kernel::AlignSelf::Stretch | exact_kernel::AlignSelf::Auto
+                            )
+                            && (s.align_self == exact_kernel::AlignSelf::Stretch
+                                || matches!(
+                                    ps.align_items,
+                                    exact_kernel::AlignItems::Normal
+                                        | exact_kernel::AlignItems::Stretch
+                                ));
+                        if stretched_cross {
+                            return axis_indefinite(kernel, pid, vertical);
+                        }
+                    }
+                    if !vertical && ps.display == exact_kernel::Display::Block {
+                        return axis_indefinite(kernel, pid, false);
+                    }
+                }
+            } else if !vertical {
+                // Document root fills viewport width even when width is auto
+                return false;
+            }
+            true
+        }
+        exact_kernel::Dimension::Keyword(_) => true,
+        exact_kernel::Dimension::Percent(_) => {
+            cb().is_some_and(|p| axis_indefinite(kernel, p, vertical))
+        }
+        exact_kernel::Dimension::Calc(pct, _) if *pct != 0.0 => {
+            cb().is_some_and(|p| axis_indefinite(kernel, p, vertical))
+        }
+        exact_kernel::Dimension::Compare(_) if dim.has_percent() => {
+            cb().is_some_and(|p| axis_indefinite(kernel, p, vertical))
+        }
+        _ => false,
+    }
+}
+
+/// Where `route`'s allocation lies in the page (before scrolling): its parent's border box, with any
+/// indefinite axis whose content collapsed to zero once the route took a block restored from the
+/// remaining extent inside the nearest definite ancestor (else the viewport).
+fn page_area(
+    kernel: &exact_kernel::Kernel,
+    viewport: (f32, f32),
+    route: ViewId,
+) -> Option<(f32, f32, f32, f32)> {
+    let parent = kernel.node(route)?.parent.and_then(|p| kernel.node(p))?;
+    let mut w = parent.frame.width;
+    let mut h = parent.frame.height;
+    if !parent_hidden(kernel, parent.key.index) {
+        let (pl, pt, pr, pb) = kernel.layout_padding(parent.key).unwrap_or_default();
+        let (bl, bt, br, bb) = kernel.resolved_border(parent.key).unwrap_or_default();
+        let content_w = w - (pl + pr + bl + br);
+        let content_h = h - (pt + pb + bt + bb);
+        let max_zero = |d: &exact_kernel::Dimension| matches!(d, exact_kernel::Dimension::Points(v) if *v <= 0.0);
+        let restore = |vertical: bool, fallback: f32| -> f32 {
+            let origin = if vertical {
+                parent.frame.y
+            } else {
+                parent.frame.x
+            };
+            let mut at = parent.parent;
+            while let Some(id) = at {
+                let Some(anc) = kernel.node(id) else { break };
+                if !axis_indefinite(kernel, id, vertical) {
+                    let (anc_origin, anc_size) = if vertical {
+                        (anc.frame.y, anc.frame.height)
+                    } else {
+                        (anc.frame.x, anc.frame.width)
+                    };
+                    let anc_end = anc_origin + anc_size;
+                    let (ox, oy) = crate::paint::effective_overflow(&anc);
+                    let scrolls = matches!(
+                        if vertical { oy } else { ox },
+                        exact_kernel::Overflow::Scroll | exact_kernel::Overflow::Auto
+                    );
+                    let rem = if scrolls && origin >= anc_end {
+                        anc_size
+                    } else {
+                        anc_end - origin
+                    };
+                    if rem > 0.0 {
+                        return rem;
+                    }
+                }
+                at = anc.parent;
+            }
+            (fallback - origin).max(0.0)
+        };
+        if content_w <= 0.5
+            && !max_zero(&parent.style.max_width)
+            && axis_indefinite(kernel, parent.id, false)
+        {
+            w = restore(false, viewport.0);
+        }
+        if content_h <= 0.5
+            && !max_zero(&parent.style.max_height)
+            && axis_indefinite(kernel, parent.id, true)
+        {
+            h = restore(true, viewport.1);
+        }
+    }
+    Some((parent.frame.x, parent.frame.y, w, h))
+}
+
+/// Pre-place newly-mounted visible in-flow page routes whose removal from flow can collapse an
+/// indefinite parent or shift visible in-flow siblings, and settle document flow before any
+/// half-staged sheet/split blocks are written or any owner updates are sent (preventing transient
+/// pre-collapse bands from latching into `observed-max` and avoiding redundant layouts for routes
+/// inside definite single-child parents).
+pub(super) fn preplace_page_routes<D: exact_runner::DataSource>(
+    p: &mut Presenter<D>,
+    split: Option<&super::split::Split>,
+) -> bool {
+    if !p.host.kernel().owner_layout() {
+        return false;
+    }
+    let routes = page_routes(p.host.kernel(), &p.host.roots(), split);
+    let newly_in_flow: Vec<(ViewId, HostBlock)> = {
+        let kernel = p.host.kernel();
+        routes
+            .into_iter()
+            .filter(|&id| {
+                if kernel.host_block(id).is_some() {
+                    return false;
+                }
+                let Some(node) = kernel.node(id) else {
+                    return false;
+                };
+                if node.layout_position().is_out_of_flow() || parent_hidden(kernel, node.key.index)
+                {
+                    return false;
+                }
+                let Some(pid) = node.parent else {
+                    return false;
+                };
+                if axis_indefinite(kernel, pid, false) || axis_indefinite(kernel, pid, true) {
+                    return true;
+                }
+                kernel.node(pid).is_some_and(|parent| {
+                    parent.children().into_iter().any(|cid| {
+                        cid != id
+                            && kernel.host_block(cid).is_none()
+                            && kernel.node(cid).is_some_and(|c| {
+                                !c.layout_position().is_out_of_flow()
+                                    && !parent_hidden(kernel, c.key.index)
+                            })
+                    })
+                })
+            })
+            .filter_map(|id| p.page_block(id).map(|block| (id, block)))
+            .collect()
+    };
+    if newly_in_flow.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    let kernel = p.host.runner_mut().kernel_mut();
+    for (id, block) in newly_in_flow {
+        changed |= kernel.set_host_block(id, Some(block)).is_ok();
+        changed |= kernel
+            .set_block_space(id, BlockSpace::Document)
+            .unwrap_or(false);
+    }
+    if changed {
+        if let Err(e) = p.host.layout_unauthored() {
+            p.host.log(e);
+        }
+        p.dirty = true;
+    }
+    changed
+}
+
+fn page_routes(
+    kernel: &exact_kernel::Kernel,
+    roots: &[ViewId],
+    split: Option<&super::split::Split>,
+) -> Vec<ViewId> {
+    let mut routes = Vec::new();
+    if let Some(root) = (kernel.preorder_where(roots, |_, props| {
+        props.str(PropId::NavigationBack).is_some()
+    }))
+    .first()
+    .copied()
+    {
+        for stack in &crate::navigation::stacks(kernel, root).1 {
+            let kinds: Vec<Presented> = (stack.iter())
+                .map(|r| {
+                    kernel
+                        .node(*r)
+                        .map_or(Presented::Pushed, |n| Presented::of(&n))
+                })
+                .collect();
+            for (index, route) in stack.iter().enumerate() {
+                if sheet_of(&kinds, index).is_some()
+                    || split.is_some_and(|s| s.column(*route).is_some())
+                {
+                    continue;
+                }
+                routes.push(*route);
+            }
+        }
+    }
+    routes
+}
+
+#[cfg(test)]
+#[path = "owners_edge_tests.rs"]
+mod edge_tests;
 #[cfg(test)]
 #[path = "owners_tests.rs"]
 mod tests;

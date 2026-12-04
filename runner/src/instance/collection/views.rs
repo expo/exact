@@ -1,7 +1,7 @@
 //! Wrapper/spacer views use the same kernel operations and styles as authored UI.
 use super::*;
 use crate::instance::document::ListChild;
-use exact_kernel::{PropValue, StyleId};
+use exact_kernel::{PropValue, StyleId, StyleValue};
 pub(super) fn style(
     u: &mut Update<'_>,
     view: ViewId,
@@ -151,6 +151,14 @@ fn main_size(axis: ListAxis) -> &'static str {
         ListAxis::Horizontal => "width",
     }
 }
+
+fn spacer_extent(size: f64) -> Result<f64, InstanceError> {
+    if (0.0..=f64::from(f32::MAX)).contains(&size) {
+        Ok(size)
+    } else {
+        Err(index_error(index::IndexError::ExtentOverflow))
+    }
+}
 /// A spacer's rows for `size`.
 fn spacer_rows(axis: ListAxis, size: f64) -> Vec<(&'static str, Value)> {
     match axis {
@@ -227,7 +235,7 @@ impl Collection {
         self.sync_undisplayed(u)?;
         self.fixed_accessibility(u);
         let mut children = Vec::with_capacity(self.mounted.len() + 5);
-        let slack = self.underflow_slack();
+        let slack = spacer_extent(self.underflow_slack())?;
         if slack > 0.0 {
             if let Some((view, old)) = &mut self.slack_spacer {
                 if (*old - slack).abs() > 0.01 {
@@ -255,7 +263,7 @@ impl Collection {
             if skipped > 0.0 {
                 // The rows' extents count a gap after each; the list lays
                 // its own out after the spacer (`sizing.rs`).
-                let gap = (skipped - self.sizing.gap).max(0.0);
+                let gap = spacer_extent((skipped - self.sizing.gap).max(0.0))?;
                 if let Some((view, old)) = self.spacers.get_mut(spacer_count) {
                     if *old != gap {
                         style(u, *view, &[(main_size(self.axis), Value::Number(gap))])?;
@@ -294,7 +302,7 @@ impl Collection {
     /// The list view's children, in order, with what their ops left in a
     /// kernel: each spacer's rows at its size, each wrapper's rows and its
     /// role, key and published place.
-    pub(in crate::instance) fn document_children(
+    pub(super) fn document_children(
         &self,
         plan: &Plan,
     ) -> Result<Vec<ListChild<'_>>, InstanceError> {
@@ -382,7 +390,28 @@ pub(super) fn validate_row(
         // (files F14: "0px 0px" was refused and the list drew nothing).
         let allowed = match style.name() {
             "position_type" => value == &Value::str("relative") || value == &Value::str("static"),
-            "margin_top" | "margin_bottom" => value.as_number().is_some_and(|n| n >= 0.0),
+            "margin_top" | "margin_bottom" => {
+                let margin = match value {
+                    Value::Number(n) => StyleValue::Number(*n),
+                    _ => StyleValue::Text(
+                        value
+                            .as_str()
+                            .ok_or_else(|| invalid("a collection row margin must be a length"))?
+                            .into(),
+                    ),
+                };
+                let _theme = (!plan.theme.is_empty() && matches!(margin, StyleValue::Text(_)))
+                    .then(|| {
+                        exact_kernel::style::theme::bind(&bridge::theme_table_at(plan, root.tuple))
+                    });
+                exact_kernel::style::window_margin(&margin).map_err(|why| {
+                    invalid(&format!(
+                        "collection row {} value {value:?} {why}",
+                        style.name()
+                    ))
+                })?;
+                true
+            }
             _ => true,
         };
         if !allowed {

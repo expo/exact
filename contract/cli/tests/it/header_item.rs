@@ -1,7 +1,5 @@
-//! `lower-header-item` (LLP 1141.004 D1) where the iOS bar reads more than
-//! an element's own rows: a badge beside a button's symbol, the title's
-//! group, and a text that presses. `header-item-left-out` for that badge
-//! in the Mac's toolbar.
+//! The iOS bar's item badges, title groups and pressable text (LLP 1141.004 D1).
+//! `header-item-left-out` for item badges in the Mac's toolbar.
 
 use crate::navigation_bar::{compile_header, indent_header, warned_header};
 use crate::source::{boxed, NoData};
@@ -30,6 +28,147 @@ fn classed_text_keeps_an_untitled_header_in_the_page() {
             && message.contains("holds no heading") && message.contains("this text")),
         "{warnings:?}"
     );
+}
+
+#[test]
+fn a_kept_search_field_or_tablist_takes_no_place_in_a_bar_with_no_title() {
+    let search = r#"input type="search" aria-label="Search""#;
+    let tabs = r#"row role="tablist""#;
+    let tab = r#"button "All" role="tab" press=go"#;
+    let mut cases = Vec::new();
+    for (name, prefix) in [
+        ("untitled", ""),
+        ("optional-heading", "if on|  text \"Car\" role=\"heading\"|"),
+    ] {
+        cases.extend([
+            (
+                format!("{name}-kept-search"),
+                format!(r#"{prefix}{search} appearance="none"|{search}"#),
+            ),
+            (
+                format!("{name}-boxed-search"),
+                format!(r#"{prefix}row appearance="none"|  {search}|{search}"#),
+            ),
+            (
+                format!("{name}-kept-tabs"),
+                format!(r#"{prefix}{tabs} appearance="none"|  {tab}|{tabs}|  {tab}"#),
+            ),
+        ]);
+    }
+    cases.push(("kept-only".into(), format!(r#"{search} appearance="none""#)));
+    // A class's rows are read as written on the element. A field its class
+    // keeps takes no place, first or second, and a box or tablist a class's
+    // choice may keep leaves neither called hidden, under a heading either.
+    cases.extend([
+        (
+            "classed-second-search".into(),
+            format!("{search}|{search} class=Kept"),
+        ),
+        // A button in a box a class may keep is not read as a bar item.
+        (
+            "classed-box-of-a-search-and-a-button".into(),
+            format!("{search}|row class=(on ? Kept : AvatarBox)|  {search}|  button press=go|    progress"),
+        ),
+        (
+            "titled-classed-second-tabs".into(),
+            format!("{HEADING}|{tabs}|  {tab}|{tabs} class=(on ? Kept : AvatarBox)|  {tab}"),
+        ),
+        (
+            "classed-search".into(),
+            format!("{search} class=Kept|{search}"),
+        ),
+        (
+            "titled-classed-search".into(),
+            format!("{HEADING}|{search} class=Kept|{search}"),
+        ),
+        (
+            "titled-classed-tabs".into(),
+            format!("{HEADING}|{tabs} class=(on ? Kept : AvatarBox)|  {tab}|{tabs}|  {tab}"),
+        ),
+    ]);
+    for (name, parts) in cases {
+        assert_eq!(said(&name, &parts), (vec![], vec![]), "{name}");
+    }
+}
+
+/// A component's header is read at each use: what fills its slot differs.
+#[test]
+fn each_use_of_a_component_with_a_header_is_read() {
+    let chrome = "Chrome()|    progress";
+    let hidden = "Chrome()|    progress display=\"none\"";
+    for (name, first, second, refusals) in [
+        ("hidden-first", hidden, chrome, 1),
+        ("hidden-second", chrome, hidden, 1),
+        ("both-hidden", hidden, hidden, 0),
+        ("both-shown", chrome, chrome, 2),
+        ("same-twice", "Fixed()", "Fixed()", 1),
+    ] {
+        let dir = crate::scratch::Scratch::new(format!(
+            "exact2-header-uses-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"dev.test.bar","name":"Bar"},"host":{"ios":{}}}"#,
+        )
+        .unwrap();
+        let route = indent_header(&format!("if on|  {first}|else|  {second}"), 10);
+        std::fs::write(
+            dir.join("app.contract"),
+            format!("routes nav\n  home \"/\"\ncomponent App\n  state on = true\n  view\n    main navigationKey=`${{top(nav).id}}`\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n{route}          text \"Body\"\ncomponent Chrome\n  slot\n  view\n    header\n      {HEADING}\n      children\ncomponent Fixed\n  view\n    header\n      {HEADING}\n      progress\n"),
+        )
+        .unwrap();
+        let errors = contract::compile_path_all_warned(&dir.at("app.contract"), false)
+            .0
+            .err()
+            .unwrap_or_default();
+        assert!(
+            errors
+                .iter()
+                .all(|e| e.id == "lower-header-item" && e.message.starts_with("this `progress`")),
+            "{name}: {errors:?}"
+        );
+        assert_eq!(errors.len(), refusals, "{name}: {errors:?}");
+    }
+}
+
+#[test]
+fn the_mac_notice_names_a_kept_search_field_or_tablist() {
+    let search = r#"input type="search" aria-label="Search""#;
+    let tabs = r#"row role="tablist""#;
+    let tab = r#"button "All" role="tab" press=go"#;
+    for (name, parts, reason) in [
+        (
+            "search",
+            format!(r#"{search} appearance="none""#),
+            r#"a search field the app draws (`appearance="none"`)"#,
+        ),
+        (
+            "boxed-search",
+            format!(r#"row appearance="none"|  {search}"#),
+            r#"a search field in a box that writes `appearance="none"`"#,
+        ),
+        (
+            "tabs",
+            format!(r#"{tabs} appearance="none"|  {tab}"#),
+            r#"a tablist that writes `appearance="none"`"#,
+        ),
+        (
+            "boxed-tabs",
+            format!(r#"row appearance="none"|  {tabs}|    {tab}"#),
+            r#"a tablist in a box that writes `appearance="none"`"#,
+        ),
+    ] {
+        let header = indent_header(&format!("{HEADING}|{parts}"), 12);
+        let (errors, warnings) =
+            compile_header(&format!("mac-kept-{name}"), "\"macos\": {}", &header);
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+        assert!(
+            matches!(warnings.as_slice(), [(id, message)] if id == "header-item-left-out"
+                && message.contains(reason) && message.contains("the whole header is drawn in the page")),
+            "{name}: {warnings:?}"
+        );
+    }
 }
 
 /// `HeaderShape.Item` draws one filled box that is a button's direct child,
@@ -383,6 +522,14 @@ fn a_text_outside_the_titles_group_is_no_subtitle() {
             0,
         ),
         // Inside a box that holds the heading the bar hides it: a warning.
+        // A kept search field takes no place, so the box's own field is the
+        // bar's and the title's group is the box inside.
+        (
+            "beside-the-box-and-the-field-after-a-kept-one",
+            format!(r#"input type="search" aria-label="Kept" appearance="none"|row|  column|    {HEADING}|  input type="search" aria-label="Search"|  text "On time""#),
+            0,
+            1,
+        ),
         (
             "beside-the-box",
             format!("row|  column|    {HEADING}|  {edit}|  text \"On time\""),
@@ -426,7 +573,7 @@ fn a_text_outside_the_titles_group_is_no_subtitle() {
             0,
         ),
         (
-            "class-that-may-hide-a-subtree",
+            "class-that-hides-a-subtree",
             format!("row|  column|    {HEADING}|  column class=Gone|    button press=go|      text \"Edit\"|  text \"On time\""),
             0,
             0,
@@ -456,10 +603,9 @@ fn a_text_outside_the_titles_group_is_no_subtitle() {
             1,
             0,
         ),
-        // The class keeps the button's face out of the face check.
         (
             "heading-inside-an-item",
-            format!("button popovertarget=\"m\"|  text \"Menu\" role=\"heading\" class=AvatarBox|column|  {HEADING}|text \"On time\""),
+            format!("button popovertarget=\"m\"|  if on|    text \"Menu\" role=\"heading\"|column|  {HEADING}|text \"On time\""),
             0,
             0,
         ),

@@ -51,10 +51,10 @@ mod touch;
 mod zoom;
 
 use authored::{keys_above, Authored, Pose, Top};
+pub(crate) use detents::sheet_full_size;
 pub use detents::SHEET_HANDLE;
 use detents::{
-    fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, sheet_full_size,
-    SHEET_CORNER,
+    fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, Fitted, SHEET_CORNER,
 };
 pub(crate) use detents::{sheet_handle, sheet_span};
 use exact_kernel::StyleId;
@@ -110,7 +110,7 @@ impl Curve {
 }
 
 /// A value going from one place to another on the presenter's clock.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Glide {
     from: f32,
     to: f32,
@@ -185,9 +185,17 @@ struct Sheet {
     top: Glide,
     /// What its heights were computed from: a change places it again.
     said: Said,
-    /// Its route's `fit-content` height, by the kernel's layout stamp it
-    /// was measured at ([`Presenter::fit_content`]).
-    measured: Option<((u64, u64, u64), f32)>,
+    /// Its entrance's glide, while that is its `top`: its allocation is the
+    /// stop it lands at until the glide ends (LLP 1123 D16).
+    entrance: Option<Glide>,
+    /// Its route's `fit-content` value, uncapped, by the inputs it was
+    /// resolved under ([`Presenter::fit_sheet`], `fit_inputs`).
+    measured: Option<Fitted>,
+    /// The no-keyboard maximum height in the sheet's current clearance, used as a fitted stop's `AtMost` basis (D7).
+    basis: f32,
+    /// The readers' inputs its last fit laid its value out with, which the
+    /// kernel takes as the sheet is placed at its fitted stop (LLP 1123 D7).
+    carry: Option<exact_kernel::FitCarry>,
     /// A full-screen route presented above it covers it: it is drawn
     /// beneath that route, as it was, and takes no touch.
     covered: bool,
@@ -291,6 +299,17 @@ pub(super) struct State {
     zooms: Vec<zoom::Source>,
     /// The pairs a pop of the top route flies, with the epoch and top route of `remember_pops`.
     pops: (u64, Option<NodeKey>, Vec<(NodeKey, NodeKey)>),
+    /// The kernel's layout pass after the stage's own last layout, and the last pass of a layout something else
+    /// caused, which a fit reads as a change of its content (`fit_inputs`).
+    passes: (u64, u64),
+    /// Each sheet route's geometry and update-sample fingerprint as owner updates were last staged (`place_sheets`).
+    staged: Vec<detents::StagedSheet>,
+    /// Whether the bars owe a layout, which `place_sheets` makes with the sheets' blocks.
+    owed: bool,
+    #[cfg(test)]
+    pub(super) adopted_rounds: usize,
+    #[cfg(test)]
+    pub(super) adopted_measured: usize,
 }
 
 /// What a sheet's heights are computed from: its `navigationDetent`, the
@@ -398,6 +417,11 @@ impl<D: DataSource> Presenter<D> {
         self.stage.top = self.top_of(&stack, &kinds);
         let width = self.sheet_span().1;
         let (h, status, foot) = self.sheet_room();
+        // A layout the stage did not cause, as a commit's, an image's size or a font's does, is a change a fit reads
+        let pass = self.host.kernel().layout_stamp().2;
+        if pass != self.stage.passes.0 {
+            self.stage.passes.1 = pass;
+        }
         let keyboard = self.window().is_some_and(|w| w.keyboard[2] > 0.0);
         // Sheets that went slide out from where they were.
         let gone: Vec<Sheet> = {
@@ -408,6 +432,10 @@ impl<D: DataSource> Presenter<D> {
             gone
         };
         for mut sheet in gone {
+            // A sheet that went lists its route as unsettled no longer, whether or not its route stays
+            if let Some(route) = self.host.kernel().node_by_key(sheet.modal).map(|n| n.id) {
+                let _ = (self.host.runner_mut().kernel_mut()).set_fit_unsettled(route, false);
+            }
             // The exit its dismissal took where that route's drawing is kept, else its exit now
             let dismissed = (sheet.dismissed.take()).filter(|exit| self.brush.kept(exit.shown));
             let mut exit = dismissed.unwrap_or_else(|| self.sheet_exit(&sheet, now));
@@ -443,51 +471,52 @@ impl<D: DataSource> Presenter<D> {
             };
             let ceiling = if full_size { -page_top } else { status };
             let tallest = (h - ceiling).max(1.0);
-            // Measure `fit-content` at the sheet's actual width (capped at 640 dp)
-            // even on frame 1 before `place_sheets` runs. Only `.width` is checked
-            // because `Kernel::fit_content_height` depends only on the block's width
-            // axis, avoiding redundant re-layout once `place_sheets` sets final height.
-            if presents && fits(detent.as_deref()) {
-                let route_id = stack[i];
-                if self.host.kernel().host_block(route_id).map(|b| b.width)
-                    != Some(BlockAxis::Is(width))
-                {
-                    let block = HostBlock {
-                        tactic: Default::default(),
-                        width: BlockAxis::Is(width),
-                        height: BlockAxis::Is(tallest.round()),
-                    };
-                    if self
-                        .host
-                        .runner_mut()
-                        .kernel_mut()
-                        .set_host_block(route_id, Some(block))
-                        .is_ok()
-                    {
-                        if !self.stage.blocks.contains(&route_id) {
-                            self.stage.blocks.push(route_id);
-                        }
-                        if let Err(e) = self.host.layout_unauthored() {
-                            self.host.log(e);
-                        }
-                    }
-                }
-            }
-            let stamp = self.host.kernel().layout_stamp();
+            let (window_bottom, basis) = self.sheet_fit_basis(h, tallest, ceiling, foot, lift);
+            // A `fit-content` stop's content, resolved at the sheet's width before its first layout, and again only
+            // when an input of the fit changes (LLP 1123 D7)
             let kept = (self.stage.sheets.iter())
                 .find(|s| s.modal == keys[i])
                 .and_then(|s| s.measured);
-            let measured = match (presents && fits(detent.as_deref()), kept) {
-                (false, _) => None,
-                (true, Some(m)) if m.0 == stamp => Some(m),
-                (true, _) => self.fit_content(keys[i]),
+            let (measured, carry) = match presents && fits(detent.as_deref()) {
+                // A route that no longer fits is no fitted owner, settled or not
+                false => {
+                    let _ =
+                        (self.host.runner_mut().kernel_mut()).set_fit_unsettled(stack[i], false);
+                    (None, None)
+                }
+                true => {
+                    let inputs = self.fit_inputs(
+                        stack[i],
+                        keys[i],
+                        width,
+                        tallest,
+                        basis,
+                        (foot, foot.max(lift)),
+                    );
+                    match kept {
+                        Some(m) if m.inputs == inputs => (Some(m), None),
+                        _ => match self.fit_sheet(
+                            stack[i],
+                            keys[i],
+                            width,
+                            tallest,
+                            basis,
+                            (foot, foot.max(lift)),
+                            kept,
+                        ) {
+                            Some((value, natural, carry)) => (
+                                Some(Fitted {
+                                    inputs,
+                                    value,
+                                    natural,
+                                }),
+                                carry,
+                            ),
+                            None => (kept, None),
+                        },
+                    }
+                }
             };
-            let window_bottom = self.window().map(|w| {
-                (
-                    self.chrome().frame[1],
-                    w.size.1 - w.bars[2].max(w.cutout[2]),
-                )
-            });
             let resolved = resolve_sheet_stops(
                 presents,
                 detent.as_deref(),
@@ -498,7 +527,7 @@ impl<D: DataSource> Presenter<D> {
                 lift,
                 self.window.keyboard,
                 window_bottom,
-                measured.map(|(_, content)| content),
+                measured.map(|m| (m.value, m.natural)),
             );
             let said = (
                 detent.clone(),
@@ -525,6 +554,10 @@ impl<D: DataSource> Presenter<D> {
                     sheet.shown = keys[last];
                     sheet.covered = covered;
                     sheet.measured = measured;
+                    sheet.basis = basis;
+                    if carry.is_some() || measured.is_none() {
+                        sheet.carry = carry;
+                    }
                     if sheet.reader_dragging
                         && (covered || last + 1 != keys.len() || sheet.said != said)
                     {
@@ -541,6 +574,7 @@ impl<D: DataSource> Presenter<D> {
                             keyboard,
                         );
                         sheet.top = Glide::still(h - found[sheet.at]);
+                        sheet.entrance = None;
                         sheet.heights = found;
                         sheet.words = words;
                         sheet.said = said;
@@ -553,6 +587,7 @@ impl<D: DataSource> Presenter<D> {
                         true => Glide::still(to),
                         false => Glide::new(h, to, now, ENTER_MS, Curve::Decelerate),
                     };
+                    let entrance = (!still).then_some(top);
                     self.stage.sheets.push(Sheet {
                         modal: keys[i],
                         shown: keys[last],
@@ -561,8 +596,11 @@ impl<D: DataSource> Presenter<D> {
                         words,
                         at,
                         top,
+                        entrance,
                         said,
                         measured,
+                        basis,
+                        carry,
                         reader_dragging: false,
                         handle,
                         full_size,
@@ -582,17 +620,6 @@ impl<D: DataSource> Presenter<D> {
         self.sync_sheet_top_insets();
         self.place_sheets(&stack, &kinds);
         self.dirty |= was_moving || self.stage_moving();
-    }
-
-    /// The height a `fit-content` detent asks of a sheet's route, `key`:
-    /// the route laid out alone at its block's width, its own height left
-    /// to its content, as the iOS host measures it (LLP 1075.003 §9.11,
-    /// `Kernel::fit_content_height`), with the kernel's layout stamp. Its
-    /// handle's room is in it, and the bar under its foot is not.
-    fn fit_content(&mut self, key: NodeKey) -> Option<((u64, u64, u64), f32)> {
-        let kernel = self.host.runner_mut().kernel_mut();
-        let height = kernel.fit_content_height(key)? - kernel.cover_bottom(key);
-        Some((kernel.layout_stamp(), height.max(0.0)))
     }
 
     /// A push or a pop of one route crosses on the shared axis; a switch
@@ -891,11 +918,21 @@ impl<D: DataSource> Presenter<D> {
         let mut stage = Stage::default();
         // Each zoom's route where it lies in the page, through a split's column where it lies in one
         let frames: Vec<_> = (self.stage.zooms.iter())
-            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_frame(n.id)))
+            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_block(n.id)))
             .collect();
         for (source, frame) in self.stage.zooms.iter_mut().zip(frames) {
             if let Some(f) = frame {
                 source.bounds = (f.x - self.page.0, f.y - self.page.1, f.width, f.height);
+                if let Some(shift) = self
+                    .stage
+                    .shift
+                    .as_mut()
+                    .filter(|s| s.forward && s.incoming == source.route)
+                {
+                    if let Some(container) = &mut shift.container {
+                        container.route = source.bounds;
+                    }
+                }
             }
         }
         let kernel = self.host.kernel();
@@ -1219,7 +1256,8 @@ impl<D: DataSource> Presenter<D> {
             );
             items.push(Item::Clip(shape, ts));
             let dark = sheet.scheme.unwrap_or(self.dark());
-            items.push(Item::Fill(shape, container(modal, dark), ts));
+            let ground = container(modal, dark);
+            items.push(Item::Fill(shape, ground, ts));
             // A crossing inside this sheet, else the route it shows.
             let inner = (self.stage.shift.as_ref())
                 .filter(|s| s.sheet == Some(sheet.modal))
@@ -1257,7 +1295,8 @@ impl<D: DataSource> Presenter<D> {
                         match live {
                             Some(n) => {
                                 stage.skip.push(n.id);
-                                stage.bare.push(n.id);
+                                stage.bare.push((n.id, ground));
+                                stage.sheet_foot.push((n.id, body.3));
                                 items.push(Item::Route {
                                     id: n.id,
                                     place,
@@ -1278,7 +1317,8 @@ impl<D: DataSource> Presenter<D> {
                 }
                 None => {
                     stage.skip.push(shown.id);
-                    stage.bare.push(shown.id);
+                    stage.bare.push((shown.id, ground));
+                    stage.sheet_foot.push((shown.id, body.3));
                     let tape = !sheet.covered && !self.motion_off();
                     items.push(Item::Route {
                         id: shown.id,
@@ -1348,108 +1388,7 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// The leaving and arriving routes' poses in a crossing or a
-    /// predictive Back, in the page or in the sheet `sheet` opened.
-    fn shift_poses(&self, now: f64, sheet: Option<NodeKey>) -> (Pose, Pose) {
-        let width = match sheet {
-            Some(_) => self.sheet_span().1,
-            None => self.viewport.0,
-        };
-        if let Some(shift) = self.stage.shift.as_ref().filter(|s| s.sheet == sheet) {
-            if let Some(part) = &shift.authored {
-                // About the moving route's settled border box while it is live, its block installed and its band
-                // cleared; a removed route keeps the size it left with
-                let moving = if shift.forward {
-                    shift.incoming
-                } else {
-                    shift.outgoing
-                };
-                let pose = part.pose_at(now - shift.progress.start, self.posed_size(moving));
-                return match shift.forward {
-                    true => (Pose::REST, pose),
-                    false => (pose, Pose::REST),
-                };
-            }
-            let (t, linear) = (
-                shift.progress.at(now).clamp(0.0, 1.0),
-                shift.progress.linear(now),
-            );
-            if let Some(container) = shift.container {
-                let pose = container.pose(shift.forward, t, shift.from);
-                return match shift.forward {
-                    true => (Pose::REST, pose),
-                    false => (pose, Pose::REST),
-                };
-            }
-            if shift.through {
-                let (w, h) = self.window().map_or(self.viewport, |window| window.size);
-                let page = self.chrome().frame;
-                let out_pose = Pose {
-                    opacity: (1.0 - t / AXIS_FADE).clamp(0.0, 1.0),
-                    ..Pose::REST
-                };
-                // MaterialFadeThrough applies its interpolator to both
-                // providers: FadeThrough's threshold is eased progress,
-                // and Scale runs for the whole transition.
-                let in_pose = Pose {
-                    scale: FADE_THROUGH_SCALE + (1.0 - FADE_THROUGH_SCALE) * t,
-                    origin: (w / 2.0 - page[0], h / 2.0 - page[1]),
-                    opacity: ((t - AXIS_FADE) / (1.0 - AXIS_FADE)).clamp(0.0, 1.0),
-                    ..Pose::REST
-                };
-                return (out_pose, in_pose);
-            }
-            let way = if shift.forward != shift.rtl {
-                1.0
-            } else {
-                -1.0
-            };
-            // The fades go by the clock, the moves by the curve.
-            let out_fade = (1.0 - linear / AXIS_FADE).clamp(0.0, 1.0);
-            let in_fade = ((linear - AXIS_FADE) / (1.0 - AXIS_FADE)).clamp(0.0, 1.0);
-
-            let mut out_pose = Pose {
-                dx: -way * AXIS_SHIFT * t,
-                opacity: out_fade,
-                ..Pose::REST
-            };
-            if let Some(from) = shift.from {
-                // From where Back's preview left it, on toward its edge.
-                out_pose = Pose {
-                    dx: from.dx + (from.dx.signum() * width * 0.1) * t,
-                    opacity: out_fade,
-                    ..from
-                };
-            }
-            let in_pose = match shift.from {
-                Some(_) => Pose::REST,
-                None => Pose {
-                    dx: way * AXIS_SHIFT * (1.0 - t),
-                    opacity: in_fade,
-                    ..Pose::REST
-                },
-            };
-            return (out_pose, in_pose);
-        }
-        match &self.stage.preview {
-            Some(p) => match self.previewed_exit(p) {
-                Some(exit) => {
-                    let size = (self.stage.top.as_ref()).and_then(|top| self.posed_size(top.key));
-                    (
-                        exit.pose_at(self.play_ms(p.shown(now), exit.ms()), size),
-                        Pose::REST,
-                    )
-                }
-                None => (p.page_pose(now, width, self.viewport.1), Pose::REST),
-            },
-            None => (Pose::REST, Pose::REST),
-        }
-    }
-
-    /// On a shell with no bars, a route pushed inside a sheet is drawn in
-    /// the box its sheet's route was laid out in, kept where its exit is
-    /// declared (`exits`), and an authored part plays as on a shell with
-    /// bars, with no bar.
+    /// On a shell with no bars, a route pushed inside a sheet draws in its sheet's box, kept for exits.
     fn desktop_stage(&self, stage: &mut Stage, stack: &[ViewId], exits: bool) {
         let kernel = self.host.kernel();
         if let Some(shift) = &self.stage.shift {
@@ -1460,35 +1399,44 @@ impl<D: DataSource> Presenter<D> {
             };
             let place = shift.sheet.and_then(|m| self.sheet_block_origin(m));
             for (key, pose) in order {
-                // The sheet's own route lies at its box; a route pushed inside it, in a block there
-                let place = place.map(|at| (at, Some(key) != shift.sheet));
-                self.stage_page_route(stage, key, pose, None, place);
+                self.stage_page_route(
+                    stage,
+                    key,
+                    pose,
+                    None,
+                    place.map(|at| (at, Some(key) != shift.sheet)),
+                );
             }
             return;
         }
-        let kinds: Vec<Presented> = (stack.iter())
+        let kinds: Vec<Presented> = stack
+            .iter()
             .map(|id| {
                 kernel
                     .node(*id)
                     .map_or(Presented::Pushed, |n| Presented::of(&n))
             })
             .collect();
-        let Some(top) = stack.len().checked_sub(1) else {
-            return;
-        };
-        let Some(sheet) = sheet_of(&kinds, top).filter(|s| *s != top) else {
-            return;
-        };
-        let (Some(modal), Some(shown)) = (kernel.node(stack[sheet]), kernel.node(stack[top]))
+        let Some(sheet) = stack
+            .len()
+            .checked_sub(1)
+            .and_then(|t| sheet_of(&kinds, t).filter(|s| *s != t))
         else {
             return;
         };
-        let at = (modal.frame.x - self.page.0, modal.frame.y - self.page.1);
+        let (Some(modal), Some(shown)) = (
+            kernel.node(stack[sheet]),
+            kernel.node(*stack.last().unwrap()),
+        ) else {
+            return;
+        };
+        let origin =
+            Transform::from_translate(modal.frame.x - self.page.0, modal.frame.y - self.page.1);
         stage.skip.push(shown.id);
         stage.items.push(Item::Route {
             id: shown.id,
             place: Place::Block {
-                origin: Transform::from_translate(at.0, at.1),
+                origin,
                 pose: Transform::identity(),
             },
             tape: exits,

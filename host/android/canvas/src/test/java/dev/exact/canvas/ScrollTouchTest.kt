@@ -78,8 +78,9 @@ class ScrollTouchTest {
         }
         @Implementation fun answer(waitMs: Long, f: () -> Unit): Boolean { waits++; return false }
         @Implementation fun call(f: () -> Unit) = f()
+        val heldStates = ArrayList<Boolean>()
         @Implementation fun input() {}
-        @Implementation fun held(on: Boolean) {}
+        @Implementation fun held(on: Boolean) { heldStates.add(on) }
         @Implementation fun running(on: Boolean) {}
         @Implementation fun timerReader(view: Any) {}
         @Implementation fun timerReport(view: Any, scrolling: Boolean, sampling: Boolean, applied: Long, began: Long, ended: Long) {}
@@ -1303,6 +1304,86 @@ class ScrollTouchTest {
         answer(reply(interactive))
         move(370f)
         assertEquals("the next drag is told its own start", listOf("end 1", "start 1", "move 1"), Host.told.takeLast(3))
+    }
+
+    @Test fun lateMoveAfterExpiredHoldRestartsExpiryCallback() {
+        val warmField = ExactView::class.java.getDeclaredField("warm").apply { isAccessible = true }
+        warmField.setBoolean(view, true)
+        val holdMethod = ExactView::class.java.getDeclaredMethod("hold").apply { isAccessible = true }
+        val holdFromField = ExactView::class.java.getDeclaredField("holdFrom").apply { isAccessible = true }
+        val holdScheduledField = ExactView::class.java.getDeclaredField("holdScheduled").apply { isAccessible = true }
+        down(200f); answer(reply())
+        // Hold still past HOLD_MS (400 ms): hold() unpins and stops posting callbacks.
+        holdFromField.setLong(view, System.nanoTime() - 500_000_000L)
+        holdScheduledField.setBoolean(view, false)
+        holdMethod.invoke(view)
+        assertEquals(false, thread.heldStates.lastOrNull())
+        assertFalse(holdScheduledField.getBoolean(view))
+
+        // A later move re-pins and must restart the expiry callback so stillness unpins again.
+        move(220f)
+        assertTrue(holdScheduledField.getBoolean(view))
+        assertEquals(true, thread.heldStates.lastOrNull())
+
+        holdFromField.setLong(view, System.nanoTime() - 500_000_000L)
+        holdScheduledField.setBoolean(view, false)
+        holdMethod.invoke(view)
+        assertEquals(false, thread.heldStates.lastOrNull())
+    }
+
+    @Test fun disabledWarmHoldUnpinsWithoutFrameCallbacks() {
+        val warmField = ExactView::class.java.getDeclaredField("warm").apply { isAccessible = true }
+        val holdScheduledField = ExactView::class.java.getDeclaredField("holdScheduled").apply { isAccessible = true }
+        warmField.setBoolean(view, false)
+        down(200f); answer(reply())
+        move(220f)
+        assertFalse("warm=0 must not schedule Choreographer wakeups", holdScheduledField.getBoolean(view))
+        assertEquals(true, thread.heldStates.lastOrNull())
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(450))
+        assertEquals("delayed unpin clears held after HOLD_MS", false, thread.heldStates.lastOrNull())
+        move(240f)
+        assertEquals(true, thread.heldStates.lastOrNull())
+        view.running(false, host = false)
+        assertEquals("running(false) unpins immediately", false, thread.heldStates.lastOrNull())
+    }
+
+    @Test fun historicalNaNDoesNotDropAValidCurrentMove() {
+        val (soon, late) = both(reply(scroller(1, 0f))) {
+            moves(listOf(100f to Float.NaN), listOf(100f to 340f))
+        }
+        assertEquals(60f - slop, late.first[1] ?: 0f, 0.01f)
+        assertEquals(soon.first, late.first)
+    }
+
+    @Test fun partialNaNHandoffPreservesVerticalScrolling() {
+        val (soon, late) = both(reply(scroller(1, 0f))) {
+            touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+            touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, Float.NaN to 400f, index = 0)
+            touch(MotionEvent.ACTION_MOVE, 220f to 340f, ids = intArrayOf(1))
+            touch(MotionEvent.ACTION_MOVE, 220f to 280f, ids = intArrayOf(1))
+        }
+        assertEquals(120f - slop, late.first[1] ?: 0f, 0.01f)
+        assertEquals(soon.first, late.first)
+    }
+
+    @Test fun partialNaNHandoffSubSlopFirstMoveMatchesMain() {
+        val (soon, late) = both(reply(scroller(1, 0f))) {
+            touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+            touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, Float.NaN to 400f, index = 0)
+            touch(MotionEvent.ACTION_MOVE, 220f to 399f, ids = intArrayOf(1))
+            touch(MotionEvent.ACTION_MOVE, 220f to 340f, ids = intArrayOf(1))
+        }
+        assertEquals(59f, late.first[1] ?: 0f, 0.01f)
+        assertEquals(soon.first, late.first)
+    }
+
+    @Test fun nonFiniteXMoveStartsVerticalDragAsMainDoes() {
+        val (soon, late) = both(reply(scroller(1, 0f))) {
+            touch(MotionEvent.ACTION_MOVE, Float.NaN to 400f)
+            touch(MotionEvent.ACTION_MOVE, 100f to 390f)
+        }
+        assertEquals(10f, late.first[1] ?: 0f, 0.01f)
+        assertEquals(soon.first, late.first)
     }
 
     private fun ExactView.scrolling(): Scrolling =

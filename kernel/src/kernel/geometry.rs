@@ -71,6 +71,12 @@ impl Kernel {
         Some((self.arena.frame(slot), self.unsettled(slot)))
     }
 
+    /// The live node when its last layout published a box. The query checks
+    /// its path to the layout root.
+    pub fn laid_out_node(&self, key: NodeKey) -> Option<crate::NodeRef<'_>> {
+        Some(self.node_at(self.laid_out_slot(key)?))
+    }
+
     pub(super) fn laid_out_slot(&self, key: NodeKey) -> Option<u32> {
         let slot = self.arena.resolve(key)?;
         if self.arena.is_inline_run(slot) || self.arena.flags(slot).has(NodeFlags::CREATED) {
@@ -249,7 +255,11 @@ impl Kernel {
             slot,
             crate::style::style_in_block(&self.arena, slot, intrinsic),
         );
-        style.size.height = Dimension::auto();
+        // Its content's height, but under a block at most a maximum tall (a fitted sheet's), where the root's own
+        // height stands as written, a percentage of that maximum less its clearance (LLP 1115.002 D8.2, LLP 1123 D7)
+        if !block.is_some_and(|b| matches!(b.height, crate::BlockAxis::AtMost(_))) {
+            style.size.height = Dimension::auto();
+        }
         style.inset.top = LengthPercentageAuto::auto();
         style.inset.bottom = LengthPercentageAuto::auto();
         // The siblings set its width alone: aligned to the start of the
@@ -269,8 +279,12 @@ impl Kernel {
             Some((p, _)) => taffy_style(&self.arena, p),
             None => taffy::style::Style::default(),
         };
+        // A block's content root is its block less the clearance at its sides (LLP 1123 D7)
         let width = match block {
-            Some(b) => b.width.length(),
+            Some(b) => {
+                let cleared = self.arena.blocks.cleared(slot);
+                b.width.length() - cleared[1] - cleared[3]
+            }
             None => holder.map_or(frame.width, |(p, _)| self.arena.frame(p).width),
         };
         if let Some((_, Some(laid))) = holder {
@@ -290,10 +304,23 @@ impl Kernel {
         }
         let width = width.max(0.0);
         outer.box_sizing = taffy::style::BoxSizing::BorderBox;
+        // A block at most a maximum tall (a fitted sheet's, D2) holds its root in that maximum less its clearance, as
+        // its layout does: the root's own height stands as written, a percentage of that maximum (LLP 1115.002 D8.2,
+        // LLP 1123 D7)
+        let ceiling = block
+            .filter(|b| matches!(b.height, crate::BlockAxis::AtMost(_)))
+            .map(|b| {
+                let cleared = crate::kernel::block::clearance_no_keys(&self.arena, slot);
+                (b.height.length() - cleared[0] - cleared[2]).max(0.0)
+            });
         outer.size = taffy::geometry::Size {
             width: Dimension::length(width),
-            height: Dimension::auto(),
+            height: ceiling.map_or(Dimension::auto(), Dimension::length),
         };
+        // A block's root is block-level in it, filling its width, as in its layout (LLP 1115.002 D8.2)
+        if holder.is_none() {
+            outer.display = taffy::style::Display::Block;
+        }
         outer.min_size = taffy::geometry::Size {
             width: Dimension::auto(),
             height: Dimension::auto(),
@@ -319,7 +346,7 @@ impl Kernel {
         }
         let offer = Offer {
             width: AxisOffer::Definite(width),
-            height: AxisOffer::MaxContent,
+            height: ceiling.map_or(AxisOffer::MaxContent, AxisOffer::Definite),
         };
         tree.compute_mapped(
             holder_node,
@@ -498,18 +525,32 @@ impl Kernel {
     /// Whether layout under `key` still stands in for a size a host reports
     /// and has not yet: a replaced element's natural size, or a control's or a
     /// native module's (LLP 1069.001 D3, LLP 1024 D4), which until then lays
-    /// out at a fallback. A hidden node takes no room, and a determinate
-    /// progress bar's size is its own whatever its host reports.
+    /// out at a fallback. A hidden node takes no room, a determinate progress
+    /// bar's size is its own whatever its host reports, a symbol the kernel
+    /// measures itself awaits no host size, and an `svg` with definite point
+    /// dimensions on both axes is sized by style alone.
     pub fn awaits_host_size(&self, key: NodeKey) -> bool {
         let Some(slot) = self.arena.resolve(key) else {
             return false;
         };
         self.arena.subtree(slot).into_iter().any(|s| {
             let node_type = self.arena.node_type(s);
-            !self.arena.flags(s).has(NodeFlags::HIDDEN)
-                && self.arena.intrinsic(s).is_none()
-                && (node_type.is_replaced()
-                    || matches!(node_type, NodeType::Control | NodeType::NativeView))
+            if self.arena.flags(s).has(NodeFlags::HIDDEN)
+                || self.arena.intrinsic(s).is_some()
+                || self.measures_symbol(s)
+            {
+                return false;
+            }
+            if node_type == NodeType::Svg {
+                let style = self.arena.style(s);
+                if matches!(style.width, crate::Dimension::Points(_))
+                    && matches!(style.height, crate::Dimension::Points(_))
+                {
+                    return false;
+                }
+            }
+            (node_type.is_replaced()
+                || matches!(node_type, NodeType::Control | NodeType::NativeView))
                 && crate::ControlKind::of(node_type, self.arena.props(s))
                     != Some(crate::ControlKind::ProgressBar)
                 && self.arena.props(s).str(crate::PropId::SemanticTag) != Some("audio")
@@ -518,13 +559,15 @@ impl Kernel {
 
     /// Whether text under `slot` is estimated, or an image or video still
     /// waits for its natural size (LLP 1051.000 D5). An
-    /// `audio` has none to wait for (LLP 1042 §8).
+    /// `audio` has none to wait for (LLP 1042 §8), and a symbol the kernel
+    /// measures itself is already settled.
     fn unsettled(&self, slot: u32) -> bool {
         self.arena.subtree(slot).into_iter().any(|s| {
             !self.arena.flags(s).has(NodeFlags::HIDDEN)
                 && (self.arena.flags(s).has(NodeFlags::TEXT_PENDING)
                     || (matches!(self.arena.node_type(s), NodeType::Image | NodeType::Video)
-                        && self.arena.intrinsic(s).is_none()))
+                        && self.arena.intrinsic(s).is_none()
+                        && !self.measures_symbol(s)))
                 && self.arena.props(s).str(crate::PropId::SemanticTag) != Some("audio")
         })
     }

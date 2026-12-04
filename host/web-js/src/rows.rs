@@ -25,9 +25,10 @@ pub(super) fn source_after_tint(
         b.kind == kind && b.id == id
     };
     if node_type == NodeType::Image
-        && order
-            .iter()
-            .any(|&(_, b)| is(b, BindingKind::Style, StyleId::TintColor as u16))
+        && order.iter().any(|&(_, b)| {
+            is(b, BindingKind::Style, StyleId::TintColor as u16)
+                || is(b, BindingKind::Prop, PropId::Decoding as u16)
+        })
     {
         order.sort_by_key(|&(_, b)| is(b, BindingKind::Prop, PropId::ImageSource as u16));
     }
@@ -148,8 +149,16 @@ impl Em<'_> {
     /// A bound paint fact for the CSS sibling-order rule. The expression is
     /// pure; the same effect scope as its style owns it. Its bits are kept
     /// on the element (tree.js `Pf`), under the binding's kind and row; a
-    /// bound `z-index` is the `data-exact-zi` attribute paint.js reads.
-    pub(super) fn paint_binding(&mut self, kind: NodeType, b: &BindingsRow, e: &str, f: &str) {
+    /// bound `z-index` is the `data-exact-zi` attribute paint.js reads, which node `i`'s entry of the node table
+    /// names so that a served element carries it.
+    pub(super) fn paint_binding(
+        &mut self,
+        i: u32,
+        kind: NodeType,
+        b: &BindingsRow,
+        e: &str,
+        f: &str,
+    ) {
         if !self.paint || kind.is_svg_element() || kind.is_metadata() {
             return;
         }
@@ -173,7 +182,10 @@ impl Em<'_> {
             };
             let (p, name) = match name.strip_prefix("data-exact-f-") {
                 Some(fact) => (self.uses.rt("Pf"), fact),
-                None => (self.uses.rt("P"), &*name),
+                None => {
+                    self.nodes.bind(i, b.id, &name, false);
+                    (self.uses.rt("P"), &*name)
+                }
             };
             let _ = write!(
                 self.out,
@@ -236,7 +248,7 @@ impl Em<'_> {
         let clock = |s: &str| s.trim_start().starts_with("-exact-clock(");
         let timeline = binding(StyleId::AnimationTimeline).is_some_and(|t| {
             style::literal(plan, plan.code(t.expr))
-                .map_or(true, |v| v.as_str().is_some_and(|s| !clock(s)))
+                .is_none_or(|v| v.as_str().is_some_and(|s| !clock(s)))
         });
         let id = StyleId::from_bit(b.id as u32).ok_or("unknown style row")?;
         let kind = NodeType::from_wire(row.node_type).ok_or("unknown node type")?;
@@ -1101,11 +1113,47 @@ impl Em<'_> {
     /// constant values after mounting, as rt.js `drain` does for bindings.
     pub(crate) fn element_extras(
         &mut self,
+        i: u32,
+        node_type: NodeType,
         tag: &str,
         e: &str,
         attrs: &[(String, String)],
         props: &exact_kernel::SortedMap<String, String>,
     ) {
+        // Clear stale attributes for literal `""` values stripped by `omits_empty`
+        // when adoption reuses a served element from another branch.
+        let mut omitted: Vec<(PropId, Option<String>)> = Vec::new();
+        for b in self
+            .plan
+            .node(NodesId(i))
+            .bindings
+            .iter()
+            .map(|b| self.plan.binding(b))
+        {
+            if b.kind != BindingKind::Prop {
+                continue;
+            }
+            let Some(prop) =
+                PropId::from_wire(b.id).filter(|p| p.kind() == exact_kernel::PropKind::Str)
+            else {
+                continue;
+            };
+            let entry = style::literal(self.plan, self.plan.code(b.expr))
+                .filter(|v| v.as_str() == Some(""))
+                .and_then(|_| style::prop_name(node_type, prop).ok())
+                .filter(|name| exact_web::host::template::omits_empty(prop, name));
+            if let Some(slot) = omitted.iter_mut().find(|(p, _)| *p == prop) {
+                slot.1 = entry;
+            } else if entry.is_some() {
+                omitted.push((prop, entry));
+            }
+        }
+        let omitted: Vec<String> = omitted.into_iter().filter_map(|(_, name)| name).collect();
+        if !omitted.is_empty() {
+            let po = self.uses.rt("Po");
+            let names = serde_json::to_string(&omitted).unwrap();
+            let _ = write!(self.out, "{po}({e},{names});");
+        }
         for name in ["value", "scrollTop", "scrollLeft"] {
             if let Some(v) = props
                 .get(name)
@@ -1152,10 +1200,17 @@ pub(super) fn attributes(
     props: &exact_kernel::SortedMap<String, String>,
 ) -> (Vec<(String, String)>, Option<String>, String) {
     let mut attrs = Vec::new();
+    // Off the page's thread by default, and always before `src` (LLP 1145 D3, D6).
+    if element == "img" {
+        let decoding =
+            exact_web::host::template::image_decoding(props.get("decoding").map(String::as_str));
+        attrs.push(("decoding".into(), decoding.into()));
+    }
     let mut content = None;
     let mut css = String::new();
     for (name, value) in props {
         match name.as_str() {
+            "decoding" if element == "img" => {}
             "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
             "scrollFollowEnd" | "scrollTop" | "scrollLeft" => {}
             // An authored `autofocus=false` is kept for the agent's tree
@@ -1242,8 +1297,6 @@ pub(super) fn attributes(
             _ => attrs.push((name.clone(), value.clone())),
         }
     }
-    // Off the page's thread, so an arrival does not hold a frame (LLP 1145 D3).
-    attrs.extend((element == "img").then(|| ("decoding".into(), "async".into())));
     // A role the element has natively is not restated, as the live host leaves it off.
     let implicit = exact_web::host::implicit_role(element, |name| {
         attrs
@@ -1255,6 +1308,44 @@ pub(super) fn attributes(
         attrs.retain(|(k, v)| !(k == "role" && Some(v.as_str()) == implicit));
     }
     (attrs, content, css)
+}
+
+/// Places `loading="lazy"` before `src` on repeated images unless `decoding="sync"`,
+/// and defers a static `src` behind a dynamic `decoding` binding (LLP 1145 D6).
+pub(super) fn image_hints(
+    plan: &exact_plan::Plan,
+    element: &str,
+    id: NodesId,
+    attrs: &mut Vec<(String, String)>,
+) -> (bool, bool) {
+    if element != "img" {
+        return (false, false);
+    }
+    let repeated = exact_runner::rows::repeated(plan, id);
+    let dynamic_decoding = plan.node(id).bindings.iter().any(|b| {
+        let b = plan.binding(b);
+        b.kind == BindingKind::Prop
+            && b.id == PropId::Decoding as u16
+            && style::literal(plan, plan.code(b.expr)).is_none()
+    });
+    if dynamic_decoding {
+        let symbol = attrs.iter().any(|(k, _)| k == "data-symbol-source");
+        if !symbol {
+            let had_src = attrs.iter().any(|(k, _)| k == "src");
+            attrs.retain(|(k, _)| k != "src");
+            return (repeated, had_src);
+        }
+        return (repeated, false);
+    }
+    let sync = attrs.iter().any(|(k, v)| k == "decoding" && v == "sync");
+    if repeated && !sync {
+        let at = attrs
+            .iter()
+            .position(|(k, _)| k == "decoding")
+            .map_or(0, |i| i + 1);
+        attrs.insert(at, ("loading".into(), "lazy".into()));
+    }
+    (repeated, false)
 }
 
 /// Whether `src` begins with a scheme a package may serve: a lowercase word
@@ -1289,6 +1380,33 @@ fn sandboxed_source<'a>(
             && !navigable(v)
             && frame_navigable(v, Some(""))
     })
+}
+
+/// Props that belong to native hosts alone and carry no DOM representation on the web
+/// (system bars, LLP 1105 D7; UIKit glass/menus/tips, LLP 1035.006.000 D4; Apple webview
+/// gestures/magnification; warm OTA delivery hold).
+pub(crate) fn native_only_prop(id: u16) -> bool {
+    matches!(
+        PropId::from_wire(id),
+        Some(
+            PropId::AppleMagnification
+                | PropId::AppleAllowsMagnification
+                | PropId::AppleAllowsBackForwardNavigationGestures
+                | PropId::AppleInactiveSchedulingPolicy
+                | PropId::StatusBarStyle
+                | PropId::StatusBarAnimation
+                | PropId::SystemBarsHidden
+                | PropId::GlassInteractive
+                | PropId::MenuOrder
+                | PropId::KeepsMenuPresented
+                | PropId::Arrangement
+                | PropId::Tip
+                | PropId::TipMessage
+                | PropId::TipImage
+                | PropId::TipDone
+                | PropId::DeliveryHold
+        )
+    )
 }
 
 #[cfg(test)]

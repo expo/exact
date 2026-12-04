@@ -36,6 +36,7 @@
 use super::top::shape;
 use super::top::SurfacePainter;
 use super::*;
+use crate::paint::look::over;
 
 mod badge;
 pub(super) mod look;
@@ -173,6 +174,7 @@ impl<D: DataSource> Presenter<D> {
     /// painting both in the page.
     pub fn serve_bars(&mut self, painter: Box<dyn SurfacePainter>) -> Option<String> {
         self.bars.painter = Some(painter);
+        self.host.navigation.bars.presents = true;
         if self.window().is_some() {
             self.fit_window()
         } else {
@@ -305,7 +307,7 @@ impl<D: DataSource> Presenter<D> {
             let ground = if paint[3] == 255 {
                 paint
             } else {
-                look::ink::over(paint, self.window_background())
+                over(paint, self.window_background())
             };
             look::BarFill { paint, ground }
         });

@@ -301,9 +301,6 @@ class Element extends Node {
         else if (fit === 'scale-down') style += `--exact-tint-fit:min(100%,${w}px) min(100%,${h}px);`;
       }
     }
-    // A head's fields are the page's <head>; its place in the root is the empty `template` the runtime keeps there
-    // (mount.js `hd`), as document.rs writes it.
-    if (this.localName === 'template') return '<template></template>';
     let out = `<${this.localName}`;
     for (const [k, v] of this.attrs) out += attr(k, v);
     if (style) out += attr('style', style);
@@ -565,14 +562,10 @@ export function createCSS() {
 
 /** A document for one render: `#exact-root` in a body, a head for metas. */
 export function createDocument(shell = '') {
-  // The shell's classes that set a font size or weight, a direction, a fit, `display: none`, a visibility or a tint (a
-  // static style is a class: emit.rs). The last are the document's style sheet, where image-pass.js `tinted` asks which
-  // classes tint a picture: a bound source that can only be a file leaves its tint in its class
-  // (contract/lower/src/symbols/ink.rs).
-  const fonts = new Map(), displays = new Map(), visibilities = new Map(), tints = [];
+  // The shell's classes that set a font size or weight, a direction, a fit, `display: none` or a visibility (a static
+  // style is a class: emit.rs).
+  const fonts = new Map(), displays = new Map(), visibilities = new Map();
   for (const rule of shell.matchAll(/\.([\w-]+)\{([^}]+)\}/g)) {
-    const tint = /(?:^|;)--exact-tint:([^;]+)(?:;|$)/.exec(rule[2]);
-    if (tint) tints.push({ selectorText: `.${rule[1]}`, style: { getPropertyValue: name => (name === '--exact-tint' ? tint[1] : '') } });
     const rows = [...rule[2].matchAll(/(?:^|;)(font-size|font-weight|direction|object-fit):([^;]+)/g)];
     if (rows.length) fonts.set(rule[1], Object.fromEntries(rows.map(([, name, value]) => [name, value])));
     if (/(?:^|;)display:none(?:;|$)/.test(rule[2])) displays.set(rule[1], 'none');
@@ -591,13 +584,13 @@ export function createDocument(shell = '') {
   const own = (el, property, byClass) => el.style.getPropertyValue(property) || byClass.get(el.getAttribute('class')) || '';
   /** The page's hero in `el`'s subtree: its first shown image with a source, as document_before.rs `Before::scan` finds
    * it. `null` when that image is lazy, which a row's is (LLP 1048.007 D5): the page opens with a list and has no
-   * hero; `undefined` when the subtree has no such image. A head (`template`), a popover or dialog (closed until a
-   * script opens it), a covered subtree (a route the stack covers is `inert`) and one with `display: none` hold none.
+   * hero; `undefined` when the subtree has no such image. A popover or dialog (closed until a script opens it), a
+   * covered subtree (a route the stack covers is `inert`) and one with `display: none` hold none.
    * `inherited` is the parent's `visibility`, which CSS inherits: a descendant may set it back to `visible`, and
    * `unset` or `inherit` (a bound blank writes `unset`: tree.js) takes the parent's, as the kernel clears the row for
    * them. A symbol (`data-symbol-source`) is an icon, no hero. */
   const heroIn = (el, inherited = 'visible') => {
-    if (el.localName === 'template' || el.localName === 'dialog' || el.hasAttribute('popover') || el.hasAttribute('inert')
+    if (el.localName === 'dialog' || el.hasAttribute('popover') || el.hasAttribute('inert')
       || own(el, 'display', displays) === 'none') return undefined;
     const declared = own(el, 'visibility', visibilities);
     const visibility = VISIBILITIES.has(declared) ? declared : inherited;
@@ -614,7 +607,7 @@ export function createDocument(shell = '') {
   const head = new Element('head'); const body = new Element('body');
   doc.append(head, body); body.append(root);
   Object.assign(doc, {
-    title: '', head, body, documentElement: body, styleSheets: [{ cssRules: tints }],
+    title: '', head, body, documentElement: body, styleSheets: [],
     createElement: t => new Element(t, fonts), createElementNS: (_, t) => new Element(t, fonts),
     createTextNode: t => new Text(t), createComment: () => new Comment(), createDocumentFragment: () => new Fragment(),
     getElementById: id => (id === 'exact-root' ? root : id ? root.getElementsByTagName('*').find(e => e.getAttribute('id') === id) ?? null : null), // navigation.js `opens` names a popover or dialog

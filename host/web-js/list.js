@@ -6,6 +6,7 @@ import { rt as runtime } from './rt-link.js';
 import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 import { underflowSlack, syncSlack } from "./list-slack.js";
+import { listKeyText as keyText, servedKeyText } from './served-keys.js';
 
 const loads = {};
 
@@ -286,13 +287,6 @@ function keepIdents(v) {
   } catch { journal.push("invalid keepMounted value; unset"); return []; }
   return out;
 }
-function keyText(k) {
-  if (typeof k === "string") return "s:" + k;
-  if (typeof k === "number" && isFinite(k)) return "n:" + String(k === 0 ? 0 : k);
-  if (typeof k === "boolean") return "b:" + k;
-  throw new Refusal("a collection key is a string, a finite number or a bool");
-}
-
 function collectionKey(value, unique) {
   const text = keyText(value);
   let occurrence = 0, id = text;
@@ -366,7 +360,7 @@ class Collection {
     const sizes = (o.x ? o.pw : o.ph).filter(n => typeof n === "number" && isFinite(n) && n > 0);
     this.port = sizes.length ? Math.min(...sizes) : null;
     this.bootstrap = o.init ?? Math.max(1, Math.min(BOOTSTRAP_ROWS, Math.min(Math.ceil(BOOTSTRAP_ROWS * ESTIMATED / this.est), o.inRow && this.port ? Math.ceil(this.port / this.est) + 1 : Infinity)));
-    Object.assign(this, { items: [], idents: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], slackSpacer: null, leadSpacer: null, trailSpacer: null, spacers: [], children: [], revision: 0, nextEpoch: 0,
+    Object.assign(this, { items: [], idents: [], keys: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], slackSpacer: null, leadSpacer: null, trailSpacer: null, spacers: [], children: [], revision: 0, nextEpoch: 0,
       zeros: new Set(), geometry: null, correction: null, endSent: NaN, followEnd: false, alignEnd: !o.x && !!read(o.alignEnd), edgeArmed: [true, true], edgeFired: [null, null], startOwed: false, startAsked: false, pending: false, parent: null,
       kept: new Map(), manual: !!o.manual, restored: false, restoredAt: null, startOffset: 0, inner: [], target: null, scrolling: false, animating: false, portUnknown: false, request: 0, status: null, preview: null, atEnd: !!o.atEnd, opensAtEnd: !!o.atEnd, endTravel: 0, keepKeys: [] });
     this.edges = [o.start, o.end]; this.reach = reachMargin(o.reach);
@@ -422,7 +416,7 @@ class Collection {
     return [i.order[p].replace(/^d\d+:/, "").slice(2), drawn > -half && drawn <= half ? 0 : within];
   }
   // ------------------------------------------------ data (mod.rs update_data)
-  update(items, [idents, dups], resetMeasurements) {
+  update(items, [idents, keys, dups], resetMeasurements) {
     resetMeasurements ||= this.bodyDirty;
     this.bodyDirty = false;
     // The kept keys as they are now, whichever of the two effects ran first.
@@ -438,7 +432,7 @@ class Collection {
     // unanswered.
     const answered = this.startAsked && (keysMoved || items.some((item, i) => !eq(item, this.items[i])));
     const positions = resetMeasurements ? [] : this.changedPositions(items, idents);
-    if (rekeyed) { this.index.replace(idents); this.idents = idents; this.dups = dups; }
+    if (rekeyed) { this.index.replace(idents); this.idents = idents; this.keys = keys; this.dups = dups; }
     anchor = this.endListAnchor(old, anchor, bottom);
     anchor = this.committedAnchor?.(anchor, dropAnchor) ?? anchor;
     const moved = rekeyed || positions.length > 0;
@@ -699,8 +693,9 @@ class Collection {
   createRow(p, key) {
     // A rendered page's row is adopted where it stands, so what a reader
     // pressed before the runtime ran is still in the document (LLP 1048.001 D5).
-    const served = this.served?.get(key);
-    if (served) this.served.delete(key);
+    const duplicate = this.dups.get(p) ?? 0;
+    const servedKey = servedKeyText(this.keys[p], duplicate), served = this.served?.get(servedKey);
+    if (served) this.served.delete(servedKey);
     const w = served ?? document.createElement("div");
     w.$exactTree = true;
     w.style.cssText = WRAP[this.axis];
@@ -710,7 +705,8 @@ class Collection {
       if (!g || !(start < offset + g.port_main && start + size > offset)) w.setAttribute("data-exact-await-view", "");
     }
     w.setAttribute("role", "listitem");
-    w.setAttribute("data-listitemkey", key);
+    w.setAttribute("data-listitemkey", servedKey);
+    w.$listItemKey = key;
     const position = sig(p);
     // Retain position dependencies after unmount because the size index keeps those measurements
     const index = Object.assign(() => { this.positionDependentKeys.add(key); return position(); }, { n: position.n });
@@ -732,7 +728,7 @@ class Collection {
     }
     m.view = viewId(w); w.dataset.view = m.view;
     m.root = w.firstElementChild ? viewId(w.firstElementChild) : m.view;
-    if (this.dups.get(p)) journal.push(`list: a key repeats; this row is ${key}`);
+    if (duplicate) journal.push(`list: a key repeats; this row is ${key}`);
     this.adoptNested(m);
     return m;
   }
@@ -1061,9 +1057,9 @@ class Collection {
     return this.axis === "y" ? [n(cs.scrollPaddingTop), n(cs.scrollPaddingBottom)] : [n(cs.scrollPaddingLeft), n(cs.scrollPaddingRight)];
   }
   // Within the port less its scroll-padding (into_view.rs `aligned`), down to the padding before the first row.
-  aligned(p, align, current, offset) {
+  aligned(p, align, current, offset, margins) {
     if (offset != null) return Math.min(Math.max(this.index.prefix(p) + offset, -this.index.leading), this.index.maxOffset(this.geometry?.port_main ?? 0));
-    const [before, gapless] = this.margins(p), after = gapless + this.gap;
+    const [before, gapless] = margins ?? this.margins(p), after = gapless + this.gap;
     const start = this.index.prefix(p) + before, size = Math.max(0, this.index.h[p] - before - after), port = this.geometry?.port_main ?? 0;
     const [i0, i1] = this.scrollPadding(), low = i0, high = Math.max(i0, port - i1), view = high - low;
     const at = align === "start" ? start - low : align === "center" ? start + size / 2 - (low + high) / 2 : align === "end" ? start + size - high
@@ -1098,7 +1094,8 @@ class Collection {
       if (this.correction && this.correction.from == null) this.correction = null;
       this.revision++; return;
     }
-    const offset = this.aligned(p, align, g ? g.offset : this.startOffset, within);
+    const margins = this.target.margins = within == null ? this.margins(p) : [0, 0];
+    const offset = this.aligned(p, align, g ? g.offset : this.startOffset, within, margins);
     if (g) { g.offset = offset; this.correction = { scrollSequence: g.scroll_sequence, offset, smooth }; }
     else { this.startOffset = Math.max(0, offset); this.correction = { scrollSequence: 0, offset }; }
     this.target.moved = true;
@@ -1133,14 +1130,16 @@ class Collection {
     if (this.requestWaits()) return;
     // The wait over, it is admitted, a move whether or not a correction follows (into_view.rs `settle_target`)
     if (landing) t.moved = true;
-    const desired = this.aligned(p, t.align, at, t.offset);
-    if (Math.abs(desired - at) <= 0.5) {
+    const margins = t.offset == null ? this.margins(p) : [0, 0];
+    const desired = this.aligned(p, t.align, at, t.offset, margins);
+    // Send a newly mounted row's border-box offset before allowing host rounding.
+    if (desired === at || (margins[0] === (t.margins?.[0] ?? 0) && margins[1] === (t.margins?.[1] ?? 0) && Math.abs(desired - at) <= 0.5)) {
       // Not while the host animates there: it reports where the animation is headed (LLP 1070.000 §11).
       t.aligned = this.alignmentMeasured(p) && !this.animating ? t.aligned + 1 : 0;
       if (t.aligned >= 2) this.end("done");
       return;
     }
-    t.aligned = 0;
+    t.aligned = 0; t.margins = margins;
     if (t.reports >= 6) return this.end("unconverged");
     g.offset = desired;
     this.correction = { scrollSequence: g.scroll_sequence, offset: desired, smooth: t.smooth };
@@ -1279,16 +1278,18 @@ export function vl(el, subject, key, row, o) {
   }).$listPlan = () => ({ arrives: c.sharedSpec() });
   // The keys are read here, so a key's other inputs rerun the update too.
   const rowsFx = effect(() => {
-    const items = subject(), inputs = o.inputs?.() ?? [], idents = [], dups = new Map(), unique = new Set();
+    const items = subject(), inputs = o.inputs?.() ?? [], idents = [], keys = [], dups = new Map(), unique = new Set();
     items.forEach((item, i) => {
-      const [id, d] = collectionKey(key(() => item, () => i), unique);
+      const value = key(() => item, () => i);
+      const [id, d] = collectionKey(value, unique);
       unique.add(id);
       if (d) dups.set(i, d);
       idents.push(id);
+      keys.push(value);
     });
     const bodyChanged = first || !eq(inputs, previousInputs);
     previousInputs = inputs;
-    untracked(() => { c.update(items, [idents, dups], bodyChanged); first = false; c.served = null; });
+    untracked(() => { c.update(items, [idents, keys, dups], bodyChanged); first = false; c.served = null; });
   });
   rowsFx.$listRows = true;
   rowsFx.$listPlan = () => {
@@ -1417,7 +1418,7 @@ Before.push(() => {
 });
 After.push(() => {
   for (const c of Lists.values()) {
-    if (c.bodyDirty) { c.update(c.items, [c.idents, c.dups], true); }
+    if (c.bodyDirty) { c.update(c.items, [c.idents, c.keys, c.dups], true); }
   }
   remount(); release(); wake(); publish();
   Selection?.after();
@@ -1430,6 +1431,7 @@ export function load() {
     useRuntime({ scope, end, untracked });
     Controller = collectionController({ root: document.getElementById("exact-root"), views: Views, report, agent: clock.agent, settled() {} });
     Selection = globalThis.exact.installListSelection({ root: document.getElementById("exact-root"), lists: SelectionLists,
+      rowKey: el => el.$listItemKey ?? null,
       index: (el, key) => SelectionLists.get(el)?.index.pos.get(key) ?? 0xffffffff,
       text: (el, a, b) => listText(SelectionLists.get(el), a, b) });
     Published = "";

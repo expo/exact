@@ -181,12 +181,23 @@ if (process.argv.includes('--stress-url')) {
 // Caltrain's): the starter's two were raised by 29 and 29 B, the video player's by 41 and 46 B and Caltrain's entry
 // by 7 B. RealWorld's two and Caltrain's eager closure measured smaller and do not move, and hello links none. These
 // five moved by the two changes' own difference.
+// A head's node is an empty comment, as a region's anchor is (follows expo/exact#3005; mount.js `hd`: 94 B fewer
+// before compression in an entry that links it), and the page's sheet excepts no `template`, so an entry that names
+// the sheet holds new file names: RealWorld's two were lowered by 44 and 54 B, Caltrain's raised by 23 and 28 B, and
+// the starter's, which links no head and differs in those names alone, by 16 and 10 B. Hello and the video player
+// name no sheet and do not move. These six moved by that change's own difference.
+// The build names the classes that tint a picture and the pictures a rule can fit by their box, so image-pass.js walks
+// no sheet and the entry runs no scan ahead of the first render (refs expo/exact#2652; symbols.rs `Sheet`), and
+// image-pass.js, reorder.js and ts-stream.js read the runtime link where they use a name (expo/exact#3281): the
+// starter's two were lowered by 198 and 197 B, Caltrain's by 213 and 220 B and RealWorld's eager closure, whose
+// symbols chunk holds image-pass.js, by 151 B. RealWorld's entry measured the same, and hello and the video player
+// link none. These five moved by the two changes' own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58522, eager: 72441 },
-  realworld: { target: 45 * 1024, entry: 78961, eager: 101983 },
+  starter: { target: 45 * 1024, entry: 58340, eager: 72254 },
+  realworld: { target: 45 * 1024, entry: 78917, eager: 101778 },
   'video-player': { target: 17 * 1024, entry: 35236, eager: 44073 },
-  caltrain: { target: 25 * 1024, entry: 73680, eager: 111414 },
+  caltrain: { target: 25 * 1024, entry: 73490, eager: 111222 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

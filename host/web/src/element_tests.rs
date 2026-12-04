@@ -589,7 +589,7 @@ fn svg_geometry_attributes_preserve_css_lengths() {
             has_looks: false,
         };
         let mut out = super::SortedMap::new();
-        super::svg_props_of(&|_, _| None, &facts, &mut out, true);
+        super::svg_props_of(&|_, _| None, &facts, &mut out, Some(facts.id));
         assert_eq!(
             out.get("height").map(String::as_str),
             Some(expected),
@@ -639,7 +639,7 @@ fn complex_svg_geometry_attributes_take_the_initial_value() {
                 has_looks: false,
             };
             let mut out = super::SortedMap::new();
-            super::svg_props_of(&|_, _| None, &facts, &mut out, true);
+            super::svg_props_of(&|_, _| None, &facts, &mut out, Some(facts.id));
             assert!(out.get(name).is_none(), "{kind:?}: {length}");
         }
     }
@@ -892,16 +892,84 @@ fn a_frame_grants_its_guest_fullscreen() {
 
 #[test]
 fn an_active_descendant_is_written_as_the_aria_attribute() {
-    for value in ["option-apple", ""] {
-        let out = written(
-            NodeType::TextInput,
-            PropId::AccessibilityActiveDescendant,
-            PropValue::Str(value.into()),
-        );
-        assert_eq!(
-            out.get("aria-activedescendant").map(String::as_str),
-            Some(value)
-        );
+    let set = written(
+        NodeType::TextInput,
+        PropId::AccessibilityActiveDescendant,
+        PropValue::Str("option-apple".into()),
+    );
+    assert_eq!(
+        set.get("aria-activedescendant").map(String::as_str),
+        Some("option-apple")
+    );
+    let empty = written(
+        NodeType::TextInput,
+        PropId::AccessibilityActiveDescendant,
+        PropValue::Str("".into()),
+    );
+    assert_eq!(empty.get("aria-activedescendant"), None);
+}
+
+#[test]
+fn empty_aria_and_field_hints_are_omitted_by_schema_kind() {
+    use exact_kernel::PropKind;
+    let hints = [
+        PropId::Spellcheck,
+        PropId::Autocapitalize,
+        PropId::Autocorrect,
+        PropId::EnterKeyHint,
+        PropId::InputMode,
+    ];
+    let kept = [
+        PropId::AccessibilityInvalid,
+        PropId::AccessibilityControls,
+        PropId::AccessibilityLabelledBy,
+        PropId::AccessibilityLabel,
+        PropId::AccessibilityOrientation,
+        PropId::WritingSuggestions,
+    ];
+    let (mut str_aria, mut bool_aria) = (0, 0);
+    for prop in PropId::ALL {
+        if prop.kind() == PropKind::Str {
+            let sample = written(NodeType::TextInput, prop, PropValue::Str("x".into()));
+            let Some((name, _)) = sample.iter().find(|(_, v)| v.as_str() == "x") else {
+                continue;
+            };
+            if kept.contains(&prop) {
+                assert!(!super::omits_empty(prop, name), "{prop:?} ({name})");
+                assert_eq!(super::attr_value(prop, name, ""), Some(""));
+                let empty = written(NodeType::TextInput, prop, PropValue::Str("".into()));
+                assert_eq!(
+                    empty.get(name.as_str()).map(String::as_str),
+                    Some(""),
+                    "{prop:?} ({name})"
+                );
+            } else if name.starts_with("aria-") || hints.contains(&prop) {
+                str_aria += usize::from(name.starts_with("aria-"));
+                assert!(super::omits_empty(prop, name), "{prop:?} ({name})");
+                assert_eq!(super::attr_value(prop, name, ""), None);
+                assert_eq!(super::attr_value(prop, name, "0"), Some("0"));
+                let empty = written(NodeType::TextInput, prop, PropValue::Str("".into()));
+                assert_eq!(empty.get(name.as_str()), None, "{prop:?} ({name})");
+            }
+        } else if prop.kind() == PropKind::Bool {
+            let sample = written(NodeType::TextInput, prop, PropValue::Bool(false));
+            if let Some((name, _)) = sample.iter().find(|(k, _)| k.starts_with("aria-")) {
+                bool_aria += 1;
+                assert!(!super::omits_empty(prop, name), "{prop:?} ({name})");
+                assert_eq!(sample.get(name.as_str()).map(String::as_str), Some("false"));
+            };
+        }
+    }
+    assert!(str_aria >= 13 && bool_aria >= 6, "{str_aria}/{bool_aria}");
+    let img = written(
+        NodeType::Image,
+        PropId::AccessibilityLabel,
+        PropValue::Str("".into()),
+    );
+    assert_eq!(img.get("alt").map(String::as_str), Some(""));
+    for prop in [PropId::Value, PropId::Placeholder, PropId::Title] {
+        let out = written(NodeType::TextInput, prop, PropValue::Str("".into()));
+        assert!(out.values().any(|v| v.is_empty()), "{prop:?}: {out:?}");
     }
 }
 
@@ -939,4 +1007,21 @@ fn every_attribute_props_of_derives_is_one_data_can_give() {
         }
     }
     assert_eq!(missing, Vec::<String>::new());
+}
+
+#[test]
+fn decoding_prop_projects_valid_words_and_defaults_others_to_async() {
+    for (input, expected) in [
+        ("sync", "sync"),
+        ("auto", "auto"),
+        ("async", "async"),
+        ("bogus", "async"),
+    ] {
+        let out = written(
+            NodeType::Image,
+            PropId::Decoding,
+            PropValue::Str(input.into()),
+        );
+        assert_eq!(out.get("decoding").map(String::as_str), Some(expected));
+    }
 }

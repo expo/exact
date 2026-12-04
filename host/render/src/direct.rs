@@ -78,6 +78,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             };
             let rewrite = runtime_style_of(js);
             let writing = Writing {
+                js_target: true,
                 style: Some(&rewrite),
                 sink: None,
                 prioritize_image: true,
@@ -183,7 +184,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             .and_then(|n| n.props.str(id).map(str::to_owned))
     };
     let ahead = Document {
-        lang: runner.resolved_locale().into(),
+        lang: runner.page_lang().into(),
         dir: runner.direction().into(),
         root: String::new(),
         viewport_fit: first(exact_kernel::PropId::ViewportFit),
@@ -227,6 +228,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             &tree,
             runner,
             Writing {
+                js_target: true,
                 style: Some(&rewrite),
                 sink: Some(&mut sink),
                 prioritize_image: true,

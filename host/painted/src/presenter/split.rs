@@ -703,6 +703,9 @@ impl<D: DataSource> Presenter<D> {
             self.host.navigation.split.weighed = Some((s.clone(), update, covers.clone()));
         }
         let old = self.host.navigation.split.active.clone();
+        if old != next || next.as_ref().is_some_and(|s| s.list_block) {
+            super::owners::preplace_page_routes(self, next.as_ref());
+        }
         let mut changed = old != next;
         if let Some(old) = old
             .as_ref()
@@ -1082,6 +1085,30 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn pane_frame(&self, id: ViewId) -> Option<exact_kernel::Frame> {
         let mut frame = self.host.kernel().node(id)?.frame;
         if let Some(root) = self.pane_root(id) {
+            let column = self.host.navigation.split.active.as_ref()?.column(root)?;
+            frame.x += column.0;
+            frame.y += column.1;
+        }
+        Some(frame)
+    }
+
+    pub(super) fn pane_block(&self, id: ViewId) -> Option<exact_kernel::Frame> {
+        let kernel = self.host.kernel();
+        let pane = self.pane_root(id);
+        let mut frame = kernel.owner_block(id).or_else(|| {
+            let node = kernel.node(id)?;
+            if kernel.owner_layout()
+                && pane.is_none()
+                && kernel.host_block(id).is_none()
+                && node.style.display != exact_kernel::Display::None
+            {
+                if let Some(parent) = node.parent.and_then(|p| kernel.node(p)) {
+                    return Some(parent.frame);
+                }
+            }
+            Some(node.frame)
+        })?;
+        if let Some(root) = pane {
             let column = self.host.navigation.split.active.as_ref()?.column(root)?;
             frame.x += column.0;
             frame.y += column.1;

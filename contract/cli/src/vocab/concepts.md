@@ -290,12 +290,13 @@ component App
   with `navigationSplit="split"`: 840 px and up or across a hinge on the web, and on iOS UIKit's
   split view where UIKit shows both columns: an iPad, in a tab too, and the iPhone Duo open, outside
   a tab (LLP 1127); the Mac, the painted hosts and an iPad outside a tab split such a list unasked,
-  and `"none"` pushes everywhere. The first route's rows push (a `link`, or a `press` that writes
-  the router) and draw the `forward-chevron`; a chevron on a row that only selects is decoration. On
-  iOS and the web a narrow window pushes, unless a hinge divides it on the web; the Mac splits at any
-  width. A row pressed while a detail shows pushes another; to swap the detail instead, `open`
-  replaces when one shows: `nav = top(nav).name == "recipe" ? replace(nav, path("recipe", name)) :
-  push(nav, path("recipe", name))`.
+  an iPad unless the list is written as a grid of columns (`contract vocab navigationSplit` says
+  what one is), and `"none"` pushes everywhere. The first route's rows push (a `link`, or a `press`
+  that writes the router) and draw the `forward-chevron`; a chevron on a row that only selects is
+  decoration. On iOS and the web a narrow window pushes, unless a hinge divides it on the web; the
+  Mac splits at any width. A row pressed while a detail shows pushes another; to swap the detail
+  instead, `open` replaces when one shows: `nav = top(nav).name == "recipe" ? replace(nav,
+  path("recipe", name)) : push(nav, path("recipe", name))`.
 - The chevron is the row's last child with no colour or size of yours: UIKit's grey
   disclosure. A row that wraps (`flex-wrap`) at large text sizes wraps its parts in a `row
   flex=1 min-width=0 flex-wrap="wrap"` and leaves the chevron after it, at the trailing edge.
@@ -806,6 +807,7 @@ component App
 ```
 
 - `case _` and `default` are `else`; one `match` takes an option or a value, never both.
+- In an action, a `case` arm may be empty (doing nothing while counting toward exhaustiveness); `else` needs a body.
 
 ## for: one node per item
 names: each, forEach, v-for, list-render, index
@@ -2109,11 +2111,13 @@ More: docs/recipes/rest-backend.md
 ## rtl: an app in Arabic, Hebrew, Persian or Urdu (right to left)
 names: right-to-left, RTL, dir, bidi, I18nManager, isRTL, forceRTL, writing-direction, layout-direction
 
-An app's direction comes from the strings table it shows (LLP 1060): with `strings/ur.json`
-shown, the web's document is `lang="ur" dir="rtl"`, and a native host lays out and reads aloud
-right to left, so rows and alignment mirror with no `direction` written. The table shown is the
-one for the person's language, else the base. The base is `en` unless app.json names another,
-so an app only in Urdu says:
+An app's direction comes from the strings table it shows (LLP 1060), except on hosts that fix
+their process layout direction at launch (such as macOS, where a left-to-right Mac process keeps
+rows and alignment left to right): with `strings/ur.json` shown, the web's document is
+`lang="ur" dir="rtl"`, and native hosts without a fixed launch direction lay out right to left so
+rows and alignment mirror with no `direction` written, while reading aloud uses the table's
+language. The table shown is the one for the person's language, else the base. The base is `en`
+unless app.json names another, so an app only in Urdu says:
 
 ```json
 { "strings": { "base": "ur" } }
@@ -2121,7 +2125,11 @@ so an app only in Urdu says:
 
 `strings/ur.json` then holds every key a `t("key")` reads, as `{"title": "سلام"}`. Without
 that line, a build with no `strings/en.json` is refused (`strings-base-missing`). On the web the
-agent's `state` shows the page's as `language {"lang":"ur","dir":"rtl"}`.
+agent's `state` shows the page's as `language {"lang":"ur","dir":"rtl"}`. To read the page's
+writing direction or language in a component, declare `dir` (`"ltr"` | `"rtl"`) and `lang` on an
+`exactPage()` resource (`exactPage().dir`, `exactPage().lang`); on hosts that fix their process
+direction at launch (such as macOS), `exactPage().dir` reflects the process direction over the
+table's.
 
 `direction="rtl"` is CSS's, for one box: it mirrors that box's content and leaves the page's
 `lang` and `dir` alone. Use it for a run that reads against the page, as `direction="ltr"` on a

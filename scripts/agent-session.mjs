@@ -47,6 +47,23 @@ const CLOCK_STEP_MS = 1000,
   CLOCK_BUDGET_MS = 3000,
   CLOCK_SPAN_MS = 600_000,
   REAL_STEP_MS = 50;
+/** Scope `reply.nonFinite` after deleting top-level field `dropped`, omitting it when nothing kept was replaced. */
+function scopeNonFinite(reply, dropped) {
+  const nf = reply?.nonFinite;
+  if (!nf || !Array.isArray(nf.paths)) return;
+  const kept = nf.paths.filter(p => Array.isArray(p) && p[0] !== dropped);
+  let more = Number.isInteger(nf.more) && nf.more > 0 ? nf.more : 0;
+  let counts;
+  if (nf.counts && typeof nf.counts === 'object' && !Array.isArray(nf.counts)) {
+    counts = Object.fromEntries(
+      Object.entries(nf.counts).filter(([k, n]) => k !== dropped && Number.isInteger(n) && n > 0),
+    );
+    more = Math.max(0, Object.values(counts).reduce((a, b) => a + b, 0) - kept.length);
+  }
+  if (!kept.length && more === 0) delete reply.nonFinite;
+  else reply.nonFinite = { ...nf, paths: kept, more, ...(counts ? { counts } : {}) };
+}
+
 /** The next step of a split clock: aimed at CLOCK_BUDGET_MS of wall clock from the last step's cost, growing at most
  * 4x and never past CLOCK_SPAN_MS of world time. */
 export const clockSpan = (span, elapsedMs) =>
@@ -546,6 +563,7 @@ export async function open({
         if (reply.node) sourceMaps.attach(reply.node);
         withRegions(reply.env);
         delete reply.nodes;
+        scopeNonFinite(reply, 'nodes');
         // the answer is the target (its box: node.space.viewport); every view's box beside it let an assertion over
         // `nodes` pass whatever the target was (Depot)
         return reply;
@@ -968,6 +986,17 @@ export async function open({
       if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
       return carrier.fold(degrees, angle => s.landed({ degrees: angle, carrier: host }));
     },
+    async keyboardHeight(points) {
+      if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
+      if (points === null || points === 'clear') return s.landed(await s.op({ op: 'keyboard', clear: true }));
+      if (typeof points !== 'number' || !Number.isFinite(points) || points < 0)
+        throw new MalformedOperation('keyboard height takes a finite number of logical points from 0 up, or clear');
+      return s.landed(await s.op({ op: 'keyboard', height: points }));
+    },
+    async awaitKeyboard(overlap) {
+      if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
+      return s.landed(await s.op({ op: 'keyboard', await: overlap ? 'overlap' : 'no-overlap' }));
+    },
     background(ms) {
       if (!Number.isInteger(ms) || ms < 0 || ms > 2147483647) throw new MalformedOperation('background takes a whole number of milliseconds from 0 through 2147483647');
       if (!carrier.background) throw new Error('background needs the iOS simulator or a connected iPhone');
@@ -981,7 +1010,7 @@ export async function open({
   if (attach !== undefined) {
     const refuse = (op, why) => async () => { throw new Error(`${op}: ${why}`); };
     const withheld = (op) => refuse(op, carrier.host === 'web' ? 'unsupported: an attached tab is read, not driven' : 'unsupported: an attached session\'s input is a plain tap, a text entry and a declared tool\'s call, once the person allows it');
-    for (const [method, op] of [['pointer', 'tap'], ['prefer', 'prefer'], ['resize', 'resize'], ['closeWindow', 'close'], ['back', 'back'], ['background', 'background']]) s[method] = withheld(op);
+    for (const [method, op] of [['pointer', 'tap'], ['prefer', 'prefer'], ['resize', 'resize'], ['closeWindow', 'close'], ['back', 'back'], ['background', 'background'], ['keyboardHeight', 'keyboard'], ['awaitKeyboard', 'await']]) s[method] = withheld(op);
     Object.assign(s, carrier.input);
     s.clock = (spec = 'settle') => attachedClock(s, spec);
     s.film = refuse('screenshot', 'film of an attached app is not built yet: it would sample the wall clock (LLP 1012.000 D3)');

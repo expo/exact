@@ -600,6 +600,7 @@ pub(crate) fn graph_base(
     src: &str,
     app_root: &Path,
     frame: Option<&Path>,
+    image_paths: impl FnOnce(&File) -> Vec<String>,
 ) -> GraphBase {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut loader = Loader::new(app_root, path, root_key.clone(), src, &root_key);
@@ -628,9 +629,7 @@ pub(crate) fn graph_base(
         Err(all) => all,
         Ok(()) if loader.refused.errors.is_empty() => loader
             .scope()
-            .map(|(file, _)| {
-                images = contract_lower::image_svg_paths(&file);
-            })
+            .map(|(file, _)| images = image_paths(&file))
             .err()
             .unwrap_or_default(),
         Ok(()) => Vec::new(),
@@ -1294,6 +1293,7 @@ impl Loader<'_> {
             names.names.extend(from.names);
             names.sources.extend(from.sources);
             names.written.extend(from.written);
+            names.margin_values.extend(from.margin_values);
         }
         let faces = |font: &contract_syntax::FontDecl| {
             let mut faces: Vec<_> = font

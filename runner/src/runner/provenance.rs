@@ -809,9 +809,9 @@ impl<D: DataSource> Runner<D> {
                 // the boot showed keeps the boot's; a peer's change to the
                 // store leaves none.
                 if let (true, Some(peer)) = (o.reasking, o.activating) {
-                    let own = (asked.iter().chain(waiting.iter())).map(|c| c.independent);
+                    let mut own = asked.iter().chain(waiting.iter());
                     let traced = match asked.is_some() || waiting.is_some() {
-                        true => own.fold(true, |a, b| a && b),
+                        true => own.all(|c| c.independent),
                         false => o.boot_asked.contains(&i),
                     };
                     cause.independent = traced && !peer;
@@ -1129,9 +1129,8 @@ impl<D: DataSource> Runner<D> {
     /// every request in flight and every handler running, with all their
     /// causes; none when nothing is in flight. It holds no press record.
     pub(in crate::runner) fn data_cause(&self) -> Cause {
-        // (a re-ask's wait runs nothing, `overrun.rs`)
         let tickets = (self.pending.iter())
-            .filter(|p| p.reask_at.is_none())
+            .filter(|p| !p.unsent())
             .map(|p| self.ticket_cause(p.ticket));
         let folded = (self.origins.current.into_iter())
             .chain(tickets)

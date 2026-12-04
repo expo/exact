@@ -268,13 +268,13 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// After any restore, or a request let go outside a commit: the source
-    /// hears what is really in flight (a re-ask's wait is not, `overrun.rs`).
+    /// hears which sent requests are still in flight.
     pub(super) fn hear_forgotten(&mut self) {
         if std::mem::take(&mut self.forgot) {
             let in_flight: Vec<InFlight<'_>> = self
                 .pending
                 .iter()
-                .filter(|p| p.reask_at.is_none())
+                .filter(|p| !p.unsent())
                 .map(PendingReq::source_flight)
                 .collect();
             self.data.forgotten(&self.store, &in_flight);
@@ -436,7 +436,28 @@ impl<D: DataSource> Runner<D> {
         frames: &[Frame],
         edit: Option<field::InputEdit>,
     ) -> Result<CommitReceipt, RunnerError> {
-        let outcome = self.action_outcome(action, &args, frames)?;
+        if let Some(router) = self.router.as_deref() {
+            router.clear_tab_back_returns();
+        }
+        let mut outcome = match self.action_outcome(action, &args, frames) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if let Some(router) = self.router.as_deref_mut() {
+                    router.take_tab_back(None);
+                }
+                return Err(error);
+            }
+        };
+        if let Some(router) = self.router.as_deref_mut() {
+            let slot = router.slot().0;
+            if let Some((_, value)) = outcome.writes.iter_mut().rev().find(|(s, _)| *s == slot) {
+                if let Some(selection) = router.take_tab_back(Some(value)) {
+                    *value = selection;
+                }
+            } else {
+                router.take_tab_back(None);
+            }
+        }
         self.commit_outcome(outcome, frames, edit)
     }
 

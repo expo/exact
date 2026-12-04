@@ -429,7 +429,7 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
         };
         return Ok(Outcome::Message(exact_runner::Message {
             event,
-            id,
+            id: id.into_boxed_str(),
             data,
             coalesced: r.u32().map_err(error)?,
             protocol: r.string().map_err(error)?.into(),
@@ -1051,6 +1051,7 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
 pub struct Session<D> {
     data: D,
     output: Vec<u8>,
+    recorders: Option<Box<dyn core::any::Any + Send + Sync>>,
 }
 impl<D: DataSource> Session<D> {
     /// Construct one data source for one host session.
@@ -1058,6 +1059,7 @@ impl<D: DataSource> Session<D> {
         Self {
             data,
             output: Vec::new(),
+            recorders: None,
         }
     }
     /// Borrow the last output until the next dispatch.

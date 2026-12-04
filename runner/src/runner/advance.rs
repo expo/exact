@@ -11,6 +11,19 @@ mod held_fetches;
 mod inputs;
 pub(in crate::runner) mod stream_fixtures;
 
+/// Navigation a native host delivers to the root at the input's time.
+pub enum NativeNavigation {
+    /// Forward to the nearest location Back left.
+    Forward(ViewId),
+    /// Android Back from another declared tab's root to the first declared tab.
+    BackToFirstTab {
+        /// The navigation root that can receive `navigate`.
+        root: ViewId,
+        /// The selected visit when Back arrived.
+        from: u64,
+    },
+}
+
 /// Which due work [`Runner::land_due`] runs with the clock unmoved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DueMode {
@@ -59,6 +72,7 @@ pub struct Advanced {
 #[derive(Default)]
 pub(super) struct Clock {
     pub(super) deadline: std::cell::RefCell<super::gates::Deadline>,
+    pub(super) work_revision: u64,
     /// The host presents frames: frame tasks fire only at `frame` (LLP 1073 D4)
     pub(super) presenting: bool,
     pub(super) native_timers: bool,
@@ -123,10 +137,10 @@ impl<D: DataSource> Runner<D> {
         self.hold_event(view, event, now_ms)
     }
 
-    /// Native Forward at the host's time, as [`Runner::dispatch_at`] runs
-    /// an event.
-    pub fn host_forward_at(&mut self, root: ViewId, now_ms: f64) -> Advanced {
-        self.hold_forward(root, now_ms)
+    /// A native navigation input at the host's time, after work due by its
+    /// arrival, as [`Runner::dispatch_at`] runs an event.
+    pub fn host_navigation_at(&mut self, input: NativeNavigation, now_ms: f64) -> Advanced {
+        self.hold_navigation(input, now_ms)
     }
 
     /// Move the clock to `now_ms`, firing every timer due, in order, each at
@@ -140,6 +154,11 @@ impl<D: DataSource> Runner<D> {
     /// live one is [`Runner::set_live_clock`]'s.
     pub fn advance_timed(&mut self, now_ms: f64) -> Advanced {
         self.advance_within(self.seek_cutoff(now_ms), false, true)
+    }
+
+    /// Changes when a firing is consumed or a commit starts, even if it leaves no receipt.
+    pub fn work_revision(&self) -> u64 {
+        self.clock.work_revision
     }
 
     /// Give the runner the host's live clock, or `None` (the default) for a
@@ -187,6 +206,7 @@ impl<D: DataSource> Runner<D> {
 
     /// Before a commit: sample the clock, and keep when it started.
     pub(super) fn start_commit(&mut self) {
+        self.clock.work_revision = self.clock.work_revision.wrapping_add(1);
         self.sample();
         if self.clock.admitting {
             self.clock.instant = Some(self.now_ms);

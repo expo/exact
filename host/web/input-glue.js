@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers, cleanURL } from './navigation.js';
 import { dragEvent } from './drag-in.js';
 import { performShortcut, replayShortcuts } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -188,7 +188,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     const press = a.exactHandlers?.includes("press");
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
       || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) event.stopPropagation(); return; }
-    const shown = navigation.entry?.url ?? location.pathname + location.search, href = a.getAttribute("href") ?? "";
+    const shown = navigation.entry?.url ?? location.pathname + location.search, href = cleanURL(a.getAttribute("href") ?? "");
     const url = new URL(href[0] === "#" ? shown.split("#")[0] + href : a.href, location.href), to = url.pathname + url.search, here = navigation.entry ? navigation.samePage(to) : to === shown.split("#")[0];
     // (A JS-target page with no GPU surface writes nothing in: its route table is its own.)
     const { wasm, writeIn = () => 0, navigate, go } = globalThis.exact;
@@ -1295,7 +1295,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       // Studio diary R22, R3, R19, R17: a `contextmenu` with its point (10),
       // `dblclick` (11), a `wheel` (37, its record; a prevented one does not
       // scroll), what a drag drops (38: its files, each minted a `doc:` handle,
-      // documents-glue.js, its text and its link, drag-in.js), a drag's enter and leave (55, 56, documents-glue.js
+      // documents-glue.js, its text and its link, drag-in.js), a drag's enter (55, documents-glue.js
       // `hearDrags`) and the window's `beforeunload` (36), as the JS target's
       // rt.js and files.js hear them. `fire(kind, line)` dispatches.
       mouse(el, kind, e, fire) {
@@ -1303,8 +1303,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         if (kind === "beforeunload") return el.isConnected && fire(36, "");
         if (el.matches(":disabled") || inertAncestor(el)) return;
         if (kind === "wheel") return e.exactStopped || fire(37, `${pointerLine(el, e).split(",").slice(0, 2)},${e.deltaX},${e.deltaY},${e.deltaMode},${modifiers(e)}`);
-        // A node gone, or made inert or disabled while a drop's files were read, takes nothing
-        const live = () => el.isConnected && !retiredViews.has(el) && !el.matches(":disabled") && !inertAncestor(el);
+        const live = () => el.isConnected && !retiredViews.has(el);
         if (dragEvent(kind, el, e, { fire, line: dragLine, live, track, glue: documents, say: log })) return;
         // A field keeps the browser's own double-click, and a text field its edit menu (navigation.js `editMenu`); a control's input has no edit menu, so its node's `contextmenu` runs.
         if (kind === "contextmenu" ? editMenu(e.target) : e.target.closest("input,textarea,[contenteditable]")) return;

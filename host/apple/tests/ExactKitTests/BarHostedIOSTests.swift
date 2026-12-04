@@ -25,11 +25,13 @@ final class BarHostedIOSTests: XCTestCase {
     /// A route whose header holds a level-2 heading "Log" (id 3) and then
     /// `rest`, created as given; `kids` are the header's children after the
     /// heading, `more` any further `children` ops.
-    private func route(_ rest: [[String: Any]], kids: [Int], more: [[String: Any]] = [], header: [Int]? = nil) -> Presenter {
+    private func route(_ rest: [[String: Any]], kids: [Int], more: [[String: Any]] = [], header: [Int]? = nil,
+                       faces: [UInt32: ButtonFace] = [:]) -> Presenter {
         // A session's presenter: a face's texts are set by its text engine.
         let session = ExactApp.shared.makeSession(label: "hosted-\(UUID().uuidString)")
         sessions.append(session)
         let p = session.presenter
+        if !faces.isEmpty { p.buttonFace = { faces[$0] ?? ButtonFace() } }
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
         p.viewport.frame = window.bounds
         window.addSubview(p.viewport)
@@ -258,6 +260,23 @@ final class BarHostedIOSTests: XCTestCase {
         for item in shape.trailing { XCTAssertEqual(Array(item.tint?.first?.prefix(3) ?? []), [255, 0, 0], "item \(item.id)") }
     }
 
+    /// A native button's face is its title and symbol: a `color` written on
+    /// the title is the item's tint where the symbol has none, over the
+    /// button's own.
+    func testANativeButtonsTitleColourTintsItsUncolouredSymbol() throws {
+        var face = ButtonFace()
+        face.title = "Stop"
+        face.symbol = "stop"
+        face.rows.title["text_color"] = .array([.number(255), .number(0), .number(0), .number(255)])
+        face.rows.title["written"] = .array([.string("text_color")])
+        let blue: [String: Any] = ["text_color": [0, 0, 255, 255], "written": ["text_color"]]
+        let p = route([["op": "create", "id": 4, "kind": "control", "props": ["type": "button"],
+                        "handlers": ["press"], "style": blue]], kids: [4], faces: [4: face])
+        let item = try XCTUnwrap(try bar(p).trailing.first { $0.id == 4 })
+        XCTAssertEqual(item.symbol, "stop")
+        XCTAssertEqual(Array(item.tint?.first?.prefix(3) ?? []), [255, 0, 0])
+    }
+
     /// A title wrapper that opts out after the bar lifted its readout keeps
     /// the readout in the page with it: the opt-out is read in the authored
     /// tree.
@@ -275,6 +294,68 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertEqual(second.authored.map(\.id), [8])
         XCTAssertTrue(second.hosted.isEmpty, "kept in the page with its wrapper")
         XCTAssertTrue(second.trailing.isEmpty)
+    }
+
+    func testAKeptSearchFieldLeavesTheBarToTheNextField() throws {
+        let p = route([
+            ["op": "create", "id": 4, "kind": "input", "props": ["type": "search"],
+             "style": ["appearance": "none", "written": ["appearance"]]],
+            ["op": "create", "id": 5, "kind": "input", "props": ["type": "search"]],
+        ], kids: [4, 5])
+        let shape = try bar(p)
+        XCTAssertEqual(shape.search?.id, 5)
+        XCTAssertEqual(shape.authored.map(\.id), [4])
+
+        let c = RouteController(try XCTUnwrap(p.views[1]))
+        let nav = UINavigationController(rootViewController: c)
+        c.host = p.navigationHost
+        p.navigationHost.registerStack(nav)
+        p.navigationHost.prepareRoutes([c], in: nav)
+        let search = try XCTUnwrap(c.search)
+        XCTAssertTrue(c.navigationItem.searchController === search.controller)
+        XCTAssertEqual(search.field?.id, 5)
+    }
+
+    func testAKeptTablistLeavesTheBarToTheNextTablist() throws {
+        func tab(_ id: Int, _ title: String) -> [String: Any] {
+            ["op": "create", "id": id, "kind": "button", "props": ["accessibilityRole": "tab", "text": title],
+             "handlers": ["press"]]
+        }
+        let p = route([
+            ["op": "create", "id": 4, "kind": "view", "props": ["accessibilityRole": "tablist"],
+             "style": ["appearance": "none", "written": ["appearance"]]],
+            ["op": "create", "id": 5, "kind": "view", "props": ["accessibilityRole": "tablist"]],
+            tab(6, "All"), tab(7, "Unread"),
+        ], kids: [4, 5], more: [["op": "children", "id": 5, "ids": [6, 7]]])
+        let shape = try bar(p)
+        XCTAssertEqual(shape.segments?.id, 5)
+        XCTAssertEqual(shape.authored.map(\.id), [4])
+        XCTAssertTrue(shape.placed.contains { $0.id == 5 })
+    }
+
+    /// What `display: none` hides keeps no part of its header: an element its author keeps, hidden so or in a
+    /// box hidden so, leaves the bar the header whole.
+    func testAKeptElementDisplayNoneHidesKeepsNoPartOfTheHeader() throws {
+        let kept: [String: Any] = ["appearance": "none", "written": ["appearance"]]
+        let p = route([["op": "create", "id": 4, "kind": "view", "style": ["display": "none"]], text(5, "Draft", style: kept)],
+                      kids: [4], more: [["op": "children", "id": 4, "ids": [5]]])
+        let c = RouteController(try XCTUnwrap(p.views[1])), nav = UINavigationController(rootViewController: c)
+        c.host = p.navigationHost
+        p.navigationHost.registerStack(nav)
+        func display(_ box: String, _ element: String) {
+            p.apply(wireBatch([["op": "style", "id": 4, "style": ["display": box]],
+                               ["op": "style", "id": 5, "style": kept.merging(["display": element]) { $1 }]]))
+            p.navigationHost.prepareRoutes([c], in: nav)
+        }
+        p.navigationHost.prepareRoutes([c], in: nav)
+        XCTAssertEqual(try bar(p).authored.map(\.id), [], "in a box `display: none` hides")
+        XCTAssertTrue(c.lifted === p.views[2], "the bar takes the header whole")
+        display("block", "none")
+        XCTAssertEqual(try bar(p).authored.map(\.id), [], "itself `display: none`")
+        XCTAssertTrue(c.lifted === p.views[2], "the bar takes the header whole")
+        display("block", "block")
+        XCTAssertEqual(try bar(p).authored.map(\.id), [5], "shown, it is kept")
+        XCTAssertNil(c.lifted, "and its header stays in the page")
     }
 
     /// The item holds the readout's own view, lifted out of the header; the
@@ -918,11 +999,15 @@ final class BarHostedIOSTests: XCTestCase {
         waitFor("the bar is laid out") { ready.isDescendant(of: nav.navigationBar) && !ready.bounds.isEmpty }
         p.press(try node("show-updating", in: p).id)
         waitFor("the readout has its item") { self.shown("updating", on: home) != nil }
-        let view = try XCTUnwrap(item("updating", on: home).customView as? HostedItemView)
-        waitFor("UIKit lays the readout out at its whole width") {
-            view.isDescendant(of: nav.navigationBar) && view.size.width > 0 && abs(view.bounds.width - view.size.width) < 0.5
+        let view = try XCTUnwrap(item("updating", on: home).customView as? HostedItemView), bar = nav.navigationBar
+        // UIKit brings a new item in enlarged and then draws it at its own size, a hand-built item too. In a 402 pt
+        // bar the 97.7 pt readout starts 117.2 pt wide at x 298.8 on iOS 26.5, past the bar's edge, and is its own
+        // width 0.16 s later; on iOS 27.0 it starts 113.7 pt wide at x 280.3, inside the bar.
+        waitFor("UIKit brings the readout in at its whole width") {
+            view.isDescendant(of: bar) && view.size.width > 0 && abs(view.bounds.width - view.size.width) < 0.5
+                && abs(view.convert(view.bounds, to: bar).width - view.size.width) < 0.5
         }
-        let slot = try XCTUnwrap(view.superview), bar = nav.navigationBar
+        let slot = try XCTUnwrap(view.superview)
         XCTAssertTrue(slot.bounds.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.stand.frame, to: slot)), "drawn inside its item")
         let safe = bar.bounds.inset(by: UIEdgeInsets(top: 0, left: bar.safeAreaInsets.left, bottom: 0, right: bar.safeAreaInsets.right))
         XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.stand.frame, to: bar)), "and inside the bar's safe area")
@@ -1007,7 +1092,7 @@ final class BarHostedIOSTests: XCTestCase {
     /// What a link item and a readout do (LLP 1141.004 D1, D3): a link is
     /// UIKit's item and follows its `href` under the agent's tap and under a
     /// tap on the item; a readout is hosted, its entry in UIKit's overflow
-    /// menu its name, dimmed. On History a native button's `color` is its
+    /// menu its name, dimmed. On History a native button's own `color` is its
     /// item's tint, and a filled button of one compiled text is UIKit's item.
     /// On About a readout's unsaid colour is the label's in the bar's traits:
     /// in a light bar over a dark window, the words of a readout under a
@@ -1032,10 +1117,10 @@ final class BarHostedIOSTests: XCTestCase {
         let history = try XCTUnwrap(nav.topViewController)
         let stop = try item("stop", on: history)
         XCTAssertNotNil(stop.image)
-        let red = try XCTUnwrap(stop.tintColor, "the title's colour").resolvedColor(with: history.traitCollection)
+        let red = try XCTUnwrap(stop.tintColor, "the button's colour is its item's tint").resolvedColor(with: history.traitCollection)
         var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
         red.getRed(&r, green: &g, blue: &b, alpha: &a)
-        XCTAssertTrue(r > 0.8 && g < 0.4 && b < 0.4, "system red, not the bar's tint: \(red)")
+        XCTAssertTrue(r > 0.8 && g < 0.4 && b < 0.4, "the button writes system red: \(red)")
         XCTAssertNil(try item("note-button", on: history).customView, "UIKit's own item")
         try XCTUnwrap(item("about-link", on: history).target as? BarPress).press()
         until("a tap on the item followed the link") { nav.viewControllers.count == 3 }

@@ -46,8 +46,7 @@ impl<D: DataSource> Host<D> {
         let continuing = admitted.continuing;
         let mut out = self.advanced(admitted.advanced);
         if continuing {
-            out.pop();
-            out.push_str(",\"waitContinue\":true}");
+            crate::batch::mark_wait_continue(&mut out);
         }
         out
     }
@@ -123,7 +122,10 @@ impl<D: DataSource> Host<D> {
         let motion = self.motion_onto(&mut batch);
         let out = batch.finish(deadline, motion, self.runner.now_ms(), error);
         if let Some(key) = key {
-            self.quiet_collection = Some((key, out.clone()));
+            let bin = (out == crate::batch::BIN_MARKER)
+                .then(crate::batch::peek_binary_wire)
+                .flatten();
+            self.quiet_collection = Some((key, out.clone(), bin));
         }
         out
     }
@@ -172,6 +174,9 @@ impl<D: DataSource> Host<D> {
         // These geometry rows will be withheld. Force a settled retry to
         // publish them even if the kernel's last guessed boxes compare equal.
         self.layout_withheld = true;
+        if !self.flat.hits.is_empty() {
+            self.flat.dirty_hits_all = true;
+        }
         for (_, published) in self.flat.hits.values_mut() {
             *published = false;
         }
@@ -731,11 +736,21 @@ impl<D: DataSource> Host<D> {
                 return Ok(());
             }
             self.collection_heads = Some(heads);
+            if batch.is_binary() {
+                let snaps = self.runner.collections();
+                if self.collections_last.as_ref() != Some(&snaps) {
+                    batch.collections_bin(&snaps);
+                    self.collections_last = Some(snaps);
+                    self.collections_json.clear();
+                }
+                return Ok(());
+            }
             self.runner.collections_json()
         };
         if collections != self.collections_json {
             batch.collections("items", &collections);
             self.collections_json = collections;
+            self.collections_last = None;
         }
         Ok(())
     }
@@ -885,8 +900,8 @@ pub(super) fn published_content_box(
     let (left, top, right, bottom) = kernel.resolved_padding(node.key).unwrap_or_default();
     let button = exact_kernel::ControlKind::of(node.node_type, node.props)
         == Some(exact_kernel::ControlKind::Button);
-    // A list's row inset is a side the host places the title by too (LLP 1138).
-    let row = button && kernel.takes_row_inset(node.key);
+    // A list's row inset (LLP 1138) and a Mac menu row's (LLP 1021 D4) are sides the host places the title by too.
+    let row = button && (kernel.takes_row_inset(node.key) || kernel.takes_mac_menu_inset(node.key));
     let side = |id: exact_kernel::StyleId, value: f32, inset: bool| {
         (!button || node.style.mask.has(id) || inset).then_some(value)
     };

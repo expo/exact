@@ -194,13 +194,13 @@ extension Agent {
         }
         let keyboardContainer = presenter.keyboardContainer
         let keyboardTop = keyboardContainer.flatMap { presenter.keyboardGuideTop(in: $0) }
-        var keyboard: [String: Any] = ["visible": keyboardTop != nil, "overlap": Agent.r2(presenter.keyboardInset),
+        var keyboard: [String: Any] = ["visible": keyboardTop != nil, "overlap": Agent.r2(session.keyboardGeometry.effectiveOverlap(host: presenter.keyboardInset)),
                                        "policy": presenter.keyboardPolicy, "interactive": presenter.interactiveKeyboardDrag]
         if let top = keyboardTop, let container = keyboardContainer {
             keyboard["top"] = Agent.r2(vp.convert(CGPoint(x: 0, y: top), from: container).y - vp.pageOrigin.y)
         }
         #if !os(tvOS)
-        if let view = presenter.session?.view, view.hasKeyboardGuide { keyboard["guide"] = Agent.r2(view.keyboardLayoutGuide.layoutFrame.minY) }
+        if let view = presenter.session?.view, view.hasKeyboardGuide { keyboard["guide"] = Agent.r2(view.keyboardGuideFrame.minY) }
         if let window = vp.window, let sample = KeyboardSampleIOS.existing(in: window)?.sample {
             keyboard["frame"] = AgreementReport.rect(sample.frame)
             keyboard["visible"] = true

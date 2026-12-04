@@ -1,5 +1,6 @@
 //! Immutable plan indexing and each runner's evaluated binding values.
 use super::*;
+use exact_plan::EventKind;
 
 type SiteParent = (Option<NodesId>, Option<ArmsId>);
 
@@ -56,6 +57,8 @@ pub(crate) struct SiteData {
     /// Whether each plan node handles `EventKind::Intersect`; empty when no
     /// handler in the plan does.
     intersect_nodes: Vec<bool>,
+    /// Like `intersect_nodes`, for `EventKind::Resize`.
+    resize_nodes: Vec<bool>,
 }
 
 impl SiteData {
@@ -209,15 +212,14 @@ impl SiteIndex {
             .collect();
         let mut fast_progs: Vec<vm::FastProg> = Vec::new();
         let mut binding_fast_prog: Vec<u32> = Vec::with_capacity(plan.bindings.len());
-        let mut compiled_by_code: std::collections::HashMap<(u32, u32), u32> =
-            std::collections::HashMap::new();
+        let mut compiled_by_code = std::collections::HashMap::new();
         let mut total_fast_ops: usize = 0;
         for (b, p) in plan.bindings.iter().zip(&projections) {
             if !matches!(p, vm::Prepared::General) {
                 binding_fast_prog.push(u32::MAX);
                 continue;
             }
-            let key = (b.expr.offset, b.expr.len);
+            let key = b.expr;
             let idx = if let Some(&cached) = compiled_by_code.get(&key) {
                 cached
             } else {
@@ -238,23 +240,6 @@ impl SiteIndex {
             };
             binding_fast_prog.push(idx);
         }
-        let has_intersect = plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Intersect);
-        let intersect_nodes: Vec<bool> = if has_intersect {
-            plan.nodes
-                .iter()
-                .map(|n| {
-                    n.handlers
-                        .iter()
-                        .any(|h| plan.handler(h).event == exact_plan::EventKind::Intersect)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        debug_assert!(intersect_nodes.is_empty() || intersect_nodes.len() == plan.nodes.len());
         let mut index = Self {
             data: std::sync::Arc::new(SiteData {
                 groups,
@@ -273,7 +258,8 @@ impl SiteIndex {
                 dynamic_bindings: Vec::new(),
                 node_dynamic: Vec::new(),
                 varying_type,
-                intersect_nodes,
+                intersect_nodes: observer_sites(plan, EventKind::Intersect),
+                resize_nodes: observer_sites(plan, EventKind::Resize),
             }),
             keyframes: bridge::keyframes(plan),
             resolve_keyframes: keyframes,
@@ -393,11 +379,15 @@ impl SiteIndex {
 
     /// Whether site `node` handles `EventKind::Intersect`.
     pub(crate) fn has_intersect(&self, node: NodesId) -> bool {
-        if self.data.intersect_nodes.is_empty() {
-            return false;
-        }
-        debug_assert!((node.0 as usize) < self.data.intersect_nodes.len());
-        self.data.intersect_nodes[node.0 as usize]
+        !self.data.intersect_nodes.is_empty() && self.data.intersect_nodes[node.0 as usize]
+    }
+
+    pub(crate) fn has_resize_handlers(&self) -> bool {
+        !self.data.resize_nodes.is_empty()
+    }
+
+    pub(crate) fn has_resize(&self, node: NodesId) -> bool {
+        self.has_resize_handlers() && self.data.resize_nodes[node.0 as usize]
     }
 
     pub(super) fn children(&self, parent: Option<NodesId>, arm: Option<ArmsId>) -> &[(u32, Site)] {
@@ -406,6 +396,16 @@ impl SiteIndex {
             .binary_search_by_key(&(parent, arm), |(key, _)| *key)
             .map_or(&[], |i| &self.data.sites[self.data.groups[i].1.clone()])
     }
+}
+
+fn observer_sites(plan: &Plan, event: EventKind) -> Vec<bool> {
+    if !plan.handlers.iter().any(|h| h.event == event) {
+        return Vec::new();
+    }
+    plan.nodes
+        .iter()
+        .map(|n| n.handlers.iter().any(|h| plan.handler(h).event == event))
+        .collect()
 }
 
 #[cfg(test)]

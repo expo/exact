@@ -58,7 +58,12 @@ fn within(kernel: &Kernel, node: ViewId, ancestor: ViewId) -> bool {
 /// it holds a search field or a tablist (which stay in the page under the
 /// bar), every part of it that holds neither.
 fn lifted(kernel: &Kernel, shape: &HeaderShape<ViewId>) -> Vec<ViewId> {
-    let kept: Vec<ViewId> = shape.search.into_iter().chain(shape.segments).collect();
+    let kept: Vec<ViewId> = shape
+        .search
+        .into_iter()
+        .chain(shape.segments)
+        .chain(shape.kept.iter().copied())
+        .collect();
     covered(kernel, shape.header, &kept)
 }
 
@@ -141,6 +146,7 @@ impl<D: DataSource> Host<D> {
         if room.is_none() {
             self.navigation.bars.sheet_top_insets.clear();
         }
+        self.safe_area.owner_snapshot = None;
         match self.project_bars() {
             true => self.layout().map(|_| true),
             false => Ok(false),
@@ -149,19 +155,19 @@ impl<D: DataSource> Host<D> {
 
     /// Update each open modal sheet's top status-bar overlap for
     /// `navigationFullSizeContent="true"` (LLP 1115.001 D10) and re-project
-    /// bars when any sheet's overlap changed.
+    /// bars when any sheet's overlap changed; whether a layout is owed, which
+    /// the stage makes with the sheets' blocks.
     pub(crate) fn set_sheet_top_insets(
         &mut self,
         insets: BTreeMap<exact_kernel::NodeKey, f32>,
-    ) -> Result<bool, String> {
+    ) -> bool {
         if self.navigation.bars.sheet_top_insets == insets {
-            return Ok(false);
+            return false;
         }
         self.navigation.bars.sheet_top_insets = insets;
-        match self.project_bars() {
-            true => self.layout_unauthored().map(|_| true),
-            false => Ok(false),
-        }
+        self.safe_area.owner_snapshot = None;
+        // The stage lays out once with the sheets' blocks (`place_sheets`)
+        self.project_bars()
     }
 
     /// The host places status items from now on (LLP 1133.025 D4): each
@@ -184,8 +190,13 @@ impl<D: DataSource> Host<D> {
 
     /// Read the navigation root's bars from the tree as it now stands and
     /// tell the kernel what they cover; whether that changed (a layout is
-    /// then owed, which a commit's own follows with).
+    /// then owed, which a commit's own follows with). When called from a
+    /// commit's navigation projection that will lay out under the owner layout
+    /// (`from_commit`), applies stable non-full-size, non-fitted sheet route
+    /// band changes matching the settled owner snapshot before the commit lays
+    /// out so toggles such as `navigationGrabber` settle in one layout pass.
     pub(crate) fn project_bars(&mut self) -> bool {
+        let from_commit = std::mem::take(&mut self.navigation.bars.from_commit);
         let kernel = self.runner.kernel();
         let room = self.navigation.bars.room;
         let root = room
@@ -219,8 +230,13 @@ impl<D: DataSource> Host<D> {
             wanted.extend(placed.into_iter().map(|id| (id, HostCover::Whole)));
         }
         let (mut routes, mut tabs, mut stacks) = (Vec::new(), None, Vec::new());
-        let (mut locals, mut bands, mut chrome) =
-            (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        let (mut locals, mut bands, mut chrome, mut sheet_modals) = (
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
+        let (mut kept_tablist, mut tracked_tablist) = (None, None);
         if let (Some(root), Some((above, below, foot))) = (root, room) {
             let back = kernel
                 .node(root)
@@ -298,14 +314,20 @@ impl<D: DataSource> Host<D> {
             // whole window, clear an authored custom tablist (`appearance="none"`)
             // of the window's unsafe edges it reaches, as iOS does (LLP 1123 D1).
             if self.navigation.bars.whole_auto {
-                if let Some(tablist) = authored_tablist {
+                if let Some(tablist) =
+                    authored_tablist.filter(|id| !all.iter().any(|stack| stack.contains(id)))
+                {
                     if let Some(n) = kernel.node(tablist) {
-                        let (x, y) = page_origin(tablist);
-                        let (left, right) = sides(x, x + n.frame.width);
-                        let (top, bottom) = vertical(y, y + n.frame.height);
-                        let cover = [top, right, bottom, left];
-                        if cover != [0.0; 4] {
-                            wanted.insert(tablist, HostCover::Edges(cover));
+                        tracked_tablist = Some((tablist, n.frame));
+                        if n.frame.width > 0.0 && n.frame.height > 0.0 {
+                            let (x, y) = (n.frame.x, n.frame.y);
+                            let (left, right) = sides(x, x + n.frame.width);
+                            let (top, bottom) = vertical(y, y + n.frame.height);
+                            let cover = [top, right, bottom, left];
+                            if cover != [0.0; 4] {
+                                wanted.insert(tablist, HostCover::Edges(cover));
+                                kept_tablist = Some(tablist);
+                            }
                         }
                     }
                 }
@@ -375,6 +397,18 @@ impl<D: DataSource> Host<D> {
                         ];
                         locals.insert(*route, cover);
                         bands.insert(*route, cover);
+                        let fitted = modal
+                            .props
+                            .str(PropId::NavigationDetent)
+                            .is_some_and(|d| d.split_whitespace().any(|w| w == "fit-content"));
+                        sheet_modals.insert(
+                            *route,
+                            crate::navigation::SheetModal {
+                                modal: modal.key,
+                                full_size: crate::presenter::sheet_full_size(&modal),
+                                fitted,
+                            },
+                        );
                         wanted.insert(*route, HostCover::Edges(cover));
                         continue;
                     }
@@ -456,13 +490,19 @@ impl<D: DataSource> Host<D> {
             wanted.insert(*id, cover);
         }
         // Under the owner layout each route's update carries the band its bars take, which its content root clears
-        // (LLP 1123 D2, D3): no cover pads an owner, and what a bar or the shell takes whole stays taken
+        // (LLP 1123 D2, D3): no cover pads an owner, while what a bar or the shell takes whole and non-owner
+        // page chrome (an authored custom tablist under `viewport-fit="auto"`, D1) keep theirs
         if self.runner.kernel().owner_layout() {
-            wanted.retain(|_, cover| *cover == HostCover::Whole);
+            wanted.retain(|id, cover| *cover == HostCover::Whole || Some(*id) == kept_tablist);
         }
         let bars = &mut self.navigation.bars;
-        (bars.root, bars.routes, bars.tabs, bars.stacks) = (root, routes, tabs, stacks);
-        (bars.bands, bars.chrome) = (bands, chrome);
+        let owner_layout = self.runner.kernel().owner_layout();
+        let band_changed = owner_layout && (bars.bands != bands || bars.chrome != chrome);
+        bars.routes = routes;
+        bars.bands = bands;
+        bars.sheet_modals = sheet_modals;
+        bars.authored_tablist = tracked_tablist;
+        (bars.root, bars.tabs, bars.stacks, bars.chrome) = (root, tabs, stacks, chrome);
         let held_locals = std::mem::replace(&mut bars.locals, locals);
         let before = std::mem::replace(&mut bars.covers, wanted);
         self.navigation.lifted = (self.navigation.bars.covers.iter())
@@ -471,12 +511,99 @@ impl<D: DataSource> Host<D> {
             .collect();
         // Against what the kernel holds, not what it was last told: a node
         // that went took its cover with it, and its id may be another's now.
+        let mut changed = false;
+        let cur_rooms = (
+            self.navigation.bars.room,
+            self.navigation.bars.subtitled_above,
+            self.navigation.bars.sheet_above,
+        );
+        let env = self.runner.kernel().arena().env();
+        let cur_env_safe = [env.top, env.right, env.bottom, env.left];
+        if from_commit
+            && owner_layout
+            && self.navigation.bars.presents
+            && self.safe_area.owner_snapshot.as_ref().is_some_and(|snap| {
+                snap.rooms == cur_rooms
+                    && snap.tabs_shown == self.navigation.bars.tabs.is_some()
+                    && snap.window_safe == self.navigation.bars.window_safe
+                    && snap.env_safe == cur_env_safe
+                    && snap.viewport == self.viewport
+            })
+        {
+            let bar_shape = |list: &[RouteBar], id: ViewId| {
+                list.iter()
+                    .find(|r| r.route == id)
+                    .map(|r| r.subtitle.is_some())
+            };
+            let split = self.navigation.split.active.as_ref();
+            let snap = self.safe_area.owner_snapshot.as_ref().unwrap();
+            let updates: Vec<(
+                ViewId,
+                exact_kernel::NodeKey,
+                exact_kernel::OwnerUpdate,
+                [f32; 4],
+            )> = self
+                .navigation
+                .bars
+                .bands
+                .iter()
+                .filter_map(|(&id, &band)| {
+                    let sheet = self.navigation.bars.sheet_modals.get(&id).copied()?;
+                    if sheet.full_size || sheet.fitted {
+                        return None;
+                    }
+                    if self
+                        .navigation
+                        .bars
+                        .sheet_top_insets
+                        .get(&sheet.modal)
+                        .copied()
+                        .unwrap_or(0.0)
+                        != 0.0
+                    {
+                        return None;
+                    }
+                    if split.is_some_and(|s| s.column(id).is_some()) {
+                        return None;
+                    }
+                    let kernel = self.runner.kernel();
+                    if kernel.host_block(id).is_none() {
+                        return None;
+                    }
+                    let key = kernel.node(id)?.key;
+                    let settled = snap.routes.get(&key)?;
+                    if settled.band == band
+                        || settled.sheet != Some(sheet)
+                        || settled.bar_shape != bar_shape(&self.navigation.bars.routes, id)
+                    {
+                        return None;
+                    }
+                    let mut next = settled.update.clone();
+                    next.band = Some(band);
+                    Some((id, key, next, band))
+                })
+                .collect();
+            let kernel = self.runner.kernel_mut();
+            for (id, key, next, band) in updates {
+                if let Ok(owed) = kernel.update_owner(id, next.clone()) {
+                    changed |= owed;
+                    if let Some(settled) = self
+                        .safe_area
+                        .owner_snapshot
+                        .as_mut()
+                        .and_then(|s| s.routes.get_mut(&key))
+                    {
+                        settled.update = next;
+                        settled.band = band;
+                    }
+                }
+            }
+        }
         let kernel = self.runner.kernel_mut();
         let held = |kernel: &Kernel, id: ViewId| {
             let arena = kernel.arena();
             arena.slot_of(id).and_then(|slot| arena.cover(slot))
         };
-        let mut changed = false;
         for id in before.keys() {
             if !self.navigation.bars.covers.contains_key(id) && held(kernel, *id).is_some() {
                 changed |= kernel.set_host_cover(*id, None).is_ok();
@@ -500,6 +627,6 @@ impl<D: DataSource> Host<D> {
                 changed |= kernel.set_local_insets(id, insets).unwrap_or(false);
             }
         }
-        changed
+        changed || band_changed
     }
 }

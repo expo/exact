@@ -171,6 +171,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
     }
     match field_str(line, "op").as_deref() {
         Some("tree") => tree(p, line),
+        Some("keyboard") => p.agent_keyboard(&q),
         // The agent's clock presents no frame (LLP 1079 D4); the display
         // loop's are sampled there (frames.rs). `perf <target>` is the runner's.
         Some("perf") if field_bool(line, "frames") => r#"{"virtual":true}"#.to_string(),
@@ -334,7 +335,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                 }
                 return match p.agent_back(p.host().now()) {
                     None => {
-                        error("back: nothing to go back from: no route is beneath the selected one")
+                        error("back: nothing to go back from: no dismissible surface or route can take Back")
                     }
                     Some(answer) => answer.to_string(),
                 };

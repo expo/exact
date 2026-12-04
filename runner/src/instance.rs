@@ -120,8 +120,8 @@ pub static LISTS: ListLinks = ListLinks {
 /// A list engine's state where the plan has no way to reach it: admission
 /// refused the plan, so this is the runner's defect, named rather than trapped on.
 fn unlinked() -> InstanceError {
-    InstanceError::Collection(
-        "a list engine is in use but this artifact doesn't link lists (LLP 1047 D6)".into(),
+    InstanceError::collection(
+        "a list engine is in use but this artifact doesn't link lists (LLP 1047 D6)",
     )
 }
 
@@ -261,6 +261,8 @@ pub struct Ids {
     /// Instance views whose site handles `EventKind::Intersect`, pruned by
     /// [`Ids::retain`] and [`crate::Runner::intersect_due`].
     intersect: Vec<ViewId>,
+    /// New resize subscriptions awaiting the kernel commit that mounts them.
+    pub(crate) resize_mounts: Vec<ViewId>,
     /// Each plan site's work across its instances' lifetimes, by node
     /// index; empty while nothing is measured (LLP 1079 D1).
     pub(crate) work: crate::perf::Work,
@@ -278,6 +280,7 @@ pub struct Ids {
 pub(crate) struct IdsCheckpoint {
     sites: exact_kernel::id::IdMap<ViewId, NodesId>,
     intersect: Vec<ViewId>,
+    resize_mounts: Vec<ViewId>,
     theme: theme::ThemeIndex,
     tabs: tabs::Tabs,
     media_changed: bool,
@@ -288,6 +291,7 @@ impl Ids {
         IdsCheckpoint {
             sites: self.sites.clone(),
             intersect: self.intersect.clone(),
+            resize_mounts: self.resize_mounts.clone(),
             theme: self.theme.clone(),
             tabs: self.tabs.clone(),
             media_changed: self.media_changed,
@@ -297,22 +301,10 @@ impl Ids {
     pub(crate) fn restore(&mut self, saved: IdsCheckpoint) {
         self.sites = saved.sites;
         self.intersect = saved.intersect;
+        self.resize_mounts = saved.resize_mounts;
         self.theme = saved.theme;
         self.tabs = saved.tabs;
         self.media_changed = saved.media_changed;
-    }
-
-    pub(crate) fn from_last(last: ViewId) -> Self {
-        Self {
-            next: last,
-            tabs: tabs::Tabs::for_boot(),
-            defer_media: crate::page::defer_media_at_boot(),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn last_issued(&self) -> ViewId {
-        self.next
     }
 
     fn fresh(&mut self) -> Result<ViewId, InstanceError> {
@@ -482,6 +474,8 @@ pub struct InstanceWork {
     /// Retiring list rows rebound to another item instead of building one
     /// (LLP 1078).
     pub rows_rebound: usize,
+    /// Newly constructed list rows (`Collection::build_row`).
+    pub rows_built: usize,
 }
 
 /// Per-commit evaluation context and deterministic work counters.
@@ -565,8 +559,8 @@ pub struct Update<'a> {
     pub scroll_padding: Option<&'a dyn Fn(ViewId, [f64; 2]) -> [f64; 4]>,
     /// Resolved CSS target outsets, top/right/bottom/left.
     pub scroll_margin: Option<&'a dyn Fn(ViewId) -> [f64; 4]>,
-    /// Row margins as the kernel lays them out, under a terminal's rule.
-    pub cell_margins: Option<&'a dyn Fn(ViewId) -> [f64; 4]>,
+    /// Row margins resolved by the kernel for a keyed list jump.
+    pub row_margins: Option<&'a dyn Fn(ViewId) -> Option<[f64; 4]>>,
     /// The app modes around the nodes being visited (LLP 1121 D5).
     pub theme: theme::Around,
     /// Layout viewport width in CSS px for `Plan.media` evaluation (LLP 1048.003 D3).
@@ -616,7 +610,7 @@ impl<'a> Update<'a> {
             list_seeds: None,
             scroll_padding: None,
             scroll_margin: None,
-            cell_margins: None,
+            row_margins: None,
             theme,
             viewport_width: 0.0,
             media_changed,
@@ -893,6 +887,9 @@ impl NodeInst {
         debug_assert!(replaced.is_none(), "fresh view id {view} already mapped");
         if u.sites.has_intersect(node) {
             u.ids.intersect.push(view);
+        }
+        if !u.discard && u.sites.has_resize(node) {
+            u.ids.resize_mounts.push(view);
         }
         if let Some(w) = u.ids.work.sites.get_mut(node.0 as usize) {
             w.created += 1;
@@ -1493,3 +1490,5 @@ mod order_tests;
 
 #[cfg(test)]
 mod site_tests;
+#[cfg(test)]
+pub(crate) use site_tests::count_allocations;

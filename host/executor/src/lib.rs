@@ -1456,6 +1456,8 @@ fn execute(
     path = "process_off.rs"
 )]
 mod process;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod scratch_home;
 pub(crate) mod stream;
 pub use stream::listen;
 

@@ -23,7 +23,7 @@ import { canonical, filePathOf, matchPattern, withoutBase, withBase } from '../w
 import { guardFlags } from '../../scripts/help.mjs';
 import { slashRelative, within } from '../../scripts/paths.mjs';
 
-import { INSTALL_FILES, INSTALL_PUBLIC, INSTALL_ROOT, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
+import { INSTALL_FILES, INSTALL_PUBLIC, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
 import { compressible, acceptedEncodings, bodyDigest, byteRange, compressionCache, matchesETag } from './compression.mjs';
 import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames } from './generations.mjs';
 import { hostedPage, sendNoFile } from './hosting-rule.mjs';
@@ -190,14 +190,6 @@ export function applyShaderTreeChange(app, target, validate = null) {
   } finally { rmSync(source, {recursive:true,force:true}); }
 }
 
-/** Copy one complete static source tree under the same no-symlink policy
- * used by the live candidate path. Intended for private build stages. */
-export function copyStaticTree(source, target) {
-  // Capture the whole source through one root handle before exposing bytes
-  // to the private candidate. A link/race fails before the caller commits it.
-  filesystem({ op: 'copy', root: resolve(source), target: resolve(target) });
-}
-
 function optionalInfo(path) {
   try { return lstatSync(path); }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
@@ -239,6 +231,14 @@ export function syncStaticTree(source, target, validate = null) {
     rmSync(candidate, { recursive: true, force: true });
     throw error;
   }
+}
+
+/** Package `appDir`'s static trees into `output`, checking every folder name once before any tree is replaced.
+ * Each replaces `output`'s copy whole: dropped files, Finder `.DS_Store` metadata and absent trees are removed. */
+export function packageStaticTrees(appDir, output, trees) {
+  const names = Array.isArray(trees) ? [...trees] : null;
+  if (!names || !names.every((tree) => typeof tree === 'string' && /^[A-Za-z0-9_-]+$/.test(tree))) throw new TypeError(`packageStaticTrees requires plain folder names: ${JSON.stringify(names ?? trees)}`);
+  for (const tree of names) syncStaticTree(resolve(appDir, tree), resolve(output, tree));
 }
 
 const staticTreeSnapshot = (root) => filesystemTree(resolve(root)) ?? new Map();
@@ -765,13 +765,12 @@ export const buildFileCards = (dist) => listBuildFiles(dist).map((name) => {
   const bytes = readFileSync(resolve(dist, name));
   return { name, sha256: sha256(bytes), bytes: bytes.length };
 });
-/** Put the complete build in `stage` (a sibling of `dist`, or on its volume) in place of `dist`; a server reads
- * `dist.previous` meanwhile. Builds that run at once (`test web` beside `agent web`, the dev loop's watcher) each
- * build in a stage of their own and swap here in turn, under `dist.lock`, so none deletes or overwrites the files
- * another is writing (app farm round 1: two of three concurrent builds failed and the third lost `app.css`). */
-export function replaceBuild(stage, dist) {
+/** Publish a private stage on the same volume under `dist.lock` so concurrent builds stay whole.
+ * A server can read `dist.previous` during the swap. */
+export function replaceBuild(stage, dist, beforeSwap) {
   mkdirSync(dirname(dist), { recursive: true });
   withLock(`${dist}.lock`, () => {
+    beforeSwap?.();
     // Before `.previous` goes: it may be the only tree left by a swap that
     // was killed between its renames.
     if (!realDirectory(stage)) throw new Error(`${stage}: no build to put in place`);
@@ -954,7 +953,7 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
     try { page = await pages(r.id, (r.location ? withBase(r.location, base) : target.pathname) + target.search, header); }
     catch (error) { return renderFailed(error); }
     if (page) {
-      const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': page.cacheControl, ...(page.acceptCH ? { 'accept-ch': page.acceptCH } : {}), ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}) };
+      const headers = { 'content-type': page.contentType ?? 'text/html; charset=utf-8', 'cache-control': page.cacheControl, ...(page.acceptCH ? { 'accept-ch': page.acceptCH } : {}), ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}) };
       // A page made for this request is compressed as it goes: brotli at quality 5 takes a few milliseconds for a
       // page and is a tenth of its size, which the reader's first paint waits on (LLP 1048.007 D6). A range counts the page's own bytes, as a file's.
       const accepted = compression ? acceptedEncodings(req.headers['accept-encoding']) : new Set();

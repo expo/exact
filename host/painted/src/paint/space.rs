@@ -209,7 +209,7 @@ pub(crate) fn mapped_bounds(h: &[f32; 9], r: Rect4) -> Option<Rect4> {
     Some((b.0, b.1, b.2 - b.0, b.3 - b.1))
 }
 
-fn spatial_matrix(
+pub(super) fn spatial_matrix(
     parent: Option<(NodeRef<'_>, exact_kernel::Frame)>,
     node: &exact_kernel::NodeRef<'_>,
     p: &Presented,
@@ -281,7 +281,7 @@ pub(super) fn mapping_at(
     }
 }
 
-fn plane(m: &M4) -> [f32; 9] {
+pub(super) fn plane(m: &M4) -> [f32; 9] {
     [
         m[0][0], m[0][1], m[0][3], m[1][0], m[1][1], m[1][3], m[3][0], m[3][1], m[3][3],
     ]
@@ -886,6 +886,13 @@ pub(crate) fn content_extent_with(
 }
 
 impl PaintedBox {
+    pub(super) fn clip_within(&mut self, clip: Option<Rect4>) {
+        self.clip = super::rows::within(self.clip, clip);
+        if let Some(hit) = self.hit.as_mut() {
+            hit.clip = super::rows::within(hit.clip, clip);
+        }
+    }
+
     pub(super) fn place_row(&mut self, dx: f32, dy: f32) {
         let translate = |(x, y, w, h): Rect4| (x + dx, y + dy, w, h);
         let mapping = |(ts, rect): (Transform, Rect4)| (ts.post_translate(dx, dy), rect);

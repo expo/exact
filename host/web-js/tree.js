@@ -1,7 +1,7 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
-import { listRow, listOwner, fieldText, renderMarkup } from './navigation.js';
+import { listRow, listOwner, fieldText, renderMarkup, linkHref } from './navigation.js';
 import { Refusal } from './shape.js';
 import { regions } from './regions.js';
 import { declare } from './declarations.js';
@@ -10,6 +10,8 @@ import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes,
 import { Adopt, adopting, PrepareTasks } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg';
+const LINK_HREFS = true;
+const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : rel(key, value) : rel;
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
@@ -35,7 +37,7 @@ export function h(p, tag, cls, attrs, text, ns) {
       else if (k === 'autofocus') autofocusProp(e, attrs[k] !== 'false');
       else if (k === 'draggable' && PropHooks.draggable) PropHooks.draggable(e, attrs[k]);
       else {
-        e.setAttribute(k, assetUrl(tag, k, rel(k, attrs[k]), e));
+        e.setAttribute(k, assetUrl(tag, k, propURL(k, attrs[k]), e));
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
       }
     if (tag === 'a') Links?.made(e, attrs);
@@ -119,7 +121,7 @@ function adopt(p, tag, cls, attrs) {
     // symbol, and the picture pass writes the computed font's where the served one differs (symbols.js `refresh`).
     const symbol = tag === 'img' && attrs['data-symbol-source'] !== undefined;
     for (const k in attrs) {
-      const v = assetUrl(tag, k, rel(k, attrs[k]), e);
+      const v = assetUrl(tag, k, propURL(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
       else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src')) e.setAttribute(k, v);
@@ -131,7 +133,8 @@ function adopt(p, tag, cls, attrs) {
   Paint?.list(e);
   return e;
 }
-// A region's anchor while adopting: the served comment at the cursor, or one made there for a page served without.
+// A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a page
+// served without.
 export function mark(p) {
   const n = at(p);
   if (n?.nodeType === 8) {
@@ -242,16 +245,34 @@ export function Pf(e, k, f) {
     Paint?.facts(e);
   });
 }
-/** A dynamic prop, by the DOM name the live host uses (`applyProps`). */
-export function P(e, name, f) {
+/** Clear stale DOM attributes for literal `""` props stripped by `omits_empty`
+ * when adoption reuses a served element from another branch. */
+export function Po(e, names) {
+  if (Adopt) for (const name of names) if (e.hasAttribute(name)) e.removeAttribute(name);
+}
+/** A dynamic prop, by the DOM name the live host uses (`applyProps`).
+ * `fallback` is a fallback string for `tabindex`/`decoding`, or `1` (`element_semantic.rs`
+ * `omits_empty`) so `""` removes the DOM attribute. */
+export function P(e, name, f, fallback) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
   if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
   const fx = effect(() => {
     let v = f();
-    const raw = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
+    if (fallback === 1 && v === '') v = null;
+    const raw = propURL(name, v == null ? null : String(v));
     v = assetUrl(e.localName, name, raw, e);
-    if (name === 'tabindex') e.exactAuthoredTabIndex = v;
+    if (name === 'tabindex') {
+      e.exactAuthoredTabIndex = v;
+      if (v == null && fallback != null) v = fallback;
+    }
+    if (name === 'decoding' && e.localName === 'img') {
+      v = v === 'sync' || v === 'auto' ? v : 'async';
+      if (fallback === 'lazy') {
+        if (v === 'sync') e.removeAttribute('loading');
+        else if (e.getAttribute('loading') !== 'lazy') e.setAttribute('loading', 'lazy');
+      }
+    }
     // A URL that navigates is written only if the web host's policy takes it (navigation.js `navigableURL`): a refused
     // link loses its `href`. An iframe's `src` and `sandbox` are iframes.js's `PropHooks`.
     if (name === 'href' && v != null && (!navigable(v) || v === '')) v = null;
@@ -262,8 +283,9 @@ export function P(e, name, f) {
       e.$srcGen = (e.$srcGen ?? 0) + 1;
     }
     if (PropHooks[name]?.(e, v)) return;
-    // links.js writes a link's `href`, and its `rel` and `target` with what the three need.
-    if (Links && e.localName === 'a' && /^(href|rel|target)$/.test(name)) return Links.prop(e, name, v);
+    // links.js writes a link's `href`, and its `rel` and `target` with what the three need. `fallback` is the `role`
+    // its author wrote, which links.js writes while the link has no `href`.
+    if (Links && e.localName === 'a' && /^(href|rel|target)$/.test(name)) return Links.prop(e, name, v, fallback);
     if (NOT_DOM.test(name)) return void (e['$' + name] = v);
     // media.js: `paused`, `volume`, `currentTime` … are the glue's; an `app:/` source its own
     if (e.$media && Media.mediaProp(e, name, v)) return;

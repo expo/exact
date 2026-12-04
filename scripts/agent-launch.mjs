@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { types as utilTypes } from 'node:util';
 import { cacheLockRoot, filesystemLock } from './filesystem.mjs';
+import { RustMissing } from './tools.mjs';
 import { webPackageBindingChanged } from '../js/bake/src/package-config.mjs';
 import { boundSettings, isSettingInput, settingInputs, sourceInputChanges } from '../js/bake/src/__exact_env.mjs';
 export { bakedSettingChanges, builtSettingLines } from '../js/bake/src/__exact_env.mjs';
@@ -313,7 +314,10 @@ export async function exclusiveWebStore(options, launch) {
   const lifetime = new Promise(resolve => { release = resolve; });
   const holding = filesystemLock(locks, `${options.storage}/.lock`, async () => { acquired(); await lifetime; });
   try { await Promise.race([ready, holding]); }
-  catch (error) { throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`); }
+  catch (error) {
+    if (error instanceof RustMissing) throw error;
+    throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`);
+  }
   const unlock = async () => { release(); await holding; };
   let recording = false, started = false;
   try {
@@ -424,6 +428,10 @@ export function launchFailure(error, log, { alive, chrome, env = process.env }) 
 // Desktop input, matching Viewport::default() even on headless Linux without devices.
 // Blink's ui::PointerType fine is 4; ui::HoverType hover is 2. CDP emulation can override them.
 export const DESKTOP_INPUT = '--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
+// A scrollbar takes no room in a page, whatever the machine shows: a Mac draws its scrollbars over the content or, with
+// a mouse attached or "Show scroll bars" set to Always, beside it, in 15 px of each scroller's box. Playwright's
+// headless launch passes the same flag.
+export const NO_SCROLLBARS = '--hide-scrollbars';
 
 /** The needs that take Playwright's full Chromium (Chrome for Testing, run with `--headless=new`) in place of its
  * headless shell: WebGPU and WebGL on the GPU (the shell has only SwiftShader, whose fallback adapter a GPU app takes
@@ -499,6 +507,15 @@ export async function suiteBrowser(engine = 'chromium', { needs = [], timeout, .
   };
 }
 
+/** Launch options for a persistent WebKit context of Playwright's: on macOS they make `home`, a directory the test
+ * removes, WebKit's home. There WebKit keeps a persistent context's origin-private files outside the profile it is
+ * given: in ~/Library/WebKit/org.webkit.Playwright, which every such context of the user shares and nothing empties.
+ * The first time an origin is granted quota, WebKit adds up every file in that store on the queue all its storage
+ * runs on (`NetworkStorageManager::donePrepareForEviction`); until that ends `localStorage` blocks and a new page
+ * does not navigate (docs/testing.md). With a home of its own the store is under `home`. */
+export const webkitHome = home =>
+  process.platform === 'darwin' ? { env: { ...process.env, CFFIXED_USER_HOME: home } } : {};
+
 const sharedCdpBrowsers = new Map();
 /** Close every shared browser, Playwright's and the CDP ones. */
 const closeSharedBrowsers = () => Promise.all([
@@ -534,7 +551,7 @@ export async function cdpBrowser({ needs = [], args = [] } = {}) {
   if (!sharedCdpBrowsers.has(key)) {
     const profile = mkdtempSync(resolve(tmpdir(), 'exact-cdp-'));
     const child = spawn(executable, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-sandbox',
-      '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', ...args,
+      '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', NO_SCROLLBARS, ...args,
       'about:blank'],
     { detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
     const shared = { cdp: new Cdp(child.stdio[3], child.stdio[4]), lines: [] };
@@ -744,14 +761,14 @@ export function depInfoInputs(bin, info = `${bin}.d`, base = process.cwd()) {
   return line.slice(line.indexOf(': ') + 2).split(/(?<!\\) /).filter(Boolean).map(p => resolve(base, p.replace(/\\ /g, ' ')));
 }
 
-// A build script's output (`…/build/<pkg>/out/…`) is rewritten whenever another
+// A build script's output (`…/build/<pkg>/<hash>/out/…`) is rewritten whenever another
 // build reruns that script with other variables (the web build does, for its
 // render pass) without its sources changing; those sources are in the dep-info
 // themselves, so they, not the output, decide. A bake made before Cargo for a
 // linked plan (`….baked/`, scripts/linked-plan.mjs) names its own in its record,
 // and so decides for the copy of it Cargo compiles (`bake-compiled/<digest>/`,
 // `compiledBakeDir`), which the first build of those bytes writes after its start.
-const GENERATED = /\/build\/[^/]+\/out\/|\.baked\/|\/bake-compiled\/[0-9a-f]+\//;
+const GENERATED = /\/build\/[^/]+\/[0-9a-f]{16}\/out\/|\.baked\/|\/bake-compiled\/[0-9a-f]+\//;
 // Bare dep-info records optional directories even while absent and carries no
 // entry types. A receipt's inventory distinguishes a deleted extensionless file.
 const DIRECTORY_WATCH = /\/[^./]+$/;
@@ -1055,8 +1072,9 @@ export function receiptChanges(receipt, app, { hashed = false, launch, retained 
   // (LLP 1116.008 D2): the build's own start bounds it, else (an older receipt) the receipt's time.
   const since = Math.min(statSync(receipt).mtimeMs, Date.parse(started) || Infinity);
   // A Contract file the build did not compile (one no `use` reaches) is no input of it; a receipt without the list keeps all.
-  const compiled = build?.graph?.contractSources;
-  const ignored = notBuildInput(app.dir, shaderWatchRoots(app), compiled?.length ? new Set(compiled.map(path => resolve(path))) : null);
+  const { contractSources, watchContractSources } = build?.graph ?? {};
+  const compiled = new Set([...(contractSources ?? []), ...(watchContractSources ?? [])].map(path => resolve(path)));
+  const ignored = notBuildInput(app.dir, shaderWatchRoots(app), compiled.size ? compiled : null);
   // A game's proof, pins and helper scripts are not native inputs either
   // (game/proof.mjs shares gameNonInput). A non-game keeps every real source.
   const game = path => Boolean(app.manifest?.game) && gameNonInput(relative(app.dir, path));
@@ -1143,10 +1161,11 @@ export function webInputDigests(app, js, roots, sourceInputs) {
 }
 
 /** Whether `path`, an input a web build of `app` recorded, is still one it reads: in `assets/` and `deck/` as spelled,
- * which the build copies whole and whose copy refuses a link anywhere (host/web/serve.mjs `copyStaticTree`), each part
- * below the app's folder is itself, directories then a regular file; elsewhere a regular file through any links. The
- * next copy refuses what can pass: a link or special file beside the inputs or at an input recorded `null`, and a
- * link on an input's path still reaching a file in the wasm modules' folder or `Deck/` on a case-insensitive volume. */
+ * which the build copies whole and whose copy refuses a link anywhere (host/web/serve.mjs `copyStaticTreeIfPresent`),
+ * each part below the app's folder is itself, directories then a regular file; elsewhere a regular file through any
+ * links. The next copy refuses what can pass: a link or special file beside the inputs or at an input recorded `null`,
+ * and a link on an input's path still reaching a file in the wasm modules' folder or `Deck/` on a case-insensitive
+ * volume. */
 export function webInputPresent(app, path) {
   const at = resolve(ROOT, path), parts = relative(app.dir, at).split(sep);
   if (!['assets', 'deck'].includes(parts[0])) return statSync(at, { throwIfNoEntry: false })?.isFile() ?? false;

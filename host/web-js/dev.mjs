@@ -23,10 +23,10 @@ import { alsoOnIPv6Loopback, appManifestDigest, appSources, buildFileCards, list
 import { sendDevBody } from '../web/compression.mjs';
 import { generationFile, generationOf, generationPath, servedFile } from '../web/generations.mjs';
 import { besidePattern } from '../web/beside.mjs';
-import { agentParameters, editQuery } from '../web/navigation/agent-parameters.js';
+import { agentParameters, editQuery } from '../web/agent-parameters.js';
 import { cargoContractReads, changedContractReads, contractReadReceipt } from '../../scripts/web-build.mjs';
 import { partitionWebRoots, webSourceRoots } from '../web/build.mjs';
-import { shaderWatchRoots } from '../../scripts/app.mjs';
+import { cargoEnvironment, shaderWatchRoots } from '../../scripts/app.mjs';
 import { within } from '../../scripts/paths.mjs';
 import { localInstaller } from '../web/local-install.mjs';
 import { attachDevControls, createLaunchGate } from '../web/dev-keys.mjs';
@@ -37,7 +37,7 @@ import { mapCard, residentPlanMaps } from '../../scripts/forma-inspect.mjs';
 import { serveCommands, serveReport, streamFrame } from '../../scripts/forma-builds.mjs';
 import { EXE, depInfoOf, fresh, freshCompiler, webCompiler, webCompilerFrom } from './module.mjs';
 import { RustMissing, launch, rustMissing, toolEnv } from '../../scripts/tools.mjs';
-import { hostModuleSources } from './glue.mjs';
+import { developmentStatePrefix, hostModuleSources } from './glue.mjs';
 import { engagement, whenRendered } from '../web/engagement.js';
 import { schemeHead } from '../web/look.mjs';
 import { INSPECT_EVENTS } from './inspect-dev.js';
@@ -247,12 +247,10 @@ const compilerCopy = (app) => resolve(app.target, `web-js-dev-compiler-${app.nam
 /** Build `app` on the JS target and serve it with reload, until the process ends. */
 export async function devJs({ app, dist, port, host, origins, gate, lan, allowHosts = [], remoteAsked = { remote: null, tunnel: null, plugin: false, hosts: [] }, residentPort = 0, pairTtlMs, devFlags = {} }) {
   let stopping = false, shutdown = null, controls = null;
-  // A design (`exact-web-js design`), read from the compiler with no build:
-  // a value-only edit's and a scrub's. Optimised (host-dev), built as the
-  // loop starts and again after any edit that is not a design's, so it is
-  // the compiler the builds use; until it is, the debug compiler answers.
-  // A verified tool set can supply the reader while the optimized build is
-  // stale (LLP 1174 D5).
+  // A design (`exact-web-js design`), read from the compiler with no build: a value-only edit's and a scrub's.
+  // Optimised (host-dev), built as the loop starts and again after any edit that is not a design's, so it is the
+  // compiler the builds use; until it is, the debug compiler answers. A verified tool set can supply the reader
+  // while the optimized build is stale (LLP 1174 D5).
   const ownTool = resolve(process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, 'target'), `host-dev/exact-web-js${EXE}`);
   const tool = { path: ownTool, ready: false, built: null, child: null, cleaner: null };
   const readerCompiler = () => webCompilerFrom(process.env, { rehash: true });
@@ -279,7 +277,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     return Promise.all(toolExits);
   };
   const startup = startupBuilds();
-  startup.handoff(() => shutdown ??= (async () => { stopping = true; await stopCompilers(); process.exit(0); })());
+  startup.handoff(() => shutdown ??= (async () => { stopping = true; await stopCompilers(); process.exit(); })());
   const budget = /\|\s*Dev restart[^|]*\|\s*([^|\n]+)/.exec(readFileSync(resolve(root, 'rules/RULES.md'), 'utf8'))?.[1].trim() ?? '?';
   const t0 = Date.now();
   // A first build that fails (a refusal or a compile error) serves its
@@ -429,14 +427,17 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
         Object.assign(tool, { path: selected?.path ?? ownTool, ready: !!selected || ownFresh, built: null, child: null });
         current = tool.ready;
         checkedUntil = performance.now() + 1000;
-        console.log(tool.ready ? `design reader ready${selected?.set ? " (a tool set's)" : ''}` : `the design reader did not build (design edits take the full build):\n${new RustMissing('exact-web-js').message}`);
+        if (tool.ready) console.log(`design reader ready${selected?.set ? " (a tool set's)" : ''}`);
+        else new RustMissing('exact-web-js').say(false, '', line => console.log(`the design reader did not build (design edits take the full build):\n${line}`));
         if (waited) resumeAfterReader();
         return;
       }
     }
     tool.path = ownTool;
     const started = new Date();
-    const child = tool.child = spawn('cargo', ['build', '-q', '--profile', 'host-dev', '-p', 'exact-web-js'], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
+    // In the scripts' Cargo environment (`cargoEnvironment`): Cargo builds ibex2 and all above it again whenever a
+    // build into host-dev names another macOS deployment target than the last, and a design edit waits that out.
+    const child = tool.child = spawn('cargo', ['build', '-q', '--profile', 'host-dev', '-p', 'exact-web-js'], { cwd: root, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
     let err = '';
     child.stderr.on('data', (d) => { err = (err + d).slice(-64000); });
     child.on('error', (e) => { if (tool.child === child) { tool.child = null; console.log(`the design reader did not build (design edits take the full build): ${e.message}`); resumeAfterReader(); } });
@@ -885,7 +886,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     for (const dir of trees) {
       if (packages.has(dir) || !existsSync(dir)) continue;
       packages.add(dir);
-      // TypeScript and Rust discover sources within these trees.
+      // TypeScript discovers sources within these trees.
       watchers.push(watch(dir, { recursive: true }, changed(dir, /(^|\/)node_modules(\/|$)/, false)));
     }
     // Group the Contract compiler's reads and install links by their parent.
@@ -1295,7 +1296,7 @@ for(;;){
     // A miss is a 404, with the build's page for one where it has one (serve.mjs `buildTreeFile`).
     const found = served.body ? served : null;
     // No build yet (the first failed): a blank page that shows the errors and reloads when one lands.
-    if (!found && error && (url.pathname === '/' || appDocumentPath(url.pathname, acceptsHTML(req.headers.accept)))) { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); res.end(`<!doctype html><meta charset="utf-8">${schemeHead(`exact.state.@${appDigest(realpathSync(app.dir))}/#scheme`, { development: true })}<body>${client(seq, logicRevision)}`); return; }
+    if (!found && error && (url.pathname === '/' || appDocumentPath(url.pathname, acceptsHTML(req.headers.accept)))) { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); res.end(`<!doctype html><meta charset="utf-8">${schemeHead(developmentStatePrefix(appDigest(realpathSync(app.dir))) + '#scheme', { development: true })}<body>${client(seq, logicRevision)}`); return; }
     if (!found) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end(); return; }
     let body = installer.page(found.route, found.body, access);
     if (found.route.endsWith('.html')) {
@@ -1363,6 +1364,7 @@ for(;;){
         // At `close`, its last lines read: a failed step it said is the error.
         residentChild.on('close', (code) => {
           const why = `the resident loop exited ${code}`;
+          if (!starting.ready && code && rustMissing()) process.exitCode ||= code;
           if (!starting.ready) starting.failure ??= errors.trim() ? `${why}: ${gist(errors)}` : why;
           resident = null; residentChild = null; starting.ready = false; starting.phase = null; fail(new Error(why));
         });

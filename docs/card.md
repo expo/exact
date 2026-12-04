@@ -62,7 +62,7 @@ pending(resourceOrMutation)  current(resource)  failed(resourceOrMutation)  fail
 tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)
 view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex aria-live; on press hover key keyup focus blur contextmenu dblclick
 text "…": markup; on selectionchange
-image "…": alt; on load
+image "…": alt decoding; on load
 button: disabled buttonStyle destructive; on press
 link: href; on press
 input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput
@@ -88,7 +88,7 @@ RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disab
 AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
 
 test steps (app.test.contract, docs/contract-grammar.md)
-tap "id" (… contextmenu)
+tap "id" [contextmenu/dblclick] [at <x> <y>]
 type "id" "text", type "id" key "Enter"
 tap "@browser" dismissed, type "@date" "…"
 expect text "id" == "…"

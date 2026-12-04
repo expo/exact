@@ -55,7 +55,7 @@ pub(super) struct DataUpdate<'a> {
 }
 
 /// A collection's data update, through [`super::LISTS`] (LLP 1047.000 §9).
-pub(super) fn update_collection(
+fn update_collection(
     c: &mut Collection,
     u: &mut Update<'_>,
     data: DataUpdate<'_>,
@@ -156,6 +156,7 @@ pub(crate) struct Collection {
     /// Emit preview offsets at once: the rows moved with them (D8).
     instant: bool,
     view: ViewId,
+    node: NodesId,
     /// Fixed at creation from the list's style (LLP 1070 H1).
     axis: ListAxis,
     region: RegionsId,
@@ -284,10 +285,10 @@ pub(crate) struct Collection {
     live: bool,
 }
 fn index_error(e: index::IndexError) -> InstanceError {
-    InstanceError::Collection(e.to_string())
+    InstanceError::collection(e.to_string())
 }
 fn invalid(message: &str) -> InstanceError {
-    InstanceError::Collection(message.into())
+    InstanceError::collection(message)
 }
 // Only valid scalar keys may carry the prior ordered uniqueness proof. Keep
 // signed-zero changes on the normal path so the stored Value stays exact.
@@ -973,7 +974,7 @@ impl Collection {
             // window's do: only rest keeps what travel built.
             let cap = if leaving_rows == Leaving::Retire {
                 usize::MAX
-            } else if limit == 0 || keeps_at_rest(fill) {
+            } else if leaving_rows == Leaving::Keep || limit == 0 || keeps_at_rest(fill) {
                 0
             } else {
                 (2 * limit as usize).max(4)
@@ -1121,6 +1122,7 @@ impl Collection {
             awaiting: false,
             held: false,
         };
+        u.work.rows_built += 1;
         self.count_row(u, |w| w.row_constructed += 1);
         self.mounted_shown(u, &mut mounted);
         Ok(mounted)
