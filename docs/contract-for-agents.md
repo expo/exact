@@ -1987,6 +1987,11 @@ same token again; RFC 7009 treats that as success. Recovery from an interrupted
 secret update remains fail-closed and removes the whole secret, which can also
 discard a retained provider-logout hint.
 
+A `provider.fetch` or `provider.json` request that gets a 401 after the person signed
+out, or signed in again, is not sent again. It throws `OAuthError` with code
+`signed_out`, or `session_changed` when a new sign-in has replaced the one that sent
+it. A new sign-in as the same account counts too.
+
 Every option, with what it does, is in `@exact/oauth`'s `index.d.ts`.
 
 **Tokens outside HTTP.**
