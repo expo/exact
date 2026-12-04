@@ -552,6 +552,13 @@ public final class ExactLaunch: NSObject {
             stopWatching()
             if marks[.present] != nil { loadServices(.afterStartup) }
         }
+        #if !os(macOS)
+        // The services also send when the app resigns active, as expo-observe does
+        // (its `ObserveAppDelegateSubscriber`).
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+            ExactJournal.shared.background()
+        }
+        #endif
     }
 
     // MARK: Cold or warm, by Observe's heuristic (`AppStartupMonitoring.getAppLaunchType`)

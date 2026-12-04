@@ -567,6 +567,11 @@ impl Service {
                 return;
             }
             "navigation" => self.navigation(e, wall),
+            "background" => {
+                // Send now, not after the debounce: Android may stop the process.
+                self.due = Some(Instant::now());
+                return;
+            }
             "app.attributes" => {
                 self.globals = rules::attributes(&e["attributes"]).0;
                 return;

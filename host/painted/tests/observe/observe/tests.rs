@@ -234,6 +234,25 @@ fn a_failed_export_retries_while_idle() {
 }
 
 #[test]
+fn going_to_the_background_sends_without_the_debounce() {
+    let (posted, received) = mpsc::channel();
+    let (url, _seen) = sink(move |_| {
+        posted.send(()).unwrap();
+        (200, "")
+    });
+    let (mut s, _dir) = service(&url, "background");
+    s.event(&json!({ "kind": "app.event", "name": "before.background" }));
+    s.event(&json!({ "kind": "background" }));
+    let (events, idle) = mpsc::channel();
+    let worker = std::thread::spawn(move || s.run(idle));
+    received
+        .recv_timeout(DEBOUNCE / 2)
+        .expect("sent before the debounce");
+    drop(events);
+    worker.join().unwrap();
+}
+
+#[test]
 fn custom_events_follow_observes_rules() {
     let (url, seen) = sink(|_| (200, ""));
     let (mut s, _dir) = service(&url, "events");
