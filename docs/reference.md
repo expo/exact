@@ -2942,7 +2942,9 @@ packages and build inputs (LLP 1069.008 D4). Every `host.ios.entitlements` and
 On iOS and tvOS, an app whose name matches an entry of the bundle's root,
 such as `Assets` or `Frameworks` (case-insensitively), builds with its
 executable named `<Name> App`. The display name stays the same. A Mac or Windows
-executable keeps the app's name.
+executable keeps the app's name. On Apple, the executable and bundle names use the app's
+name in decomposed Unicode (NFD), as CFBundle names the executable's path, so `Café`
+builds as `Cafe` plus a combining accent; `app.name` shown to people is unchanged.
 
 `device.geolocation-service` adds a foreground location session: iOS's `location`
 background mode and Android's foreground location service. It needs `device.geolocation`
