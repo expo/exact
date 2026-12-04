@@ -48,10 +48,7 @@ bun exact.mjs pattern      # lists the starters; `pattern <name>` writes one; so
 bun exact.mjs ios --prebuild  # the first iOS build: ten to fifteen minutes, in the background; it names iOS in app.json
 ```
 
-`new` also takes `--name Groceries --bundle-id com.yourcompany.groceries --with ios,android`.
-A repeated `--with` adds its platforms. A second `--name`, `--bundle-id` or `--port` is
-refused, as each takes one value.
-The folder's name is lowercase with hyphens, without a `-web`, `-apple`, `-linux` or `-gpu` suffix.
+`new` also takes `--name Groceries --bundle-id com.yourcompany.groceries --with ios,android`. The folder's name is lowercase with hyphens, without a `-web`, `-apple`, `-linux` or `-gpu` suffix.
 For an SDK-named folder such as `exact`, `--name Everbloom` supplies the crate prefix `everbloom`;
 a prefix that still collides gains `-app`. The prefix stays in `package.json`'s `name` across
 updates and directory renames. Authored host crates keep their own names.
@@ -186,10 +183,8 @@ or `app.ts` edit updates the running app without rebuilding the APK.
 
 A bare `bun exact.mjs verify`, `test` or `agent` runs on a target `app.json` names:
 the web when it names the web or nothing, else the first that runs on this machine (iOS,
-Windows or Android; for `test` and `agent`, also macOS on a Mac and the headless Linux
-host on macOS and Linux, not on Windows). When none runs here, `test` and `agent` are
-refused with a line that names each platform and why it does not run. There is no
-`verify macos` or `verify linux`. Inspect the launched native app for
+Windows or Android; for `test` and `agent`, also macOS on a Mac and Linux on a Mac or
+Linux). There is no `verify macos` or `verify linux`. Inspect the launched native app for
 features that headless checks cannot exercise, such as hardware capture or native
 panels, and say what remains untested. Read the whole verification report:
 counted findings can accompany exit zero. Fix app findings for at most three

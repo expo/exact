@@ -93,9 +93,6 @@ diagnose it. **Candidate diagnostic** marks one that could become a check cheapl
   and a held input counts as work. Fix: resume (`tap pause` in the starter); the first
   tick after it reads the message once. `clock +<ms>` while paused returns with the
   message still held and does not settle.
-- **A key pressed just before a pause and released during it ends up released.** A device
-  event in a paused world first delivers every device event still queued, in queue order,
-  and then applies itself to held state.
 
 ## Tests, the proof and setup
 

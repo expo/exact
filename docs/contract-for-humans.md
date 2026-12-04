@@ -62,9 +62,8 @@ bun scripts/exact.mjs new ../hello
 The new app has `app.contract` (its interface), `app.ts` (its data module),
 `app.json` (its manifest) and `app.test.contract`; a native verb generates its host
 crates under `.exact/`. It consumes this checkout by path; `EXACT=<path>` names another
-checkout (`EXACT2` still works), and the app's verbs run with `EXACT` set. Its
-generated `exact.mjs`
-runs the web and native commands (`bun exact.mjs test`, for example; `bun exact.mjs
+checkout, and the app's verbs run with `EXACT` set to the checkout they use. Its generated
+`exact.mjs` runs the web and native commands (`bun exact.mjs test`, for example; `bun exact.mjs
 test web tests/*.test.contract` runs the files named, from the current directory,
 in turn); run it with no verb to list them, and see the [tooling reference](reference.md).
 Stopping or killing `bun exact.mjs web` stops its dev server too.
@@ -1391,10 +1390,10 @@ a `none` arm keeps the platform padding. Other expressions keep that padding
 because they may evaluate to `none`. Write explicit padding to control it.
 The title-to-subtitle gap stays the platform's
 unless you write your own gap. A row's own `min-height` alone still works
-on a standard cell. A section written `background-color="transparent"` has no card: its rows sit on the list's background with no separators or corners, as a profile header does (LLP 1084 §6.2). That literal is the only `background-color` a section takes, written as is, and not beside
-a `class`: another colour is refused because the system draws the card, and a computed
-value is refused even when it comes to `"transparent"`, because whether a section has a
-card is fixed when the app is built. A section that gains and loses its card is two
+on a standard cell. A section written `background-color="transparent"` has no card: its rows sit on the list's background with no separators or corners, as a profile header does (LLP 1084 §6.2). That literal, written as is, is the only `background-color` a section takes, and such a
+section takes no `class`. Another colour is refused because the system draws the card, and a
+computed value is refused even when it comes to `"transparent"`, because whether a section
+has a card is fixed when the app is built. A section that gains and loses its card is two
 sections under `if`.
 
 ```text

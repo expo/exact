@@ -40,11 +40,6 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   does the same, and the margins still apply. Fix: a `text " "` run between
   each pair. (expo/exact#649, web and iOS simulator, 2026-11-15.)
 
-- **A padded inline run takes its padding as room in the line on every host.** When a
-  line breaks before the run, the next line starts with that padding. The run's
-  background covers its padding and not its margin, and an inline box nested in another
-  paints its own background.
-
 - **A search field pushes a header button off a phone.** Under `--chrome agent`,
   the authored header lays out in the page. A search field with no width constraint
   can keep its intrinsic width even when the heading has `flex=1`. Give the field
@@ -1917,9 +1912,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   refused app file fires `error`, without a successful `load`. This does
   not provide a portable fit-to-width PDF viewer or toolbar controls. On Android an
   `iframe` loads `http`, `https`, `data`, `about` and `blob` URLs as given, and a
-  `//` source as `https:`. A source with no scheme is a file under the asset root
-  (leading slashes dropped, `..` and symbolic links resolved). A source that leaves
-  the root shows an error page and the host logs the refusal.
+  `//` source as `https:`. A source with no scheme is a file the app ships (leading
+  slashes dropped). Any other source, `app:/` included, and a path that names no
+  shipped file or leads outside them, shows an error page, and the host logs why.
 
 - **`EXACT_MAC_BIN` overrides the bundled macOS launch and skips the freshness
   check.** A bare executable named by this override has no bundled App Transport

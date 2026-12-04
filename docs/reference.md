@@ -33,6 +33,9 @@ The verified install lives under `~/.cargo/hermes-lean-sys/`. Exact sets
 neither downloads a bundle nor compiles Hermes; a missing install fails with
 the one-time command, after `exact setup` where an iOS or tvOS build lacks a
 bundle setup installs. `HERMES_LEAN_SYS_DIR` remains a development override.
+When `SSL_CERT_FILE` is set, the Hermes download trusts the PEM certificates in that
+file instead of the default roots, which lets it pass a proxy with a private CA.
+The pinned SHA-256 still decides what is extracted.
 The v7 set supports macOS, Linux, Windows, Android arm64, iOS devices and the
 universal iOS Simulator, plus tvOS devices and the arm64 tvOS Simulator. Exact
 selects Ibex's `intl-all-locales` on Linux, which links ICU's full locale data,
@@ -529,14 +532,15 @@ host. All three take the same command line (LLP 1101.003; `--help` lists it):
   `--color=auto` writes SGR to a terminal and plain text elsewhere;
   `always` and `never` force it.
 - After `--drive`, the headless operations, at `--size COLSxROWS`. `key` takes
-  a Playwright key name with `Shift`, `Alt`, `Control` and `Meta` in any order
-  (`Control+ArrowUp`, `Shift+Enter`), and presses the key the terminal's decoder
-  makes of that chord. A name that is no key prints `key: "<name>" is not a key`
+  `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, an arrow (`ArrowUp` …), `Home`,
+  `End`, `PageUp`, `PageDown`, `Space` or one character, after any of `Shift+`,
+  `Alt+`, `Control+` and `Meta+` in any order (`Control+ArrowUp`, `Shift+Enter`), and
+  the app hears it as it hears that chord typed. A name that is no key prints `key: "<name>" is not a key`
   and fails the drive.
 - Otherwise the app runs in this terminal, at the location. Ctrl-\ always
   leaves: no key handler, `preventDefault()` or `aria-keyshortcuts` can take it.
   Ctrl-C and Ctrl-D leave only when nothing took them. A lone ESC becomes the
-  Escape key 25 ms after it, whatever else wakes the loop; a sequence that
+  Escape key 25 ms after it; a sequence that
   follows within that time is read as one key.
 
 Only a terminal entry's plan runs here, and a GUI host refuses one.
@@ -669,9 +673,7 @@ may refuse it while the caller's read still runs. Forgetting or aborting the cal
 leaves the preload running.
 
 A reply is held for ten seconds after completion, within the cache's byte limits.
-A refresh of the same request or a send to its URL drops it. A read that was still
-running, queued or waiting when the refresh was asked does not store its older reply;
-it still answers its own caller. Eight prefetch preloads
+A refresh of the same request or a send to its URL drops it. Eight prefetch preloads
 fit beside the launch's eight: a ninth evicts the oldest complete one; with eight
 in flight it starts no preload. Prefetches have no name; `exactPreload` keeps its
 usual meaning on the caller's read. These native executors hold replies
@@ -1834,11 +1836,11 @@ crate edited, pulled or switched since compiles again, across Apple, Android, Li
 A generation copies one target directory's units from
 `<profile>/build/<package>/<hash>/` with their fingerprints, outputs and times. An app's own crates are
 never kept; a build with `CARGO_TARGET_DIR` set keeps no crates, since such a target may be
-shared, and takes only registry crates (two apps outside the checkout that name their crates
-the same, such as copies of one app, cannot share one `CARGO_TARGET_DIR`: the second is
-refused, naming both directories, so give each its own or unset it); a checkout unused for 14 days, or gone, is forgotten,
+shared, and takes only registry crates; a checkout unused for 14 days, or gone, is forgotten,
 `EXACT_KEEP_CHECKOUT=0` (`EXACT_APPLE_KEEP_CHECKOUT=0`) keeps registry crates only, and `EXACT_KEPT_CRATES=0` disables the store. Delete either
-directory to compile everything here. Every production Apple build (`--release`,
+directory to compile everything here. Two apps outside the checkout whose crates share
+names, such as copies of one app, cannot share one `CARGO_TARGET_DIR`: the second to build
+is refused, naming both directories. Give each its own, or unset it. Every production Apple build (`--release`,
 `--archive`, `exact release`, or `EXACT_UPDATE_TRUST=production`) uses the whole-module
 Swift build and strips its executable, writing `<executable>.dSYM` beside the staged
 build product. Development builds keep their symbols. iPhone and iPad device app executables
@@ -1942,8 +1944,8 @@ when assembling a Mac bundle: place helpers in `host.macos.resources` instead.
 The release signs GPU modules before baking their digests and preserves those
 signatures through packaging. iOS archives package primary and named GPU modules
 as signed frameworks; development builds keep their loose dylibs.
-A development run of an app with a GPU module records the Metal shader sources it
-compiled under `<app>/.exact/metal/`, and each Apple build compiles them for its SDK
+A development run, on a Mac or a simulator, of an app with a GPU module records the Metal
+shader sources it compiled under `<app>/.exact/metal/`, and each Apple build compiles them for its SDK
 into the bundle's `exact-metal/`, so a fresh install does not compile them on first
 launch. A build ships what development runs drew: a shader that changed, or that runs
 on a changed OS, compiles at run time. Without Xcode's Metal toolchain the build
@@ -2315,9 +2317,6 @@ set-env PATH "$PATH"
 ```
 
 The installer also installs the host Hermes bundle used to bake TypeScript.
-When `SSL_CERT_FILE` is set, the download trusts the PEM certificates in that
-file instead of the default roots, which lets it pass a proxy with a private CA.
-The pinned SHA-256 still decides what is extracted.
 `setup --check` reports a registry that lacks any of Exact's locked crates
 on its `Cargo crates` row.
 If the launcher or Cargo manifests still name a developer's checkout, run
@@ -2325,7 +2324,8 @@ If the launcher or Cargo manifests still name a developer's checkout, run
 submitting the job. An app's `host.ios` and `host.android` entries must be
 present; `exact new --with ios,android` creates both. `--with` names ios, mac,
 linux, android or windows: `--with tvos` is refused before anything is written,
-since an Apple TV build takes `host.ios`. Native shells are
+since an Apple TV build takes `host.ios`. A repeated `--with` adds its platforms;
+`--name` and `--bundle-id` may be given once. Native shells are
 generated by the build. A native-view dependency must supply a roster that
 can be read without a simulator; see [the CI archive path](#build-an-ios-app-on-a-ci-machine).
 
@@ -2422,8 +2422,7 @@ the app directly with `EXACT_IDENTITY` and `EXACT_PROFILE`.
 
 From the app's directory, `bun exact.mjs android --release --no-install --json` builds an APK without querying adb. `bun exact.mjs android --bundle --json` builds a production App Bundle (`.aab`) without installing. Both report the
 artifact's absolute path. An outside app's outputs are `target/android/app/outputs/apk/release/app-release.apk` and `target/android/app/outputs/bundle/release/app-release.aab`.
-An APK carries the primary GPU library and each named `gpu.modules` library, each under
-the file name Cargo built (a crate's `[lib] name` names it).
+An APK or App Bundle carries the app's GPU module and each one named in `gpu.modules`.
 
 An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity on Android 14 and later. Declare its install-time permission in `host.android` with `"permissions": ["android.permission.DETECT_SCREEN_CAPTURE"]`. The APK merges the app’s and packages’ allow-listed install-time permissions with grant-derived names, writing each permission once. A runtime permission comes from its grant line. The bake records every Android permission the app needs beyond its grant lines: those its module names derive, those its bound packages' manifests declare, and `host.android.permissions`. `push` refuses an update to a cohort whose installed APK lacks one of them: the message names the permission and says it needs a new APK. This holds for an app with no TypeScript data module too. Only a package declaring a POI car service may request `androidx.car.app.MAP_TEMPLATES`.
 
@@ -2513,7 +2512,7 @@ refused before anything builds), or `json_flags` (`--json` takes none of
 `--run`, `--prebuild` and `--test`).
 
 An `app.json` that starts with a byte-order mark (some Windows editors write one) is
-refused by name. Save it as UTF-8 without a BOM.
+refused (`app_json`) with an error that names the mark. Save it as UTF-8 without a BOM.
 
 `--unsigned` requires `--device` and refuses `--run`: a stock device cannot
 launch an ad-hoc signed bundle. It builds a `.app`, or an `.ipa` with `--archive`.
@@ -2537,8 +2536,9 @@ build compiles Rust and the Swift host. Cache reuse depends on the source,
 toolchain, paths and build mode; see [native CI preparation](#native-ci-preparation).
 `EXACT_BUILD_STEPS=1` prints one `exact-step <phase>` line as each phase of an iOS
 or Mac build starts: `prepare`, `cargo`, `swift`, `arms`, `modules`, `package`.
-Without a Metal toolchain, an iOS build ships SVG filters on Core Image and canvases
-on Core Graphics. `EXACT_APPLE_METAL_REQUIRED=1` makes that an error instead.
+Without a Metal toolchain an Apple build draws canvases with Core Graphics, and an iOS
+build its SVG filter pictures with Core Image. `EXACT_APPLE_METAL_REQUIRED=1` makes a
+missing toolchain fail the build instead.
 Export compliance is the developer's answer, so a production iOS or tvOS build
 (`--release`, `--archive`, `--distribution`) writes `ITSAppUsesNonExemptEncryption`
 into Info.plist only when `EXACT_NON_EXEMPT_ENCRYPTION` is `true` or `false` in its
@@ -2733,8 +2733,10 @@ there; never in the background. `deliveryCheck()` checks at once.
 A second copy of the app, started while the first runs (two launches of a Linux
 desktop app, `open -n` on a Mac), boots the update the first copy runs, over the
 same app storage. It writes nothing to the update store, so it stages, checks and
-activates no update. The first update fetches only the assets whose bytes differ
-from the binary's, and takes the rest from the binary.
+activates no update.
+
+The first update fetches only the assets whose bytes differ from the binary's, and
+takes the rest from the binary.
 
 ## Install a development build beside the release one (variants)
 
@@ -3153,8 +3155,8 @@ their bounds with the asset count (`exact.json 0.6 KiB of 64.0 KiB, assets.json
 oversized envelope reports its size, limit and largest field. An oversized
 asset index reports its size, limit and asset count. A web publish never
 refuses a root for size, because a browser loads a root at any size: the publish
-prints the root's sizes against their bounds with the card count, and marks a
-file over its bound as one every client refuses.
+prints the same line, and marks a file over its bound as one every native client
+refuses.
 Every client checks the index against the envelope's card before it reads a
 card, and a signed head covers the index through its digest. A signed stream
 head also names the frozen cohort receipt by URL, SHA-256 and byte length.
@@ -3716,8 +3718,10 @@ Native hosts keep a resource's `GET` reply when it says how long it is fresh
 or carries a validator (LLP 1162 D4): in memory, 16 MiB per runtime, gone with
 the process. An entry answers only a request equal in method, URL and every
 header; a stale reply is revalidated when it has a validator. `refresh` and a
-declared `refreshes` go to the network and replace the entry, and a successful
-write to a URL drops that URL's entries. A browser uses its own cache.
+declared `refreshes` go to the network and replace the entry; an equal read already
+running, queued or waiting when the refresh was asked still answers its own caller but
+does not store its older reply over the refresh's. A successful write to a URL drops
+that URL's entries. A browser uses its own cache.
 
 The render server keeps one cache for all its renders, as an RFC 9111 shared
 cache (LLP 1153.001 D7): a `GET` reply that gives an explicit lifetime
@@ -3726,11 +3730,11 @@ cache (LLP 1153.001 D7): a `GET` reply that gives an explicit lifetime
 with `Authorization` is given or stores only a reply marked `public`,
 `s-maxage` or `must-revalidate`, and a redirected reply is not kept. Within
 `stale-while-revalidate`, a stale reply is given while one refetch replaces it,
-unless the reply said `must-revalidate` or `proxy-revalidate`, which leaves it
-no stale grace. A request's `max-age`, `min-fresh` and `max-stale` bound the
-age of the reply it is given (RFC 9111 §5.2.1): when a kept reply does not
-meet them, the request goes to the origin, and `max-stale` widens the grace as
-`stale-while-revalidate` does.
+unless the reply said `must-revalidate` or `proxy-revalidate`. A request's `max-age`,
+`min-fresh` and `max-stale` bound the age of the reply it is given (RFC 9111 §5.2.1):
+when a kept reply does not meet them, the request goes to the origin, and `max-stale`
+widens the grace as `stale-while-revalidate` does. A `must-revalidate` or
+`proxy-revalidate` reply has no stale grace from either.
 
 A read whose request and reply may both be handled out of order can leave
 the sequence altogether: `fetch(url, { exactIndependentHttp:
@@ -3960,9 +3964,9 @@ links unused code: adding `sqlite.open` changes the compatibility identity and
 requires a new binary, even when SQLite was linked. Development builds and
 builds with unknown grants keep it. The bake refuses SQL grants that exceed
 the linked composition with `Unlinked("sqlite")`.
-A native app crate whose manifest names a native host but not `ibex2-sqlite`
-(one written before native apps selected SQLite) is refused when its entry
-builds. The message names the manifest. Run `bun exact.mjs update` in the app to
+A native app crate whose manifest names a native host but not `ibex2-sqlite` is
+refused when a build that links SQLite (every development build) generates its
+entry. The message names the manifest. Run `bun exact.mjs update` in the app to
 add the dependency. Do not use `cargo add`: the crate is Exact's vendored copy.
 
 The host sets a database's options (foreign keys on, temporary data in memory),
@@ -4053,9 +4057,8 @@ the filesystem's POSIX name (`'ENOENT'`, `'EEXIST'`, `'ENOTDIR'`, `'EISDIR'`,
 `'ENOTEMPTY'`, `'EBUSY'`, `'EACCES'`), `'full'` (256 operations already wait behind the
 one in flight: the module's storage queue is full, LLP 1097), else `'failed'`. Branch on the code, never the
 message: `catch (e) { if (e.code === 'ENOENT') return empty; throw e; }`.
-Reading a folder with `readFile`, or copying one with `copyFile`, gives `'EISDIR'`, and the
-copy makes no file. The Windows app filesystem refuses both with a message that
-carries no filesystem code, so the code there is `'failed'`.
+Reading a folder with `readFile`, or copying one with `copyFile`, gives `'EISDIR'` and
+makes no copy, except on Windows, where both give `'failed'`.
 
 On macOS, Linux and Windows, `desktop:/`, `documents:/`, `downloads:/`, `music:/`,
 `pictures:/`, `videos:/` and `screenshots:/` name the person's well-known
@@ -4225,9 +4228,7 @@ fast-changing arguments (ledger F12, minesweeper F10).
 
 A response body sent with `Content-Encoding: gzip` or `br` arrives decoded on
 every host, as in a browser. Off Apple the request names both codings in
-`Accept-Encoding: gzip, br`. An app locked before Exact decoded these bodies runs
-`bun exact.mjs lock` after it bumps its Exact pin, as its `Cargo.lock` gains two
-dependency edges.
+`Accept-Encoding: gzip, br`.
 
 A `fetch` waits as long as the platform lets it (URLSession's 60 seconds
 without data on Apple), holding an ordered source's lane meanwhile. Give it a
@@ -5357,9 +5358,9 @@ nothing here is claimed for a device.
 Apple it also cancels the host's pending wake request for the tag, so iOS no longer
 launches the app for it.
 
-On Apple, `registerPeriodicSync` takes `task` (`refresh` or `processing`), and
-`registerSync` and `registerPeriodicSync` both take `requiresExternalPower` (a bool),
-to ask for a processing wake or one that runs on external power.
+On iOS, `registerPeriodicSync(…, apple.task="processing")` asks for a processing wake
+instead of a refresh wake. `apple.requiresExternalPower=true`, on it or on `registerSync`,
+makes that processing wake wait for external power. The Mac ignores both.
 
 ### A newer binary from the store (`@exact/store-update`)
 
@@ -5607,10 +5608,11 @@ control transfer whose length or data is over 65,535 bytes. It refuses a bulk tr
 over what usbfs takes (`usbcore.usbfs_memory_mb`, 16 MB unless set). A length that is
 not a whole non-negative number is also `TypeError`.
 
-On Linux and macOS a USB record and an opened connection answer the device's active
-`configuration`, and none while the device is unconfigured (0 reads as none). Select a
-configuration only when none is active. On Linux a record's USB specification version
-is read as the device reports it, such as 2.10.
+A USB record and an opened connection carry the device's active `configuration` (its
+`configurationValue`), or `null` while the device is unconfigured: select a
+configuration only when it is `null`, as with WebUSB. A record's `usbVersionMajor`,
+`usbVersionMinor` and `usbVersionSubminor` are the USB version the device reports
+(2.10 is 2, 1 and 0).
 
 ### Apple Health
 
@@ -6948,11 +6950,9 @@ A name that does not resolve here (Linux's Downloads disabled, the Screenshot
 app saving to the Clipboard), a value that is neither a name nor a `doc:` path,
 and a handle the session does not hold are journalled as
 `<command>: startIn: refused: …`, and the panel opens where it would have.
-On Windows a held folder is given to the shell in its ordinary spelling
-(`C:\…`, `\\server\share\…`). A path whose ordinary spelling cannot name the
-same folder is refused the same way, with the reason in the journal line: a
-path longer than MAX_PATH, or one holding a reserved name or a component that
-ends in a dot or a space.
+On Windows a held folder whose path is longer than MAX_PATH, or holds a reserved
+name or a component that ends in a dot or a space, is refused the same way, with
+the reason in the journal line.
 Linux's `saveFile` has no panel, so `startIn` there reaches only the pickers.
 Under the agent the held picker's `args` carry `startIn`.
 
@@ -7008,9 +7008,6 @@ is refused with code `ECHANGED` and nothing is written (a file that is gone
 refuses `ENOENT`). The comparison and the write are queued together but are
 not one atomic step; what they close is the time an editor spends editing.
 Read the new file and let the person choose.
-On the web, a document held in memory (one the agent hands in, or one saved
-where the browser has no save picker) keeps its modification time until a
-write to it completes, so a write that expects what it read is not refused.
 
 **Documents kept across launches** (LLP 1069.010.000 stage 2; macOS, the
 web, and Linux in a desktop session). An
@@ -7171,7 +7168,7 @@ any query the action has, and the action's fragment stays after them, as a brows
 composes a GET share: `/share?from=sheet#top` arrives as `/share?text=hello#top`.
 Members are form-encoded (a space is `+`), and `searchParam` decodes them. With
 nothing shared the location is the action's path and fragment. The router matches a
-path that ends in `/` to no route, so the build refuses `"action": "/share/"` for a route
+path that ends in `/`, other than `/` itself, to no route, so the build refuses `"action": "/share/"` for a route
 `/share` (`bake-share-target`) and names `/share` as the path to write.
 
 ```json
@@ -7744,8 +7741,9 @@ The painted Linux and Windows hosts report native views as unavailable.
 
 The hatch verb writes a stub for each target the app builds (Swift in
 `modules/apple/`, the page module in `modules/web/`, Rust in
-`modules/linux/`). An app builds a target when it has the target's crate folder
-or when `app.json` `host` names the target (`ios`, `macos`, `web`, `android`), so
+`modules/linux/` for Linux and Windows, Kotlin in `modules/android/`). An app builds a
+target when it has the target's crate folder or when `app.json` `host` names the target
+(`ios`, `macos`, `web`, `android`, `linux`, `windows`), so
 an app `exact new` made, which has no crate folders, gets its stubs too. An app
 that builds no such target is refused with a message that asks for a host in
 `app.json`. The verb adds the word to
@@ -7972,9 +7970,10 @@ that has it.
 
 The web build runs one wasm-bindgen CLI, which refuses any other version. If the wasm32
 dependencies of a GPU crate (`<app>-gpu` or a `gpu.modules` entry) link another, `lock`
-prints a note that names both versions and what requires it, changes nothing in the lock
-and exits 0. Require the CLI's version, `wasm-bindgen = "=<version>"`, in
-`gpu/Cargo.toml`, then run `lock` again.
+still resolves as usual, adds a note that names both versions and what requires them,
+and exits 0. The note names the fix: require the CLI's version,
+`wasm-bindgen = "=<version>"`, in `gpu/Cargo.toml`, or change the requirement of a crate
+that refuses it; then run `lock` again.
 
 A web wasm or watchOS build compiles std from source and refuses a Cargo configuration that names a lockfile
 (`resolver.lockfile-path`, or `CARGO_RESOLVER_LOCKFILE_PATH`) before Cargo runs. Unset that setting or variable.
@@ -8013,8 +8012,9 @@ inputs still trigger builds. The dev watcher follows the generator's Contract
 source graph even when the generated Rust stays unchanged. Existing build scripts
 keep working. Replace their shape-generation calls with `contract::build_rust`
 to get this reuse. Direct Cargo builds watch the Contract source graph. The graph lists
-the app's `strings/*.json` tables that exist when it is read, so editing one rebuilds
-the plan and the page. A locale file added later is not looked for. For custom generation,
+the app's `strings/*.json` tables that exist when it is read, so editing one reruns the
+build script; a locale file added later is not watched until another input reruns it.
+For custom generation,
 `contract::compile_path_for_rust` returns the plan and call-record names to
 pass to `contract::rust`; the names are compiler metadata, outside the binary
 plan. Scoped names such as `Point__exact` become `PointExact`.
@@ -8118,8 +8118,8 @@ returns true, a named bind may carry arguments that `arguments` does not declare
 pairs in the order the canvas wrote them. A changed bind keeps the pairs it omits, and
 a positional bind supplies an empty list. A surface that does not opt in refuses
 undeclared names. `Surface::placement_opacity(&self, index: usize) -> f32` returns 1
-by default. A host that composites the `index`th placed child multiplies the result
-into the child's opacity. The fade is visual only: hit-testing and accessibility do not
+by default. The web, Linux, Windows and Android multiply the result into the `index`th
+placed child's opacity; macOS and iOS do not fade placed children. The fade is visual only: hit-testing and accessibility do not
 change. On the web, a placed child whose own `filter` the author writes is not faded.
 
 ### GPU storage
@@ -8163,7 +8163,8 @@ On Apple, a GPU module keeps a Metal pipeline archive in the app's cache directo
 warm launch compiles fewer pipelines. A shader change misses the archive and compiles
 normally. To preseed a matching install, put the `exact-*.bin` files in the bundle's
 `exact-pipelines/` resources, or point `EXACT_GPU_CACHE_SEED` at that directory. A seed
-is read-only and must match the device and OS build. The simulator keeps no archive.
+is read-only and must match the device and OS build. The simulator, and a Mac whose GPU
+lacks Metal 3 (a virtual machine's), keep no archive.
 
 ### An authored workspace
 
