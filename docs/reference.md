@@ -5510,6 +5510,13 @@ takes no purpose key and adds `bluetooth-central` to `UIBackgroundModes` on iOS
 only. Exact supplies no Bluetooth API, state restoration or Android background
 service; the native module owns the calls and their lifetime (LLP 1067).
 
+### USB devices (`@exact/usb`)
+
+On Linux, `@exact/usb` ([recipe](recipes/usb-hid-serial.md)) refuses with `TypeError` a
+control transfer whose length or data is over 65,535 bytes. It refuses a bulk transfer
+over what usbfs takes (`usbcore.usbfs_memory_mb`, 16 MB unless set). A length that is
+not a whole non-negative number is also `TypeError`.
+
 ### Apple Health
 
 Exact has no Health API: the app's own Swift module (LLP 1067) calls
