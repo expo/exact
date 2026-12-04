@@ -866,7 +866,9 @@ launch location, or one `navigate` event while the app runs.
 
 The web build (either target) writes `app.origin`'s files into the build:
 `/.well-known/apple-app-site-association`, whose `applinks` `components`
-exclude `/.exact/*` and each callback path before `<scope>*`, and
+exclude `/.exact/*` and each callback path before `<scope>*` (for an app with
+`host.ios.appClip`, a file that has `applinks` also has `appclips`, naming
+`<host.ios.team>.<clip id>`), and
 `/.well-known/assetlinks.json` with a `delegate_permission/common.handle_all_urls`
 statement beside any passkeys' `get_login_creds`. A JavaScript build without a
 bake writes `webcredentials` for an HTTPS auth callback on `app.origin`, but no
