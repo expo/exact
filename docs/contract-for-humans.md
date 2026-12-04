@@ -1897,7 +1897,9 @@ an origin, a signing key, and the configured signed streams. Before
 changing trust or publishing, read [the reference](reference.md) on
 `EXACT_UPDATE_TRUST` (LLP 1030.000). Writing Contract does not require inventing a deployment
 service. `bun exact.mjs push` publishes a working-tree edit to installed release binaries
-immediately; `--watch` repeats it on save. It needs a production build receipt or
+immediately; `--watch` repeats it on save. A save to any file under `assets/` or `deck/`
+(whatever its type) or to a source file starts a push; a save under `.exact/`, `target/`,
+`node_modules/` or `.git/` does not. `push` needs a production build receipt or
 existing stream and the signing key. It has no dry run and publishes no web root.
 To put an iOS app on someone's iPhone, run `bun exact.mjs share`: it
 builds the app and prints an AppDrop link that installs it with their own Apple ID.
