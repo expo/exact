@@ -3296,6 +3296,11 @@ A round control that floats over content (a search or compose button in a corner
 bookmark over a card) is `buttonStyle="glass"`, or `"prominent-glass"` filled with
 the accent, with its symbol coloured by `-exact-tint-color`: iOS 26's own glass, not a
 custom circle.
+On Android, a button that holds only a symbol is Material's icon button: a round 40 dp
+container around a 24 dp icon. With no `buttonStyle`, or with `plain`, it has no
+container; `tinted` is tonal, `filled` is filled, and `bordered` or `gray` is outlined.
+`aria-pressed` draws the toggle variant. A size or corner radius you write wins. Linux
+and Windows keep their own look.
 `buttonStyle` needs a native button; on a default button that comes out bare,
 `lower-button-style` names the first reason and says to remove it or write
 `appearance="none"` without `buttonStyle`. It is a styleable host-policy prop;
