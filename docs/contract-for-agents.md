@@ -240,7 +240,10 @@ skips this). It runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warn
 and `cargo test --no-fail-fast`, offline and with the locked dependencies, fetching the
 locked sources once if some are missing. A failed unit test
 always fails `verify`. Formatting and clippy findings are reported, and they fail
-`verify` only under `--strict`. `verify --json` adds a `rust` section.
+`verify` only under `--strict`. `verify --json` adds a `rust` section. The build's warnings leave out Cargo's
+unused-patch warnings for the crates.io patches exact2 requires (matched by the patch's
+name and exact2's vendored path). An unused patch the author wrote, or one at another
+path, still counts as a finding.
 `bun exact.mjs test rust [-- <cargo test args>]` runs the same three checks alone.
 It needs no UI host build and no `node_modules`, and it fails on any formatting,
 clippy or test failure. It exits 2 when the app has no Rust crates of its own.
