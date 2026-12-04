@@ -1891,6 +1891,7 @@ A mixed app imports `TypeScriptSources` and `TypeScriptAnswer` from
 Run `bun exact.mjs contract build app.contract` to generate and check that narrowed
 declaration. Standalone `contract types` has no Rust roster; `Sources` always
 describes the complete seam. See [the provider types](reference.md#generate-typescript-data-source-types).
+Use [feature sources](recipes/feature-sources.md) to compose `app.ts`'s answer table from feature files.
 A shape has no exported name in the `.d.ts`: name one by its source,
 `type Recipe = Result<'recipe'>` (a list's element: `Result<'recipes'>[number]`;
 an optional answer is `… | null`, so `NonNullable<Result<'find'>>`).
@@ -4532,9 +4533,15 @@ device's wallpaper palette (LLP 1115.001 D4); a root `accent-color` only tints.
 Keep `id` and `testId` separate:
 
 - `id`: host command target, geometry, cross-node references.
-- `testId`: driver/test target and stable inspection name. On the web it is
-  `data-testid`, not the DOM `id`: a brief that asks for element ids wants `id=`
-  (and `testId=` too where tests target the node).
+- `testId`: driver/test target and platform automation identifier. On the web it
+  is `data-testid`, not the DOM `id` (a brief that asks for element ids wants
+  `id=`, and `testId=` too where tests target the node); on Apple hosts
+  (iOS, macOS, tvOS) it is `accessibilityIdentifier` (XCUITest and Maestro);
+  on Android it is `AccessibilityNodeInfo.viewIdResourceName` formatted as
+  `<package>:id/<testId>`, matching a native view with `android:id`
+  (UI Automator's `By.res(package, testId)` and Maestro's `id:`); on Linux
+  (AT-SPI) and Windows (UI Automation) it is not yet published on the
+  accessibility tree, and on the terminal host it is a driver target only.
 - `for` key: data identity for row lifetime, not either node id.
 
 Events bind actions (`press=save`, `input=edit(item.id)`). Captured arguments come
@@ -5657,7 +5664,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   button with `appearance="none"` stays authored in place while the rest
   of the header still projects. A title button keeps its contents; an authored Back
   replaces UIKit’s Back. Search or a header tablist can opt out on that element
-  (a tab button alone does not opt its parent out of segments). Tabs retain their
+  or on a box around it (a tab button alone does not opt its parent out of
+  segments). One that opts out stays in the page and takes no place in the bar:
+  the next search field (on iOS) or tablist (on iOS and tvOS) that does not opt
+  out is the bar's. Tabs retain their
   panels and stacks; other styling alone does not opt a header out. The `opacity`
   of the header's heading, a box around it, its avatar or its subtitle (written,
   bound, transitioned or driven by a scroll timeline) shows on the bar's title
@@ -5756,7 +5766,8 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     symbols, dots and at most one picture, readouts of words, symbols and dots, one
     search field and a tablist of two or more tabs that each show a title alone.
     Anything else (a readout holding a spinner, a pressable title, a tablist of one tab,
-    a second search field) sends the whole header to the page. For the targets your app
+    a second search field, a search field or tablist that writes `appearance="none"` or
+    sits in a box that does) sends the whole header to the page. For the targets your app
     ships, the compiler names each readout Android or tvOS leaves out and the first part
     the Mac has no place for, once a header (`header-item-left-out`, information); it
     does not name the title's own parts, and where an `if` or a `match` decides which
