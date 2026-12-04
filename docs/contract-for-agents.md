@@ -3262,7 +3262,9 @@ still declares a popover; it does not restore inline layout. After setting
 to false closes the presentation and restores the box to its inline parent.
 An iframe kept in that box, with the same `src`, retains its mounted guest.
 Use explicit viewport bounds and admitted positioning for an expanded
-box (`position="fixed"` is also supported across hosts, LLP 1083.001). The
+box (`position="fixed"` is also supported across hosts, LLP 1083.001). A popover is laid
+out in the viewport, also under a content region: a `width: 50%` popover is half the
+viewport, not half its owner. The
 [resident iframe fixture](../scripts/fixtures/iframe-resident-popover.contract)
 shows the complete enter/exit action and layout.
 
