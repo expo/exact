@@ -8668,6 +8668,9 @@ naming an SVG `filter` works on SVG elements everywhere, but on a box or an
 image only on the web: Apple does not take it there yet (LLP 1055.000 §0).
 In `drop-shadow()`, an omitted colour or `currentcolor` uses the element's
 `color`; the colour may precede or follow the two or three lengths.
+On iOS and tvOS a `filter` that is only `opacity()` multiplies the box's own
+opacity, with CSS `opacity` and the press and hover looks, and its subtree is not
+drawn as a snapshot. A chain with any other step is still drawn as a snapshot.
 
 `backdrop-filter="blur(8px) saturate(1.14)"` filters content behind a box;
 the two functions may appear in either order. On macOS it samples only the
