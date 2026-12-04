@@ -1899,7 +1899,7 @@ a withdrawn agent `presence` ticket ends as cancelled, and the next call on the 
 at once. A call whose platform check has already started keeps its place until the platform
 answers. `store.set` keeps every write in the name's state, a rotated token's too.
 Keep the value out of every answer: an answer is kept and shown. The web keeps no
-locked secret yet: a name that must be locked is refused there, and
+locked secret yet: a name that must be locked is refused there, by `store.keepKey` too (it rejects with `NotSupportedError` before it keeps anything), and
 `localAuthStatus().presenceSecrets` is false. Under the agent the sheet is a
 `presence` ticket (`tap @presence allow`, `cancel`, `fail`,
 `lockout`, `invalidated`), after Face ID's `permission` ticket while it is `prompt`.
