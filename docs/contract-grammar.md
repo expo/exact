@@ -2153,7 +2153,10 @@ A relative path (`note/3`) has no base natively; write it from `/`. One to an ab
 app: natively it opens in the system browser (the Linux host has none and
 logs it), and on the web in a new
 browsing context (`target="_blank" rel="external noopener"`), so the app is
-still there when the reader comes back. On the web, `target="_self"` keeps
+still there when the reader comes back. A `rel` you write keeps its tokens; the
+host adds `noopener` (and `external` for an absolute URL's default target) only
+when they are missing, in any letter case (`rel="noreferrer"` gives
+`noreferrer external noopener`). On the web, `target="_self"` keeps
 such a link in the page (it replaces the app). `mailto:` and `tel:` links go
 to their handlers everywhere.
 
