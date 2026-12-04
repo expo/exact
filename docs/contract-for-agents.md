@@ -8376,6 +8376,12 @@ body, unless `… as bob expect 409` says it is the refusal the test wants). The
 data`, then `expect` ([your own REST server](recipes/rest-backend.md),
 [authored tests](contract-grammar.md#authored-tests)).
 
+An `agent` drive uses a server already answering at the app's URL; `test`, `verify`
+and `agent --test` start their own. When no live drive started that server, the drive
+says so in one line. The line names the pid and command that hold the port, and says
+the drive uses that server and its data. Stop that server to have the drive start the
+server's entry itself.
+
 A slow server is bounded in the source, not the view: `fetch(url, {
 exactTimeout: 10000 })` cancels the exchange after 10 s (headers and body) and
 rejects with a `FetchError` of kind `"Timeout"`, which the source catches and
