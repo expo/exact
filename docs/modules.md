@@ -59,7 +59,7 @@ recipe when one exists.
 | `@exact/passkeys` | Passkeys: register, sign in, and tell the credential manager what the server knows. |
 | `@exact/local-auth` | A check of the person in front of the device, and secrets that only a person present can read. |
 | `@exact/attestation` | A proof for the app's server that a request comes from a genuine build on a genuine device (App Attest and Play Integrity). |
-| `@exact/age-range` | The person's age range, as the app stores provide it (Declared Age Range and Play Age Signals). |
+| `@exact/age-range` | The person's age range, as the app stores provide it (Declared Age Range and Play Age Signals). `ageGates` are one to three whole ages from 0 through 150, ascending and at least two years apart; any other gate refuses `TypeError`. |
 | `@exact/tracking-consent` | Apple's App Tracking Transparency prompt, on iOS and tvOS. |
 
 ## Payments and the app stores
