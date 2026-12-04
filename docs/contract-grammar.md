@@ -1006,7 +1006,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "close" NL                           (* the window's close button *)
               | "back" NL                            (* the platform's Back *)
               | "screenshot" STRING NL
-              | "perf" NL block( step { step } )       (* counts its steps' work; no launch line, `clock … real` or `perf` in it *)
+              | "perf" NL block( step { step } )       (* counts its steps' work; no launch line, `clock … real`, `clock held`, `clock until` or `perf` in it *)
               | "expect" "perf" ( "query" IDENT | ( "built" | "evaluated" ) STRING ) ( "==" | "<=" ) NUMBER NL
                                                      (* a count of the last `perf` block *)
               | "expect" "no" "failures" NL           (* nothing failed that the test did not arrange *)
