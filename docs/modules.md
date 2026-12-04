@@ -28,7 +28,11 @@ bun exact.mjs add purchases
 
 `bun exact.mjs add` adds the module to the app's `package.json` as a path into the
 checkout and installs it, so the module never differs from the Exact that the
-app compiles against. Then import what you use: `use … from "@exact/purchases"`
+app compiles against. It installs with the app's package manager: the
+`packageManager` of the nearest `package.json` that names one, else the one whose
+lockfile is nearest (pnpm, Yarn, npm or Bun), looking up to the repository's root,
+else Bun. `--no-install` writes the dependency, installs nothing and says which
+install to run. Then import what you use: `use … from "@exact/purchases"`
 in `app.contract`, or `import` in `app.ts`. When a module needs the person's
 permission, the command also prints the grant to add to `app.ts`. The
 [permissions recipe](recipes/permissions.md) shows that flow.
