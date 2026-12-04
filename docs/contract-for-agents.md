@@ -6612,7 +6612,9 @@ display's small-icon size and reloaded when its DPI changes. The app's icon
 is the fallback when the image is absent, still loading or fails to load.
 On macOS a click opens the menu or runs `press` when there is no menu. On
 Windows a left click runs `press` or opens the menu when there is no `press`
-handler, and a right click opens the menu. On Wayland Linux the panel draws
+handler, and a right click opens the menu. Windows anchors the menu to the
+icon's rectangle and keeps it clear of the taskbar, including one that hides
+automatically. On Wayland Linux the panel draws
 the menu and item activation runs `press` when the button declares it.
 On these hosts the button takes no room in the page. Other hosts keep it as
 an ordinary button. The menu ends with Quit on Wayland Linux and in a macOS
