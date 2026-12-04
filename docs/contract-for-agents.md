@@ -4737,9 +4737,10 @@ children, so `renderScale` saves no GPU time there. `playbackRate` is a number o
 0, and 1 when unsaid or `none`: the seconds `time` gains in each second the shader runs. A
 changed rate continues from the `time` the shader has reached, so the picture does not
 jump, where a uniform the shader multiplies by `time` moves the whole picture when it
-changes. At 0 `time` holds. A browser applies a changed rate from the last frame it drew,
-which under `maxFps` or after the page was hidden is earlier than the change, and a rate
-raised from 0 at the next frame it draws. A uniform member cannot be named `playbackRate`.
+changes. At 0 `time` holds. Outside the agent's clock a browser applies a changed rate from
+the last frame it drew, which under `maxFps` or after the page was hidden is earlier than
+the change, and a rate raised from 0 at the next frame it draws. A uniform member cannot be
+named `playbackRate`.
 Other named arguments bind members, with a CSS colour accepted for a `vec4f`.
 The compiler checks literal values and compares the uniform reader's layout with
 naga. Failures report `analyze-surface-shader` at the shader declaration or canvas,
