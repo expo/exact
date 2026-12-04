@@ -7998,6 +7998,9 @@ a leaf's default in a wrapper. Forward each call or handle it explicitly.
 A record is positional: `Value::record(vec![…])` takes its fields in the order
 the shape declares them. `bun exact.mjs contract rust app.contract -o
 /tmp/shapes.rs` writes each shape as a struct with its fields in that order.
+A shape named `ContractValue`, the name of the generated trait, is refused with a
+message that asks for a rename. A shape may be named `Option`, `Result`, `String` or
+`Vec`: the generated code spells Rust's own names by path.
 It includes native-module call records only when an authored shape or a data
 source's parameter or result type reaches them; `contract::module_rust`
 generates the module bindings. A data crate's build script calls
