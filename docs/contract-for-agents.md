@@ -6652,7 +6652,11 @@ the whole menu; write no `press` on the row that opens it (a native menu never
 runs it); and draw the web's `›` as an `aria-hidden` text, since the native
 menus draw their own arrow (LLP 1021 §5.2). A Windows flyout row that opens a
 submenu draws WinUI's chevron at its right edge, under `direction: rtl` too; a row that
-opens a dialog draws none.
+opens a dialog draws none. In a menu on the painted hosts, Up and Down move the
+focus, and Right opens the focused row's submenu with its first enabled row
+focused. Right does nothing on a row that opens none, and Left does nothing,
+because a submenu replaces its parent. An alert keeps Left and Right for its
+buttons.
 
 Use `aria-keyshortcuts="Mod+Shift+O"` for the primary shortcut on every
 host. On Apple platforms it takes Command and files in the Mac menu bar
