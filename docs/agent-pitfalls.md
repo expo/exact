@@ -1915,7 +1915,11 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `src="app:/data/doc.pdf"` (also `app:/cache` and `app:/tmp`). The host
   reads it as its file type and keeps the authored sandbox; a missing or
   refused app file fires `error`, without a successful `load`. This does
-  not provide a portable fit-to-width PDF viewer or toolbar controls.
+  not provide a portable fit-to-width PDF viewer or toolbar controls. On Android an
+  `iframe` loads `http`, `https`, `data`, `about` and `blob` URLs as given, and a
+  `//` source as `https:`. A source with no scheme is a file under the asset root
+  (leading slashes dropped, `..` and symbolic links resolved). A source that leaves
+  the root shows an error page and the host logs the refusal.
 
 - **`EXACT_MAC_BIN` overrides the bundled macOS launch and skips the freshness
   check.** A bare executable named by this override has no bundled App Transport
