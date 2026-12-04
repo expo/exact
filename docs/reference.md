@@ -7987,7 +7987,9 @@ fresh when its shapes stay the same. Compiler flags, features and other Cargo
 inputs still trigger builds. The dev watcher follows the generator's Contract
 source graph even when the generated Rust stays unchanged. Existing build scripts
 keep working. Replace their shape-generation calls with `contract::build_rust`
-to get this reuse. Direct Cargo builds watch the Contract source graph. For custom generation,
+to get this reuse. Direct Cargo builds watch the Contract source graph. The graph lists
+the app's `strings/*.json` tables that exist when it is read, so editing one rebuilds
+the plan and the page. A locale file added later is not looked for. For custom generation,
 `contract::compile_path_for_rust` returns the plan and call-record names to
 pass to `contract::rust`; the names are compiler metadata, outside the binary
 plan. Scoped names such as `Point__exact` become `PointExact`.
