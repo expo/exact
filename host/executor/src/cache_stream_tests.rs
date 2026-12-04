@@ -269,6 +269,37 @@ fn both_executors_deliver_a_partial_get_without_waiting_for_eof() {
 }
 
 #[test]
+fn an_open_body_reserves_its_pull_worker_before_connecting() {
+    let server = Server::new();
+    let (core, woke) = server.core(false, true);
+    let budget = core.shared.worker_budget.clone();
+    let available = crate::MAX_WORKERS - budget.load(Ordering::Acquire) - 1;
+    crate::reserve_workers(&budget, available).unwrap();
+    let _other_workers: Vec<_> = (0..available)
+        .map(|_| crate::WorkerSlot(budget.clone()))
+        .collect();
+
+    server.plan("/first", Plan::new(200, FRESH, b"first"));
+    core.run(get(&server, "/first", 1, CacheMode::NoStore), None)
+        .unwrap();
+    let first = reader(&core, &woke);
+    core.run(get(&server, "/second", 2, CacheMode::NoStore), None)
+        .unwrap();
+    let refused = collect(&core, &woke).1;
+    assert!(
+        matches!(refused, Outcome::Failed { kind: FailureKind::Refused, message } if message.contains("native worker"))
+    );
+    assert_eq!(server.count(), 1);
+    assert_eq!(chunk(&first), b"first");
+    drop(first);
+
+    server.plan("/second", Plan::new(200, FRESH, b"second"));
+    core.run(get(&server, "/second", 3, CacheMode::NoStore), None)
+        .unwrap();
+    assert_eq!(chunk(&reader(&core, &woke)), b"second");
+}
+
+#[test]
 fn a_full_reader_pool_refuses_another_body_and_preserves_newer_buffered_replies() {
     let server = Server::new();
     let (core, woke) = server.core(false, true);

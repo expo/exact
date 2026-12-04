@@ -16,22 +16,39 @@ pub(super) fn eligible(r: &Request) -> bool {
 // gets its next turn. Long-lived subscriptions have their own smaller limit.
 pub(super) const OPEN_BODIES: usize = super::asynch::IN_FLIGHT;
 
-pub(super) struct Place(Arc<AtomicUsize>);
+pub(super) struct Place {
+    readers: Arc<AtomicUsize>,
+    // The reader and its pull thread share this place until both have let go.
+    _worker: WorkerSlot,
+}
 impl Drop for Place {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Release);
+        self.readers.fetch_sub(1, Ordering::Release);
     }
 }
 pub(super) fn admit(shared: &Shared, request: &Request) -> Result<Option<Place>, Outcome> {
     if !eligible(request) {
         return Ok(None);
     }
+    // Reserve before opening the socket so an admitted body can always start its reader.
+    reserve_workers(&shared.worker_budget, 1).map_err(|_| {
+        failed(
+            FailureKind::Refused,
+            "no native worker available for a fetch body",
+        )
+    })?;
+    let worker = WorkerSlot(shared.worker_budget.clone());
     shared
         .body_readers
         .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
             (n < OPEN_BODIES).then_some(n + 1)
         })
-        .map(|_| Some(Place(shared.body_readers.clone())))
+        .map(|_| {
+            Some(Place {
+                readers: shared.body_readers.clone(),
+                _worker: worker,
+            })
+        })
         .map_err(|_| failed(FailureKind::Refused, "too many open fetch response bodies"))
 }
 

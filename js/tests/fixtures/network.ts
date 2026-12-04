@@ -39,7 +39,7 @@ async function statusOnly(origin: string) {
       await fetch(origin + "/head-" + response.status);
       const first = await reader.read();
       await fetch(origin + "/first-" + first.value![0]);
-      const tail: number[] = [];
+      const tail = Array.from(first.value!.subarray(1));
       for (;;) {
         const chunk = await reader.read();
         if (chunk.done) break;

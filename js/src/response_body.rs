@@ -16,8 +16,8 @@ struct Live {
 }
 
 impl Live {
-    // One worker per consumed body, reused across pulls. A waiting socket must
-    // not hold the ordered lane behind a later HTTP mutation.
+    // An open transport body reserves this worker before connecting. Keep the
+    // reader on the thread so retirement charges the slot until the read exits.
     fn worker(&mut self) -> std::io::Result<Sender<(PullMode, Reply)>> {
         if let Some(worker) = &self.worker {
             return Ok(worker.clone());

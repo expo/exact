@@ -4,8 +4,9 @@
 use exact_js::Module;
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_render::Executor;
+mod executor;
 use exact_runner::{DataSource, Dispatch, Runner};
+use executor::Executor;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -183,6 +184,14 @@ impl Drop for Server {
 }
 
 fn boot(server: &Server, component: &str) -> (Runner<Module>, Executor) {
+    boot_on(server, component, Executor::start)
+}
+
+fn boot_on(
+    server: &Server,
+    component: &str,
+    start: fn(&str) -> Executor,
+) -> (Runner<Module>, Executor) {
     let src = format!("{SHAPE}{}", component.replace("ORIGIN", &server.origin()));
     let mut module = Module::loaded(HBC.to_vec(), "test.network", MODULE_GRANTS).unwrap();
     module.set_budget_ms(f64::INFINITY);
@@ -194,7 +203,7 @@ fn boot(server: &Server, component: &str) -> (Runner<Module>, Executor) {
         "/",
     )
     .unwrap();
-    let executor = Executor::start(&format!("net.fetch {}", server.origin()));
+    let executor = start(&format!("net.fetch {}", server.origin()));
     (runner, executor)
 }
 
@@ -277,23 +286,34 @@ fn result(text: &str, order: &str) -> Value {
 
 #[test]
 fn fetch_exposes_the_head_and_first_byte_before_eof() {
-    assert_early_fetch("");
+    let url_session = cfg!(target_vendor = "apple")
+        && std::env::var("EXACT_RENDER_TRANSPORT").as_deref() == Ok("platform");
+    assert_early_fetch(Executor::start, "", url_session);
 }
 
 #[test]
 fn fetch_exposes_a_typed_response_before_eof() {
-    assert_early_fetch("Content-Type: application/octet-stream\r\n");
+    assert_early_fetch(
+        Executor::start,
+        "Content-Type: application/octet-stream\r\n",
+        false,
+    );
 }
 
-fn assert_early_fetch(mime_header: &'static str) {
+fn assert_early_fetch(
+    start: fn(&str) -> Executor,
+    mime_header: &'static str,
+    probe_untyped_apple: bool,
+) {
     let server = Server::start();
-    let (mut runner, executor) = boot(
+    let (mut runner, executor) = boot_on(
         &server,
         r#"component App
   resource result = readBody("ORIGIN") as shape Result
   view
     text result.text
 "#,
+        start,
     );
     submit(&mut runner, &executor);
     let peer = std::thread::spawn(move || {
@@ -305,17 +325,33 @@ fn assert_early_fetch(mime_header: &'static str) {
             "HTTP/1.1 201 Created\r\n{mime_header}Content-Length: 4\r\nConnection: close\r\n\r\nA"
         )
         .unwrap();
+        // #3209: URLSession may wait for more bytes to identify an untyped body.
+        // Record whether it delivered the head during the pause, then let the
+        // client finish. Typed responses and rustls must acknowledge both steps.
+        let mut tail_sent = false;
         for path in ["head-201", "first-65"] {
-            let mut ack = server
-                .arrivals
-                .recv_timeout(LIMIT)
-                .unwrap_or_else(|_| panic!("waiting for /{path} before EOF"));
+            let mut ack = if probe_untyped_apple && !tail_sent {
+                match server.arrivals.recv_timeout(Duration::from_millis(250)) {
+                    Ok(ack) => ack,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        eprintln!("#3209: URLSession held /{path} until the untyped peer released the tail");
+                        body.write_all(b"B\0\xff").unwrap();
+                        tail_sent = true;
+                        server.take(1).pop().unwrap()
+                    }
+                    Err(error) => panic!("peer stopped while waiting for /{path}: {error}"),
+                }
+            } else {
+                server.take(1).pop().unwrap()
+            };
             assert_eq!(ack.path, path);
             ack.stream
                 .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
                 .unwrap();
         }
-        body.write_all(b"B\0\xff").unwrap();
+        if !tail_sent {
+            body.write_all(b"B\0\xff").unwrap();
+        }
     });
     settle(&mut runner, &executor);
     peer.join().unwrap();
@@ -406,14 +442,19 @@ fn a_whole_body_consumer_reads_a_large_response_in_bounded_batches() {
 
 #[test]
 fn an_unread_large_response_leaves_the_connection_pool_usable() {
+    assert_backpressure(Executor::start);
+}
+
+fn assert_backpressure(start: fn(&str) -> Executor) {
     let server = Server::start();
-    let (mut runner, executor) = boot(
+    let (mut runner, executor) = boot_on(
         &server,
         r#"component App
   resource result = pausedBody("ORIGIN") as shape Result
   view
     text result.text
 "#,
+        start,
     );
     submit(&mut runner, &executor);
     const SIZE: usize = 3 << 20;
@@ -446,9 +487,13 @@ fn an_unread_large_response_leaves_the_connection_pool_usable() {
 
 #[test]
 fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
+    assert_cancel(Executor::start);
+}
+
+fn assert_cancel(start: fn(&str) -> Executor) {
     for method in ["abort", "cancel", "abort-collect", "abort-idle"] {
         let server = Server::start();
-        let (mut runner, executor) = boot(
+        let (mut runner, executor) = boot_on(
             &server,
             &format!(
                 r#"component App
@@ -457,6 +502,7 @@ fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
     text result.text
 "#
             ),
+            start,
         );
         submit(&mut runner, &executor);
         let mut stream = server.take(1).pop().unwrap().stream;
@@ -479,14 +525,19 @@ fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
 
 #[test]
 fn dropping_a_response_releases_its_socket_while_the_request_signal_stays_live() {
+    assert_abandon(Executor::start);
+}
+
+fn assert_abandon(start: fn(&str) -> Executor) {
     let server = Server::start();
-    let (mut runner, executor) = boot(
+    let (mut runner, executor) = boot_on(
         &server,
         r#"component App
   resource result = abandonBody("ORIGIN") as shape Result
   view
     text result.text
 "#,
+        start,
     );
     submit(&mut runner, &executor);
     let mut stream = server.take(1).pop().unwrap().stream;
@@ -497,6 +548,25 @@ fn dropping_a_response_releases_its_socket_while_the_request_signal_stays_live()
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_executor_streams_typed_gets_and_releases_paused_or_abandoned_bodies() {
+    assert_early_fetch(
+        Executor::apple,
+        "Content-Type: application/octet-stream\r\n",
+        false,
+    );
+    assert_backpressure(Executor::apple);
+    assert_cancel(Executor::apple);
+    assert_abandon(Executor::apple);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_executor_records_the_untyped_handshake_for_issue_3209() {
+    assert_early_fetch(Executor::apple, "", true);
 }
 
 fn numbers(count: usize) -> String {

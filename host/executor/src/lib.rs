@@ -9,7 +9,9 @@
 //! and transports and decides which [`WorkerBudget`] its workers count against.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
-use admission::{response_room, stream_room, StreamCounts, StreamKind};
+use admission::{
+    reserve_workers, response_room, stream_room, StreamCounts, StreamKind, WorkerSlot,
+};
 use exact_runner::{
     CompletionTiming, FailureKind, HttpScheduling, Outcome, Reply, Request, RequestClass,
     RequestOut, Response, Work as OwnedWork,
@@ -228,6 +230,7 @@ struct Shared {
     queued_deadlines: Arc<AtomicUsize>,
     abort: AbortController,
     body_readers: Arc<AtomicUsize>,
+    worker_budget: Arc<AtomicUsize>,
     http_cache: std::sync::OnceLock<SharedHttpCache>,
     /// Where the app's files are, as the host names them; unset on a host or
     /// drive that has none.
@@ -440,6 +443,7 @@ impl Core {
     ) -> Self {
         let shared = Arc::new_cyclic(|me| Shared {
             body_readers: Default::default(),
+            worker_budget: budget.live(),
             state: Mutex::new(State {
                 wake: Some(wake),
                 ..State::default()
@@ -472,10 +476,8 @@ impl Core {
             Some((lanes, threads)) => (Some(lanes), threads),
             None => (None, owners.len()),
         };
-        let budget = budget.live();
-        let reserved = budget.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n + count <= MAX_WORKERS).then_some(n + count)
-        });
+        let budget = &shared.worker_budget;
+        let reserved = reserve_workers(budget, count);
         let lane = Lane::new(host.clone());
         let machine = lanes.map(|lanes| {
             asynch::Machine::new(shared.clone(), owners.clone(), grants, &lane, &lanes)
@@ -805,13 +807,6 @@ impl Drop for Core {
 }
 /// A worker to start: its index, its owner's bindings, its reserved slot.
 type Starter = (usize, Option<ibex2::host::Bindings>, WorkerSlot);
-struct WorkerSlot(Arc<AtomicUsize>);
-impl Drop for WorkerSlot {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 pub use admission::WorkerBudget;
 
 /// Forgetting runs after every commit; an idle core needs no worker wake

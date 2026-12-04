@@ -56,6 +56,19 @@ impl WorkerBudget {
     }
 }
 
+pub(super) struct WorkerSlot(pub(super) Arc<AtomicUsize>);
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub(super) fn reserve_workers(budget: &AtomicUsize, count: usize) -> Result<usize, usize> {
+    budget.try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+        (used + count <= MAX_WORKERS).then_some(used + count)
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StreamKind {
     Network,
