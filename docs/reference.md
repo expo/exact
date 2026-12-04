@@ -7082,7 +7082,9 @@ point from the target's top left) and `tap <target> dragleave`, `type <target> p
 `share_target` in `app.json` lists the app in other apps' share sheets, in the
 [Web Share Target](https://w3c.github.io/web-share-target/) member's words. A share
 arrives as one location: `action`, a path one of the app's routes matches, with the
-shared members in its query under the names `params` gives them.
+shared members in its query under the names `params` gives them. The router matches a
+path that ends in `/` to no route, so the build refuses `"action": "/share/"` for a route
+`/share` (`bake-share-target`) and names `/share` as the path to write.
 
 ```json
 "share_target": {
