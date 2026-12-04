@@ -58,14 +58,14 @@ What to know:
 - **The first frame.** A kept value of the state's type replaces the declared one.
   A missing value keeps the declared one, and so does a value of another shape
   (the state's type changed since it was kept) or an enum member the app no
-  longer declares; `logs` names that one.
+  longer declares; `logs` names either.
 - **Where.** The page's `localStorage`, Apple's `UserDefaults`, or a Linux file.
   Renaming the state forgets its value.
-- **Only small settings.** A number, string or bool, or an option or list of one,
-  at most 16 KB as JSON. `persist` on a record or a list of records is refused
-  (`type-persist-type`): keep app data in a source. A child component's state
-  cannot persist (`type-persist-child`): keep the setting in the root and pass it
-  down as a prop.
+- **Only small settings.** A number, string (an `enum<…>` too) or bool, or an
+  option or list of one, at most 16 KB as JSON. `persist` on a record or a list
+  of records is refused (`type-persist-type`): keep app data in a source. A child
+  component's state cannot persist (`type-persist-child`): keep the setting in the
+  root and pass it down as a prop.
 - **A derive is never persisted.** Persist what it reads (`syntax-persist-derive`).
 - **A choice of one value** is a `radiogroup` of radios, each `aria-checked` when it is
   the value: the platform's segmented control, the arrows moving it on the web. A
