@@ -3947,7 +3947,8 @@ queue ([Metronome](../apps/metronome/app.contract) is whole).
 A video is HTML's `video`, not a native view (LLP 1042):
 `video "assets/intro.mp4" poster="assets/intro.jpg" autoplay=true muted=true loop=true
 playsinline=true object-fit="cover"` is a looping hero, which Apple draws with an
-`AVPlayerLayer`. Give it a `poster` (a still of its first frame): AVPlayer takes 50 ms
+`AVPlayerLayer`. With `loop`, Apple plays on into a queued copy of the source
+with no audible gap, and each loop reports `seeking`, `seeked` and `timeupdate`. Give it a `poster` (a still of its first frame): AVPlayer takes 50 ms
 to a second to draw its first frame after launch, and the poster shows until it has.
 On macOS and iOS, when `poster` changes and `src` stays the same, the old poster stays visible until the new image loads or fails to. Removing `poster` clears it at once.
 Its box is a replaced element's: with `width` and `height` auto it is the source's
