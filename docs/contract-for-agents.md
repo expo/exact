@@ -8780,7 +8780,10 @@ or under `viewport-fit="cover"` alone, a standard native button never moves the 
 On macOS 27 a click presses a box the page paints there (inside an `app-region="drag"`
 region, once the box says `no-drag`), and a drag from it moves the window and presses
 nothing, `no-drag` or not; a report on macOS 26.6 has the click lost without the row.
-The Mac agent refuses a held contact's `move` from there.
+A `dblclick` listener on a box there, or on one of its ancestors, takes the second click's
+release, so the window's own title-bar action (zoom, minimize or fill) does not also run.
+Ground with no listener keeps the title-bar action the person set. The Mac agent refuses a
+held contact's `move` from there.
 Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
 (write `0px`, not `0`), a `var()` naming neither a design token nor one of those four, more than 32 values or 32 levels (LLP 1001 §2,
 "Comparisons").
