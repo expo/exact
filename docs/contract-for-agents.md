@@ -3592,7 +3592,9 @@ in the scroll that holds it, or that scroll's drag, closes it, and the tap that
 closes it presses nothing, as in a UIKit table),
 a full swipe past half the row pressing the outermost action
 (a haptic as it arms), and each action a VoiceOver custom action of the row's
-content.
+content. A revealed row stays open while a pushed screen covers it and after the
+pop, as a UIKit table's does; a row that opens on the pushed screen leaves the
+covered one open, and each screen has at most one open row.
 
 An `image` source is the same string on every host: a path under the app's
 `assets/`, an `http(s)` URL, `symbol:<role>` (the roles are
