@@ -3236,7 +3236,10 @@ AppKit's popover beside its invoker (D7.3), with AppKit's arrow and material,
 on the side its `position-area` names (`top …` above, `right …` beside, else
 below): `popover="auto"` closes on Escape, a click elsewhere or another window,
 `popover="manual"` only by its own buttons. Write no surface for either: the
-sheet and the popover are the platform's. A popover of a dialog's is written
+sheet and the popover are the platform's. A surface written in a `class` counts only
+while that class is active: with `class=(on ? Card : Plain)`, the platform's surface
+shows while the active class writes none, and follows the choice as `on` changes.
+A surface written on the popover itself always wins. A popover of a dialog's is written
 inside it, as in HTML (outside it, it is inert while the dialog is open). The Mac
 driver paints both in the page by default. Launch with `--chrome platform`
 to show the AppKit sheet or popover. In an open dialog, `state dialog`
