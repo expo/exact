@@ -2780,6 +2780,10 @@ introduced iOS/macOS availability and scalar parameter defaults are preserved; d
 cannot be represented exactly and unsupported declarations fail the build.
 Linux builds also refuse more than one App Shortcuts provider across modules and generated faces.
 A launch part can import ExactToolDoor, which a plan with a tool links, and call the public `ExactTools.call` door (LLP 1133.023 D15).
+Each module in `app.json` `launch` needs a part for every host the app declares or the build
+selects: `apple/launch/*.swift`, `web/service.js`, `linux/launch.rs` or `android/launch.rs`.
+The build refuses a missing part and names the module and the host. Android runs the `launch`
+list once, before the host boots.
 The `--extensions` selection applies to native and generated intents alike.
 On Linux, native `IntentFile` content types may use `UTType(importedAs:)` or the constants
 `.image`, `.png`, `.jpeg`, `.heic`, `.heif` and `.data`.
