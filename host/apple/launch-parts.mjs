@@ -1,5 +1,5 @@
 // Builds module launch parts and their services for an Apple build.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, resolve } from 'node:path';
 import { launchModules } from '../../scripts/launch-modules.mjs';
@@ -16,28 +16,16 @@ export function writeLaunchParts(pkg, app, modules = launchModules(app.dir, app.
   // same ID must never replace the sources under an already resolved target.
   const key = createHash('sha256').update(JSON.stringify([...files])).digest('hex');
   const dir = resolve(pkg, '.launch-parts', key);
-  if (!existsSync(dir)) {
-    mkdirSync(dirname(dir), { recursive: true });
-    const stage = mkdtempSync(resolve(dirname(dir), '.stage-'));
-    try {
-      for (const [name, text] of files) writeFileSync(resolve(stage, name), text);
-      try { renameSync(stage, dir); } catch (error) {
-        if (!['EEXIST', 'ENOTEMPTY'].includes(error.code) || !existsSync(dir)) throw error;
-      }
-    } finally { rmSync(stage, { recursive: true, force: true }); }
-  }
-  pruneLaunchParts(dirname(dir), dir);
+  if (existsSync(dir)) return dir;
+  mkdirSync(dirname(dir), { recursive: true });
+  const stage = mkdtempSync(resolve(dirname(dir), '.stage-'));
+  try {
+    for (const [name, text] of files) writeFileSync(resolve(stage, name), text);
+    try { renameSync(stage, dir); } catch (error) {
+      if (!['EEXIST', 'ENOTEMPTY'].includes(error.code) || !existsSync(dir)) throw error;
+    }
+  } finally { rmSync(stage, { recursive: true, force: true }); }
   return dir;
-}
-
-/** Each build marks the directory it uses. One no build has used for a week is not in use, and goes. */
-export function pruneLaunchParts(parent, used, now = new Date(), unused = 7 * 24 * 3600 * 1000) {
-  utimesSync(used, now, now);
-  for (const name of readdirSync(parent)) {
-    const path = resolve(parent, name);
-    if (path === used) continue;
-    try { if (now - statSync(path).mtimeMs > unused) rmSync(path, { recursive: true, force: true }); } catch {}
-  }
 }
 
 export function launchPartFiles(modules) {

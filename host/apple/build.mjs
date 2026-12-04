@@ -454,10 +454,10 @@ export const infoPlist = (app, device = false, { executable = appleExecutableNam
  * have written (`--archive`): the build's toolchain (DT* keys) and the store's
  * counters, EXACT_VERSION and EXACT_BUILD_NUMBER (the version and build
  * numbers App Store Connect requires to rise). */
-export function distributionKeys(sdkName = 'iphoneos') {
+export function distributionKeys(sdkName = 'iphoneos', toolchain = distributionToolchain(sdkName)) {
   return {
     ...bundleVersion(),
-    ...distributionToolchain(sdkName),
+    ...toolchain,
     // A device requirement: a simulator bundle on an Intel Mac is x86_64.
     ...(sdkName.endsWith('simulator') ? {} : { UIRequiredDeviceCapabilities: ['arm64'] }),
     // What iOS assumes when the key is absent, written out: App Store Connect
@@ -888,7 +888,7 @@ async function main(args, lockHeld = false) {
   cargoEnv.EXACT_APPLE_LINK = linksByPlan(production, args) ? 'plan' : 'all'; // what the archive links (link.mjs)
   const hostModules = embedOnly || fixedPlan ? null : buildModules(['exact-svg-raster', ...(metal ? ['exact-canvas-vello'] : []), ...(ios ? [] : ['exact-listen'])], 'host-modules.log'); // the listener: macOS's (LLP 1133.005 §8)
   // A production repack base records its compiler and linker inputs (appleInputs) and its proof (repack-proof.mjs).
-  const appleInputs = productionBase ? { files: {}, targets: {} } : null, proof = productionBase ? { cargo: cargoRepackConfiguration([app.workspace, root], process.env) } : null;
+  const appleInputs = productionBase ? { files: {}, targets: {} } : null, proof = productionBase ? { cargo: cargoRepackConfiguration([app.workspace, root], process.env), svgFilter: svgFilterBuilt && createHash('sha256').update(readFileSync(svgFilterBuilt)).digest('hex') } : null;
   const buildReceipt = contractLast(() => buildBake(app, ios ? 'ios' : 'macos', target, { env: cargoEnv, profile: cargoProfile, captureNative: proof ? inputs => { proof.rustInputs = rustCompilationDigest(inputs); } : undefined, link: !args.includes('--embed'), prepareGpu(product, privacyManifest) {
     return prepareGpuProduct(product, { gpuArtifacts, sha1, app, privacyManifest, frameworkBundles, frameworkPlatform, ios, distribution, unsigned, preparedGpu });
   }, captureBake(dir, output, plan) {

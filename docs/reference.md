@@ -2473,6 +2473,8 @@ EXACT_EXPERIMENTAL=1 bun /path/to/exact/host/apple/repack.mjs --production --bas
   linkers read, along with its toolchain, SDK and native settings. The repack compares
   them all. Native code, Swift packages, package configuration, the privacy manifest
   and the selected frameworks must match. Build a new base when one changes.
+- A repack reuses the Swift host and extensions. It runs Cargo to compare the Rust it
+  links, so a cold Cargo cache compiles those crates first.
 - Some apps always need a full archive: those with package Objective-C, Swift package
   binaries, native App Intents, custom Cargo configuration, `CPATH` or
   `EXACT_LAUNCH_PARTS` set, or app Swift that uses `#file`, `#filePath` or

@@ -388,6 +388,8 @@ export async function repack(args) {
     // The native build's inputs that compat.json does not carry (Swift modules, launch/service Swift, SwiftPM, Rust entry).
     const baseReceipt = JSON.parse(readFileSync(resolve(base, 'receipt.json'), 'utf8'));
     const prebuilt = production ? baseReceipt.build?.prebuiltFrameworks : null;
+    const toolchain = production ? distributionToolchain(SDK_NAME) : undefined;
+    let svgFilterFile = null;
     if (production) {
       try { checkPlaybackModes(app.manifest, graph); } catch (error) { refuse(error.message); }
       const proof = baseReceipt.build?.repackProof, inputs = baseReceipt.build?.appleInputs;
@@ -413,8 +415,10 @@ export async function repack(args) {
       const sources = moduleCompilationSources({ app, ios: true, tv: false, release: true, extensions: graph.extensions,
         modules, packages: implementations, copies: modules.apple, linkRoot: work,
         packageDir: resolve(work, 'package-sources'), swiftNames, bakedPlan: plan });
+      // The full build's kernels, or none without the Metal toolchain: the base's library ships only if it is the same.
+      const filter = svgFilterFile = svgFilterLibrary(SDK_NAME, compiledTargets(app, trust).ios, resolve(work, svgFilterLibraryName));
       compareProof(proof, {
-        toolchain: appleToolchain(tool('xcrun', ['--sdk', SDK_NAME, 'swiftc', '--version']).stdout, distributionToolchain(SDK_NAME)),
+        toolchain: appleToolchain(tool('xcrun', ['--sdk', SDK_NAME, 'swiftc', '--version']).stdout, toolchain),
         tools: installedAppleTools(sdk),
         cargo: cargoConfig,
         selection: swiftSelection({ extensions: packaged, link: appleComposition(graph, true, app.manifest.link, compat).link,
@@ -427,6 +431,7 @@ export async function repack(args) {
         nativeExtras: nativeExtras(app, 'ios', graph.extensions, graph.contractSources, { release: true, env }),
         frameworks: repackFrameworkInputs(modules.frameworks ?? []),
         privacy: privacyDigest(capturePrivacyManifest(resolve(app.dir, 'PrivacyInfo.xcprivacy'))),
+        svgFilter: filter && createHash('sha256').update(readFileSync(filter)).digest('hex'),
       });
       // The files the base's compilers and linkers read, hashed again where they are, and every image they produced.
       checkHostInputs(inputs);
@@ -437,9 +442,6 @@ export async function repack(args) {
       const baseFrameworks = existsSync(resolve(base, 'Frameworks')) ? readdirSync(resolve(base, 'Frameworks')) : [];
       const changedFrameworks = changedLoadedFrameworks(graph.loads, baseFrameworks, metal, compat.inputs.store?.L);
       if (changedFrameworks.length) refuse(`the selected capability frameworks changed (${changedFrameworks.join(', ')})`);
-      const filter = svgFilterLibrary(SDK_NAME, compiledTargets(app, trust).ios, resolve(work, svgFilterLibraryName));
-      if (filter && (!existsSync(resolve(base, svgFilterLibraryName)) || !readFileSync(filter).equals(readFileSync(resolve(base, svgFilterLibraryName)))))
-        refuse('the base archive lacks the matching SVG filter Metal library');
     } else {
       if (!baseReceipt.build?.nativeExtras) refuse('the base build recorded no Swift module digest (built before repacks)');
       if (baseReceipt.build.nativeExtras !== nativeExtras(app, 'ios', graph.extensions, graph.contractSources, { env }))
@@ -486,6 +488,11 @@ export async function repack(args) {
     mkdirSync(bundle, { recursive: true });
     cpSync(baseExecutable, resolve(bundle, executable));
     for (const entry of kept) if (existsSync(resolve(base, entry))) cpSync(resolve(base, entry), resolve(bundle, entry), { recursive: true, verbatimSymlinks: true });
+    // A production repack ships the kernels it compiled and compared with the base's proof, not the base's copy.
+    if (production) {
+      rmSync(resolve(bundle, svgFilterLibraryName), { force: true });
+      if (svgFilterFile) cpSync(svgFilterFile, resolve(bundle, svgFilterLibraryName));
+    }
     // Exact-generated frameworks carry the app identity and version. Prebuilt frameworks keep their vendor metadata.
     const baseVersions = versionsOf(basePlist), versions = frameworkVersions();
     const restamped = baseId !== app.id || canonical(baseVersions) !== canonical(versions);
@@ -576,7 +583,7 @@ export async function repack(args) {
     // the base's too: a development archive is `debug` where this SDK's full build stamps an archive only when it is
     // distributed (bundle.mjs), `archive` where it stamps every one.
     const stamped = basePlist.includes('<key>DTSDKName</key>');
-    const stamp = { ...rosterKeys, ...(stamped ? distributionKeys(SDK_NAME) : {}), ...buildInfo(app, { root, archive: archivedBase(basePlist), production, ...stampSdk }) };
+    const stamp = { ...rosterKeys, ...(stamped ? distributionKeys(SDK_NAME, toolchain) : {}), ...buildInfo(app, { root, archive: archivedBase(basePlist), production, ...stampSdk }) };
     writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, made.device, { development: null, distributed: production, reach: appleReach, icon: assetKeys, distribution: stamp, tv: false }));
     // What assembleIOS adds after it for an app with widgets, in its order (plutil -insert, as it writes them).
     const infoPath = resolve(bundle, 'Info.plist');

@@ -273,14 +273,14 @@ export function assembleIOS({compileStarted, intents, shared, library, moduleLib
   // Experimental: a development archive records what its icons were made from and the keys they gave Info.plist, so a
   // repack (repack.mjs) whose icon inputs are the same takes the base's icons instead of drawing them again.
   if (repackBase({ ios: true, tv, device, ipa, developmentArchive: args.includes('--development'), distribution: distribution || production, productionBase: args.includes('--repack-base') })) buildReceipt.assets = { key: appleAssetsKey(app, { platform: 'ios', device, catalog: production, stamp: swiftc, ...assetInputs }), keys: assetKeys, stamp: swiftc };
-  const proof = buildReceipt.repackProof;
+  const proof = buildReceipt.repackProof, toolchain = production || proof ? distributionToolchain(sdkName) : null;
   if (proof) {
     proof.bakeInputs = buildReceipt.linkedPlan ? compiledBakeInputs(buildReceipt.linkedPlan)?.key : undefined;
     proof.privacy = privacyDigest(buildReceipt.binary.privacyManifests[0]);
-    proof.toolchain = appleToolchain(swiftc, distributionToolchain(sdkName));
+    proof.toolchain = appleToolchain(swiftc, toolchain);
     buildReceipt.prebuiltFrameworks = { embedded: moduleLibraries.map(lib => basename(lib.placed)).sort() };
   }
-  const stamp = { ...rosterKeys, ...(production ? distributionKeys(sdkName) : {}), ...buildInfo(app, { root, archive: !!ipa && distribution, production: production || distribution, ...stampSdk }) };
+  const stamp = { ...rosterKeys, ...(production ? distributionKeys(sdkName, toolchain) : {}), ...buildInfo(app, { root, archive: !!ipa && distribution, production: production || distribution, ...stampSdk }) };
   writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, device, { development, distributed: distribution, reach: appleReach, icon: { ...assetKeys, ...(!tv ? watchSyncKeys(app, bakedCompat.inputs?.grantCeiling) : {}) }, distribution: stamp, tv }));
   if (!tv && watchSyncSelected(app)) writeFileSync(resolve(bundle, 'watch-sync.plan'), bakedPlan);
   if (shared) run('plutil', ['-insert', 'ExactWidgetGeneration', '-string', createHash('sha256').update(JSON.stringify([bakedCompat.id, buildReceipt.graph.artifacts])).digest('hex'), resolve(bundle, 'Info.plist')]);

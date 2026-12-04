@@ -212,6 +212,9 @@ let exactModule: ExactModule.Type = FixtureModule.self
       expect(run('dwarfdump', ['--lookup', '0x' + address, symbols])).toMatch(/Line info: file '[^']*vendor\.c', line 1/);
     }
     run('codesign', ['--verify', '--deep', '--strict', after]);
+    // The repack ships the SVG filter kernels it compiled, which match the base's on the same toolchain.
+    const kernels = bundle => existsSync(resolve(bundle, 'ExactSvgFilter.metallib')) ? readFileSync(resolve(bundle, 'ExactSvgFilter.metallib')) : null;
+    expect(kernels(after)).toEqual(kernels(before));
 
     // The second app advances its own signed stream, independently of the base's genesis.
     const { streamHead, streamIndex } = await import('../../scripts/publisher.mjs');
@@ -404,10 +407,11 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     const staged = writeLaunchParts(dir, { ...a, id: 'base' });
     expect(writeLaunchParts(dir, { ...b, id: 'base' })).not.toBe(staged);
     expect(nativeExtras(b, 'ios', {}, [], { release: true, launchPartsDir: staged })).toBe(launchBase);
-    const unused = new Date(Date.now() - 8 * 24 * 3600 * 1000);
+    // A build never removes launch sources: another build may have just resolved them, however old they are.
+    const unused = new Date(Date.now() - 365 * 24 * 3600 * 1000);
     utimesSync(staged, unused, unused);
     writeLaunchParts(dir, { ...b, id: 'base' });
-    expect(existsSync(staged)).toBe(false);
+    expect(existsSync(staged)).toBe(true);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "b"\n');
     expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "a"\n');

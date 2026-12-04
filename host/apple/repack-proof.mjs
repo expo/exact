@@ -23,7 +23,11 @@ export const PROOF = {
   nativeExtras: "the app's Swift packages, launch or service Swift, package configuration, data words or theme",
   frameworks: "the app's prebuilt framework inputs",
   privacy: "the app's privacy manifest",
+  svgFilter: 'the SVG filter Metal library, or whether the Metal toolchain is installed',
 };
+
+/** Entries a base always records as a digest. The others may be null: no privacy manifest, no Metal toolchain. */
+const DIGESTS = ['tools', 'rustArchive', 'rustInputs', 'bakeInputs', 'swiftModule', 'nativeExtras'];
 
 const DISTRIBUTION_KEYS = ['DTXcode', 'DTXcodeBuild', 'DTSDKBuild', 'DTPlatformBuild', 'DTSDKName'];
 
@@ -52,6 +56,10 @@ export const proofChanges = (base, target) => Object.keys(PROOF).filter(key => c
 export function compareProof(base, values) {
   if (!base) refuse('the production base must have been built with --repack-base');
   if (base.version !== PROOF_VERSION) refuse('the production base was built by another version of Exact');
+  const { version: _, ...recorded } = base;
+  const missing = Object.keys(PROOF).filter(key => DIGESTS.includes(key) ? typeof recorded[key] !== 'string' || !recorded[key] : !Object.hasOwn(recorded, key));
+  const extra = Object.keys(recorded).filter(key => !Object.hasOwn(PROOF, key));
+  if (missing.length || extra.length) refuse(`the production base's proof is incomplete: ${[...missing.map(key => `no record of ${PROOF[key]}`), ...extra.map(key => `an unknown entry ${key}`)].join('; ')}`);
   const changed = proofChanges(base, proofEntries(values));
   if (changed.length) refuse(`a full archive would compile or link differently from the production base: ${changed.map(key => PROOF[key]).join('; ')}`);
 }
