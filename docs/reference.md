@@ -5382,6 +5382,12 @@ Play, of a release with a higher `versionCode` (`EXACT_BUILD_NUMBER`) on a
 track the device can see; internal app sharing is the quickest way to try
 one. The App Store page has not been opened from a store install.
 
+### Transfers the system finishes (`@exact/background-transfer`)
+
+On Apple, a record whose transfer stored no body (a failure or an abort before any
+body came) names no file in its `path`, even if the file `saveTo` names holds an older
+one ([recipe](recipes/background-transfers.md)).
+
 ### Local network
 
 Services on the local network are found by DNS-SD through `@exact/local-network`
