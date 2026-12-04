@@ -17,6 +17,7 @@ extension DialogSheetController {
     }
 
     var isMidDragOrTransition: Bool {
+        // Pure query: initial setup runs synchronously inside presentation, so re-entry drops nothing.
         guard !settlingInitialFit else { return false }
         let presented = navigationController ?? self
         if presented.isBeingPresented || presented.isBeingDismissed { return true }
@@ -286,6 +287,7 @@ extension DialogSheetController {
 
     func fittedDidLayoutSubviews() {
         guard ownerLayout, !topLayer, let fitted else { return }
+        // Re-entry from `settleInitialFit`'s synchronous `layoutIfNeeded` loses nothing: the loop samples every pass and rechecks final inputs.
         if settlingInitialFit { return }
         if steppingFit {
             sawLayoutDuringStep = true
@@ -293,6 +295,7 @@ extension DialogSheetController {
         }
         SafeAreaSteps.react(self) { [weak self] in
             guard let self, self.ownerLayout, !self.topLayer, let fitted = self.fitted else { return }
+            // Re-entry while `settleInitialFit` owns the unanimated layout loop loses nothing: it re-reads geometry before finishing.
             if self.settlingInitialFit { return }
             if self.steppingFit {
                 self.sawLayoutDuringStep = true

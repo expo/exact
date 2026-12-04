@@ -31,6 +31,7 @@ extension ModalController {
     /// Whether the sheet is actively dragged or in a presentation/navigation transition where
     /// LLP 1123 D7 forbids starting a new fitted transaction.
     var isMidDragOrTransition: Bool {
+        // Pure query: initial setup runs synchronously inside presentation, so re-entry drops nothing.
         guard !settlingInitialFit else { return false }
         if isBeingPresented || isBeingDismissed { return true }
         if (sheetNavigation as? UINavigationController)?.transitionCoordinator != nil { return true }
@@ -306,6 +307,7 @@ extension ModalController {
     /// Called from `viewDidLayoutSubviews` under the owner layout before `owners.publish()`.
     func fittedDidLayoutSubviews() {
         guard usesOwnerLayout, let fitted else { return }
+        // Re-entry from `settleInitialFit`'s synchronous `layoutIfNeeded` loses nothing: the loop samples every pass and rechecks final inputs.
         if settlingInitialFit { return }
         if steppingFit {
             sawLayoutDuringStep = true
@@ -313,6 +315,7 @@ extension ModalController {
         }
         SafeAreaSteps.react(self) { [weak self] in
             guard let self, self.usesOwnerLayout, let fitted = self.fitted else { return }
+            // Re-entry while `settleInitialFit` owns the unanimated layout loop loses nothing: it re-reads geometry before finishing.
             if self.settlingInitialFit { return }
             if self.steppingFit {
                 self.sawLayoutDuringStep = true
