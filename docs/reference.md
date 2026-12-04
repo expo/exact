@@ -5318,6 +5318,10 @@ nothing here is claimed for a device.
 Apple it also cancels the host's pending wake request for the tag, so iOS no longer
 launches the app for it.
 
+On Apple, `registerPeriodicSync` takes `task` (`refresh` or `processing`), and
+`registerSync` and `registerPeriodicSync` both take `requiresExternalPower` (a bool),
+to ask for a processing wake or one that runs on external power.
+
 ### A newer binary from the store (`@exact/store-update`)
 
 A binary change the bake cannot carry (a new host, a native module, a raised
