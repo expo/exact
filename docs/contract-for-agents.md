@@ -3139,7 +3139,10 @@ when the same action turns it on, and once it rests the end is followed only if
 it rests there, as after the reader's own scroll. Its `scroll` events report the
 port as it moves, the first maybe still where it was, and its `scrollend` comes
 once, where it rests, after a last `scroll` whose `scrollHeight - scrollTop -
-clientHeight` is under a pixel at the end. A jump-to-latest control needs
+clientHeight` is under a pixel at the end. On Linux and Android a virtualized list's
+smooth scroll (a smooth keyed `scrollIntoView`, or a `scroll-behavior="smooth"` list
+following its end) glides over 0.3 s, a later one retargets it, and the agent's clock
+and reduced motion land it at once. A jump-to-latest control needs
 nothing more than `scrollIntoView("transcript", lastId, block="end",
 behavior="smooth")` with `scrollFollowEnd=true` left on. `block="end"` aligns
 the row, not the list's end: a list with `padding-bottom` (room under a composer
