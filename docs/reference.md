@@ -8005,6 +8005,15 @@ The 27.2 agent window capture
 on the parent gave (183, 138, 118) for that clear. HDR displays, Windows
 presentation and physical mobile devices remain unverified.
 
+A surface plays haptics from its own `input` and `render` by returning
+`exact_gpu::haptics::Haptic::message()` strings from `Surface::messages`. A texture
+(`intensity` and `sharpness`, each 0 to 1) starts, moves and stops with the surface;
+a pattern of transient and continuous events plays beside it, for at most 30 s. iOS
+plays them with Core Haptics and Android with the vibrator. The web, Mac, tvOS, Linux
+and Windows play nothing. A texture stops when its surface is destroyed, and while the
+canvases are hidden or interrupted (iOS) or the activity is paused (Android). The next
+texture message starts it again.
+
 A surface opts into raw input with `Surface::wants_input`. On macOS the canvas
 also dispatches Contract pointer, wheel and context menu events. [GPU module recipe](recipes/gpu-module.md)
 
