@@ -2598,7 +2598,9 @@ false.
 
 ### The origin a binary checks
 
-A production binary checks the origin its build read from
+A build's channel is `deploy.channel`, else the only key of
+`deploy.channels`, else `prod`; `deploy` and `push` both use it, and `--channel`
+replaces it. A production binary checks the origin its build read from
 `deploy.channels.<channel>` in `app.json`, and no other. Serve at that URL,
 over HTTPS, the directory that `deploy --origin <dir>` and `push --origin
 <dir>` write. In both commands `--origin` takes precedence over the manifest.
