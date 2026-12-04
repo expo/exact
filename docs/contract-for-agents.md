@@ -1674,7 +1674,7 @@ component App
 
 | Line | Meaning |
 | --- | --- |
-| `url "…"` | Required. `{param}` is the argument as text (a `string`, `number` or `bool`), percent-encoded as RFC 6570 encodes it. The origin is written out before any `{…}`. |
+| `url "…"` | Required. `{param}` is the argument as text (a `string`, `number` or `bool`), percent-encoded as RFC 6570 encodes it. The origin is written out before any `{…}`; a URL may be its origin alone, such as `"https://api.example.com"`. |
 | `method "…"` | `GET` (the default), `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `header "Name" "value"` | One header. The value may name a parameter, `{param}`, and a secret the data module keeps, `{secret:name}`; a header the browser sets itself (`Cookie`, `Origin`, …) is refused. |
 | `body json` | The parameters as one JSON object by name, `Content-Type: application/json`. |
