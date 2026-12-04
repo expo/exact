@@ -2453,56 +2453,37 @@ bun exact.mjs ios --no-install                            # a development simula
 bun exact.mjs ios --no-install --json                     # the same, its path in one JSON object on stdout
 ```
 
-On macOS, to opt an unsigned production iPhone archive into later repacks, add
-`--repack-base` to its build. Keep the IPA and its dSYM bundles together.
-Use the same Exact checkout, SDK and native build settings for the repack.
+**Repacking a production archive** (experimental, macOS). Add `--repack-base` to an
+unsigned production iPhone archive to let later builds reuse its native code. A repack
+fits a new bake into that archive and writes a new IPA with matching dSYMs. Keep the
+base IPA beside its dSYMs, and repack from the same Exact checkout and Xcode.
 
 ```sh
 bun exact.mjs ios --device --archive base.ipa --unsigned --repack-base
 EXACT_EXPERIMENTAL=1 bun /path/to/exact/host/apple/repack.mjs --production --base base.ipa --archive next.ipa .
 ```
 
-Use `--extensions` with the same selection on both commands when you limit
-what the archive embeds. The repack writes a new IPA with matching dSYMs beside
-it. Sign the result for distribution as you would a full unsigned archive: for
-an app with widgets or Live Activities, replace the unsigned placeholder
-`ExactKeychainAccessGroup` (`SIMULATORX.<app-id>`) in both the app's
-`Info.plist` and `PlugIns/ExactWidgets.appex/Info.plist` with
-`<AppIdentifierPrefix>.<app-id>` from the signing profiles'
-`keychain-access-groups` before signing.
+- Pass the same `--extensions` selection to both commands.
+- A repack can change the TypeScript, the Contract's plans, assets, the version, a
+  Live Activity's preview and, with `--cross-app`, the app ID. `--cross-app` reuses a
+  base built from the same app source under another identity. It writes the target's
+  app and extension IDs, App Group and entitlements.
+- A repack exits with code 3, and writes nothing, whenever a full archive of the target
+  would compile or link differently. The base records which files its compilers and
+  linkers read, along with its toolchain, SDK and native settings. The repack compares
+  them all. Native code, Swift packages, package configuration, the privacy manifest
+  and the selected frameworks must match. Build a new base when one changes.
+- Some apps always need a full archive: those with package Objective-C, Swift package
+  binaries, native App Intents, custom Cargo configuration, `CPATH` or
+  `EXACT_LAUNCH_PARTS` set, or app Swift that uses `#file`, `#filePath` or
+  `#sourceLocation`.
+- With an update store, pass the target stream's publisher receipt or start at genesis,
+  as for a full archive. To seed a stream with `exact push`, use a full build's record.
 
-Add `--cross-app` to the production repack command to use the archive for a
-different app ID. It writes the target app and widget extension IDs, App Group,
-placeholder Keychain group and baked data. Use the target app's provisioning
-profiles when signing. Compiled widget and Live Activity sources, Swift and
-launch/service modules, release package configuration, Swift packages and
-`Package.resolved`, `designRequiresCompatibility`, loaded frameworks, and the
-authored Rust entry have to match the base. Prebuilt device frameworks from
-the app's native-module XCFrameworks keep their vendor identifiers and
-versions when their input slices match. The base links and packages a private copy
-of each selected device slice. Both archives preserve the matching vendor dSYM
-when the slice declares one. Repack writes and verifies the target's
-TypeScript bytecode against its bake receipt and compares the generated Rust
-that Cargo compiled. Production repack runs Cargo incrementally and compares the
-linked units, the app's static archive and any SVG or Canvas Rust frameworks.
-A cold Cargo cache can compile those units. The Swift host and extension are
-reused. The base records the Swift and Clang dependency files and linker inputs
-from the device build, including native sound objects and launch services.
-Repack checks the imported build scripts, compiler and linker binaries, SDK
-contents, and the set of capability frameworks before signing. If a library
-that was absent from a local linker search path appears, build a new base.
-Custom Cargo configuration that supplies flags, link inputs or environment,
-inherited `EXACT_LAUNCH_PARTS` or C header search paths such as `CPATH`, app
-module imports outside the recorded inputs, package Objective-C, external Swift
-package binaries, native App Intents, and app Swift sources using `#sourceLocation`,
-`#file`, or `#filePath` require a full archive.
-An unsupported or incompatible base returns exit code 3.
-A Live Activity preview label can change with its bake. Changed native inputs, a compiled reference to the base
-app ID, or a different app privacy manifest require a full build.
-For an app with an update store, pass the target stream's publisher receipt
-or explicitly start at genesis, just as for a full archive. Repack produces
-the IPA and symbols. To seed a new stream with `exact push`, supply the
-target's production build record from a full build.
+Sign the result as you would a full unsigned archive. For an app with widgets or Live
+Activities, first set `ExactKeychainAccessGroup` in both the app's `Info.plist` and
+`PlugIns/ExactWidgets.appex/Info.plist` to `<AppIdentifierPrefix>.<app-id>`, from the
+profiles' `keychain-access-groups`. The unsigned build writes `SIMULATORX.<app-id>` there.
 
 With `--json`, `ios`, `mac`, `web-build`, `linux`, `android` and `windows`
 print one JSON object on stdout, its last and only line, however they end, and

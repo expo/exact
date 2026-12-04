@@ -8,7 +8,7 @@ import { RepackRefused } from '../../scripts/repack-refusal.mjs';
 import { machOType } from './assets.mjs';
 import { validateIOSArchive } from './bundle.mjs';
 import { moduleSourceDigest } from './module-sources.mjs';
-import { compileRepackArm, assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertAppleBuildTools, assertImageInventory, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs, sealHostInputs, linkerInputs, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
+import { compileRepackArm, assertModuleDependencies, assertRepackIncludePaths, moduleDependencyMap, assertImageInventory, cargoRepackConfiguration, checkHostInputs, sealHostInputs, linkerInputs, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
 
 function fixture(run) {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-evidence-'));
@@ -120,22 +120,6 @@ test('the same SDK and compiler versions cannot hide different header, linker st
     expect(signature()).toBe(initial);
   }
 }));
-
-test('a different Swift compiler or SDK cannot restamp an existing executable', () => {
-  const build = { assets: { stamp: 'Swift A' } };
-  const sdk = { DTXcode: '2700', DTXcodeBuild: 'X', DTSDKBuild: 'Y', DTPlatformBuild: 'Y', DTSDKName: 'iphoneos27.0' };
-  assertAppleBuildTools(build, 'Swift A', sdk, sdk);
-  expect(() => assertAppleBuildTools(build, 'Swift B', sdk, sdk)).toThrow(RepackRefused);
-  for (const key of Object.keys(sdk)) expect(() => assertAppleBuildTools(build, 'Swift A', sdk, { ...sdk, [key]: 'other' })).toThrow(RepackRefused);
-});
-
-test('an app without widgets cannot reuse an intents-free host when the target enables intents', () => {
-  const settings = { testing: false, intentFiles: false };
-  const base = { extensions: [], link: 'markdown,video', ...settings };
-  assertSwiftSelection(base, new Set(), base.link, settings);
-  expect(() => assertSwiftSelection(base, new Set(['intents']), base.link, settings)).toThrow(RepackRefused);
-  expect(() => assertSwiftSelection(base, new Set(), 'video', settings)).toThrow(RepackRefused);
-});
 
 test('a native image needs a producer even when it is nested in resources', () => fixture(dir => {
   const image = Buffer.alloc(16);

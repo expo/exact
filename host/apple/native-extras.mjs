@@ -30,8 +30,13 @@ export function requireLinkedPlan(build) {
 /** A repack base's plan, fitted into its reserved sections after the link. */
 export const fitReservedPlan = (executable, dir) => fitLinkedSections(executable, Object.fromEntries([['plan', 'app.plan'], ['compat', 'compat.json'], ['bytecode', 'app.hbc']].map(([section, file]) => [section, readFileSync(resolve(dir, file))])));
 /** What a repack must find unchanged in its base's receipt: the native inputs digest and, for an app with widgets,
- * what the extension's binary is generated from (widgetsDigest, over the packaged extension kinds). */
-export const repackReceipt = (app, graph, widgetKinds = null, options = {}) => ({ nativeExtras: nativeExtras(app, 'ios', graph.extensions, graph.contractSources, options), ...(widgetKinds ? { widgets: widgetsDigest(app, widgetKinds, { compat: options.compat, trust: options.release ? 'production' : 'development' }) } : {}) });
+ * what the extension's binary is generated from (widgetsDigest, over the packaged extension kinds). A production
+ * base records the native inputs digest in its proof (repack-proof.mjs). */
+export function repackReceipt(app, graph, widgetKinds = null, { proof, ...options } = {}) {
+  const extras = nativeExtras(app, 'ios', graph.extensions, graph.contractSources, options);
+  if (proof) proof.nativeExtras = extras;
+  return { ...(proof ? {} : { nativeExtras: extras }), ...(widgetKinds ? { widgets: widgetsDigest(app, widgetKinds, { compat: options.compat, trust: options.release ? 'production' : 'development' }) } : {}) };
+}
 
 const device = { platform: 'ios', arch: 'arm64' };
 /** Link inputs of the device slices, including the resources of each embedded framework. */

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { assertRepackIncludePaths, compileRepackArm, compileRepackModule, assertPathIndependent, cargoRepackConfiguration, swiftHostScratch, swiftProductInputs } from './repack-inputs.mjs';
 import { moduleCompilationSources, moduleSourceDigest } from './module-sources.mjs';
+import { swiftSelection } from './repack-proof.mjs';
 import { writePrivacyManifest } from './privacy.mjs';
 import { writeAppleBatchReader } from '../../kernel/build/apple-batch.mjs';
 // Build the macOS, iOS, or tvOS app: Rust static library (cargo) + Swift presenter (swift build).
@@ -886,9 +887,9 @@ async function main(args, lockHeld = false) {
   const fixedPlan = production && expected.composition === 'embedded';
   cargoEnv.EXACT_APPLE_LINK = linksByPlan(production, args) ? 'plan' : 'all'; // what the archive links (link.mjs)
   const hostModules = embedOnly || fixedPlan ? null : buildModules(['exact-svg-raster', ...(metal ? ['exact-canvas-vello'] : []), ...(ios ? [] : ['exact-listen'])], 'host-modules.log'); // the listener: macOS's (LLP 1133.005 §8)
-  const appleInputs = productionBase ? { files: {}, targets: {}, extensions: [...packaged].sort(), cargo: cargoRepackConfiguration([app.workspace, root], process.env) } : null;
-  let compiledRust;
-  const buildReceipt = contractLast(() => buildBake(app, ios ? 'ios' : 'macos', target, { env: cargoEnv, profile: cargoProfile, captureNative: productionBase ? inputs => { compiledRust = rustCompilationDigest(inputs); } : undefined, link: !args.includes('--embed'), prepareGpu(product, privacyManifest) {
+  // A production repack base records its compiler and linker inputs (appleInputs) and its proof (repack-proof.mjs).
+  const appleInputs = productionBase ? { files: {}, targets: {} } : null, proof = productionBase ? { cargo: cargoRepackConfiguration([app.workspace, root], process.env) } : null;
+  const buildReceipt = contractLast(() => buildBake(app, ios ? 'ios' : 'macos', target, { env: cargoEnv, profile: cargoProfile, captureNative: proof ? inputs => { proof.rustInputs = rustCompilationDigest(inputs); } : undefined, link: !args.includes('--embed'), prepareGpu(product, privacyManifest) {
     return prepareGpuProduct(product, { gpuArtifacts, sha1, app, privacyManifest, frameworkBundles, frameworkPlatform, ios, distribution, unsigned, preparedGpu });
   }, captureBake(dir, output, plan) {
     if (cargoEnv.EXACT_FORMA_SWIFT === '1') swiftNames = captureSwiftNames(dir, output, plan);
@@ -981,11 +982,9 @@ async function main(args, lockHeld = false) {
   const lateCrates = (fixedPlan || embedOnly) ? [...(carries('svg') ? ['exact-svg-raster'] : []), ...(canvasGpu ? ['exact-canvas-vello'] : []), ...(!ios && carries('listen') ? ['exact-listen'] : [])] : [];
   const lateModules = lateCrates.length ? buildModules(lateCrates, 'late-modules.log') : null;
   const env = swiftEnv(libDir, composition, appleLink);
-  if (appleInputs) {
-    appleInputs.link = env.EXACT_APPLE_LINK;
-    appleInputs.testing = env.EXACT_TESTS === '1';
-    appleInputs.intentFiles = env.EXACT_APPLE_INTENT_FILES === '1';
-    appleInputs.rustArchive = createHash('sha256').update(readFileSync(resolve(libDir, `lib${crate.replaceAll('-', '_')}.a`))).digest('hex');
+  if (proof) {
+    proof.selection = swiftSelection({ extensions: packaged, link: env.EXACT_APPLE_LINK, testing: env.EXACT_TESTS === '1', intentFiles: env.EXACT_APPLE_INTENT_FILES === '1' });
+    proof.rustArchive = createHash('sha256').update(readFileSync(resolve(libDir, `lib${crate.replaceAll('-', '_')}.a`))).digest('hex');
   }
   // The products: the standalone app, and with --host the sample host too
   // (LLP 1031 D10 — the fixture the smoke drives).
@@ -1108,12 +1107,12 @@ async function main(args, lockHeld = false) {
     modules, packages, copies: snapshot.copies, linkRoot, packageDir, swiftNames, bakedPlan });
   const { packageCopies, packageSources, moduleSources, seam } = sources;
   const packageObjects = dir => packages.length ? [resolve(dir, 'ExactPackage.o')] : [];
-  if (productionBase) buildReceipt.compiledSwift = moduleSourceDigest(sources);
+  if (proof) proof.swiftModule = moduleSourceDigest(sources);
   const modulesBuilt = moduleSources.length ? resolve(webBuildDir, modulesLoadName) : null;
   const frameworkTarget = (forIos, simulator, arch) => ({ platform: forIos ? (tv ? 'tvos' : 'ios') : 'macos', variant: forIos && simulator ? (simulator === true ? 'simulator' : simulator) : undefined, arch });
   const frameworkSlice = (fw, forIos, simulator, arch) => moduleFrameworks([fw], frameworkTarget(forIos, simulator, arch));
   const deviceFrameworks = productionBase ? stageRepackFrameworks(modules.frameworks ?? [], resolve(webBuildDir, 'frameworks')) : null;
-  if (productionBase) buildReceipt.prebuiltFrameworks = { inputs: repackFrameworkInputs(deviceFrameworks) };
+  if (proof) proof.frameworks = repackFrameworkInputs(deviceFrameworks);
   const frameworkSelections = new Map();
   const frameworksFor = (forIos, simulator, arch) => {
     const target = frameworkTarget(forIos, simulator, arch), key = JSON.stringify(target);
@@ -1315,7 +1314,7 @@ async function main(args, lockHeld = false) {
   const canvasGpuLoadName = 'libexact_canvas_gpu.dylib';
   const canvasGpuBuilt = canvasGpu ? resolve(webBuildDir, canvasGpuLoadName) : null;
   if (canvasGpu) copyFileSync(moduleLib['exact-canvas-vello'], canvasGpuBuilt);
-  if (appleInputs) appleInputs.rustModules = Object.fromEntries([['exact-svg-raster', hasSvg && svgBuilt], ['exact-canvas-vello', canvasGpuBuilt]]
+  if (proof) proof.rustModules = Object.fromEntries([['exact-svg-raster', hasSvg && svgBuilt], ['exact-canvas-vello', canvasGpuBuilt]]
     .filter(([,file]) => file).map(([crate,file]) => [crate, createHash('sha256').update(readFileSync(file)).digest('hex')]));
   if (args.includes('--embed')) {
     emitEmbed({ looseArms, hasSvg, svgBuilt, svgLoadName, canvasGpuBuilt, canvasGpuLoadName, modulesBuilt, modulesLoadName, moduleLibraries, packageLibraries, packageResources, serviceDylibs, rosterKeys, nativeIntents, shared });
@@ -1355,7 +1354,7 @@ async function main(args, lockHeld = false) {
     return;
   }
   // An app with widgets fits its plan into its own ExactCore (`reserve`), and a repack keeps its extension's binary.
-  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null, { release: production || distribution, compat: bakedCompat, launchPartsDir, launchSelection: launchMods, services: serviceDylibs }), productionBase ? { productionRepack: true, appleInputs, compiledRust } : {});
+  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null, { release: production || distribution, compat: bakedCompat, launchPartsDir, launchSelection: launchMods, services: serviceDylibs, proof }), productionBase ? { appleInputs, repackProof: proof } : {});
   const { bundles, frameworkSymbols } = assembleIOS({compileStarted: t0, intents, shared, library, moduleLibraries, packageLibraries, packageResources, serviceDylibs, triple: iosTripleFor(app, device, tv, compiled.ios), app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null, notification: packaged.has('notifications') ? notification : null, watch: archiveWatchCompanion(app, packaged, device, tv)}, bundleTools);
   publishProducts();
   release();

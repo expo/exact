@@ -3,6 +3,8 @@ import { writePrivacyManifest } from './privacy.mjs';
 // @ref LLP 1126 D2/D8 — an extension is packaged inside its app's cohort.
 import { refuse } from '../../scripts/repack-refusal.mjs';
 import { installedAppleTools } from './repack-recipe.mjs';
+import { appleToolchain, proofEntries } from './repack-proof.mjs';
+import { distributionToolchain } from './sdk.mjs';
 import { assertImageInventory, bundleImages, sealHostInputs } from './repack-inputs.mjs';
 import { machOType } from './assets.mjs';
 import { packageActivityArm, assertActivityRefusals } from './activities.mjs';
@@ -271,10 +273,12 @@ export function assembleIOS({compileStarted, intents, shared, library, moduleLib
   // Experimental: a development archive records what its icons were made from and the keys they gave Info.plist, so a
   // repack (repack.mjs) whose icon inputs are the same takes the base's icons instead of drawing them again.
   if (repackBase({ ios: true, tv, device, ipa, developmentArchive: args.includes('--development'), distribution: distribution || production, productionBase: args.includes('--repack-base') })) buildReceipt.assets = { key: appleAssetsKey(app, { platform: 'ios', device, catalog: production, stamp: swiftc, ...assetInputs }), keys: assetKeys, stamp: swiftc };
-  if (buildReceipt.productionRepack) {
-    buildReceipt.compiledBake = buildReceipt.linkedPlan && compiledBakeInputs(buildReceipt.linkedPlan)?.key;
-    buildReceipt.privacyManifest = privacyDigest(buildReceipt.binary.privacyManifests[0]);
-    buildReceipt.prebuiltFrameworks.embedded = moduleLibraries.map(lib => basename(lib.placed)).sort();
+  const proof = buildReceipt.repackProof;
+  if (proof) {
+    proof.bakeInputs = buildReceipt.linkedPlan ? compiledBakeInputs(buildReceipt.linkedPlan)?.key : undefined;
+    proof.privacy = privacyDigest(buildReceipt.binary.privacyManifests[0]);
+    proof.toolchain = appleToolchain(swiftc, distributionToolchain(sdkName));
+    buildReceipt.prebuiltFrameworks = { embedded: moduleLibraries.map(lib => basename(lib.placed)).sort() };
   }
   const stamp = { ...rosterKeys, ...(production ? distributionKeys(sdkName) : {}), ...buildInfo(app, { root, archive: !!ipa && distribution, production: production || distribution, ...stampSdk }) };
   writeFileSync(resolve(bundle, 'Info.plist'), infoPlist(app, device, { development, distributed: distribution, reach: appleReach, icon: { ...assetKeys, ...(!tv ? watchSyncKeys(app, bakedCompat.inputs?.grantCeiling) : {}) }, distribution: stamp, tv }));
@@ -439,12 +443,13 @@ export function assembleIOS({compileStarted, intents, shared, library, moduleLib
       manifests: [...(buildReceipt.binary.privacyManifests ?? []).slice(0, 1), ...(loose.some(file => file.endsWith(modulesLoadName)) ? packageManifests : []),
         ...packageLibraries.filter(p => loose.some(file => basename(file) === p.load)).flatMap(p => libraryPrivacyManifests(p, packageManifests))] });
     for (const f of readdirSync(resolve(assembled, 'Frameworks')).filter(f => !gpuArtifacts.some(m => f === (production ? `${m.framework}.framework` : m.load)))) run('codesign', ['--force', '--sign', signingIdentity, '--timestamp=none', resolve(assembled, 'Frameworks', f)], { stdio: 'ignore' });
-    if (buildReceipt.productionRepack) {
+    if (proof) {
       if (library || packageLibraries.some(p => p.swiftPackage)) refuse('externally built package libraries require a full archive');
       const names = [...looseArms.filter(([has]) => has).map(a => a[3]), ...(hasSvg ? ['ExactSvg'] : []), ...(canvasGpuBuilt ? ['ExactCanvasGpu'] : []),
         ...(modulesBuilt ? ['ExactModules'] : []), ...moduleLibraries.map(lib => basename(lib.placed, '.framework')), ...[...serviceDylibs, ...packageLibraries].map(p => p.framework),
         ...(shared ? ['ExactCore', 'ExactWidgetReload'] : []), ...(shared && activityEntries(app).length ? ['ExactActivity'] : [])];
-      buildReceipt.appleInputs.toolDigest = installedAppleTools(sdk, compileStarted);
+      proof.tools = installedAppleTools(sdk, compileStarted);
+      buildReceipt.repackProof = proofEntries(proof);
       sealHostInputs(buildReceipt.appleInputs, compileStarted);
       buildReceipt.appleInputs.images = bundleImages(executable, names, !!shared);
       assertImageInventory(assembled, buildReceipt.appleInputs.images, machOType);

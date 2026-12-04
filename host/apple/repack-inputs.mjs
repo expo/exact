@@ -55,18 +55,6 @@ export function cargoRepackConfiguration(workspaces, env, home = env.CARGO_HOME 
   return configuration;
 }
 
-export function assertSwiftSelection(proof, extensions, link, { testing, intentFiles }) {
-  if (proof.testing !== testing || proof.intentFiles !== intentFiles || proof.link !== link ||
-      JSON.stringify(proof.extensions) !== JSON.stringify([...extensions].sort())) {
-    refuse('the selected native extensions, capabilities or Swift compile conditions changed');
-  }
-}
-
-export function assertAppleBuildTools(base, swift, current, info) {
-  if (!swift.trim() || swift !== base.assets?.stamp || ['DTXcode', 'DTXcodeBuild', 'DTSDKBuild', 'DTPlatformBuild', 'DTSDKName'].some(k => !current[k] || current[k] !== info[k]))
-    refuse('the Swift compiler, Xcode or iPhoneOS SDK differs from the production base');
-}
-
 // ld64 writes a byte opcode followed by a NUL-terminated UTF-8 path. 0x10 is
 // an input and 0x11 an unsuccessful lookup. The latter can resolve on another build.
 export function linkerInputs(path) {

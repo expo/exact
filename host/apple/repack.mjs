@@ -14,7 +14,8 @@
 // with widgets or Live Activities builds in full there.
 //
 // The caller has established that nothing native changed since the base build: the same checkout, toolchain and flags.
-// Development repack bakes outside Cargo. Production repack validates the target's incremental Cargo receipt.
+// Development repack bakes outside Cargo. Production repack builds the target's Rust incrementally and compares its
+// native build with the base's proof (repack-proof.mjs) and compiler and linker records (repack-inputs.mjs).
 // Both fit the bake into a copy of the base executable's linked sections (host/apple/sections.mjs), and assembles
 // the bundle as build.mjs's assembleIOS does for an unsigned development archive: Info.plist, usage strings, the app's
 // assets, icons, the receipt, then an ad-hoc signature. The executable's code and every framework are the base's.
@@ -46,7 +47,8 @@ import { fileURLToPath } from 'node:url';
 import { appleArtifacts, appClip, COMPATIBLE_SDK, compiledTargets, designCompatible, distributionKeys, entitlements, infoPlist, iosTarget, receipt, shippedReceipt, writeUsageStrings, copyAppleStaticTrees } from './build.mjs';
 import { refuse, RepackRefused } from '../../scripts/repack-refusal.mjs';
 import { installedAppleTools } from './repack-recipe.mjs';
-import { assertRepackIncludePaths, assertAppleBuildTools, assertImageInventory, assertPathIndependent, assertSwiftSelection, cargoRepackConfiguration, checkHostInputs } from './repack-inputs.mjs';
+import { assertRepackIncludePaths, assertImageInventory, assertPathIndependent, cargoRepackConfiguration, checkHostInputs } from './repack-inputs.mjs';
+import { appleToolchain, compareProof, swiftSelection } from './repack-proof.mjs';
 import { validateIOSArchive } from './bundle.mjs';
 import { moduleFrameworks } from './arms.mjs';
 import { machOType } from './assets.mjs';
@@ -388,62 +390,62 @@ export async function repack(args) {
     const prebuilt = production ? baseReceipt.build?.prebuiltFrameworks : null;
     if (production) {
       try { checkPlaybackModes(app.manifest, graph); } catch (error) { refuse(error.message); }
-      if (baseReceipt.build?.productionRepack !== true) refuse('the production base must have been built with --repack-base');
+      const proof = baseReceipt.build?.repackProof, inputs = baseReceipt.build?.appleInputs;
+      if (!proof || !inputs) refuse('the production base must have been built with --repack-base');
       if (baseReceipt.compatibilityId !== baseCompat.id || baseReceipt.build.trust !== trust
           || baseCompat.embedded?.trust !== trust || compat.embedded?.trust !== trust)
         refuse('the production base receipt must match its native image and retain production trust');
       tool('codesign', ['--verify', '--deep', '--strict', base]);
-      const swift = tool('xcrun', ['--sdk', SDK_NAME, 'swiftc', '--version']).stdout;
-      assertAppleBuildTools(baseReceipt.build, swift, distributionToolchain(SDK_NAME), readPlist(resolve(base, 'Info.plist')));
-      const proof = baseReceipt.build.appleInputs;
-      checkHostInputs(proof);
-      if (proof.toolDigest !== installedAppleTools(tool('xcrun', ['--sdk', SDK_NAME, '--show-sdk-path']).stdout.trim())) refuse('the Apple compiler, linker or SDK contents changed');
       if (packaged.has('intents') && (appleFaces(compat).length || offeredControls(compat, 'ios').length)) refuse('native App Intents require a full archive');
-      assertSwiftSelection(proof, packaged, appleComposition(graph, true, app.manifest.link, compat).link,
-        { testing: process.env.EXACT_TESTS === '1', intentFiles: hasFileParameters(app.manifest.intents) });
-      if (canonical(cargoConfig) !== canonical(proof.cargo)) refuse('the Cargo configuration changed');
-      if (!rustArchive || rustArchive !== proof.rustArchive) refuse('the compiled Rust static library differs from the base');
-      assertImageInventory(base, proof.images ?? [], machOType);
+      // The Rust frameworks the full build selects (build.mjs lateCrates), compiled again only when the selection matches.
       const metal = metalVersion('macosx').status === 0;
       const carries = name => compat.inputs.store?.L !== '0' || !Array.isArray(graph.loads) || graph.loads.includes(name);
-      const crates = [...(carries('svg') ? ['exact-svg-raster'] : []), ...(carries('canvas') && metal ? ['exact-canvas-vello'] : [])];
-      if (canonical(crates.sort()) !== canonical(Object.keys(proof.rustModules ?? {}).sort())) refuse('the selected Rust frameworks changed');
+      const crates = [...(carries('svg') ? ['exact-svg-raster'] : []), ...(carries('canvas') && metal ? ['exact-canvas-vello'] : [])].sort();
       const targetDir = resolve(process.env.CARGO_TARGET_DIR ?? resolve(root, 'target'), 'apple-modules');
-      for (const crate of crates) {
+      const rustModules = Object.fromEntries(crates.map(crate => {
+        if (!Object.hasOwn(proof.rustModules ?? {}, crate) || crates.length !== Object.keys(proof.rustModules).length) return [crate, null];
         tool('cargo', dylibArgs(crate, profile, TARGET, targetDir, resolve(root, 'Cargo.toml')), { env: moduleEnv });
-        const dylib = resolve(targetDir, TARGET, profile, `lib${crate.replaceAll('-', '_')}.dylib`);
-        if (createHash('sha256').update(readFileSync(dylib)).digest('hex') !== proof.rustModules[crate]) refuse(`the compiled ${crate} framework changed`);
-      }
-      if (!compiledRust || compiledRust !== baseReceipt.build.compiledRust)
-        refuse("the linked Rust compilation inputs differ from the production base");
+        return [crate, createHash('sha256').update(readFileSync(resolve(targetDir, TARGET, profile, `lib${crate.replaceAll('-', '_')}.dylib`))).digest('hex')];
+      }));
       const modules = app.modulesFor('ios');
       const implementations = appleImplementations(app.dir, 'ios', graph.extensions);
-      const launch = launchModules(app.dir, app.manifest);
-      assertPathIndependent(launch.flatMap(m => [...m.launch, ...m.service]));
-      if (!prebuilt || canonical(repackFrameworkInputs(modules.frameworks ?? [])) !== canonical(prebuilt.inputs))
-        refuse("the app's prebuilt framework inputs changed");
-      const { libraries } = moduleFrameworks(modules.frameworks ?? [], { platform: 'ios', arch: 'arm64' });
-      archiveLibraries = [...libraries, ...implementations.map(p => ({ placed: p.module + '.framework' })), ...(widgets ? [{ placed: 'ExactCore.framework' }] : [])];
+      assertPathIndependent(launchModules(app.dir, app.manifest).flatMap(m => [...m.launch, ...m.service]));
       const sources = moduleCompilationSources({ app, ios: true, tv: false, release: true, extensions: graph.extensions,
         modules, packages: implementations, copies: modules.apple, linkRoot: work,
         packageDir: resolve(work, 'package-sources'), swiftNames, bakedPlan: plan });
-      if (moduleSourceDigest(sources) !== baseReceipt.build.compiledSwift)
-        refuse("the app's compiled Swift module sources or configuration changed");
-      if (!baseReceipt.build.compiledBake || baseReceipt.build.compiledBake !== compiledBakeInputs(baked)?.key)
-        refuse("the bake's compiled Rust inputs changed or were not recorded by the base");
-      if (baseReceipt.build.privacyManifest !== privacyDigest(capturePrivacyManifest(resolve(app.dir, 'PrivacyInfo.xcprivacy'))))
-        refuse("the app's privacy manifest changed");
+      compareProof(proof, {
+        toolchain: appleToolchain(tool('xcrun', ['--sdk', SDK_NAME, 'swiftc', '--version']).stdout, distributionToolchain(SDK_NAME)),
+        tools: installedAppleTools(sdk),
+        cargo: cargoConfig,
+        selection: swiftSelection({ extensions: packaged, link: appleComposition(graph, true, app.manifest.link, compat).link,
+          testing: process.env.EXACT_TESTS === '1', intentFiles: hasFileParameters(app.manifest.intents) }),
+        rustArchive: rustArchive ?? null,
+        rustInputs: compiledRust ?? null,
+        rustModules,
+        bakeInputs: compiledBakeInputs(baked)?.key ?? null,
+        swiftModule: moduleSourceDigest(sources),
+        nativeExtras: nativeExtras(app, 'ios', graph.extensions, graph.contractSources, { release: true, env }),
+        frameworks: repackFrameworkInputs(modules.frameworks ?? []),
+        privacy: privacyDigest(capturePrivacyManifest(resolve(app.dir, 'PrivacyInfo.xcprivacy'))),
+      });
+      // The files the base's compilers and linkers read, hashed again where they are, and every image they produced.
+      checkHostInputs(inputs);
+      assertImageInventory(base, inputs.images ?? [], machOType);
+      const { libraries } = moduleFrameworks(modules.frameworks ?? [], { platform: 'ios', arch: 'arm64' });
+      archiveLibraries = [...libraries, ...implementations.map(p => ({ placed: p.module + '.framework' })), ...(widgets ? [{ placed: 'ExactCore.framework' }] : [])];
+      // What the target's plan loads, by the full build's selection rule, against what the base bundles.
       const baseFrameworks = existsSync(resolve(base, 'Frameworks')) ? readdirSync(resolve(base, 'Frameworks')) : [];
       const changedFrameworks = changedLoadedFrameworks(graph.loads, baseFrameworks, metal, compat.inputs.store?.L);
       if (changedFrameworks.length) refuse(`the selected capability frameworks changed (${changedFrameworks.join(', ')})`);
       const filter = svgFilterLibrary(SDK_NAME, compiledTargets(app, trust).ios, resolve(work, svgFilterLibraryName));
       if (filter && (!existsSync(resolve(base, svgFilterLibraryName)) || !readFileSync(filter).equals(readFileSync(resolve(base, svgFilterLibraryName)))))
         refuse('the base archive lacks the matching SVG filter Metal library');
+    } else {
+      if (!baseReceipt.build?.nativeExtras) refuse('the base build recorded no Swift module digest (built before repacks)');
+      if (baseReceipt.build.nativeExtras !== nativeExtras(app, 'ios', graph.extensions, graph.contractSources, { env }))
+        refuse("the app's native inputs changed (Swift modules, launch/service Swift, Swift packages, package config, data words, or theme)");
     }
-    if (!baseReceipt.build?.nativeExtras) refuse('the base build recorded no Swift module digest (built before repacks)');
-    const extras = nativeExtras(app, 'ios', graph.extensions, graph.contractSources, { release: production, env });
     mark('extras');
-    if (baseReceipt.build.nativeExtras !== extras) refuse("the app's native inputs changed (Swift modules, launch/service Swift, Swift packages, package config, data words, or theme)");
     const basePlist = readFileSync(resolve(base, 'Info.plist'), 'utf8');
     // The bundle its plan names, not a sibling holding that plan (build.mjs --host: ExactHostIOS.app, id <app>.host), whose
     // own identity (its id, a simulator's entitlements) this writes over.

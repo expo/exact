@@ -7,7 +7,7 @@ import { moduleFrameworks } from './arms.mjs';
 import { copyMatchingSymbols } from './link.mjs';
 import { frameworkInfo, plistFile } from './assets.mjs';
 import { EXTENSION_KINDS } from './extensions.mjs';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { nativeExtras, repackBase, repackFrameworkInputs, stageRepackFrameworks, requireLinkedPlan, reservedPlan } from './native-extras.mjs';
@@ -103,7 +103,7 @@ let exactModule: ExactModule.Type = FixtureModule.self
       delete updateEnv[key];
     }
     run(process.execPath, archiveArgs);
-    const { appleInputs } = JSON.parse(readFileSync(resolve(dir, 'base.receipt.json'))).build;
+    const { appleInputs, repackProof } = JSON.parse(readFileSync(resolve(dir, 'base.receipt.json'))).build;
     for (const file of ['host/apple/link.mjs', 'scripts/cargo-dep-info.mjs', 'host/apple/soundarm/sound_render.h'])
       expect(appleInputs.files[file]).toMatch(/^[a-f0-9]{64}$/);
     expect(appleInputs.images).toContain('Frameworks/ExactFixtureService.framework/ExactFixtureService');
@@ -111,7 +111,7 @@ let exactModule: ExactModule.Type = FixtureModule.self
     expect(appleInputs.targets['host/apple/Sources/ExactHeavyLeaves']).toBeDefined();
     expect(appleInputs.targets['host/apple/Sources/ExactSnapshot']).toBeDefined();
     expect(appleInputs.images).toContain('Frameworks/FixtureVendor.framework/FixtureVendor');
-    expect(appleInputs.rustModules['exact-svg-raster']).toMatch(/^[a-f0-9]{64}$/);
+    expect(repackProof.rustModules['exact-svg-raster']).toMatch(/^[a-f0-9]{64}$/);
     rmSync(menuAsset, { recursive: true });
     writeFileSync(menuAsset, '[47]');
     const previous = readFileSync(activity, 'utf8');
@@ -168,7 +168,7 @@ let exactModule: ExactModule.Type = FixtureModule.self
     expect(compat.embedded.trust).toBe('production');
     expect(compat.inputs.app).toBe(targetId);
     expect(JSON.parse(readFileSync(resolve(after, 'receipt.json')))).toMatchObject({
-      compatibilityId: compat.id, build: { trust: 'production', productionRepack: true },
+      compatibilityId: compat.id, build: { trust: 'production', repackProof: { version: 1 } },
     });
     const departure = 'plans/departure.plan';
     const plan = readFileSync(resolve(after, departure));
@@ -235,7 +235,7 @@ let exactModule: ExactModule.Type = FixtureModule.self
     writeFileSync(privacy, plistFile({ NSPrivacyTracking: true }));
     const disclosure = command(process.execPath, withOutput(rejected), '4');
     expect(disclosure.status).toBe(3);
-    expect(disclosure.stderr).toContain("the app's privacy manifest changed");
+    expect(disclosure.stderr).toContain("the app's privacy manifest");
     rmSync(privacy);
 
     // Adding a streamed entry makes a valid ZIP64 while preserving the signed app and its dSYMs.
@@ -255,7 +255,7 @@ let exactModule: ExactModule.Type = FixtureModule.self
     writeFileSync(resolve(vendorInput, slice, 'FixtureVendor.framework/fixture.txt'), 'changed vendor resource\n');
     const changed = command(process.execPath, withOutput(rejected), '4');
     expect(changed.status).toBe(3);
-    expect(changed.stderr).toContain("the app's prebuilt framework inputs changed");
+    expect(changed.stderr).toContain("the app's prebuilt framework inputs");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 3_600_000);
 
@@ -404,6 +404,10 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     const staged = writeLaunchParts(dir, { ...a, id: 'base' });
     expect(writeLaunchParts(dir, { ...b, id: 'base' })).not.toBe(staged);
     expect(nativeExtras(b, 'ios', {}, [], { release: true, launchPartsDir: staged })).toBe(launchBase);
+    const unused = new Date(Date.now() - 8 * 24 * 3600 * 1000);
+    utimesSync(staged, unused, unused);
+    writeLaunchParts(dir, { ...b, id: 'base' });
+    expect(existsSync(staged)).toBe(false);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "b"\n');
     expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
     writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "a"\n');
