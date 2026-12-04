@@ -58,6 +58,48 @@ mod android {
     }
 
     #[test]
+    fn the_device_model_is_named_as_expo_observe_names_it() {
+        let name = |maker: &str, model: &str| device_model(Some(maker.into()), Some(model.into()));
+        assert_eq!(name("Google", "Pixel 8"), Some("Google Pixel 8".into()));
+        assert_eq!(name("HUAWEI", "HUAWEI P30"), Some("HUAWEI P30".into()));
+        assert_eq!(
+            device_model(None, Some("Pixel 8".into())),
+            Some("Pixel 8".into())
+        );
+    }
+
+    #[test]
+    fn an_eas_build_id_is_sent_only_as_a_uuid() {
+        let dir = crate::TestDir::new("observe-android-eas-build");
+        let service = Service::new(
+            Map::new(),
+            &json!({}),
+            false,
+            dir.to_path_buf(),
+            "session".into(),
+            0.,
+        );
+        let build_id = |id: &str| {
+            std::env::set_var("EXACT_EAS_BUILD_ID", id);
+            let meta = build_meta(&json!({ "id": "com.example.app" }), &json!({}), false);
+            std::env::remove_var("EXACT_EAS_BUILD_ID");
+            service.resource(&Value::Object(meta))["attributes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["key"] == "expo.eas_build.id")
+                .map(|a| a["value"]["stringValue"].clone())
+        };
+        let id = "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10";
+        assert_eq!(build_id(id), Some(json!(id)));
+        assert_eq!(
+            build_id("local-build"),
+            None,
+            "Observe would drop the resource"
+        );
+    }
+
+    #[test]
     fn replacing_the_android_apk_starts_a_cold_launch() {
         let dir = crate::TestDir::new("observe-android-build");
         let apk = dir.join("app.apk");

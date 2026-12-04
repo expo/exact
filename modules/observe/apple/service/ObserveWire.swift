@@ -63,10 +63,9 @@ enum ObserveWire {
         a.append(stringAttr("expo.eas_client.id", clientId))
         s("service.name", "appIdentifier"); s("service.version", "appVersion")
         s("expo.app.name", "appName"); s("expo.app.build_number", "appBuildNumber")
-        s("expo.app.update_id", "updateId"); s("expo.app.updates.id", "updateId")
-        s("expo.app.updates.channel", "channel"); s("expo.app.updates.runtime_version", "runtimeVersion")
+        // Observe drops a whole resource whose build id is not a UUID.
+        if let id = meta["easBuildId"] as? String, UUID(uuidString: id) != nil { a.append(stringAttr("expo.eas_build.id", id)) }
         s("expo.environment", "environment")
-        s("exact.version", "exactVersion")
         return ["attributes": a]
     }
 
