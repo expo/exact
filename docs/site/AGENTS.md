@@ -60,6 +60,14 @@ JSON 404 when the request prefers JSON, and so does a missing `.json` path when 
 missing `.json` path such as `/openapi.json` still reaches it. `bun
 run test:worker` tests the worker, and `bun run test:pages` the tree under `wrangler pages dev`.
 
+The worker also answers `/ask` with [NLWeb v0.55](https://github.com/nlweb-ai/website/blob/main/NLWEBSPEC.md)
+(`worker/ask.ts`). `POST /ask` with `{"query": {"text": "<question>"}}`, or `GET /ask?query=<question>`,
+sends the question to the search index (see Search) and returns its first 10 records as `TechArticle`
+results. With `"prefer": {"streaming": true}`, or `Accept: text/event-stream` when `prefer.streaming` is
+absent, the same results come as server-sent `start`, `result` and `complete` events. A malformed or empty
+query gets an `INVALID_QUERY` failure with a 400, no match a `NO_RESULTS` failure, and a search error an
+`INTERNAL_ERROR` failure. Any origin can call it.
+
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a
 guide takes its path from its heading, so renaming the heading moves the page. The routes block in
 `app.contract` records the paths: `tools/gen.ts` stops the build when a route there has no page and

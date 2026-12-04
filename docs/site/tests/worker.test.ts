@@ -295,3 +295,70 @@ test('the worker answers the event path itself', async () => {
   const response = await worker.fetch(new Request('https://docs.example.com/_event', { method: 'POST', body: JSON.stringify(view) }), env);
   expect([response.status, response.headers.get('Cache-Control')]).toEqual([204, 'no-store']);
 });
+
+const HIT = {
+  url: 'https://exact.expo.dev/recipes/tabs',
+  hierarchy: { lvl0: 'Recipes', lvl1: 'Recipe: tabs', lvl2: 'Badges', lvl3: null },
+  description: 'Tabs with badges.',
+  content: 'Write badge on a tab.',
+};
+const ITEM = { '@type': 'TechArticle', name: 'Recipes > Recipe: tabs > Badges', url: HIT.url, description: HIT.description, text: HIT.content };
+
+async function asked(init: { method?: string; path?: string; body?: unknown; headers?: Record<string, string> }, search: () => Response = () => Response.json({ hits: [HIT] })) {
+  const queries: any[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, request: RequestInit) => { queries.push(JSON.parse(String(request.body))); return search(); }) as typeof fetch;
+  try {
+    const body = typeof init.body === 'string' ? init.body : init.body === undefined ? undefined : JSON.stringify(init.body);
+    const response = await worker.fetch(new Request(`https://docs.example.com${init.path ?? '/ask'}`, { method: init.method ?? 'POST', headers: init.headers, body }), env);
+    return { status: response.status, type: response.headers.get('Content-Type'), text: await response.text(), queries };
+  } finally { globalThis.fetch = real; }
+}
+
+const events = (text: string) => text.trim().split('\n\n').map(block => {
+  const [event, data] = block.split('\n');
+  return [event.slice('event: '.length), JSON.parse(data.slice('data: '.length))];
+});
+
+test('POST /ask answers an NLWeb query with the documentation search results', async () => {
+  const { status, type, text, queries } = await asked({ body: { query: { text: ' tab badges ' }, meta: { version: '0.55' } } });
+  expect([status, type]).toEqual([200, JSON_TYPE]);
+  expect(JSON.parse(text)).toEqual({ _meta: { response_type: 'answer', response_format: 'conversational_search', version: '0.55' }, results: [ITEM] });
+  expect(queries).toMatchObject([{ query: 'tab badges', hitsPerPage: 10 }]);
+});
+
+test('/ask streams NLWeb events when prefer.streaming is true or a GET accepts text/event-stream', async () => {
+  const expected = [
+    ['start', { _meta: { response_type: 'answer', response_format: 'conversational_search', version: '0.55', streaming: true } }],
+    ['result', { index: 0, item: ITEM }],
+    ['complete', { _meta: { response_type: 'answer', response_format: 'conversational_search', version: '0.55' } }],
+  ];
+  for (const request of [{ body: { query: { text: 'tabs' }, prefer: { streaming: true } } }, { method: 'GET', path: '/ask?query=tabs', headers: { Accept: 'text/event-stream' } }]) {
+    const { status, type, text } = await asked(request);
+    expect([status, type]).toEqual([200, 'text/event-stream; charset=utf-8']);
+    expect(events(text)).toEqual(expected);
+  }
+  expect(JSON.parse((await asked({ method: 'GET', path: '/ask?query=tabs' })).text).results).toEqual([ITEM]);
+});
+
+test('/ask answers an NLWeb failure for a malformed query, no results, and a search outage', async () => {
+  const failure = async (init: Parameters<typeof asked>[0], search?: () => Response) => {
+    const { status, text } = await asked(init, search);
+    return [status, JSON.parse(text)._meta.response_type, JSON.parse(text).error.code];
+  };
+  expect(await failure({ body: '{' })).toEqual([400, 'failure', 'INVALID_QUERY']);
+  expect(await failure({ body: { query: { text: '  ' } } })).toEqual([400, 'failure', 'INVALID_QUERY']);
+  expect(await failure({ body: { prefer: { streaming: false } } })).toEqual([400, 'failure', 'INVALID_QUERY']);
+  expect(await failure({ body: { query: { text: 'x'.repeat(513) } } })).toEqual([400, 'failure', 'INVALID_QUERY']);
+  expect(await failure({ body: { query: { text: 'mars' } } }, () => Response.json({ hits: [] }))).toEqual([200, 'failure', 'NO_RESULTS']);
+  expect(await failure({ body: { query: { text: 'tabs' } } }, () => new Response(null, { status: 503 }))).toEqual([500, 'failure', 'INTERNAL_ERROR']);
+  const streamed = await asked({ body: { query: { text: 'mars' }, prefer: { streaming: true } } }, () => Response.json({ hits: [] }));
+  expect(events(streamed.text).map(([event]) => event)).toEqual(['start', 'error', 'complete']);
+});
+
+test('/ask allows cross-origin calls and names its methods for any other', async () => {
+  const preflight = await worker.fetch(new Request('https://docs.example.com/ask', { method: 'OPTIONS' }), env);
+  expect([preflight.status, preflight.headers.get('Access-Control-Allow-Origin')]).toEqual([204, '*']);
+  const put = await worker.fetch(new Request('https://docs.example.com/ask', { method: 'PUT', body: '{}' }), env);
+  expect([put.status, put.headers.get('Allow')]).toEqual([405, 'GET, POST, OPTIONS']);
+});
