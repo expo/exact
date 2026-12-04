@@ -7436,7 +7436,9 @@ The terminal's `colors` is the selected output bit depth: `0` (monochrome),
 `4` (16 ANSI colours), `8` (256 colours), or `24` (RGB). The host reduces
 authored colours to that palette; at zero it emits no foreground/background
 colour codes, while preserving bold, underline, italic and reverse-video
-focus. Images use alternate text in monochrome. Authors can choose different
+focus. Images use alternate text in monochrome. The label is drawn as `[<aria-label>]`
+on one line: a control character shows as U+FFFD, whitespace as a space, and a
+wide character takes two cells. Authors can choose different
 content, symbols or emphasis rather than relying on colour alone:
 
 ```contract
