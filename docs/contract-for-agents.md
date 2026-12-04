@@ -845,6 +845,8 @@ To choose between actions, pass one action that makes the choice in its body.
 A conditional supplied as an action prop or inject, including through a derive,
 is refused at the argument or provider binding.
 A child derive that aliases an action name or captured call can supply either binding.
+A derive of the root whose value is an action (`derive x = bump` or `derive x = b(1)`)
+is refused at its line (`type-action-held`).
 
 Value props and injects replace value reads only: beside `min: number`,
 `min(4, 9)` still calls the function, in views and actions alike.
@@ -5593,6 +5595,12 @@ folded, even if `start_url` is a detail. Beside the list the detail is shown wit
 UIKit keeps the tab bar and collapses the columns in a compact window.
 On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
+An iPad outside a tab also splits a first route that holds a list whose rows push,
+without `navigationSplit`. It keeps that stack pushed at every width when the list
+is a grid of columns: `display="grid"` with two or more `grid-template-columns`
+tracks, an `auto-fill` or `auto-fit` repeat, or `grid-auto-flow="column"` (or
+`"column dense"`). A grouped list is never a grid of columns. To split a grid, write
+`navigationSplit="split"` or a column width on its route.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
 
 On the web, across two viewport segments side by side, a stack that splits shows its list
@@ -5737,9 +5745,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   below the `header` into the route's content, or say `navigationBar="none"` on the
   route's element and draw the header yourself. The compiler reads each arm of an `if`
   or a `match` as if taken, so a branch does not get past it. An app that does not ship
-  iOS, and a header that is not the bar (no heading, two headings, `appearance="none"`
-  on it), draw the header as written. What the compiler cannot see (a value computed as
-  the app runs) iOS keeps out of the bar.
+  iOS, a watch entry (`app.json` `watch`), a terminal entry, and a header that is not
+  the bar (no heading, two headings, `appearance="none"` on it), draw the header as
+  written. What the compiler cannot see (a value computed as the app runs) iOS keeps
+  out of the bar.
 - On the other targets:
   - **Android's top app bar and tvOS's bar leave out a readout**, and Android also leaves
     out the title's avatar, glyph-line subtitles and tap on the title (plain-text subtitles
