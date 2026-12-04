@@ -408,6 +408,42 @@ fn body_pulls_can_finish_a_full_window_while_independent_handoffs_are_held() {
 }
 
 #[test]
+fn a_body_pull_passes_an_independent_head_short_of_bytes() {
+    for asynchronous in [false, true] {
+        let (core, _wake) = core(asynchronous);
+        let (handed, replies) = channel();
+        // Its server waits for the pull below before it replies.
+        hand_independent(&core, 1, 8 << 20, &handed).unwrap();
+        let (_, waiting_for_ack) = replies.recv_timeout(HANG).unwrap();
+        // Does not fit beside the first until it settles.
+        hand_independent(&core, 2, MAX_BODY as u32, &handed).unwrap();
+        let mut pull = Request::continuation::<TestWork>(3).independent(16 << 10);
+        pull.fetch_body_pull = true;
+        core.run_owned(
+            job(3, pull),
+            Some(OwnedWork::Later(Box::new({
+                let handed = handed.clone();
+                move |reply| handed.send((3, reply)).unwrap()
+            }))),
+        )
+        .unwrap();
+        let (ticket, pulled) = replies.recv_timeout(HANG).unwrap();
+        assert_eq!(ticket, 3, "the pull must not wait behind ticket 2");
+        pulled.send(Outcome::Storage(Vec::new()));
+        waiting_for_ack.send(Outcome::Storage(Vec::new()));
+        let mut drained = 0;
+        while drained < 2 {
+            wait(&core, |s| !s.completed[1].is_empty());
+            core.begin_pump();
+            drained += core.drain().len();
+        }
+        let (ticket, last) = replies.recv_timeout(HANG).unwrap();
+        assert_eq!(ticket, 2);
+        last.send(Outcome::Storage(Vec::new()));
+    }
+}
+
+#[test]
 fn independent_continuations_bypass_lane_zero_and_never_block_ordered_work() {
     for asynchronous in [false, true] {
         let (core, woke) = core(asynchronous);

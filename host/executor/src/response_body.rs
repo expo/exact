@@ -16,46 +16,90 @@ pub(super) fn eligible(r: &Request) -> bool {
 // gets its next turn. Long-lived subscriptions have their own smaller limit.
 pub(super) const OPEN_BODIES: usize = super::asynch::IN_FLIGHT;
 
-pub(super) struct Place {
-    readers: Arc<AtomicUsize>,
-    // The reader and its pull thread share this place until both have let go.
-    _worker: WorkerSlot,
+/// Pull threads open at once across the process: two executors' full windows.
+/// Body threads have their own bound, so open bodies never refuse an executor's
+/// startup, which reserves its workers once for its whole life.
+pub(super) const BODY_WORKERS: usize = 2 * OPEN_BODIES;
+
+/// An executor's open bodies, and the pull threads they count against.
+pub(super) struct Budget {
+    pub(super) open: AtomicUsize,
+    pub(super) workers: Arc<AtomicUsize>,
+    /// Runs as an aborted read returns, before its place is let go.
+    #[cfg(test)]
+    pub(super) before_release: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
+
+impl Budget {
+    pub(super) fn new(mode: WorkerBudget) -> Arc<Self> {
+        let workers = match mode {
+            WorkerBudget::Thread => {
+                thread_local! {
+                    static BUDGET: Arc<AtomicUsize> = Arc::default();
+                }
+                BUDGET.with(Arc::clone)
+            }
+            WorkerBudget::Process => {
+                static BUDGET: std::sync::LazyLock<Arc<AtomicUsize>> =
+                    std::sync::LazyLock::new(Arc::default);
+                Arc::clone(&BUDGET)
+            }
+        };
+        Arc::new(Self {
+            open: AtomicUsize::new(0),
+            workers,
+            #[cfg(test)]
+            before_release: Mutex::default(),
+        })
+    }
+}
+
+fn take(count: &AtomicUsize, maximum: usize) -> bool {
+    count
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < maximum).then_some(n + 1)
+        })
+        .is_ok()
+}
+
+/// A body's place in its executor's window and its pull thread's slot.
+pub(super) struct Place(Arc<Budget>);
 impl Drop for Place {
     fn drop(&mut self) {
-        self.readers.fetch_sub(1, Ordering::Release);
+        self.0.open.fetch_sub(1, Ordering::Release);
+        self.0.workers.fetch_sub(1, Ordering::Release);
     }
 }
 pub(super) fn admit(shared: &Shared, request: &Request) -> Result<Option<Place>, Outcome> {
     if !eligible(request) {
         return Ok(None);
     }
+    let budget = &shared.bodies;
+    // The executor's own window first, so one that is full never takes the
+    // process's last pull thread from another.
+    if !take(&budget.open, OPEN_BODIES) {
+        return Err(failed(
+            FailureKind::Refused,
+            "too many open fetch response bodies",
+        ));
+    }
     // Reserve before opening the socket so an admitted body can always start its reader.
-    reserve_workers(&shared.worker_budget, 1).map_err(|_| {
-        failed(
+    if !take(&budget.workers, BODY_WORKERS) {
+        budget.open.fetch_sub(1, Ordering::Release);
+        return Err(failed(
             FailureKind::Refused,
             "no native worker available for a fetch body",
-        )
-    })?;
-    let worker = WorkerSlot(shared.worker_budget.clone());
-    shared
-        .body_readers
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < OPEN_BODIES).then_some(n + 1)
-        })
-        .map(|_| {
-            Some(Place {
-                readers: shared.body_readers.clone(),
-                _worker: worker,
-            })
-        })
-        .map_err(|_| failed(FailureKind::Refused, "too many open fetch response bodies"))
+        ));
+    }
+    Ok(Some(Place(budget.clone())))
 }
 
 struct Reader {
     body: Mutex<(Body, Option<cache::StreamStore>)>,
     control: AbortController,
-    _place: Place,
+    // Let go with the reader, or as a read returns after an abort: a retired
+    // executor never delivers that read, so the JS side may hold the body forever.
+    place: Mutex<Option<Place>>,
     deadline: Option<Deadline>,
     _retiring: ibex2::stdlib::abort::AbortRegistration,
 }
@@ -66,6 +110,27 @@ impl Drop for Reader {
 }
 impl BodyReader for Reader {
     fn read(&self, mode: PullMode) -> Outcome {
+        let outcome = self.pull(mode);
+        if self.control.signal().aborted() {
+            let place = self.place.lock().unwrap().take();
+            #[cfg(test)]
+            if let Some(Place(budget)) = &place {
+                let before = budget.before_release.lock().unwrap().take();
+                if let Some(before) = before {
+                    before();
+                }
+            }
+            drop(place);
+        }
+        outcome
+    }
+    fn cancel(&self) {
+        self.control.abort();
+    }
+}
+
+impl Reader {
+    fn pull(&self, mode: PullMode) -> Outcome {
         let mut bytes = Vec::new();
         let mut body = self.body.lock().unwrap();
         loop {
@@ -100,9 +165,6 @@ impl BodyReader for Reader {
         }
         Outcome::FetchBody(BodyDelivery::Chunk(bytes))
     }
-    fn cancel(&self) {
-        self.control.abort();
-    }
 }
 
 pub(super) fn open(
@@ -128,7 +190,7 @@ pub(super) fn open(
             }),
             body: Mutex::new((r.body, store)),
             control: abort.clone(),
-            _place: place,
+            place: Mutex::new(Some(place)),
             deadline,
         }),
     ))

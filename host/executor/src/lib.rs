@@ -229,7 +229,7 @@ struct Shared {
     #[cfg(test)]
     queued_deadlines: Arc<AtomicUsize>,
     abort: AbortController,
-    body_readers: Arc<AtomicUsize>,
+    bodies: Arc<response_body::Budget>,
     worker_budget: Arc<AtomicUsize>,
     http_cache: std::sync::OnceLock<SharedHttpCache>,
     /// Where the app's files are, as the host names them; unset on a host or
@@ -442,7 +442,7 @@ impl Core {
         budget: WorkerBudget,
     ) -> Self {
         let shared = Arc::new_cyclic(|me| Shared {
-            body_readers: Default::default(),
+            bodies: response_body::Budget::new(budget),
             worker_budget: budget.live(),
             state: Mutex::new(State {
                 wake: Some(wake),

@@ -268,27 +268,43 @@ fn both_executors_deliver_a_partial_get_without_waiting_for_eof() {
     }
 }
 
+/// Takes every pull thread the cores on this test thread have left but one,
+/// until dropped.
+struct Crowd(Arc<AtomicUsize>, usize);
+impl Crowd {
+    fn leave_one(core: &Core) -> Self {
+        let workers = core.shared.bodies.workers.clone();
+        let taken = crate::response_body::BODY_WORKERS - workers.load(Ordering::Acquire) - 1;
+        workers.fetch_add(taken, Ordering::AcqRel);
+        Self(workers, taken)
+    }
+}
+impl Drop for Crowd {
+    fn drop(&mut self) {
+        self.0.fetch_sub(self.1, Ordering::AcqRel);
+    }
+}
+
+fn refused_for_a_worker(core: &Core, woke: &Receiver<()>, server: &Server, ticket: u64) {
+    core.run(get(server, "/second", ticket, CacheMode::NoStore), None)
+        .unwrap();
+    let refused = collect(core, woke).1;
+    assert!(
+        matches!(refused, Outcome::Failed { kind: FailureKind::Refused, message } if message.contains("native worker"))
+    );
+}
+
 #[test]
 fn an_open_body_reserves_its_pull_worker_before_connecting() {
     let server = Server::new();
     let (core, woke) = server.core(false, true);
-    let budget = core.shared.worker_budget.clone();
-    let available = crate::MAX_WORKERS - budget.load(Ordering::Acquire) - 1;
-    crate::reserve_workers(&budget, available).unwrap();
-    let _other_workers: Vec<_> = (0..available)
-        .map(|_| crate::WorkerSlot(budget.clone()))
-        .collect();
+    let _crowd = Crowd::leave_one(&core);
 
     server.plan("/first", Plan::new(200, FRESH, b"first"));
     core.run(get(&server, "/first", 1, CacheMode::NoStore), None)
         .unwrap();
     let first = reader(&core, &woke);
-    core.run(get(&server, "/second", 2, CacheMode::NoStore), None)
-        .unwrap();
-    let refused = collect(&core, &woke).1;
-    assert!(
-        matches!(refused, Outcome::Failed { kind: FailureKind::Refused, message } if message.contains("native worker"))
-    );
+    refused_for_a_worker(&core, &woke, &server, 2);
     assert_eq!(server.count(), 1);
     assert_eq!(chunk(&first), b"first");
     drop(first);
@@ -297,6 +313,103 @@ fn an_open_body_reserves_its_pull_worker_before_connecting() {
     core.run(get(&server, "/second", 3, CacheMode::NoStore), None)
         .unwrap();
     assert_eq!(chunk(&reader(&core, &woke)), b"second");
+}
+
+#[test]
+fn open_bodies_neither_refuse_a_later_executor_nor_take_another_s_last_worker() {
+    let server = Server::new();
+    let (core, woke) = server.core(false, true);
+    let crowd = Crowd::leave_one(&core);
+    let open = &core.shared.bodies.open;
+    open.fetch_add(crate::response_body::OPEN_BODIES, Ordering::AcqRel);
+    core.run(get(&server, "/second", 1, CacheMode::NoStore), None)
+        .unwrap();
+    let refused = collect(&core, &woke).1;
+    assert!(
+        matches!(refused, Outcome::Failed { kind: FailureKind::Refused, message } if message.contains("too many open"))
+    );
+    assert_eq!(
+        crowd.0.load(Ordering::Acquire),
+        crate::response_body::BODY_WORKERS - 1
+    );
+    open.fetch_sub(crate::response_body::OPEN_BODIES, Ordering::AcqRel);
+
+    server.plan("/first", Plan::new(200, FRESH, b"first"));
+    core.run(get(&server, "/first", 2, CacheMode::NoStore), None)
+        .unwrap();
+    let _first = reader(&core, &woke);
+    let (later, later_woke) = server.core(false, true);
+    server.plan("/plain", Plan::new(200, FRESH, b"plain"));
+    let (plain, _) = ask(&later, &later_woke, job(3, server.request("/plain")));
+    assert_eq!(plain.body, b"plain");
+}
+
+#[test]
+fn a_pull_blocked_through_cancel_or_retirement_keeps_its_worker_until_it_returns() {
+    for asynchronous in [false, true] {
+        for retire in [false, true] {
+            let server = Server::new();
+            let (core, woke) = server.core(asynchronous, true);
+            let (rival, rival_woke) = server.core(asynchronous, true);
+            let _crowd = Crowd::leave_one(&core);
+
+            let (release_tail, tail) = channel();
+            let mut held = Plan::new(200, &[("Content-Type", "application/octet-stream")], b"A");
+            held.declares = Some(4);
+            held.after = Some(tail);
+            server.plan("/held", held);
+            core.run(get(&server, "/held", 1, CacheMode::NoStore), None)
+                .unwrap();
+            let body = reader(&core, &woke);
+            assert_eq!(chunk(&body), b"A");
+
+            // Hold the read after the abort wakes it, before it lets go.
+            let (returning, returned) = channel();
+            let (finish, finished) = channel::<()>();
+            *core.shared.bodies.before_release.lock().unwrap() = Some(Box::new(move || {
+                returning.send(()).unwrap();
+                finished.recv().unwrap();
+            }));
+            // The JS body thread keeps its reader after the read.
+            let (reading, read) = channel();
+            let pull = std::thread::spawn({
+                let body = body.clone();
+                move || {
+                    reading.send(()).unwrap();
+                    let outcome = body.read(PullMode::Available);
+                    (outcome, body)
+                }
+            });
+            read.recv_timeout(HANG).unwrap();
+            if retire {
+                drop(core);
+            } else {
+                body.cancel();
+            }
+            drop(body);
+            returned.recv_timeout(HANG).unwrap();
+            refused_for_a_worker(&rival, &rival_woke, &server, 2);
+
+            finish.send(()).unwrap();
+            let (outcome, _still_held) = pull.join().unwrap();
+            assert!(
+                matches!(
+                    outcome,
+                    Outcome::Failed {
+                        kind: FailureKind::Aborted,
+                        ..
+                    }
+                ),
+                "{outcome:?}"
+            );
+            server.plan("/second", Plan::new(200, FRESH, b"second"));
+            rival
+                .run(get(&server, "/second", 3, CacheMode::NoStore), None)
+                .unwrap();
+            assert_eq!(chunk(&reader(&rival, &rival_woke)), b"second");
+            let _ = release_tail.send(());
+        }
+    }
 }
 
 #[test]

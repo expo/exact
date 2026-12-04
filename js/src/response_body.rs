@@ -1,7 +1,7 @@
 //! A native body read is its own continuation so a waiting socket never blocks the JS thread.
 use crate::HostState;
 use exact_runner::{
-    response_body::{PullMode, ResponseBody},
+    response_body::{BodyDelivery, PullMode, ResponseBody},
     Dispatch, Outcome, Reply, Request, Work,
 };
 use std::collections::HashMap;
@@ -16,8 +16,8 @@ struct Live {
 }
 
 impl Live {
-    // An open transport body reserves this worker before connecting. Keep the
-    // reader on the thread so retirement charges the slot until the read exits.
+    // An open transport body reserves this worker before connecting, and the
+    // reader keeps it charged until a read returns after an abort.
     fn worker(&mut self) -> std::io::Result<Sender<(PullMode, Reply)>> {
         if let Some(worker) = &self.worker {
             return Ok(worker.clone());
@@ -28,7 +28,17 @@ impl Live {
             .name("exact-fetch-body".into())
             .spawn(move || {
                 while let Ok((mode, reply)) = receive.recv() {
-                    reply.send(reader.read(mode));
+                    let outcome = reader.read(mode);
+                    // EOF or a failure ends the body. A later pull's reply is
+                    // dropped unsent, which settles it aborted.
+                    let more = matches!(
+                        &outcome,
+                        Outcome::FetchBody(BodyDelivery::Chunk(bytes)) if !bytes.is_empty()
+                    );
+                    reply.send(outcome);
+                    if !more {
+                        break;
+                    }
                 }
             })?;
         self.worker = Some(send.clone());
