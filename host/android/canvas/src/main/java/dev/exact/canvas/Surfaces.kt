@@ -128,7 +128,6 @@ internal class Pane(
     override fun onDraw(canvas: Canvas) {
         val b = ops ?: return
         player.width = width; player.height = height
-        player.hasOuterClip = clipToOutline
         player.replay(canvas, b, 0, b.limit())
         if (drawn == 0L) drawn = SystemClock.uptimeMillis()
     }

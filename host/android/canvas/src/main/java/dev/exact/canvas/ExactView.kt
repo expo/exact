@@ -78,7 +78,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val images = HashMap<Int, Bitmap>()
     private val animated = HashMap<Int, android.graphics.drawable.AnimatedImageDrawable>()
     private val rowDrawings = RowDrawings {
-        resolving(Player(fonts)).also { it.width = width; it.height = height; it.window.set(main.window); it.allowAtlas = false }
+        resolving(Player(fonts)).also { it.width = width; it.height = height; it.window.set(main.window) }
     }
     private val rows = HashMap<Int, android.graphics.RenderNode>()
     private val retirement = RowRetirement()
@@ -126,13 +126,13 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val main: Player = resolving(Player(fonts)).also { it.onGroupRecorded = { id -> recordedGroups.add(id) } }
     /** Records a layer again from its kept drawing ([Layers]), which can come while [main] replays a row: a Player's
      * scratch state is one replay's. */
-    private val relayer: Player = resolving(Player(fonts)).also { it.allowAtlas = false }
-    private val background = Player(fonts).also { it.origins = nativeOrigins; it.density = { deviceScale }; it.allowAtlas = false }
+    private val relayer: Player = resolving(Player(fonts))
+    private val background = Player(fonts).also { it.origins = nativeOrigins; it.density = { deviceScale } }
     private val shared = SharedElements(main, { images[it] }, layers::mapShared, layers::sharedOpacity) { id, rect ->
         rect.offset(groupOffsetX(id), groupOffsetY(id))
     }
     /** Each picture's slot; its own Player records one again while [main] may be mid-replay. */
-    private val slots = Slots(Player(fonts).also { p -> p.image = { images[it] }; p.animated = { animated[it] }; p.allowAtlas = false },
+    private val slots = Slots(Player(fonts).also { p -> p.image = { images[it] }; p.animated = { animated[it] } },
         { images.containsKey(it) }).also { it.changed = { heldCopy = null } }
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val completions = android.os.Handler(Looper.getMainLooper())

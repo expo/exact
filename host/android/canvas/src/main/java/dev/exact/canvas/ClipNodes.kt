@@ -3,6 +3,7 @@ package dev.exact.canvas
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Outline
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderNode
 
@@ -33,6 +34,7 @@ internal class ClipNodes {
         private set
     var activeNode: RenderNode? = null
         private set
+    val activeBounds = Rect()
 
     fun depth(): Int = stack.size
 
@@ -75,6 +77,14 @@ internal class ClipNodes {
         if (fl != lL.toDouble() || ft != tL.toDouble() || fr != rL.toDouble() || fb != bL.toDouble()) {
             return false
         }
+        // Require float arithmetic (as Skia uses for clipPath) to land on the exact same integers.
+        if (rect.left * sx + vals[2] != lL.toFloat() ||
+            rect.top * sy + vals[5] != tL.toFloat() ||
+            rect.right * sx + vals[2] != rL.toFloat() ||
+            rect.bottom * sy + vals[5] != bL.toFloat()
+        ) {
+            return false
+        }
         if (lL < 0L || tL < 0L || rL <= lL || bL <= tL || rL > MAX_CLIP_DIM || bL > MAX_CLIP_DIM) {
             return false
         }
@@ -89,6 +99,7 @@ internal class ClipNodes {
         stack.add(Open(matrixDepth, node, outer, parentPlacements))
         activeCanvas = inner
         activeNode = node
+        activeBounds.set(l, t, r, b)
         return true
     }
 
