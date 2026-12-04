@@ -330,6 +330,9 @@ bun scripts/agent.mjs web tree "tap change-station" "type station-search Palo" s
 bun scripts/agent.mjs web --test apps/caltrain/app.test.contract
 ```
 
+`--test` prints each test's `ok`, `FAIL` or skipped line as the test ends, not when the run ends. While a test runs past 30 s, `--test` prints a
+`still running test "<name>": <time>, at line <n> of <last> (<op>)` line to stderr every 30 s. This line is not a result.
+
 For an external app driven from the Exact root, set `EXACT_APP_DIR` on both build
 and drive. A stale
 artifact is a failed verification; rebuild what the driver names. A successful
