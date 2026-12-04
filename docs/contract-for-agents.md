@@ -5558,7 +5558,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   closes them all. Over a `fullscreen` route a push is a page of its own. On Android a
   modal route is Material's bottom sheet at its detents, over a scrim, dragged
   between them or down to dismiss; pushes and pops cross on Material's shared
-  axis, and Back is previewed from Android 14 (`host/android/README.md`, "Sheets
+  axis, a switch between top-level stacks fades through (the leaving screen
+  fades out, then the arriving one fades in while it scales from 92% to
+  100%; one that involves a sheet, or runs under reduced motion,
+  cuts), and Back is previewed from Android 14 (`host/android/README.md`, "Sheets
   and route motion"). Both move on the agent's clock there: `clock settle` before
   reading where a sheet or a route is. Under the agent's frozen timing (the
   default) on iOS, a `tap`, `back` or `type` that opens or closes a sheet, or pushes
