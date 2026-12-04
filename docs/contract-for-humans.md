@@ -61,7 +61,9 @@ bun scripts/exact.mjs new ../hello
 
 The new app has `app.contract` (its interface), `app.ts` (its data module),
 `app.json` (its manifest) and `app.test.contract`; a native verb generates its host
-crates under `.exact/`. It consumes this checkout by path. Its generated `exact.mjs`
+crates under `.exact/`. It consumes this checkout by path; `EXACT=<path>` names another
+checkout (`EXACT2` still works), and the app's verbs run with `EXACT` set. Its
+generated `exact.mjs`
 runs the web and native commands (`bun exact.mjs test`, for example; `bun exact.mjs
 test web tests/*.test.contract` runs the files named, from the current directory,
 in turn); run it with no verb to list them, and see the [tooling reference](reference.md).
