@@ -2327,7 +2327,10 @@ out (LLP 1157).
   refuses it (`message` is Convex's, `data` a `ConvexError`'s payload), when
   the socket is not open (nothing was sent), and when the socket closes before
   the answer. That last one may have run, and the module sends nothing again
-  on the next connection by itself. When
+  on the next connection by itself. Calling `live()` again while a socket is
+  open ends that socket's requests the same way: an unanswered mutation or
+  action rejects with "a new connection replaced it" and may have run, and a
+  mutation's failure carries `again`. When
   Convex refuses a token it closes the socket. A request sent behind the
   refused `setAuth` rejects with Convex's words, as `live.authError` has them:
   it did not run. When a token expires, Convex refuses it at whichever request
