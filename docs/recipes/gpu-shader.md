@@ -52,6 +52,10 @@ above 0 and at most 1, the default. `u.resolution` and `devicePixelRatio` are th
 picture's, so `pixel.xy / u.resolution` still works. Linux and Windows still draw every pixel,
 as Apple does for a canvas inside a canvas whose surface draws its children.
 
+To change a running shader's speed, write `playbackRate=rate` beside `src`: `u.time` then
+gains `rate` seconds a second, and 0 holds it. A changed rate keeps the picture where it
+is. A member multiplied by `u.time` makes the picture jump when it changes.
+
 A shader's canvas is opaque: the alpha it returns is ignored. For a soft or irregular edge
 over the page, write `alphaMode="premultiplied"` beside `src` (WebGPU's
 [canvas alpha mode](https://www.w3.org/TR/webgpu/#enumdef-gpucanvasalphamode)) and return

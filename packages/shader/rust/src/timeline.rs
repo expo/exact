@@ -1,8 +1,10 @@
+const F32_LIMIT_MS: f64 = f32::MAX as f64 * 1000.0;
+
 #[derive(Default)]
 pub(crate) struct Timeline {
     last_ms: Option<f64>,
     elapsed_ms: f64,
-    running: bool,
+    rate: f64,
 }
 
 #[cfg(test)]
@@ -12,40 +14,118 @@ mod tests {
     #[test]
     fn an_unstamped_resume_excludes_time_without_paused_draws() {
         let mut timeline = Timeline::default();
-        timeline.play(true, None);
+        timeline.play(1., None);
         assert_eq!(timeline.at(0.), 0.);
         assert_eq!(timeline.at(1000.), 1.);
-        timeline.play(false, None);
-        timeline.play(true, None);
+        timeline.play(0., None);
+        timeline.play(1., None);
         assert_eq!(timeline.at(61000.), 1.);
         assert_eq!(timeline.at(62000.), 2.);
-        timeline.play(true, None);
+        timeline.play(1., None);
         assert_eq!(timeline.at(63000.), 3.);
+    }
+
+    #[test]
+    fn a_changed_rate_keeps_the_time_it_has_reached() {
+        let mut timeline = Timeline::default();
+        timeline.play(1., None);
+        assert_eq!(timeline.at(0.), 0.);
+        assert_eq!(timeline.at(1000.), 1.);
+        timeline.play(2., Some(2000.));
+        assert_eq!(timeline.at(2000.), 2.);
+        assert_eq!(timeline.at(3000.), 4.);
+        timeline.play(0.5, None);
+        assert_eq!(timeline.at(5000.), 5.);
+        timeline.play(4., Some(4000.));
+        assert_eq!(timeline.at(5000.), 5.);
+        timeline.play(0., Some(4500.));
+        assert_eq!(timeline.at(6000.), 5.);
+        timeline.play(1., Some(5500.));
+        assert_eq!(timeline.at(7000.), 6.);
+    }
+
+    #[test]
+    fn time_never_goes_back() {
+        let mut timeline = Timeline::default();
+        timeline.play(1., None);
+        timeline.at(0.);
+        assert_eq!(timeline.at(1000.), 1.);
+        timeline.play(10., Some(1010.));
+        assert_eq!(timeline.at(1001.), 1.01);
+        assert_eq!(timeline.at(1010.), 1.01);
+        assert_eq!(timeline.at(1020.), 1.11);
+        timeline.play(0., Some(1520.));
+        timeline.play(1., Some(1270.));
+        assert_eq!(timeline.at(1620.), 6.21);
+        timeline.play(3., Some(1500.));
+        assert_eq!(timeline.at(1520.), 6.21);
+        assert_eq!(timeline.at(1720.), 6.51);
+    }
+
+    #[test]
+    fn a_frame_between_two_changes_does_not_move_the_second() {
+        let held = |draw: bool| {
+            let mut timeline = Timeline::default();
+            timeline.play(1., None);
+            timeline.at(0.);
+            timeline.at(1000.);
+            timeline.play(100., Some(1100.));
+            if draw {
+                timeline.at(1001.);
+            }
+            timeline.play(0., Some(1005.));
+            timeline.at(1200.)
+        };
+        assert_eq!(held(false), 1.1);
+        assert_eq!(held(true), 1.1);
+    }
+
+    #[test]
+    fn time_stops_at_the_largest_f32() {
+        let mut timeline = Timeline::default();
+        timeline.play(f64::MAX, None);
+        timeline.at(0.);
+        assert_eq!(timeline.at(1000.), f64::from(f32::MAX));
+        timeline.play(1., Some(1000.));
+        assert_eq!(timeline.at(999.), f64::from(f32::MAX));
+        assert_eq!(timeline.at(2000.), f64::from(f32::MAX));
+    }
+
+    #[test]
+    fn a_span_that_is_not_a_number_adds_no_time() {
+        let mut timeline = Timeline::default();
+        timeline.play(1., None);
+        timeline.at(0.);
+        assert_eq!(timeline.at(f64::NAN), 0.);
+        assert_eq!(timeline.at(1000.), 1.);
+        let mut resting = Timeline::default();
+        resting.at(f64::MIN);
+        assert_eq!(resting.at(f64::MAX), 0.);
     }
 }
 
 impl Timeline {
-    pub fn play(&mut self, running: bool, at_ms: Option<f64>) {
-        if self.running == running {
+    pub fn play(&mut self, rate: f64, at_ms: Option<f64>) {
+        if self.rate == rate {
             return;
         }
         if let Some(last) = self.last_ms {
             self.at(at_ms.unwrap_or(last));
         }
-        if running && at_ms.is_none() {
+        if self.rate == 0.0 && at_ms.is_none() {
             // A resting host need not draw between pause and resume.
             self.last_ms = None;
         }
-        self.running = running;
+        self.rate = rate;
     }
 
     pub fn at(&mut self, now_ms: f64) -> f64 {
-        if let Some(last) = self.last_ms {
-            if self.running {
-                self.elapsed_ms = (self.elapsed_ms + now_ms - last).max(0.0);
-            }
+        let last = self.last_ms.unwrap_or(now_ms);
+        let gained = self.rate * (now_ms - last);
+        if gained > 0.0 {
+            self.elapsed_ms = (self.elapsed_ms + gained).min(F32_LIMIT_MS);
         }
-        self.last_ms = Some(now_ms);
-        self.elapsed_ms / 1000.0
+        self.last_ms = Some(now_ms.max(last));
+        (self.elapsed_ms / 1000.0).min(f64::from(f32::MAX))
     }
 }
