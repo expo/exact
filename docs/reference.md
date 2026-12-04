@@ -6837,6 +6837,11 @@ A name that does not resolve here (Linux's Downloads disabled, the Screenshot
 app saving to the Clipboard), a value that is neither a name nor a `doc:` path,
 and a handle the session does not hold are journalled as
 `<command>: startIn: refused: …`, and the panel opens where it would have.
+On Windows a held folder is given to the shell in its ordinary spelling
+(`C:\…`, `\\server\share\…`). A path whose ordinary spelling cannot name the
+same folder is refused the same way, with the reason in the journal line: a
+path longer than MAX_PATH, or one holding a reserved name or a component that
+ends in a dot or a space.
 Linux's `saveFile` has no panel, so `startIn` there reaches only the pickers.
 Under the agent the held picker's `args` carry `startIn`.
 
