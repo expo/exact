@@ -2487,6 +2487,9 @@ build asked for on Windows), `unknown_flag` (a flag the verb does not take,
 refused before anything builds), or `json_flags` (`--json` takes none of
 `--run`, `--prebuild` and `--test`).
 
+An `app.json` that starts with a byte-order mark (some Windows editors write one) is
+refused by name. Save it as UTF-8 without a BOM.
+
 `--unsigned` requires `--device` and refuses `--run`: a stock device cannot
 launch an ad-hoc signed bundle. It builds a `.app`, or an `.ipa` with `--archive`.
 For a signed device `.app`, `DEVELOPMENT_TEAM=<team-id>` restricts the installed
