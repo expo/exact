@@ -4146,6 +4146,12 @@ their end; only its answer is dropped, so
 serializing storage through one promise chain composes with `refreshes` and
 fast-changing arguments (ledger F12, minesweeper F10).
 
+A response body sent with `Content-Encoding: gzip` or `br` arrives decoded on
+every host, as in a browser. Off Apple the request names both codings in
+`Accept-Encoding: gzip, br`. An app locked before Exact decoded these bodies runs
+`bun exact.mjs lock` after it bumps its Exact pin, as its `Cargo.lock` gains two
+dependency edges.
+
 A `fetch` waits as long as the platform lets it (URLSession's 60 seconds
 without data on Apple), holding an ordered source's lane meanwhile. Give it a
 deadline with `exactTimeout`, in milliseconds (1 to 3600000), for the whole
