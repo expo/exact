@@ -5629,6 +5629,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   centred segments, its `input type="search"` the toolbar's search field, and the
   `id="back"` control the bar's own Back, which is the back/forward pair where the
   navigation root offers Forward (its `navigationHistory`, both when it says nothing).
+  In an app whose route table declares one location besides `notfound`, the toolbar
+  shows no Back until a route is pushed (the app's one location with another query,
+  or a location nothing matches), and a route with no header has no toolbar until
+  then. An app with more routes keeps Back at its root, disabled.
   A header holding anything else (a picture, a text before the heading or a second one
   after the subtitle, a pressable title, a button holding a spinner or a second picture) stays in the page as
   written, whole, and `logs` says what it was. Under the agent
