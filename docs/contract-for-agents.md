@@ -7494,7 +7494,9 @@ mouse is the app's only full screen or while a dialog is open; inline, ⌘-click
 on the run's link is the terminal's own.
 
 Localized strings use `t("key", name=value)` and app `strings/<locale>.json`
-files. Compile against the files to check keys and placeholders. A language
+files. Compile against the files to check keys and placeholders. A top-level `fn` may
+call `t()` too: the build checks its body against the tables, and its text follows the
+locale where the `fn` is called. A language
 setting calls `setLocale("de")` (`setLocale("")` for System) in its action; the
 choice is kept across launches and read before the first frame. The web JS build
 keeps the base table in the entry. When the other tables together reach 4 KiB
