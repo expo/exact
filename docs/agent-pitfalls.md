@@ -842,6 +842,17 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   itself, so a route with a bar that also pads its own top clears the status bar twice
   there: leave that route's top to its bar. (Signal Clone, build 5; LLP 1123 D3,
   2026-11-12.)
+- **A route placed by its own side inset does not settle on iOS.** Where a side
+  inset is not zero (a landscape iPhone), a route with
+  `left="var(--exact-safe-area-inset-left)"` is laid out again and again: past the
+  sensor housing with its content cleared of the housing a second time, then at the
+  screen's edge with nothing cleared. Cause: inside a route the inset is the route's
+  own, what of the housing reaches its box (LLP 1123 D9), so moving the route past
+  the housing takes away the inset that moved it, and moving back restores it. Fix:
+  leave the route at the edge (`left=0`, or `inset=0`), where the host clears its
+  sides; to write that clearance yourself, pad the route there with the inset
+  (`padding-left="var(--exact-safe-area-inset-left)"`, credited, so it counts once).
+  (An iPhone 17 Pro simulator, iOS 26.5, 2026-12-03.)
 - **A full-bleed picture stops at an iPhone Duo's side bar.** A hero under
   `navigationBar="transparent"` filled the width on an upright phone; on an unfolded
   Duo it stopped 84 points short of the right edge, with a strip of the page's colour
@@ -1943,7 +1954,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   record's fields, not the ones `navigatesuccess` had. The commands (`navigate`,
   `traverseHistory`, `reload(id)`, `stopLoading`) move only a frame with
   `partition=` on Apple; without one they fire `navigateerror` with
-  `NotSupportedError`. `clearSiteData` from Rust data code answers
+  `NotSupportedError`. On Android they move a frame in a `persist:` partition where
+  `exactPage().iframePartition` is true; `reload(id, ignoreCache=true)` answers
+  `NotSupportedError` there. `clearSiteData` from Rust data code answers
   `NotSupportedError` unless `@exact/browser` is in the plan (via `app.json`'s
   `rust.data.packages`, a Contract `use`, or an `app.ts` import): a module call
   is admitted only by a row of the plan (LLP 1133.002 D14).
@@ -2358,8 +2371,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 - **A route that says `activate=interaction` offers a browser's agent no tools at load.** Its page
   registers its faced tools with `document.modelContext` only when its script starts: at the
-  person's first use of a control, on a page with an `intersect` handler at a scroll or when that
-  element shows, or when the viewport differs from one the page's comparisons were rendered for.
+  person's first use of a control or of a key chord that a rendered `button` names in
+  `aria-keyshortcuts` (the page then presses that button once), on a page with an `intersect`
+  handler at a scroll or when that element shows, or when the viewport differs from one the page's comparisons were rendered for.
   Until then `getTools()` is empty. Leave `activate` unsaid on such a route: in an app with a faced
   tool on the web door, an undeclared route whose page would wait for the reader activates `idle`
   instead, and registers its tools once the page has loaded and is idle. (Exact Bistro, a WebMCP
