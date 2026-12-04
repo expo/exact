@@ -4458,6 +4458,13 @@ The app adds the package with `bun exact.mjs add <directory or @scope/name>` and
 including conflicts with `gpu.modules`. A placed surface may take up to `arity` positional
 arguments; the surface checks named arguments and defaults.
 
+A game's GPU product carries the names of its canvas's arguments (the fields of its
+`Options`). The bake refuses a `canvas` that passes a named argument the product does
+not declare, or more values by position than it has arguments. The message names the
+surface, the argument and the product, and ends with `build again`. It means an edit to
+the game's source landed after the GPU product compiled, so build again. The web build
+checks its wasm product the same way.
+
 A surface may add `"wgsl": "src"` to name the argument carrying an app shader
 (LLP 1181 D9). A string literal there must name a file under `assets/`. The compiler
 validates it as plain WGSL without optional WebGPU features, with one fragment
