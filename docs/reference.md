@@ -7946,6 +7946,18 @@ presentation and physical mobile devices remain unverified.
 A surface opts into raw input with `Surface::wants_input`. On macOS the canvas
 also dispatches Contract pointer, wheel and context menu events. [GPU module recipe](recipes/gpu-module.md)
 
+`Surface::reduced_motion(&mut self, reduce: bool)` tells a surface whether the person
+asked for less motion. The host calls it when the surface is made and whenever the
+preference changes. `Surface::rest_arguments` returns false by default. When it
+returns true, a named bind may carry arguments that `arguments` does not declare, and
+`bind` receives one more input after the declared ones: a list of `[name, value]`
+pairs in the order the canvas wrote them. A changed bind keeps the pairs it omits, and
+a positional bind supplies an empty list. A surface that does not opt in refuses
+undeclared names. `Surface::placement_opacity(&self, index: usize) -> f32` returns 1
+by default. A host that composites the `index`th placed child multiplies the result
+into the child's opacity. The fade is visual only: hit-testing and accessibility do not
+change. On the web, a placed child whose own `filter` the author writes is not faded.
+
 ### GPU storage
 
 On Apple (macOS, iOS and tvOS), Android, Linux and Windows, a surface may implement:
