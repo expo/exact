@@ -9864,6 +9864,8 @@ settle is blocked.
 resetting omitted components to medium/none/currentcolor. Widths are px/pt,
 unitless zero, or thin/medium/thick (1/3/5 px); styles are none/hidden/solid/inset/dotted/dashed.
 The web and native GUI hosts paint dotted and dashed while keeping their widths.
+A terminal draws each side's line in box-drawing glyphs (dashed `┄┆`, dotted `┈┊`, and
+`┅┇` and `┉┋` on a heavy border); its corners stay solid.
 At 1×, AppKit and Linux dot and curved-join pixels have a bounded raster
 difference from Chrome. UIKit uses AppKit's painter; its simulator parity is
 still unmeasured (LLP 1001, border semantics).
