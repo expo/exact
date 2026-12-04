@@ -2530,8 +2530,8 @@ build refuses a lock that lowers a dependency of the Android shell
 the command that refreshes the locks: `--write-locks`.
 
 When `bun exact.mjs update` or `new <path> --update` rewrites the app's `exact.mjs` with a
-new Exact commit, and the app's `app.json` declares Android and its directory has a
-`gradle.lockfile`, the command prints a notice to run `bun exact.mjs android --write-locks`.
+different or unknown Exact commit, and the app's `app.json` declares Android and its
+directory has a `gradle.lockfile`, the command prints a notice to run `bun exact.mjs android --write-locks`.
 It prints the notice when a watched file differs between the two commits, including a
 comment-only edit. The watched files are the `.gradle`, `.gradle.kts`, `.toml`,
 `gradle.properties` and `gradle-wrapper.properties` files under `host/android/`, a bundled
