@@ -28,6 +28,11 @@ mod tests {
         timeline.play(1., None);
         timeline.play(2., Some(70000.));
         assert_eq!(timeline.at(71000.), 5.);
+        timeline.play(0., None);
+        timeline.play(1., None);
+        timeline.play(2., None);
+        assert_eq!(timeline.at(80000.), 5.);
+        assert_eq!(timeline.at(81000.), 7.);
     }
 
     #[test]
@@ -120,18 +125,18 @@ mod tests {
 
     #[test]
     fn a_pause_cancels_an_unstamped_resume_no_frame_has_seen() {
-        for cancelled in [false, true] {
+        for pause in [None, Some(None), Some(Some(1000.))] {
             let mut timeline = Timeline::default();
             timeline.play(1., None);
             timeline.at(0.);
             timeline.play(0., None);
             assert_eq!(timeline.at(3000.), 0.);
-            if cancelled {
+            if let Some(stamp) = pause {
                 timeline.play(1., None);
-                timeline.play(0., None);
+                timeline.play(0., stamp);
             }
             timeline.play(1., Some(2000.));
-            assert_eq!(timeline.at(4000.), 1., "{cancelled}");
+            assert_eq!(timeline.at(4000.), 1., "{pause:?}");
         }
     }
 

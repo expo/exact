@@ -76,6 +76,29 @@ impl Shader {
         self.timeline.play(self.rate(), None);
     }
 
+    fn rebind(&mut self, inputs: &[Value]) -> Result<(), SurfaceError> {
+        let next = binding::Binding::read(inputs)?;
+        self.state.check_binding(&next)?;
+        if next.src != self.arguments.src {
+            if !self.arguments.src.is_empty() {
+                self.changes
+                    .retired
+                    .push(self.arguments.src[7..].to_string());
+            }
+            if !next.src.is_empty() {
+                self.changes.requests.push(next.src[7..].to_string());
+            }
+            self.state.set_source(&next.src);
+            self.report = None;
+        }
+        if next != self.arguments {
+            self.state.generation += 1;
+        }
+        self.arguments = next;
+        self.state.bind(&self.arguments);
+        Ok(())
+    }
+
     fn prepare(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
         if let Some(pending) = &mut self.state.preparing {
             if let Err(error) = pending.prepare(device, format) {
@@ -160,27 +183,9 @@ impl Surface for Shader {
     }
 
     fn bind(&mut self, inputs: &[Value], at_ms: Option<f64>) -> Result<(), SurfaceError> {
-        let next = binding::Binding::read(inputs)?;
-        self.state.check_binding(&next)?;
-        if next.src != self.arguments.src {
-            if !self.arguments.src.is_empty() {
-                self.changes
-                    .retired
-                    .push(self.arguments.src[7..].to_string());
-            }
-            if !next.src.is_empty() {
-                self.changes.requests.push(next.src[7..].to_string());
-            }
-            self.state.set_source(&next.src);
-            self.report = None;
-        }
-        if next != self.arguments {
-            self.state.generation += 1;
-        }
-        self.arguments = next;
-        self.state.bind(&self.arguments);
+        let bound = self.rebind(inputs);
         self.timeline.play(self.rate(), at_ms);
-        Ok(())
+        bound
     }
 
     fn max_fps(&self) -> u32 {

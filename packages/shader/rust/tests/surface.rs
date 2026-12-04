@@ -483,6 +483,25 @@ fn a_reload_keeps_the_shown_pictures_rate_until_a_frame_adopts_it() {
 }
 
 #[test]
+fn a_refused_bind_gives_the_clock_its_stamp() {
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    let mut surface = load(TIME, Some("running"), &[]);
+    surface.reduced_motion(true);
+    draw(&gpu, surface.as_mut(), &frame(0.));
+    surface.bind(&inputs(None, &[]), Some(1000.)).unwrap();
+    let mut refused = inputs(None, &[]);
+    refused[5] = Value::Number(-1.);
+    assert!(surface.bind(&refused, Some(3000.)).is_err());
+    surface.reduced_motion(false);
+    for (now, red) in [(2000., 64), (3500., 64), (4500., 128)] {
+        let pixels = draw(&gpu, surface.as_mut(), &frame(now)).0;
+        near(pixels.at(8, 6), [red, 0, 0, 255]);
+    }
+}
+
+#[test]
 fn a_new_source_keeps_the_adopted_uniforms_and_clock_until_ready() {
     let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
         return;
