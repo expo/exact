@@ -56,6 +56,35 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_cancels_an_unstamped_resume_no_frame_has_seen() {
+        for cancelled in [false, true] {
+            let mut timeline = Timeline::default();
+            timeline.play(1., None);
+            timeline.at(0.);
+            timeline.play(0., None);
+            assert_eq!(timeline.at(3000.), 0.);
+            if cancelled {
+                timeline.play(1., None);
+                timeline.play(0., None);
+            }
+            timeline.play(1., Some(2000.));
+            assert_eq!(timeline.at(4000.), 1., "{cancelled}");
+        }
+    }
+
+    #[test]
+    fn a_time_that_is_not_finite_is_no_frame() {
+        for first in [f64::NAN, f64::INFINITY] {
+            let mut timeline = Timeline::default();
+            assert_eq!(timeline.at(first), 0.);
+            timeline.play(1., None);
+            assert_eq!(timeline.at(1000.), 0., "{first}");
+            assert_eq!(timeline.at(first), 0., "{first}");
+            assert_eq!(timeline.at(2000.), 1., "{first}");
+        }
+    }
+
+    #[test]
     fn a_changed_rate_keeps_the_time_it_has_reached() {
         let mut timeline = Timeline::default();
         timeline.play(1., None);
@@ -143,31 +172,29 @@ mod tests {
 
 impl Timeline {
     pub fn play(&mut self, rate: f64, at_ms: Option<f64>) {
-        if self.rate == rate && !self.resuming {
-            return;
-        }
-        match at_ms {
-            Some(at) => {
+        if let Some(at) = at_ms {
+            if self.rate != rate || self.resuming {
                 self.at(at);
             }
+        } else if self.rate == 0.0 {
             // A resting host need not draw between pause and resume.
-            None if self.rate == 0.0 => self.resuming = true,
-            None => {}
+            self.resuming = true;
         }
+        self.resuming &= rate != 0.0;
         self.rate = rate;
     }
 
     pub fn at(&mut self, now_ms: f64) -> f64 {
-        let last = self.last_ms.unwrap_or(now_ms);
-        if !self.resuming {
+        if now_ms.is_finite() {
+            let last = self.last_ms.unwrap_or(now_ms);
             let gained = self.rate * (now_ms - last);
-            if gained > 0.0 {
+            if self.resuming {
+                self.resuming = false;
+            } else if gained > 0.0 {
                 self.elapsed_ms = (self.elapsed_ms + gained).min(F32_LIMIT_MS);
             }
-        } else if now_ms >= last {
-            self.resuming = false;
+            self.last_ms = Some(now_ms.max(last));
         }
-        self.last_ms = Some(now_ms.max(last));
         self.elapsed_ms / 1000.0
     }
 
