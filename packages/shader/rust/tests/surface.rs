@@ -406,7 +406,9 @@ fn playback_rate_scales_time_from_the_time_already_drawn() {
     surface.bind(&rate(1.), Some(12000.)).unwrap();
     near(red(surface.as_mut(), 11500.).0, 215);
     surface.bind(&rate(1e40), Some(12000.)).unwrap();
-    near(red(surface.as_mut(), 13000.).0, 255);
+    let (full, wants) = red(surface.as_mut(), 12100.);
+    near(full, 255);
+    assert!(!wants);
 }
 
 #[test]

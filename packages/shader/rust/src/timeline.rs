@@ -23,6 +23,10 @@ mod tests {
         assert_eq!(timeline.at(62000.), 2.);
         timeline.play(1., None);
         assert_eq!(timeline.at(63000.), 3.);
+        timeline.play(0., None);
+        timeline.play(1., None);
+        timeline.play(2., Some(70000.));
+        assert_eq!(timeline.at(71000.), 5.);
     }
 
     #[test]
@@ -109,8 +113,8 @@ impl Timeline {
         if self.rate == rate {
             return;
         }
-        if let Some(last) = self.last_ms {
-            self.at(at_ms.unwrap_or(last));
+        if let Some(at) = at_ms.or(self.last_ms) {
+            self.at(at);
         }
         if self.rate == 0.0 && at_ms.is_none() {
             // A resting host need not draw between pause and resume.
@@ -126,6 +130,10 @@ impl Timeline {
             self.elapsed_ms = (self.elapsed_ms + gained).min(F32_LIMIT_MS);
         }
         self.last_ms = Some(now_ms.max(last));
-        (self.elapsed_ms / 1000.0).min(f64::from(f32::MAX))
+        self.elapsed_ms / 1000.0
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.elapsed_ms >= F32_LIMIT_MS
     }
 }

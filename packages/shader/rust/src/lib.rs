@@ -66,7 +66,7 @@ impl Shader {
     }
 
     fn running(&self) -> bool {
-        self.rate() != 0.0
+        self.rate() != 0.0 && !self.timeline.stopped()
     }
 
     fn fail(&mut self, message: impl std::fmt::Display) {
