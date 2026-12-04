@@ -7742,7 +7742,11 @@ The painted Linux and Windows hosts report native views as unavailable.
 
 The hatch verb writes a stub for each target the app builds (Swift in
 `modules/apple/`, the page module in `modules/web/`, Rust in
-`modules/linux/`), adds the word to
+`modules/linux/`). An app builds a target when it has the target's crate folder
+or when `app.json` `host` names the target (`ios`, `macos`, `web`, `android`), so
+an app `exact new` made, which has no crate folders, gets its stubs too. An app
+that builds no such target is refused with a message that asks for a host in
+`app.json`. The verb adds the word to
 `app.json` `hatches` with those platforms, and tells you the node to mark:
 
 ```
