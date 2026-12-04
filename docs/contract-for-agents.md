@@ -2979,7 +2979,10 @@ and further ahead while a fling travels toward it; page from them rather than fr
 `scroll` (`docs/reference.md`, "Intersection visibility"). A `scroll-start="end"` list
 fires no `reachstart` while it is still opening at its end; a short list whose settled
 height leaves its first row within `reach-margin` of the port fires it once, after the
-opening settles. A vertical list needs `height`, `max-height`
+opening settles. A page of rows that lands at the start (new rows before the first row)
+re-arms `reachstart` even while the list sits at offset 0, so the next page loads without the
+reader first scrolling away from the start. A page that arrives at the end, a
+reorder, an identical or empty answer re-arms nothing. A vertical list needs `height`, `max-height`
 or a growing `flex`, which may be computed (`max-height=(narrow ? "320px" : "640px")`).
 A percentage bounds it only against a definite containing-block height (a plain
 `column` is content-sized), and the bake refuses (`bake-scroll-unbounded`) only a
