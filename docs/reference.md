@@ -3126,7 +3126,10 @@ resolve against the index's own URL. The web build prints both sizes against
 their bounds with the asset count (`exact.json 0.6 KiB of 64.0 KiB, assets.json
 101.2 KiB of 4096.0 KiB for 537 assets`). When publishing a stream, an
 oversized envelope reports its size, limit and largest field. An oversized
-asset index reports its size, limit and asset count.
+asset index reports its size, limit and asset count. A web publish never
+refuses a root for size, because a browser loads a root at any size: the publish
+prints the root's sizes against their bounds with the card count, and marks a
+file over its bound as one every client refuses.
 Every client checks the index against the envelope's card before it reads a
 card, and a signed head covers the index through its digest. A signed stream
 head also names the frozen cohort receipt by URL, SHA-256 and byte length.
