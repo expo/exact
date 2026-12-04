@@ -7970,6 +7970,12 @@ Run it again when a dependency changes: the lock keeps the versions it holds and
 package new to it. Cargo treats both as locked: to use a feature such a version lacks, require a version
 that has it.
 
+The web build runs one wasm-bindgen CLI, which refuses any other version. If the wasm32
+dependencies of a GPU crate (`<app>-gpu` or a `gpu.modules` entry) link another, `lock`
+prints a note that names both versions and what requires it, changes nothing in the lock
+and exits 0. Require the CLI's version, `wasm-bindgen = "=<version>"`, in
+`gpu/Cargo.toml`, then run `lock` again.
+
 A web wasm or watchOS build compiles std from source and refuses a Cargo configuration that names a lockfile
 (`resolver.lockfile-path`, or `CARGO_RESOLVER_LOCKFILE_PATH`) before Cargo runs. Unset that setting or variable.
 
