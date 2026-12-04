@@ -1974,7 +1974,10 @@ plan; a host carries none.
   table named with a Unicode extension (`de-u-ca-gregory`) formats as that whole
   table. The viewer's region does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
-  ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
+  ones), as `Intl` and Apple choose them. **Money and percentages keep their own
+  symbols and grouping**, which CLDR sets apart from a number's (`de-AT` groups a
+  number with a no-break space but money with a period: `€ 1.234,50` beside
+  `1 234,5`). **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
   their platforms default to another calendar.
 - **`formatDay`'s words** are CLDR's relative day names with a capital first letter
