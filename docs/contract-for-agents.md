@@ -6908,7 +6908,10 @@ native controls keep the platform's timing. The agent applies the target at
 once, so `"tap row down" "screenshot x.png" "tap up"` shows it. Pressing requires
 no runner round trip. Active `color` reaches text that inherits the node's
 colour; descendants with their own keep it. On custom nodes, authored feedback
-replaces the platform's unsaid press. Native buttons and native list rows keep
+replaces the platform's unsaid press. Under Android's Material look the unsaid press is
+the platform's ripple: a wave from the touch, 450 ms to rest while the finger is down
+and 375 ms to fade after the lift. In a scroller it starts after 100 ms, so a touch the
+scroller takes sooner shows none. Native buttons and native list rows keep
 unwritten fields of the platform's highlighted state. Leave feedback unwritten
 for the platform default. A press that changes layout uses app state.
 
