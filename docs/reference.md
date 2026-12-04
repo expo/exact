@@ -529,7 +529,11 @@ host. All three take the same command line (LLP 1101.003; `--help` lists it):
   `--color=auto` writes SGR to a terminal and plain text elsewhere;
   `always` and `never` force it.
 - After `--drive`, the headless operations, at `--size COLSxROWS`.
-- Otherwise the app runs in this terminal, at the location.
+- Otherwise the app runs in this terminal, at the location. Ctrl-\ always
+  leaves: no key handler, `preventDefault()` or `aria-keyshortcuts` can take it.
+  Ctrl-C and Ctrl-D leave only when nothing took them. A lone ESC becomes the
+  Escape key 25 ms after it, whatever else wakes the loop; a sequence that
+  follows within that time is read as one key.
 
 Only a terminal entry's plan runs here, and a GUI host refuses one.
 Interactive terminal I/O runs on Unix only; Windows supports headless operations.
