@@ -3522,7 +3522,11 @@ The web forwards the browser's metadata. AppKit and Linux intercept ordinary
 field edits and paste before applying them; AppKit's undo/redo responder
 commands are cancelable too. UIKit's delegate observes ordinary edits,
 but undo operations that bypass its delegate remain a host limit. Linux
-has no native field undo history. The Markdown editor's events are these,
+has no native field undo history. An edit in a field of Android's reader asks
+`beforeinput` first, with `insertText`, `insertCompositionText` or
+`deleteContentBackward`; `preventDefault()` keeps a cancelable edit out, and the
+field takes back the text from before. A caret move there that leaves the text
+unchanged queues `selectionchange`. The Markdown editor's events are these,
 over its source ([Markdown](#markdown-markup-format-select)).
 
 ```text
