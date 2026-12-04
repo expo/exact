@@ -160,7 +160,10 @@ is required, each other line at most once but `header`, and `graphql` takes no
 declares the same shape (`type-source-declared`).
 
 A font face's weight is a whole number in 1–1000. Keyframe percentages are in
-0–100; `from` and `to` are 0% and 100%. Lowering checks whether keyframe properties
+0–100; `from` and `to` are 0% and 100%. Blocks at one offset whose timing
+functions are equal (a block with none takes the animation's) are one keyframe,
+and the later value wins. Where they differ, the animation ends on the last
+block at 100%, as in Chrome. Lowering checks whether keyframe properties
 are animatable and constant-call values can be evaluated at compilation.
 Constant calls use the runtime's pure operations: list literals, `.at()`, option
 `match` expressions, templates and pure built-ins such as `toFixed` and
