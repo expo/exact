@@ -3943,7 +3943,9 @@ An inert or `display: none` element is never focusable, nor is a disabled `butto
 Chrome: `box tabindex=0 disabled=true` is still a Tab stop, and so is a `link` with
 an `href` (the web's `<a>`, which `disabled` does not touch). Tab and Shift-Tab walk
 and wrap on the web, macOS, iPadOS's hardware keyboard and Linux; tvOS's remote skips a
-negative value and keeps UIKit's geometric order.
+negative value and keeps UIKit's geometric order. On the painted hosts Tab also scrolls
+the new focus into view: each scroller above it, then the page, moves only as far as it
+must, as `focus()` does in a browser.
 
 On the Mac which elements are stops by kind follows the person's Keyboard navigation
 setting (System Settings ▸ Keyboard), as in every Mac app. Off, the default, Tab moves
