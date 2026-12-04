@@ -5312,6 +5312,12 @@ entitlement and extension signed against device profiles, and a production
 build. `packages/push/test/checklist.md` is those checks; until they pass,
 nothing here is claimed for a device.
 
+### Work while the app is unseen (`@exact/background`)
+
+`unregisterPeriodicSync` withdraws a tag ([recipe](recipes/background-work.md)). On
+Apple it also cancels the host's pending wake request for the tag, so iOS no longer
+launches the app for it.
+
 ### A newer binary from the store (`@exact/store-update`)
 
 A binary change the bake cannot carry (a new host, a native module, a raised
