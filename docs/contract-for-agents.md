@@ -9829,7 +9829,10 @@ stay within their parent's paint turn on every host (LLP 1083.000 §3.1).
 `min`, `max` and `step` take numbers, as a range's do; its `value` is its text.
 On the Mac, Up/Down and accessibility increment/decrement step the number even with
 `appearance="textfield"`. Apple number fields filter typing and paste while keeping signs,
-fractions, exponents and input-method composition; `inputmode` alone does not filter text.
+fractions, exponents and input-method composition; `inputmode` alone does not filter text. On Linux and Windows, ArrowUp and ArrowDown step the
+field as `stepUp()` and `stepDown()` do, and typed, pasted or driven text keeps only what
+Chrome's number editor takes. Android's reader hosts the field in an `EditText` and does not
+take this path.
 
 ### Autocomplete and passwords
 
