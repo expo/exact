@@ -528,7 +528,11 @@ host. All three take the same command line (LLP 1101.003; `--help` lists it):
   SIGTERM, 141 when stdout closes; at exit every `beforeunload` hears it.
   `--color=auto` writes SGR to a terminal and plain text elsewhere;
   `always` and `never` force it.
-- After `--drive`, the headless operations, at `--size COLSxROWS`.
+- After `--drive`, the headless operations, at `--size COLSxROWS`. `key` takes
+  a Playwright key name with `Shift`, `Alt`, `Control` and `Meta` in any order
+  (`Control+ArrowUp`, `Shift+Enter`), and presses the key the terminal's decoder
+  makes of that chord. A name that is no key prints `key: "<name>" is not a key`
+  and fails the drive.
 - Otherwise the app runs in this terminal, at the location. Ctrl-\ always
   leaves: no key handler, `preventDefault()` or `aria-keyshortcuts` can take it.
   Ctrl-C and Ctrl-D leave only when nothing took them. A lone ESC becomes the
