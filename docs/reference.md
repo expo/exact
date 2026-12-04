@@ -707,7 +707,10 @@ global shortcuts with it; `visibilityState`, `persisted` and `restores` read
 as on the Mac. A Windows app is one process, with `keepRunning` or without:
 launching it again (Start, its taskbar pin, a shortcut) shows the window it
 has, and a launch with a location (a jump-list task) shows it and opens the
-location there. A bare `focus()` shows it too, `hideWindow()` hides it as
+location there. A later launch that finds the app running but gets no answer
+within five seconds never starts a second session: it prints "is running and
+did not answer; this launch ends" and exits with code 1.
+A bare `focus()` shows the window too, `hideWindow()` hides it as
 the close button does (refused in the journal without `keepRunning`), and
 the app's own `close()` ends the app. A login item
 registered `hidden` (`@exact/login-item`) opens no window at that launch:
