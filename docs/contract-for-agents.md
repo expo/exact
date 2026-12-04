@@ -5672,7 +5672,11 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   in its own navigation stack, on the web and Android in the sheet's box, on
   desktop Linux in the box the sheet's route was laid out in); Back returns to
   the route before it in the sheet, and on iOS and Android dismissing the sheet
-  closes them all. Over a `fullscreen` route a push is a page of its own. On Android a
+  closes them all. Over a `fullscreen` route a push is a page of its own. On the
+  painted hosts (Linux, Windows, Android) a modal or `fullscreen` route, or a route
+  pushed inside a sheet, makes the root's tab bar inert, as it is on the web: a press
+  cannot choose another tab and the bar is no Tab stop until the
+  route is dismissed. On Android a
   modal route is Material's bottom sheet at its detents, over a scrim, dragged
   between them or down to dismiss; pushes and pops cross on Material's shared
   axis, a switch between top-level stacks fades through (the leaving screen
