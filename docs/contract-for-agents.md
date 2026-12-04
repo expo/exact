@@ -6298,7 +6298,8 @@ the node. On iOS a header's pressable title (a group with a `press` around the
 heading, a `button` or a `row`) with a `contextPopover` opens its menu from the navigation bar's title; the
 title's avatar, if it has one, lifts alone when the popover is written with no preview
 row, which is read as the press begins, before the group's `contextmenu` runs. The menu needs the popover menu-shaped (LLP 1021
-D3): each row its text and at most one `image`, with `aria-checked` for a checkmark;
+D3): each row its text and at most one `image`, with `aria-checked` for a checkmark (on the web a menu with a row
+that carries `aria-checked` gives each of its own rows a leading column, and a checked row draws a checkmark there);
 a row with anything else beside its label (an icon box) makes macOS open the
 painted popover anchored to the node instead. The node's own `contextmenu` action runs first, so one popover can
 serve every row of a list. A node inside an open popover opens its menu over
