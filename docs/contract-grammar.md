@@ -1969,8 +1969,10 @@ plan; a host carries none.
   `en-GB` prints `26 Sep 2026` and `13:02`, `de-CH` `1'234.5`. An app that wants a
   region's formats ships that region's table, which may be `{}` (it reads the base).
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
-  `-u-hc-h12` or `-u-hc-h23`, which Apple's hosts tell when the person set one. The
-  viewer's region does not otherwise change a format.
+  `-u-hc-h12` or `-u-hc-h23`, which Apple's hosts tell when the person set one. A
+  table whose own name forces a cycle (`en-u-hc-h23`) keeps it over the viewer's. A
+  table named with a Unicode extension (`de-u-ca-gregory`) formats as that whole
+  table. The viewer's region does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
