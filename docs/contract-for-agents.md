@@ -2831,6 +2831,11 @@ can take a second argument of type `GlobalShortcutEvent` with `id` and
 macOS delivers both events. Windows supports presses only. Linux currently
 has no global shortcut registration.
 
+On Windows a held chord fires once per press. `globalShortcut({ windows: { repeat: true } })`
+asks for a press for each keyboard repeat. The host keeps one registration for each chord,
+so while any registration resource for a chord asks for repeat, every resource for that chord
+hears each repeat.
+
 On macOS, `keys="MetaRight"` binds Right ⌘ and `keys="AltRight"` binds
 Right ⌥. Each fires on press and release. The monitor sees only modifier
 changes, so Right ⌘ fires as part of ⌘C and Right ⌥ fires when someone types
