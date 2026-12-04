@@ -233,7 +233,6 @@ fn request_json(request: &Request) -> Json {
     json!({
         "continuation": request.continuation,
         "independent_continuation": request.independent_continuation,
-        "fetch_body_pull": request.fetch_body_pull.then_some(true),
         "local": request.local.then_some(true),
         "max_response_bytes": match request.http {
             HttpScheduling::Ordered => None,
@@ -307,7 +306,8 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
                     })?,
             ),
         },
-        fetch_body_pull: json["fetch_body_pull"].as_bool().unwrap_or(false),
+        // A worker's module opens no body: a pull exists only in process.
+        fetch_body_pull: None,
         local: json["local"].as_bool().unwrap_or(false),
         http: match &json["max_response_bytes"] {
             Json::Null => HttpScheduling::Ordered,

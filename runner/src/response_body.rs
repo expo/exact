@@ -1,9 +1,9 @@
 //! A transport body handed to a data source after its response headers arrive.
-use crate::Outcome;
-use std::{fmt, sync::Arc};
+use crate::{Outcome, Reply};
+use std::{any::Any, fmt, sync::Arc};
 
 /// How much a consumer needs before its next JS turn.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullMode {
     /// A stream reader can act on the first available byte.
     Available,
@@ -41,10 +41,29 @@ impl BodyDelivery {
 /// A single-consumer body. Clones retain the same cursor.
 pub type ResponseBody = Arc<dyn BodyReader>;
 
-/// One demand-driven read runs on a host worker. Cancellation must wake a pending read.
-pub trait BodyReader: Send + Sync {
-    /// An empty successful response marks EOF.
+/// A read from a body the host opened, asked in process: a request carries
+/// it so the executor that opened the body can tell its own pulls apart.
+#[derive(Debug, Clone)]
+pub struct BodyPull {
+    /// The body to read.
+    pub body: ResponseBody,
+    /// How much the read waits for.
+    pub mode: PullMode,
+}
+impl PartialEq for BodyPull {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.body, &other.body) && self.mode == other.mode
+    }
+}
+impl Eq for BodyPull {}
+
+/// One demand-driven read. Cancellation must wake a pending read.
+pub trait BodyReader: Send + Sync + Any {
+    /// Read here, on the caller's thread. An empty successful response marks EOF.
     fn read(&self, mode: PullMode) -> Outcome;
+    /// Hand one read to the body's own thread and return at once: `reply`
+    /// carries what [`BodyReader::read`] would return.
+    fn pull(&self, mode: PullMode, reply: Reply);
     /// Release the transport when its reader is cancelled or abandoned.
     fn cancel(&self);
 }

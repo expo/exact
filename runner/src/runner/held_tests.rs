@@ -264,6 +264,9 @@ fn a_streamed_fixture_head_waits_for_its_authored_time_or_earlier_timeout() {
         fn read(&self, _: PullMode) -> Outcome {
             panic!("delivering a head must not read its body")
         }
+        fn pull(&self, _: PullMode, _: crate::Reply) {
+            panic!("delivering a head must not read its body")
+        }
         fn cancel(&self) {}
     }
     for timeout in [None, Some(30)] {

@@ -1,7 +1,8 @@
 //! Hand an ordinary TypeScript fetch its head while the transport still owns the bytes.
 use super::*;
-use exact_runner::response_body::{BodyDelivery, BodyReader, PullMode};
+use exact_runner::response_body::{BodyDelivery, BodyReader, PullMode, ResponseBody};
 use ibex2::stdlib::fetch::{Body, StreamingResponse};
+use std::sync::mpsc::{channel, Sender};
 
 pub(super) fn eligible(r: &Request) -> bool {
     r.fetch.is_some()
@@ -25,9 +26,8 @@ pub(super) const BODY_WORKERS: usize = 2 * OPEN_BODIES;
 pub(super) struct Budget {
     pub(super) open: AtomicUsize,
     pub(super) workers: Arc<AtomicUsize>,
-    /// Runs as an aborted read returns, before its place is let go.
     #[cfg(test)]
-    pub(super) before_release: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub(super) hooks: Mutex<tests::Hooks>,
 }
 
 impl Budget {
@@ -49,7 +49,7 @@ impl Budget {
             open: AtomicUsize::new(0),
             workers,
             #[cfg(test)]
-            before_release: Mutex::default(),
+            hooks: Mutex::default(),
         })
     }
 }
@@ -62,14 +62,26 @@ fn take(count: &AtomicUsize, maximum: usize) -> bool {
         .is_ok()
 }
 
-/// A body's place in its executor's window and its pull thread's slot.
-pub(super) struct Place(Arc<Budget>);
-impl Drop for Place {
+/// A body's place in its executor's window.
+struct Open(Arc<Budget>);
+impl Drop for Open {
     fn drop(&mut self) {
         self.0.open.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// A pull thread's slot in the process: its reader holds it until the thread
+/// starts, and the thread until it exits.
+struct Slot(Arc<Budget>);
+impl Drop for Slot {
+    fn drop(&mut self) {
         self.0.workers.fetch_sub(1, Ordering::Release);
     }
 }
+
+/// What an admitted body holds before it connects.
+pub(super) struct Place(Open, Slot);
+
 pub(super) fn admit(shared: &Shared, request: &Request) -> Result<Option<Place>, Outcome> {
     if !eligible(request) {
         return Ok(None);
@@ -78,59 +90,201 @@ pub(super) fn admit(shared: &Shared, request: &Request) -> Result<Option<Place>,
     // The executor's own window first, so one that is full never takes the
     // process's last pull thread from another.
     if !take(&budget.open, OPEN_BODIES) {
+        #[cfg(test)]
+        tests::run(budget, |hooks| &mut hooks.refusing);
         return Err(failed(
             FailureKind::Refused,
             "too many open fetch response bodies",
         ));
     }
+    let open = Open(budget.clone());
     // Reserve before opening the socket so an admitted body can always start its reader.
     if !take(&budget.workers, BODY_WORKERS) {
-        budget.open.fetch_sub(1, Ordering::Release);
         return Err(failed(
             FailureKind::Refused,
             "no native worker available for a fetch body",
         ));
     }
-    Ok(Some(Place(budget.clone())))
+    Ok(Some(Place(open, Slot(budget.clone()))))
+}
+
+/// Admit a read from a body this executor opened. It hands the read to the
+/// body's own thread, so it needs no lane worker and no lane bytes. As a
+/// stream is, it is counted apart from the lane's independent requests, in
+/// a window of pulls bounded by the open bodies.
+pub(super) fn admit_pull(
+    core: &Core,
+    r: RequestOut,
+    work: Option<OwnedWork>,
+    forgotten: bool,
+) -> Result<(), (String, Option<OwnedWork>)> {
+    let ours = r.request.fetch_body_pull.as_ref().is_some_and(|pull| {
+        (&*pull.body as &dyn std::any::Any)
+            .downcast_ref::<Reader>()
+            .is_some_and(|reader| Arc::ptr_eq(&reader.budget, &core.shared.bodies))
+    });
+    if !ours {
+        return Err(("fetch body opened by another executor".into(), work));
+    }
+    let Some(OwnedWork::Later(hand)) = work else {
+        return Err((
+            "a fetch body pull must hand its read to the body".into(),
+            work,
+        ));
+    };
+    type Hand = Box<dyn FnOnce(Reply) + Send>;
+    let refuse = |why: String, hand: Hand| Err((why, Some(OwnedWork::Later(hand))));
+    let limit = match reads::reservation(&r.request, false) {
+        Ok((_, _, limit)) => limit,
+        Err(why) => return refuse(why, hand),
+    };
+    let mut state = core.shared.state.lock().unwrap();
+    state.dispatched = true;
+    if state.retired {
+        return refuse("native executor retired".into(), hand);
+    }
+    if let Err(why) = state.streams.admit(StreamKind::Pull) {
+        return refuse(why, hand);
+    }
+    state.streams.take(Some(StreamKind::Pull));
+    state.counts[1] += 1;
+    state.running.push(Running {
+        started: std::time::Instant::now(),
+        ticket: r.ticket,
+        lane: 1,
+        transport_lane: 1,
+        charge: 0,
+        limit,
+        abort: None,
+        exchange: None,
+        forgotten,
+        fixture_stream: false,
+        stream: Some(StreamKind::Pull),
+        waiting: false,
+        read: false,
+        overlap: false,
+        class: r.class,
+        terminal: false,
+        live: 0,
+        drained: false,
+        blocking: false,
+        generation: 0,
+        claim: asynch::Claim::None,
+        cached: false,
+        independent_continuation: false,
+        cache_exchange: None,
+        cache_replacing: None,
+        refresh: None,
+        cache_barrier: false,
+        invalidates: None,
+    });
+    drop(state);
+    let (shared, ticket) = (core.shared.clone(), r.ticket);
+    let reply = Reply::new(move |outcome| complete(&shared, ticket, outcome));
+    // Reply's drop publishes Aborted if the handoff panics.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hand(reply)));
+    Ok(())
+}
+
+/// How a pull reaches the body's thread.
+enum Puller {
+    /// No pull yet: the thread's slot, reserved before connecting.
+    Idle(Slot),
+    Running(Sender<(PullMode, Reply)>),
+    /// After an abort, EOF or a failure: no thread, and no slot.
+    Ended,
+}
+
+/// What an abort lets go: the window's place at once, and the thread's way
+/// in, so a thread waiting for a pull exits. A retired executor never
+/// delivers a read, so the JS side may hold the body forever.
+struct Held {
+    open: Option<Open>,
+    puller: Puller,
+}
+
+/// What the body's thread reads from.
+struct Source {
+    body: Mutex<(Body, Option<cache::StreamStore>)>,
+    control: AbortController,
+    deadline: Option<Deadline>,
 }
 
 struct Reader {
-    body: Mutex<(Body, Option<cache::StreamStore>)>,
-    control: AbortController,
-    // Let go with the reader, or as a read returns after an abort: a retired
-    // executor never delivers that read, so the JS side may hold the body forever.
-    place: Mutex<Option<Place>>,
-    deadline: Option<Deadline>,
+    source: Arc<Source>,
+    budget: Arc<Budget>,
+    held: Arc<Mutex<Held>>,
     _retiring: ibex2::stdlib::abort::AbortRegistration,
+    _aborted: ibex2::stdlib::abort::AbortRegistration,
 }
 impl Drop for Reader {
     fn drop(&mut self) {
-        self.control.abort();
+        self.source.control.abort();
     }
 }
 impl BodyReader for Reader {
     fn read(&self, mode: PullMode) -> Outcome {
-        let outcome = self.pull(mode);
-        if self.control.signal().aborted() {
-            let place = self.place.lock().unwrap().take();
-            #[cfg(test)]
-            if let Some(Place(budget)) = &place {
-                let before = budget.before_release.lock().unwrap().take();
-                if let Some(before) = before {
-                    before();
-                }
+        self.source.read(mode)
+    }
+    fn pull(&self, mode: PullMode, reply: Reply) {
+        let sender = {
+            let mut held = self.held.lock().unwrap();
+            let sender = match std::mem::replace(&mut held.puller, Puller::Ended) {
+                Puller::Running(sender) => Some(sender),
+                Puller::Idle(slot) => self.start(slot),
+                Puller::Ended => None,
+            };
+            if let Some(sender) = &sender {
+                held.puller = Puller::Running(sender.clone());
             }
-            drop(place);
+            sender
+        };
+        // With no thread, or one that has exited, the reply is dropped
+        // unsent here, outside the lock, which settles the read aborted.
+        if let Some(sender) = sender {
+            let _ = sender.send((mode, reply));
         }
-        outcome
     }
     fn cancel(&self) {
-        self.control.abort();
+        self.source.control.abort();
     }
 }
 
 impl Reader {
-    fn pull(&self, mode: PullMode) -> Outcome {
+    /// The body's thread holds its slot until it exits: after EOF, a
+    /// failure, or any read made after an abort.
+    fn start(&self, slot: Slot) -> Option<Sender<(PullMode, Reply)>> {
+        let (send, receive) = channel::<(PullMode, Reply)>();
+        let source = self.source.clone();
+        std::thread::Builder::new()
+            .name("exact-fetch-body".into())
+            .spawn(move || {
+                while let Ok((mode, reply)) = receive.recv() {
+                    if source.control.signal().aborted() {
+                        break;
+                    }
+                    let outcome = source.read(mode);
+                    let more = !source.control.signal().aborted()
+                        && matches!(
+                            &outcome,
+                            Outcome::FetchBody(BodyDelivery::Chunk(bytes)) if !bytes.is_empty()
+                        );
+                    reply.send(outcome);
+                    if !more {
+                        break;
+                    }
+                }
+                #[cfg(test)]
+                tests::run(&slot.0, |hooks| &mut hooks.exiting);
+                drop(slot);
+            })
+            .ok()?;
+        Some(send)
+    }
+}
+
+impl Source {
+    fn read(&self, mode: PullMode) -> Outcome {
         let mut bytes = Vec::new();
         let mut body = self.body.lock().unwrap();
         loop {
@@ -181,17 +335,73 @@ pub(super) fn open(
     };
     let shared = job.0;
     let store = cache::StreamStore::begin(shared, job.1, &head, r.redirected);
-    Outcome::FetchBody(BodyDelivery::Head(
-        head,
-        Arc::new(Reader {
-            _retiring: shared.abort.signal().register({
-                let control = abort.clone();
-                move || control.abort()
-            }),
+    #[cfg(test)]
+    let r = tests::transport(&shared.bodies, r, abort);
+    let Place(open, slot) = place;
+    let held = Arc::new(Mutex::new(Held {
+        open: Some(open),
+        puller: Puller::Idle(slot),
+    }));
+    let body: ResponseBody = Arc::new(Reader {
+        _retiring: shared.abort.signal().register({
+            let control = abort.clone();
+            move || control.abort()
+        }),
+        _aborted: abort.signal().register({
+            let held = held.clone();
+            move || {
+                let mut held = held.lock().unwrap();
+                held.open = None;
+                held.puller = Puller::Ended;
+            }
+        }),
+        source: Arc::new(Source {
             body: Mutex::new((r.body, store)),
             control: abort.clone(),
-            place: Mutex::new(Some(place)),
             deadline,
         }),
-    ))
+        budget: shared.bodies.clone(),
+        held,
+    });
+    Outcome::FetchBody(BodyDelivery::Head(head, body))
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use ibex2::stdlib::abort::AbortSignal;
+    use ibex2::stdlib::fetch::BodySource;
+
+    type Hook = Option<Box<dyn FnOnce() + Send>>;
+    type Transport = Box<dyn FnOnce(AbortSignal) -> Box<dyn BodySource> + Send>;
+
+    /// Test points in a body's life.
+    #[derive(Default)]
+    pub(in super::super) struct Hooks {
+        /// Runs as the executor's own window refuses a body.
+        pub(in super::super) refusing: Hook,
+        /// Runs on a body's thread as it exits, before its slot goes.
+        pub(in super::super) exiting: Hook,
+        /// Replaces the next opened body's transport.
+        pub(in super::super) transport: Option<Transport>,
+    }
+
+    /// Runs a hook outside the lock, so it may wait on the test.
+    pub(super) fn run(budget: &Budget, which: fn(&mut Hooks) -> &mut Hook) {
+        let hook = which(&mut budget.hooks.lock().unwrap()).take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    pub(super) fn transport(
+        budget: &Budget,
+        mut r: StreamingResponse,
+        abort: &AbortController,
+    ) -> StreamingResponse {
+        if let Some(source) = budget.hooks.lock().unwrap().transport.take() {
+            r.body = Body::new(source(abort.signal()), MAX_BODY, abort.signal());
+        }
+        r
+    }
 }

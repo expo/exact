@@ -1,24 +1,6 @@
 //! Admission and the bounded ordered fence (LLP 1041 §8.4, LLP 1162 D1).
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Handoff {
-    Independent,
-    FetchBody,
-}
-
-impl Handoff {
-    pub(super) fn of(request: &Request) -> Option<Self> {
-        request
-            .is_independent_continuation()
-            .then_some(if request.fetch_body_pull {
-                Self::FetchBody
-            } else {
-                Self::Independent
-            })
-    }
-}
-
 /// Maximum concurrent lane-1 independent handoff continuations per executor
 /// so leaked person-interactive waits cannot exhaust `COUNTS[1]` (LLP 1162 D1).
 const INDEPENDENT_CONTINUATIONS: usize = 16;
@@ -73,6 +55,9 @@ pub(super) fn reserve_workers(budget: &AtomicUsize, count: usize) -> Result<usiz
 pub(super) enum StreamKind {
     Network,
     Child,
+    /// A read from an open fetch body, which holds its place through its
+    /// undrained reply as a stream does (`response_body::admit_pull`).
+    Pull,
 }
 
 impl StreamKind {
@@ -91,17 +76,19 @@ impl StreamKind {
 pub(super) struct StreamCounts {
     pub(super) network: usize,
     children: usize,
+    pulls: usize,
 }
 
 impl StreamCounts {
     pub(super) fn len(&self) -> usize {
-        self.network + self.children
+        self.network + self.children + self.pulls
     }
 
     fn counter(&mut self, kind: StreamKind) -> &mut usize {
         match kind {
             StreamKind::Network => &mut self.network,
             StreamKind::Child => &mut self.children,
+            StreamKind::Pull => &mut self.pulls,
         }
     }
 
@@ -117,11 +104,13 @@ impl StreamCounts {
         }
     }
 
-    fn admit(&self, kind: StreamKind) -> Result<(), String> {
+    pub(super) fn admit(&self, kind: StreamKind) -> Result<(), String> {
         match kind {
             StreamKind::Network => budget("network streams", self.network, 1, STREAMS)
                 .map_err(|why| format!("{why}. Long polls, event feeds, WebSockets, listeners and running uploads each use a network slot")),
             StreamKind::Child => budget("streaming child processes", self.children, 1, STREAMING_CHILDREN),
+            // As many as open bodies, each bounded by its mode: a window of their own.
+            StreamKind::Pull => budget("fetch body pulls", self.pulls, 1, response_body::OPEN_BODIES),
         }
     }
 }
@@ -190,6 +179,9 @@ impl Core {
         waiting: bool,
         cache_store_withheld: Option<bool>,
     ) -> Result<(), (String, Option<OwnedWork>)> {
+        if r.request.fetch_body_pull.is_some() {
+            return response_body::admit_pull(self, r, work, forgotten);
+        }
         let ordered = r.request.is_ordered();
         let overlap = reads::overlaps(&r, reads::opaque(&work));
         let first_admission = cache_store_withheld.is_none();
@@ -319,23 +311,22 @@ impl Core {
             } else if one_shot {
                 0
             } else if lane == 1 {
-                if let Some(handoff) = Handoff::of(&r.request) {
+                if r.request.is_independent_continuation() {
                     let in_flight = state.jobs[1]
                         .iter()
-                        .filter(|j| Handoff::of(&j.request) == Some(handoff))
+                        .filter(|j| j.request.is_independent_continuation())
                         .count()
                         + state
                             .running
                             .iter()
-                            .filter(|run| run.handoff == Some(handoff))
+                            .filter(|run| run.independent_continuation)
                             .count();
-                    let (name, limit) = match handoff {
-                        Handoff::Independent => {
-                            ("independent continuations", INDEPENDENT_CONTINUATIONS)
-                        }
-                        Handoff::FetchBody => ("fetch body pulls", response_body::OPEN_BODIES),
-                    };
-                    budget(name, in_flight, 1, limit)?;
+                    budget(
+                        "independent continuations",
+                        in_flight,
+                        1,
+                        INDEPENDENT_CONTINUATIONS,
+                    )?;
                 }
                 budget(
                     "independent requests",
@@ -478,7 +469,7 @@ impl Core {
                 generation: 0,
                 claim: asynch::Claim::None,
                 cached: false,
-                handoff: None,
+                independent_continuation: false,
                 cache_exchange: None,
                 cache_replacing: None,
                 refresh: None,
@@ -550,7 +541,7 @@ impl Core {
                 generation: 0,
                 claim: asynch::Claim::None,
                 cached: false,
-                handoff: None,
+                independent_continuation: false,
                 cache_exchange: None,
                 cache_replacing: cache::replacing(
                     &r.request,

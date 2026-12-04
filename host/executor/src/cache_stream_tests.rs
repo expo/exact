@@ -1,5 +1,6 @@
 use super::*;
-use exact_runner::response_body::{BodyDelivery, PullMode, ResponseBody};
+use exact_runner::response_body::{BodyDelivery, BodyPull, PullMode, ResponseBody};
+use std::sync::mpsc::Sender;
 
 fn get(server: &Server, path: &str, ticket: u64, mode: CacheMode) -> RequestOut {
     let mut req = server.request(path);
@@ -294,6 +295,80 @@ fn refused_for_a_worker(core: &Core, woke: &Receiver<()>, server: &Server, ticke
     );
 }
 
+/// The host work a module's body pull is.
+struct PullWork;
+impl exact_runner::HostWork for PullWork {}
+
+/// Read `body` as a module does: a handoff to the body's own thread.
+fn pull(core: &Core, body: &ResponseBody, ticket: u64, mode: PullMode) -> Result<(), String> {
+    let mut request = Request::continuation::<PullWork>(ticket).independent(mode.max_bytes());
+    request.fetch_body_pull = Some(BodyPull {
+        body: body.clone(),
+        mode,
+    });
+    let body = body.clone();
+    core.run_owned(
+        job(ticket, request),
+        Some(OwnedWork::Later(Box::new(move |reply| {
+            body.pull(mode, reply)
+        }))),
+    )
+}
+
+fn pulled(core: &Core, woke: &Receiver<()>, ticket: u64) -> Outcome {
+    let (got, outcome, _) = collect(core, woke);
+    assert_eq!(got, ticket);
+    outcome
+}
+
+fn aborted(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Failed {
+            kind: FailureKind::Aborted,
+            ..
+        }
+    )
+}
+
+fn until(what: &str, holds: impl Fn() -> bool) {
+    let end = Instant::now() + HANG;
+    while !holds() {
+        assert!(Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+const OCTET: &[(&str, &str)] = &[("Content-Type", "application/octet-stream")];
+
+/// The next body `core` opens reads from a transport that reports each read
+/// it blocks in, until the body is aborted.
+fn blocked(core: &Core) -> Receiver<()> {
+    use ibex2::{boundary::HostError, stdlib::fetch::BodySource};
+    /// Keeps its registration so the abort can wake it.
+    struct Blocked(
+        Sender<()>,
+        Receiver<()>,
+        #[allow(dead_code)] ibex2::stdlib::abort::AbortRegistration,
+    );
+    impl BodySource for Blocked {
+        fn read(&mut self, _: &mut [u8]) -> Result<usize, HostError> {
+            let _ = self.0.send(());
+            let _ = self.1.recv();
+            Err(HostError::Failed("the transport was aborted".into()))
+        }
+    }
+    let (inside, blocked) = channel();
+    core.shared.bodies.hooks.lock().unwrap().transport = Some(Box::new(move |signal| {
+        let (wake, woken) = channel();
+        let registration = signal.register(move || {
+            let _ = wake.send(());
+        });
+        Box::new(Blocked(inside, woken, registration))
+    }));
+    blocked
+}
+
 #[test]
 fn an_open_body_reserves_its_pull_worker_before_connecting() {
     let server = Server::new();
@@ -319,14 +394,30 @@ fn an_open_body_reserves_its_pull_worker_before_connecting() {
 fn open_bodies_neither_refuse_a_later_executor_nor_take_another_s_last_worker() {
     let server = Server::new();
     let (core, woke) = server.core(false, true);
+    let (other, _) = server.core(false, true);
     let crowd = Crowd::leave_one(&core);
     let open = &core.shared.bodies.open;
     open.fetch_add(crate::response_body::OPEN_BODIES, Ordering::AcqRel);
+    // While this executor refuses for its own window, another takes the
+    // process's last pull thread.
+    let (checked, check) = channel();
+    core.shared.bodies.hooks.lock().unwrap().refusing = Some(Box::new({
+        let shared = other.shared.clone();
+        let request = get(&server, "/other", 9, CacheMode::NoStore).request;
+        move || {
+            let admitted = crate::response_body::admit(&shared, &request);
+            checked.send(matches!(admitted, Ok(Some(_)))).unwrap();
+        }
+    }));
     core.run(get(&server, "/second", 1, CacheMode::NoStore), None)
         .unwrap();
     let refused = collect(&core, &woke).1;
     assert!(
         matches!(refused, Outcome::Failed { kind: FailureKind::Refused, message } if message.contains("too many open"))
+    );
+    assert!(
+        check.recv_timeout(HANG).unwrap(),
+        "a full window took the last pull thread"
     );
     assert_eq!(
         crowd.0.load(Ordering::Acquire),
@@ -344,70 +435,230 @@ fn open_bodies_neither_refuse_a_later_executor_nor_take_another_s_last_worker() 
     assert_eq!(plain.body, b"plain");
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Crowded {
+    /// Every lane-1 worker waits for a server.
+    Workers,
+    /// Running requests leave less than a whole-body pull reserves.
+    Bytes,
+    /// Every lane-1 ticket is taken.
+    Tickets,
+}
+
 #[test]
-fn a_pull_blocked_through_cancel_or_retirement_keeps_its_worker_until_it_returns() {
+fn a_pull_needs_no_lane_worker_bytes_or_ticket() {
+    for asynchronous in [false, true] {
+        for crowded in [Crowded::Workers, Crowded::Bytes, Crowded::Tickets] {
+            let server = Server::new();
+            let (core, woke) = server.core(asynchronous, true);
+            server.plan("/body", Plan::new(200, OCTET, b"A"));
+            core.run(get(&server, "/body", 1, CacheMode::NoStore), None)
+                .unwrap();
+            let body = reader(&core, &woke);
+            let ceilings = match crowded {
+                Crowded::Workers => vec![1 << 10; INDEPENDENT],
+                Crowded::Bytes => vec![MAX_BODY, 3840 << 10],
+                Crowded::Tickets => vec![1 << 10; COUNTS[1]],
+            };
+            let mut release = Vec::new();
+            for (n, ceiling) in ceilings.iter().enumerate() {
+                let (go, held) = channel();
+                let mut plan = Plan::new(200, OCTET, b"late");
+                plan.held = Some(held);
+                server.plan("/wait", plan);
+                release.push(go);
+                let mut request = server.request("/wait");
+                request.http = HttpScheduling::Independent {
+                    max_response_bytes: *ceiling as u32,
+                };
+                core.run(job(10 + n as u64, request), None).unwrap();
+            }
+            server.seen(1 + ceilings.len().min(INDEPENDENT));
+            {
+                let state = core.shared.state.lock().unwrap();
+                let room = BYTES[1] - state.bytes[1];
+                match crowded {
+                    Crowded::Workers => {}
+                    Crowded::Bytes => assert!(
+                        room < PullMode::Collect.max_bytes() as usize,
+                        "{room} bytes left"
+                    ),
+                    Crowded::Tickets => {
+                        assert_eq!(state.counts[1] - state.streams.len(), COUNTS[1]);
+                    }
+                }
+            }
+            pull(&core, &body, 2, PullMode::Collect).unwrap();
+            assert!(
+                matches!(pulled(&core, &woke, 2), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b == b"A"),
+                "{crowded:?}, asynchronous: {asynchronous}"
+            );
+            drop(release);
+        }
+    }
+}
+
+#[test]
+fn pulls_have_a_window_of_their_own_for_this_executor_s_bodies_only() {
+    for asynchronous in [false, true] {
+        let server = Server::new();
+        let (core, woke) = server.core(asynchronous, true);
+        let (other, _) = server.core(asynchronous, true);
+        // Independent continuations fill their own window.
+        let (handed, replies) = channel();
+        let mut held = Vec::new();
+        for ticket in 100..116 {
+            let handed = handed.clone();
+            core.run_owned(
+                job(
+                    ticket,
+                    Request::continuation::<PullWork>(ticket).independent(4096),
+                ),
+                Some(OwnedWork::Later(Box::new(move |reply| {
+                    handed.send(reply).unwrap()
+                }))),
+            )
+            .unwrap();
+            held.push(replies.recv_timeout(HANG).unwrap());
+        }
+        let inside = blocked(&core);
+        server.plan("/body", Plan::new(200, OCTET, b"A"));
+        core.run(get(&server, "/body", 1, CacheMode::NoStore), None)
+            .unwrap();
+        let body = reader(&core, &woke);
+        let window = crate::response_body::OPEN_BODIES as u64;
+        for ticket in 2..2 + window {
+            pull(&core, &body, ticket, PullMode::Available).unwrap();
+        }
+        inside.recv_timeout(HANG).unwrap();
+        let full = pull(&core, &body, 1000, PullMode::Available).unwrap_err();
+        assert!(full.contains("fetch body pulls"), "{full}");
+        let foreign = pull(&other, &body, 1001, PullMode::Available).unwrap_err();
+        assert!(foreign.contains("another executor"), "{foreign}");
+        // The read in the transport and those queued behind it settle aborted.
+        body.cancel();
+        for _ in 0..window {
+            assert!(aborted(&collect(&core, &woke).1));
+        }
+        pull(&core, &body, 1002, PullMode::Available).unwrap();
+        assert!(aborted(&pulled(&core, &woke, 1002)));
+        drop(held);
+    }
+}
+
+#[test]
+fn a_pull_blocked_through_cancel_or_retirement_keeps_its_thread_s_slot_until_it_exits() {
     for asynchronous in [false, true] {
         for retire in [false, true] {
             let server = Server::new();
             let (core, woke) = server.core(asynchronous, true);
             let (rival, rival_woke) = server.core(asynchronous, true);
+            let budget = core.shared.bodies.clone();
             let _crowd = Crowd::leave_one(&core);
-
-            let (release_tail, tail) = channel();
-            let mut held = Plan::new(200, &[("Content-Type", "application/octet-stream")], b"A");
-            held.declares = Some(4);
-            held.after = Some(tail);
-            server.plan("/held", held);
+            let inside = blocked(&core);
+            server.plan("/held", Plan::new(200, OCTET, b"A"));
             core.run(get(&server, "/held", 1, CacheMode::NoStore), None)
                 .unwrap();
             let body = reader(&core, &woke);
-            assert_eq!(chunk(&body), b"A");
+            pull(&core, &body, 2, PullMode::Available).unwrap();
+            inside.recv_timeout(HANG).unwrap();
 
-            // Hold the read after the abort wakes it, before it lets go.
-            let (returning, returned) = channel();
+            // Hold the thread as it exits, before its slot goes.
+            let (exiting, exited) = channel();
             let (finish, finished) = channel::<()>();
-            *core.shared.bodies.before_release.lock().unwrap() = Some(Box::new(move || {
-                returning.send(()).unwrap();
+            budget.hooks.lock().unwrap().exiting = Some(Box::new(move || {
+                exiting.send(()).unwrap();
                 finished.recv().unwrap();
             }));
-            // The JS body thread keeps its reader after the read.
-            let (reading, read) = channel();
-            let pull = std::thread::spawn({
-                let body = body.clone();
-                move || {
-                    reading.send(()).unwrap();
-                    let outcome = body.read(PullMode::Available);
-                    (outcome, body)
-                }
-            });
-            read.recv_timeout(HANG).unwrap();
             if retire {
                 drop(core);
             } else {
                 body.cancel();
+                assert!(aborted(&pulled(&core, &woke, 2)));
             }
-            drop(body);
-            returned.recv_timeout(HANG).unwrap();
-            refused_for_a_worker(&rival, &rival_woke, &server, 2);
+            exited.recv_timeout(HANG).unwrap();
+            assert_eq!(
+                budget.open.load(Ordering::Acquire),
+                0,
+                "the window's place goes at the abort"
+            );
+            refused_for_a_worker(&rival, &rival_woke, &server, 3);
 
             finish.send(()).unwrap();
-            let (outcome, _still_held) = pull.join().unwrap();
-            assert!(
-                matches!(
-                    outcome,
-                    Outcome::Failed {
-                        kind: FailureKind::Aborted,
-                        ..
-                    }
-                ),
-                "{outcome:?}"
-            );
+            until("the thread's slot was not let go", || {
+                budget.workers.load(Ordering::Acquire) < crate::response_body::BODY_WORKERS
+            });
             server.plan("/second", Plan::new(200, FRESH, b"second"));
             rival
-                .run(get(&server, "/second", 3, CacheMode::NoStore), None)
+                .run(get(&server, "/second", 4, CacheMode::NoStore), None)
                 .unwrap();
             assert_eq!(chunk(&reader(&rival, &rival_woke)), b"second");
-            let _ = release_tail.send(());
+            drop(body);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    Eof,
+    Failure,
+    Cancel,
+    Retire,
+}
+
+#[test]
+fn a_body_thread_exits_at_eof_a_failure_or_an_abort_while_its_reader_is_held() {
+    use ibex2::{boundary::HostError, stdlib::fetch::BodySource};
+    struct Reset;
+    impl BodySource for Reset {
+        fn read(&mut self, _: &mut [u8]) -> Result<usize, HostError> {
+            Err(HostError::Failed("connection reset".into()))
+        }
+    }
+    for asynchronous in [false, true] {
+        for end in [End::Eof, End::Failure, End::Cancel, End::Retire] {
+            let server = Server::new();
+            let (core, woke) = server.core(asynchronous, true);
+            let workers = core.shared.bodies.workers.clone();
+            let before = workers.load(Ordering::Acquire);
+            if end == End::Failure {
+                core.shared.bodies.hooks.lock().unwrap().transport =
+                    Some(Box::new(|_| Box::new(Reset)));
+            }
+            // Cancel and retirement come while the thread waits for a pull.
+            let (_more, tail) = channel();
+            let mut plan = Plan::new(200, OCTET, b"A");
+            if matches!(end, End::Cancel | End::Retire) {
+                plan.declares = Some(4);
+                plan.after = Some(tail);
+            }
+            server.plan("/body", plan);
+            core.run(get(&server, "/body", 1, CacheMode::NoStore), None)
+                .unwrap();
+            let body = reader(&core, &woke);
+            assert_eq!(workers.load(Ordering::Acquire), before + 1);
+            pull(&core, &body, 2, PullMode::Available).unwrap();
+            let first = pulled(&core, &woke, 2);
+            if end == End::Failure {
+                assert!(matches!(first, Outcome::Failed { .. }), "{first:?}");
+            } else {
+                assert!(matches!(&first, Outcome::FetchBody(BodyDelivery::Chunk(b)) if b == b"A"));
+            }
+            match end {
+                End::Eof => {
+                    pull(&core, &body, 3, PullMode::Available).unwrap();
+                    assert!(
+                        matches!(pulled(&core, &woke, 3), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b.is_empty())
+                    );
+                }
+                End::Failure => {}
+                End::Cancel => body.cancel(),
+                End::Retire => drop(core),
+            }
+            until(&format!("{end:?}: the body thread kept its slot"), || {
+                workers.load(Ordering::Acquire) == before
+            });
+            drop(body);
         }
     }
 }

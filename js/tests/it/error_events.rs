@@ -314,6 +314,9 @@ fn an_error_listener_can_read_its_report_body_without_starting_another_fetch() {
                 &mut *self.0.lock().unwrap(),
             )))
         }
+        fn pull(&self, mode: PullMode, reply: exact_runner::Reply) {
+            reply.send(self.read(mode));
+        }
         fn cancel(&self) {}
     }
     let mut r = report_runner();

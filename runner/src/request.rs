@@ -106,8 +106,9 @@ pub struct Request {
     /// Maximum retained reply bytes for a lane-1 handoff continuation
     /// (`Request::independent`, LLP 1162 D1); `None` keeps the continuation ordered.
     pub independent_continuation: Option<u32>,
-    /// A pull on an already admitted fetch body; it uses the body's handoff window.
-    pub fetch_body_pull: bool,
+    /// A read from a fetch body the host opened: the executor that opened it
+    /// admits it outside its lanes. Kept in process; never part of the wire request.
+    pub fetch_body_pull: Option<crate::response_body::BodyPull>,
     /// Whether a continuation is local module/storage work eligible for `RequestClass::Local`.
     pub local: bool,
     /// Portable storage operation; independent of HTTP and native closures.
@@ -316,7 +317,7 @@ impl Request {
             },
             continuation: None,
             independent_continuation: None,
-            fetch_body_pull: false,
+            fetch_body_pull: None,
             local: false,
             storage: None,
             surface: None,
@@ -467,7 +468,7 @@ impl Request {
             http: HttpScheduling::Ordered,
             continuation: None,
             independent_continuation: None,
-            fetch_body_pull: false,
+            fetch_body_pull: None,
             local: false,
             storage: None,
             surface: None,
@@ -519,7 +520,7 @@ impl Request {
             http: HttpScheduling::Ordered,
             continuation: None,
             independent_continuation: None,
-            fetch_body_pull: false,
+            fetch_body_pull: None,
             local: false,
             storage: None,
             surface: None,

@@ -551,9 +551,6 @@ impl Machine {
             starts.push((hop.run, hop.start));
         }
         let mut saw_preload_wait = false;
-        // Past an independent job that must wait, only body pulls start: that
-        // job's server may be waiting for a pull. Open bodies bound what pulls hold.
-        let mut pulls_only = false;
         let mut index = 0;
         while index < state.jobs[lane].len() {
             if lane == 0 && !super::preload::reserve_front(state) {
@@ -563,10 +560,6 @@ impl Machine {
                 continue;
             }
             let job = &state.jobs[lane][index];
-            if pulls_only && !job.request.fetch_body_pull {
-                index += 1;
-                continue;
-            }
             let kind = Kind::of(job);
             if lane == 0 && super::preload::waiting(state, job) {
                 saw_preload_wait = true;
@@ -579,7 +572,6 @@ impl Machine {
             }
             let passable_read =
                 lane == 0 && job.overlap && job.class == exact_runner::RequestClass::Read;
-            let passable = passable_read || lane == 1;
             if lane == 0 && !super::reads::can_start(state, job) {
                 if passable_read {
                     index += 1;
@@ -593,11 +585,6 @@ impl Machine {
                 && !state.book.sized.contains_key(&job.ticket)
                 && state.book.sizing[lane].is_some()
             {
-                if lane == 1 {
-                    pulls_only = true;
-                    index += 1;
-                    continue;
-                }
                 break;
             }
             let transport_lane = if lane == 0 && job.overlap {
@@ -613,18 +600,15 @@ impl Machine {
                 break;
             }
             if exchange && transport_lane == 1 && state.book.in_flight >= IN_FLIGHT {
-                if passable {
-                    pulls_only |= lane == 1;
+                if passable_read {
                     index += 1;
                     continue;
                 }
                 break;
             }
-            // A head short of bytes waits and is not passed over, except by a
-            // local/read behind a read, or by a body pull.
+            // A head short of bytes waits and is not passed over, except by a local/read behind a read.
             if !fits(state, lane, job, kind) {
-                if passable {
-                    pulls_only |= lane == 1;
+                if passable_read {
                     index += 1;
                     continue;
                 }
@@ -674,7 +658,6 @@ impl Machine {
             starts.push(start);
             // From the head again: a head passed over may no longer fit.
             saw_preload_wait = false;
-            pulls_only = false;
             index = 0;
         }
         starts
@@ -751,7 +734,7 @@ impl Machine {
             generation: run.1,
             claim: Claim::None,
             cached: false,
-            handoff: crate::admission::Handoff::of(&job.request),
+            independent_continuation: job.request.is_independent_continuation(),
             cache_exchange: super::cache::exchange(state, &job),
             cache_replacing: super::cache::replacing(
                 &job.request,

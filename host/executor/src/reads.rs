@@ -225,16 +225,8 @@ pub(super) fn next_job(
 ) -> Option<(Job, AbortController)> {
     if worker == 1 {
         while forget::refuse_crowded(shared, state, 1, 0) {}
-        // A body pull passes a head short of bytes, whose server may be waiting
-        // for that pull. Open bodies bound what pulls hold.
-        let mut index = 0;
-        while index < state.jobs[1].len() {
-            if index == 0 || state.jobs[1][index].request.fetch_body_pull {
-                if let Some(next) = take_job(state, 1, index) {
-                    return Some(next);
-                }
-            }
-            index += 1;
+        if let Some(next) = take_job(state, 1, 0) {
+            return Some(next);
         }
     }
     while forget::refuse_crowded(shared, state, 0, 0) {}
@@ -366,7 +358,7 @@ fn take_job(state: &mut State, lane: usize, index: usize) -> Option<(Job, AbortC
         generation: 0,
         claim: asynch::Claim::None,
         cached: false,
-        handoff: crate::admission::Handoff::of(&job.request),
+        independent_continuation: job.request.is_independent_continuation(),
         cache_exchange: cache::exchange(state, &job),
         cache_replacing: cache::replacing(
             &job.request,
