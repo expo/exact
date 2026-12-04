@@ -1905,6 +1905,10 @@ immediately; `--watch` repeats it on save. A save to any file under `assets/` or
 existing stream and the signing key. It has no dry run and publishes no web root.
 To put an iOS app on someone's iPhone, run `bun exact.mjs share`: it
 builds the app and prints an AppDrop link that installs it with their own Apple ID.
+An app that takes updates on iPhone (`deploy.store.ios` is not `"0"`) needs a
+verification key in `deploy.signing.keys`. Without one, `share` stops before it builds,
+with code `update_keys_missing`. Add `"deploy": { "store": { "ios": "0" } }` to
+`app.json` for a build that takes no updates, or name a key.
 With `EXACT_EXPERIMENTAL=1`, `share` builds on Exact Build when this machine cannot build
 for iOS (no Xcode on a Mac, no Apple cross SDK on Linux, or another system), or on any
 machine when `EXACT_BUILD=1` is also set. The first such share stops with code `exact_build_login`
