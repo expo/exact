@@ -66,6 +66,75 @@ class ClipNodesTest {
         val bmpB = renderNode(nodeB, 100, 100)
         assertEquals(Color.BLUE, bmpB.getPixel(70, 70))
         assertEquals("rounded outline must clip corner (50,50)", Color.TRANSPARENT, bmpB.getPixel(50, 50))
+        assertEquals("both root clips must be promoted", 2, player.clipNodes.promotedCount)
+    }
+
+    @Test
+    fun promotedClipMatchesCanvasClipAcrossComplexContent() {
+        val ops = matrixOp() +
+            // 1. Overlapping translucent fills inside a promoted clip.
+            clipRRectOp(4f, 4f, 40f, 40f, 10f) +
+            rectOp(Color.argb(140, 255, 0, 0), 0f, 0f, 36f, 36f) +
+            rectOp(Color.argb(140, 0, 0, 255), 12f, 12f, 36f, 36f) +
+            intArrayOf(6) +
+            // 2. Opacity layer (op 7) inside a promoted clip.
+            clipRRectOp(52f, 4f, 40f, 40f, 8f) +
+            intArrayOf(7, f(0.5f)) +
+            rectOp(Color.GREEN, 52f, 4f, 30f, 30f) +
+            rectOp(Color.MAGENTA, 64f, 16f, 30f, 30f) +
+            intArrayOf(6, 6) +
+            // 3. Nested promoted clips with a matrix translation between them.
+            clipRRectOp(4f, 52f, 44f, 44f, 12f) +
+            matrixOp(tx = 10f, ty = 58f) +
+            clipRRectOp(0f, 0f, 32f, 32f, 8f) +
+            rectOp(Color.CYAN, -4f, -4f, 40f, 40f) +
+            intArrayOf(6, 6) +
+            // 4. Backdrop filter (op 42) inside a promoted clip.
+            matrixOp() +
+            clipRRectOp(52f, 52f, 44f, 44f, 8f) +
+            rectOp(Color.RED, 52f, 52f, 44f, 44f) +
+            desaturateBackdrop(60f, 60f, 24f, 24f) +
+            intArrayOf(6) +
+            // 5. Filter (op 53: blur 2px) inside a promoted clip.
+            clipRRectOp(100f, 4f, 44f, 44f, 10f) +
+            intArrayOf(53, 8, f(104f), f(8f), f(36f), f(36f), 1, 0, f(2f), f(2f)) +
+            rectOp(Color.YELLOW, 108f, 12f, 28f, 28f) +
+            intArrayOf(54, 6)
+
+        val promotedPlayer = Player(emptyMap()).apply { width = 150; height = 100 }
+        val promotedPage = RenderNode("promoted").apply { setPosition(0, 0, 150, 100) }
+        promotedPlayer.replay(promotedPage.beginRecording(150, 100), IntBuffer.wrap(ops), 0, ops.size, into = null)
+        promotedPage.endRecording()
+        assertEquals("all 6 clips in root replay must be promoted", 6, promotedPlayer.clipNodes.promotedCount)
+
+        val canvasPlayer = Player(emptyMap()).apply { width = 150; height = 100 }
+        val canvasPage = RenderNode("canvas").apply { setPosition(0, 0, 150, 100) }
+        canvasPlayer.replay(canvasPage.beginRecording(150, 100), IntBuffer.wrap(ops), 0, ops.size, into = canvasPage)
+        canvasPage.endRecording()
+        assertEquals("into != null replay must stay on canvas clipPath", 0, canvasPlayer.clipNodes.promotedCount)
+
+        val expected = renderNode(canvasPage, 150, 100)
+        val actual = renderNode(promotedPage, 150, 100)
+        for (y in 0 until 100) {
+            for (x in 0 until 150) {
+                val e = expected.getPixel(x, y)
+                val a = actual.getPixel(x, y)
+                if (e != a) {
+                    fail("promoted ClipNodes vs canvas clipPath mismatch at ($x,$y): expected #${Integer.toHexString(e)}, got #${Integer.toHexString(a)}")
+                }
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun api29DoesNotPromoteClipNodes() {
+        val player = Player(emptyMap()).apply { width = 100; height = 100 }
+        val page = RenderNode("api29").apply { setPosition(0, 0, 100, 100) }
+        val ops = matrixOp() + clipRRectOp(10f, 10f, 40f, 40f, 8f) + rectOp(Color.RED, 10f, 10f, 40f, 40f) + intArrayOf(6)
+        player.replay(page.beginRecording(100, 100), IntBuffer.wrap(ops), 0, ops.size)
+        page.endRecording()
+        assertEquals("Android 10 (API 29) must not promote ClipNodes", 0, player.clipNodes.promotedCount)
     }
 
     @Test
@@ -217,6 +286,24 @@ class ClipNodesTest {
                 null,
             ),
         )
+        // Extreme coordinates where float loses corner radius: tx=-2^28, local x=2^28, r=8.
+        val extremeMat = Matrix().apply { setTranslate(-268_435_456f, 0f) }
+        assertFalse(
+            clipNodes.tryPush(
+                outerCanvas,
+                extremeMat,
+                RectF(268_435_456f, 0f, 268_435_496f, 40f),
+                8f,
+                8f,
+                1,
+                null,
+            ),
+        )
+        // Clip extending outside the caller's outer canvas clip bounds must fall back.
+        outerCanvas.save()
+        outerCanvas.clipRect(0, 0, 25, 100)
+        assertFalse(clipNodes.tryPush(outerCanvas, identity, RectF(10f, 10f, 60f, 60f), 8f, 8f, 1, null))
+        outerCanvas.restore()
         val rotated = Matrix().apply { setRotate(15f) }
         assertFalse(clipNodes.tryPush(outerCanvas, rotated, RectF(0f, 0f, 20f, 20f), 4f, 4f, 1, null))
         val swCanvas = Canvas(Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888))
@@ -294,10 +381,6 @@ class ClipNodesTest {
         assertNotNull(clipNodes.activeCanvas)
         assertNotNull(clipNodes.activeNode)
         clipNodes.pop(Matrix())
-        assertNull(clipNodes.activeCanvas)
-        assertNull(clipNodes.activeNode)
-        assertTrue(clipNodes.tryPush(outer, Matrix(), RectF(10f, 10f, 50f, 50f), 8f, 8f, 1, null))
-        clipNodes.abortTo(0)
         assertNull(clipNodes.activeCanvas)
         assertNull(clipNodes.activeNode)
         root.endRecording()

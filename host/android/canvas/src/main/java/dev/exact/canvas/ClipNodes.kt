@@ -6,10 +6,11 @@ import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderNode
+import android.os.Build
 
 /**
  * Stack of [RenderNode] outline clips for exact integer-aligned circular
- * rounded-rectangle clips (opcode 4) in root replay.
+ * rounded-rectangle clips (opcode 4) in root replay on API 30+.
  *
  * Clipping via `RenderNode.setOutline` + `setClipToOutline(true)` expresses the
  * clip as a node outline rather than `Canvas.clipPath`. Each node is positioned
@@ -29,12 +30,15 @@ internal class ClipNodes {
     private val stack = ArrayList<Open>(4)
     private val outline = Outline()
     private val vals = FloatArray(9)
+    private val outerClip = Rect()
 
     var activeCanvas: Canvas? = null
         private set
     var activeNode: RenderNode? = null
         private set
     val activeBounds = Rect()
+    internal var promotedCount = 0
+        private set
 
     fun depth(): Int = stack.size
 
@@ -56,7 +60,9 @@ internal class ClipNodes {
         matrixDepth: Int,
         parentPlacements: ArrayList<PaintedOrigins.Placement>?,
     ): Boolean {
-        if (!outer.isHardwareAccelerated) return false
+        // On Android 10 (API 29), HWUI's SkiaCanvas::clipPath is non-antialiased while
+        // RenderNode outline clips are antialiased; promote only from API 30 where both match.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !outer.isHardwareAccelerated) return false
         current.getValues(vals)
         val sx = vals[0]; val ky = vals[3]
         val kx = vals[1]; val sy = vals[4]
@@ -77,11 +83,22 @@ internal class ClipNodes {
         if (fl != lL.toDouble() || ft != tL.toDouble() || fr != rL.toDouble() || fb != bL.toDouble()) {
             return false
         }
-        // Require float arithmetic (as Skia uses for clipPath) to land on the exact same integers.
-        if (rect.left * sx + vals[2] != lL.toFloat() ||
-            rect.top * sy + vals[5] != tL.toFloat() ||
-            rect.right * sx + vals[2] != rL.toFloat() ||
-            rect.bottom * sy + vals[5] != bL.toFloat()
+        // Require float arithmetic (as Skia uses for clipPath) to land on the exact same
+        // outer integers and corner tangent offsets.
+        val lF = lL.toFloat(); val tF = tL.toFloat(); val rF = rL.toFloat(); val bF = bL.toFloat()
+        if (rect.left * sx + vals[2] != lF ||
+            rect.top * sy + vals[5] != tF ||
+            rect.right * sx + vals[2] != rF ||
+            rect.bottom * sy + vals[5] != bF
+        ) {
+            return false
+        }
+        val radF = rad.toFloat()
+        if (radF <= 0f ||
+            ((rect.left + rx) * sx + vals[2]) - lF != radF ||
+            rF - ((rect.right - rx) * sx + vals[2]) != radF ||
+            ((rect.top + ry) * sy + vals[5]) - tF != radF ||
+            bF - ((rect.bottom - ry) * sy + vals[5]) != radF
         ) {
             return false
         }
@@ -89,17 +106,28 @@ internal class ClipNodes {
             return false
         }
         val l = lL.toInt(); val t = tL.toInt(); val r = rL.toInt(); val b = bL.toInt()
+        // Only promote clips that lie inside the outer canvas's current device clip bounds,
+        // so caller clips and clipBounds queries on inner canvases stay exact.
+        val outerSave = outer.save()
+        outer.setMatrix(null)
+        val hasOuterClip = outer.getClipBounds(outerClip)
+        outer.restoreToCount(outerSave)
+        if (!hasOuterClip || l < outerClip.left || t < outerClip.top || r > outerClip.right || b > outerClip.bottom) {
+            return false
+        }
         val node = RenderNode("exact clip")
         node.setPosition(0, 0, r, b)
-        outline.setRoundRect(l, t, r, b, rad.toFloat())
+        outline.setRoundRect(l, t, r, b, radF)
         node.setOutline(outline)
         node.setClipToOutline(true)
         val inner = node.beginRecording(r, b)
+        inner.clipRect(l, t, r, b)
         inner.setMatrix(current)
         stack.add(Open(matrixDepth, node, outer, parentPlacements))
         activeCanvas = inner
         activeNode = node
         activeBounds.set(l, t, r, b)
+        promotedCount++
         return true
     }
 
@@ -113,14 +141,6 @@ internal class ClipNodes {
         top.outer.drawRenderNode(top.node)
         top.outer.restore()
         return top
-    }
-
-    fun abortTo(base: Int) {
-        while (stack.size > base) {
-            stack.removeAt(stack.size - 1).node.endRecording()
-        }
-        activeCanvas = null
-        activeNode = null
     }
 
     private companion object {

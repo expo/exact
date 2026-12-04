@@ -916,7 +916,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         return square
     }
 
-    private val clipNodes = ClipNodes()
+    internal val clipNodes = ClipNodes()
     private val identityMatrix = Matrix()
 
     /** A border ring: square, as up to four rects; else double round rect. */
@@ -1133,14 +1133,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                     ) {
                         val clipNode = clipNodes.activeNode!!
                         if (origins != null) {
-                            val clipBounds = android.graphics.Rect(clipNodes.activeBounds)
-                            if (c.saveCount > (if (c === canvas) base + 1 else 1)) {
-                                val save = c.save(); c.setMatrix(null)
-                                val outerClip = c.clipBounds
-                                c.restoreToCount(save)
-                                if (!clipBounds.intersect(outerClip)) clipBounds.setEmpty()
-                            }
-                            placed(clipNode, 0f, 0f, port = clipBounds, hasPort = true)
+                            placed(clipNode, 0f, 0f, port = clipNodes.activeBounds, hasPort = true)
                             clipNodes.setParentPlacements(children); children = null; inRootPlacements = false
                         }
                         unwind.add(3); c = clipNodes.activeCanvas!!
