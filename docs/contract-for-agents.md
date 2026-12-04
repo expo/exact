@@ -8665,6 +8665,13 @@ scheme (`light-dark()` and the platform colours work). iOS and tvOS 26 set it as
 hosts leave the glass untinted. A `background-color` is painted behind their glass,
 not into it.
 
+On iOS a glass that a person's input adds to a `glassGroup` grows out of the nearest
+glass within the group's spacing, and one that input removes is drawn back into it.
+With no glass within the spacing it appears or vanishes in place, as does a glass that
+arrives with its group or that data or a timer adds or removes, and every glass under
+Reduce Motion, the agent's frozen clock or an authored `animation`. On the Mac a glass
+appears and vanishes in place.
+
 The painted hosts (Android, Windows and Linux) draw the material's tint plus a
 backdrop blur, without Liquid Glass refraction or specular highlights. With no
 background colour, `"glass"` uses `#ffffffb3` in light appearance and `#262629b3`
