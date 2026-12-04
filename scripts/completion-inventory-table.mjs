@@ -43,7 +43,7 @@ export const classifications = [
     ["painted:host/painted/src/bars.rs", "Host::bars Host::project_bars Host::set_bar_room Host::set_bar_rooms"],
     ["painted:host/painted/src/canvas.rs", "CanvasHost::roles_here CanvasHost::set_borrowed"],
     ["painted:host/painted/src/canvas/colors.rs", "CanvasHost::set_colors"],
-    ["painted:host/painted/src/canvas/device.rs", "CanvasHost::chrome CanvasHost::configure CanvasHost::set_keyboard_progress CanvasHost::set_window"],
+    ["painted:host/painted/src/canvas/device.rs", "CanvasHost::chrome CanvasHost::configure CanvasHost::keyboard_motion CanvasHost::keyboard_resting CanvasHost::keyboard_wait_status CanvasHost::set_keyboard_progress CanvasHost::set_window"],
     ["painted:host/painted/src/canvas/frames.rs", "CanvasHost::frame_period CanvasHost::frame_rates CanvasHost::frame_turn CanvasHost::window_frames"],
     ["painted:host/painted/src/canvas/jni.rs", "Java_dev_exact_canvas_Native_bar Java_dev_exact_canvas_Native_bars"],
     ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_holdReplacement Java_dev_exact_canvas_Native_moduleSizes Java_dev_exact_canvas_Native_orientationApplied"],
@@ -70,10 +70,10 @@ export const classifications = [
     ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_run_at Presenter::run_link_target Presenter::set_file_viewer Presenter::set_url_opener"],
     ["painted:host/painted/src/presenter/palette.rs", "Presenter::accent_seed Presenter::set_palette"],
     ["painted:host/painted/src/presenter/pointer.rs", "Presenter::set_pointer_kind"],
-    ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_live Presenter::follow_local_offset Presenter::page_execution Presenter::refresh_place Presenter::refresh_windows_place " +
-      "Presenter::restore_time Presenter::set_modes Presenter::set_page " +
+    ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_live Presenter::follow_local_offset Presenter::page_execution Presenter::refresh_place Presenter::refresh_windows_place Presenter::restore_time Presenter::set_modes Presenter::set_page " +
       "Presenter::set_place Presenter::set_preferences Presenter::set_root_font_size Presenter::set_safe_area Presenter::set_segments Presenter::set_system_scheme " +
       "Presenter::set_time Presenter::set_view_scheme"],
+    ["painted:host/painted/src/presenter/keyboard.rs", "Presenter::android_keyboard_motion Presenter::android_keyboard_resting Presenter::clear_synthetic_keyboard_height Presenter::keyboard_geometry_root Presenter::keyboard_wait_status Presenter::overlap_for_ime_bottom Presenter::reconcile_keyboard_geometry Presenter::set_synthetic_keyboard_height Presenter::wants_keyboard_resting"],
     ["painted:host/painted/src/presenter/scrollbar.rs", "Presenter::set_scrollbars"],
     ["painted:host/painted/src/presenter/titlebar.rs", "Presenter::window_drag_hit Presenter::uses_window_drag_regions"],
     ["painted:host/painted/src/presenter/top.rs", "Presenter::present"],
@@ -101,7 +101,7 @@ export const classifications = [
     ["runner:runner/src/runner/surface_colors.rs", "Runner::refresh_surface_colors"],
     ["runner:runner/src/runner/surface_record.rs", "Runner::set_surface_record Runner::surface_refusals"],
     ["runner:runner/src/runner/theme.rs", "Runner::set_token Runner::set_tokens"],
-    ["runner:runner/src/runner/time.rs", "Runner::chosen_locale Runner::direction Runner::place Runner::resolved_locale Runner::set_place Runner::set_place_formatted Runner::set_time Runner::wall_time"],
+    ["runner:runner/src/runner/time.rs", "Runner::chosen_locale Runner::direction Runner::page_lang Runner::place Runner::resolved_locale Runner::set_place Runner::set_place_formatted Runner::set_time Runner::wall_time"],
     ["runner:runner/src/runner/viewport.rs", "Runner::refresh_geometry Runner::set_fold Runner::set_keyboard_height Runner::set_preferences Runner::set_view Runner::set_viewport Runner::viewport"],
     ["runner:runner/src/page.rs", "Keyboard::from_code"],
     ["runner:runner/src/viewport.rs", "ScreenOrientation::from_code ScreenOrientation::rotated"],
@@ -127,7 +127,7 @@ export const classifications = [
       "Java_dev_exact_canvas_Native_fieldEdited Java_dev_exact_canvas_Native_fieldFocused Java_dev_exact_canvas_Native_fieldInput " +
       "Java_dev_exact_canvas_Native_fieldScrolled Java_dev_exact_canvas_Native_fieldSelected Java_dev_exact_canvas_Native_finger Java_dev_exact_canvas_Native_scroll Java_dev_exact_canvas_Native_touch " +
       "Java_dev_exact_canvas_Native_touching"],
-    ["painted:host/painted/src/canvas/jni_keys.rs", "Java_dev_exact_canvas_Native_key Java_dev_exact_canvas_Native_namedKey"],
+    ["painted:host/painted/src/canvas/jni_keys.rs", "Java_dev_exact_canvas_Native_key Java_dev_exact_canvas_Native_keyboardMotion Java_dev_exact_canvas_Native_keyboardResting Java_dev_exact_canvas_Native_keyboardWaitStatus Java_dev_exact_canvas_Native_namedKey"],
     ["painted:host/painted/src/canvas/jni_pad.rs", "Java_dev_exact_canvas_Native_pad"],
     ["painted:host/painted/src/canvas/jni_scroll.rs", "Java_dev_exact_canvas_Native_scrollDrag Java_dev_exact_canvas_Native_sheetDrag Java_dev_exact_canvas_Native_snapTarget"],
     ["painted:host/painted/src/canvas/keys.rs", "CanvasHost::back CanvasHost::back_progress CanvasHost::key CanvasHost::named_key CanvasHost::open CanvasHost::pad"],
@@ -625,7 +625,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter.rs", "Presenter::service_commit"],
     ["runner:runner/src/runner/presence_secrets.rs", "LinkedPresence::presence_call#next:1"],
     ["runner:runner/src/runner/seams.rs", "Runner::presence_answer Runner::presence_reply Runner::take_presence_asks Runner::take_presence_asks_json"],
-    ["web:host/web/src/abi.rs", "exact_presence"],
+    ["web:host/web/src/abi/presence.rs", "exact_presence"],
   ]),
   group("presence storage", ["durable operation"], "app/account secret generation and backend queue", "durable",
     "runner/src/presence.rs Backend serializes secret operations by name/generation; module presence installation adopts its occupancy. This class applies to backend storage, not a retired unlock continuation.", [
@@ -940,14 +940,14 @@ export const classifications = [
     ["painted:host/painted/src/fetch.rs", "fetch_app fetch_changed fetch_design is_url Poller::due_in Poller::new Poller::poll Poller::say Poller::says"],
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
-    "host/painted/src/image.rs and image/{workers,remote,package}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
+    "host/painted/src/image.rs and image/{workers,remote,package,waits}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
     ["painted:host/painted/src/canvas.rs", "pending_pictures Recorder::new"],
     ["painted:host/painted/src/canvas/jni_picture.rs", "pixels"],
     ["painted:host/painted/src/canvas/picture.rs", "Picture::height Picture::width"],
     ["painted:host/painted/src/canvas/stream.rs", "drawing"],
-    ["painted:host/painted/src/image.rs",
-      "Images::assets Images::diagnostics Images::fit Images::has_refusals Images::new Images::paint_with Images::pending Images::poll Images::renew Images::reset " +
-      "Images::resolve Images::retry_due_in Images::stats Images::sync Images::wait"],
+    ["painted:host/painted/src/image.rs", "Images::assets Images::diagnostics Images::fit Images::has_refusals Images::new Images::paint_with Images::poll Images::renew Images::reset " +
+      "Images::resolve Images::stats Images::sync"],
+    ["painted:host/painted/src/image/waits.rs", "Images::pending Images::retry_due_in Images::wait"],
     ["painted:host/painted/src/image/assets.rs", "Assets::embedded Assets::path Assets::read Assets::read_asset Assets::root Assets::selected Assets::take_refusal"],
     ["painted:host/painted/src/package.rs", "Context::publish_image Notifier::picture_changed Notifier::publish_image"],
     ["painted:host/painted/src/image/published.rs", "PublishedImage::new"],
@@ -1148,7 +1148,7 @@ export const classifications = [
     ["runner:runner/src/runner/processes.rs", "Runner::note_child_outcome#bytes_out:1 Runner::note_child_sent#bytes_in:1"],
     ["runner:runner/src/runner/query.rs", "Runner::count_churn#2:1"],
     ["runner:runner/src/runner/queue.rs", "SentLog::record#0:1 SentLog::record#requests:1"],
-    ["runner:runner/src/runner/reply.rs", "Runner::fulfill_inner#messages:1 Runner::message#coalesced:1"],
+    ["runner:runner/src/runner/reply.rs", "Runner::land_answer#messages:1 Runner::message#coalesced:1"],
     ["runner:runner/src/runner/router.rs", "RouterContext::commit#activations:1 RouterContext::commit#revision:1"],
     ["runner:runner/src/runner/settlement.rs", "Runner::settle_pass#derives_evaluated:1"],
     ["runner:runner/src/runner/sockets.rs", "Runner::socket_published#sent:1"],
@@ -1342,7 +1342,7 @@ export const classifications = [
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. host/painted/src/image.rs and image/{workers,remote,package}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
-    ["painted:host/painted/src/presenter/images.rs", "Presenter::apply_reports Presenter::sync_images_policy"],
+    ["painted:host/painted/src/presenter/images.rs", "Presenter::apply_reports Presenter::reveal_before_frame_paint Presenter::sync_images_policy"],
     ["painted:host/painted/src/presenter/pictures.rs", "Presenter::pictures_out Presenter::resync_pictures"],
   ]),
   group("picker results", ["one-shot"], "current picker/share request and its app file roots", "UI-owned",
@@ -1444,7 +1444,7 @@ export const classifications = [
       "set_runtime_font_style set_style set_tuple theme_table theme_table_at tuple tuples unsets"],
     ["runner:runner/src/decorations.rs", "atom_faces decode encode face_color from_value StyleTable::decode StyleTable::get StyleTable::names"],
     ["runner:runner/src/instance.rs", "Ids::remembered Ids::retain Ids::site Ids::sites SurfaceUpdate::arguments_json Tree::create Tree::roots Tree::site Tree::tuple_of Tree::update Update::new value_json"],
-    ["runner:runner/src/instance/anchors.rs", "Anchors::after Anchors::before"], ["runner:runner/src/instance/document.rs", "DocTree::facts DocTree::handlers DocTree::head DocTree::node DocTree::nodes DocTree::resolve_id DocTree::resolve_id_among DocTree::roots"],
+    ["runner:runner/src/instance/anchors.rs", "Anchors::after Anchors::before Anchors::row_key"], ["runner:runner/src/instance/document.rs", "DocTree::facts DocTree::handlers DocTree::head DocTree::node DocTree::nodes DocTree::resolve_id DocTree::resolve_id_among DocTree::roots"],
     ["runner:runner/src/instance/find.rs", "Tree::find"],
     ["runner:runner/src/instance/foresee.rs", "Ids::after Tree::foresee"],
     ["runner:runner/src/instance/index.rs", "SiteIndex::linked SiteIndex::new SiteIndex::row_dependencies"],

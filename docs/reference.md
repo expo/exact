@@ -386,11 +386,13 @@ references, with `to` indices into that response's smaller `definitions` array.
 Names are exact and case-sensitive, not patterns; no match returns empty arrays.
 The complete source graph is still checked. `symbols --help` shows the syntax.
 
-`build --json` writes one diagnostics array to stdout: every independent
-diagnostic the compiler can collect, at most 20, each with a stable `id`, a
-`severity`, `message`, original `file`, `line`, `col`, `end_col`, and `related`
-array. An `"error"` refuses the build (exit 1); a `"warning"` builds (exit 0) and
-is printed on a success too, so `[]` means a success with nothing to say. Action-interface
+`build --json` writes one diagnostics array to stdout with compiler errors and
+every unaccepted warning. Text builds preview the first 20 ranked warnings
+and say how many the preview omitted. Each
+diagnostic has a stable `id`, a `severity`, `message`, original `file`, `line`,
+`col`, `end_col`, and `related` array. An `"error"` refuses the build (exit 1).
+A `"warning"` appears even when the build succeeds. An empty array means the
+compiler had no diagnostics. Action-interface
 mismatches link the invocation, declaration and caller binding, each with its
 own source file, including forwarded props and injected actions. Locations use the same byte columns as symbols; zero
 means no source range, and a null file means no file is associated. No prose is
@@ -1483,7 +1485,8 @@ method, for `<id>.watchkitapp` and `<id>.watchkitapp.widgets`, each granting the
 App Group `group.<id>.watchkitapp`; the build names any that is missing.
 An app whose `app.json` declares a `watch` entry (`{"source", "component"}`:
 its own Contract file and root component, LLP 1126.002 D4) runs that entry live
-on the watch; the bake refuses what the watch does not draw. An app with none
+on the watch. Changing the watch source or one of its Contract imports rebuilds
+the watch plan. The bake refuses what the watch does not draw. An app with none
 opens its complications' placeholders. Add a complication through the watch
 face's editor.
 The watch extension keeps the accessory families (`accessoryCircular`,
@@ -2195,13 +2198,13 @@ Chromium's system libraries.
 
 ### Native CI preparation
 
-The [EAS iOS](recipes/eas-ios.md) and [EAS Android](recipes/eas-android.md)
+The [Expo Build iOS](recipes/expo-build-ios.md) and [Expo Build Android](recipes/expo-build-android.md)
 recipes use the ordinary native builders (LLP 1030.003 D6, D8). Exact does
-not manage an EAS account, credentials, build counters or store submissions.
+not manage an Expo account, credentials, build counters or store submissions.
 These examples describe a single-target app; extensions need their own
 matching profiles, as described in the widget signing sections.
 
-Keep Exact's `app.json`. Add a separate `app.config.js` for EAS, returning
+Keep Exact's `app.json`. Add a separate `app.config.js` for Expo Build that returns
 only Expo's configuration rather than merging Exact's manifest:
 
 ```js
@@ -2209,19 +2212,19 @@ module.exports = {
   name: 'My app', slug: 'my-app', version: process.env.EXACT_VERSION || '1.0.0',
   ios: { bundleIdentifier: 'com.example.myapp' },
   android: { package: 'com.example.myapp' },
-  extra: { eas: { projectId: 'YOUR-EAS-PROJECT-ID' } },
+  extra: { eas: { projectId: 'YOUR-EXPO-PROJECT-ID' } },
 };
 ```
 
 Match `ios.bundleIdentifier` to Exact's `app.id` and `android.package` to
 `host.android.id` (default: `app.id` with hyphens replaced by underscores).
-Link the EAS project and install
-`expo-modules-autolinking` as a development dependency for EAS's config
+Link the Expo project and install
+`expo-modules-autolinking` as a development dependency for Expo's config
 resolver (`bun add --dev expo-modules-autolinking`; commit the lockfile).
-EAS CLI reads it from the app's `node_modules` on the machine that runs
+The `eas` CLI reads it from the app's `node_modules` on the machine that runs
 `eas build`, so run `bun install` there first: without it, `eas build -p ios`
-fails in its entitlements step, before anything is sent to EAS.
-Exact does not need Expo or React Native at run time. Pin EAS CLI in the app's
+fails in its entitlements step, before anything is sent to Expo.
+Exact does not need Expo or React Native at run time. Pin the `eas` CLI in the app's
 dev dependencies too (`bun add --dev --exact eas-cli`). `exact new` and
 `bun exact.mjs update` record the Exact commit in `exact.mjs` as
 `const commit = "<40-hex>";`, so `.ci/prepare-native.sh` reads it directly
@@ -2238,8 +2241,8 @@ unless `EXACT_REF` overrides it. This `eas.json` uses file secrets for signing:
       "autoIncrement": true,
       "bun": "1.4.2",
       "env": { "EXACT_VERSION": "1.0.0" },
-      "ios": { "config": "eas-ios.yml", "image": "macos-tahoe-26.6-xcode-27.2" },
-      "android": { "config": "eas-android.yml", "image": "ubuntu-26.04-jdk-17-ndk-r27b-sdk-58" }
+      "ios": { "config": "expo-ios.yml", "image": "macos-tahoe-26.6-xcode-27.2" },
+      "android": { "config": "expo-android.yml", "image": "ubuntu-26.04-jdk-17-ndk-r27b-sdk-58" }
     }
   }
 }
@@ -2248,10 +2251,10 @@ unless `EXACT_REF` overrides it. This `eas.json` uses file secrets for signing:
 Image names above are the reporter's working choices; choose an available
 image with Xcode 27.1+ for iOS, or JDK 17+ and Android command-line tools for
 Android. Bun must satisfy Exact's `package.json` engines range. Initialize
-EAS's remote build counters above any number already uploaded; do not assume
+Expo's remote build counters above any number already uploaded; do not assume
 the first remote build increments an existing store number. Resolve the
 build config before reading `eas.job.version.buildNumber` or `versionCode`.
-See [EAS custom builds](https://docs.expo.dev/custom-builds/schema/) and
+See [Expo Build custom builds](https://docs.expo.dev/custom-builds/schema/) and
 [build configuration](https://docs.expo.dev/build/eas-json/).
 
 Save the following as `.ci/prepare-native.sh` in the app repository. The
@@ -2260,7 +2263,7 @@ Rust targets and Hermes bundles, with no simulator, and fetches the crates
 Exact's lock names: Exact's tools build offline, and a worker's empty Cargo
 registry stops the first of them. Bun, git, curl and unzip come from the
 selected image. For a clean local worker, install Bun
-1.4.2 first and omit the final two EAS `set-env` calls.
+1.4.2 first and omit the final two Expo Build `set-env` calls.
 
 ```sh
 #!/bin/sh
@@ -2349,11 +2352,11 @@ The JSON object has `version: 1`, `status`, `dryRun`, `target` and three lists.
 ### Import an iOS signing identity on a CI worker
 
 For the iOS recipe, save this as `.ci/sign-ios.sh`. Source it in the build
-step so the exported identity reaches Exact. In the EAS production
+step so the exported identity reaches Exact. In the Expo production
 environment, create secret file variables `CI_IOS_P12` and `EXACT_PROFILE`,
 and a secret string `CI_IOS_P12_PASSWORD`. The files are a distribution
 certificate with its private key and a matching App Store provisioning
-profile. EAS supplies file variables as paths; see its
+profile. Expo supplies file variables as paths; see its
 [file-variable documentation](https://docs.expo.dev/eas/environment-variables/faq/).
 Use only on an ephemeral worker: this selects a temporary keychain for the
 step. Do not turn on shell tracing around credentials.
@@ -2376,12 +2379,12 @@ test -n "$EXACT_IDENTITY"
 export EXACT_IDENTITY
 ```
 
-If EAS already manages the credentials, download them through `eas
+If Expo already manages the credentials, download them through `eas
 credentials` for these secret files, or adapt the step to decode
 `eas.job.secrets.buildCredentials`: iOS uses the chosen target's
 `distributionCertificate.dataBase64` (base64), its `password`, and
 `provisioningProfileBase64`; Android uses `keystore.dataBase64`,
-`keystorePassword`, `keyAlias` and `keyPassword`. When using EAS-managed
+`keystorePassword`, `keyAlias` and `keyPassword`. When using Expo-managed
 job credentials, remove `withoutCredentials`. Select the intended iOS
 target explicitly when there are several. Do not use
 `eas/configure_ios_credentials`: it expects an Xcode project. Exact signs
@@ -5083,7 +5086,7 @@ policy; a server must keep alerts available for the app to reconcile.
 `getExpoPushTokenAsync(subscription, manifest, options)` from
 `@exact/push/expo` exchanges the subscription's token through Expo's service:
 `android.token` as an FCM token, or `apple.deviceToken` as an APNs one. Pass the
-app's imported `app.json`: `extra.eas.projectId` names its EAS project. The
+app's imported `app.json`: `extra.eas.projectId` names its Expo project. The
 subscription's `appId` supplies the installed package or bundle id, with the
 selected variant's suffix and, on Android, its normalization.
 
@@ -5112,7 +5115,7 @@ includes the handler, channel and backend send.
 
 ### Expo push on iOS and iPadOS
 
-The app needs no Firebase file. Give the EAS project an Apple Push
+The app needs no Firebase file. Give the Expo project an Apple Push
 Notifications service key with `eas credentials`, as
 [Expo's setup guide](https://docs.expo.dev/push-notifications/push-notifications-setup/#get-credentials-for-development-builds)
 describes. The Contract is the Android example's below, without the `push`
@@ -6992,8 +6995,9 @@ one `image.png`. Read files as any `doc:` path, under `fs.read doc:/`;
 not as path text in the field; a drag of plain text over a field is the
 field's unless the field declares `drop`, and on Windows, where a field takes
 no drag, it lands on the `drop` above. An app can show an overlay at
-`dragenter`; the `drop` action clears it when the drop lands, and
-`dragleave` otherwise ([grammar](contract-grammar.md#pointer)). `dragover`
+`dragenter` and clear it on `drop` or `dragleave`. On both web targets, an
+ancestor also hears `dragleave` when a nested zone takes the drop
+([grammar](contract-grammar.md#pointer)). `dragover`
 tells a node where the drag is, at most once a frame, for a line where a drop
 would land; it decides nothing. A dropped
 file is lent, not given: an app copies an attachment it keeps into
@@ -7157,6 +7161,21 @@ returns clipboard items. Inspect `item.types` and call
 `await item.getType("image/png")` returns a temporary `app:/tmp/` PNG path. The host sanitizes each image within
 the 64 MiB and 64-million-pixel bounds. File access uses the app's ordinary
 file grants.
+
+On macOS and iOS, foreground data code can declare `clipboard.probe` to
+use `await has(type)` and `await changeCount()` without a press or a
+system paste alert. `has("text/plain")` checks for a representation that
+conforms to plain text. `has("image/png")` checks for PNG, TIFF or any
+other image type that ImageIO can decode for `read()`. Both checks use
+the formats advertised by individual pasteboard items.
+Other MIME types return false on Apple, including HTML and a URL with no
+plain-text representation.
+A later read can still fail if the pasteboard changes, access is refused,
+or the data cannot be decoded or exceeds the read limits.
+`changeCount()` returns an opaque string. Compare two values from the
+same session for equality only. Under the agent both methods use the
+session pasteboard by default. On other targets both reject
+`NotSupportedError`.
 
 On macOS, iOS and the web, a clipboard item can carry formatted text.
 Supply the plain-text alternative explicitly when writing for both rich and
@@ -7786,11 +7805,15 @@ rebuilds faster. It carries a custom section, `exact.dev-module`, and a producti
 it: give `--data` or `--plan` a build made without `--dev`.
 
 The crate sits beside app.json and joins the workspace exact2 generates: its `Cargo.toml` sets
-`package.workspace = "../.exact/shells"` and takes exact2's crates as workspace dependencies
-(`exact-runner.workspace = true`; `contract.workspace = true` for a build script). Any other crate of
-exact2's is taken the same way (`exact-canvas.workspace = true`), never by a path through
-`.exact/checkout`: the workspace names exact2 by its real path, and a second path to the same crate is a
-second package to Cargo, so a build refuses one and `bun exact.mjs update` rewrites it. The host crates are
+`package.workspace = "../.exact/shells"` and takes any crate of exact2 by `<name>.workspace = true`
+(`exact-runner.workspace = true`, `contract.workspace = true` for a build script, or
+`exact-data.workspace = true` for storage and `crypto::random_bytes`); the generated
+`.exact/shells/Cargo.toml` declares each exact2 crate a member takes this way under
+`[workspace.dependencies]`. Do not name an exact2 crate by path: a relative path depends on where the
+checkout sits, and a path through `.exact/checkout` is refused because the generated workspace names
+exact2 by its real path (`names exact2's <name> through the app's .exact/checkout link, a second copy
+of the one the generated workspace names; take it from that workspace: <name>.workspace = true`;
+`bun exact.mjs update` rewrites it). The host crates are
 generated under `.exact/shells/` and link it; without `app.ts` they link no JavaScript engine. With
 `app.ts` beside it the two compose: Rust answers the sources the crate lists in `pub const RUST_SOURCES:
 &[&str]`, TypeScript the rest. `exact new <path> --rust` writes such an app: `data/`, whose type answers
@@ -8053,7 +8076,9 @@ that names no scratch store: there `response` is an error, and the source
 answers as if nothing were kept. `--storage <name>` gives a drive a store kept
 between native drives (`--reset-storage` empties it); on the web the next drive
 keeps it with `--keep-storage`. An authored test gets an empty one, and its `reload` restarts
-on it. A game's data crate takes these crates from the SDK
+on it. An app's data crate takes `exact-data` from its generated workspace
+(`exact-data.workspace = true`) and adds `serde_json = "1"` (which resolves
+against exact2's lock); a game's data crate takes both from the SDK
 (`exact-data.workspace = true`, `serde_json.workspace = true`).
 
 Best times, one row a level, decided in SQL. This is the platformer's source

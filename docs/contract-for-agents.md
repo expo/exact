@@ -164,10 +164,11 @@ From the Exact checkout, build the frame with
 and serve the output directory. The app supplies the design, theme and declared
 data sources. A frame that needs navigation declares its own routes.
 
-Use `build --json` before and after the edit. It returns one JSON array with all
-independent diagnostics it can collect, capped at 20; success is `[]`. It is the
-whole output: stderr stays empty (but for a note while the compiler first
-builds), and `bun exact.mjs contract build`
+Use `build --json` before and after the edit. It returns one JSON array with the
+compiler's errors and every unaccepted warning.
+An empty array means there were no diagnostics. Text builds show the first 20
+ranked warnings and report how many were left out. With `--json`, stderr stays
+empty apart from a note if the compiler itself needs to build. The app launcher
 appends `app.ts`'s type errors (`typescript-TS2322`, …) to the same array. Keep the
 exit status: 0 success, 1 compilation/I/O failure, 2 invalid invocation. Read all
 diagnostics, including related locations, before making the next repair. Each has
@@ -3644,7 +3645,12 @@ usual. Keep a picked photo by copying it to
 
 An `image` hears HTML `<img>`'s two events, once per source, on every host: `load=` when the picture
 is ready (no payload), and `error=` when it does not
-load, with a `message` that says why (`error=failed` runs `action failed(message:
+load. On the native hosts a picture under `display: none` is not decoded: it
+fires `load` once its bytes are there and its natural size is read, so one kept hidden until its `load`
+still shows, and if its decode then fails where it shows it is left empty with nothing more fired; a package's
+picture is the exception, waiting without asking its implementation until it shows and firing `load` when it
+is drawn. A new source that fails for good leaves the picture empty, not showing the one before it (LLP 1145 D5).
+The `error` comes with a `message` that says why (`error=failed` runs `action failed(message:
 string)`; `error=failed("icon")` passes `"icon"` before it). Natively the
 message is the reason (`HTTP 404`, `Could not connect to the server.`, `not an image
 format this host decodes`), and a link it quotes has no query; the browser gives none, so the web says `the image did
@@ -5937,8 +5943,9 @@ regional format the platform's own formatters use: macOS and iOS's Region, so En
 with a Korean region is `en-US` and `en-KR`, with the hour cycle the user forces as
 `-u-hc-h23` or `-u-hc-h12`, so `Intl.DateTimeFormat(time.formatLocale)` writes the time in
 the device's 12- or 24-hour cycle; Android's locale with that hour cycle; `locale` where a host keeps none apart),
-`timeZone` (IANA), `resolvedLocale` (the language of
-the string table the app shows, `""` with no tables) and `seed` (a whole number
+`timeZone` (IANA), `resolvedLocale` (the language of the strings table the app shows,
+`""` with no tables; for the page's own language with or without tables, read
+`exactPage().lang`) and `seed` (a whole number
 below 2^32, drawn once per launch, so `%` and `>>> 0` take all of it; mix a round
 into it in 32-bit steps, as the [random recipe](recipes/random-and-shuffle.md) does). A read does not itself schedule a future render, and a
 derive that reads `performanceNow()` is not read again as time passes, and when it is read
@@ -7008,6 +7015,15 @@ focus is scrolled into view above them, unless it is there already.
 on macOS, desktop Linux and Windows. On a native host it changes in
 the commit that shrinks the viewport, so `height + keyboardHeight` holds still
 while the keys move; on the web the sum moves with the keys.
+To run work once the keys come to rest without subscribing to every frame of `exactViewport()`,
+bind `keyboardgeometrychange` on the root `main`. Its action may take
+`KeyboardGeometryEvent(height: number)` — the committed overlap `exactViewport().keyboardHeight`
+now holds, delivered after the geometry commit so both agree. It fires on iOS and Android API 31+
+when the resting overlap changes, and on the web when the overlap changes; keep fallback paths
+because a person can type before keys rest, keys may already be up, and desktop hosts emit none.
+A drive can synthesize an overlap with `keyboard height <points>` / `keyboard height clear` or
+wait for rest on iOS Simulator and Android API 31+ with `await keyboard overlap` /
+`await keyboard no overlap`.
 With a hardware keyboard iOS still shows a short bar of its own, and this is
 its height: a row of the app's own on the keys that suits only a software keyboard
 tests a height (`when viewport.keyboardHeight >= 120`). A `row role="toolbar"
@@ -7093,7 +7109,14 @@ on an Android phone therefore reports `web`.
 `canOpenFiles`, `name` (the window's name: `main` in the app's first window on
 every host, a link's `target` in the window it opened, empty in a `_blank` one;
 every window runs the root's tasks, so `task t when page.name == "main"` runs
-once however many are open), and `hasFocus` (`document.hasFocus()`: the app's window has the
+once however many are open), `lang` (the page's language: the resolved strings
+table's tag when the app has strings tables, else `app.json`'s `lang`, defaulting to
+`"en"`; unlike `exactTime().resolvedLocale`, which is `""` without tables), `dir`
+(`"ltr"` or `"rtl"`, the page's writing direction — declare `dir: string` or
+`dir: enum<"ltr", "rtl">`; follows the platform's process direction where fixed at
+launch, such as macOS, else the resolved strings table's script direction, else
+`"ltr"`; `lang` follows `setLocale` and host locale reports, and `dir` follows them
+wherever the host does not fix process direction), and `hasFocus` (`document.hasFocus()`: the app's window has the
 system's focus; false while another app or window is in front, so an app can
 choose an in-window message over a system notification), `persisted` and
 `restores` (the back/forward cache: `persisted` is true while the page is put
@@ -8109,9 +8132,9 @@ wait with `clock until state <path> == <literal> within <ms>`: real time with th
 until it equals the literal; a miss fails naming the last value. The literal is JSON, compared whole: a string
 in double quotes, a number, true, false, null or a list of those (`== "READY"`, `== []`, `== ["a", 1]`); the parser refuses
 anything else.
-`clock settle` also runs the clock to where the last running finite, unpaused
-transition or animation ends, firing the timers due on the way, so a test on a timer's grid moves with it,
-and on past a task due a commit later (`after(1, …)`, which an input or an answer armed) until none is.
+`clock settle` can advance virtual time for running finite, unpaused transitions
+and animations, firing timers due on the way. It can also advance to a task
+due within 1 ms, including one armed at mount (`after(1, …)`).
 `clock data` takes clock ownership, including after `--timing platform`: it freezes
 platform timing at the current instant and leaves the clock held after the reply.
 It lands data without moving that clock: the data module's activation and
@@ -8307,7 +8330,12 @@ A test whose text depends on the date names its `epoch`; without one it runs at
 the driver's 2026-01-01 UTC. A drive or test whose app talks to a live backend
 (`snapback4 dev` runs on real time) says `--epoch now` or `epoch now`: the
 machine's clock, read once at launch, from which `clock` moves the date as
-before, so the app's dates agree with the server's but differ run to run. The steps are `tap "id" [hover|dblclick|contextmenu]`,
+before, so the app's dates agree with the server's but differ run to run.
+A test can finish `tap "id" [dblclick|contextmenu]` with `at <x> <y>`, as in
+`tap "paragraph" contextmenu at 40 30`. The offsets are CSS pixels from the
+target's top-left corner. Use numbers such as `0.05`. The parser accepts a
+leading minus, and the agent reports its own refusal if the point is outside
+the box or covered. Other steps include `tap "id" hover`,
 `tap "id" modifiers "Shift+Meta"` (a press with keys held),
 `tap "list" into "key"` (a virtualized list's row brought into view by its key,
 so the next step can tap a row outside the rendered window),
@@ -8319,8 +8347,8 @@ drag of 120 points from the target's middle or `at`; iOS, where a test file take
 touches for it),
 `tap "id" drag dx dy [from x y] [mouse] [press ms] [over ms] [hold ms] [into keyboard] [during "op" …]`
 (a finger, `pointerType` touch, where the carrier has one, unless `mouse` names the left button; `during`
-is last: quoted reads or `clock` while that contact is down, after the move and
-before the hold; `press` and `hold` advance the virtual clock, except under
+is last: quoted reads, `clock`, or — on a leg that moves — single-reply `expect state`, `expect tree` or
+`expect text` checked once in order against each waypoint's recorded reply after the drag lifts; `press` and `hold` advance the virtual clock, except under
 `--timing platform`, and `over` does not, so on the virtual clock a GPU surface's
 samples of one move share its time, `at_ms`: give them times with `--timing platform`,
 or with a contact's phases, each hold before the step it times, as `tap sky down`,
@@ -8392,15 +8420,12 @@ A failed expect names any resource that
 failed, and why; with no input before it, the requests still in flight (the boot's
 own, or what a `clock +N` left on real time). An input step ends with what it settled: an answer the data
 module gave in the input's turn, and its mutation's `then`, are there for the
-next step. Otherwise the clock stands still between steps: a reply on real time
-(a store's, the network's) or a transition an input started lands at a `clock`
-step, so `clock settle` before the `expect` that depends on it. Storage work that
-has answered by the end of a web input may still be pending on iOS, macOS or
-Linux: before a later step depends on its reply or its mutation's `then`, use
-`clock data` (or `clock settle`, if motion should finish too). A timer
-(`after`, `every(ms)`) fires when the clock reaches or passes its time: `clock
-settle` fires it only if it reaches it while advancing to a motion's end, so
-move to it with `clock +N` (a `task … after(1, restore)` needs `clock +1`).
+next step. Storage work that has answered by the end of a web input may still
+be pending on iOS, macOS or Linux. Use `clock data` to land pending replies and
+run their `then` actions at the current virtual time. Use `clock settle` before
+an `expect` that depends on motion having settled. It can also advance to a task
+due within 1 ms, even if the task was armed at mount and no motion is running.
+Use `clock +N` to advance to a timer's due time directly.
 `type "id" key "Name"`
 focuses the target if it takes the focus (else leaves the focus where it is)
 and presses the key as a keyboard would on every host: its `key` handlers,

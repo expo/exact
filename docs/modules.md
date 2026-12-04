@@ -91,6 +91,8 @@ recipe when one exists.
 | `@exact/geofencing` | Regions the platform watches while the app is closed, with an event when the device enters or leaves one. |
 | `@exact/maps` | The `exact-map` view: MapKit on Apple, the Maps SDK on Android, and the app's raster tiles on the web. A `MapMarker` can carry a `badge` (a text pill with `label`, `backgroundColor`, `color`, `borderColor` and `selected` colours) and a `zIndex` that orders markers. |
 
+On the web, an `exact-map` with `position="static"` places its surface against the nearest positioned ancestor, so use `position="relative"` to keep the surface inside the map while keeping the map in normal flow.
+
 ## Camera, media, and speech
 
 | Module | What it does |
@@ -130,7 +132,7 @@ recipe when one exists.
 | `@exact/contacts` | The person's contacts, from the system's picker or the address book. |
 | `@exact/calendar` | The person's calendars: add an event in the system's editor, or read and write events. |
 | `@exact/compose` | The system's mail and message composers, filled in for the person to send. |
-| `@exact/clipboard` | The clipboard: read text and images, and write an image with its text. |
+| `@exact/clipboard` | Read and write clipboard text and images. On macOS and iOS, check for pasteable types and clipboard changes without reading the contents. |
 
 ## The Home Screen and system search
 

@@ -88,6 +88,7 @@ final class NodeAside {
     package var fitContentHeight: CGFloat?
     var image: UIImage?
     var raster: (any ImageLease)?
+    package var displayedSource: String?
     package var imageLayer: CALayer?
     package var imageSource: String?
     package var loadGeneration = 0
@@ -112,6 +113,8 @@ final class NodePaintExtras {
     var shadowCaster: ShadowCaster?
     /// Inset `box-shadow`s (LLP 1077 D4).
     var insetCaster: InsetShadowCaster?
+    /// Whether this node owns an attached SVG scene root (`SvgLink.rootName`).
+    var hasSvgScene = false
 }
 
 final class NodeExtras {
@@ -290,7 +293,7 @@ final class NodeExtras {
     var navigationPaint = NavigationPaintRole.sibling
     var edgeInteraction: AnyObject?
     var scrollportHolder: ScrollportHolder?
-    var scrollWritten: String?
+    var scrollWritten: UInt8?
     /// A hatched node whose hatch undoes its own additions: its row may be
     /// reused (LLP 1075.003.000.000 §8).
     var hatchReusable = false
@@ -358,6 +361,7 @@ extension NodeView {
         get { aside?.raster }
         set {
             if newValue != nil || aside != nil { asideMade.raster = newValue }
+            if newValue == nil { aside?.displayedSource = nil; presenter?.session?.rasters?.rasterCleared(id) }
             if newValue == nil, let l = imageLayer { l.removeFromSuperlayer(); imageLayer = nil }
             // An extension's mirror shows the picture as well (`placeMirror`)
             if newValue == nil { (boxExtension?.view as? ExtensionView)?.dropPicture() }
@@ -369,6 +373,7 @@ extension NodeView {
     /// An image's pixels as a sublayer's contents (`applyImageLayer`).
     package var imageLayer: CALayer? { get { aside?.imageLayer } set { if newValue != nil || aside != nil { asideMade.imageLayer = newValue } } }
     package var imageSource: String? { get { aside?.imageSource } set { if newValue != nil || aside != nil { asideMade.imageSource = newValue } } }
+    package var displayedSource: String? { get { aside?.displayedSource } set { if newValue != nil || aside != nil { asideMade.displayedSource = newValue } } }
     package var loadGeneration: Int { get { aside?.loadGeneration ?? 0 } set { if newValue != 0 || aside != nil { asideMade.loadGeneration = newValue } } }
     var paintGhosts: Int { get { aside?.paintGhosts ?? 0 } set { if newValue != 0 || aside != nil { asideMade.paintGhosts = newValue } } }
     var ghostParent: NodeView? { get { aside?.ghostParent } set { if newValue != nil || aside != nil { asideMade.ghostParent = newValue } } }
@@ -403,6 +408,7 @@ extension NodeView {
     var aimedGradient: AimedGradient? { get { paintExtras?.aimedGradient } set { if newValue != nil || paintExtras != nil { paintMore.aimedGradient = newValue } } }
     var shadowCaster: ShadowCaster? { get { paintExtras?.shadowCaster } set { if newValue != nil || paintExtras != nil { paintMore.shadowCaster = newValue } } }
     var insetCaster: InsetShadowCaster? { get { paintExtras?.insetCaster } set { if newValue != nil || paintExtras != nil { paintMore.insetCaster = newValue } } }
+    package var hasSvgScene: Bool { get { paintExtras?.hasSvgScene ?? false } set { if newValue || paintExtras != nil { paintMore.hasSvgScene = newValue } } }
     package var clipBox: PlainView? { get { extras?.clipBox } set { if newValue != nil || extras != nil { more.clipBox = newValue } } }
     var layoutOffset: CGPoint { get { extras?.layoutOffset ?? .zero } set { if newValue != .zero || extras != nil { more.layoutOffset = newValue } } }
     package var stickyOffset: CGPoint { get { extras?.stickyOffset ?? .zero } set { if newValue != .zero || extras != nil { more.stickyOffset = newValue } } }
@@ -600,7 +606,7 @@ extension NodeView {
         presenter.scrollAskCount &+= 1
         more.lastScrollAsk = presenter.scrollAskCount
     }
-    var scrollWritten: String? { get { extras?.scrollWritten } set { if newValue != nil || extras != nil { more.scrollWritten = newValue } } }
+    var scrollWritten: UInt8? { get { extras?.scrollWritten } set { if newValue != nil || extras != nil { more.scrollWritten = newValue } } }
     package var hatchReusable: Bool { get { extras?.hatchReusable ?? false } set { if newValue || extras != nil { more.hatchReusable = newValue } } }
     package var navigationPaint: NavigationPaintRole { get { extras?.navigationPaint ?? .sibling } set { if newValue != .sibling || extras != nil { more.navigationPaint = newValue } } }
     /// Where CSS's `scrollTop` 0 is in UIKit's offsets: past the scroller's
@@ -703,11 +709,13 @@ extension NodeView {
         let o = scrollOutset, sides = reachGiven ? .zero : (sv as? GroupedScroller)?.ownSides ?? .zero
         return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left - sides.left, bottom: -o.bottom, right: -o.right - sides.right))
     }
-    /// Native padding and footer space are content, unlike a bar or keyboard.
+    /// Native padding, footer space, and D14's temporary reveal room (`pinnedRoom`) are content-only,
+    /// moving the scroll range without shrinking the scrollport (LLP 1123, "The writer").
     package func scrollPortInsets(_ sv: UIScrollView) -> UIEdgeInsets {
         let inset = sv.adjustedContentInset, content = extras?.nativeScrollContentInsets ?? .zero
+        let room = extras?.pinnedRoom ?? 0
         return UIEdgeInsets(top: inset.top - content.top, left: inset.left - content.left,
-                            bottom: inset.bottom - content.bottom, right: inset.right - content.right)
+                            bottom: inset.bottom - content.bottom - room, right: inset.right - content.right)
     }
     /// Its scrollport in `sv`'s bounds: `sv` less those insets, empty where they overlap (CSS's `clientWidth` and
     /// `clientHeight` never go below zero).
