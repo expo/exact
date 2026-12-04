@@ -2738,6 +2738,8 @@ last twenty with their `door`:
   `person-required`.
 - `value` is what `returns` reads (null when refused), and `message` a
   sentence for the caller. The record adds `cancelled`.
+  A faced tool's `returns` is a string, number or bool, else
+  `intents-face-type`; a face that names only `mcp` may return any type.
 
 A refresh does not make a call `busy`: `returns` and `fails when` read a
 resource's standing value (its last answer, its placeholder, a family's
