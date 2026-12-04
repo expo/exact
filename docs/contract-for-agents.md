@@ -6227,7 +6227,9 @@ alone.
 `key` is the DOM's keydown and `keyup` its keyup; an action that takes it hears
 a `KeyboardEvent` (`metaKey`, `code`, `repeat`, `isComposing`, …). An Enter or
 Escape handler at a field skips `e.isComposing`, as web code does: on the web
-the Enter that picks an input method's candidate arrives composing. Track a held modifier as a
+the Enter that picks an input method's candidate arrives composing. On the web an Escape
+that an input method sends while it composes text in a sheet's field cancels the
+composition and leaves the sheet open. Track a held modifier as a
 page does: set it from the event on every keydown and keyup, and forget it when
 the window loses the focus, since a key let go in another app sends no keyup
 (the page's `window` `blur`). `exactPage().hasFocus` turning false gates the task
