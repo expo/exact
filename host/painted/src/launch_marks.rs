@@ -101,6 +101,8 @@ pub struct LaunchMarks {
     ready_at: Option<f64>,
     trace: Vec<String>,
     reported: bool,
+    /// When [`Self::take_done`] first answered true.
+    reported_at: Option<f64>,
 }
 
 impl LaunchMarks {
@@ -228,6 +230,9 @@ impl LaunchMarks {
     pub fn take_done(&mut self) -> bool {
         let fresh = self.outcome.is_some() && !self.reported;
         self.reported |= fresh;
+        if fresh {
+            self.reported_at = Some(boottime());
+        }
         fresh
     }
 
@@ -265,6 +270,8 @@ impl LaunchMarks {
                 ("present", self.present),
                 ("activated", self.activated),
                 ("interactive", self.interactive),
+                // When it was first taken, so a reader can place each mark in wall time.
+                ("reported", self.reported_at),
             ] {
                 if let Some(at) = at {
                     marks.insert(name.into(), json!(((at - p) * 10_000.0).round() / 10.0));
@@ -330,6 +337,10 @@ mod tests {
         }
         assert_eq!(marks.report()["tti"], "settled");
         assert!(marks.take_done());
+        assert!(
+            marks.reported_at >= marks.interactive,
+            "`reported` is when TTI was taken"
+        );
         assert!(!marks.take_done());
         assert_eq!(marks.timeout_ms(), None);
 
