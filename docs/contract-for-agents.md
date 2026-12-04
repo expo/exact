@@ -3637,7 +3637,12 @@ usual. Keep a picked photo by copying it to
 
 An `image` hears HTML `<img>`'s two events, once per source, on every host: `load=` when the picture
 is ready (no payload), and `error=` when it does not
-load, with a `message` that says why (`error=failed` runs `action failed(message:
+load. On the native hosts a picture under `display: none` is not decoded: it
+fires `load` once its bytes are there and its natural size is read, so one kept hidden until its `load`
+still shows, and if its decode then fails where it shows it is left empty with nothing more fired; a package's
+picture is the exception, waiting without asking its implementation until it shows and firing `load` when it
+is drawn. A new source that fails for good leaves the picture empty, not showing the one before it (LLP 1145 D5).
+The `error` comes with a `message` that says why (`error=failed` runs `action failed(message:
 string)`; `error=failed("icon")` passes `"icon"` before it). Natively the
 message is the reason (`HTTP 404`, `Could not connect to the server.`, `not an image
 format this host decodes`), and a link it quotes has no query; the browser gives none, so the web says `the image did
@@ -7001,6 +7006,15 @@ focus is scrolled into view above them, unless it is there already.
 on macOS, desktop Linux and Windows. On a native host it changes in
 the commit that shrinks the viewport, so `height + keyboardHeight` holds still
 while the keys move; on the web the sum moves with the keys.
+To run work once the keys come to rest without subscribing to every frame of `exactViewport()`,
+bind `keyboardgeometrychange` on the root `main`. Its action may take
+`KeyboardGeometryEvent(height: number)` — the committed overlap `exactViewport().keyboardHeight`
+now holds, delivered after the geometry commit so both agree. It fires on iOS and Android API 31+
+when the resting overlap changes, and on the web when the overlap changes; keep fallback paths
+because a person can type before keys rest, keys may already be up, and desktop hosts emit none.
+A drive can synthesize an overlap with `keyboard height <points>` / `keyboard height clear` or
+wait for rest on iOS Simulator and Android API 31+ with `await keyboard overlap` /
+`await keyboard no overlap`.
 With a hardware keyboard iOS still shows a short bar of its own, and this is
 its height: a row of the app's own on the keys that suits only a software keyboard
 tests a height (`when viewport.keyboardHeight >= 120`). A `row role="toolbar"
