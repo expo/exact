@@ -3674,7 +3674,9 @@ HDR and metadata where the host can and says what it wrote
 streams the file from disk as it sends (under `fs.read`, with no size bound except 64 MiB on the
 web for a file the app wrote itself), so a 2 MB photo never passes through the answer's 100 ms step
 and a long video costs no memory; a missing or denied file rejects the fetch, naming why. To show an
-upload's percentage while the person goes on, make it a resource's stream with `exactUploadProgress: true`:
+upload's percentage while the person goes on, make it a resource's stream with `exactUploadProgress: true`
+(the body goes in `init`, as `body` or `exactBodyFrom`: a stream refuses a `Request` that
+carries its own body, because that body is a ReadableStream):
 its mapper gets `progress` (`loaded` of `total` bytes sent), then `load` with the reply's `status`, and no
 answer waits for it. It is asked once for its arguments while the app runs, across a reload too, though not the
 web JS target's development reload (a refresh or store write never sends it again, and one cut off after it began
