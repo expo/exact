@@ -3049,6 +3049,9 @@ refreshing stretches instead, and an empty list or one shorter than its box stil
 
 A scroller's `border-radius` clips its content on iOS and macOS as it does on the
 web: at the padding edge, whose corners are the box's less the borders beside them.
+The painted hosts (Linux, Windows, Android) clip the same way, so a child never
+covers the border. On them a picture or a 2D canvas's bitmap in a rounded bordered
+box also ends at the border's inner curve.
 A translucent border shows the box's background under it and none of the content,
 and the scroll indicators stay inside the border. No wrapper with `overflow="hidden"`
 is needed.
