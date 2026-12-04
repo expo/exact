@@ -40,7 +40,7 @@ impl Walk<'_, '_> {
             native_passes: std::mem::take(&mut self.native_passes),
             discard_players: self.discard_players,
             inherited: None,
-            in_recolored_layer: self.in_recolored_layer,
+            no_two_fill: self.no_two_fill,
             sampled_filter: None,
             sampled_clip: None,
         }

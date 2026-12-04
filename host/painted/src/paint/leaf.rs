@@ -31,7 +31,6 @@ impl Painter {
         if node.node_type != NodeType::View
             || node.child_nodes().len() != 0
             || !node.props.is_empty()
-            || walk.in_recolored_layer
             || walk.hit_space.is_some()
             || walk.scrollbar_cover
             || walk.scene.focus == Some(node.id)
@@ -116,7 +115,8 @@ impl Painter {
         let widths = s.border_widths();
         let has_border = widths != [0.0; 4];
         let border_colors = if has_border {
-            if bg[3] != 255
+            if walk.no_two_fill
+                || bg[3] != 255
                 || !widths.iter().all(|&w| w > 0.0)
                 || [
                     s.border_style_top,
@@ -214,17 +214,18 @@ impl Painter {
             None
         };
 
-        // Sample dynamic filter/clip callbacks last, caching any result on
-        // `walk` so the general walk never invokes the closures twice on fallback.
-        let sampled_filter = (walk.scene.filters)(node.id);
-        if sampled_filter.is_some() {
-            walk.sampled_filter = Some((node.id, sampled_filter));
-            return false;
-        }
+        // Sample dynamic clip/filter callbacks last in the same order as the
+        // general walk, caching any result on `walk` so fallback never invokes
+        // the closures twice.
         let sampled_clip = (walk.scene.clips)(node.id);
         if sampled_clip.is_some() {
-            walk.sampled_filter = Some((node.id, None));
             walk.sampled_clip = Some((node.id, sampled_clip));
+            return false;
+        }
+        let sampled_filter = (walk.scene.filters)(node.id);
+        if sampled_filter.is_some() {
+            walk.sampled_clip = Some((node.id, None));
+            walk.sampled_filter = Some((node.id, sampled_filter));
             return false;
         }
 
@@ -530,11 +531,13 @@ component App
 component App
   view
     view width=160 height=160 position="relative" background-color="#ffffff"
-      view position="absolute" left=4.5 top=4 width=32 height=20 background-color="#0000ff" border-left-width=4 border-style="solid" border-color="#ff0000"
-      view position="absolute" left=50 top=4 width=40 height=40 background-color="#ffffff" border-width=4 border-style="inset" border-color="#808080"
+      view position="absolute" left=4.5 top=4 width=32 height=20 box-sizing="border-box" background-color="#0000ff" border-top-width=0 border-right-width=0 border-bottom-width=0 border-left-width=4 border-style="solid" border-color="#ff0000"
+      view position="absolute" left=50 top=4 width=40 height=40 box-sizing="border-box" background-color="#ffffff" border-width=4 border-style="inset" border-color="#808080"
       view position="absolute" left=100 top=4 width=40 height=40 background-color="#00aa00"
       view position="absolute" left=8 top=60 width=40 height=40 padding=20 background-clip="content-box"
         view position="absolute" left=0 top=0 width=16 height=16 background-color="#336699" border-width=8 border-style="solid" border-color="#ff0000"
+      view position="absolute" left=60 top=60 width=40 height=40 clip-path="polygon(0 0, 40px 0, 0 40px)"
+        view position="absolute" left=0 top=0 width=40 height=40 box-sizing="border-box" background-color="#0000ff" border-width=4 border-style="solid" border-color="#ff0000"
 "##;
         let (p, error) = Presenter::boot_with(
             &crate::test_plan(source),
@@ -554,10 +557,14 @@ component App
         let clipped_leaf = kids.next().unwrap();
         let recolor_parent = kids.next().unwrap();
         let recolor_child = recolor_parent.child_nodes().next().unwrap();
+        let triangle_parent = kids.next().unwrap();
+        let triangle_leaf = triangle_parent.child_nodes().next().unwrap();
         assert!(one_side_leaf.props.is_empty());
+        assert_eq!(one_side_leaf.style.border_widths(), [0.0, 0.0, 0.0, 4.0]);
         assert!(inset_leaf.props.is_empty());
         assert!(clipped_leaf.props.is_empty());
         assert!(recolor_child.props.is_empty());
+        assert!(triangle_leaf.props.is_empty());
 
         let roots = k.roots();
         let scaled = Default::default();
@@ -618,14 +625,17 @@ component App
             right_edge.0, right_edge.1,
             "unbordered right edge must blend blue over white without red border bleed: {right_edge:?}"
         );
-        assert!(right_edge.2 > right_edge.0);
+        assert!(
+            right_edge.0 > 100 && right_edge.0 < 155 && right_edge.2 == 255,
+            "expected half-covered blue over white at (36, 14), got {right_edge:?}"
+        );
 
         // 2. Prop-less `inset` border leaf keeps dark top-left / light bottom-right shading.
         let inset_top = px(70, 5);
         let inset_bottom = px(70, 42);
         assert!(
-            inset_top.0 < 0x60 && inset_bottom.0 > 0xa0,
-            "inset border must shade top dark ({inset_top:?}) and bottom light ({inset_bottom:?})"
+            inset_top.0 < 0x60 && inset_bottom.0 > 0xa0 && inset_bottom.0 < 0xf0,
+            "inset border must shade top dark ({inset_top:?}) and bottom light grey ({inset_bottom:?})"
         );
 
         // 3. One-shot clip callback on prop-less leaf is invoked once and still clips output.
@@ -637,7 +647,33 @@ component App
             "area outside 8x8 clip must remain white"
         );
 
-        // 4. Inside a parent LOWER_COLOR layer whose own background has zero area,
+        // 4. Diagonal clip-path ancestor over a 4-sided bordered leaf must not
+        // bleed border color into the antialiased clip edge (fast path or general walk).
+        let tri_diag = px(60 + 19, 60 + 20);
+        assert_eq!(
+            tri_diag.0, tri_diag.1,
+            "diagonal clip edge must blend blue over white without red border bleed: {tri_diag:?}"
+        );
+        assert!(
+            tri_diag.2 > tri_diag.0,
+            "expected blue blend at diagonal clip edge: {tri_diag:?}"
+        );
+        DISABLE_FAST_PATH.with(|c| c.set(true));
+        let general_frame = painter.paint(&scene, (160.0, 160.0)).unwrap();
+        DISABLE_FAST_PATH.with(|c| c.set(false));
+        let gen_tri = general_frame.pixmap.pixel(60 + 19, 60 + 20).unwrap();
+        assert_eq!(
+            (
+                gen_tri.red(),
+                gen_tri.green(),
+                gen_tri.blue(),
+                gen_tri.alpha()
+            ),
+            tri_diag,
+            "general walk and fast path must agree on clipped bordered leaf"
+        );
+
+        // 5. Inside a parent LOWER_COLOR layer whose own background has zero area,
         // a prop-less bordered child keeps background-first RRECT order.
         let parent_id = recolor_parent.id;
         let presented = |id: ViewId| {
@@ -702,6 +738,89 @@ component App
             first_rrect_color,
             Some(0xff33_6699),
             "child inside parent LOWER_COLOR layer must not emit border-first RRECT"
+        );
+    }
+
+    #[test]
+    fn retained_tape_recording_keeps_background_first_rrect_order() {
+        use crate::paint::backend::Backend;
+
+        let tape_source = r##"
+component App
+  view
+    view width=40 height=40 box-sizing="border-box" background-color="#336699" border-width=4 border-style="solid" border-color="#ff0000"
+"##;
+        let (tp, terror) = Presenter::boot_with(
+            &crate::test_plan(tape_source),
+            (),
+            (40., 40.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(terror.is_none(), "{terror:?}");
+        let tk = tp.host().kernel();
+        let troots = tk.roots();
+        let scaled = Default::default();
+        let scroll = BTreeMap::new();
+        let images = BTreeMap::new();
+        let controls = BTreeMap::new();
+        let chosen = BTreeMap::new();
+        let tscene = Scene {
+            kernel: tk,
+            roots: &troots,
+            hidden: &|_| false,
+            presented: &|_| Presented::IDENTITY,
+            scaled_presented: &scaled,
+            paths: &|_| None,
+            filters: &|_| None,
+            clips: &|_| None,
+            scroll: &scroll,
+            page: (0., 0.),
+            images: &images,
+            focus: None,
+            selection: None,
+            caret_upstream: false,
+            pointer: None,
+            controls: &controls,
+            chosen: &chosen,
+            menu: None,
+        };
+        let mut tpainter = Painter::new(
+            tp.text().clone(),
+            1.0,
+            Box::new(crate::raster::Raster::transparent()),
+        );
+        let tape = tpainter.record_layer(|painter| {
+            let _ = painter.paint(&tscene, (40.0, 40.0));
+        });
+        crate::canvas::FINISHED.with(|f| *f.borrow_mut() = None);
+        let mut rec = crate::canvas::Recorder::new();
+        let text_engine = tp.text().clone();
+        rec.begin(40.0, 40.0, 1.0);
+        tape.replay(
+            &mut rec,
+            &mut text_engine.borrow_mut(),
+            super::Transform::identity(),
+        );
+        let _ = rec.finish();
+        let tape_ops = crate::canvas::FINISHED
+            .with(|f| f.borrow_mut().take())
+            .expect("replayed tape ops");
+        let mut ti = 0;
+        let mut tape_first_rrect = None;
+        while ti < tape_ops.len() {
+            if tape_ops[ti] == crate::canvas::RRECT {
+                tape_first_rrect = Some(tape_ops[ti + 1]);
+                break;
+            }
+            ti = crate::canvas::stream::end(&tape_ops, ti).expect("valid tape op");
+        }
+        assert_eq!(
+            tape_first_rrect,
+            Some(0xff33_6699),
+            "retained Tape recording must keep background-first RRECT order for later recolor replay"
         );
     }
 }
