@@ -1547,7 +1547,9 @@ a general async workflow or a per-reply event log.
 A long poll (`/changes?since=…&wait=…`) is a stream too: add
 `exactLongPoll: { cursor: 'since', from: 'seq' }` beside `exactStream`, and the
 host asks again with each reply's cursor, skipping heartbeats and backing off
-on failures (`docs/reference.md`, LLP 1016.000 D8). Re-read on each event with
+on failures (`docs/reference.md`, LLP 1016.000 D8). The ask replaces only the
+cursor's pair (or appends it) and keeps every other query field as written,
+empty fields included, on the web and natively. Re-read on each event with
 `resource view = load() with live.seq`. If `load` returns the same single
 plain HTTP request while a read is in flight, that reply lands with the newest arguments.
 One ordinary read follows, however many events arrived during the first read.
