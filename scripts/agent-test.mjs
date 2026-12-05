@@ -12,7 +12,7 @@ import { open } from './agent.mjs';
 import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
-import { compareBox, samplePoints } from './agent-compare.mjs';
+import { compareBox, offsetBoxMeasure, samplePoints } from './agent-compare.mjs';
 import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
@@ -24,6 +24,7 @@ import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { requestServer } from './app-server.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
+import { createCookieJar, fetchWithJar, personaJar } from './agent-test-cookies.mjs';
 import {
   backendFetchPrefixes,
   backendOriginSource,
@@ -151,12 +152,18 @@ export async function layoutExpectation(s, nodes, st) {
   if (lhs.message) return lhs;
   const rhs = typeof st.value === 'number' ? { value: st.value } : await measure(st.value);
   if (rhs.message) return rhs;
-  const delta = lhs.value - rhs.value;
-  const tolerance = st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0;
-  const holds = { equal: Math.abs(delta) <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
+  const offset = st.value?.offset;
+  const shifted = offset === undefined || offset === 0 ? null : offsetBoxMeasure(lhs.value, rhs.value, offset, st.tolerance ?? 0);
+  const delta = shifted?.delta ?? lhs.value - rhs.value;
+  const tolerance = shifted?.tolerance ?? (st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0);
+  const holds = { equal: delta >= -tolerance && delta <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
   if (holds[st.comparison]) return null;
-  const sign = { equal: '', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
-  const expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
+  const sign = { equal: offset === undefined ? '' : '== ', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
+  let expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
+  if (offset !== undefined) {
+    const move = offset < 0 ? `- ${-offset}` : `+ ${offset}`;
+    expected = `${rhs.said} ${move} (${rhs.value} ${move} = ${shifted?.formatTarget() ?? rhs.value})`;
+  }
   const within = st.tolerance === undefined ? '' : ` within ${st.tolerance} pt`;
   return { message: `${lhs.said} is ${lhs.value}, expected ${sign}${expected}${within} (its box is ${lhs.size})` };
 }
@@ -541,17 +548,19 @@ export function driveNotes(s, { host, storage, origins = [] }) {
   };
 }
 /** A test's `request` line (LLP 1116.006 D8): `st.path` under `base`, the server URL the app calls (or a whole URL),
- * its body as JSON, `as` the bearer token, as the rest pattern names a persona. A status outside 200 through 299 or no
+ * its body as JSON, `as` the bearer token and per-test cookie jar (`jar`), as the rest pattern names a persona. A status outside 200 through 299 or no
  * answer throws, saying what came back; with `expect <status>` (LLP 1116.010 D3) that status is what passes, and any other
  * throws: the test of a refusal. `why`: the reason a page served elsewhere has no `base` (`requestServer`). */
-export async function serverRequest(base, st, why) {
+export async function serverRequest(base, st, why, jar) {
   const whole = /^https?:\/\//.test(st.path);
   if (!whole && !base) throw new Error(`request: ${why ?? 'app.ts calls no local server (http://127.0.0.1:<port>)'}, so ${JSON.stringify(st.path)} is under nothing; ${why ? 'name a server on this machine with --backend <url>, or ' : ''}write the whole URL`);
+  if (!st.as && jar) throw new Error('request: a request with no persona cannot take a cookie jar');
   const url = whole ? st.path : `${base}${st.path}`, said = `request ${st.method} ${url}${st.as ? ` as ${st.as}` : ''}`;
   const headers = { ...(st.body != null ? { 'content-type': 'application/json' } : {}), ...(st.as ? { authorization: `Bearer ${st.as}` } : {}) };
+  const init = { method: st.method, headers, body: st.body ?? undefined, signal: AbortSignal.timeout(60_000) };
   let res;
   // A bound only for a hanging server (docs/testing.md): a request that waits for the app, as an OAuth fixture's `await`, may take a loaded machine a while.
-  try { res = await fetch(url, { method: st.method, headers, body: st.body ?? undefined, signal: AbortSignal.timeout(60_000) }); }
+  try { res = await (st.as ? fetchWithJar(url, init, jar ?? createCookieJar()) : fetch(url, init)); }
   catch (e) { throw new Error(`${said}: nothing answered (${e.message}); test and verify start the app's server (server.ts, at the address app.ts calls) for a run; a server of its own that they leave alone must be running`); }
   const text = (await res.text().catch(() => '')).trim();
   const answered = `the server answered ${res.status}${text ? ` ${text.slice(0, 300)}` : ''}`;
@@ -811,7 +820,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (done) break;
     if (t.hosts && !t.hosts.includes(scope)) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` }); continue; }
     const failures = [], expectedRefusals = [], index = n;
-    const refusalCursors = new Map();
+    const refusalCursors = new Map(), personaJars = new Map();
     let end = null;
     // The app's server is the auth fixture: a sign-in held for its origin shows its whole URL, for `authorize` (LLP 1146 D4).
     const fixture = server ? { EXACT_AUTH_FIXTURE: new URL(server).origin } : {};
@@ -1202,7 +1211,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'clock': await packageClock(s, st.arg); input = null; loaded = true; if (/^\+?\d/.test(st.arg)) unpolled = null; break;
           // The driver writes through the app's server as another person (LLP 1116.006 D8), not the app: nothing it
           // shows changes until it reads again.
-          case 'request': await serverRequest(server, st, unserved); unpolled = st.line; break;
+          case 'request': await serverRequest(server, st, unserved, st.as ? personaJar(personaJars, st.as) : undefined); unpolled = st.line; break;
           case 'rotate': delivered(await s.rotate(st.orientation)); input = st.line; break;
           case 'keyboard-height': delivered(await s.keyboardHeight(st.clear ? null : st.points)); input = st.line; break;
           case 'await-keyboard': delivered(await s.awaitKeyboard(st.overlap)); input = st.line; break;

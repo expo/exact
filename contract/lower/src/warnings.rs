@@ -423,6 +423,7 @@ pub(crate) fn with_text_styles(
     selection.omitted.set(ranked - out.len());
     crate::control_roles::unreachable(&checked_view, &checked.file.styles, &mut platform);
     crate::style_hosts::undrawn(&checked_view, &checked.file.styles, &mut platform);
+    crate::style_hosts::active_transition(&checked_view, &checked.file.styles, &mut platform);
     out.extend(platform.into_iter().filter(unaccepted));
     one_scheme(
         &checking,
@@ -728,6 +729,7 @@ fn self_assigned(body: &[Stmt], out: &mut BTreeSet<String>) {
             }
             Stmt::Call { body, .. } => self_assigned(body, out),
             Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Forget { .. } => {}
         }
     }
 }
@@ -769,6 +771,7 @@ fn assigned(
             }
             Stmt::Call { body, .. } => assigned(clock, body, locals, out),
             Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Forget { .. } => {}
         }
     }
     locals.truncate(scope);
@@ -813,6 +816,7 @@ fn sent(
             }
             Stmt::Call { body, .. } => sent(clock, body, locals, out),
             Stmt::Assign { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Forget { .. } => {}
         }
     }
     locals.truncate(scope);
