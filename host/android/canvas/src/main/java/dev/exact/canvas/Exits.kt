@@ -12,21 +12,24 @@ import org.json.JSONObject
  * (`modules/observe/android/exits.rs`).
  */
 internal object Exits {
-    /** As many as a process remembers of its predecessors (`exits.rs`, `PROCESSES`). */
+    /** As many as Observe remembers of the app's processes (`exits.rs`, `PROCESSES`). */
     private const val MAX = 16
 
+    /** On a thread of its own: the system's answer is a Binder call, which launch does not wait for. */
     fun report(app: Context) {
         if (android.os.Build.VERSION.SDK_INT < 30) return
-        try {
-            val manager = app.getSystemService(ActivityManager::class.java) ?: return
-            Native.exits(json(manager.getHistoricalProcessExitReasons(null, 0, MAX)))
-        } catch (e: Exception) {
-            android.util.Log.w("exact", "exit reasons: not read", e)
-        }
+        Thread({
+            try {
+                val manager = app.getSystemService(ActivityManager::class.java) ?: return@Thread
+                Native.exits(json(manager.getHistoricalProcessExitReasons(null, 0, MAX)))
+            } catch (e: Exception) {
+                android.util.Log.w("exact", "exit reasons: not read", e)
+            }
+        }, "exact-exits").start()
     }
 
     fun json(exits: List<ApplicationExitInfo>): String = JSONObject().put("exits", JSONArray(exits.map {
         JSONObject().put("pid", it.pid).put("timestamp", it.timestamp).put("reason", it.reason)
-            .put("status", it.status).put("description", it.description ?: "")
+            .put("status", it.status).put("processName", it.processName)
     })).toString()
 }

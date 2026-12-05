@@ -69,62 +69,73 @@ mod android {
     }
 
     /// An exit by a fatal signal is its process's session's crash, unless that session's panic
-    /// record is already; a process ID is reused, and an exit read before is not read again.
+    /// record already was, even when the exit comes a launch later. A process ID is reused, also
+    /// by another of the app's processes, and an exit read before is not read again.
     #[test]
     fn a_native_crash_exit_is_its_sessions_crash_once() {
         let dir = crate::TestDir::new("observe-android-exits");
-        let entry = |start: f64| json!({ "start": start, "meta": { "appVersion": "1.0" } });
+        let process = |pid: u32, session: &str, start: f64| {
+            json!({ "pid": pid, "process": "app", "session": session,
+                    "entry": { "start": start, "meta": { "appVersion": "1.0" } } })
+        };
         let processes = json!({ "processes": [
-            { "pid": 100, "session": "old", "entry": entry(1.0) },
-            { "pid": 100, "session": "faulted", "entry": entry(10.0) },
-            { "pid": 200, "session": "panicked", "entry": entry(20.0) },
-            { "pid": 300, "session": "thrown", "entry": entry(30.0) },
+            process(100, "old", 1.0), process(100, "faulted", 10.0),
+            process(200, "panicked", 20.0), process(300, "thrown", 30.0),
         ] });
         std::fs::write(dir.join("processes.json"), processes.to_string()).unwrap();
         let panic = json!({ "session": "panicked", "sessionStart": 20.0, "time": 25.0, "type": "panic", "message": "boom" });
         std::fs::write(dir.join("pending-panicked.json"), panic.to_string()).unwrap();
-        let mut s = Service::new(
-            Map::new(),
-            &json!({}),
-            false,
-            dir.to_path_buf(),
-            "now".into(),
-            50.0,
-        );
-        let exits = json!({ "kind": "android.exits", "exits": [
-            { "pid": 100, "timestamp": 12000, "reason": 2, "status": 9, "description": "" },
-            { "pid": 100, "timestamp": 15000, "reason": 5, "status": 11, "description": "crash" },
-            { "pid": 200, "timestamp": 25000, "reason": 5, "status": 6, "description": "" },
-            { "pid": 300, "timestamp": 35000, "reason": 4, "status": 0, "description": "crash" },
-        ] });
-        s.event(&exits);
-        s.event(&exits);
-        let rows: Vec<_> = s
-            .logs
-            .iter()
-            .filter(|r| r["name"] == "native.exception")
-            .map(|r| {
-                (
-                    r["session"].clone(),
-                    r["attributes"]["exception.type"].clone(),
-                    r["attributes"]["exception.message"].clone(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                (json!("panicked"), json!("panic"), json!("boom")),
-                (json!("faulted"), json!("SIGSEGV"), json!("fatal signal 11")),
-            ]
-        );
-        assert_eq!(s.sessions["faulted"]["meta"]["appVersion"], "1.0");
+        let exit = |pid: u32, ms: u64, reason: u8, status: u8, name: &str| json!({ "pid": pid, "timestamp": ms, "reason": reason, "status": status, "processName": name });
+        let open = |session: &str, start: f64| {
+            Service::new(
+                Map::new(),
+                &json!({}),
+                false,
+                dir.to_path_buf(),
+                session.into(),
+                start,
+            )
+        };
+        let crashes = |s: &Service| -> Vec<(Value, Value, Value)> {
+            s.logs
+                .iter()
+                .filter(|r| r["name"] == "native.exception")
+                .map(|r| {
+                    let a = &r["attributes"];
+                    (
+                        r["session"].clone(),
+                        a["exception.type"].clone(),
+                        a["exception.message"].clone(),
+                    )
+                })
+                .collect()
+        };
+        let expected = [
+            (json!("panicked"), json!("panic"), json!("boom")),
+            (json!("faulted"), json!("SIGSEGV"), json!("fatal signal 11")),
+        ];
+        let mut first = open("now", 50.0);
+        first.event(&json!({ "kind": "android.exits", "exits": [
+            exit(100, 12_000, 2, 9, "app"),
+            exit(100, 15_000, 5, 11, "app"),
+            exit(100, 16_000, 5, 11, "app:widgets"),
+            exit(300, 35_000, 4, 0, "app"),
+        ] }));
+        assert_eq!(crashes(&first), expected);
+        assert_eq!(first.sessions["faulted"]["meta"]["appVersion"], "1.0");
+        // The panic's abort, which Android gives only now, and the fault again.
+        let mut next = open("later", 60.0);
+        next.event(&json!({ "kind": "android.exits", "exits": [
+            exit(100, 15_000, 5, 11, "app"),
+            exit(200, 25_000, 5, 6, "app"),
+        ] }));
+        assert_eq!(crashes(&next), expected);
         let kept = read_json(&dir.join("processes.json"));
         assert_eq!(
             kept["processes"].as_array().unwrap().last().unwrap()["session"],
-            "now"
+            "later"
         );
-        assert_eq!(kept["seen"], 35.0);
+        assert_eq!(kept["consumed"], json!(["100:15000", "200:25000"]));
     }
 
     /// `EXACT_EAS_BUILD_ID` is process-wide: the tests that set it take turns.

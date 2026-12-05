@@ -5,6 +5,8 @@
 
 /// The processes remembered, newest last: enough for the launches between two reads.
 const PROCESSES: usize = 16;
+/// The exits already read, by process and time: more than the shell sends (`Exits.MAX`).
+const CONSUMED: usize = 64;
 
 /// `ApplicationExitInfo.REASON_SIGNALED` and `REASON_CRASH_NATIVE`.
 const SIGNALED: i64 = 2;
@@ -27,56 +29,75 @@ impl Service {
         self.dir.join("processes.json")
     }
 
-    /// Records this process's session, its start and build, for the exit a later launch reads.
+    /// Records this process's name, session, start and build, for the exit a later launch
+    /// reads, and marks each process whose crash record this launch sent as reported.
     fn started(&self) {
         let mut o = read_json(&self.processes_path());
         let mut list = o["processes"].as_array().cloned().unwrap_or_default();
-        list.push(
-            json!({ "pid": std::process::id(), "session": self.session, "entry": self.entry }),
-        );
+        for process in &mut list {
+            if self
+                .crashed
+                .iter()
+                .any(|c| process["session"] == c.as_str())
+            {
+                process["reported"] = true.into();
+            }
+        }
+        // `/proc/self/cmdline` is the process name `ApplicationExitInfo` gives, NUL-terminated.
+        let name = std::fs::read("/proc/self/cmdline").ok().map(|b| {
+            String::from_utf8_lossy(b.split(|c| *c == 0).next().unwrap_or_default()).into_owned()
+        });
+        list.push(json!({
+            "pid": std::process::id(), "process": name, "session": self.session, "entry": self.entry,
+        }));
         let skip = list.len().saturating_sub(PROCESSES);
         o["processes"] = list.into_iter().skip(skip).collect();
         let _ = std::fs::write(self.processes_path(), o.to_string());
     }
 
-    /// Turns each exit by a fatal signal, newer than the last one read, into its session's
-    /// `native.exception`, unless that session's panic or Kotlin exception is already its crash.
+    /// Turns each exit by a fatal signal into its process's session's `native.exception`,
+    /// once, unless that session's panic or Kotlin exception is already its crash.
     fn exits(&mut self, e: &Value) {
         let mut o = read_json(&self.processes_path());
-        let seen = o["seen"].as_f64().unwrap_or(0.0);
-        let processes = o["processes"].as_array().cloned().unwrap_or_default();
-        let mut latest = seen;
+        let mut consumed = o["consumed"].as_array().cloned().unwrap_or_default();
+        let mut processes = o["processes"].as_array().cloned().unwrap_or_default();
+        let before = consumed.len();
         for exit in e["exits"].as_array().into_iter().flatten() {
+            let key = json!(format!("{}:{}", exit["pid"], exit["timestamp"]));
             let time = exit["timestamp"].as_f64().unwrap_or(0.0) / 1000.0;
-            latest = latest.max(time);
             let (reason, signal) = (
                 exit["reason"].as_i64(),
                 exit["status"].as_i64().unwrap_or(0),
             );
             let fatal = reason == Some(CRASH_NATIVE)
                 || (reason == Some(SIGNALED) && matches!(signal, 4 | 5 | 6 | 7 | 8 | 11));
-            if time <= seen || !fatal {
+            if !fatal || consumed.contains(&key) {
                 continue;
             }
-            // A process ID is reused: the newest process with it that started before the exit.
-            let Some(process) = processes.iter().rev().find(|p| {
+            // A process ID is reused: the newest process of that name and ID that started before
+            // the exit. One with no match stays unread, for a launch that knows its process.
+            let Some(process) = processes.iter_mut().rev().find(|p| {
                 p["pid"].as_i64() == exit["pid"].as_i64()
+                    && p["process"] == exit["processName"]
                     && p["entry"]["start"]
                         .as_f64()
                         .is_some_and(|start| start <= time)
             }) else {
                 continue;
             };
-            let Some(crashed) = process["session"].as_str() else {
+            consumed.push(key);
+            let Some(crashed) = process["session"].as_str().map(str::to_string) else {
                 continue;
             };
-            if crashed == self.session || self.crashed.iter().any(|c| c == crashed) {
+            let reported = process["reported"] == true;
+            process["reported"] = true.into();
+            if reported || crashed == self.session || self.crashed.contains(&crashed) {
                 continue;
             }
-            self.crashed.push(crashed.into());
-            if !self.sessions.contains_key(crashed) {
+            self.crashed.push(crashed.clone());
+            if !self.sessions.contains_key(&crashed) {
                 self.sessions
-                    .insert(crashed.into(), process["entry"].clone());
+                    .insert(crashed.clone(), process["entry"].clone());
             }
             let attrs = object(json!({
                 "exception.type": signal_name(signal),
@@ -88,17 +109,16 @@ impl Service {
                 "expo.crash.signal": signal_name(signal),
                 "expo.crash.signal_number": signal,
             }));
-            self.log(
-                crashed.into(),
-                time,
-                "fatal",
-                "native.exception",
-                None,
-                (attrs, 0),
-            );
+            self.log(crashed, time, "fatal", "native.exception", None, (attrs, 0));
         }
-        if latest > seen {
-            o["seen"] = latest.into();
+        if consumed.len() > before {
+            // The rows are on disk before their exits are marked read.
+            if self.commit(true).is_err() {
+                return;
+            }
+            let skip = consumed.len().saturating_sub(CONSUMED);
+            o["consumed"] = consumed.into_iter().skip(skip).collect();
+            o["processes"] = processes.into();
             let _ = std::fs::write(self.processes_path(), o.to_string());
         }
     }
