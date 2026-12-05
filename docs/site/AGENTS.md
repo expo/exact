@@ -60,6 +60,16 @@ JSON 404 when the request prefers JSON, and so does a missing `.json` path when 
 missing `.json` path such as `/openapi.json` still reaches it. `bun
 run test:worker` tests the worker, and `bun run test:pages` the tree under `wrangler pages dev`.
 
+The worker also answers `/mcp`, a read-only MCP server over Streamable HTTP (`worker/mcp.ts`), with the tools
+`search_docs` (the search index, see Search), `get_page_markdown` (a page's `.md`) and `get_site_overview`
+(`llms.txt`). It keeps no session. A request whose `_meta` names protocol version `2026-07-28` needs no
+handshake, and its `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match its body. An
+`initialize` request selects an earlier version: `2025-11-25`, `2025-06-18` or `2025-03-26`. A GET gets a 405,
+and any origin can call it. `/mcp/server-card` is its [Server
+Card](https://github.com/modelcontextprotocol/ext-server-card), which names the server at the host that serves
+it, and `tools/postbuild.ts` lists the card in the agent catalog. The server's name, version and tools are in
+`worker/mcp.ts`; `pages/agents.md` describes them for readers.
+
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a
 guide takes its path from its heading, so renaming the heading moves the page. The routes block in
 `app.contract` records the paths: `tools/gen.ts` stops the build when a route there has no page and
