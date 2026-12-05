@@ -505,10 +505,19 @@ fn a_crash_record_stays_until_the_queue_holding_it_is_written() {
             0.0,
         )
     };
+    // Records other processes left before renaming into place: one may still be written.
+    let writing = dir.join("partial-other-1.json");
+    let left = dir.join("partial-other-2.json");
+    std::fs::write(&writing, "{").unwrap();
+    std::fs::File::create(&left)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))
+        .unwrap();
     // A directory where the temporary queue file goes makes the queue write fail.
     std::fs::create_dir(dir.join("queue.json.tmp")).unwrap();
     open("s-a");
     assert!(record.exists(), "the panic is in no queue yet");
+    assert!(writing.exists() && !left.exists());
     std::fs::remove_dir(dir.join("queue.json.tmp")).unwrap();
     open("s-b");
     assert!(!record.exists());

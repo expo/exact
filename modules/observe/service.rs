@@ -884,8 +884,15 @@ impl Service {
         let mut records = Vec::new();
         for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("partial-") && !name.contains(&self.session) {
-                // A record its process ended before renaming into place.
+            // A record its process ended before renaming into place. Another process may still be
+            // writing one; a minute is long enough to finish.
+            let stale = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(60));
+            if name.starts_with("partial-") && !name.contains(&self.session) && stale {
                 let _ = std::fs::remove_file(entry.path());
             }
             if !name.starts_with("pending-") || name.contains(&self.session) {
