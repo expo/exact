@@ -35,7 +35,7 @@ import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { within } from '../../scripts/paths.mjs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
+import { sourceDateEpoch, sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
 import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
 import { compilerWarnings, oneScheme, webInputDigests, webInputPresent } from '../../scripts/agent-launch.mjs';
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
@@ -129,6 +129,12 @@ function webMetadata(workspace) {
   return metadata;
 }
 
+/** The next step when an authored workspace (docs/reference.md, "An authored workspace") dropped its `web/` crate,
+ * which the web build and the dev loop, also for a native client, compile. */
+const missingWebCrate = (app, name) => app.crate && name === app.crate('web') && existsSync(resolve(app.dir, 'Cargo.toml')) && !existsSync(resolve(app.dir, 'web/Cargo.toml'))
+  ? `: this app writes its own Cargo workspace and has no web/ crate, which the web build and the dev loop compile. Add one as docs/reference.md, "An authored workspace", says`
+  : '';
+
 /** Source roots of the tools and artifacts this build consumes. A JS-only app needs no Cargo workspace (LLP 1153 D2.1). */
 export function webSourceRoots(app, js, render = 'rust') {
   // Preparation writes a clean game's workspace before even the shared tools' Cargo query.
@@ -140,7 +146,7 @@ export function webSourceRoots(app, js, render = 'rust') {
     const nodes = new Map(metadata.resolve.nodes.map(node => [node.id, node]));
     const pending = names.map(name => {
       const pkg = metadata.packages.find(pkg => pkg.name === name);
-      if (!pkg) throw new Error(`web build: Cargo has no ${name} package`);
+      if (!pkg) throw new Error(`web build: Cargo has no ${name} package${missingWebCrate(app, name)}`);
       return pkg.id;
     }), seen = new Set();
     const local = [];
@@ -383,6 +389,7 @@ globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringi
 
 async function main() {
 guardFlags('web-build', process.argv.slice(2));
+sourceDateEpoch(process.env);
 const target = ['--js', '--wasm'].find((flag) => process.argv.includes(flag));
 // `--bake` (internal, delivery's): the web crate's bake without its wasm —
 // `cargo check` runs the build script (the baked plan, its receipt, a
@@ -777,10 +784,11 @@ const webManifest = webAppManifest(app.manifest, app.displayName, manifestNotes,
 for (const note of manifestNotes) console.log(note);
 writeFileSync(resolve(stage, 'manifest.json'), JSON.stringify(webManifest, null, 2) + '\n');
 const [sourceRevision, sourceChanges] = await sourceProvenance(app.dir);
+const buildEpoch = sourceDateEpoch(buildEnv);
 writeInstallPages(stage, app.manifest, { id: buildReceipt.binary.sha256,
   source: sourceRevision,
   dirty: sourceChanges === null ? null : !!sourceChanges,
-  builtAt: buildEnv.EXACT_UPDATE_TRUST === 'production' ? null : new Date().toISOString(),
+  builtAt: buildEnv.EXACT_UPDATE_TRUST === 'production' ? null : (buildEpoch ?? new Date()).toISOString(),
   mode: buildEnv.EXACT_UPDATE_TRUST === 'production' ? 'Release build' : 'Development build', reach: bakedReceipt.reach?.rows ?? [] });
 const escapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 // The shell's <style> ships without its comments and indentation: they are
