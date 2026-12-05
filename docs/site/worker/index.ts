@@ -132,8 +132,8 @@ export default function createWorker(pagePaths: readonly string[]) {
       const url = new URL(request.url);
       const response = url.pathname === EVENT_PATH ? await collect(request, env, url, HOST, ctx)
         : url.pathname === ASK_PATH ? await ask(request, url, ctx)
-        : url.pathname === MCP_PATH ? await serveMcp(request, url, env.ASSETS, paths)
-        : url.pathname === SERVER_CARD_PATH ? serveServerCard(request, url)
+        : url.pathname === MCP_PATH ? await serveMcp(request, url, env.ASSETS, paths, ctx)
+        : url.pathname === SERVER_CARD_PATH ? await serveServerCard(request, url)
         : await answer(request, env, url, paths);
       // Preview deployments and the project's pages.dev address stay out of search indexes.
       return url.host === HOST ? response : withHeaders(response, response.status, { 'X-Robots-Tag': 'noindex' });

@@ -232,13 +232,10 @@ test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog 
   expect(body.entries.map((entry: { identifier: string }) => entry.identifier.split(':').slice(-2).join(':'))).toEqual(['docs:llms-txt', 'docs:sitemap', 'docs:agents', 'mcp:docs']);
   for (const entry of body.entries) {
     expect(entry.identifier).toMatch(/^urn:air:[a-z0-9.-]+:(docs|mcp):[a-z0-9-]+$/);
+    expect([typeof entry.displayName, typeof entry.type, typeof entry.description, entry.representativeQueries.length >= 2]).toEqual(['string', 'string', 'string', true]);
     expect((await fetch(origin + new URL(entry.url).pathname)).status).toBe(200);
   }
-  const [card] = body.entries.filter((entry: { type: string }) => entry.type === 'application/mcp-server-card+json');
-  expect(Object.keys(card)).toEqual(['identifier', 'type', 'url']);
-  for (const entry of body.entries.filter((entry: { type: string }) => entry !== card)) {
-    expect([typeof entry.displayName, typeof entry.type, typeof entry.description, entry.representativeQueries.length >= 2]).toEqual(['string', 'string', 'string', true]);
-  }
+  expect(body.entries.at(-1)).toMatchObject({ type: 'application/mcp-server-card+json', url: `${siteConfig.origin}/mcp/server-card` });
 });
 
 test('the MCP endpoint and its card reach the worker through Pages, and its tools read the build\'s Markdown and llms.txt', async () => {
@@ -251,6 +248,7 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   const textOf = async (id: number, name: string, args: object) => (await post(id, 'tools/call', { name, arguments: args }))[1].content[0].text;
   expect(await textOf(2, 'get_page_markdown', { path: '/start' })).toBe(await (await fetch(`${origin}/start.md`)).text());
   expect(await textOf(3, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
 });
