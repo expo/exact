@@ -164,12 +164,15 @@ enum ObserveMetricKit {
     /// the window, the latest, where a session with no end overlaps when it is the last to start
     /// before the window, or starts in it; a window of zero width, as Xcode's simulated payloads
     /// have, takes the latest session when none overlaps. A session stored before sessions named
-    /// their process matches as one without a process ID.
-    static func session(begin: Double, end: Double, processId: Int?, in sessions: [(id: String, start: Double, processId: Int?)]) -> String? {
-        if let processId, let id = sessions.filter({ $0.processId == processId && $0.start <= end }).max(by: { $0.start < $1.start })?.id {
+    /// their process matches as one without a process ID. Where one instance runs at a time, a
+    /// process ID matches only a session that overlaps: an older one may have had the same ID.
+    static func session(begin: Double, end: Double, processId: Int?, in sessions: [(id: String, start: Double, processId: Int?)],
+                        oneInstance: Bool) -> String? {
+        let latestBefore = sessions.map(\.start).filter { $0 < begin }.max() ?? -.infinity
+        if let processId, let id = sessions.filter({ $0.processId == processId && $0.start <= end && (!oneInstance || $0.start >= latestBefore) })
+            .max(by: { $0.start < $1.start })?.id {
             return id
         }
-        let latestBefore = sessions.map(\.start).filter { $0 < begin }.max() ?? -.infinity
         let overlapping = sessions.filter { $0.start <= end && $0.start >= latestBefore && (processId == nil || $0.processId == nil) }
         if processId != nil { return overlapping.max { $0.start < $1.start }?.id }
         let candidates = overlapping.isEmpty && begin == end ? sessions : overlapping
@@ -187,7 +190,12 @@ extension ObserveService {
             let meta = (try? JSONSerialization.jsonObject(with: Data((row[2] as? String ?? "{}").utf8))) as? [String: Any]
             return (id, start, meta?["processId"] as? Int)
         }
-        var crashed = ObserveMetricKit.session(begin: begin, end: end, processId: report.processId, in: sessions)
+        #if os(macOS)
+        let oneInstance = false
+        #else
+        let oneInstance = true
+        #endif
+        var crashed = ObserveMetricKit.session(begin: begin, end: end, processId: report.processId, in: sessions, oneInstance: oneInstance)
         if crashed == nil, let pid = report.processId {
             // A process that stored no session, such as one the watchdog killed during launch.
             let id = UUID().uuidString
@@ -213,7 +221,9 @@ extension ObserveService {
             var attrs = ObserveMetricKit.completed(["exception.type": type, "exception.message": message,
                                                     "expo.error.source": "nativeCrash", "expo.error.is_fatal": true], with: report)
             attrs["exception.type"] = type
-            store.addLog(session: crashed, time: end, severity: "fatal", name: "native.exception", body: nil, attributes: attrs, dropped: 0)
+            if store.addLog(session: crashed, time: end, severity: "fatal", name: "native.exception", body: nil, attributes: attrs, dropped: 0) {
+                scheduleDispatch()
+            }
             return
         }
         let row = (try? JSONSerialization.jsonObject(with: Data((existing[1] as? String ?? "{}").utf8))) as? [String: Any] ?? [:]

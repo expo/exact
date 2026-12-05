@@ -255,11 +255,25 @@ final class ObserveService {
               let files = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return }
         for f in files where f.hasPrefix("exact-observe-pending-") && !f.contains(session) {
             let path = "\(dir)/\(f)"
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?.timeIntervalSince1970
             guard let data = FileManager.default.contents(atPath: path),
                   let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let crashed = o["session"] as? String, let signal = o["signal"] as? Int else {
-                fputs("observe: an incomplete pending crash record cannot be read and is removed\n", stderr)
+                // Another Mac instance may be writing it; a minute is long enough to finish.
+                if Date().timeIntervalSince1970 - (modified ?? 0) > 60 {
+                    fputs("observe: an incomplete pending crash record cannot be read and is removed\n", stderr)
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                continue
+            }
+            let notePath = "\(dir)/exact-observe-panic-\(crashed).json"
+            // A session sends one crash: a record whose row was stored, or that MetricKit reported first, adds none.
+            if !store.rows("""
+                SELECT 1 FROM logs WHERE session = ? AND name = 'native.exception' AND severity = 'fatal'
+                AND json_extract(attributes, '$."expo.error.source"') = 'nativeCrash' LIMIT 1
+                """, [crashed]).isEmpty {
                 try? FileManager.default.removeItem(atPath: path)
+                try? FileManager.default.removeItem(atPath: notePath)
                 continue
             }
             let start = o["sessionStart"] as? Double ?? 0
@@ -267,6 +281,7 @@ final class ObserveService {
             var crashedMetadata = metadata
             if let build = o["build"] as? [String: Any] {
                 for key in ["appVersion", "appBuildNumber", "easBuildId"] { crashedMetadata[key] = build[key] }
+                if let environment = build["environment"] { crashedMetadata["environment"] = environment }
             }
             // MetricKit names the crashed process; this process is not it.
             crashedMetadata["processId"] = o["processId"]
@@ -275,15 +290,13 @@ final class ObserveService {
                                         "expo.error.source": "nativeCrash", "expo.error.is_fatal": true, "expo.crash.signal_number": signal]
             // A Rust panic aborts, so a note names an abort, and not a later fault after a
             // panic that unwound. It is reported as the Rust service reports a panic.
-            let notePath = "\(dir)/exact-observe-panic-\(crashed).json"
             if signal == SIGABRT, let data = FileManager.default.contents(atPath: notePath),
                let note = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                 attrs["exception.type"] = "panic"
                 attrs["exception.message"] = note["message"] as? String ?? ""
                 if let at = note["location"] as? String { attrs["exception.stacktrace"] = "at \(at)" }
             }
-            let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? start
-            if store.addLog(session: crashed, time: modified, severity: "fatal", name: "native.exception", body: nil, attributes: attrs, dropped: 0) {
+            if store.addLog(session: crashed, time: modified ?? start, severity: "fatal", name: "native.exception", body: nil, attributes: attrs, dropped: 0) {
                 try? FileManager.default.removeItem(atPath: path)
                 try? FileManager.default.removeItem(atPath: notePath)
             } else {
