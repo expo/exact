@@ -8,10 +8,14 @@ use std::sync::atomic::AtomicUsize;
 #[derive(Default)]
 pub(super) struct TurnRecord {
     pub(super) done: AtomicBool,
-    pub(super) handoffs: Mutex<HashMap<u64, Work>>,
+    pub(super) handoffs: Mutex<HashMap<u64, Handoff>>,
     draws: AtomicUsize,
     clocks: AtomicUsize,
 }
+
+/// Independent host work a worker's turn moved out of its module, with the
+/// body a fetch body pull reads: the envelope carries only the token.
+pub(super) type Handoff = (Work, Option<exact_runner::response_body::BodyPull>);
 
 /// Marks a dispatched turn finished on drop, whether it completed, failed,
 /// panicked, or was dropped unsent after let-go or retirement.
@@ -360,7 +364,8 @@ impl<D: DataSource + 'static> Placed<D> {
                                     && source.host_continuation(*token)
                             }) {
                                 if let Dispatch::Run(work) = source.dispatch(token, &local) {
-                                    guard.0.handoffs.lock().unwrap().insert(token, work);
+                                    let pull = request.fetch_body_pull.clone();
+                                    guard.0.handoffs.lock().unwrap().insert(token, (work, pull));
                                 }
                             }
                         }

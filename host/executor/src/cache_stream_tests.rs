@@ -498,6 +498,72 @@ fn a_pull_needs_no_lane_worker_bytes_or_ticket() {
     }
 }
 
+fn timed_out(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Failed {
+            kind: FailureKind::Timeout,
+            ..
+        }
+    )
+}
+
+/// A body of one byte, then a wait, with a deadline that passes only when
+/// the test calls `response_body::tests::expire`.
+fn timed_body(server: &Server, core: &Core, woke: &Receiver<()>) -> (ResponseBody, Sender<()>) {
+    let (release, wait) = channel();
+    let mut plan = Plan::new(200, OCTET, b"A");
+    plan.declares = Some(2);
+    plan.after = Some(wait);
+    server.plan("/body", plan);
+    let mut request = get(server, "/body", 1, CacheMode::NoStore);
+    request.request.timeout_ms = Some(3_600_000);
+    core.run(request, None).unwrap();
+    (reader(core, woke), release)
+}
+
+#[test]
+fn a_deadline_that_passes_between_reads_times_out_the_next_one() {
+    for asynchronous in [false, true] {
+        let server = Server::new();
+        let (core, woke) = server.core(asynchronous, true);
+        let (body, _release) = timed_body(&server, &core, &woke);
+        pull(&core, &body, 2, PullMode::Available).unwrap();
+        assert!(
+            matches!(pulled(&core, &woke, 2), Outcome::FetchBody(BodyDelivery::Chunk(b)) if b == b"A")
+        );
+        crate::response_body::tests::expire(&body);
+        assert!(crate::response_body::tests::ended(&body));
+        pull(&core, &body, 3, PullMode::Available).unwrap();
+        let outcome = pulled(&core, &woke, 3);
+        assert!(
+            timed_out(&outcome),
+            "{outcome:?}, asynchronous: {asynchronous}"
+        );
+    }
+}
+
+#[test]
+fn a_deadline_times_out_a_pull_queued_behind_the_read_it_interrupts() {
+    for asynchronous in [false, true] {
+        let server = Server::new();
+        let (core, woke) = server.core(asynchronous, true);
+        let inside = blocked(&core);
+        let (body, _release) = timed_body(&server, &core, &woke);
+        pull(&core, &body, 2, PullMode::Available).unwrap();
+        inside.recv_timeout(HANG).unwrap();
+        pull(&core, &body, 3, PullMode::Available).unwrap();
+        crate::response_body::tests::expire(&body);
+        for ticket in [2, 3] {
+            let outcome = pulled(&core, &woke, ticket);
+            assert!(
+                timed_out(&outcome),
+                "pull {ticket}: {outcome:?}, asynchronous: {asynchronous}"
+            );
+        }
+    }
+}
+
 #[test]
 fn pulls_have_a_window_of_their_own_for_this_executor_s_bodies_only() {
     for asynchronous in [false, true] {

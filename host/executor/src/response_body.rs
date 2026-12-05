@@ -232,17 +232,22 @@ impl BodyReader for Reader {
             let sender = match std::mem::replace(&mut held.puller, Puller::Ended) {
                 Puller::Running(sender) => Some(sender),
                 Puller::Idle(slot) => self.start(slot),
-                Puller::Ended => None,
+                Puller::Ended => {
+                    drop(held);
+                    self.source.ended(reply);
+                    return;
+                }
             };
             if let Some(sender) = &sender {
                 held.puller = Puller::Running(sender.clone());
             }
             sender
         };
-        // With no thread, or one that has exited, the reply is dropped
-        // unsent here, outside the lock, which settles the read aborted.
-        if let Some(sender) = sender {
-            let _ = sender.send((mode, reply));
+        // No thread could start: the reply drops unsent, settling the read aborted.
+        let Some(sender) = sender else { return };
+        // The thread has exited.
+        if let Err(unsent) = sender.send((mode, reply)) {
+            self.source.ended(unsent.0 .1);
         }
     }
     fn cancel(&self) {
@@ -261,6 +266,7 @@ impl Reader {
             .spawn(move || {
                 while let Ok((mode, reply)) = receive.recv() {
                     if source.control.signal().aborted() {
+                        source.ended(reply);
                         break;
                     }
                     let outcome = source.read(mode);
@@ -274,6 +280,12 @@ impl Reader {
                         break;
                     }
                 }
+                // Settle the pulls still queued, which takes the executor's
+                // lock, before the slot goes.
+                for (_, reply) in receive.try_iter() {
+                    source.ended(reply);
+                }
+                drop(receive);
                 #[cfg(test)]
                 tests::run(&slot.0, |hooks| &mut hooks.exiting);
                 drop(slot);
@@ -284,6 +296,15 @@ impl Reader {
 }
 
 impl Source {
+    /// Settles a pull the body's reads have ended for: timed out if the
+    /// deadline has passed, as a read the deadline interrupts is, and
+    /// otherwise aborted as `reply` drops unsent.
+    fn ended(&self, reply: Reply) {
+        if self.deadline.as_ref().is_some_and(Deadline::passed) {
+            reply.send(failed(FailureKind::Timeout, "the response body timed out"));
+        }
+    }
+
     fn read(&self, mode: PullMode) -> Outcome {
         let mut bytes = Vec::new();
         let mut body = self.body.lock().unwrap();
@@ -392,6 +413,20 @@ pub(super) mod tests {
         if let Some(hook) = hook {
             hook();
         }
+    }
+
+    fn reader(body: &ResponseBody) -> &Reader {
+        (&**body as &dyn std::any::Any).downcast_ref().unwrap()
+    }
+
+    /// Whether an abort has ended `body`'s reads.
+    pub(in super::super) fn ended(body: &ResponseBody) -> bool {
+        matches!(reader(body).held.lock().unwrap().puller, Puller::Ended)
+    }
+
+    /// Passes `body`'s deadline now.
+    pub(in super::super) fn expire(body: &ResponseBody) {
+        reader(body).source.deadline.as_ref().unwrap().expire();
     }
 
     pub(super) fn transport(

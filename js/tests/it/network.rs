@@ -416,6 +416,92 @@ fn another_answer_can_acknowledge_a_pending_body_read_on_the_same_worker() {
     );
 }
 
+/// A worker-placed module's body pulls are admitted outside lane 1, as a
+/// module on main's are: neither lane 1's workers, its bytes nor its tickets
+/// can hold a read of a body the executor already opened.
+#[test]
+fn a_worker_s_body_pull_needs_no_lane_worker_bytes_or_ticket() {
+    // exact-executor's lane 1: six workers, 128 tickets, and room for one
+    // 64 MiB body and a little more.
+    let crowds: [&[u32]; 3] = [&[1 << 10; 6], &[64 << 20, 3840 << 10], &[1 << 10; 128]];
+    for ceilings in crowds {
+        let server = Server::start();
+        let keys = (ceilings.iter().enumerate())
+            .map(|(n, ceiling)| format!("\"{ceiling}-{n}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let src = format!("{SHAPE}component App\n  state keys = [{keys}]\n  resource crowd = independent(\"ORIGIN\", k) for k in keys key=k as shape Result\n  resource slow = one(\"ORIGIN\", \"held\", \"GET\") as shape Result\n  view\n    text slow.text\n").replace("ORIGIN", &server.origin());
+        let plan = contract::compile(&src).unwrap();
+        let mut module = Module::new(HBC.to_vec(), "test.network", MODULE_GRANTS);
+        module.set_budget_ms(f64::INFINITY);
+        let mut data = module.placed(exact_runner::Placement::Worker);
+        data.bind(&plan);
+        data.activate().unwrap();
+        let mut r = Runner::boot(
+            plan,
+            data,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let executor = Executor::start(&format!("net.fetch {}", server.origin()));
+        let (done, finished) = channel::<()>();
+        // The module's turns run in order: those that send the crowd run before
+        // the one that reads the body, so lane 1 is full when the read comes.
+        let peer = std::thread::spawn(move || {
+            let mut crowd = Vec::new();
+            let mut held = loop {
+                let arrival = server.take(1).pop().unwrap();
+                if arrival.path == "held" {
+                    break arrival;
+                }
+                crowd.push(arrival);
+            };
+            held.stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 2\r\nConnection: close\r\n\r\nAB").unwrap();
+            // The crowd waits unanswered until the body is read.
+            let _ = finished.recv();
+            drop(crowd);
+        });
+        let mut parked = std::collections::BTreeMap::new();
+        let until = Instant::now() + LIMIT;
+        while !matches!(r.resource("slow"), Some(Value::Record(fields)) if fields[0].as_str() == Some("AB"))
+        {
+            for request in r.take_requests() {
+                assert!(
+                    !request.request.is_independent_continuation()
+                        || request.request.fetch_body_pull.is_some(),
+                    "a worker's body pull lost its body"
+                );
+                let dispatch = request
+                    .request
+                    .continuation
+                    .map(|token| r.dispatch_work(token));
+                dispatch_one(&executor, &mut parked, request, dispatch);
+            }
+            for (token, dispatch) in r.release_work() {
+                if let Some(request) = parked.remove(&token) {
+                    dispatch_one(&executor, &mut parked, request, Some(dispatch));
+                }
+            }
+            // The crowd ends only when its connections time out, long after a
+            // read that does not wait for it.
+            assert!(
+                r.failed_resources().is_empty(),
+                "{} crowding requests held the body's read until they failed",
+                ceilings.len()
+            );
+            assert!(Instant::now() < until, "the body's read did not finish");
+            executor.wait(until);
+            for (ticket, outcome, elapsed) in executor.drain() {
+                r.fulfill_measured(ticket, outcome, elapsed).unwrap();
+            }
+        }
+        done.send(()).unwrap();
+        peer.join().unwrap();
+    }
+}
+
 #[test]
 fn a_whole_body_consumer_reads_a_large_response_in_bounded_batches() {
     let server = Server::start();

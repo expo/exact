@@ -107,6 +107,12 @@ async function statusOnly(origin: string) {
       const text = args[3] === false ? "idle" : await read(origin, String(args[1]), String(args[2]));
       return { text, order: delivered.join("/") };
     }
+    if (source === "independent") {
+      // args[1] is "<maxResponseBytes>-<n>": a lane-1 request held at the server.
+      const maxResponseBytes = Number(String(args[1]).split("-")[0]);
+      const response = await fetch(origin + "/wait", { exactIndependentHttp: { maxResponseBytes } });
+      return { text: String(response.status), order: "" };
+    }
     if (source === "serial") {
       const label = String(args[0]);
       const mode = String(args[1]);

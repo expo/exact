@@ -167,7 +167,7 @@ impl<D: DataSource + 'static> Placed<D> {
         k: Key,
         args: &[Value],
         mut request: Request,
-        handoffs: &mut HashMap<u64, Work>,
+        handoffs: &mut HashMap<u64, worker::Handoff>,
     ) -> Result<Request, DataError> {
         if let Some(fetch) = request.fetch.filter(|fetch| {
             request.has_effects() && self.inner.as_ref().is_some_and(|s| s.keeps_sent(*fetch))
@@ -176,10 +176,11 @@ impl<D: DataSource + 'static> Placed<D> {
         }
         let child = request.continuation;
         if let Some(child) = child {
-            if let Some(work) = handoffs.remove(&child) {
+            if let Some((work, pull)) = handoffs.remove(&child) {
                 let token = self.token()?;
                 self.worker_work.insert(token, work);
                 request.continuation = Some(token);
+                request.fetch_body_pull = pull;
             } else if self
                 .inner
                 .as_ref()
