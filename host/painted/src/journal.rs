@@ -8,7 +8,7 @@
 //! hand events off. Retained replay can run on the subscribing thread.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 pub use serde_json;
 use serde_json::{Map, Value};
@@ -80,6 +80,34 @@ pub fn uncaught(kind: &str, message: &str, stack: &str) {
     for f in callbacks {
         f(kind, message, stack);
     }
+}
+
+/// Whether a launch part asked for the exit reasons of earlier processes, once the launch parts
+/// have run (`None` before).
+static EXITS: (Mutex<Option<bool>>, Condvar) = (Mutex::new(None), Condvar::new());
+static EXITS_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A launch part asks the shell for the exit reasons of earlier processes (`android.exits`).
+pub fn want_exits() {
+    EXITS_WANTED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// The launch parts have run: [`exits_wanted`] answers.
+pub fn launch_parts_done() {
+    let mut done = EXITS.0.lock().unwrap_or_else(|e| e.into_inner());
+    *done = Some(EXITS_WANTED.load(std::sync::atomic::Ordering::Acquire));
+    EXITS.1.notify_all();
+}
+
+/// Whether a launch part asked for exit reasons, after waiting up to `wait` for the launch parts;
+/// false when they have not run by then.
+pub fn exits_wanted(wait: std::time::Duration) -> bool {
+    let done = EXITS.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (done, _) = EXITS
+        .1
+        .wait_timeout_while(done, wait, |done| done.is_none())
+        .unwrap_or_else(|e| e.into_inner());
+    done.unwrap_or(false)
 }
 
 /// Unix seconds now.

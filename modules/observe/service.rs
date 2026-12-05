@@ -122,6 +122,8 @@ fn build_meta(app: &Value, config: &Value, development: bool) -> Map<String, Val
 
 /// The launch part: no I/O, no parsing, no thread until startup is reported.
 pub fn launch(ctx: LaunchContext) {
+    // Android's shell reads the exit reasons of earlier processes only when asked (`exits.rs`).
+    journal::want_exits();
     let session = session_id();
     let start = journal::wall();
     let (module, config, app, development) = (ctx.module, ctx.config, ctx.app, ctx.development);
