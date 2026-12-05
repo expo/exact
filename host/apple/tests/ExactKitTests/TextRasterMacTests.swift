@@ -60,11 +60,38 @@ final class TextRasterMacTests: XCTestCase {
     func testARenewedLabelKeepsNoneOfTheOldItemsPixels() throws {
         let p = fixture()
         let label = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(label.needsTextRaster)
         XCTAssertTrue(p.textRasters.ensure(label, urgent: true))
         XCTAssertNotNil(label.textRaster)
+        XCTAssertFalse(label.needsTextRaster)
+        label.invalidateText()
+        XCTAssertNotNil(label.textRaster, "invalidating the key keeps the old pixels until replacement")
+        XCTAssertTrue(label.needsTextRaster)
         p.renew(2)
         XCTAssertNil(label.textRaster, "the old item's label is not shown under the new")
         XCTAssertNil(label.textRasterKey)
+        XCTAssertTrue(label.needsTextRaster)
+    }
+
+    func testRasterDemandFollowsTheKeyDuringFailureAndRetry() throws {
+        let p = fixture()
+        let label = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(p.textRasters.ensure(label, urgent: true))
+        let key = try XCTUnwrap(label.textRasterKey)
+        XCTAssertFalse(label.needsTextRaster)
+
+        label.textRasterFailed = true
+        label.textRasterPending = true
+        XCTAssertFalse(label.needsTextRaster)
+        label.textRasterKey = nil
+        XCTAssertTrue(label.needsTextRaster)
+        label.textRasterKey = key
+        XCTAssertFalse(label.needsTextRaster)
+
+        label.textRasterFailed = false
+        XCTAssertTrue(label.needsTextRaster)
+        label.textRasterPending = false
+        XCTAssertFalse(label.needsTextRaster)
     }
 
     private func pixels(_ surface: IOSurface) -> Data {

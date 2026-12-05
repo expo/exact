@@ -351,12 +351,6 @@ extension NodeView {
         return !(isParagraph && paragraphHeadroom(drawing: true) > 1)
     }
 
-    /// Whether the pump still owes this paragraph pixels.
-    var needsTextRaster: Bool {
-        if textRasterFailed, textRasterKey != nil { return false }
-        return !textRasterReady || textRasterKey == nil || textRasterPending
-    }
-
     /// The box a raster was painted for is gone — the layer would stretch its
     /// surface to whatever the paragraph is now. Retire the key so the pump
     /// asks a worker for pixels at the new geometry. AppKit's own dirty flag

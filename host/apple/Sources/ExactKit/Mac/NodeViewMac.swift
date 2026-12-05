@@ -61,7 +61,27 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var textRasterScale: CGFloat = 2
     var textRasterFrame: CGRect = .zero
     var textRasterOverflowLayer: CALayer?
-    var textRasterKey: TextRasterKey?
+    private final class StoredTextRasterKey {
+        let value: TextRasterKey
+        init(_ value: consuming TextRasterKey) { self.value = value }
+    }
+    /// Only nodes with a raster key own the paragraph data.
+    private var storedTextRasterKey: StoredTextRasterKey?
+    var textRasterKey: TextRasterKey? {
+        get { storedTextRasterKey?.value }
+        set {
+            switch newValue {
+            case .some(let key): storedTextRasterKey = StoredTextRasterKey(key)
+            case .none: storedTextRasterKey = nil
+            }
+        }
+    }
+
+    /// Whether the pump still owes this paragraph pixels.
+    var needsTextRaster: Bool {
+        if textRasterFailed { return storedTextRasterKey == nil }
+        return !textRasterReady || textRasterPending || storedTextRasterKey == nil
+    }
     var textRasterReady = false
     var textRasterFailed = false
     var textRasterPending = false
