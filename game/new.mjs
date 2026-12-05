@@ -960,8 +960,8 @@ repeat for each change the person should see. \`bun exact.mjs help\` lists the v
 app.json's \`"commands"\`.
 To look at your changes in the native app, keep \`bun exact.mjs dev --ios\` (or \`--android\`, \`--mac\`)
 running: a saved Contract or TypeScript change reloads the running app in place, in seconds, keeping
-its state where it can. If you or the person rebuild after every change, switch to it. Its first run
-takes a few minutes. Rebuild with that platform's \`--run\` only when native code changed.
+its state where it can. Its first run takes a few minutes. Rebuild with that platform's \`--run\` only
+when native code changed.
 \`bun exact.mjs update\` refreshes files.${authoredApp(dir) ? ` \`bun exact.mjs lock\` repairs Cargo lock drift.
 \`bun exact.mjs update --without linux\` stops shipping Linux.` : ` Native verbs (\`ios\`, \`mac\`, \`linux\`, \`android\`, \`windows\`)
 name their platform in app.json on first use and build in a generated workspace;
