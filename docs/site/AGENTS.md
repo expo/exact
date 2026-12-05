@@ -65,7 +65,10 @@ The worker also answers `/ask` with [NLWeb v0.55](https://github.com/nlweb-ai/we
 sends the question, in lower case with single spaces, to the search index (see Search) and returns its
 first 10 records as `TechArticle` results. Every word of the question but English stop words must match
 (`removeWordsIfNoResults: "none"`), so a question the docs do not cover gets no results rather than
-unrelated pages. These searches stay out of the index's analytics (`analytics: false`). With
+unrelated pages. These searches use the worker's own key (`workerKey`: search only, 3000 queries an hour
+from one address). Algolia sees the worker's Cloudflare addresses, not the callers', so the limit caps what
+`/ask` can spend apart from the search dialog's key. The searches stay out of the index's analytics
+(`analytics: false`). With
 `"prefer": {"streaming": true}`, or `Accept: text/event-stream` when `prefer.streaming` is absent, the
 same results come as server-sent `start`, `result` and `complete` events. A malformed or empty query gets
 an `INVALID_QUERY` failure with a 400, and a body over 16384 bytes the same failure with a 413, refused on

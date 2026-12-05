@@ -103,7 +103,7 @@ function itemFrom(hit: Hit): Item {
 async function searchDocs(text: string): Promise<Item[]> {
   const response = await fetch(SEARCH_URL, {
     method: 'POST',
-    headers: { 'X-Algolia-Application-Id': search.appId, 'X-Algolia-API-Key': search.searchKey },
+    headers: { 'X-Algolia-Application-Id': search.appId, 'X-Algolia-API-Key': search.workerKey },
     body: JSON.stringify({
       query: text,
       hitsPerPage: RESULT_LIMIT,
