@@ -135,6 +135,38 @@ final class TextCursorMacTests: XCTestCase {
         XCTAssertTrue(NSCursor.current === NSCursor.crosshair)
     }
 
+    func testInertAncestorWithdrawsAndRestoresDescendantCursors() throws {
+        let p = fixture()
+        let box = try XCTUnwrap(p.views[7]), plain = try XCTUnwrap(p.views[2]), paragraph = try XCTUnwrap(p.views[13])
+        let link = try XCTUnwrap(paragraph.inlineRects(try XCTUnwrap(p.inlineText(15))).first)
+        let linkPoint = paragraph.convert(NSPoint(x: link.midX, y: link.midY), to: nil)
+        let boxPoint = box.convert(NSPoint(x: box.bounds.midX, y: box.bounds.midY), to: nil)
+
+        func assertInvalidated() {
+            let views = window.invalidatedCursorViews
+            XCTAssertEqual(views.filter { $0 == ObjectIdentifier(box) }.count, 1)
+            XCTAssertEqual(views.filter { $0 == ObjectIdentifier(paragraph) }.count, 1)
+            XCTAssertFalse(views.contains(ObjectIdentifier(plain)))
+        }
+
+        XCTAssertTrue(box.cursorRect(at: boxPoint) === NSCursor.openHand)
+        XCTAssertTrue(paragraph.cursorRect(at: linkPoint) === NSCursor.pointingHand)
+        window.invalidatedCursorViews.removeAll()
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["inert": "true"]]]))
+        XCTAssertNil(box.cursorRect(at: boxPoint))
+        XCTAssertNil(paragraph.cursorRect(at: linkPoint))
+        assertInvalidated()
+
+        window.invalidatedCursorViews.removeAll()
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["inert": "true"]]]))
+        XCTAssertTrue(window.invalidatedCursorViews.isEmpty)
+
+        p.apply(wireBatch([["op": "props", "id": 1, "clear": ["inert"]]]))
+        XCTAssertTrue(box.cursorRect(at: boxPoint) === NSCursor.openHand)
+        XCTAssertTrue(paragraph.cursorRect(at: linkPoint) === NSCursor.pointingHand)
+        assertInvalidated()
+    }
+
     func testPaddingContentBoxChangeRefreshesInlineLinkCursorRectWithoutParagraphOp() throws {
         let p = fixture()
         let paragraph = try XCTUnwrap(p.views[13])
