@@ -76,10 +76,14 @@ macro_rules! host {
         pub extern "C" fn exact_preloads_begin(prewarm: u32) {
             if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin_plan(prewarm != 0, $plan, $new); }
         }
-        /// The app delegate initializer, including after prewarming.
+        /// The app delegate initializer, including after prewarming; it reads
+        /// the store for the first boot when `read_store` is nonzero.
         #[no_mangle]
-        pub extern "C" fn exact_preloads_launched() {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::launched_plan($plan, $new); }
+        pub extern "C" fn exact_preloads_launched(read_store: u32) {
+            if let Some(io) = EXACT_LINKS.io {
+                $crate::launch_preloads::launched_plan($plan, $new);
+                if read_store != 0 { $crate::launch_preloads::read_store_early(io.endow, $new); }
+            }
         }
         /// A foreground launch known to have been opened by a person.
         #[no_mangle]

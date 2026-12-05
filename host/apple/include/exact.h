@@ -43,7 +43,10 @@ extern "C" {
  * opened: didFinishLaunching once a person is known to have opened the app.
  * Repeated or reordered calls never send a definition twice. */
 void exact_preloads_begin(uint32_t prewarm);
-void exact_preloads_launched(void);
+/* read_store: also read the app's store on a thread of its own, for the
+ * first boot to take unless something writes the store first. Pass nonzero
+ * only with protected data available. */
+void exact_preloads_launched(uint32_t read_store);
 void exact_preloads_opened(void);
 /* Absolute seconds on CACurrentMediaTime's mach_absolute_time clock, zero if
  * unobserved. committed marks the Rust batch; sequence identifies its last
