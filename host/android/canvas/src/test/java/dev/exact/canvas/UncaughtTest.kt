@@ -36,11 +36,13 @@ class UncaughtTest {
     @Test
     fun thePreviousHandlerRunsOnceWhenRecordingFails() {
         val seen = mutableListOf<Pair<Thread, Throwable>>()
-        // No library in a unit test: the native call throws.
+        // A recorder that throws stands in for the native call: calling Native in a unit test would fail its
+        // class's initialization for every later test in this JVM that reaches it.
         Uncaught.loaded = true
         try {
             val error = RuntimeException("boom")
-            Uncaught.handler { thread, e -> seen += thread to e }.uncaughtException(Thread.currentThread(), error)
+            Uncaught.handler({ thread, e -> seen += thread to e }) { _, _, _ -> throw UnsatisfiedLinkError() }
+                .uncaughtException(Thread.currentThread(), error)
             assertEquals(1, seen.size)
             assertSame(Thread.currentThread(), seen[0].first)
             assertSame(error, seen[0].second)
