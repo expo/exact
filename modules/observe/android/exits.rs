@@ -78,13 +78,11 @@ impl Service {
                 self.sessions
                     .insert(crashed.into(), process["entry"].clone());
             }
-            let message = exit["description"]
-                .as_str()
-                .filter(|d| !d.is_empty())
-                .map_or_else(|| format!("fatal signal {signal}"), str::to_string);
             let attrs = object(json!({
                 "exception.type": signal_name(signal),
-                "exception.message": message,
+                // Android's description is only "crash": the message the signal records on the
+                // other hosts give, so one fault groups the same.
+                "exception.message": format!("fatal signal {signal}"),
                 "expo.error.source": "nativeCrash",
                 "expo.error.is_fatal": true,
                 "expo.crash.signal": signal_name(signal),

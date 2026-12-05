@@ -93,7 +93,7 @@ mod android {
         );
         let exits = json!({ "kind": "android.exits", "exits": [
             { "pid": 100, "timestamp": 12000, "reason": 2, "status": 9, "description": "" },
-            { "pid": 100, "timestamp": 15000, "reason": 5, "status": 11, "description": "" },
+            { "pid": 100, "timestamp": 15000, "reason": 5, "status": 11, "description": "crash" },
             { "pid": 200, "timestamp": 25000, "reason": 5, "status": 6, "description": "" },
             { "pid": 300, "timestamp": 35000, "reason": 4, "status": 0, "description": "crash" },
         ] });
