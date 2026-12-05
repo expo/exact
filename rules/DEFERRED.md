@@ -245,6 +245,11 @@ delivery's bake without `app.wasm`, and animated images on the agent's clock —
 the web JS target loads the chosen language with the entry. It fetches other languages on demand
 when the non-base tables together cost at least 4 KiB gzipped (AM2a, LLP 1071 §7, “Localized strings”).
 
+**Expanded (Charlie, 2026-12-05, waiver, #2785):** The keyed `scrollIntoView`
+takes a string expression for the virtualized list's `id`, evaluated once when
+the command runs. This lets a combobox reveal rows in a list named by its caller.
+A miss is journaled and leaves every scroller in place (LLP 1070.000 §1–3).
+
 **Expanded (Charlie, 2026-09-17: one impressive demo on iPhone, macOS and web):**
 Exact Live combines crew chat, photos, a runbook and background jobs in one
 authored workspace, using existing hosts and data seams. Unblocks showing the
@@ -907,6 +912,14 @@ fraction of the canvas's device pixels and stretched to the canvas, as a
 world's is (`Surface::render_scale`). Consumer: none in the repository, where
 no app or example draws a `surface=shader` canvas yet. Take: none offered.
 
+**Waived by Charlie, 2026-12-04 (LLP 1181 D7):** a shader canvas may write
+`playbackRate`, a number of at least 0, the seconds `time` gains in each
+second the shader runs. A changed rate continues from the `time` already
+reached, so the picture does not jump. Consumer: a fog behind an app's
+controls that drifts faster while music plays, in an app outside the
+repository; no app or example in the repository writes `playbackRate` on a
+shader. Take: none offered.
+
 **Expanded for AR5 (panel, 2026-11-25), 4–0 (Charlie, 2026-11-24,
 "ask panel about questions then follow recs of panel"; expo/exact#1764;
 LLP 1009 D2a, LLP 1121 D12):** a colour token named in a GPU surface
@@ -975,6 +988,15 @@ an iPad's pointer, and Linux and Windows through the painted presenter. Take:
 none offered; waived by Charlie's ask (2026-11-12: work the open issues through
 to the ideal end state). Still out: `rotate` and `translate` in a look, and
 `scale` in `:disabled` or `:checked`.
+
+**Expanded (Charlie, 2026-12-05, expo/exact#3306; LLP 1061 D7; take waived):**
+`:active` takes `transition`, which times the press going in, as CSS's
+`:active { transition }` does; the node's own times the release. Consumer: a
+press that goes down in 60 ms and springs back in 280. The web shows it, then
+the painted hosts; the build warns, naming the target, while an Apple host does
+not time an authored press by any `transition`. Still out: a `transition` in
+`:hover`, `:focus-visible`, `:disabled` or `:checked`, and the transition
+longhands.
 
 **Runtime**
 
@@ -2191,6 +2213,11 @@ move copies (F21); Mail's swipe (F18) is the tail call, once the docs say so.
 Take: none offered. Still refused: recursion, a return value, and an action
 passed as an argument.
 
+**Admitted (Charlie, 2026-12-05, waiver, #2792):** `forget <slot>` in an action
+removes the stored value of a root `persist` or `persist window` state and restores
+its initial value in the same commit (LLP 1018 D2). The web JS target supports
+the statement. Runner hosts refuse it until they support the same behavior.
+
 **Motion** — **in v1**, in the LLP 1002 shape: CSS's `transition` model. Targets
 are kernel style rows (`translate`, `scale`, `rotate`, `opacity`); a `transition`
 row on the node says how they get there; the web host emits it as CSS and does
@@ -2223,6 +2250,16 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   platform's (`touch-action`, `UIGestureRecognizer`); owning them is the
   permanent bug annuity LLP 0559 F1 describes. Scroll wins except at the
   sheet boundary below.
+  **Amended (Charlie, 2026-12-05; LLP 1057.001 §1 rule 2 and §2; #2414):**
+  On the painted hosts, `touch-action` is intersected per axis from the hit
+  node up to and including the nearest ancestor whose effective overflow on
+  that axis is `auto` or `scroll` (continuing through `hidden` and `clip`),
+  producing a four-direction physical pan set (`pan-left`, `pan-right`,
+  `pan-up`, `pan-down`, read from Pointer Events Level 4, WHATWG Compatibility,
+  and Chromium) tested once at the slop crossing; a permitted direction with no
+  scroller on that axis stays with the page and leaves the other axis open. No
+  Contract surface is added; a gesture arena, authorable compositions, and
+  leases stay out.
   **Expanded (Charlie, 2026-11-24, "recs ok"):** A `scroll` or vertical `list`
   may bind `heightDragFor` to an ancestor (Pocket Lab's in-card sheet).
   The host owns the contact. Upward travel grows the target to `max-height`
@@ -2272,6 +2309,16 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   **Amended (Charlie, 2026-11-24, "recs ok"):** A cancelled contact fires
   `pointercancel` in place of `pointerup`, before `panrelease(0, 0)`.
   It bubbles along the held path. Unblocks restoring a cancelled drag while committing a drop at rest.
+  **Amended (Charlie, 2026-12-05, waived; #2778):** On the web, a node removed
+  while it holds a pointer hears nothing more and nothing takes its place, and
+  a node still mounted hears the contact's real end: losing pointer capture
+  ends a contact only when a `pan` took it, as before. A `pointerdown` that
+  reuses a held `pointerId` first cancels that stale contact, and the JS
+  target's `on()` runs a pointer handler only for a node still in the tree
+  after the work due at the event's arrival. Unblocks drags that re-render
+  under a mounted ancestor or reorder a keyed `for` row. Take: none offered;
+  waived by Charlie. Still out: painted hosts (landing R2), following a
+  detached target's events, and mouse drags past the window edge.
   **Built (2026-10-04, LLP 1056 §8.6; the widening confirmed by Charlie the
   same day):** stage 3's pointer coordinates, which Canvas 2D's acceptance
   admitted for a canvas's handlers, as a `PointerEvent` record (DOM's
@@ -2699,6 +2746,8 @@ This half matters more than the feature half.
 
 Write one line naming what it unblocks, and take something off the doing-list in the same PR. If nothing can come off, Charlie may waive the take in writing; the waiver is recorded beside the entry, in his words. Without a take or a waiver, the answer is no. **Restated (Charlie, 2026-09-27):** the take stays the default; the waiver exists so that an exception is a visible act and not drift.
 
+**A formatter's value arguments may be computed (expo/exact#2786, LLP 1054.000.003 D9).** `formatNumber`'s currency code and fraction digit count, and `toFixed`'s digit count, take any expression of their type. A literal is still checked when the program compiles; a computed value outside the 24 codes or 0 to 100 prints `""`. This lets a library's price or number field take its currency and precision as props. A style stays a literal, and so does `formatDecimal`'s digit count. Take waived (Charlie, 2026-12-05, "lets just go w all your recs").
+
 **App-owned Android queries (Charlie, 2026-11-24, "recs ok").** `host.android.queries` takes the package, action and action-with-scheme entries and allow-lists of a package’s `manifest.queries` (LLP 1133.030 D9). This lets an app’s Kotlin discover installed speech engines.
 
 **App-owned Android permissions (Charlie, 2026-11-25, "ask panel about questions then follow recs of panel"; panel 4–0).** `host.android.permissions` shares the package allow-list of install-time permissions. Adding `android.permission.DETECT_SCREEN_CAPTURE` lets Pocket Lab count system screenshots in its own Kotlin. AG1 keeps a framework screenshot event off the doing-list (LLP 1133.030 D9).
@@ -2802,3 +2851,13 @@ stays deferred in `exact2` (belonging to `exact3`'s stateful data actor model,
 LLP 1192). On the web, Rust data sources chain host requests across `answer`/`parse`
 and `Store` writes (`docs/recipes/web-rust-data.md`); on linked native hosts,
 blocking/long-lived work uses `Work::Later` independent continuations (LLP 1162 D1).
+
+**Contract stdlib: `cbrt(x)` and `atan2(y, x)` (Charlie, 2026-12-05; two-seat panel, 2026-12-04; LLP 1017.003 §Refused, expo/exact#2786):**
+`cbrt(x)` and `atan2(y, x)` join Contract's roster (`Math.cbrt` and `Math.atan2`
+written as functions, using the pinned `libm` on native runners so every native
+target gives the same bits, and `Math.cbrt`/`Math.atan2` on the web JS target,
+where ordinary results may differ in the last bits while ECMA-262 special cases
+match). Unblocks OKLCH colour conversion in the view without a data module (the
+component-library port's colour area). Take: none offered; waived by Charlie,
+2026-12-05. Still out: `sqrt`, `exp` and other maths without a view-only use shown
+in source.

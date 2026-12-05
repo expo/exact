@@ -24,8 +24,10 @@ import {
 import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement } from './rt.js';
 import { clock, advanceBeforeInput } from './clock.js';
 import { Mutations } from './resources.js';
-import { start } from './mount.js';
+import { start, adoptDropTarget } from './mount.js';
+import { Ids } from './tree.js';
 import { input } from './pieces.js';
+import { guardFileDrops } from '../web/drag-input.js';
 // `Propagating`: the pointer's down or up a handler is running for, which only its `stopPropagation()` reaches (its
 // default is the browser's); `KeyEvent`: the key, focus, wheel, beforeunload or clipboard event whose handler is
 // running (`on`), whose `preventDefault()` and `stopPropagation()` commands run before its commit returns (rt.js
@@ -49,11 +51,11 @@ export function on(e, kind, f, bind) {
   // still lets the event run.
   let received;
   const ends = kind === 'close' || kind === 'scrollend',
-    alive = ends || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
+    pointer = kind === 'pointerdown' || kind === 'pointerup' || kind === 'pointercancel',
+    alive = ends || pointer || kind === 'pointermove' || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
     go = f,
     wall = !clock.agent,
     own = alive ? Owner : null,
-    pointer = kind === 'pointerdown' || kind === 'pointerup' || kind === 'pointercancel',
     // another event's handler run inside a pointer handler (a focus it moved) is not that pointer event's: its
     // `stopPropagation()` does not stop it
     run = (...a) => {
@@ -518,6 +520,12 @@ export const onWheel = (e, kind, f, l) => {
 // Files dropped from outside, each a `doc:` handle, and a file drag's enter and leave (files.js, documents-glue.js;
 // studio diary R19).
 export const onFileDrop = (e, kind, f, l) => {
+  const root = e.ownerDocument?.getElementById?.('exact-root');
+  if (root && !globalThis.__exactRender) {
+    const live = () => (e._exactEditor ?? e).isConnected && !(e._exactEditor ?? e).closest('[data-exiting]');
+    onEnd(guardFileDrops(root, node => Boolean(node.$exactTree || node.exactMarkup || node.exactNative || Ids.has(node)), live,
+      node => node.$portal?.anchor.parentNode, () => globalThis.exact?.hatchWords, adoptDropTarget));
+  }
   return OnHooks.drop?.(e, f);
 };
 export const onFileDrag = (e, kind, f, l) => {
