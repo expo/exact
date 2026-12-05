@@ -13,6 +13,11 @@ section. Run `bun exact.mjs verify` when the features work, and `verify ios|andr
 phone app. When an iPhone app is ready to try, run `bun exact.mjs share` and send its link;
 repeat for each change the person should see. `bun exact.mjs help` lists the verbs, including
 app.json's `"commands"`.
+To look at your changes on a simulator, keep `bun exact.mjs dev --ios` running: a saved Contract or
+TypeScript change reloads the running app in place, in seconds, which keeps its state where it can.
+If you or the person run `ios --run` after every change, switch to it. Its first run builds the dev
+loop's producers (a few minutes). Rebuild with `ios --run` only when its dev pill says the native
+code changed.
 `bun exact.mjs update` refreshes files. Native verbs (`ios`, `mac`, `linux`, `android`, `windows`)
 name their platform in app.json on first use and build in a generated workspace;
 `update --without <platform>` stops shipping it.

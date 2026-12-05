@@ -129,6 +129,12 @@ function webMetadata(workspace) {
   return metadata;
 }
 
+/** The next step when an authored workspace (docs/reference.md, "An authored workspace") dropped its `web/` crate,
+ * which the web build and the dev loop, also for a native client, compile: `update` writes it again. */
+const missingWebCrate = (app, name) => app.crate && name === app.crate('web') && existsSync(resolve(app.dir, 'Cargo.toml')) && !existsSync(resolve(app.dir, 'web/Cargo.toml'))
+  ? `: this app writes its own Cargo workspace and has no web/ crate, which the web build and the dev loop compile. Run \`bun exact.mjs update\` to write it again, then \`bun exact.mjs lock\``
+  : '';
+
 /** Source roots of the tools and artifacts this build consumes. A JS-only app needs no Cargo workspace (LLP 1153 D2.1). */
 export function webSourceRoots(app, js, render = 'rust') {
   // Preparation writes a clean game's workspace before even the shared tools' Cargo query.
@@ -140,7 +146,7 @@ export function webSourceRoots(app, js, render = 'rust') {
     const nodes = new Map(metadata.resolve.nodes.map(node => [node.id, node]));
     const pending = names.map(name => {
       const pkg = metadata.packages.find(pkg => pkg.name === name);
-      if (!pkg) throw new Error(`web build: Cargo has no ${name} package`);
+      if (!pkg) throw new Error(`web build: Cargo has no ${name} package${missingWebCrate(app, name)}`);
       return pkg.id;
     }), seen = new Set();
     const local = [];
