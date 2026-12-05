@@ -96,6 +96,7 @@ final class NodeLayer: CALayer {
         // What allows an extension can change with no new outsets, as an image drawn into the box's own backing store
         // arrives (LLP 1123 D13)
         node.applyExtension()
+        node.boxLayerDisplayed = true
         if node.drawsPaint { super.display(); displayGeneration &+= 1; return }
         contents = nil
         node.drewFallbackText = false
@@ -517,18 +518,30 @@ extension NodeView {
            style["border_radius"] == nil, style["border_radius_top_left"] == nil, style["border_radius_top_right"] == nil,
            style["border_radius_bottom_right"] == nil, style["border_radius_bottom_left"] == nil,
            style["corner_shape"] == nil,
-           shadowCaster == nil, insetCaster == nil, groupedShadowCard == nil, defaultSurfaceShadow == nil,
+           shadowCaster == nil, !hasOwnBoxShadow, insetCaster == nil, groupedShadowCard == nil, defaultSurfaceShadow == nil,
            boxBorder == nil, boxFill == nil, clipBox == nil, boxExtension == nil, extras?.lentFill == nil,
            vibrancyView == nil, flightLook == nil,
            layer.backgroundColor == nil, layer.borderWidth == 0, layer.cornerRadius == 0 {
             boxDrawn = false
+            boxResizeDisplay = false
             if style["mask_image"] != nil || clipPath != nil || materialView != nil || hasBoxFilter || ownMask != nil || BoxMaskState.existing(self) != nil {
                 syncEllipticalClip()
             }
             applyColorRanges()
             return
         }
-        defer { syncEllipticalClip(); applyColorRanges() }
+        defer {
+            let percentRadius = style["border_radius"]?.string?.contains("%") == true
+                || style["border_radius_top_left"]?.string?.contains("%") == true
+                || style["border_radius_top_right"]?.string?.contains("%") == true
+                || style["border_radius_bottom_right"]?.string?.contains("%") == true
+                || style["border_radius_bottom_left"]?.string?.contains("%") == true
+            boxResizeDisplay = boxDrawn || boxGradient != nil || boxPattern != nil || boxBorder is CAShapeLayer || boxFill != nil
+                || shadowCaster != nil || insetCaster != nil || hasOwnBoxShadow || groupedShadowCard != nil || defaultSurfaceShadow != nil
+                || boxExtension != nil || extras?.lentFill != nil || scroll != nil || style["background_image"] != nil
+                || style["box_shadow"] != nil || style["corner_shape"] != nil || percentRadius
+            syncEllipticalClip(); applyColorRanges()
+        }
         let c0: CGColor?, c1: CGColor?, c2: CGColor?, c3: CGColor?
         if anyBorder {
             let top = color(Self.borderColorKeys[0], .clear)
@@ -619,7 +632,8 @@ extension NodeView {
         let cover = bg.flatMap { $0.alpha >= 1 && !gradient && !paintsContent && backgroundClip == "border-box" && !anyBorder
             && materialView == nil && glassBody == nil && extras?.lentFill == nil && !animatesBackground && flightLook == nil ? $0 : nil }
         applyShadow(outline: BorderPaint.roundedRect(bounds, cornerSizesCached ?? [CGSize](repeating: .zero, count: 4), shape: shape ?? CornerShape(nil)),
-                    radii: cornerSizesCached, cover: cover)
+                    radii: cornerSizesCached, cover: cover,
+                    direct: cover != nil && ground == nil && !shapedRadii && vibrancyView == nil && boxExtension == nil)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if let box = clipBox {
