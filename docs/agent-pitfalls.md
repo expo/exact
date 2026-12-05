@@ -224,6 +224,11 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   (`lower-width-padding`) when the width and the padding are literal; a computed width or
   padding, and `height="100%"` with padding, it does not. Fix: `box-sizing="border-box"`
   on the box, or drop `width`: a box in a block or a `column` already fills the width.
+  A native `input` with `width="100%"` (including an `opacity=0` overlay placed with
+  `position="absolute" inset=0 width="100%"`) adds its platform chrome outside that
+  width (`content-box`, LLP 1104 D5: 32 dp across on Android/Material, 26 px on neutral
+  web and Linux); add `box-sizing="border-box"`, add `appearance="none"`, or omit
+  `width="100%"` so `inset=0` bounds the border box.
   On iOS the host pads a route's root clear of the iPhone Duo's side strip and of a
   split's list beside its detail (LLP 1123 D3, LLP 1127 D9), so a route's root with
   `width="100%"` runs past the screen by that much: place it with `position="absolute"
@@ -483,16 +488,19 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 - **An "on return" task also runs at every launch.** Cause: a gated task arms
   when its gate becomes true and at boot when it is already true (LLP 1092 D8),
   and the page is `visible` at launch: `task returned when page.visibilityState
-  == "visible"` with `after(1, onVisible)` runs `onVisible` once at launch and
-  once after each return from the background. A gate follows a state; it is not
-  an event. Fix: have the action skip its own first run (`if launched` … then
-  `launched = true`); it then hears every return. To keep the run out of the
-  launch as well, latch the hide (`task hid when page.visibilityState ==
-  "hidden"` with `after(1, markHidden)` setting `wasHidden`) and gate the return
-  on `wasHidden and page.visibilityState == "visible"`, clearing `wasHidden` in
-  its action: that misses a return which lands before the hide's timer has fired
-  (`prefer visibility-state hidden` then `visible` with no clock step between).
-  (Web and iOS simulator, 2026-10-06.)
+  == "visible" key=page.visibilityState` with `change(onVisible)` runs `onVisible`
+  once at launch and once after each return from the background. A gate follows a
+  state; it is not an event. Fix: have the action skip its own first run (`if launched` … then
+  `launched = true`); it then hears every return. For a privacy cover shown while
+  hidden, branch directly on `page.visibilityState == "hidden"` or drive it from
+  `change(...)` (LLP 1092 D14), never `after(1, ...)`: an elapsed-time timer runs
+  after the background lifecycle callback returns and can miss iOS's app-switcher
+  snapshot. To keep a return task out of launch as well, latch the hide (`task hid
+  when page.visibilityState == "hidden" key=true` with `change(markHidden)` setting
+  `wasHidden`) and gate the return on `wasHidden and page.visibilityState == "visible"`,
+  clearing `wasHidden` in its action: under `prefer visibility-state hidden` then
+  `visible` with no `clock settle` between, a pending `change` still coalesces away.
+  (Web and iOS simulator, 2026-10-06; updated 2026-12-04.)
 - **A hidden or frozen page fact under a drive is not a suspended process.**
   `prefer visibility-state hidden` changes visibility and the background fact;
   `prefer frozen true` applies the runner transitions defined for `frozen`, such
@@ -878,8 +886,10 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   seems to work: it adds 0 to that clearance. Fix: pad or place the banner with
   `var(--exact-safe-area-inset-top)`, which outside every route is the screen's
   inset and inside a route that route's own, its bars included (LLP 1123 D9):
-  `top="calc(var(--exact-safe-area-inset-top) + 8px)"`. A box that covers the screen
-  pads its top with it and its bottom with `var(--exact-safe-area-inset-bottom)`: its
+  `top="calc(var(--status-top) + 8px)"`, with
+  `--status-top="var(--exact-safe-area-inset-top)"` on the root. A `top` that reads
+  the banner's own inset warns `lower-value-moves-reader`. A box that covers the
+  screen pads its top with the inset and its bottom with `var(--exact-safe-area-inset-bottom)`: its
   background still reaches the screen's edges, and its rows start below the status
   bar and end above the home indicator. A screen shown over the whole app is a route
   with `navigationPresentation="fullscreen"`. (euxy port's "COPY SAVED" notice,
@@ -925,6 +935,10 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   padding because they may evaluate to `none`; write explicit padding to control it.
   The platform's interline gap stays. A column with `height=300` and no authored
   padding or border has a 300 pt border box. Classes count too. (Shelf recipe; grouped tile, #327.)
+- **A grouped row with an accessory ignores its own horizontal alignment on iOS.**
+  Put the content to align in an inner `row width="100%"` with its own
+  `justify-content`. A plain row of text and images with a literal alignment
+  gets that inner row automatically. (#3245.)
 - **On iOS, a custom grouped row's leading symbol and line differ from a standard row's
   right to left or at an accessibility size.** Cause: a row the platform's cell can't
   express (a badge before its chevron) is its own views carried into the cell; iOS draws
@@ -1509,8 +1523,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   (LLP 1115.004 D9.6.)
 
 - **A hold's `pointerup` never arrives.** Handle `pointercancel` when the system
-  takes the contact. Keep the pressed node mounted through either end. If a
-  state change replaces it during the hold, its handler is gone (LLP 1005).
+  takes the contact. A node removed from the tree while it holds a pointer hears
+  nothing more of it, and no node takes its place: a node rendered where it was,
+  or under the pointer, hears none of that pointer's events (LLP 1005). For a
+  drag that re-renders what it drags (such as moving a card between two lists),
+  put `pointerdown`, `pointermove`, `pointerup` and `pointercancel` on an
+  ancestor that stays mounted through the drag and none on the nodes the drag
+  re-renders (a row that stays in one keyed `for` keeps its node across a
+  reorder; for list reordering, use `reorderFor`).
   **Candidate diagnostic:** the runtime could log a dropped up in development.
 - **A `heightDragFor` handle does nothing.** Its target must be the handle's
   unique strict ancestor with that `id`, with `box-sizing="border-box"` and a
@@ -1578,11 +1598,11 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   (Round 23's and round 32's chat-rooms.)
 
 - **A test `drag` is a touch unless `mouse` is set.** `tap "chart" drag 20 0`
-  is a finger (`pointerType` `touch`) on the web, so a `pointerup` that treats
-  a touch as the finger leaving clears the hover the next assertion still wants.
-  Fix: on touch-up, end the drag and leave the hover, or write `mouse` for the
-  left button. iOS refuses `mouse`; macOS and Linux drag with the mouse anyway
-  ([authored tests](contract-grammar.md#authored-tests)). (Stocks diary: the chart
+  is a finger (`pointerType` `touch`) on the web, Android, Linux and Windows, so
+  a `pointerup` that treats a touch as the finger leaving clears the hover the
+  next assertion still wants. Fix: on touch-up, end the drag and leave the hover,
+  or write `mouse` for the left button. iOS refuses `mouse`; macOS drags with
+  the mouse anyway ([authored tests](contract-grammar.md#authored-tests)). (Stocks diary: the chart
   readout unmounted, about 10 minutes, 2026-10-04.)
   A finger on a box with its own pointer handlers also needs
   `touch-action="none"` when that box should own the drag: otherwise the browser

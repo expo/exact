@@ -16,7 +16,7 @@ import { installedFileDependencies } from '../../scripts/file-dependencies.mjs';
 // the app’s static classes and module preloads, so a served page fetches its entry as the document streams.
 // Rust data can load after first pixel, and the agent adapter loads only under `?agent`.
 import { spawn, spawnSync } from 'node:child_process';
-import { sourceProvenance } from '../../scripts/install-page.mjs';
+import { sourceDateEpoch, sourceProvenance } from '../../scripts/install-page.mjs';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, posix, relative, resolve, sep } from 'node:path';
@@ -30,19 +30,20 @@ import { writers } from './writers.mjs';
 import { namesStream } from './stream-names.mjs';
 import { bindRuntimeConstants, bundleHostModule, copyBytes, developmentStatePrefix, localImports, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
-import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, inlineScript, languageHead, noopAssetHasher, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
+import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
 import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
 import { appDigest, developmentStore } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
 import { packageStaticTrees } from '../web/serve.mjs';
-import { prepareWebOutput, requireWebInputs, requireWebOutput, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
+import { prepareWebOutput, requireWebInputs, requireWebOutput, siteSourceMap, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 const args = process.argv.slice(2);
 // As with EXACT_APP_DIR, the app's path leaves its build products outside the source directory.
 const given = args[0] && /[\\/]|^\.\.?$/.test(args[0]) ? resolve(args[0]) : null;
 if (given) process.env.EXACT_APP_DIR = given;
 const app = given ? basename(given) : args[0];
+const buildEpoch = sourceDateEpoch(process.env);
 const opt = (name) => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
 if (!app) { console.error('usage: bun host/web-js/build.mjs <app> [--plan <app.plan> | --contract <file> | --frame <file>] [--out <dir>] [--inline] [--render rust|js|none] [--check]'); process.exit(2); }
 const callerCwd = process.cwd();
@@ -336,7 +337,7 @@ import { appLocation } from './site.js'; export const launchVisits = () => brows
 export { canonical };`],
     ['router.js', 'index = matchPattern(Routes, url, (name, value) => { params[Names.indexOf(name)] = value; });', 'index = url.startsWith("/") ? matchPattern(Routes, url, (name, value) => { params[Names.indexOf(name)] = value; }) : -1;'],
     ['document.js', 'projectRoots(history, dispatchNavigation, say, After, hostBack, hostGo, routeMatches, canonical);',
-      'projectRoots(history, location => dispatchNavigation(appLocation(location)), say, After, hostBack, hostGo && ((location, visit) => hostGo(appLocation(location), visit)), routeMatches && (href => routeMatches(appLocation(href))), canonical);'],
+      'projectRoots(history, location => dispatchNavigation(appLocation(location)), say, After, hostBack && ((id, location, visit) => hostBack(id, location && appLocation(location), visit)), hostGo && ((location, visit) => hostGo(appLocation(location), visit)), routeMatches && (href => routeMatches(appLocation(href))), canonical);'],
     ['router.js', 'url: top[5] ? `${top[2]}#${top[5]}` : top[2]', 'url: siteLocation(top[5] ? `${top[2]}#${top[5]}` : top[2])'],
     ['router.js', '[e[0], e[2]]', '[e[0], siteLocation(e[2])]'], ['router.js', 'map(d => [d.url, d.tab])', 'map(d => [siteLocation(d.url), d.tab])'],
     ['router.js', 'shown[2] + href : a.href', 'siteLocation(shown[2]) + href : a.href'],
@@ -592,7 +593,7 @@ const compiled = rewriteCssAssets(readFileSync(resolve(gen, 'app.css'), 'utf8'),
 // optional` again: text in the font falls back for the page view where a host revalidates the file or sends it
 // uncached, and text in the fallback, its file late, turns to the font where the file is cached (expo/exact#3490).
 const faces = /^(?:@font-face\{(?:[^}"]|"(?:[^"\\]|\\.)*")*\})*/.exec(compiled)[0], css = compiled.slice(faces.length);
-if (css.includes('@font-face{') && analyze(css).some(([wrap, rule]) => !wrap && rule.startsWith('@font-face{'))) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
+if (css.includes('@font-face{') && analyze(css).some(([, rule]) => rule.startsWith('@font-face{'))) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
 // The build's own files named by their content (LLP 1153.004, content-names.mjs). The launch services first: main.js,
 // below, names them, and a copied file never does (checked where the copies are named). The sheet's name is known
 // only once `cutSheet`, below, has cut it as the entry renders; until then main.js names it `__EXACT_SHEET__`.
@@ -738,15 +739,14 @@ writeFileSync(resolve(gen, 'main.js'), [
   ] : [seamLazy ? `if (typeof document === 'object' && !document.querySelector('script[type="application/vnd.exact.checkpoint"]')) ${languages ? "go(start, loadSeam());" : "loadSeam().then(() => go(start));"} else go(start);` : 'go(start);']),
   // After the first render, which a font wait may defer (`containers()` reads the runtime's `globalThis.exact`).
   ...(containerHatches && !languages ? ["go(() => requestAnimationFrame(() => requestAnimationFrame(() => import('./hatches.js').then(m => m.containers()))));"] : []),
-  // The chunks no head preloads run when a piece is first used, which may be offline. The entry prepares them as it
-  // starts: a `modulepreload` each, not run, at low priority behind the sheet and the fonts its first render waits
-  // for (asked for above). So none competes with the entry for the link, and one the first render needs is already
-  // being fetched when it asks. A document that waited for the reader (no preload in its head) prepares them the same
-  // way.
+  // Build-split chunks no head preloads run when a piece is first used, which may be offline. The entry prepares them
+  // as it starts: a `modulepreload` each, not run, at low priority behind the sheet and the fonts its first render
+  // waits for (asked for above), leaving authored `import()` chunks to load on demand (LLP 1047.003 D3, expo/exact#2314).
+  // A document that waited for the reader (no preload in its head) prepares them the same way.
   // `prepareChunks`, below, writes their names here as Rolldown renders the entry.
   `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href }));`,
 ].join('\n'));
-for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'rust-host.js', 'rust-link.js', 'canvas-capture.js', 'list.js', 'list-slack.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
+for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'rust-host.js', 'rust-link.js', 'canvas-capture.js', 'list.js', 'list-reveal.js', 'list-slack.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
 const checkpointSource = readFileSync(resolve(here, 'page-checkpoint.js'), 'utf8'), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';", checkpointModule = 'const PAGE_MODULE = true;';
 for (const [line, what] of [[checkpointFaultImport, 'imports checkpointFaults'], [checkpointModule, 'says whether the app has a page module']]) if (!checkpointSource.includes(line)) throw new Error(`page-checkpoint.js no longer ${what}`);
 // A plan with no page module links no `replay` (page-checkpoint.js), which marks an early act's copy for one.
@@ -993,16 +993,18 @@ if (!production) for (const f of readdirSync(gen).filter(f => f.endsWith('.js'))
   if (scoped !== code) writeFileSync(resolve(gen, f), scoped);
 }
 // A build that renders nothing (the dev loop's) makes no server bundle. Pages render with the app's native render
-// entry where it has one (`<app>-render`, in an authored crate), else under Bun (LLP 1153 D3.5).
+// entry where it has one (`<app>-render`, in an authored crate) and it can run the plan, else under Bun (LLP 1153 D3.5).
 const renderBin = `${app}-render`;
 const renderAt = webRendererHost(appDir, renderBin);
-const how = opt('--render') ?? (renderAt ? 'rust' : 'js');
+const hasForget = existsSync(resolve(gen, 'forget.flag'));
+const how = opt('--render') ?? (renderAt && !hasForget ? 'rust' : 'js');
+if (how === 'rust' && hasForget) { console.error('--render rust: `forget` requires the web JS target; use --render js'); process.exit(1); }
 if (siteBase !== '/' && how === 'rust') throw new Error('host.web.base: the Rust renderer requires /; use --render js or --render none');
 // Inject only into the app's module graph (the capture, under gen), never the copied host runtime. Oxc resolves
 // lexical bindings, so an authored local `fetch` stays local.
-const generatedRoots = [gen, realpathSync(gen)];
+const generatedRoots = [...new Set([gen, realpathSync(gen)])];
 const inside = (path, root) => { const child = relative(root, path); return child === '' || !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep); };
-const ownGeneratedModule = id => isAbsolute(id) && !inside(id, tsStage) && generatedRoots.some(root => inside(id, root));
+const ownGeneratedModule = id => typeof id === 'string' && isAbsolute(id) && generatedRoots.some(root => inside(id, root) && !inside(id, resolve(root, 'typescript')));
 // Both bundles lower `async` so an answer's context survives its awaits (`asyncContext`, LLP 1133.002 D14). Rolldown supplies
 // every helper the lowering emits. A native module's web implementation is the page's, as an app's own page module is.
 const implementationRoots = [...webImplementations(appDir, moduleFlag.extensions).values()].map(at => dirname(realpathSync(at)));
@@ -1197,25 +1199,15 @@ if (languages) {
 // 25.8 → 23.6 KB, the feed bench's 30.9 → 27.9, the grid's 19.3 → 18.1),
 // bytes a page downloads before its runtime is up.
 const preloadModules = [];
-let seamChunk = null, storeKeyChunk = null, symbolsChunk = null;
-// What a page preloads from its head: the entry and the chunks it imports statically, which run as it starts.
-const eagerChunks = (entry, imports) => {
-  const eager = [];
-  for (const queue = [entry]; queue.length;) {
-    const name = queue.pop();
-    if (eager.includes(name) || !imports(name)) continue;
-    eager.push(name);
-    queue.push(...imports(name));
-  }
-  return eager;
-};
-// The chunks the entry prepares as it starts (main.js, above): every chunk its head does not preload. Their names, and
+let seamChunk = null, storeKeyChunk = null, symbolsChunk = null, preparedChunks = [], deferredCount = 0;
+// The chunks the entry prepares as it starts (main.js, above): non-eager build splits and the chunks they statically
+// import, never chunks reached only from authored `import()`s (LLP 1047.003 D3, expo/exact#2314). Their names, and
 // the sheet's, are written into the entry as Rolldown renders it, before it is minified and named, so the entry's
 // bytes, and any name made from them, cover them. Rolldown has rendered every chunk's modules by then.
 const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _options, meta) {
   if (!chunk.isEntry) return null;
-  const eager = eagerChunks(chunk.fileName, name => meta.chunks[name]?.imports);
-  const deferred = Object.keys(meta.chunks).filter(name => !eager.includes(name)).sort();
+  const deferred = deferredChunks(chunk.fileName, meta.chunks, ownGeneratedModule, id => this.getModuleInfo(id));
+  deferredCount = deferred.length;
   const edits = new RolldownMagicString(code), sheetName = cutSheet(Object.values(meta.chunks)); // cut either way; named only by a rendered page's entry
   for (const [place, value] of [['__EXACT_DEFERRED_CHUNKS__', JSON.stringify(deferred)], ...(documents ? [['__EXACT_SHEET__', sheetName]] : [])]) {
     const at = code.indexOf(place);
@@ -1223,6 +1215,11 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
     edits.overwrite(at, at + place.length, value);
   }
   return sizes ? { code: edits.toString(), map: edits.generateMap({ source: chunk.fileName, hires: 'boundary', includeContent: false }).toString() } : edits.toString();
+}, generateBundle(_, bundle) {
+  if (!production) return;
+  const emitted = Object.fromEntries(Object.entries(bundle).filter(([, file]) => file.type === 'chunk'));
+  const entry = Object.values(emitted).find(chunk => chunk.isEntry);
+  preparedChunks = entry ? deferredChunks(entry.fileName, emitted, ownGeneratedModule, id => this.getModuleInfo(id)) : [];
 } };
 {
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false, transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
@@ -1257,7 +1254,7 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   }
   const chunks = new Map(built.output.filter(file => file.type === 'chunk').map(file => [file.fileName, file]));
   const entry = built.output.find(file => file.type === 'chunk' && file.isEntry);
-  preloadModules.push(...eagerChunks(entry.fileName, name => chunks.get(name)?.imports));
+  preloadModules.push(...reachableChunks([entry.fileName], name => chunks.get(name)?.imports));
   // The shell, which cannot paint before the seam answers, preloads it too, marked so a page made from the shell does not (LLP 1047.003 D6,
   // page.rs `ASKS`), and symbols.js alike, fetched for a source that names a symbol and run when one does (`symbolsFirst`). The store's key is in a chunk of its own, which a file grant's head names.
   [seamChunk, storeKeyChunk, symbolsChunk] = ['ts-data.js', 'storage-environment.js', 'symbols.js'].map(f => built.output.find(file => file.type === 'chunk' && !file.isEntry && file.moduleIds.includes(resolve(gen, f)))?.fileName ?? null);
@@ -1267,11 +1264,12 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   // `scripts/metrics.mjs --web-bytes` (LLP 1047.002 D5): what of the runtime an app's plan reached.
   const moduleName = (id) => { const name = relative(gen, id); return name.startsWith('..') ? basename(id) : name; };
   writeFileSync(resolve(gen, 'modules.json'), JSON.stringify(Object.fromEntries(Object.entries(entry.modules).map(([id, m]) => [moduleName(id), m.renderedLength]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]))));
-  // Compress each tree-shaken module alone for attribution (LLP 1172.011 E1). These shares do not add up to a chunk:
-  // its minifier and compressor also share names and strings across modules.
+  // Compress each tree-shaken module in the launch closure alone for attribution (LLP 1172.011 E1). These shares do
+  // not add up to a chunk: its minifier and compressor also share names and strings across modules.
   if (production) {
-    const moduleBytes = {};
-    for (const chunk of built.output.filter(file => file.type === 'chunk')) {
+    if (preparedChunks.length !== deferredCount) throw new Error(`host/web-js/build.mjs: prepared chunk count changed (${deferredCount} -> ${preparedChunks.length})`);
+    const launch = new Set([...preloadModules, ...preparedChunks]), moduleBytes = {};
+    for (const chunk of built.output.filter(file => file.type === 'chunk' && launch.has(file.fileName))) {
       moduleBytes[chunk.fileName] = Object.fromEntries(Object.entries(chunk.modules).filter(([, m]) => m.renderedLength > 0).map(([id, m]) => {
         const code = Buffer.from(transformSync('module.js', m.code, { minify: true }).code);
         return [moduleName(id), brotliCompressSync(code, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: code.length } }).length];
@@ -1399,10 +1397,10 @@ if (storageLazy) writeLazyModules(storageLazy);
 // The plan beside the pages: a render server (either renderer) reads it.
 copyBytes(planFile, resolve(out, 'app.plan'));
 writeFileSync(resolve(out, 'app.version.json'), JSON.stringify(version) + '\n');
-// A development build's source map for that plan, for the agent driver only
-// (LLP 1012.001.000 D6): never in a production build, never a stale one.
+// A development build's source map for that plan, for the agent driver only (LLP 1012.001.000 D6): never in a
+// production build, never a stale one. It names the files .gen's map gives by path (siteSourceMap).
 rmSync(resolve(out, 'app.plan.map.json'), { force: true });
-if (!production && !planPath && existsSync(resolve(gen, 'app.plan.map.json'))) copyBytes(resolve(gen, 'app.plan.map.json'), resolve(out, 'app.plan.map.json'));
+if (!production && !planPath && existsSync(resolve(gen, 'app.plan.map.json'))) writeFileSync(resolve(out, 'app.plan.map.json'), siteSourceMap(readFileSync(resolve(gen, 'app.plan.map.json'))));
 // The install pages and their data (LLP 1030.003 D6a), as the wasm build
 // writes them (a release over a bake carries its bake's, above). The build is
 // named by the program's bytes: the plan and the page's module.
@@ -1412,7 +1410,7 @@ if (!production || !planPath) {
   // whatever the shell's EXACT_UPDATE_TRUST; with no bake receipt its reach is unknown.
   const [source, changes] = await revision ?? [null, null];
   const id = createHash('sha256').update(readFileSync(resolve(out, 'app.plan'))).update(readFileSync(resolve(out, contentFiles['app.js']))).digest('hex');
-  writeInstallPages(out, readManifest(appDir, app), { id, source, dirty: changes === null ? null : !!changes, builtAt: production ? null : new Date().toISOString(),
+  writeInstallPages(out, readManifest(appDir, app), { id, source, dirty: changes === null ? null : !!changes, builtAt: production ? null : (buildEpoch ?? new Date()).toISOString(),
     mode: production ? 'Release build' : 'Development build' });
 }
 // The type check, which ran while the page bundled: its diagnostics are the

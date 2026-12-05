@@ -432,6 +432,7 @@ package protocol NavigationHosting: AnyObject {
     func replayHatches()
     func presentationCleared()
     func presentOpacity(_ id: UInt32, _ value: CGFloat)
+    func presentFootChanged(_ ids: Set<UInt32>)
 
     // Routes and containment.
     var container: NodeView? { get }
@@ -742,6 +743,7 @@ package protocol ModalHosting: AnyObject {
     func surfaces(includingRetiring: Bool) -> [SessionSurface]
     func reset()
     func unmounted()
+    func drainRetiredForBackground()
     #if os(iOS)
     func statusBarChanged()
     /// Fitted-sheet publication decision for route `routeID` under the owner layout (LLP 1123 D7).
@@ -857,6 +859,7 @@ package final class NoNavigation: NavigationHosting {
     package func replayHatches() {}
     package func presentationCleared() {}
     package func presentOpacity(_ id: UInt32, _ value: CGFloat) {}
+    package func presentFootChanged(_ ids: Set<UInt32>) {}
 
     package var container: NodeView? { nil }
     package var routeSurfaces: [UInt32: any RouteSurface] { [:] }
@@ -1036,6 +1039,7 @@ package final class NoModals: ModalHosting {
     package func surfaces(includingRetiring: Bool) -> [SessionSurface] { [] }
     package func reset() {}
     package func unmounted() {}
+    package func drainRetiredForBackground() {}
     #if os(iOS)
     package func statusBarChanged() {}
     package func fittedPublication(for routeID: UInt32, view: UIView, block: CGRect) -> FittedPublication? { nil }

@@ -12,7 +12,7 @@ import { open } from './agent.mjs';
 import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
-import { compareBox, samplePoints } from './agent-compare.mjs';
+import { compareBox, offsetBoxMeasure, samplePoints } from './agent-compare.mjs';
 import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
@@ -23,8 +23,8 @@ import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { requestServer } from './app-server.mjs';
-import { backendOrigin } from '../js/bake/src/typescript.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
+import { createCookieJar, fetchWithJar, personaJar } from './agent-test-cookies.mjs';
 import {
   backendFetchPrefixes,
   backendOriginSource,
@@ -55,19 +55,24 @@ export {
  * `nodes` is a `tree` reply's, in preorder. */
 export function textOf(nodes, node, live = false) {
   if (node.props.text != null) return node.props.text;
-  const at = nodes.indexOf(node), runs = [];
   // A checkbox or switch (only those take `checked`): `true` or `false`.
   if (node.type === 'Control' && node.props.checked != null) return String(node.props.checked);
   if (node.type === 'Control' && node.props.value != null) return node.props.value;
-  // `live`: only what an active screen shows (a covered descendant's text is not this node's name).
-  for (let i = at + 1, under = Infinity; i < nodes.length && nodes[i].depth > node.depth; i++) {
+  const runs = runsOf(nodes, node, live);
+  return runs.length ? runs.join('') : node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined);
+}
+// The descendants' texts `textOf` joins. `live`: only what an active screen shows (a covered descendant's text is not
+// this node's name).
+function runsOf(nodes, node, live = false) {
+  const runs = [];
+  for (let i = nodes.indexOf(node) + 1, under = Infinity; i < nodes.length && nodes[i].depth > node.depth; i++) {
     if (nodes[i].depth > under) continue;
     under = Infinity;
     if (nodes[i].props.text == null || live && nodes[i].inactive) continue;
     runs.push(nodes[i].props.text);
     under = nodes[i].depth;
   }
-  return runs.length ? runs.join('') : node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined);
+  return runs;
 }
 
 /** For a target no view carries: the tab panels never opened, whose contents do not exist until their tab is first
@@ -90,8 +95,7 @@ const targetNode = (nodes, target) => { const matches = nodes.filter((n) => n.pr
  * navigation bar leaves out, which the agent's own chrome still paints (LLP 1116 D2). No clock can change that. */
 export function textExpectation(nodes, target, value) {
   const n = targetNode(nodes, target), got = n ? textOf(nodes, n) : undefined;
-  const runs = [];
-  if (n && n.props.text == null && got !== n.props.value) for (let i = nodes.indexOf(n) + 1; i < nodes.length && nodes[i].depth > n.depth; i++) if (nodes[i].props.text != null) runs.push(nodes[i].props.text);
+  const runs = n && n.props.text == null && got !== n.props.value ? runsOf(nodes, n) : [];
   const parts = runs.length > 1 ? ` (joined from its descendants: ${runs.map((r) => JSON.stringify(r)).join(' + ')}; to assert one, give that text its own testId)` : '';
   if (got !== value) return { message: `text of "${target}" is ${n ? JSON.stringify(got) : `absent (no view carries that testId${unopenedHint(nodes)})`}, expected ${JSON.stringify(value)}${parts}` };
   return n.unshown ? { message: `text of "${target}" is ${JSON.stringify(got)}, but ${n.unshown}`, unshown: true } : null;
@@ -148,12 +152,18 @@ export async function layoutExpectation(s, nodes, st) {
   if (lhs.message) return lhs;
   const rhs = typeof st.value === 'number' ? { value: st.value } : await measure(st.value);
   if (rhs.message) return rhs;
-  const delta = lhs.value - rhs.value;
-  const tolerance = st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0;
-  const holds = { equal: Math.abs(delta) <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
+  const offset = st.value?.offset;
+  const shifted = offset === undefined || offset === 0 ? null : offsetBoxMeasure(lhs.value, rhs.value, offset, st.tolerance ?? 0);
+  const delta = shifted?.delta ?? lhs.value - rhs.value;
+  const tolerance = shifted?.tolerance ?? (st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0);
+  const holds = { equal: delta >= -tolerance && delta <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
   if (holds[st.comparison]) return null;
-  const sign = { equal: '', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
-  const expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
+  const sign = { equal: offset === undefined ? '' : '== ', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
+  let expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
+  if (offset !== undefined) {
+    const move = offset < 0 ? `- ${-offset}` : `+ ${offset}`;
+    expected = `${rhs.said} ${move} (${rhs.value} ${move} = ${shifted?.formatTarget() ?? rhs.value})`;
+  }
   const within = st.tolerance === undefined ? '' : ` within ${st.tolerance} pt`;
   return { message: `${lhs.said} is ${lhs.value}, expected ${sign}${expected}${within} (its box is ${lhs.size})` };
 }
@@ -538,17 +548,19 @@ export function driveNotes(s, { host, storage, origins = [] }) {
   };
 }
 /** A test's `request` line (LLP 1116.006 D8): `st.path` under `base`, the server URL the app calls (or a whole URL),
- * its body as JSON, `as` the bearer token, as the rest pattern names a persona. A status outside 200 through 299 or no
+ * its body as JSON, `as` the bearer token and per-test cookie jar (`jar`), as the rest pattern names a persona. A status outside 200 through 299 or no
  * answer throws, saying what came back; with `expect <status>` (LLP 1116.010 D3) that status is what passes, and any other
  * throws: the test of a refusal. `why`: the reason a page served elsewhere has no `base` (`requestServer`). */
-export async function serverRequest(base, st, why) {
+export async function serverRequest(base, st, why, jar) {
   const whole = /^https?:\/\//.test(st.path);
   if (!whole && !base) throw new Error(`request: ${why ?? 'app.ts calls no local server (http://127.0.0.1:<port>)'}, so ${JSON.stringify(st.path)} is under nothing; ${why ? 'name a server on this machine with --backend <url>, or ' : ''}write the whole URL`);
+  if (!st.as && jar) throw new Error('request: a request with no persona cannot take a cookie jar');
   const url = whole ? st.path : `${base}${st.path}`, said = `request ${st.method} ${url}${st.as ? ` as ${st.as}` : ''}`;
   const headers = { ...(st.body != null ? { 'content-type': 'application/json' } : {}), ...(st.as ? { authorization: `Bearer ${st.as}` } : {}) };
+  const init = { method: st.method, headers, body: st.body ?? undefined, signal: AbortSignal.timeout(60_000) };
   let res;
   // A bound only for a hanging server (docs/testing.md): a request that waits for the app, as an OAuth fixture's `await`, may take a loaded machine a while.
-  try { res = await fetch(url, { method: st.method, headers, body: st.body ?? undefined, signal: AbortSignal.timeout(60_000) }); }
+  try { res = await (st.as ? fetchWithJar(url, init, jar ?? createCookieJar()) : fetch(url, init)); }
   catch (e) { throw new Error(`${said}: nothing answered (${e.message}); test and verify start the app's server (server.ts, at the address app.ts calls) for a run; a server of its own that they leave alone must be running`); }
   const text = (await res.text().catch(() => '')).trim();
   const answered = `the server answered ${res.status}${text ? ` ${text.slice(0, 300)}` : ''}`;
@@ -776,8 +788,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const backends = url ? [] : loopbackOrigins(resolve(webDist));
   const compiler = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: onMissingCompiler });
   if (!compiler) throw new Error('cannot compile the authored tests without the Contract compiler');
-  const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', selected.dir], { cwd: ROOT, env: compiler.env, encoding: 'utf8' });
-  if (c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
+  const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', selected.dir],
+    { cwd: ROOT, env: compiler.env, encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (c.error || c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
   // Native runs use the origin their build selected (LLP 1142 D13), else the scaffold's declared one, else the grants
   // app.ts names as the build evaluates them, when no web admission file exists.
   const appOrigins = host !== 'web' ? nativeFetchOrigins(selected.dir, { ...process.env, ...(env ?? {}) }) : [];
@@ -800,7 +813,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const tag = base || host === 'android' ? `.r${process.pid}-${Math.random().toString(36).slice(2, 8)}` : '';
   sweepTestStores(base, storage);
   const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
-  const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere);
+  const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere && { dist: webDist, id: selected.id });
   let done = false;
   const scope = testScope(host), timing = launched.EXACT_AGENT_TIMING;
   for (const t of tests) {
@@ -808,7 +821,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (done) break;
     if (t.hosts && !t.hosts.includes(scope)) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` }); continue; }
     const failures = [], expectedRefusals = [], index = n;
-    const refusalCursors = new Map();
+    const refusalCursors = new Map(), personaJars = new Map();
     let end = null;
     // The app's server is the auth fixture: a sign-in held for its origin shows its whole URL, for `authorize` (LLP 1146 D4).
     const fixture = server ? { EXACT_AUTH_FIXTURE: new URL(server).origin } : {};
@@ -858,7 +871,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // A zone or locale the driver refuses fails this test at its line, not the run. `epoch now` is read here, once
     // a test, so a `reload` relaunches from the same date on every host. `facts.epoch` is the date at the clock's zero
     // of the launch now running: a `reload` moves it on by the virtual time that launch reached (LLP 1116.009 D1).
-    try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }).epoch; } catch (e) {
+    try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }, host).epoch; } catch (e) {
       landed({ name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] });
       continue;
     }
@@ -880,7 +893,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (sessions.length || secrets.length) {
       try {
         if (sessions.length && !server) throw new Error('signed-in needs the local OAuth fixture as the app server');
-        const secretGrants = collectAppSecretGrants(selected, { launched, chosen: backendOrigin(selected.dir, launched), webDist, host });
+        const secretGrants = collectAppSecretGrants(selected, { launched, webDist, host, elsewhere });
         validateSecretSteps({ secrets, sessions, grants: secretGrants, host });
         for (const st of secrets) stored.push(['#secret.' + st.name, st.value]);
         if (sessions.length) {
@@ -1199,7 +1212,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'clock': await packageClock(s, st.arg); input = null; loaded = true; if (/^\+?\d/.test(st.arg)) unpolled = null; break;
           // The driver writes through the app's server as another person (LLP 1116.006 D8), not the app: nothing it
           // shows changes until it reads again.
-          case 'request': await serverRequest(server, st, unserved); unpolled = st.line; break;
+          case 'request': await serverRequest(server, st, unserved, st.as ? personaJar(personaJars, st.as) : undefined); unpolled = st.line; break;
           case 'rotate': delivered(await s.rotate(st.orientation)); input = st.line; break;
           case 'keyboard-height': delivered(await s.keyboardHeight(st.clear ? null : st.points)); input = st.line; break;
           case 'await-keyboard': delivered(await s.awaitKeyboard(st.overlap)); input = st.line; break;
@@ -1411,7 +1424,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       } catch { /* advice only */ }
       // The screen the test ended on against a fresh build (UIKit hosts); not under `verify`, whose end checks read it
       if (closedAt == null && !failures.length && !atEnd && ['ios', 'host-ios'].includes(host)) await compareWithFreshBuild(s, t.name, notes, failures);
-      if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(s.host === 'web' ? { restart: async () => { await reload(); await data(); } } : {}) }).catch((e) => ({ error: e.message }));
+      if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }, host), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(s.host === 'web' ? { restart: async () => { await reload(); await data(); } } : {}) }).catch((e) => ({ error: e.message }));
       // A failed test shows what the data module logged, the last lines of it (sb4 farm wave 7, E1: 093 rendered
       // values into the view to see them; `logs` had them all along). Advice only.
       if (failures.length && closedAt == null) try {

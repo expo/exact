@@ -213,11 +213,29 @@ combined (`syntax-state`). `:disabled` and `:checked` (when `checked`,
 `aria-checked`, `aria-selected` or `aria-pressed` is true) take
 `background-color`, `color`, `border-color` (each side), `opacity`, `box-shadow`
 and `-exact-tint-color`, and fold into the node's own rows, `:checked` under
-`:disabled`; `:active` takes `background-color`, `color`, `opacity`, `translate` and
-`-exact-press-scale` and lowers to the press paint (LLP 1061 D7: its `opacity` an
-absolute target, its `translate` a 2D offset added to the node’s own translation
-without changing layout; the web hit area moves with the paint, while native
-hosts keep the unpressed hit area). `:hover` and `:focus-visible`
+`:disabled`.
+
+`:active` takes `background-color`, `color`, `opacity`, `translate`,
+`-exact-press-scale` and the `transition` shorthand (LLP 1061 D7). Its `opacity`
+is an absolute target and its `translate` adds a 2D offset without changing
+layout. The web hit area moves with the paint, while native hosts keep the
+unpressed hit area.
+
+On the web, press-in uses the `:active` list, falling back to the node's list
+and then to platform timing. The node's list times the release, so a press with
+a `transition` only in `:active` releases on platform timing. A property left
+out of the selected list lands at once. Write `transition="none"` on the node
+for an immediate release.
+
+```text
+style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+```
+
+`:hover` and `:focus-visible`
 take `background-color`, `color`, `border-color`, `opacity`, `box-shadow` and `scale` (which stands in for the
 node's and moves on its `transition`). Active targets may compute or clear
 with `none`; hover and focus targets are literals (`lower-state-literal`; a
@@ -236,9 +254,15 @@ element before its children (never nested, and never inside a `:state` part):
 `@media (min-width: 900px)`, `@media (max-width: 899px)`, `@media (min-width: 600px) and (max-width: 1199px)`,
 or Media Queries Level 4 ranges (`@media (width >= 900px)`, `@media (600px <= width < 1200px)`).
 Widths are non-negative `px` (or unitless `0`). Only literal style rows (theme
-tokens and `unset` included) are admitted; a non-style attribute, a computed
-value, or a `@media` row that collides with a computed base binding for the same
-style property is refused (`lower-media-dynamic`). Matching blocks compose in
+tokens and `unset` included) are admitted. A non-style attribute raises
+`lower-media-attr`. An authored computed expression raises `contract-style-literal`,
+and a non-literal row that reaches lowering raises `lower-media-value`. A row that
+differs across the arms of a conditional `class=` raises `lower-media-class`. Use a
+plain `class=Name` or move the breakpoint into the class condition. App components
+read the width from `exactViewport()`. Snapshot components inject `snapshot_viewport`
+and read `snapshot_viewport.width`.
+A media row that collides with a computed base binding for the same style property
+raises `lower-media-dynamic`. Matching blocks compose in
 source order (`class=` before the node's own), over static base rows and under
 `:hover`, `:focus-visible`, and `:active`. On the web JS target they emit
 static `@media` CSS rules with zero hydration flash; native hosts re-evaluate
@@ -408,13 +432,13 @@ section       = "props" block(field)
               | "inject" block(field)
               | "provide" block(provider)
               | "slot" NL
-              | "state" IDENT [ ":" type ] "=" expr [ "persist" ] NL
+              | "state" IDENT [ ":" type ] "=" expr [ "persist" [ "window" ] ] NL
               | "derive" IDENT "=" expr NL
               | resource | mutation | action | task | sequence
               | "members" STRING NL
               | "view" block(node) ;
 members-block = "members" IDENT block(member) ;
-member        = "state" IDENT [ ":" type ] "=" expr [ "persist" ] NL
+member        = "state" IDENT [ ":" type ] "=" expr [ "persist" [ "window" ] ] NL
               | "derive" IDENT "=" expr NL
               | resource | mutation | action | task | sequence ;
 provider      = FIELD [ "=" expr ] NL ;
@@ -441,6 +465,7 @@ statement     = IDENT "=" expr NL
               | "let" IDENT "=" expr NL
               | "send" IDENT "=" source-call NL
               | "refresh" IDENT NL
+              | "forget" IDENT NL
               | IDENT "(" [ arguments ] ")" NL
               | if
               | statement-match ;
@@ -776,13 +801,15 @@ with `field=constant` overrides for a record. `else source(values…)` names a s
 whose arguments are plain values, not state; it is answered once at build.
 `transient`, last on the line, keeps the answer out of the device's storage: no
 launch shows it before the source answers, and an answer kept before is
-forgotten (LLP 1156.005 D4). `keep`, in the same place, marks an answer to keep:
-an `exactSurface` reader's record (LLP 1156.005 D5) and, in an app whose grants
-otherwise keep no answers (Health, contacts, a calendar, the photo library), a
-data source's answer or that of a module source declared `kept` (LLP
-1069.008.000 D7). It is refused beside `transient`, over a list, and on a source
-declared in Contract, a runner fact or any other native module source
-(`lower-resource-keep`).
+forgotten (LLP 1156.005 D4). A stream's answer is not kept either: once the
+host holds a resource's stream, none of its answers is kept, and the answer kept
+for it before is forgotten (LLP 1016.000 D1). `keep`, in the same place, marks
+an answer to keep: a stream's, an `exactSurface` reader's record (LLP 1156.005
+D5) and, in an app whose grants otherwise keep no answers (Health, contacts, a
+calendar, the photo library), a data source's answer or that of a module source
+declared `kept` (LLP 1069.008.000 D7). It is refused beside `transient`, over a
+list, and on a source declared in Contract, a runner fact or any other native
+module source (`lower-resource-keep`).
 A mutation's `then` names a parameterless action and follows `refreshes` when
 both are present. `queue`, right after the shape, makes every send of the
 mutation wait its turn (LLP 1092): one request in flight, later sends asked in
@@ -1035,7 +1062,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "expect" "focused" STRING NL         (* the node that holds the keyboard focus *)
               | "expect" "sample" STRING "at" NUMBER NUMBER "==" STRING [ "within" NUMBER ] NL
               | "expect" "screenshot" STRING "matches" STRING NL
-              | "expect" "layout" STRING measure ( "==" | "<=" | ">=" ) ( [ "-" ] NUMBER | "layout" STRING measure ) [ "within" NUMBER ] NL
+              | "expect" "layout" STRING measure ( "==" | "<=" | ">=" ) ( [ "-" ] NUMBER | "layout" STRING measure [ ( "+" | "-" ) NUMBER ] ) [ "within" NUMBER ] NL
                                                      (* the border box, in viewport points *)
               | "expect" "refusal" STRING NL          (* one observed refusal of the named mutation slot *)
               | "expect" "text" STRING "==" STRING NL
@@ -1249,8 +1276,13 @@ A size that comes from text, a platform control or the window differs by host: b
 keep `==` for a size the app sets.
 The same step reads `x` or `left`, `y` or `top`, `right`, `bottom`, `centerX`, and
 `centerY` in viewport coordinates. Compare two boxes with
-`expect layout "icon" centerY == layout "label" centerY within 0.5`. The
-optional tolerance is in points and defaults to zero. On graphical hosts, `baseline`
+`expect layout "icon" centerY == layout "label" centerY within 0.5`.
+A right-hand box measure can take a single `+ <points>` or `- <points>`,
+where the distance is a bare number of zero or more. For example,
+`expect layout "row" top >= layout "row-at" top + 2` checks for a gap of at least
+2 points. The optional `within` tolerance is in points, defaults to zero, and
+applies to the shifted value. An `expect layout` step after a drag samples after
+the lift. On graphical hosts, `baseline`
 reads the first rendered text baseline in viewport points. A box without a reported
 text baseline fails the assertion.
 
@@ -1509,7 +1541,12 @@ another person: a method, a path in quotes under the server URL app.ts calls (it
 first local one, `http://127.0.0.1:8787`; or a whole `http://` URL), an optional JSON
 body (sent as `content-type: application/json`), and `as <persona>`, sent as
 `Authorization: Bearer <persona>` (the `rest` pattern's tokens are `ada` and `grace`;
-`as "token-grace"` for a token that is not one word). A status outside 200 through
+`as "token-grace"` for a token that is not one word). Each persona also keeps its own
+per-test cookie jar (empty at start, surviving `reload`, never shared with the app,
+another persona or a `request` without `as`) across responses and redirects using
+wall-clock expiry: cookies go only to the origin that set them (port included; `Domain`
+does not widen it), `Secure` cookies are kept over HTTPS and loopback HTTP
+(`127.0.0.1`, `[::1]`, `localhost`), and `HttpOnly` and `SameSite` change nothing. A status outside 200 through
 299, or no answer, fails the step naming the status and the body's start; `expect 409`
 after the persona (a status from 100 through 599, LLP 1116.010 D3) is the test of a
 refusal: that status passes it, any other (a success too) fails it. The app
@@ -1531,14 +1568,15 @@ milliseconds; each once; `modifiers "Shift"` held throughout). `then dx dy`, up 
 seven times, moves on from where the drag before it ended, with its own `over`,
 `hold` and `during`: `tap "stage" drag 100 0 from 50 50 press 500 over 200 then 0 80
 over 200 hold 100` presses for half a second, drags right, then down, holds and
-lifts (not after `drag to`). It is a finger where the carrier has one (the web,
-iOS: on a simulator the touch runner's real gesture, LLP 1080.000 §11, which a
-test with a drag starts for its session; a phone has none yet and fails the
-step); `mouse` makes it the left button on the web, with the page's pointer
-`fine`, so a desktop path is what runs (iOS refuses it; macOS and Linux drag
-with the mouse anyway). A finger's drag the browser takes to scroll an
-ancestor ends in `panrelease` and a `pan cancelled` journal line naming the
-`touch-action` that keeps it. `during "op" …`: each quoted op is a read
+lifts (not after `drag to`). It is a finger where the carrier has one (the web;
+the Android emulator and Android devices; Linux and Windows; and iOS, where a
+simulator uses the touch runner's real gesture, LLP 1080.000 §11, which a test
+with a drag starts for its session, while an iOS phone has none yet and fails
+the step); `mouse` makes it the left button on the web (with the page's pointer
+`fine`, so a desktop path is what runs) and on Android, Linux and Windows (iOS
+refuses it; macOS drags with the mouse anyway). A finger's drag the browser
+takes to scroll an ancestor ends in `panrelease` and a `pan cancelled` journal
+line naming the `touch-action` that keeps it. `during "op" …`: each quoted op is a read
 (`tree`, `layout`, `state`, `logs`, `screenshot`), `clock`, or — on a leg that
 moves — a single-reply expectation (`expect state …`, `expect tree has|missing
 "…"`, `expect text "…" == "…"`), run while the contact is down, after its leg's
@@ -1714,7 +1752,10 @@ record arguments keyed by field name), and `expect sent <source> times <op>
 <operand>` reads how many times it was sent in the current session (`0` before
 any send, incremented even when `fail source` fails the call, reset on `reload`).
 It takes the same comparisons (`==`, `!=`, `>=`, `<=`, `in`) and literal or
-`state <path>` operands as `expect state`.
+`state <path>` operands as `expect state`. A module send that answers nothing
+is called as an action statement (such as `setAppBadge(contents=3)`) or from
+data code (such as `@exact/serial`'s `write`) and leaves no `state.sent` entry,
+so naming its plan source in `expect sent` fails compilation.
 `expect wakelock held` and `expect wakelock released` compare `state.wakelock.held`.
 This is the runner's holder record: displayed elements requesting the lock, not
 whether the OS or browser granted it. A failure names the holding view ids and
@@ -1777,8 +1818,8 @@ says. Every roster function has a row and an example, and each example written
 | `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again) (LLP 1102 §3.4). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([dates recipe](recipes/dates-and-days.md)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
 | `formatDay(then, now, offsetMinutes, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset (its calendar days, so a DST change between them is not applied), in the [format locale](#formatting-by-locale) (LLP 1116.020 D8); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator (LLP 1168.000 D5): `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([dates recipe](recipes/dates-and-days.md)); `""` when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
 | `formatNumber(n, "compact")` | String; admitted deterministic compact format (`1.2K`) | `formatNumber(1249, "compact")` is `"1.2K"` |
-| `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "currency", "USD")` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale) (LLP 1116 D8), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole-number literal from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` multiplies by 100 with none (`0.256` is `26%`), `"currency"` takes an ISO 4217 code literal and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`); `NaN` and the infinities print `""`. The code is written with `"currency"` only (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
-| `n.toFixed(digits)` | String; JavaScript's `Number.prototype.toFixed`: the binary value rounded (`(1.005).toFixed(2)` is `"1.00"`), a tie away from zero, `-0.001` at 2 is `"-0.00"`, `1e21` and up as `toString` prints; one declared difference: `NaN` and the infinities print `""` (LLP 1054.000.003 D7). `digits` is a whole-number literal 0–100 (LLP 1102 §3.2) | `(3.14159).toFixed(2)` is `"3.14"` |
+| `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "currency", code)` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale) (LLP 1116 D8), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole number from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` multiplies by 100 with none (`0.256` is `26%`), `"currency"` takes an ISO 4217 code and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`). The style is a literal; `code` and `digits` may be computed (`string` with `"currency"`, `number` with `"decimal"`): a literal is checked at compile time, and a computed code outside the 24, a computed count that is not a whole number from 0 to 100 (`-0` is `0`), or a non-finite `n` prints `""` (LLP 1054.000.003 D7/D9). A third argument is refused with `"compact"` and `"percent"` (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
+| `n.toFixed(digits)` | String; JavaScript's `Number.prototype.toFixed`: the binary value rounded (`(1.005).toFixed(2)` is `"1.00"`), a tie away from zero, `-0.001` at 2 is `"-0.00"`, `1e21` and up as `toString` prints. `digits` is a whole number from 0 to 100, written as a literal or computed (LLP 1102 §3.2, LLP 1054.000.003 D7/D9): a literal is checked at compile time, and a non-finite `n` or a computed count outside whole numbers 0–100 prints `""` (`-0` is `0`) | `(3.14159).toFixed(2)` is `"3.14"` |
 | `formatDecimal(units, digits)` | String; an integer count of a smallest unit as a decimal, exactly: `formatDecimal(1234, 2)` is `"12.34"`, `formatDecimal(-5, 2)` is `"-0.05"`, `-0` is `"0.00"`; a count that is not an integer, or not finite, is `""`, so money is a count of cents, or `formatDecimal(round(price * 100), 2)` for a price of at most two decimals under a trillion. `digits` is a whole-number literal 0–20 (LLP 1102 §3.2) | `formatDecimal(1234, 2)` is `"12.34"` |
 | `value.length` | Number; list item count or string UTF-16 code-unit count | `[4, 5, 6].length` is `3` |
 | `value.isEmpty()` | Boolean; empty string or list | `"".isEmpty()` is `true` |
@@ -1792,6 +1833,8 @@ says. Every roster function has a row and an example, and each example written
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
 | `sin(rad)` | Number; `Math.sin`, CSS's `sin()`. The native runners' `libm` gives the same bits on every target; the web's `Math.sin` may differ in the last bits | `sin(0)` is `0` |
 | `cos(rad)` | Number; `Math.cos`, CSS's `cos()`, computed as `sin` is (a point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`) | `cos(0)` is `1` |
+| `cbrt(x)` | Number; `Math.cbrt`, computed as `sin` is (`libm` on native targets; the web's `Math.cbrt` may differ in the last bits). Signed zero, negative inputs, infinities and NaN follow ECMA-262 | `cbrt(-8)` is `-2` |
+| `atan2(y, x)` | Number; `Math.atan2`, CSS's `atan2()`, computed as `sin` is (radians from the positive x-axis to `(x, y)`, e.g. an OKLCH hue `atan2(b, a)`). Signed zeros on both axes, infinities and NaN follow ECMA-262 | `atan2(0, 1)` is `0` |
 | `sum(xs)` | Number; a list of numbers added left to right from 0, as `xs.reduce((a, x) => a + x, 0)` (`sum([])` is `0`), a list step an item; `sum(xs.map(x => …))` totals a field | `sum([1, 2, 3])` is `6` |
 | `range(n)` | `number[]`; Exact's own, not the web's: the whole numbers from 0 to `n - 1` in order (`range(0)` is `[]`), a list step an item. `n` is a whole number at least 0: another literal is refused, and another computed value traps (`TypeMismatch`), refusing the commit that made it. `range(a, b)` is refused: the numbers from `a` are `range(b).slice(a)`, a window `range(n).slice(a, b)` | `range(4)` is `[0, 1, 2, 3]` |
 | `text.includes(substring)` | Boolean, case-sensitive literal substring | `"grocery".includes("roc")` is `true` |
@@ -1842,18 +1885,23 @@ says. Every roster function has a row and an example, and each example written
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
 | `querySelectorAll(selector)` | `string[]`, actions only; only `[data-word~="value"]` for a declared `data-*` word; own ids of mounted, displayed, non-inert matches in tree order, excluding covered routes and unselected tabs; any other dynamic selector gives `[]` | `querySelectorAll("[data-paint~=\"accent\"]")` lists the accent nodes |
 
-On Apple, Linux and Windows, `frame` of an inline `text` run returns the
-viewport-space union of its line fragments, using the run's own font ascent
+On Apple, Android, Linux and Windows, `frame` of an inline `text` run returns
+the viewport-space union of its line fragments, using the run's own font ascent
 and descent and excluding collapsible spaces at a soft wrap. Preserved spaces
-and tabs remain in the rectangle, including at a soft wrap. An empty run has a
-zero-width rectangle at its insertion point with its font's height. Scrolling
-moves this rectangle; clipping does not trim it. Linux and Windows read the acknowledged
-paragraph, including multi-column placement and affine transforms; a
-perspective-projected paragraph is unavailable. These readers give a cross-run
-ligature's advance to its first character's run; later runs have zero-width
-rectangles at its end, as in Chrome. Windows shares the Linux presenter;
-runtime verification was on Linux. Android and the terminal have no inline-run
-reader.
+and tabs remain in the rectangle, including at a soft wrap. A painted empty
+run (`text ""`) has a zero-width rectangle at its insertion point with its font's
+height, grown by authored padding and borders. Scrolling moves this rectangle;
+clipping does not trim it. Android, Linux and Windows keep each run's line
+rectangles in the paragraph's border box from the accepted picture and map each
+through the paragraph's own `frame` mapping before bounding: a run reads
+committed rows as its paragraph does (a transform in flight at its end value,
+press feedback not at all, a 3D transform by its 2D parts), answers
+`unavailable` when its paragraph does or before the paragraph is drawn, and
+sets `provisional` when the paragraph's layout changed before the next picture
+arrives. These readers give a cross-run ligature's advance to its first
+character's run; later runs have zero-width rectangles at its end, as in
+Chrome. Android and Windows share the Linux presenter; runtime verification was
+on Linux. The terminal has no inline-run reader.
 
 For `elementsFromPoint`, an id-less hit outside a named ancestor's own box
 includes that ancestor once before lower layers. This keeps its first entry
@@ -2895,6 +2943,20 @@ anything from `press`, `pan`, `swipe`, `reorder` or scrolling (which remain
 single-pointer), so a drawing or multi-touch control surface sets
 `touch-action="none"`, as on the web, or a touch that scrolls is cancelled.
 
+A node removed while it holds a pointer hears nothing more of it, and no node
+takes its place: neither one rendered where it was nor the one under the
+pointer. For a drag that re-renders what it drags, such as a card moved
+between two lists, put `pointerdown`, `pointermove`, `pointerup` and
+`pointercancel` on an ancestor that stays mounted through the drag, and none
+on the nodes the drag re-renders. A row that stays in one keyed `for` keeps
+its node across a reorder; to reorder a list, use `reorderFor`. On the web
+that ancestor hears the contact's end, unless the browser sends a touch's end
+only to the removed node; the contact then cancels at the next press with its
+`pointerId` or when the window loses focus. Also on the web, when a begun
+pan's node is removed before the contact's end is delivered, the nodes still
+holding the contact hear `pointercancel`; removed while that end is delivered,
+they hear the end.
+
 A mouse's back and forward buttons go Back and Forward at their release, as
 Chrome's do, after their `pointerdown` and `pointerup` (`button` 3 and 4); a
 `pointerup` handler's `preventDefault()` keeps the page where it is
@@ -3004,6 +3066,23 @@ deferred enter. Web, macOS
 and Windows deliver files in the order the source supplies them, and macOS
 receives a promised file (Photos', an Exact app's) before the action runs.
 A browser without `getAsFileSystemHandle` hands the app read-only copies.
+
+On the web, while a `drop` node is mounted, the host cancels a file drag over
+the page background (`html` and `body`) and over the elements it made inside the
+app root, so the browser neither opens the file nor leaves the app. Away from
+every drop zone the drag's `dropEffect` is `"none"`. Over a drop zone the zone
+answers as usual, and a file drop that it declines is cancelled too, keeping the
+effect its hover showed: one it refuses, one it leaves to a field because its
+`dropAccept` refuses the drag, and one it no longer takes because a handler
+disabled it during the release. Left to the browser are `<input type="file">`; a
+writable text field or `contenteditable` host when the drag also carries text
+that is not empty (or HTML or a link, for rich editing); elements outside the
+root and unrecognized foreign elements inserted inside it; and the subtrees of
+web hatches and module views, including what they portal elsewhere. So a drag of
+only files over a text field, a `select` or a Markdown editor is cancelled. A
+`drop` on the app root receives drops over the root's own box; a root shorter
+than the page leaves the rest of the page background to the guard.
+
 iOS and iPadOS take a drag from another app or from the same one through
 UIKit's drop interaction, a file as a copy and no folder; a field there
 keeps text, links and text files, and the text of a drag that also carries
@@ -4091,7 +4170,7 @@ argument validation. Use the working implementation when selecting arguments:
 | `startIn=` on the three pickers and `saveFile`: where the panel opens, the File System Access API's option. A well-known folder, `"desktop"`, `"documents"`, `"downloads"`, `"music"`, `"pictures"`, `"videos"` or `"screenshots"`, or a `doc:/` path the person chose earlier (its folder, or a chosen file's folder). A literal outside the names fails the build (`type-file-picker-argument`, `type-save-file-argument`); at run time a value that is neither, or a handle the session does not hold, is journalled (`<command>: startIn: refused: …`) and the panel opens where it would. macOS opens the folder each time, Linux's portal and Chromium likewise (Chromium's `screenshots` is `pictures`), and iOS opens a handle's folder and ignores a name (LLP 1173 D2) | Same corpus, [picker tests](../contract/cli/tests/it/picker.rs) |
 | `requestPermission(id, path, mode)`: a kept document's access asked for again, `mode` `"read"` or `"readwrite"`, from a press (the web asks the browser under its activation; a native host answers `granted` for a document that resolves); `change` at `id` hears `granted` or `denied` ([documents kept across launches](reference.md#documents-the-person-chose-doc)) | No app fixture; [the web's kept documents test](../host/web/documents-kept.test.mjs) |
 | `cancelReorder(id)` cancels an active reorder from the list with that string id. The ghost springs home, the previews close, and the list receives no `reorderdrop`. With no active reorder from that list, or while a sent drop awaits its answer, the command does nothing. | LLP 1094 D8 |
-| `scrollIntoView(id, block=, inline=, behavior=)`: `Element.scrollIntoView()` on any element by its `id` (a string, dynamic as `focus`'s): every scroll container above it, innermost first, then the page, align it by the web's `ScrollIntoViewOptions` (`block` default `start`, `inline` `nearest`). `scrollIntoView("list-id", key, …, row=, offset=)`: a virtualized list's row by key, built and measured first (LLP 1070.000). macOS, iOS and tvOS animate the element form with the platform's scroll animation unless `behavior="instant"` (LLP 1115.000 D8.4), landing immediately under reduced motion; `scrollend` comes once the animation ends. Linux and Android glide the element form the same way while the display owns the clock, and land it at once under the agent's (LLP 1070.000 §14). Either form owns its scrollers until it settles: `scrollFollowEnd` moves nothing meanwhile, and follows afterwards only where it rests at the end (LLP 1070.000 §15) | [collection tests](../contract/cli/tests/it/collection_into_view.rs) |
+| `scrollIntoView(id, block=, inline=, behavior=)`: `Element.scrollIntoView()` on any element by its `id` (a string, dynamic as `focus`'s): every scroll container above it, innermost first, then the page, align it by the web's `ScrollIntoViewOptions` (`block` default `start`, `inline` `nearest`). `scrollIntoView(listId, key, …, row=, offset=)` reveals a virtualized list's row by key. The command evaluates the string `listId` once at runtime. A missing list or key leaves every scroller in place and records `refused` in the journal and `state.scrollIntoView` (LLP 1070.000). macOS, iOS and tvOS animate the element form with the platform's scroll animation unless `behavior="instant"` (LLP 1115.000 D8.4), landing immediately under reduced motion; `scrollend` comes once the animation ends. Linux and Android glide the element form the same way while the display owns the clock, and land it at once under the agent's (LLP 1070.000 §14). Either form owns its scrollers until it settles: `scrollFollowEnd` moves nothing meanwhile, and follows afterwards only where it rests at the end (LLP 1070.000 §15) | [collection tests](../contract/cli/tests/it/collection_into_view.rs) |
 | `scrollBy(id, x, y)`: `Element.scrollBy(x, y)` on a scroll container by its `id`, in pixels (a terminal's row is 16, its column 8), clamped to its travel; an element that does not scroll does not move. A reader's `j` and `k`. The terminal, Linux and the web's JS target take it; Apple and the wasm web host do not yet | [the LLP terminal reader](../apps/llp/terminal.contract), [`reading.rs`](../host/terminal/tests/it/reading.rs) |
 | `showPopover(id, source="trigger")`, `hidePopover(id)`, `togglePopover(id, source="trigger")`: HTML's methods by element id. `popover=(expanded ? some("manual") : none)` adds or removes that property on the same node; removing it closes the top layer and restores inline placement. `source=` is optional and explicit; it need not carry `popovertarget`, and the key handler's node is not inferred. Repeated show/hide is a no-op. Visibility changes immediately in command order, including hide then show during native dismissal. Bad targets or sources are refused in the journal. A popover's `toggle=changed` action may take `e: ToggleEvent`, with `oldState` and `newState` (`"open"` or `"closed"`); events follow logical visibility, coalescing changes in one turn. Without a source the popover has no invoker. A following `focus(id)` in the opening action selects a native menu row on macOS and windowed Linux; AppKit refuses changing the highlight once native tracking begins. A navigation-bar item's pull-down on iOS reports `open` as UIKit reads its rows, and `closed` at a pick, at a touch on the app's own views outside it, at `hidePopover` or another auto popover's showing, which dismiss it, and when its button leaves the bar; a close by a hardware keyboard's Escape or VoiceOver's escape gesture is reported only when the next pull-down opens, and the others as UIKit begins to dismiss the menu, not when it is gone (expo/exact#1462). A macOS toolbar or status item's menu reports both edges as AppKit tracks it. Desktop/headless Linux reports unsupported; windowed Linux uses its existing supported menu/alert shapes. | LLP 1021 |
 | `showModal(id)`, `close(id)`: `HTMLDialogElement.showModal()` and `close()` on a dialog by its `id`, from an action (bare `close()` is the window's). The terminal takes them (LLP 1101.001 P5); iOS presents a `dialog` or `role="alertdialog"` popover by its id as its confirmation (an alert or action sheet, with no invoker) and any other `dialog` as a sheet as tall as its content (LLP 1115.000 D11.5), the web shows the dialog (or the alertdialog popover), macOS the dialog in its top layer, or a `role="alertdialog"` one in the alert's shape as `NSAlert`, a sheet on the window (LLP 1115 D6, LLP 1115.000 D7.6) | [the harness](../apps/harness/terminal.contract), [the native fixture](../apps/native-fixture/app.contract) (`askClear`) |
@@ -4262,6 +4341,13 @@ Syntax is only the first layer. In particular:
   `type-persist-child`, a derive `syntax-persist-derive`.
   `persist window` uses the same types and limit and restores the value in the
   window that saved it. A fresh window uses the initializer.
+  On the web JS target, `forget <slot>` in an action removes the stored value
+  of a root `persist` or `persist window` state and restores its initial value
+  in that commit (LLP 1018 D2). The key stays absent until a commit leaves the
+  state at a different storable value.
+  Each tab that sees a shared key's removal restores its own initial value.
+  Runner hosts refuse `forget` at build time (`lower-forget-host`), and so
+  does `contract build`, which checks the plan they run.
 - An action sends one mutation at most once on any path: a second send forgets
   the first's reply (LLP 1016 D5), so it is `analyze-send-twice` — unless the
   mutation is `queue`, whose sends each wait their turn (LLP 1092 D6), or
