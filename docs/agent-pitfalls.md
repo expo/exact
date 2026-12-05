@@ -224,6 +224,11 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   (`lower-width-padding`) when the width and the padding are literal; a computed width or
   padding, and `height="100%"` with padding, it does not. Fix: `box-sizing="border-box"`
   on the box, or drop `width`: a box in a block or a `column` already fills the width.
+  A native `input` with `width="100%"` (including an `opacity=0` overlay placed with
+  `position="absolute" inset=0 width="100%"`) adds its platform chrome outside that
+  width (`content-box`, LLP 1104 D5: 32 dp across on Android/Material, 26 px on neutral
+  web and Linux); add `box-sizing="border-box"`, add `appearance="none"`, or omit
+  `width="100%"` so `inset=0` bounds the border box.
   On iOS the host pads a route's root clear of the iPhone Duo's side strip and of a
   split's list beside its detail (LLP 1123 D3, LLP 1127 D9), so a route's root with
   `width="100%"` runs past the screen by that much: place it with `position="absolute"
@@ -1518,8 +1523,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   (LLP 1115.004 D9.6.)
 
 - **A hold's `pointerup` never arrives.** Handle `pointercancel` when the system
-  takes the contact. Keep the pressed node mounted through either end. If a
-  state change replaces it during the hold, its handler is gone (LLP 1005).
+  takes the contact. A node removed from the tree while it holds a pointer hears
+  nothing more of it, and no node takes its place: a node rendered where it was,
+  or under the pointer, hears none of that pointer's events (LLP 1005). For a
+  drag that re-renders what it drags (such as moving a card between two lists),
+  put `pointerdown`, `pointermove`, `pointerup` and `pointercancel` on an
+  ancestor that stays mounted through the drag and none on the nodes the drag
+  re-renders (a row that stays in one keyed `for` keeps its node across a
+  reorder; for list reordering, use `reorderFor`).
   **Candidate diagnostic:** the runtime could log a dropped up in development.
 - **A `heightDragFor` handle does nothing.** Its target must be the handle's
   unique strict ancestor with that `id`, with `box-sizing="border-box"` and a

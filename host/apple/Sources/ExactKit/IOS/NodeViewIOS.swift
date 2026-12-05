@@ -124,8 +124,13 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var storedAccessibilityElement = false
     /// Cached overflow flags updated in `style.didSet`: bit0=clipsOneAxis, bit1=clips, bit2=scrollsX, bit3=scrollsY.
     var overflowFlags: UInt8 = 0
+    /// Reuse/display flags: associated layoutHits live, `applyStyle` ran once, `NodeLayer.display()` ran, resize needs display, has child NodeViews.
+    var hasLayoutHits = false, styleApplied = false, boxLayerDisplayed = false, boxResizeDisplay = true, hasChildNodes = false
+    var textStyleEpoch: UInt32 = 0
     package var style: NodeStyle = [:] {
         didSet {
+            textStyleEpoch &+= 1
+            if oldValue["text_decoration_line"] != style["text_decoration_line"] { Self.textTemplateEpoch &+= 1 }
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
             if style.isEmpty { overflowFlags = 0; return }
             let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
@@ -561,11 +566,19 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // world's canvas they hear a key before the world, and one that
         // prevents it keeps it, as macOS's `routeKey` and the web order them
         // (the platformer's diary, R8).
+        let nodeRef = NodeRef(wrappedValue: self)
         let name = presses.first?.key.map(NodeView.keyName)
         let held = presses.first?.key.map { KeyCodes.held($0.modifierFlags) } ?? ""
-        if !formDisabled, isFirstResponder, let key = presses.first?.key, let name, hardwareKey(key, down: true) || presenter?.controls.roleKey(self, name, held: held) == true || presenter?.controls.radioKey(self, name, held: held) == true { return }
+        if !formDisabled, isFirstResponder, let key = presses.first?.key, let name {
+            if hardwareKey(key, down: true) { return }
+            guard nodeRef.wrappedValue === self else { return }
+            if presenter?.controls.roleKey(self, name, held: held) == true || presenter?.controls.radioKey(self, name, held: held) == true { return }
+            guard nodeRef.wrappedValue === self else { return }
+        }
         if inputCanvas?.canvasInput?.presses(presses, down: true, source: self) == true { return }
+        guard nodeRef.wrappedValue === self else { return }
         if let name, activateKey(name) { return }
+        guard nodeRef.wrappedValue === self else { return }
         super.pressesBegan(presses, with: event)
     }
     package override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -575,7 +588,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         let presses=pressedControls(presses,down:false)
         if presses.isEmpty {return}
         // The release's `keyup` handlers, as `pressesBegan` the down's.
-        if !formDisabled, isFirstResponder, let key = presses.first?.key { _ = hardwareKey(key, down: false) }
+        let nodeRef = NodeRef(wrappedValue: self)
+        if !formDisabled, isFirstResponder, let key = presses.first?.key {
+            _ = hardwareKey(key, down: false)
+            guard nodeRef.wrappedValue === self else { return }
+        }
         if inputCanvas?.canvasInput?.presses(presses, down: false, source: self) != true { super.pressesEnded(presses, with: event) }
     }
     package override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -682,6 +699,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         clearSymbol()
         image = nil
         video?.invalidate(); video = nil
+        #if os(iOS)
+        if let field { presenter?.dragIn?.fieldInvalidated(field) }
+        if let textArea { presenter?.dragIn?.fieldInvalidated(textArea) }
+        presenter?.dragIn?.dropped(self)
+        #endif
         destroyEmbedded()
         web = nil
         presenter = nil
@@ -701,8 +723,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // The box's background is the layer's (`applyBoxLayer`), never
         // UIView's: UIKit would reapply its own on a trait change.
         isOpaque = false
-        // A frame change repaints at the new width instead of stretching stale pixels.
-        contentMode = .redraw
+        // Resize repaints are dispatched selectively in `handleBoundsResize(from:)`.
         #if os(iOS)
         // Multiple simultaneous touches reach `PointerRecognizer` on nodes and their descendants (#3002);
         // `pressContact` stays single-pointer in `PointerIOS.swift`.
@@ -902,24 +923,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             self.scrollEventQueued = false
             if self.incarnation == token { self.sendScrollEvent() }
         }
-    }
-
-    /// A homography applied to a point (row major, projective).
-    static func map(_ h: [Double], _ p: CGPoint) -> CGPoint {
-        let w = h[6] * p.x + h[7] * p.y + h[8]
-        guard abs(w) > 1e-9 else { return CGPoint(x: CGFloat.infinity, y: CGFloat.infinity) }
-        return CGPoint(x: (h[0] * p.x + h[1] * p.y + h[2]) / w, y: (h[3] * p.x + h[4] * p.y + h[5]) / w)
-    }
-
-    /// The inverse of a 3×3 (row major), or nil when singular.
-    static func invert(_ h: [Double]) -> [Double]? {
-        let (a, b, c, d, e, f, g, hh, i) = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8])
-        let det = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g)
-        guard abs(det) > 1e-12 else { return nil }
-        let inv = [e * i - f * hh, c * hh - b * i, b * f - c * e,
-                   f * g - d * i, a * i - c * g, c * d - a * f,
-                   d * hh - e * g, b * g - a * hh, a * e - b * d]
-        return inv.map { $0 / det }
     }
 
     /// A window point in this node's own coordinates — through the surface's
@@ -1170,8 +1173,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// (`GlassGroups.moving`, boot navigation): no authored reparenting.
     package static var containerMoves = 0
     package override func didMoveToSuperview() {
-        Self.scrollLayoutEpoch &+= 1
-        presenter?.menus.kept.syncOwed = true
+        Self.scrollLayoutEpoch &+= 1; textStyleEpoch &+= 1; presenter?.menus.kept.syncOwed = true
         presenter?.session?.rasters?.destinationsChanged(under: self)
         if Self.containerMoves == 0 { pressEpoch &+= 1; cancelPressContact(reparenting: true); presenter?.unshown(self) } // a new parent: shown elsewhere
         super.didMoveToSuperview()
@@ -1192,6 +1194,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         defer { video?.update(); layoutContent(); applyCssVisibility() }
         let origin = style["transform_origin"]
         let old = style
+        if skipUnchangedStyle(s) { return }
+        styleApplied = true; boxLayerDisplayed = false
         style = s
         #if os(iOS)
         // A scroller's rows are among the writer's inputs: new ones write it again with the batch's others (LLP 1123 D14)
@@ -1349,22 +1353,22 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         else if !sv.scrollsY { sv.alwaysBounceHorizontal = true }
     }
 
-    // Giving the route's bottom cover to its scroller can extend the frame under
-    // the bar. With automatic adjustment off, only the safe area changes.
-    package override func safeAreaInsetsDidChange() {
-        super.safeAreaInsetsDidChange()
-        guard scrollView?.contentInsetAdjustmentBehavior == .never,
+    // Moving an unbanded route scroller into or out of the safe area (or changing an
+    // unadjusted edge scroller's safe area) changes its reported bottom inset.
+    package func notifyRouteCoversForSafeArea() {
+        guard let sv = scrollView,
               let route = ViewPresentation.controllers(for: self, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first,
-              route.edgeScroll === self else { return }
+              (sv.contentInsetAdjustmentBehavior == .never && route.edgeScroll === self)
+                  || (route.ridingBars.isEmpty && pageBand == .zero && (route.edgeScroll === self || route.collapseScroll === self)) else { return }
         SafeAreaSteps.react(self) { [weak route] in route?.hosting?.coversChanged() }
     }
+
+    package override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); notifyRouteCoversForSafeArea() }
 
     /// Its parts move with its frame: in an animation UIKit has open only if the last frame showed it (`Presenter.moveOrPlace`).
     package override func layoutSubviews() {
         HostPhases.shared.count(.nodeLayouts)
-        if let presenter { presenter.moveOrPlace(self, layOutParts) } else { layOutParts() }
-        // Give a child left alone at depth 0 its depth back once a sublayer joins: Core Animation lays a layer out
-        // whenever its sublayers change, before the next update (CALayer.h `setNeedsLayout`)
+        if Presenter.animationMayBeOpen, let presenter { presenter.moveOrPlace(self, layOutParts) } else { layOutParts() }
         settleAlone()
     }
     private func layOutParts() {
