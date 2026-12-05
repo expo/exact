@@ -71,7 +71,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// node leaves its container.
     weak var mountParent: NodeView?
     /// `inKeptRow` as of a mount epoch (`NodeView.mountEpoch`).
-    var keptRowCache: (epoch: UInt64, kept: Bool)?
+    var keptRowCache: (epoch: UInt64, windowed: Bool, kept: Bool)?
+    var scrollingLabelDraw: ScrollingLabelDraw?
     var flowShapes: [TextFlowShape] = []
     var columnRecord: ColumnRecord?  // LLP 1093 D7: fragments or columns
     var columnRulesLayer: CALayer?
@@ -1351,6 +1352,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 }
             } else if let ctx = NSGraphicsContext.current?.cgContext, let paragraph = paragraphLayout() {
                 drawParagraphFragments(ctx, paragraph: paragraph, spec: spec, dirty: textDirty)
+                noteSmallTextDraw()
             }
         }
         if !cssVisibilityHidden, Capture.capturing, let picture = Capture.web[ObjectIdentifier(self)] {

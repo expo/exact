@@ -282,6 +282,20 @@ final class TextRasterizer {
     }
 }
 
+/// Allocated only after a small windowed label actually draws. An observation
+/// belongs to the scroll view that produced it; learned labels retain their
+/// drawing policy when a row is reused, while their pixels still follow text keys.
+final class ScrollingLabelDraw {
+    weak var scroll: NSScrollView?
+    var offset: NSPoint?
+    var repeatsDuringScroll = false
+
+    init(scroll: NSScrollView, offset: NSPoint) {
+        self.scroll = scroll
+        self.offset = offset
+    }
+}
+
 extension NodeView {
     /// Whether this paragraph's text is a rasterized surface rather than
     /// something `draw` paints. Asked by AppKit through `wantsUpdateLayer`.
@@ -301,7 +315,7 @@ extension NodeView {
               window != nil, readerParagraph == nil, let presenter else { return false }
         // Canvas snapshots must share our surfaces, not AppKit's backing
         // stores: borrowing those can blank the live label after scrolling.
-        guard !textIsSmall || canvasAbove != nil else { return false }
+        guard !textIsSmall || learnedScrollingLabel || canvasAbove != nil else { return false }
         if presenter.selection.isActive, let selected = presenter.selection.range(self), selected.length > 0 { return false }
         if presenter.session?.regions.owns(self) == true { return false }
         return !paintsVisibleInlineRun
@@ -322,19 +336,46 @@ extension NodeView {
     /// its row under no parent), the narrow-cell case `minPixels` was
     /// measured on. The answer follows the parents each node was mounted
     /// under to the first list, and holds until the next epoch.
-    var inKeptRow: Bool {
-        if let kept = keptRowCache, kept.epoch == NodeView.mountEpoch { return kept.kept }
-        var kept = false, node = self, seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
+    var inKeptRow: Bool { windowedRow.kept }
+
+    private var windowedRow: (windowed: Bool, kept: Bool) {
+        if let cached = keptRowCache, cached.epoch == NodeView.mountEpoch { return (cached.windowed, cached.kept) }
+        var windowed = false, kept = false, node = self, seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
         // A stale parent can name a descendant: the walk ends where it began.
         while let parent = node.mountParent, seen.insert(ObjectIdentifier(parent)).inserted {
             if parent.kind == "list" {
-                kept = node.renewals > 0 && presenter?.collections.owns(parent.id) == true
+                let collection = presenter?.collections.owns(parent.id) == true
+                windowed = collection && node.props["listItemKey"] != nil
+                kept = collection && node.renewals > 0
                 break
             }
             node = parent
         }
-        keptRowCache = (NodeView.mountEpoch, kept)
-        return kept
+        keptRowCache = (NodeView.mountEpoch, windowed, kept)
+        return (windowed, kept)
+    }
+
+    private var learnedScrollingLabel: Bool {
+        guard let draw = scrollingLabelDraw, draw.repeatsDuringScroll, let scroll = draw.scroll else { return false }
+        return windowedRow.windowed && enclosingScrollView === scroll
+    }
+
+    /// Two direct draws in one scrollport at different offsets are evidence
+    /// that AppKit is repainting this label as the scrollport moves.
+    func noteSmallTextDraw() {
+        guard !Capture.capturing, !Capture.redrawingBackingStore, windowedRow.windowed,
+              textIsSmall, !hasBoxPaint, !paintsVisibleInlineRun, let scroll = enclosingScrollView else { return }
+        let offset = scroll.contentView.bounds.origin
+        guard let draw = scrollingLabelDraw, draw.scroll === scroll else {
+            scrollingLabelDraw = ScrollingLabelDraw(scroll: scroll, offset: offset)
+            return
+        }
+        guard !draw.repeatsDuringScroll else { return }
+        if let previous = draw.offset, previous != offset {
+            draw.repeatsDuringScroll = true
+            presenter?.requestTextPublication()
+        }
+        draw.offset = offset
     }
 
     /// Too few pixels to repay a surface. Such text draws whole rather than in

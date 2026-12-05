@@ -213,6 +213,73 @@ final class TextRasterMacTests: XCTestCase {
         XCTAssertNil(node.textRaster)
     }
 
+    func testSmallWindowedLabelRastersAfterDrawingAtDifferentScrollOffsets() throws {
+        let p = fixture()
+        let scale = window.backingScaleFactor
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 4, "revision": 1, "scrollSequence": 0,
+                "count": 100, "totalExtent": 6000, "rows": [["view": 5, "root": 5, "epoch": 1]]]]],
+            ["op": "create", "id": 4, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 5, "kind": "view", "props": ["listItemKey": "n:0"]],
+            ["op": "create", "id": 6, "kind": "text", "props": ["text": "A"],
+             "style": ["font_size": 11.0, "text_color": [0.0, 0, 0, 255]]],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "children", "id": 4, "ids": [5]],
+            ["op": "children", "id": 1, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 380.0, "h": 280.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 20.0, "w": 370.0, "h": 60.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 0.0, "w": Double(90 / scale), "h": Double(32 / scale)],
+            ["op": "content", "id": 4, "w": 380.0, "h": 6000.0],
+        ]))
+        let label = try XCTUnwrap(p.views[6])
+        let scroll = try XCTUnwrap(p.views[4]?.scroll)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 90, pixelsHigh: 32,
+                                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                                     isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+        let origin = scroll.contentView.bounds.origin
+        XCTAssertTrue(label.enclosingScrollView === scroll)
+        XCTAssertTrue(label.textIsSmall)
+        XCTAssertFalse(label.canRasterText)
+        label.draw(label.bounds)
+        label.draw(label.bounds)
+        XCTAssertFalse(label.canRasterText, "redraws at one offset do not promote the label")
+
+        scroll.contentView.scroll(to: CGPoint(x: origin.x, y: origin.y + 8))
+        let middle = scroll.contentView.bounds.origin
+        XCTAssertNotEqual(middle, origin)
+        p.apply(wireBatch([["op": "props", "id": 6, "set": ["text": "AA"]]]))
+        label.draw(label.bounds)
+        XCTAssertFalse(label.canRasterText, "changed text needs its own first observation")
+
+        scroll.contentView.scroll(to: CGPoint(x: middle.x, y: middle.y + 8))
+        XCTAssertNotEqual(scroll.contentView.bounds.origin, middle)
+        label.draw(label.bounds)
+        XCTAssertTrue(label.textIsSmall, "the backing-store fallback keeps its normal small-text drawing path")
+        XCTAssertTrue(label.canRasterText)
+        XCTAssertTrue(p.textRasters.ensure(label, urgent: true))
+        let first = pixels(try XCTUnwrap(label.textRaster))
+        XCTAssertTrue(CapturePixels.hasPaint(first))
+
+        p.selection.set(label, FieldSelection(start: 0, end: 1))
+        XCTAssertEqual(p.selection.range(label)?.length, 1)
+        XCTAssertFalse(label.canRasterText, "selection still takes the direct drawing path")
+        XCTAssertTrue(label.textIsSmall)
+        p.selection.clear()
+        XCTAssertTrue(label.canRasterText)
+
+        p.renew(6)
+        XCTAssertNil(label.textRaster, "the previous list item loses its pixels")
+        p.apply(wireBatch([["op": "props", "id": 6, "set": ["text": "B"]]]))
+        XCTAssertTrue(label.canRasterText, "the view has learned its scrolling draw cost across row renewal")
+        XCTAssertTrue(p.textRasters.ensure(label, urgent: true))
+        let second = pixels(try XCTUnwrap(label.textRaster))
+        XCTAssertTrue(CapturePixels.hasPaint(second))
+        XCTAssertNotEqual(second, first, "the learned policy must publish the replacement text")
+    }
+
     func testScrollingRepeatedLabelsReusesPixelsWithoutQueuingRasters() throws {
         let p = fixture()
         let size = try XCTUnwrap(p.views[2]).bounds.size

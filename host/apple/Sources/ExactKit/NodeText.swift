@@ -224,6 +224,7 @@ extension NodeView {
 
     func invalidateText() {
         #if os(macOS)
+        scrollingLabelDraw?.offset = nil
         readerParagraph?.invalidatePaint()
         inlineAccessibility = nil
         #else
