@@ -87,6 +87,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("number-field"),
     recipe!("numeric-readout"),
     recipe!("oauth"),
+    recipe!("observe"),
     recipe!("over-the-air-updates"),
     recipe!("performance"),
     recipe!("permissions"),
