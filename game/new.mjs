@@ -958,6 +958,11 @@ section. Run \`bun exact.mjs verify\` when the features work, and \`verify ios|a
 phone app. When an iPhone app is ready to try, run \`bun exact.mjs share\` and send its link;
 repeat for each change the person should see. \`bun exact.mjs help\` lists the verbs, including
 app.json's \`"commands"\`.
+To look at your changes on a simulator, keep \`bun exact.mjs dev --ios\` running: a saved Contract or
+TypeScript change reloads the running app in place, in seconds, which keeps its state where it can.
+If you or the person run \`ios --run\` after every change, switch to it. Its first run builds the dev
+loop's producers (a few minutes). Rebuild with \`ios --run\` only when its dev pill says the native
+code changed.
 \`bun exact.mjs update\` refreshes files.${authoredApp(dir) ? ` \`bun exact.mjs lock\` repairs Cargo lock drift.
 \`bun exact.mjs update --without linux\` stops shipping Linux.` : ` Native verbs (\`ios\`, \`mac\`, \`linux\`, \`android\`, \`windows\`)
 name their platform in app.json on first use and build in a generated workspace;
@@ -1405,7 +1410,9 @@ function updateApp(dir, name, { without = null, with: platforms = [] } = {}) {
     // when no host.linux remains (dropPlatform below).
     const linuxStore = !['linux', 'android'].includes(without) && 'linux' in (m.deploy?.store ?? {});
     const linux = ships('linux') || ships('android') || linuxStore;
-    const kinds = ['linux', 'android'].filter(p => (p === 'linux' ? linux : ships(p)) && !existsSync(resolve(dir, p)));
+    // The web host always ships (`--without web` is refused): the dev loop builds its crate, also for a native client.
+    // A workspace that dropped `web/` gets it back, as one that never had a Linux crate gets that.
+    const kinds = ['web', 'linux', 'android'].filter(p => (p === 'web' || (p === 'linux' ? linux : ships(p))) && !existsSync(resolve(dir, p)));
     if (kinds.length) {
       const refused = rootRefusal(resolve(dir, 'Cargo.toml'));
       if (refused) throw new Error(`update: ${refused} (docs/reference.md, "An authored workspace", lists what the root holds)`);
@@ -1476,7 +1483,7 @@ function updateApp(dir, name, { without = null, with: platforms = [] } = {}) {
   const crates = new Map(JSON.parse(metadata.stdout).packages.map(p => [p.name, dirname(p.manifest_path)]));
   crates.set('ibex2-sqlite', resolve(ROOT, 'vendor/ibex/crates/ibex2-sqlite'));
   const { changed, unresolved } = updateManifests(dir, crates, rootText);
-  const said = `Updated ${dir}: patches, toolchain${hosts.linux ? ', a linux/ host crate' : ''}${hosts.android ? ', an android/ crate (bun exact.mjs android builds the APK)' : ''}${edits.length ? `, ${edits.join(', ')}` : ''}${without && ['linux', 'android'].includes(without) ? ', Cargo.lock' : ''}${notes.length ? `, ${notes.join(', ')}` : ''}${changed.length ? `, exact2 paths in ${changed.join(', ')}` : ''}${unresolved.length ? `\n<exact2> left unresolved in ${unresolved.join(', ')}: a path into exact2 is written \`<exact2>/\` and then forward slashes` : ''}${unmounted ? `\n${unmounted}` : ''}`;
+  const said = `Updated ${dir}: patches, toolchain${hosts.web ? ', a web/ host crate (the dev loop builds it)' : ''}${hosts.linux ? ', a linux/ host crate' : ''}${hosts.android ? ', an android/ crate (bun exact.mjs android builds the APK)' : ''}${edits.length ? `, ${edits.join(', ')}` : ''}${without && ['linux', 'android'].includes(without) ? ', Cargo.lock' : ''}${notes.length ? `, ${notes.join(', ')}` : ''}${changed.length ? `, exact2 paths in ${changed.join(', ')}` : ''}${unresolved.length ? `\n<exact2> left unresolved in ${unresolved.join(', ')}: a path into exact2 is written \`<exact2>/\` and then forward slashes` : ''}${unmounted ? `\n${unmounted}` : ''}`;
   // Whether the workspace loads: every member's manifest read, nothing resolved or fetched, so only the app's files can
   // fail it. One that does not load builds nothing, so the update failed, though its files are written.
   const loads = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: dir, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
