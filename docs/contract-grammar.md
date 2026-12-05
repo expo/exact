@@ -753,7 +753,13 @@ asks its source once for each element (LLP 1017.000 P4c, amended
 it, by the element, which must then be a string, number or bool
 (`type-resource-for-key`). The arguments and the key read the element. An
 element that joins starts its request, one that leaves lets only its own
-request go, and the others go on. `r` reads as `S[]` in the list's order,
+request go, and the others go on. When its source or a topic it watches
+changes, an element with an ordinary request in flight (not a stream) lets it
+finish and is asked again once that request lands or fails. That request is
+replaced at once instead when the same commit changes the request its
+arguments make, or writes the store while the element reads the store. Other
+affected elements (those with no request in flight, or with a stream) are asked
+at once. An upload is not asked again: it is asked once for its arguments. `r` reads as `S[]` in the list's order,
 each element its shape's zero until its answer; an element whose key
 repeats an earlier one's reads that one's answer. `pending(r)` and
 `failed(r)` are true when any element's request is pending or has failed,
