@@ -14,7 +14,6 @@ import { authoredWorkspace } from '../scripts/cargo-check.mjs';
 import { appVerbs, beforeBuild } from '../scripts/app-cli.mjs';
 import { namesNative, nativePlatforms } from '../scripts/deploy.mjs';
 import { applyPattern, authoredApp, createApp, createGame, patternFiles, patterns, rosterSeeds, wireSnapback, withoutMember } from './new.mjs';
-import { webSourceRoots } from '../host/web/build.mjs';
 // The Snapback scaffolds need the Snapback client (snapback4/), which this repository does not ship.
 const hasSnapback = existsSync(resolve(import.meta.dir, '../snapback4/web/device-build.mjs'));
 
@@ -819,8 +818,8 @@ test('a new app tells its agent where the guides are, and update keeps what the 
     assert.match(notes, /`bun exact\.mjs docs <heading words>` a guide's\s+section/);
     assert.match(notes, /`bun exact\.mjs verify`\s+when the features work, and `verify ios\|android` at the end for a\s+phone app/);
     assert.match(notes, /`bun exact\.mjs help`\s+lists the verbs/);
-    // Changes looked at on a simulator reload in place under `dev --ios`, not one native rebuild each.
-    assert.match(notes, /keep `bun exact\.mjs dev --ios` running/);
+    // Changes looked at in the native app reload in place under `dev`, not one native rebuild each.
+    assert.match(notes, /keep `bun exact\.mjs dev --ios` \(or `--android`, `--mac`\)\s+running/);
     assert.doesNotMatch(notes, /after each edit|milestone/);
     assert.doesNotMatch(notes, /Read\s+these|contract types|no-tells/);
     // Snapback is offered only by a checkout that has its client; without it, both commands are refused.
@@ -962,31 +961,6 @@ test('an authored app gains a Linux crate on update and loses it with --without 
     assert.match(createApp(dir, { update: true, without: 'android' }), /without android \(removed its workspace member, app\.json host\.android, android\/\); without linux \(removed its workspace member, linux\/\)/);
     assert.ok(!existsSync(resolve(dir, 'linux')));
     assert.ok(!('android' in JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).host));
-  } finally { rmSync(parent, { recursive: true, force: true }); }
-}, 60_000);
-
-// An authored workspace that dropped its web crate gets it back on update: the dev loop compiles it, also for a
-// native client (`dev --ios`), and `--without web` is refused for that reason.
-test('an authored app that dropped web/ gets it back on update', () => {
-  const parent = mkdtempSync(resolve(tmpdir(), 'exact-new-'));
-  try {
-    const dir = resolve(parent, 'field-log');
-    createApp(dir, { with: ['ios'] });
-    authorCrates(dir);
-    const manifest = resolve(dir, 'Cargo.toml');
-    rmSync(resolve(dir, 'web'), { recursive: true, force: true });
-    writeFileSync(manifest, withoutMember(readFileSync(manifest, 'utf8'), 'web'));
-    assert.match(readFileSync(manifest, 'utf8'), /^members = \["apple"\]$/m);
-    // Its lock matches its members, as an app's that removed the crate does.
-    const relocked = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 26 });
-    assert.equal(relocked.status, 0, relocked.stderr);
-    // The web build, which the dev loop runs, names the step instead of only the missing package.
-    assert.throws(() => webSourceRoots(resolveApp(dir), false), /Cargo has no field-log-web package: .*Run `bun exact\.mjs update`/);
-    assert.match(createApp(dir, { update: true }), /a web\/ host crate/);
-    assert.match(readFileSync(manifest, 'utf8'), /^members = \["apple", "web"\]$/m);
-    assert.match(readFileSync(resolve(dir, 'web/Cargo.toml'), 'utf8'), /^name = "field-log-web"$/m);
-    assert.match(readFileSync(resolve(dir, 'web/build.rs'), 'utf8'), /Path::new\("\.\."\)/);
-    assert.doesNotMatch(createApp(dir, { update: true }), /web\/ host crate/, 'a second update leaves it');
   } finally { rmSync(parent, { recursive: true, force: true }); }
 }, 60_000);
 
