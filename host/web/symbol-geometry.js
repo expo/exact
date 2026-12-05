@@ -22,9 +22,9 @@ export function symbolPlaceholder(width, height) {
 // A served symbol's mask is this text (dom.js; element_symbol.rs `document_symbol` spells the SVG and its escape to the
 // byte), so the pass that draws an adopted symbol finds its own mask there wherever the document's tree said what the
 // pass computes. A page repeats the mask at each use, and compression shares the repeats: defining each distinct mask
-// once on `:root` made the docs site's pages 2% larger gzipped, not smaller. It does not share the escape, so the SVG
-// quotes with `'` and escapes only what a data URL, a CSS string or HTML would otherwise read: escaping every byte made
-// them 7% larger.
+// once on `:root` made the docs site's pages 2% larger gzipped, not smaller. The SVG quotes with `'` and percent-escapes
+// only `%` and `#`, which the URL reads, `"` and `\`, which the CSS string reads, `<`, `>` and bytes outside printable
+// ASCII: `encodeURIComponent`, which also escapes each space, `=`, `/` and `:`, made the pages 7% larger gzipped.
 export function symbolMask(path, filled, nonzero, box, width, height, weight, mirror) {
   const [minX, minY, w, h] = symbolBox(box);
   const stroke = 1.1 + (Math.max(100, Math.min(900, weight)) - 100) / 400;
