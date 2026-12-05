@@ -3926,7 +3926,12 @@ the painted hosts (Android, Linux, Windows) keep one too, up to 64 MiB in an `im
 directory beside the app's `app:/cache`, so a remote image survives a launch, and Android 14
 and later downloads `https` images over one HTTP/2 connection for each origin (older Android
 uses HTTP/1.1);
-the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Apple
+the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Every
+graphical host draws PNG, JPEG, GIF and WebP. Apple also draws HEIF and AVIF through
+ImageIO; Android draws HEIF (Android 10, API 29, and later) and AVIF (Android 12, API 31,
+and later) through Android's platform decoder (`AImageDecoder` on API 30+, `ImageDecoder`
+on API 29), which supplies natural dimensions, orientation, scaling and primary-item
+selection; Windows also draws BMP and ICO; Linux and Windows do not decode HEIF or AVIF. Apple
 and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
 a dropped construct warns at the source; a refused file fails a build that ships a native
@@ -4792,9 +4797,9 @@ entry, built-in inputs only, one `@location(0) vec4f` output and at most one
 resource: a uniform struct at group 0, binding 0. Members may be `f32`, `i32`,
 `u32` or `vec2f`–`vec4f`, without aliases,
 `@align` or `@size`. `time` and `devicePixelRatio` must be `f32`; `resolution` must
-be `vec2f`. `src`, `maxFps`, `animationPlayState`, `alphaMode` and `renderScale` are reserved
-surface arguments, and the compiler refuses a literal value of the last four that the surface
-would refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
+be `vec2f`. `src`, `maxFps`, `animationPlayState`, `alphaMode`, `renderScale` and `playbackRate`
+are reserved surface arguments, and the compiler refuses a literal value of the last five that
+the surface would refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
 colour already multiplied by alpha. `renderScale` is a number above 0 and at most 1 (the
 default): the picture is drawn at that fraction of the canvas's device pixels each way and
 stretched to the canvas, and `resolution` is the drawn picture's size. The uniform
@@ -4803,7 +4808,14 @@ at scale 1. `exactCanvasPerformance` calls that number `effectivePixelRatio`, an
 `devicePixelRatio` is the display's. A shader that needs the display's ratio binds a member
 of its own from `exactViewport().devicePixelRatio`. Linux and Windows draw the shader at full
 size whatever the scale, as Apple does for a canvas inside a canvas whose surface draws its
-children, so `renderScale` saves no GPU time there.
+children, so `renderScale` saves no GPU time there. `playbackRate` is a number of at least
+0, and 1 when unsaid or `none`: the seconds `time` gains in each second the shader runs. A
+changed rate continues from the `time` the shader has reached, so the picture does not
+jump, where a uniform the shader multiplies by `time` moves the whole picture when it
+changes. At 0 `time` holds. Outside the agent's clock a browser applies a changed rate from
+the last frame it drew, which under `maxFps` or after the page was hidden is earlier than
+the change, and a rate raised from 0 at the next frame it draws. A uniform member cannot be
+named `playbackRate`.
 Other named arguments bind members, with a CSS colour accepted for a `vec4f`.
 The compiler checks literal values and compares the uniform reader's layout with
 naga. Failures report `analyze-surface-shader` at the shader declaration or canvas,
@@ -4951,9 +4963,13 @@ An Apple implementation names Swift Package Manager products in its
 An implementation can ship a Swift package with `{"path":"LocalKit","products":["MapKitBridge"]}`.
 Write directory names separated by `/`, relative to `exact.json`, without spaces, `.` or `..` components.
 Links must stay inside the npm package. Its files count as native inputs because the Swift manifest can read them.
-SwiftPM evaluates `Package.swift` during locking and building. Exact uses the same SwiftPM manifest
-sandbox as a normal build. On macOS it permits file reads and restricts writes and network access.
-It covers manifest evaluation only. SwiftPM supplies no equivalent manifest sandbox on Linux.
+SwiftPM evaluates `Package.swift` during locking and building. By default, Exact uses the same SwiftPM
+manifest sandbox as a normal build: on macOS it permits file reads and restricts writes and network
+access, and covers manifest evaluation only. When `EXACT_EXTERNAL_SANDBOX=1` is set on macOS, Exact
+passes `--disable-sandbox` to SwiftPM so macOS does not refuse a nested sandbox, and manifest write and
+network restrictions depend on the outer sandbox profile
+([Exact developer reference](reference.md#build-an-ios-app-on-a-ci-machine)). SwiftPM supplies no
+equivalent manifest sandbox on Linux.
 The package must declare the products. A target those products use on an Apple destination must have no
 `unsafeFlags` setting for that destination. For every remote dependency,
 require an exact version in `Package.swift` and list the same URL and version in this `swiftPackages` array.
@@ -7108,6 +7124,11 @@ size, the screen's included, with `frame`, and size a sheet as a share of the
 screen with `navigationDetent="45%"`. Before the first layout both answer
 `unavailable` with zeros, as on the web until the page's geometry code loads after
 first paint; natively a mount task's `after(1, …)` runs after that layout.
+An inline `text` run's `frame` answers its line fragments' viewport bounding box
+on the web, Apple, Android, Linux and Windows (on Android, Linux and Windows,
+its accepted border-box line rectangles mapped through its paragraph's `frame`
+mapping, with `provisional` true while an unrepainted paragraph layout change is
+pending; the terminal answers `unavailable`).
 `measure` is also `unavailable` for a box with no single size (an inline run, or
 one under `display: none`); on the web while a `keyframes` animation of a font's
 weight, stretch or variation settings plays in the box or above it, with no
