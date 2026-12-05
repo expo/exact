@@ -130,7 +130,7 @@ export default function createWorker(pagePaths: readonly string[]) {
     async fetch(request: Request, env: Env, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
       const url = new URL(request.url);
       const response = url.pathname === EVENT_PATH ? await collect(request, env, url, HOST, ctx)
-        : url.pathname === ASK_PATH ? await ask(request, url)
+        : url.pathname === ASK_PATH ? await ask(request, url, ctx)
         : await answer(request, env, url, paths);
       // Preview deployments and the project's pages.dev address stay out of search indexes.
       return url.host === HOST ? response : withHeaders(response, response.status, { 'X-Robots-Tag': 'noindex' });
