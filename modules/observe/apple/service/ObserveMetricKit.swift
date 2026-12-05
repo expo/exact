@@ -4,6 +4,7 @@
 // before or after the send. Frames render as expo-observe renders them, which Observe's
 // server symbolicates with the build's dSYM.
 import Foundation
+import MachO
 
 enum ObserveMetricKit {
     /// The frames rendered, as expo-observe renders.
@@ -68,16 +69,16 @@ enum ObserveMetricKit {
         a["expo.crash.thread_count"] = stacks.count
         let attributed = stacks.filter { $0["threadAttributed"] as? Bool == true }
         a["expo.crash.thread_attributed"] = !attributed.isEmpty
-        var frames: [[String: Any]] = [], total = 0
-        func collect(_ list: [[String: Any]]) {
-            for f in list {
+        var frames: [(frame: [String: Any], top: Bool)] = [], total = 0
+        func collect(_ list: [[String: Any]], top: Bool) {
+            for (i, f) in list.enumerated() {
                 total += 1
-                if frames.count < maxFrames { frames.append(f) }
-                collect(f["subFrames"] as? [[String: Any]] ?? [])
+                if frames.count < maxFrames { frames.append((f, top && i == 0)) }
+                collect(f["subFrames"] as? [[String: Any]] ?? [], top: false)
             }
         }
-        for s in attributed.isEmpty ? stacks : attributed { collect(s["callStackRootFrames"] as? [[String: Any]] ?? []) }
-        var lines = frames.map(render)
+        for s in attributed.isEmpty ? stacks : attributed { collect(s["callStackRootFrames"] as? [[String: Any]] ?? [], top: true) }
+        var lines = frames.map { render($0.frame, top: $0.top) }
         if total > frames.count { lines.append("… +\(total - frames.count) more frames") }
         if !lines.isEmpty {
             a["exception.stacktrace"] = lines.joined(separator: "\n")
@@ -85,17 +86,60 @@ enum ObserveMetricKit {
             a["expo.crash.total_frame_count"] = total
         }
         var uuids: [String: String] = [:]
-        for f in frames { if let name = f["binaryName"] as? String, let uuid = f["binaryUUID"] as? String { uuids[name] = uuid } }
+        for (f, _) in frames { if let name = f["binaryName"] as? String, let uuid = f["binaryUUID"] as? String { uuids[name] = uuid } }
         if !uuids.isEmpty { a["expo.crash.binary_uuids"] = uuids.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" } }
         r.attributes = a
         return r
     }
 
     /// `<binary> + <offset>`, the offset in decimal, or the address when there is no offset.
-    static func render(_ frame: [String: Any]) -> String {
-        if let name = frame["binaryName"] as? String, let offset = frame["offsetIntoBinaryTextSegment"] as? Int { return "\(name) + \(offset)" }
+    /// A frame in a system library is `<symbol> (<binary> + <offset>)`.
+    static func render(_ frame: [String: Any], top: Bool) -> String {
+        if let name = frame["binaryName"] as? String, let offset = frame["offsetIntoBinaryTextSegment"] as? Int {
+            if let symbol = systemSymbol(name, uuid: frame["binaryUUID"] as? String, offset: top ? offset : offset - 1) { return "\(symbol) (\(name) + \(offset))" }
+            return "\(name) + \(offset)"
+        }
         if let address = frame["address"] as? Int { return "0x\(String(address, radix: 16))" }
         return frame["binaryName"] as? String ?? "<unknown>"
+    }
+
+    /// The system libraries loaded in this process, by name: where each starts and its UUID.
+    /// Apple publishes no symbols for them, so Observe cannot name their frames from an upload;
+    /// the device names a frame in the same library, as expo-observe does, and Observe then asks
+    /// for no upload for it. The app's own binaries are named from their dSYM.
+    static let systemImages: [String: (start: UInt, uuid: String)] = {
+        var images: [String: (start: UInt, uuid: String)] = [:]
+        for i in 0..<_dyld_image_count() {
+            guard let header = _dyld_get_image_header(i), let name = _dyld_get_image_name(i) else { continue }
+            let path = String(cString: name)
+            guard path.hasPrefix("/usr/lib/") || path.hasPrefix("/System/") else { continue }
+            var command = UnsafeRawPointer(header).advanced(by: MemoryLayout<mach_header_64>.size)
+            for _ in 0..<header.pointee.ncmds {
+                let load = command.load(as: load_command.self)
+                if load.cmd == LC_UUID {
+                    let uuid = UUID(uuid: command.load(as: uuid_command.self).uuid).uuidString
+                    images[(path as NSString).lastPathComponent] = (UInt(bitPattern: header), uuid)
+                    break
+                }
+                command = command.advanced(by: Int(load.cmdsize))
+            }
+        }
+        return images
+    }()
+
+    /// The symbol at `offset` into a system library's `__TEXT`, which starts at its header, when
+    /// this process has the same build of it loaded. A caller's frame is its return address, so
+    /// its lookup is one byte earlier, inside the call. `dladdr` names the nearest symbol at or
+    /// below, which in a library with few symbols is far away and wrong; past 8 KB, as
+    /// expo-observe judges, the frame stays unnamed. Swift names stay mangled: the demangler is
+    /// not public API.
+    static func systemSymbol(_ name: String, uuid: String?, offset: Int) -> String? {
+        guard offset >= 0, let image = systemImages[name], uuid?.caseInsensitiveCompare(image.uuid) == .orderedSame else { return nil }
+        let address = image.start + UInt(offset)
+        var info = Dl_info()
+        guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let symbol = info.dli_sname, let start = info.dli_saddr,
+              address >= UInt(bitPattern: start), address - UInt(bitPattern: start) <= 8 * 1024 else { return nil }
+        return String(cString: symbol)
     }
 
     /// A crash row's attributes with the diagnostic's. A Rust panic keeps its type, message and

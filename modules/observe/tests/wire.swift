@@ -70,6 +70,7 @@ enum WireHarness {
         out["retry"] = try retryState(fixture, config: config, root: root.appendingPathComponent("retry"))
         out["crash"] = try crashState(fixture, config: config, root: root.appendingPathComponent("crash"))
         let metricKit = URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("metrickit.json")
+        out["systemFrames"] = systemFramesState()
         out["metricKit"] = try metricKitState(fixture, config: config, root: root.appendingPathComponent("metrickit"), payloads: metricKit)
         out["outOfSample"] = try outOfSampleState(fixture, config: config, root: root.appendingPathComponent("sample"))
         out["buildIds"] = ["0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10", "0B4C5A1E-3F0D-4C62-9D1A-7E2F8B6C4D10",
@@ -191,6 +192,20 @@ enum WireHarness {
     }
 
     /// wire.json's events from an install outside the sample: only its feedback is sent and acknowledged.
+    /// Frames at `getpid` in this process's libsystem_kernel: at the top of a stack, as a caller's
+    /// return address, with another build's UUID, and in a binary that is not a system library.
+    private static func systemFramesState() -> [String] {
+        var info = Dl_info()
+        let pid: @convention(c) () -> pid_t = getpid
+        dladdr(unsafeBitCast(pid, to: UnsafeRawPointer.self), &info)
+        let offset = Int(bitPattern: UInt(bitPattern: unsafeBitCast(pid, to: UnsafeRawPointer.self)) - UInt(bitPattern: info.dli_fbase))
+        let uuid = ObserveMetricKit.systemImages["libsystem_kernel.dylib"]?.uuid ?? ""
+        let frame = { (name: String, uuid: String) -> [String: Any] in ["binaryName": name, "binaryUUID": uuid, "offsetIntoBinaryTextSegment": offset] }
+        return [ObserveMetricKit.render(frame("libsystem_kernel.dylib", uuid), top: true), ObserveMetricKit.render(frame("libsystem_kernel.dylib", uuid), top: false),
+                ObserveMetricKit.render(frame("libsystem_kernel.dylib", UUID().uuidString), top: true), ObserveMetricKit.render(frame("Crash Test", uuid), top: true)]
+            .map { $0.replacingOccurrences(of: " + \(offset)", with: " + N") }
+    }
+
     private static func outOfSampleState(_ fixture: [String: Any], config: [String: Any], root: URL) throws -> [String: Any] {
         precondition(URLProtocol.registerClass(SampleTransport.self))
         defer { URLProtocol.unregisterClass(SampleTransport.self) }

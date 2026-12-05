@@ -371,6 +371,10 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
     // process, and not an app event of the same name. A payload given again, or one for a row
     // already sent, changes nothing; one for a process that stored no session adds a session of
     // its build.
+    // A frame in a system library this process has loaded, of the same build, is named, the
+    // address before a return address in a caller; any other frame stays as reported.
+    expect(out.systemFrames[0]).toMatch(/^_?_?getpid \(libsystem_kernel\.dylib \+ N\)$/);
+    expect(out.systemFrames.slice(1)).toEqual([expect.not.stringContaining('getpid ('), 'libsystem_kernel.dylib + N', 'Crash Test + N']);
     const app = 'Crash Test:9CF104A4-B6C2-39A5-83BA-D0A38C1DB124';
     expect(out.metricKit.replayKept).toBe(true);
     expect(out.metricKit.sentKept).toBe(true);
