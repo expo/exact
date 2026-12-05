@@ -1,5 +1,6 @@
 import { site } from '../constants/site.ts';
 import { type AnalyticsEnv, collect, EVENT_PATH } from './analytics.ts';
+import { ask, ASK_PATH } from './ask.ts';
 import { MCP_PATH, SERVER_CARD_PATH, serveMcp, serveServerCard } from './mcp.ts';
 
 // The Pages worker (dist.pages/_worker.js, which tools/pages.ts bundles from this file with the build's page
@@ -130,6 +131,7 @@ export default function createWorker(pagePaths: readonly string[]) {
     async fetch(request: Request, env: Env, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
       const url = new URL(request.url);
       const response = url.pathname === EVENT_PATH ? await collect(request, env, url, HOST, ctx)
+        : url.pathname === ASK_PATH ? await ask(request, url, ctx)
         : url.pathname === MCP_PATH ? await serveMcp(request, url, env.ASSETS, paths)
         : url.pathname === SERVER_CARD_PATH ? serveServerCard(request, url)
         : await answer(request, env, url, paths);
