@@ -53,7 +53,7 @@ icons
   icon.exactmarksmall = icon(svg "icons/exact-mark-small.svg")
   // Expo's icon set (https://styleguide.expo.dev/icons, @expo/styleguide-icons), each file named after its icon,
   // with its path's numbers rounded to 2 decimals and written in relative, compact form: every use repeats the path
-  // in the page.
+  // in the page. The files are Expo's, not MIT: assets/icons/expo-styleguide-icons-LICENSE.txt.
   icon.search = icon(svg "icons/search-md.svg")
   icon.menu = icon(svg "icons/menu-01.svg")
   icon.xclose = icon(svg "icons/x-close.svg")
