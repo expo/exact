@@ -535,8 +535,10 @@ More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 ## persist: keep a setting across launches
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
-A root `state` that ends in `persist` is read before the first frame and saved after every
-change (the page's `localStorage`, `UserDefaults` on Apple): no data module, grant or JSON.
+The host reads a root `state` declared `persist` from storage before the first frame.
+On the web JS target, an unsaved state starts writing to storage when a commit
+first leaves it at a different value. Once saved, a return to the initial value
+is also saved.
 
 ```contract
 component App
@@ -555,6 +557,17 @@ component App
   data, kept by a source (docs/recipes/files-and-grants.md). Only the root's state
   persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
+
+More: docs/recipes/persisted-setting.md
+
+## forget: reset a remembered setting
+
+On the web JS target, `forget <slot>` removes the stored value of a root state
+declared `persist` or `persist window`. The action restores the state's initial
+value in the same commit. The key stays absent until a commit leaves the state
+at a different storable value. A tab that sees a shared key's removal restores
+its own initial value. Runner hosts refuse the statement at build time
+(LLP 1018 D2).
 
 More: docs/recipes/persisted-setting.md
 
@@ -719,12 +732,14 @@ More: docs/recipes/fetch-loading-error.md
 names: keep, no-store, volatile, ephemeral
 
 A resource's answer is kept for the next launch unless the resource says otherwise, with one
-word after its shape:
+word after its shape. A stream's is not: once the host holds a resource's stream, its answers
+are kept only with `keep`, and the answer kept for it before is forgotten.
 
 - `transient`: the answer is never kept.
-- `keep`: in an app whose Health, contacts, calendar or photo-library grant keeps no answers,
-  this one is kept. It is the author's word that the answer holds no data from those stores.
-  Elsewhere it changes nothing.
+- `keep`: a stream's answers are kept as another resource's are, and so is an `exactSurface`
+  reader's record. In an app whose Health, contacts, calendar or photo-library grant keeps no
+  answers, this one is kept: it is the author's word that the answer holds no data from those
+  stores. Elsewhere it changes nothing.
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
 names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer
@@ -981,7 +996,7 @@ component App
 ## action: what a press, an input or a key does
 names: state, useState, handler, onClick, onPress, onChange, setState, reducer
 
-`action name(params)` over indented statements: `x = expr` on its own state, `let`, `send`, `refresh`,
+`action name(params)` over indented statements: `x = expr` on its own state, `let`, `send`, `refresh`, `forget`,
 `if`/`else`, `match`, a host command, or a call of another action. No loops, awaits or returns; the
 writes commit together. An event passes the arguments the handler captured, then its payload:
 `press=add(1)`, `input=edit` (the new text), `change=toggle(i.id)` (the new bool).
@@ -2056,7 +2071,9 @@ properties by viewport width (`min-width`, `max-width`, `width`, or Level 4 rang
 `width >= 640px` and `600px <= width < 1200px`, in `px` — LLP 1048.003 D3). Rows inside `@media`
 must be literal CSS style values, so static `render=build` pages emit pure CSS `@media` rules
 with zero JavaScript and no mobile-to-desktop flash, while native hosts evaluate them on viewport
-resize. For fluid columns without breakpoints, use a grid of
+resize. With a conditional `class=`, put the breakpoint in the condition using `exactViewport()`
+in app components or the injected `snapshot_viewport.width` in snapshots.
+For fluid columns without breakpoints, use a grid of
 `repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` or wrapping flex items; for structural
 branching (mounting different subtrees or reading preferences), read `exactViewport()`.
 
@@ -2156,27 +2173,38 @@ More: docs/contract-for-agents.md (`t`, `setLocale`)
 ## :active: Press feedback without app state
 names: active, pressed, press-translate
 
-`:active` takes `background-color`, `color`, `opacity`, `translate` and
-`-exact-press-scale`. The host shows them on the innermost pressable node,
-without a runner round trip. Translate adds to the node's own translation.
-Percentages use the border box by default. Only x and y are accepted; use
-transitions for 3D motion. A computed target changes with ordinary app
-commits; `none` clears the offset. The node remains the containing block of
-its absolute descendants while unpressed and when a computed target is `none`
-(LLP 1074).
+`:active` takes `background-color`, `color`, `opacity`, `translate`,
+`-exact-press-scale` and the `transition` shorthand. The host shows the press
+on the innermost pressable node without a runner round trip. `translate` adds
+an x offset and an optional y offset to the node's own translation. Percentages
+use the border box by default. Use transitions for 3D motion. A computed target
+changes with ordinary app commits. `none` clears the offset. The node remains
+the containing block of its absolute descendants in either press state and
+when a computed target is `none` (LLP 1074).
+
+On the web, press-in uses the `:active` list, falling back to the node's list
+and then to platform timing. The node's list times the release, so a press with
+a `transition` only in `:active` releases on platform timing. A property left
+out of the selected list lands at once. Write `transition="none"` on the node
+for an immediate release. The `active-transition-host` build warning names
+shipped targets that still use their earlier press timing.
 
 Layout stays unchanged. On the web, the hit area moves with the paint, as
 CSS does, and the browser's click rules apply. Native hosts keep the unpressed
 hit area and use their press timing. Release or cancellation removes the offset.
 
 ```contract
+style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
 component App
   state n = 0
   action count
     n = n + 1
   view
-    button press=count appearance="none"
-      :active
-        translate = "4px 4px"
+    button class=Press press=count
       text `Pressed ${n}`
 ```

@@ -503,6 +503,8 @@ const Lazy = [],
   LazyRows = new Map();
 let LazyAt = 0,
   LazyTask = null;
+/** Whether a rendered row still waits to be adopted. */
+export const rowsWait = () => LazyRows.size > 0;
 // `x`: a waiting row's parent, row, builder, owner and its list's waiting rows.
 function lazy(x) {
   Paint?.wait(x[1].start);
@@ -565,6 +567,10 @@ function adoptAll() {
   lazyDone();
 }
 function lazyDone() {
+  // A waiting row may hold the page's scroller, which the page's marks see only once the row is adopted. The last
+  // one adopted, by a slice or by the reader's act, the marks are run (document-scroll.js `markDocument`): a change
+  // of the mark here turns the root's `display` under the rows adopted before, laid out under the mark as it was.
+  if (Lazy.length && !LazyRows.size) Hooks.documentScroll?.mark();
   if (LazyAt < Lazy.length || !Lazy.length) return;
   Lazy.length = LazyAt = 0;
   LazyRows.clear();
@@ -587,6 +593,19 @@ const Waiting = {
   },
   done: lazyDone,
 };
+/** A drag from outside the page sends none of the pointer events that adopt a waiting row, so the file drop guard adopts
+ * the row on the drag's path before the drop owners choose a zone. Answers whether that row was built afresh. */
+export function adoptDropTarget(path) {
+  if (!LazyRows.size) return false;
+  for (const node of path) {
+    const row = node.nodeType === 1 && LazyRows.get(node);
+    if (!row) continue;
+    const afresh = Waiting.adopt(row);
+    Waiting.done();
+    return afresh !== undefined;
+  }
+  return false;
+}
 function slice() {
   LazyTask = null;
   const end = performance.now() + SLICE_MS;
