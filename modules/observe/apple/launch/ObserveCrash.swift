@@ -22,7 +22,8 @@ enum ObserveCrash {
     static func install(directory: String, session: String, build: [String: String]) {
         // The app-specific Application Support directory already exists; create the file only on a crash
         path = strdup("\(directory)/exact-observe-pending-\(session).json")
-        let record: [String: Any] = ["session": session, "sessionStart": Date().timeIntervalSince1970, "build": build]
+        let record: [String: Any] = ["session": session, "sessionStart": Date().timeIntervalSince1970, "build": build,
+                                     "processId": Int(getpid())]
         // Strings and a finite number always serialize.
         let object = try! JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
         let bytes = Array(object.dropLast()) + Array(",\"signal\":".utf8)

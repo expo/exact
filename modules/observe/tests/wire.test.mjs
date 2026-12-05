@@ -333,7 +333,7 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
   const work = mkdtempSync(join(tmpdir(), 'observe-wire-'));
   try {
     const exe = join(work, 'harness');
-    const service = ['ObserveService', 'ObserveWire', 'ObserveRules', 'ObserveStore'].map(f => join(dir, `../apple/service/${f}.swift`))
+    const service = ['ObserveService', 'ObserveWire', 'ObserveRules', 'ObserveStore', 'ObserveMetricKit'].map(f => join(dir, `../apple/service/${f}.swift`))
       .concat(join(dir, '../apple/launch/ObserveCrash.swift'));
     const build = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-swift-version', '5', '-module-cache-path', join(work, 'cache'),
       ...service, join(dir, 'wire.swift'), '-lsqlite3', '-o', exe], { encoding: 'utf8' });
@@ -366,6 +366,22 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
     // An EAS build id is sent only as a UUID Observe's ingest accepts (service.rs `rules::uuid`).
     expect(out.buildIds).toEqual([true, true, false, false]);
     expect(out.outOfSample).toEqual({ requests: ['logs'], names: Array(3).fill('expo.feedback'), delivered: Array(3).fill('expo.feedback'), processed: true });
+    // MetricKit completes an unsent crash row with its stack and keeps the row's type and message,
+    // a panic's location above the frames, also for a session stored before sessions named their
+    // process, and not an app event of the same name. A payload given again, or one for a row
+    // already sent, changes nothing; one for a process that stored no session adds a session of
+    // its build.
+    const app = 'Crash Test:9CF104A4-B6C2-39A5-83BA-D0A38C1DB124';
+    expect(out.metricKit.replayKept).toBe(true);
+    expect(out.metricKit.sentKept).toBe(true);
+    expect(out.metricKit.rows.map(({ uuids, ...row }) => ({ ...row, app: uuids.includes(app) }))).toEqual([
+      { session: 'panicked', type: 'panic', message: 'observe crash test: a Rust panic', exceptionType: 'EXC_CRASH', threads: 2, frames: 43,
+        stack: ['at apps/hello/data/src/lib.rs:18', 'libsystem_kernel.dylib + 45016'], build: ['0.1.0', null, 88528], app: true },
+      { session: 'faulted', type: 'SIGSEGV', message: 'fatal signal 11', exceptionType: 'EXC_BAD_ACCESS', threads: 2, frames: 29,
+        stack: ['Crash Test + 6957148', 'Crash Test + 6533316'], build: ['0.1.0', null, null], app: true },
+      { session: 'new', type: 'SIGABRT', message: 'fatal signal 6', exceptionType: 'EXC_CRASH', threads: 2, frames: 42,
+        stack: ['libsystem_kernel.dylib + 45016', 'libsystem_pthread.dylib + 29228'], build: ['0.1.0', '1', 4242], app: true },
+    ]);
     // A crash record whose row the store refused stays for the next launch, which stores it once.
     // A record counts against its session and the build that crashed, even a build with no version;
     // one that names no build, against this one. A panic the host noted names its abort but not

@@ -37,6 +37,9 @@ final class ObserveService {
         }
     }
 
+    /// Receives MetricKit's crash diagnostics, where MetricKit exists.
+    var metricKit: AnyObject?
+
     /// The crash directory passed by the launch part, shared with `ObserveCrash`
     let crashDirectory: String?
 
@@ -64,6 +67,10 @@ final class ObserveService {
             store = ObserveStore(directory: directory)
             store?.saveSession(session, start: config["sessionStart"] as? Double ?? Date().timeIntervalSince1970, metadata: metadata)
             ingestCrashes()
+            #if canImport(MetricKit) && !os(tvOS)
+            // After the signal records, so a diagnostic completes its crash's row.
+            if root == nil { DispatchQueue.main.async { self.metricKit = ObserveMetricKitSubscriber(self) } }
+            #endif
             scheduleDispatch()
         }
     }
@@ -261,9 +268,10 @@ final class ObserveService {
             if let build = o["build"] as? [String: Any] {
                 for key in ["appVersion", "appBuildNumber", "easBuildId"] { crashedMetadata[key] = build[key] }
             }
+            // MetricKit names the crashed process; this process is not it.
+            crashedMetadata["processId"] = o["processId"]
             store.saveSession(crashed, start: start, metadata: crashedMetadata)
-            let names = [6: "SIGABRT", 11: "SIGSEGV", 10: "SIGBUS", 4: "SIGILL", 8: "SIGFPE", 5: "SIGTRAP"]
-            var attrs: [String: Any] = ["exception.type": names[signal] ?? "SIG\(signal)", "exception.message": "fatal signal \(signal)",
+            var attrs: [String: Any] = ["exception.type": ObserveMetricKit.signalName(signal), "exception.message": "fatal signal \(signal)",
                                         "expo.error.source": "nativeCrash", "expo.error.is_fatal": true, "expo.crash.signal_number": signal]
             // A Rust panic aborts, so a note names an abort, and not a later fault after a
             // panic that unwound. It is reported as the Rust service reports a panic.
@@ -437,6 +445,7 @@ final class ObserveService {
             // On a simulator, `uname` reports the Mac's architecture, so use the simulated model.
             "deviceModel": ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine,
             "language": Locale.preferredLanguages.first ?? "en",
+            "processId": Int(getpid()),
             "clientVersion": "0.1.0",
             "environment": config["environment"] as? String ?? ((config["fact.development"] as? Bool ?? false) ? "development" : "production"),
         ]
