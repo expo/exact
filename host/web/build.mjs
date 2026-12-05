@@ -130,9 +130,9 @@ function webMetadata(workspace) {
 }
 
 /** The next step when an authored workspace (docs/reference.md, "An authored workspace") dropped its `web/` crate,
- * which the web build and the dev loop, also for a native client, compile: `update` writes it again. */
+ * which the web build and the dev loop, also for a native client, compile. */
 const missingWebCrate = (app, name) => app.crate && name === app.crate('web') && existsSync(resolve(app.dir, 'Cargo.toml')) && !existsSync(resolve(app.dir, 'web/Cargo.toml'))
-  ? `: this app writes its own Cargo workspace and has no web/ crate, which the web build and the dev loop compile. Run \`bun exact.mjs update\` to write it again, then \`bun exact.mjs lock\``
+  ? `: this app writes its own Cargo workspace and has no web/ crate, which the web build and the dev loop compile. Add one as docs/reference.md, "An authored workspace", says`
   : '';
 
 /** Source roots of the tools and artifacts this build consumes. A JS-only app needs no Cargo workspace (LLP 1153 D2.1). */
