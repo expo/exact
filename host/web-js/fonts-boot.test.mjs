@@ -233,13 +233,16 @@ for (const how of ['js', 'rust']) test(`the sheet swap of a page ${how === 'js' 
           expect({ engine, policy, loaded: loaded.sheet, after: sheet, asked }).toEqual({ engine, policy, loaded: true, after: false, asked: [200] });
           delete loaded.sheet;
           expect({ engine, policy, ...after }).toEqual({ engine, policy, ...loaded });
-          // A late file left the fallback painted: the heading is not as wide as in a face the test loads itself.
-          if (late) expect(Math.abs(loaded.width - await page.evaluate(async () => {
+          // The heading is as wide as in a face the test loads itself where the file came at once, and not where a
+          // late file left the fallback painted: a page that kept the preload and lost its faces would paint the
+          // fallback in every case.
+          const inFont = Math.abs(loaded.width - await page.evaluate(async () => {
             const heading = document.querySelector('h1'), style = getComputedStyle(heading), ctx = document.createElement('canvas').getContext('2d');
             document.fonts.add(await new FontFace('probe', `url(${document.querySelector('link[as="font"]').href})`, { weight: '100 900' }).load());
             ctx.font = `${style.fontWeight} ${style.fontSize} probe`;
             return ctx.measureText(heading.textContent).width;
-          }))).toBeGreaterThan(2);
+          })) <= 2;
+          expect({ engine, policy, inFont }).toEqual({ engine, policy, inFont: !late });
           await page.close();
         }
       } finally { await browser.close(); }
@@ -317,6 +320,36 @@ test("a page's one-time work runs in a task before the first render's, and in th
     const agent = await steps(browser, server.url.href + '?agent');
     expect(agent.before).toEqual(['probe']);
     expect(agent.after).not.toContain('scan');
+  } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+// GitHub #2652. A plan that reads the viewport reads the keyboard's height as it starts (facts.js `layoutFacts`), which
+// brings layout up to date: after a served page's sheet is swapped for the plan's, that is the whole page's restyle.
+// The read is made once ahead, so the restyle is that task's and the first render's own read finds it done.
+const KEYS = [
+  'routes nav',
+  '  home "/" render=build activate=idle',
+  'shape Viewport',
+  '  width: number',
+  'component App',
+  '  resource viewport = exactViewport() as shape Viewport',
+  '  view',
+  '    text `${viewport.width}` testId="width"',
+  '',
+].join('\n');
+
+test("a page that reads the viewport reads the keyboard's height in a task before the first render's", async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = await built(KEYS, false, null);
+  let browser, server;
+  try {
+    browser = await suiteBrowser();
+    server = serve(dir, null);
+    const reader = await steps(browser, server.url.href, () => {
+      const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height');
+      Object.defineProperty(VisualViewport.prototype, 'height', { ...height, get() { __order.push('keys'); return height.get.call(this); } });
+    });
+    expect(reader.before).toEqual(['keys', 'post', 'task', 'keys']);
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 

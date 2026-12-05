@@ -336,7 +336,7 @@ import { appLocation } from './site.js'; export const launchVisits = () => brows
 export { canonical };`],
     ['router.js', 'index = matchPattern(Routes, url, (name, value) => { params[Names.indexOf(name)] = value; });', 'index = url.startsWith("/") ? matchPattern(Routes, url, (name, value) => { params[Names.indexOf(name)] = value; }) : -1;'],
     ['document.js', 'projectRoots(history, dispatchNavigation, say, After, hostBack, hostGo, routeMatches, canonical);',
-      'projectRoots(history, location => dispatchNavigation(appLocation(location)), say, After, hostBack, hostGo && (location => hostGo(appLocation(location))), routeMatches && (href => routeMatches(appLocation(href))), canonical);'],
+      'projectRoots(history, location => dispatchNavigation(appLocation(location)), say, After, hostBack, hostGo && ((location, visit) => hostGo(appLocation(location), visit)), routeMatches && (href => routeMatches(appLocation(href))), canonical);'],
     ['router.js', 'url: top[5] ? `${top[2]}#${top[5]}` : top[2]', 'url: siteLocation(top[5] ? `${top[2]}#${top[5]}` : top[2])'],
     ['router.js', '[e[0], e[2]]', '[e[0], siteLocation(e[2])]'], ['router.js', 'map(d => [d.url, d.tab])', 'map(d => [siteLocation(d.url), d.tab])'],
     ['router.js', 'shown[2] + href : a.href', 'siteLocation(shown[2]) + href : a.href'],
@@ -591,8 +591,8 @@ const compiled = rewriteCssAssets(readFileSync(resolve(gen, 'app.css'), 'utf8'),
 // once the page has loaded is a new face to Chromium, which asks for its file again and decides `font-display:
 // optional` again: text in the font falls back for the page view where a host revalidates the file or sends it
 // uncached, and text in the fallback, its file late, turns to the font where the file is cached (expo/exact#3490).
-const faces = analyze(compiled).filter(([wrap, rule]) => !wrap && rule.startsWith('@font-face{')).map(([, rule]) => rule).join(''), css = compiled.slice(faces.length);
-if (!compiled.startsWith(faces)) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
+const faces = /^(?:@font-face\{(?:[^}"]|"(?:[^"\\]|\\.)*")*\})*/.exec(compiled)[0], css = compiled.slice(faces.length);
+if (css.includes('@font-face{')) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
 // The build's own files named by their content (LLP 1153.004, content-names.mjs). The launch services first: main.js,
 // below, names them, and a copied file never does (checked where the copies are named). The sheet's name is known
 // only once `cutSheet`, below, has cut it as the entry renders; until then main.js names it `__EXACT_SHEET__`.
@@ -608,6 +608,10 @@ const auth = tsGrantSet.entries.some(([, source]) => ['auth.session', 'auth.appl
 const exportedNames = captured?.facts.exported ?? [];
 // A plan with no route rendered at build, per request or cached, nor a not-found one, is only served its shell (serve.rs).
 const { planRouteTable } = await import('../web/serve.mjs'), planRoutes = planRouteTable(readFileSync(planFile)), documents = planRoutes.some(r => r.notfound || r.render !== 'client');
+// A plan that reads the viewport reads the keyboard's height as its first render starts (facts.js `layoutFacts`), which
+// brings layout up to date: after a served page's sheet is swapped for the plan's, that is the whole page's restyle.
+// The read is made once ahead, so the restyle is that task's. The safe-area probe, where the plan has one, is such a read.
+if (documents && Object.hasOwn(sources, 'exactViewport') && !once.includes('environment')) once.push('keyboardInset');
 const seamLazy = production && ts && !existsSync(resolve(gen, 'sends.flag')) && !rust && !pageModules && !auth
   && !['tools', 'overlay', 'draw'].some(name => exportedNames.includes(name)) && !args.includes('--inline') && opt('--render') !== 'none'
   && JSON.parse(readFileSync(resolve(gen, 'pages.json'), 'utf8')).length > 0;
@@ -616,7 +620,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   ...(ts || rustLinked ? ["import './store.js';"] : []), // the store's persistence, for the only code that uses it
   ...(!ts && rustLinked ? ["import { canvasCommitted } from './rt.js'; import { rt as Link } from './rt-link.js'; Link.canvasCommitted = canvasCommitted;"] : []), // a Rust request's canvas capture (admission.js; ts-link.js for app.ts)
   ...(rustHost.clock ? ["import './rust-link.js';"] : []), // what answers the clock and the seed a Rust module imports (rust-host.js)
-  `import app, { sources, wait${symbolsFirst ? ', first' : ''} } from './app.js';`, ...(once.includes('environment') ? ["import { environment } from './navigation.js';"] : []),
+  `import app, { sources, wait${symbolsFirst ? ', first' : ''} } from './app.js';`, ...(once.some(piece => piece !== 'reportPlace') ? [`import { ${once.filter(piece => piece !== 'reportPlace')} } from './navigation.js';`] : []),
   ...(devReload ? ["import { prepareDev } from './checkpoint.js';", "const finishDev = prepareDev();"] : []),
   ...(files ? ["import './files.js';"] : []),
   ...(soundTable ? [`import { install as sounds } from './sounds.js'; sounds(${soundTable});`] : []),
@@ -696,9 +700,11 @@ writeFileSync(resolve(gen, 'main.js'), [
   // animation.
   ...(production ? [] : ["if (fonts) clock.agent = agentMode();"]),
   // A rendered page's sheet holds only what its document can match (LLP 1048.007 D4): the plan's sheet (style.css,
-  // below) replaces it before the first render, and a failed load leaves it. One task swaps them, so no frame is
-  // styled by both or by neither, and neither declares a face (above). High priority keeps the nonmatching sheet from
-  // loading last; setting the loaded sheet's media list, not the link's, keeps WebKit from fetching a no-store sheet again.
+  // below) replaces it before the first render, and a failed load leaves it; a page with language files renders
+  // first under its own sheet where style.css has not come by the language deadline (`go`, below). One task swaps
+  // them, so no frame is styled by both or by neither, and neither declares a face (above). High priority keeps the
+  // nonmatching sheet from loading last; setting the loaded sheet's media list, not the link's, keeps WebKit from
+  // fetching a no-store sheet again.
   ...(documents ? ["const page = typeof document === 'object' && document.querySelector('style[data-exact-page]');",
   "const sheet = page && new Promise(r => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = () => { l.sheet.media.mediaText = 'all'; page.remove(); r(); }; l.onerror = r; page.before(l); });",
   // A waiting page's answers past 1 KB are named, not held (LLP 1048.007 D10): the capture script fetched them as it

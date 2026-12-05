@@ -8,11 +8,12 @@
 import { test, expect } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { need } from '../../scripts/coverage.mjs';
+import { engineTests, need } from '../../scripts/coverage.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { renderedPages } from './rendered-pages.mjs';
 
 const chromeTest = need('chrome', chromium().unavailable);
+const engineTest = await engineTests();
 
 const SOURCE = `routes nav
   home "/"
@@ -314,3 +315,166 @@ async function splitPage(run) {
     } finally { await browser.close(); server.stop(true); }
   });
 }
+
+// A percentage height under the page's route resolves against the window's height while the content ends within the
+// window, as it did in the route's own scroller (page-scroll.js `fit`); past that each frame is as tall as the content.
+const FRAMES = `routes nav
+  home "/"
+
+component Frames
+  state rows = 1
+  action more
+    rows = 30
+  action fewer
+    rows = 1
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=\`\${e.id}\` height="100%" testId="route"
+          column height="100%" testId="frame"
+            scroll height="100%" testId="scroller"
+              button "More" press=more testId="more"
+              button "Fewer" press=fewer testId="fewer"
+              column height=(rows * 100)
+`;
+
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a percentage height under the page's route fills the window, and follows content taller than it (${engine})`, async () => {
+  await renderedPages(FRAMES, async (_, __, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname, file = resolve(dist, path.slice(1));
+      return new Response(Bun.file(/\.\w+$/.test(path) && existsSync(file) ? file : resolve(dist, 'index.html')));
+    } });
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      // The page's mode, the root's `display`, the route's and the frame's heights, and the document's
+      const heights = () => page.evaluate(() => [document.documentElement.getAttribute('data-scrolldocument'), getComputedStyle(document.getElementById('exact-root')).display,
+        ...['route', 'frame'].map((id) => Math.round(document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect().height)), document.scrollingElement.scrollHeight]);
+      const settled = (tall) => page.waitForFunction((tall) => document.scrollingElement.scrollHeight > 600 === tall
+        && document.querySelector('[data-testid="frame"]').getBoundingClientRect().height === document.scrollingElement.scrollHeight, tall, { timeout: 5000 }).catch(() => {});
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => document.documentElement.getAttribute('data-scrolldocument') === 'route', null, { timeout: 10000 });
+      await settled(false);
+      expect(await heights()).toEqual(['route', 'block', 600, 600, 600]);
+      await page.click('[data-testid="more"]');
+      await settled(true);
+      const [, , route, frame, all] = await heights();
+      expect([all > 3000, route, frame]).toEqual([true, all, all]);
+      await page.click('[data-testid="fewer"]');
+      await settled(false);
+      expect(await heights()).toEqual(['route', 'block', 600, 600, 600]);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);
+
+// A static host serves the home page, whose author scrolls the document, at the path of a route the client draws.
+// Boot discards that page and its mark with it, so the route's boxes are built once, under the `display` the root
+// keeps while the route scrolls the page.
+const FALLBACK = `routes nav
+  home "/" render=build
+  other "/other" render=client
+
+component Fallback
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column"
+            scroll document flex=1 min-height=0
+              column height=1500
+        else
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column" testId="route-other"
+            scroll flex=1 min-height=0
+              column height=1500
+`;
+
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a page served at another route's path leaves that route no scroll mark of its own (${engine})`, async () => {
+  await renderedPages(FALLBACK, async (_, html, dist) => {
+    expect(html('')).toMatch(/<html[^>]* data-scrolldocument/);
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname, file = resolve(dist, path.slice(1));
+      return new Response(Bun.file(/\.\w+$/.test(path) && existsSync(file) ? file : resolve(dist, 'index.html')));
+    } });
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      // Each write of the page's mark, with whether the route's boxes were there to build again
+      await page.addInitScript(() => {
+        globalThis.marks = [];
+        for (const name of ['setAttribute', 'removeAttribute']) {
+          const own = Element.prototype[name];
+          Element.prototype[name] = function (attribute, value) {
+            if (attribute === 'data-scrolldocument' && this === document.documentElement) globalThis.marks.push([name === 'setAttribute' ? value : null, !!document.querySelector('[data-testid="route-other"]')]);
+            return own.apply(this, arguments);
+          };
+        }
+      });
+      await page.goto(new URL('/other', server.url).href);
+      await page.waitForFunction(() => document.documentElement.getAttribute('data-scrolldocument') === 'route', null, { timeout: 10000 });
+      expect(await page.evaluate(() => [globalThis.marks, getComputedStyle(document.getElementById('exact-root')).display])).toEqual([[[null, false], ['route', true]], 'block']);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);
+
+// GitHub #2652. Where the author scrolls the document, the scroller the route's bar follows is the author's, as on the
+// other hosts (host/painted `content_scroller`), though the shell lays it out `overflow: visible`. A projection
+// looks for no scroller inside it: a strip there that scrolls sideways is not the route's, and a commit reads the
+// style of nothing under it.
+const AUTHORED = `routes nav
+  home "/"
+
+component Authored
+  state n = 0
+  action bump
+    n = n + 1
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=\`\${e.id}\` navigationBar="transparent" position="absolute" inset=0 display="flex" flex-direction="column" testId="route"
+          header
+            text "Home" role="heading" aria-level=1
+          scroll document flex=1 min-height=0 testId="page"
+            row overflow-x="auto" testId="strip"
+              column width=900 height=40
+            button \`Bump \${n}\` press=bump testId="bump"
+            column height=1500
+`;
+
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a bar follows the document its author scrolls, and a commit reads no style inside that scroller (${engine})`, async () => {
+  await renderedPages(AUTHORED, async (_, __, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname, file = resolve(dist, path.slice(1));
+      return new Response(Bun.file(/\.\w+$/.test(path) && existsSync(file) ? file : resolve(dist, 'index.html')));
+    } });
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      const clear = (mark) => page.waitForFunction((mark) => document.querySelector('[data-testid="route"] > header')?.getAttribute('data-exact-clear') === mark, mark, { timeout: 5000 }).catch(() => {});
+      const bar = () => page.evaluate(() => [document.documentElement.getAttribute('data-scrolldocument'), document.querySelector('[data-testid="route"] > header').getAttribute('data-exact-clear'), scrollY > 0]);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      await clear('');
+      expect(await bar()).toEqual(['', '', false]);
+      await page.evaluate(() => scrollTo(0, 300));
+      await clear('scrolled');
+      expect(await bar()).toEqual(['', 'scrolled', true]);
+      // The press's commit and the frame after it
+      const read = await page.evaluate(async () => {
+        const computed = globalThis.getComputedStyle, scroller = document.querySelector('[data-testid="page"]'), read = [];
+        globalThis.getComputedStyle = (el, ...rest) => { if (el !== scroller && scroller.contains(el)) read.push(el.getAttribute('data-testid') ?? el.localName); return computed(el, ...rest); };
+        try {
+          document.querySelector('[data-testid="bump"]').click();
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        } finally { globalThis.getComputedStyle = computed; }
+        return [document.querySelector('[data-testid="bump"]').textContent, read];
+      });
+      expect(read).toEqual(['Bump 1', []]);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);

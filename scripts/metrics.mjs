@@ -211,12 +211,27 @@ if (process.argv.includes('--stress-url')) {
 // by 62 and 52 B; RealWorld (`commitTraps=true`) rose by 510 and 512 B; the video player (`commitTraps=false`) rose
 // by 16 and 15 B; and Caltrain (`commitTraps=true`) rose by 455 and 501 B. These eight moved by that change's own
 // difference (LLP 1047.002 D5.1).
+// Adopting a served text, a region's anchor is looked for after the text's own value (follows expo/exact#3485;
+// tree.js `mark`): RealWorld's two were raised by 40 and 32 B and the video player's by 5 and 3 B. The starter's and
+// Caltrain's measured smaller and do not move, and hello's did not change. These four moved by that change's own
+// difference.
+// While its content ends within the window the route that scrolls the page has the window's height, by a mark
+// page-scroll.js keeps, so a percentage height under it resolves (follows expo/exact#2652), and a traversal in a page
+// with no navigation root returns to a visit only at its entry's address (follows expo/exact#3491; router.js
+// `visit_`); page-checkpoint.js and the shell's sheet hold a line each beside them: the starter's two were raised by
+// 71 and 70 B, RealWorld's by 147 and 143 B and Caltrain's by 48 and 18 B. Hello and the video player link none of
+// it and measured the same. These six moved by the two changes' own difference.
+// After the commit that adopts a served page, symbols.js's pass hands its tinted rasters to the frame, and a
+// microtask asked for before that commit ended leaves the rasters' pass to its frame (refs expo/exact#2652;
+// image-pass.js `Served`, `later`): the starter's two were raised by 48 and 56 B, RealWorld's by 33 and 101 B and
+// Caltrain's by 47 and 15 B. Hello's and the video player's did not change. These six moved by that change's own
+// difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58483, eager: 72392 },
-  realworld: { target: 45 * 1024, entry: 79580, eager: 102439 },
-  'video-player': { target: 17 * 1024, entry: 35252, eager: 44088 },
-  caltrain: { target: 25 * 1024, entry: 74143, eager: 111926 },
+  starter: { target: 45 * 1024, entry: 58602, eager: 72518 },
+  realworld: { target: 45 * 1024, entry: 79800, eager: 102715 },
+  'video-player': { target: 17 * 1024, entry: 35257, eager: 44091 },
+  caltrain: { target: 25 * 1024, entry: 74238, eager: 111959 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
