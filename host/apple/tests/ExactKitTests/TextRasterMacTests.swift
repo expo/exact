@@ -55,6 +55,16 @@ final class TextRasterMacTests: XCTestCase {
         XCTAssertTrue(next.textRaster === pixels, "layers share immutable pixels")
     }
 
+    func testViewsDoNotReserveInlineStorageForAWholeRasterKey() throws {
+        let node = try XCTUnwrap(fixture().views[2])
+        let fields = Mirror(reflecting: node).children
+        XCTAssertFalse(fields.isEmpty, "Swift field reflection must be available")
+        XCTAssertFalse(fields.contains {
+            let type = Swift.type(of: $0.value)
+            return type == TextRasterKey.self || type == TextRasterKey?.self
+        }, "a node should not reserve a whole raster key in its instance allocation")
+    }
+
     /// A rebound row's label shows none of the old item's pixels: they go
     /// at its `renew`, and the new item's first pixels come as it shows.
     func testARenewedLabelKeepsNoneOfTheOldItemsPixels() throws {
