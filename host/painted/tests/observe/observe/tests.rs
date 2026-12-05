@@ -414,6 +414,9 @@ fn launch_defers_subscription_and_recovers_a_panic() {
     let record: Value = serde_json::from_slice(&std::fs::read(&pending[0]).unwrap()).unwrap();
     assert_eq!(record["message"], "index out of bounds");
     assert_eq!(record["meta"]["appIdentifier"], "com.example.crash");
+    assert!(record["location"]
+        .as_str()
+        .is_some_and(|l| l.contains("tests.rs:")));
     // A Kotlin exception after it, which the host reports, is the session's one crash.
     journal::uncaught(
         "java.lang.IllegalStateException",

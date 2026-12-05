@@ -1,6 +1,7 @@
 package dev.exact.canvas
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class UncaughtTest {
@@ -30,5 +31,21 @@ class UncaughtTest {
         assertEquals("dev.exact.App.f0(App.kt:1)", lines.first())
         assertEquals(Uncaught.MAX_FRAMES + 1, lines.size)
         assertEquals("… +10 more frames", lines.last())
+    }
+
+    @Test
+    fun thePreviousHandlerRunsOnceWhenRecordingFails() {
+        val seen = mutableListOf<Pair<Thread, Throwable>>()
+        // No library in a unit test: the native call throws.
+        Uncaught.loaded = true
+        try {
+            val error = RuntimeException("boom")
+            Uncaught.handler { thread, e -> seen += thread to e }.uncaughtException(Thread.currentThread(), error)
+            assertEquals(1, seen.size)
+            assertSame(Thread.currentThread(), seen[0].first)
+            assertSame(error, seen[0].second)
+        } finally {
+            Uncaught.loaded = false
+        }
     }
 }

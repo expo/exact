@@ -144,10 +144,15 @@ pub fn launch(ctx: LaunchContext) {
         });
         let dir = context().state_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(
-            dir.join(format!("pending-{crash_session}.json")),
-            record.to_string(),
-        );
+        // Two crashes at once, on two threads, each write a whole record: the last renamed wins.
+        let pending = dir.join(format!("pending-{crash_session}.json"));
+        let partial = dir.join(format!(
+            "partial-{crash_session}-{:?}.json",
+            std::thread::current().id()
+        ));
+        if std::fs::write(&partial, record.to_string()).is_ok() {
+            let _ = std::fs::rename(&partial, &pending);
+        }
     };
     let record = std::sync::Arc::new(record);
     let previous = std::panic::take_hook();
@@ -879,6 +884,10 @@ impl Service {
         let mut records = Vec::new();
         for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("partial-") && !name.contains(&self.session) {
+                // A record its process ended before renaming into place.
+                let _ = std::fs::remove_file(entry.path());
+            }
             if !name.starts_with("pending-") || name.contains(&self.session) {
                 continue;
             }

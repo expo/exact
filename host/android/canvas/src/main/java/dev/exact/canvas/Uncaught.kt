@@ -15,16 +15,16 @@ internal object Uncaught {
     const val MAX_FRAMES = 50
 
     fun install() {
-        if (!installed.compareAndSet(false, true)) return
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            try {
-                if (loaded) Native.uncaught(error.javaClass.name, message(error), stack(error))
-            } catch (_: Throwable) {
-                // Nothing here may keep the previous handler from running.
-            } finally {
-                previous?.uncaughtException(thread, error)
-            }
+        if (installed.compareAndSet(false, true)) Thread.setDefaultUncaughtExceptionHandler(handler(Thread.getDefaultUncaughtExceptionHandler()))
+    }
+
+    fun handler(previous: Thread.UncaughtExceptionHandler?) = Thread.UncaughtExceptionHandler { thread, error ->
+        try {
+            if (loaded) Native.uncaught(error.javaClass.name, message(error), stack(error))
+        } catch (_: Throwable) {
+            // Nothing here may keep the previous handler from running.
+        } finally {
+            previous?.uncaughtException(thread, error)
         }
     }
 
