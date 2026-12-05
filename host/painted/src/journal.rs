@@ -98,6 +98,11 @@ pub fn file_digest(path: &std::path::Path) -> Option<String> {
     Some(format!("{:x}", hash.finalize()))
 }
 
+/// Records an event whose fields a host gives as a JSON object.
+pub fn record_json(kind: &str, fields: &str) {
+    record(kind, serde_json::from_str(fields).unwrap_or_default());
+}
+
 /// Records an event. The first `startup` event starts the [`after_startup`] work.
 pub fn record(kind: &str, fields: Map<String, Value>) {
     let e = Arc::new(Event {
