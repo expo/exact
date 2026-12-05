@@ -18,9 +18,12 @@ internal object Uncaught {
         if (installed.compareAndSet(false, true)) Thread.setDefaultUncaughtExceptionHandler(handler(Thread.getDefaultUncaughtExceptionHandler()))
     }
 
-    fun handler(previous: Thread.UncaughtExceptionHandler?) = Thread.UncaughtExceptionHandler { thread, error ->
+    fun handler(
+        previous: Thread.UncaughtExceptionHandler?,
+        record: (String, String, String) -> Unit = { type, message, stack -> Native.uncaught(type, message, stack) },
+    ) = Thread.UncaughtExceptionHandler { thread, error ->
         try {
-            if (loaded) Native.uncaught(error.javaClass.name, message(error), stack(error))
+            if (loaded) record(error.javaClass.name, message(error), stack(error))
         } catch (_: Throwable) {
             // Nothing here may keep the previous handler from running.
         } finally {

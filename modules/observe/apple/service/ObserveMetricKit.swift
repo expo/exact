@@ -1,8 +1,10 @@
 // MetricKit's crash diagnostics, which come at a later launch with the crashed thread's stack.
-// A diagnostic completes its session's crash row while that row is unsent, keeping the
-// signal record's type and message so a crash groups the same whether its diagnostic came
-// before or after the send. Frames render as expo-observe renders them, which Observe's
-// server symbolicates with the build's dSYM.
+// A diagnostic completes its session's crash row while that row is unsent. A panic keeps its
+// type and message, so it groups the same whether its diagnostic came before or after the
+// send. A signal's row takes an Objective-C exception's name and the termination reason when
+// the diagnostic has them, so that crash groups by them only when the diagnostic came first.
+// Frames render as expo-observe renders them, which Observe's server symbolicates with the
+// build's dSYM.
 import Foundation
 import MachO
 
