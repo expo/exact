@@ -111,16 +111,26 @@ impl Service {
                 self.sessions
                     .insert(crashed.clone(), process["entry"].clone());
             }
-            let attrs = object(json!({
-                "exception.type": signal_name(signal),
-                // Android's description is only "crash": the message the signal records on the
-                // other hosts give, so one fault groups the same.
-                "exception.message": format!("fatal signal {signal}"),
-                "expo.error.source": "nativeCrash",
-                "expo.error.is_fatal": true,
-                "expo.crash.signal": signal_name(signal),
-                "expo.crash.signal_number": signal,
-            }));
+            // Android's description is only "crash": the message the signal records on the
+            // other hosts give, so one fault groups the same. A native crash whose status names
+            // no signal is `NativeCrash`, as an Apple diagnostic with neither signal nor name is.
+            let attrs = object(if signal > 0 {
+                json!({
+                    "exception.type": signal_name(signal),
+                    "exception.message": format!("fatal signal {signal}"),
+                    "expo.error.source": "nativeCrash",
+                    "expo.error.is_fatal": true,
+                    "expo.crash.signal": signal_name(signal),
+                    "expo.crash.signal_number": signal,
+                })
+            } else {
+                json!({
+                    "exception.type": "NativeCrash",
+                    "exception.message": "NativeCrash",
+                    "expo.error.source": "nativeCrash",
+                    "expo.error.is_fatal": true,
+                })
+            });
             self.log(crashed, time, "fatal", "native.exception", None, (attrs, 0));
         }
         if consumed.len() > before {

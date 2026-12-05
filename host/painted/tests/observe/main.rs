@@ -81,6 +81,7 @@ mod android {
         let processes = json!({ "processes": [
             process(100, "old", 1.0), process(100, "faulted", 10.0),
             process(200, "panicked", 20.0), process(400, "clean", 26.0), process(300, "thrown", 30.0),
+            process(500, "unnamed", 40.0),
         ] });
         std::fs::write(dir.join("processes.json"), processes.to_string()).unwrap();
         let panic = json!({ "session": "panicked", "sessionStart": 20.0, "time": 25.0, "type": "panic", "message": "boom" });
@@ -113,6 +114,7 @@ mod android {
         let expected = [
             (json!("panicked"), json!("panic"), json!("boom")),
             (json!("faulted"), json!("SIGSEGV"), json!("fatal signal 11")),
+            (json!("unnamed"), json!("NativeCrash"), json!("NativeCrash")),
         ];
         let mut first = open("now", 50.0);
         first.event(&json!({ "kind": "android.exits", "exits": [
@@ -122,6 +124,8 @@ mod android {
             // `clean`'s ID, of a process that recorded none: `thrown` started after `clean` ended.
             exit(400, 32_000, 5, 11, "app"),
             exit(300, 35_000, 4, 0, "app"),
+            // A native crash whose status names no signal.
+            exit(500, 45_000, 5, 0, "app"),
         ] }));
         assert_eq!(crashes(&first), expected);
         assert_eq!(first.sessions["faulted"]["meta"]["appVersion"], "1.0");
@@ -139,7 +143,7 @@ mod android {
         );
         assert_eq!(
             kept["consumed"],
-            json!(["100:15000", "400:32000", "200:25000"])
+            json!(["100:15000", "400:32000", "500:45000", "200:25000"])
         );
     }
 
