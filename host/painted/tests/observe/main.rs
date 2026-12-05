@@ -80,7 +80,7 @@ mod android {
         };
         let processes = json!({ "processes": [
             process(100, "old", 1.0), process(100, "faulted", 10.0),
-            process(200, "panicked", 20.0), process(300, "thrown", 30.0),
+            process(200, "panicked", 20.0), process(400, "clean", 26.0), process(300, "thrown", 30.0),
         ] });
         std::fs::write(dir.join("processes.json"), processes.to_string()).unwrap();
         let panic = json!({ "session": "panicked", "sessionStart": 20.0, "time": 25.0, "type": "panic", "message": "boom" });
@@ -119,6 +119,8 @@ mod android {
             exit(100, 12_000, 2, 9, "app"),
             exit(100, 15_000, 5, 11, "app"),
             exit(100, 16_000, 5, 11, "app:widgets"),
+            // `clean`'s ID, of a process that recorded none: `thrown` started after `clean` ended.
+            exit(400, 32_000, 5, 11, "app"),
             exit(300, 35_000, 4, 0, "app"),
         ] }));
         assert_eq!(crashes(&first), expected);
@@ -135,7 +137,10 @@ mod android {
             kept["processes"].as_array().unwrap().last().unwrap()["session"],
             "later"
         );
-        assert_eq!(kept["consumed"], json!(["100:15000", "200:25000"]));
+        assert_eq!(
+            kept["consumed"],
+            json!(["100:15000", "400:32000", "200:25000"])
+        );
     }
 
     /// `EXACT_EAS_BUILD_ID` is process-wide: the tests that set it take turns.

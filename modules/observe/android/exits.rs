@@ -76,16 +76,28 @@ impl Service {
             }
             // A process ID is reused: the newest process of that name and ID that started before
             // the exit. One with no match stays unread, for a launch that knows its process.
-            let Some(process) = processes.iter_mut().rev().find(|p| {
+            let started = |p: &Value| {
+                p["entry"]["start"]
+                    .as_f64()
+                    .is_some_and(|start| start <= time)
+            };
+            let Some(index) = processes.iter().rposition(|p| {
                 p["pid"].as_i64() == exit["pid"].as_i64()
                     && p["process"] == exit["processName"]
-                    && p["entry"]["start"]
-                        .as_f64()
-                        .is_some_and(|start| start <= time)
+                    && started(p)
             }) else {
                 continue;
             };
             consumed.push(key);
+            // A process of that name runs once at a time, so a later one that started before the exit
+            // means this one had ended: the exit is of a process that recorded none.
+            if processes[index + 1..]
+                .iter()
+                .any(|p| p["process"] == exit["processName"] && started(p))
+            {
+                continue;
+            }
+            let process = &mut processes[index];
             let Some(crashed) = process["session"].as_str().map(str::to_string) else {
                 continue;
             };
