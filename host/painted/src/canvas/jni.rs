@@ -20,12 +20,12 @@ pub use byte_arrays::{bytes, utf8};
 
 #[path = "jni_frames.rs"]
 mod frames;
+#[path = "jni_crashes.rs"]
+mod jni_crashes;
 #[path = "jni_drop.rs"]
 mod jni_drop;
 #[path = "jni_extensions.rs"]
 pub mod jni_extensions;
-#[path = "jni_crashes.rs"]
-mod jni_crashes;
 #[path = "jni_keys.rs"]
 mod jni_keys;
 #[path = "jni_picture.rs"]
