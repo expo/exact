@@ -2446,12 +2446,17 @@ files by name, and keeps every authored file:
 ```
 
 To build with a fix Exact has not merged yet, keep it as a patch in the app,
-`.ci/patches/<name>.patch`, and apply it in `.ci/prepare-native.sh` directly
-after the `git checkout`; delete the patch once the recorded commit includes
-the fix:
+`.ci/patches/<name>.patch`, and apply it in `.ci/prepare-native.sh` after the
+`git checkout` and after any lines that date the clone's files (below), so a
+patched file is newer than a restored `target/`. A key that restores Exact's
+`target/` then names the patches as well as `EXACT_REF`. Delete the patch once
+the recorded commit includes the fix:
 
 ```sh
-for patch in .ci/patches/*.patch; do git -C "$EXACT" apply "$PWD/$patch"; done
+for patch in .ci/patches/*.patch; do
+  [ -e "$patch" ] || continue
+  git -C "$EXACT" apply "$PWD/$patch"
+done
 ```
 
 Cache Cargo's registry and git downloads, `$CARGO_HOME/hermes-lean-sys`,
@@ -2625,8 +2630,11 @@ An APK or App Bundle carries the app's GPU module and each one named in `gpu.mod
 To build an internal APK on Expo Build beside the bundle, keep the bundle in
 the `exact` profile and give the APK a profile that extends it and sets its own
 `android` object: the same `image`, `"config": "expo-android-apk.yml"` and
-`"distribution": "internal"`. That config is the recipe's with the APK command
-in the last step and the APK path in `eas/upload_artifact`.
+`"distribution": "internal"`. That config is the recipe's, with
+`bun exact.mjs android --release --no-install --json > artifact.json` in place
+of the bundle command and the APK's path,
+`target/android/app/outputs/apk/release/app-release.apk`, in
+`eas/upload_artifact`.
 
 An app’s Kotlin can call `registerScreenCaptureCallback` on its front activity on Android 14 and later. Declare its install-time permission in `host.android` with `"permissions": ["android.permission.DETECT_SCREEN_CAPTURE"]`. The APK merges the app’s and packages’ allow-listed install-time permissions with grant-derived names, writing each permission once. A runtime permission comes from its grant line. The bake records every Android permission the app needs beyond its grant lines: those its module names derive, those its bound packages' manifests declare, and `host.android.permissions`. `push` refuses an update to a cohort whose installed APK lacks one of them: the message names the permission and says it needs a new APK. This holds for an app with no TypeScript data module too. Only a package declaring a POI car service may request `androidx.car.app.MAP_TEMPLATES`.
 
