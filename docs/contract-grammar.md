@@ -754,12 +754,12 @@ it, by the element, which must then be a string, number or bool
 (`type-resource-for-key`). The arguments and the key read the element. An
 element that joins starts its request, one that leaves lets only its own
 request go, and the others go on. When its source or a topic it watches
-changes, an element with an ordinary request in flight (not a stream) lets it
-finish and is asked again once that request lands or fails. That request is
-replaced at once instead when the same commit changes the request its
-arguments make, or writes the store while the element reads the store. Other
-affected elements (those with no request in flight, or with a stream) are asked
-at once. An upload is not asked again: it is asked once for its arguments. `r` reads as `S[]` in the list's order,
+changes, an element whose ordinary request (not a stream) is in flight lets
+that request finish and is asked again once it lands or fails. It is asked at
+once instead, replacing the request, when the same commit changes the request
+its arguments make or writes the store it reads. Other affected elements are
+asked at once, except an upload, which is asked once for its arguments.
+`r` reads as `S[]` in the list's order,
 each element its shape's zero until its answer; an element whose key
 repeats an earlier one's reads that one's answer. `pending(r)` and
 `failed(r)` are true when any element's request is pending or has failed,
