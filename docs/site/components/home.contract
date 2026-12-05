@@ -8,6 +8,14 @@ style SectionTitle
 style Grid
   display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 16rem), 1fr))" gap=16 margin-top=24
 
+style AvatarFirst
+  margin-left=0
+
+style AvatarNext
+  margin-left=-4
+  @media (max-width: 440px)
+    margin-left=-7
+
 component Avatar
   props
     icon: string
@@ -15,7 +23,7 @@ component Avatar
     ink: string
     first: bool
   view
-    view display="flex" align-items="center" justify-content="center" width=20 height=20 flex-shrink=0 border-radius="50%" border="1px solid var(--color-background-default)" background-color=fill margin-left=(first ? 0 : -4)
+    view class=(first ? AvatarFirst : AvatarNext) display="flex" align-items="center" justify-content="center" width=20 height=20 flex-shrink=0 border-radius="50%" border="1px solid var(--color-background-default)" background-color=fill
       image icon aria-hidden=true width=12 height=12 color=ink
 
 component PrincipleCard
@@ -54,6 +62,40 @@ component AgentRow
 
 style Prompt
   font-family="var(--font-mono)" font-size="var(--text-sm)" line-height=1.4 letter-spacing="-0.42px" white-space="pre-wrap" color="var(--color-text-default)"
+
+style AgentPill
+  display="flex" align-items="center" justify-content="center" gap=8
+  min-height=48 max-width="100%" box-sizing="border-box" padding="8px 16px"
+  border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)"
+  background-color="var(--color-background-subtle)" color="var(--color-icon-default)" cursor="pointer"
+  @media (max-width: 580px)
+    padding="8px 14px 8px 12px"
+  @media (max-width: 558px)
+    justify-content="flex-start"
+  @media (max-width: 440px)
+    gap=6 padding="8px 12px"
+  @media (max-width: 380px)
+    padding="8px 12px 8px 10px"
+  :hover
+    background-color="var(--color-background-element)"
+    border-color="light-dark(#8b8d98, #696e77)"
+    color="var(--color-text-default)"
+  :active
+    background-color="var(--color-background-selected)"
+    color="var(--color-text-default)"
+    -exact-press-scale=0.985
+
+style AgentPillBody
+  display="flex" flex-direction="row" align-items="center" gap=8 min-width=0 overflow="hidden" white-space="nowrap"
+  @media (max-width: 558px)
+    flex=1 mask-image="linear-gradient(to left, transparent 0px, black 16px, black 100%)"
+  @media (max-width: 440px)
+    letter-spacing="-0.35px"
+
+style AgentPillIcon
+  flex-shrink=0 margin-left=2
+  @media (max-width: 580px)
+    margin-left=0
 
 component Setup
   props
@@ -101,15 +143,16 @@ component Home
         h1 font-size="var(--text-4xl)" font-weight=600 letter-spacing="-2px" line-height=1.1 color="var(--color-text-default)"
           text page.title
         text page.description margin-top=24 max-width=562 text-wrap="balance" font-size="var(--text-base)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
-        row margin-top=24 flex-wrap="wrap" justify-content="center" align-items="center" column-gap=8 row-gap=2 min-height=48 box-sizing="border-box" padding="0 10px 0 16px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-subtle)" max-width="100%" testId="agent-pill"
+        button press=copyBlock("start-prompt", nav.startPrompt) appearance="none" class=AgentPill margin-top=24 aria-label=(copiedId == "start-prompt" ? `Teach your agent how to use Exact: ${nav.startLabel}. Copied` : `Teach your agent how to use Exact: ${nav.startLabel}. Copy prompt`) title=(copiedId == "start-prompt" ? "Copied" : "Copy prompt") testId="agent-pill"
           row flex-shrink=0 aria-hidden=true
             Avatar(icon="symbol:icon.claude", fill="light-dark(#D77655, #D77655)", ink="light-dark(#FFFFFF, #FFFFFF)", first=true)
             Avatar(icon="symbol:icon.codex", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
             Avatar(icon="symbol:icon.openai", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)
             Avatar(icon="symbol:icon.cursor", fill="light-dark(#000000, #000000)", ink="light-dark(#FFFFFF, #FFFFFF)", first=false)
-          text "Teach your agent how to use Exact:" font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-secondary)"
-          text nav.startLabel font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-default)" white-space="nowrap"
-          CopyButton(id="start-prompt", source=nav.startPrompt, copiedId=copiedId, copyBlock=copyBlock)
+          view class=AgentPillBody
+            text "Teach your agent how to use Exact:" flex-shrink=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.3 color="var(--color-text-secondary)"
+            text nav.startLabel flex-shrink=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.3 color="var(--color-text-default)"
+          image (copiedId == "start-prompt" ? "symbol:checkmark" : "symbol:copy") class=AgentPillIcon aria-hidden=true font-size="var(--text-sm)"
       if nav.principles.length > 0
         column margin-top=72 data-home-section="principles" testId="principles"
           h2 class=SectionTitle
