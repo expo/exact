@@ -111,8 +111,18 @@ const serverCard = (origin: string) => ({
 async function searchSections(query: string, limit: number) {
   const response = await fetch(SEARCH_URL, {
     method: 'POST',
-    headers: { 'X-Algolia-Application-Id': search.appId, 'X-Algolia-API-Key': search.searchKey },
-    body: JSON.stringify({ query, hitsPerPage: limit, attributesToRetrieve: ['hierarchy', 'url'], attributesToHighlight: [], attributesToSnippet: [] }),
+    headers: { 'X-Algolia-Application-Id': search.appId, 'X-Algolia-API-Key': search.workerKey },
+    body: JSON.stringify({
+      query,
+      hitsPerPage: limit,
+      removeWordsIfNoResults: 'lastWords',
+      removeStopWords: ['en'],
+      queryLanguages: ['en'],
+      analytics: false,
+      attributesToRetrieve: ['hierarchy', 'url'],
+      attributesToHighlight: [],
+      attributesToSnippet: [],
+    }),
   }).catch(() => null);
   if (!response?.ok) throw new Error('The documentation search is unavailable. Try again later.');
   return ((await response.json()) as { hits: Hit[] }).hits.map(hit => {
@@ -141,7 +151,7 @@ const TOOLS: Tool[] = [
     name: 'search_docs',
     title: 'Search Exact docs',
     description:
-      'Searches the Exact docs. Use it first, to find the pages that answer a question. Returns the matching sections as JSON, each with a title, a path and a URL: pass a path to get_page_markdown to read the page.',
+      'Searches the Exact docs. Use it first, to find the pages that answer a question. Returns the matching sections as JSON, each with a title, a path and a URL: pass a path to get_page_markdown to read the page. A query that matches no page returns an empty list.',
     inputSchema: {
       type: 'object',
       properties: {

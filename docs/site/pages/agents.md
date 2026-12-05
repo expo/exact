@@ -88,7 +88,7 @@ claude mcp add --transport http exact-docs https://exact.expo.dev/mcp
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `search_docs` | `query`, and `limit` (1 to 20, 10 when left out) | The matching sections as JSON, each with a `title`, a `path` and a `url` |
+| `search_docs` | `query`, and `limit` (1 to 20, 10 when left out) | The matching sections as JSON, each with a `title`, a `path` and a `url`; an empty list when no page matches |
 | `get_page_markdown` | `path` | The page as Markdown, as its `.md` URL gives it |
 | `get_site_overview` | None | The content of `/llms.txt` |
 

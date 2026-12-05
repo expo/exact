@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { prefersMarkdown as serverPrefersMarkdown } from '../../../scripts/origin.mjs';
+import { search } from '../constants/search.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { collect, visitor } from '../worker/analytics.ts';
 import createWorker, { prefersMarkdown } from '../worker/index.ts';
@@ -318,7 +319,7 @@ async function withSearchHits<T>(hits: unknown[] | null, run: (sent: any[]) => P
   const sent: any[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
-    sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+    sent.push({ url: String(url), key: new Headers(init.headers).get('X-Algolia-API-Key'), body: JSON.parse(String(init.body)) });
     return hits ? Response.json({ hits }) : new Response('down', { status: 503 });
   }) as typeof fetch;
   try {
@@ -358,7 +359,8 @@ test('an MCP client that sends initialize gets the handshake, three read-only to
   await withSearchHits([hit], async sent => {
     const found = await result('search_docs', { query: ' tabs ', limit: 3 });
     expect(JSON.parse(found.content[0].text)).toEqual([{ title: 'Recipes > Tabs > On Android', path: '/recipes/tabs#on-android', url: hit.url }]);
-    expect(sent.map(({ url, body }) => [url, body.query, body.hitsPerPage])).toEqual([['https://SNB9MIQMWS-dsn.algolia.net/1/indexes/exact_docs/query', 'tabs', 3]]);
+    expect(sent.map(({ url, key, body }) => [url, key, body.query, body.hitsPerPage])).toEqual([['https://SNB9MIQMWS-dsn.algolia.net/1/indexes/exact_docs/query', search.workerKey, 'tabs', 3]]);
+    expect(sent[0].body).toMatchObject({ removeWordsIfNoResults: 'lastWords', removeStopWords: ['en'], queryLanguages: ['en'], analytics: false });
     await result('search_docs', { query: 'tabs' });
     expect(sent[1].body.hitsPerPage).toBe(10);
   });
