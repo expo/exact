@@ -77,20 +77,20 @@ On Linux and Android, the processes of an app share one queue file; each changes
 
 ## Crashes
 
-A crash is sent at the next launch as a fatal `native.exception` log (`expo.error.source` `nativeCrash`), for the session and build that crashed. A session sends at most one crash; a later record of the same crash adds nothing.
+A crash is stored at the next launch as a fatal `native.exception` log (`expo.error.source` `nativeCrash`), for the session and build that crashed, and sent with the other rows. A session sends at most one crash; a later record of the same crash adds nothing.
 
 | Host | Captures | `exception.type` | `exception.message` | `exception.stacktrace` |
 |---|---|---|---|---|
 | iOS and macOS | a fatal signal or a Rust panic, then MetricKit's crash diagnostic | `panic`, the signal (`SIGSEGV`), an Objective-C exception's name, or `NativeCrash` when a diagnostic names neither | the panic's message, else the termination reason and the exception's message, else `fatal signal <n>` | MetricKit's frames as `<binary> + <offset>`, with `expo.crash.binary_uuids` |
 | iOS simulator, tvOS | a fatal signal or a Rust panic | `panic` or the signal | the panic's message or `fatal signal <n>` | `at <file>:<line>` after a panic |
-| Android | a Rust panic, a Kotlin or Java exception, and on Android 11+ a fatal native signal | `panic`, the exception's class, or the signal | the panic's message, `Throwable.toString()` with up to 5 `Caused by:` lines, or `fatal signal <n>` | `at <file>:<line>`, or up to 50 `StackTraceElement` lines |
+| Android | a Rust panic, a Kotlin or Java exception, and on Android 11+ a fatal native signal | `panic`, the exception's class, the signal, or `NativeCrash` when Android names none | the panic's message, `Throwable.toString()` with up to 5 `Caused by:` lines, `fatal signal <n>`, or `NativeCrash` | `at <file>:<line>`, or up to 50 `StackTraceElement` lines |
 | Linux | a Rust panic | `panic` | the panic's message | `at <file>:<line>` |
 
 The web sends no crashes.
 
-On Apple, the signal record is written at the crash, in the app's Application Support directory, and the signal then goes to the handler installed before Observe's. MetricKit gives the diagnostic at a later launch, often within a day, and it fills in the stack of a row not yet sent; a row sent first keeps no stack. A panic keeps its type and message, so one bug groups the same whatever the timing. The device names frames in system libraries; frames in the app and its frameworks need the build's dSYMs. Upload the zip of `<name>.dSYM` and `<name>.dSYMs/` (see [the reference](../../docs/reference.md)) from the error page's **Upload debug symbols**, or from the project's Observe, Debug symbols page.
+On Apple, the signal record is written at the crash, in the app's Application Support directory, and the signal then goes to the handler installed before Observe's. MetricKit gives the diagnostic at a later launch, often within a day, and it fills in the stack of a row not yet sent; a row sent first keeps no stack. A panic keeps its type and message, so one bug groups the same whatever the timing; a signal's row takes an Objective-C exception's name and the termination reason only when the diagnostic comes before the send. The device names frames in system libraries; frames in the app and its frameworks need the build's dSYMs. Upload the zip of `<name>.dSYM` and `<name>.dSYMs/` (see [the reference](../../docs/reference.md)) from the error page's **Upload debug symbols**, or from the project's Observe, Debug symbols page.
 
-On Android, the exception handler chains to the one installed before it, so Android still shows its crash dialog. A native signal comes from `ApplicationExitInfo` at the next launch, matched to its session by process ID and name. A native crash before the first frame is not reported, and a process with only widgets records nothing. Release frames name R8's map ID, `(r8-map-id-<id>:<line>)`. The build's `mapping.txt` is in `host/android/app/build/<app>/outputs/mapping/release/` of the Exact checkout, and the next build replaces it, so keep it with the release to map these frames back.
+On Android, the exception handler chains to the one installed before it, normally Android's, which shows the crash dialog. A native signal comes from `ApplicationExitInfo` at the next launch, matched to its session by process ID and name. A native crash before the first frame is not reported, and a process with only widgets records nothing. Release frames name R8's map ID, `(r8-map-id-<id>:<line>)`. The build's `mapping.txt` is in `outputs/mapping/release/` under the app's Android build directory, `target/android/app/` in the app's directory (`host/android/app/build/<app>/` of the Exact checkout for an app under its `apps/`), and the next build replaces it, so keep it with the release to map these frames back.
 
 ## Feedback
 
