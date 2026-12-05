@@ -414,6 +414,13 @@ fn launch_defers_subscription_and_recovers_a_panic() {
     let record: Value = serde_json::from_slice(&std::fs::read(&pending[0]).unwrap()).unwrap();
     assert_eq!(record["message"], "index out of bounds");
     assert_eq!(record["meta"]["appIdentifier"], "com.example.crash");
+    // A Kotlin exception after it, which the host reports, is the session's one crash.
+    journal::uncaught(
+        "java.lang.IllegalStateException",
+        "java.lang.IllegalStateException: boom",
+        "dev.example.App.run(App.kt:3)",
+    );
+    let record: Value = serde_json::from_slice(&std::fs::read(&pending[0]).unwrap()).unwrap();
     let mut next = Service::new(
         Map::new(),
         &json!({}),
@@ -433,6 +440,18 @@ fn launch_defers_subscription_and_recovers_a_panic() {
         "against the session that crashed"
     );
     assert_eq!(row["attributes"]["expo.error.is_fatal"], true);
+    assert_eq!(
+        (
+            row["attributes"]["exception.type"].as_str(),
+            row["attributes"]["exception.message"].as_str(),
+            row["attributes"]["exception.stacktrace"].as_str()
+        ),
+        (
+            Some("java.lang.IllegalStateException"),
+            Some("java.lang.IllegalStateException: boom"),
+            Some("dev.example.App.run(App.kt:3)")
+        )
+    );
     let crashed = row["session"].as_str().unwrap();
     assert_eq!(
         next.sessions[crashed]["meta"]["appIdentifier"], "com.example.crash",

@@ -124,8 +124,6 @@ fn build_meta(app: &Value, config: &Value, development: bool) -> Map<String, Val
 pub fn launch(ctx: LaunchContext) {
     let session = session_id();
     let start = journal::wall();
-    // A panic writes `pending-<session>.json`. The next launch sends it as a
-    // fatal `native.exception` for this session.
     let (module, config, app, development) = (ctx.module, ctx.config, ctx.app, ctx.development);
     let context = move || LaunchContext {
         module,
@@ -133,21 +131,15 @@ pub fn launch(ctx: LaunchContext) {
         app,
         development,
     };
+    // A crash writes `pending-<session>.json`, a Rust panic or an exception the host reports
+    // (`journal::uncaught`). The next launch sends it as a fatal `native.exception` for this session.
     let crash_session = session.clone();
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let message = info
-            .payload()
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| info.payload().downcast_ref::<String>().cloned())
-            .unwrap_or_default();
+    let record = move |kind: &str, message: &str, location: Option<String>, stack: Option<&str>| {
         let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
         let meta = build_meta(&parse(app), &parse(config), development);
         let record = json!({
             "session": crash_session, "sessionStart": start, "time": journal::wall(),
-            "meta": meta, "type": "panic", "message": message,
-            "location": info.location().map(|l| format!("{}:{}", l.file(), l.line())),
+            "meta": meta, "type": kind, "message": message, "location": location, "stacktrace": stack,
             "thread": std::thread::current().name().map(str::to_string),
         });
         let dir = context().state_dir();
@@ -156,8 +148,24 @@ pub fn launch(ctx: LaunchContext) {
             dir.join(format!("pending-{crash_session}.json")),
             record.to_string(),
         );
+    };
+    let record = std::sync::Arc::new(record);
+    let previous = std::panic::take_hook();
+    let panicked = record.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()));
+        panicked("panic", &message, location, None);
         previous(info);
     }));
+    journal::on_uncaught(move |kind, message, stack| record(kind, message, None, Some(stack)));
     journal::after_startup(move || {
         let (tx, rx) = mpsc::channel::<Value>();
         journal::subscribe(move |e| {
@@ -865,7 +873,7 @@ impl Service {
         self.metric("navigation", name, value, wall, Some(&e["route"]), params);
     }
 
-    /// Turns each pending panic record from an earlier process into a `native.exception`
+    /// Turns each pending crash record from an earlier process into a `native.exception`
     /// log, and returns the records' paths, which the caller removes once the queue is saved.
     fn ingest_crashes(&mut self) -> Vec<PathBuf> {
         let mut records = Vec::new();
@@ -899,7 +907,9 @@ impl Service {
                 "expo.error.source": "nativeCrash",
                 "expo.error.is_fatal": true,
             }));
-            if let Some(at) = o["location"].as_str() {
+            if let Some(stack) = o["stacktrace"].as_str() {
+                attrs.insert("exception.stacktrace".into(), stack.into());
+            } else if let Some(at) = o["location"].as_str() {
                 attrs.insert("exception.stacktrace".into(), format!("at {at}").into());
             }
             let time = o["time"].as_f64().unwrap_or_else(journal::wall);

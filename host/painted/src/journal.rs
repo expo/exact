@@ -61,6 +61,26 @@ fn with<R>(f: impl FnOnce(&mut Journal) -> R) -> R {
     f(j.get_or_insert_with(Journal::default))
 }
 
+type Uncaught = Box<dyn Fn(&str, &str, &str) + Send + Sync>;
+
+static UNCAUGHT: Mutex<Vec<Uncaught>> = Mutex::new(Vec::new());
+
+/// Calls `f` with the type, message and stack of an exception that ends the process outside
+/// Rust, such as an uncaught Kotlin exception on Android, before the process ends.
+pub fn on_uncaught(f: impl Fn(&str, &str, &str) + Send + Sync + 'static) {
+    UNCAUGHT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Box::new(f));
+}
+
+/// Tells the [`on_uncaught`] callbacks of an exception that is about to end the process.
+pub fn uncaught(kind: &str, message: &str, stack: &str) {
+    for f in UNCAUGHT.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        f(kind, message, stack);
+    }
+}
+
 /// Unix seconds now.
 pub fn wall() -> f64 {
     std::time::SystemTime::now()
@@ -210,27 +230,17 @@ impl LaunchContext {
     }
 
     /// `$XDG_STATE_HOME/exact/<app id>/<module>`, defaulting to `~/.local/state`.
-    /// Android uses its app cache directory (`XDG_CACHE_HOME`) instead.
-    /// Not created here, because launch does no I/O.
+    /// Android's shell sets it to the app's no-backup directory, which the system does not
+    /// clear when storage is low, as it may the cache. Not created here, because launch does no I/O.
     pub fn state_dir(&self) -> std::path::PathBuf {
         let app: Value = serde_json::from_str(self.app).unwrap_or_default();
         let id = app["id"].as_str().unwrap_or("app");
-        let base = std::env::var_os(if cfg!(target_os = "android") {
-            "XDG_CACHE_HOME"
-        } else {
-            "XDG_STATE_HOME"
-        })
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| {
-                std::path::PathBuf::from(h).join(if cfg!(target_os = "android") {
-                    "cache"
-                } else {
-                    ".local/state"
-                })
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))
             })
-        })
-        .unwrap_or_else(std::env::temp_dir);
+            .unwrap_or_else(std::env::temp_dir);
         base.join("exact").join(id).join(self.module)
     }
 }

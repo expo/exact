@@ -72,7 +72,9 @@ internal object Setup {
 
     /** Write exact2's environment as the application alone decides it. */
     fun environment(app: Context, intent: android.content.Intent? = null) {
+        Uncaught.install()
         android.system.Os.setenv("XDG_CACHE_HOME", app.cacheDir.absolutePath, true)
+        android.system.Os.setenv("XDG_STATE_HOME", app.noBackupFilesDir.absolutePath, true)
         // Rust's `temp_dir` is TMPDIR, else /data/local/tmp, which an app cannot write. API 29 sets none, and a
         // drive with no scratch store keeps its `app:/` files under it (`exact_painted::picker`).
         android.system.Os.setenv("TMPDIR", app.cacheDir.absolutePath, false)
