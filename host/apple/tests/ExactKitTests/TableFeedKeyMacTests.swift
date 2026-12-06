@@ -685,6 +685,42 @@ final class TableFeedKeyMacTests: XCTestCase {
         XCTAssertTrue(try f.node("title-2").inEmphasizedRow)
     }
 
+    func testARowClickCarriesItsModifiersAndClientPoint() throws {
+        let f = try keyed(count: 20)
+        let title = try f.node("title-3")
+        let row = try f.node("row-3")
+        let point = title.convert(NSPoint(x: title.bounds.midX, y: title.bounds.midY), to: nil)
+        let client = f.presenter.client(point)
+        let onPress = f.presenter.onPress
+        var presses: [(id: UInt32, modifiers: String, point: CGPoint?)] = []
+        f.presenter.onPress = { [weak presenter = f.presenter] id in
+            guard let presenter else { return }
+            presses.append((id, presenter.pressHeld, presenter.pressPoint))
+            onPress?(id)
+        }
+        // Both events are retrieved from AppKit's queue, so its table action sees the current event.
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.command, .shift],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.window.windowNumber, context: nil,
+                eventNumber: 19, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            NSApp.postEvent(event, atStart: false)
+        }
+        pump { !presses.isEmpty }
+        f.settle()
+        XCTAssertEqual(presses.count, 1)
+        let click = try XCTUnwrap(presses.first)
+        XCTAssertEqual(click.id, row.id)
+        XCTAssertEqual(click.modifiers, "Shift+Meta+")
+        let sent = try XCTUnwrap(click.point)
+        XCTAssertEqual(sent.x, client.x, accuracy: 0.5)
+        XCTAssertEqual(sent.y, client.y, accuracy: 0.5)
+
+        XCTAssertTrue(f.feed.pressRow(3))
+        XCTAssertEqual(presses.count, 2)
+        XCTAssertEqual(presses.last?.modifiers, "", "programmatic presses do not inherit the current event")
+        XCTAssertNil(presses.last?.point)
+    }
+
     func testAContextClickAndADoubleClickOnARowAreTheRowsOwn() throws {
         let f = try keyed(count: 20, source: Self.acting)
         /// A press of a mouse button and its release in the middle of `view`, as `click` sends the left one.

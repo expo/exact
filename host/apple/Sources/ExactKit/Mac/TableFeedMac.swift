@@ -1081,9 +1081,14 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     /// was a context click (Control held, and a node in the row answered)
     /// presses nothing.
     @objc private func clicked() {
-        if let taken = contextEvent, NSApp.currentEvent?.eventNumber == taken { return }
+        let event = NSApp.currentEvent
+        if let taken = contextEvent, event?.eventNumber == taken { return }
         contextEvent = nil
-        pressRow(table.clickedRow)
+        let click = event.flatMap { event -> NSEvent? in
+            guard event.window === table.window, event.type == .leftMouseUp || event.type == .leftMouseDown else { return nil }
+            return event
+        }
+        pressRow(table.clickedRow, click: click)
     }
     /// The second click of two on a row whose root hears `dblclick`. A
     /// table sends its action for the first click and this for the second
@@ -1140,10 +1145,11 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     /// The row's press, as a click on its pressing node was.
     @discardableResult
-    func pressRow(_ row: Int) -> Bool {
+    func pressRow(_ row: Int, click: NSEvent? = nil) -> Bool {
         guard let pressing = self.row(at: row).flatMap(pressing), !pressing.disabled, !pressing.inert else { return false }
         // The list of a split (SplitMac.swift): a route this press brings is this row's detail.
-        presenter?.press(pressing.id, splitList: presenter?.navigation.stackSplit.table == id ? id : nil)
+        let held = KeyCodes.held(click?.modifierFlags ?? [])
+        presenter?.press(pressing.id, held: held, click: click, splitList: presenter?.navigation.stackSplit.table == id ? id : nil)
         return true
     }
 
