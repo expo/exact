@@ -6093,15 +6093,15 @@ On iOS and tvOS, before a GPU module makes a surface, and when a `video` or
 `audio` element makes its player, the host sets a session that nothing holds
 to ambient, without activating it: a module's output that opens before its
 `exact:audio` request is handled mixes and obeys the switch until the request
-takes the app's category (`gpu/README.md`), and a muted video, which never
-holds the session, leaves other apps' audio playing. Under `"playback-mix"`
-it sets the app's own configuration instead, so the category never changes
-while that output plays (a change then interrupts other apps' audio). Under
-the driver (`EXACT_AGENT=1`), a player skips preparation on either clock. For
-a GPU module, the driver's frozen clock skips preparation and opens no surface
-output. With `EXACT_AGENT_TIMING=platform`, GPU preparation runs, but the
-driver drops `exact:audio` requests, so they do not raise the prepared ambient
-session.
+takes the app's category (`gpu/README.md`), and a muted video without a
+media-session claim, which never holds the session, leaves other apps' audio
+playing. Under `"playback-mix"` it sets the app's own configuration instead,
+so the category never changes while that output plays (a change then
+interrupts other apps' audio). Under the driver (`EXACT_AGENT=1`), a player
+skips preparation on either clock. For a GPU module, the driver's frozen clock
+skips preparation and opens no surface output. With
+`EXACT_AGENT_TIMING=platform`, GPU preparation runs, but the driver drops
+`exact:audio` requests, so they do not raise the prepared ambient session.
 On the web, page initialization sets the Audio Session API's type where supported:
 `"ambient"` and `"playback"` pass through, and `"playback-mix"` maps to `"ambient"`: the
 [W3C draft](https://w3c.github.io/audio-session/)
