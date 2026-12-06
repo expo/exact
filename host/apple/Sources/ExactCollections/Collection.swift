@@ -240,6 +240,11 @@ final class CollectionHost: ListHosting {
     /// Lists whose uncovered port a rescue reports first, whatever the
     /// turn has spent (`CollectionTurnBudget.begin(rescue:)`).
     private var rescuing = Set<UInt32>()
+    #if os(macOS)
+    /// Lists an anchor's correction moved to where their rows do not cover
+    /// the port (`rescueShifted`).
+    private var shiftedUncovered = Set<UInt32>()
+    #endif
     /// Each turn of the main run loop gets its passes: a continuation
     /// (`schedule`) or a slice is not the only start of a turn.
     private var turnObserver: CFRunLoopObserver?
@@ -476,7 +481,7 @@ final class CollectionHost: ListHosting {
         batchLeaving.removeAll(); rideOwed.removeAll(); riding.removeAll()
         focusFound = nil
         #else
-        hadWindow = false
+        hadWindow = false; shiftedUncovered.removeAll()
         #endif
     }
     func beginBatch(_ batch: Batch) {
@@ -638,6 +643,9 @@ final class CollectionHost: ListHosting {
                     correcting = true
                     shift(view, by: delta, extent: entry.snapshot.extent, from: entry.batchStart)
                     correcting = false
+                    #if os(macOS)
+                    if !covers(view) { shiftedUncovered.insert(view) }
+                    #endif
                 }
             } else if let correction = entry.snapshot.correction,
                // The port this batch resized was not the reader moving: an
@@ -1031,6 +1039,9 @@ final class CollectionHost: ListHosting {
     }
 
     func flushIfNeeded() {
+        #if os(macOS)
+        if batchDepth == 0, !shiftedUncovered.isEmpty { rescueShifted() }
+        #endif
         guard batchDepth == 0, onFeedback != nil, !dirty.isEmpty, filling?() != true else { return }
         // A queued measurement turn can precede the rest slice. Leave its
         // forced report to the pump, which supplies the retirement limit.
@@ -1054,6 +1065,28 @@ final class CollectionHost: ListHosting {
         }
         if !dirty.isEmpty { flush() }
     }
+
+    #if os(macOS)
+    /// An anchor's correction moves the clip by its delta from where the
+    /// batch found it (`shift`), which can be past the offset the runner
+    /// planned from, so the rows it realized need not cover the port. The
+    /// correction suppresses `changed`'s rescue; the flush that ends the
+    /// batch's apply reports what shows now, before the batch is committed,
+    /// whatever the turn has spent or a slice in flight holds.
+    private func rescueShifted() {
+        let owed = shiftedUncovered.filter { entries[$0] != nil && !covers($0) }
+        shiftedUncovered.removeAll()
+        guard !owed.isEmpty, onFeedback != nil else { return }
+        if filling?() == true { drain?() }
+        // As `changed`'s rescue: two more rows cover a port the estimates overstate.
+        if motion != nil { for id in owed { sliceLimits[id] = 2 } }
+        dirty.formUnion(owed)
+        rescuing.formUnion(owed)
+        flushIfNeeded()
+        rescuing.subtract(owed)
+        for id in owed { sliceLimits[id] = nil }
+    }
+    #endif
 
     private func flush() {
         #if DEBUG

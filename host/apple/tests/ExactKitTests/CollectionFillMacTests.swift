@@ -382,5 +382,52 @@ final class CollectionFillMacTests: XCTestCase {
         window.contentView = nil
         XCTAssertFalse(p.listHost.isAttached(1), "once windowed, detaching the viewport leaves its lists off-window")
     }
+
+    /// Rows `range` of the 72-point rows, as a runner's snapshot mounts them.
+    private func window(_ range: Range<Int>, revision: Int, correction: Any = NSNull()) -> [[String: Any]] {
+        var ops: [[String: Any]] = [["op": "collections", "items": [[
+            "view": 1, "revision": revision, "scrollSequence": 0, "count": 100, "totalExtent": 7200, "pending": true,
+            "rows": range.map { ["view": 2 + $0, "root": 2 + $0, "epoch": 1, "index": $0] },
+            "correction": correction]]]]
+        for i in range {
+            ops.append(["op": "create", "id": 2 + i, "kind": "view"])
+            ops.append(["op": "frame", "id": 2 + i, "x": 10.0, "y": 20.0 + 72.0 * Double(i), "w": 280.0, "h": 72.0])
+        }
+        ops.append(["op": "children", "id": 1, "ids": range.map { 2 + $0 }])
+        return ops
+    }
+
+    /// A deep rebase realizes only the rows that show at the offset the
+    /// runner planned from, and its anchor's correction moves the clip from
+    /// where the batch found it. A reader who moved on between the two is
+    /// uncovered by the shift; the flush that ends the apply builds what
+    /// shows before the commit, though the turn's passes are spent.
+    func testAShiftPastThePlannedOffsetIsCoveredBeforeTheCommit() throws {
+        let (p, list, _) = fixture(rows: 4)
+        defer { p.listHost.reset() }
+        var wires: [Data] = []
+        p.listHost.onFeedback = { wires.append($0) }
+        let clip = try XCTUnwrap(list.scroll?.contentView)
+        p.listHost.fillSlice(1, limit: 1)
+        clip.scroll(to: NSPoint(x: 0, y: 60))
+        p.listHost.changed(1)
+        p.listHost.flushIfNeeded()
+        XCTAssertEqual(wires.count, 2, "the turn's two passes are spent")
+        // The runner, answering the first report (offset 0), mounts rows
+        // 20…22 for its port at 1440…1640 and shifts the reader by 1440.
+        // From offset 40 the port lands at 1480…1680, past row 22's end at 1656.
+        p.listHost.onFeedback = { [unowned self] wire in
+            wires.append(wire)
+            if wires.count == 3 { p.apply(self.batch(self.window(20..<24, revision: 4))) }
+        }
+        p.apply(batch(window(20..<23, revision: 3, correction: ["scrollSequence": 0, "offset": 1440, "from": 0])))
+        XCTAssertEqual(clip.bounds.minY, 1500)
+        XCTAssertFalse(p.listHost.covers(1))
+        // As the session does after an outermost apply, in the same turn.
+        p.listHost.flushIfNeeded()
+        XCTAssertGreaterThan(wires.count, 2, "what the shift uncovered is reported at once")
+        XCTAssertEqual(wires.dropFirst(2).first.map(limit), 2)
+        XCTAssertTrue(p.listHost.covers(1), "the commit shows no spacer")
+    }
 }
 #endif
