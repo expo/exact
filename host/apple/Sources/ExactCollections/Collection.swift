@@ -1042,12 +1042,18 @@ final class CollectionHost: ListHosting {
 
     func flushIfNeeded() {
         // What a shift left uncovered cannot wait for a slice in flight (as `changed`'s rescue)
-        if batchDepth == 0, onFeedback != nil, !shiftedUncovered.isEmpty, filling?() == true { drain?() }
+        if batchDepth == 0, onFeedback != nil, !shiftedUncovered.isEmpty {
+            shiftedUncovered = shiftedUncovered.filter { entries[$0] != nil && !covers($0) }
+            if !shiftedUncovered.isEmpty, filling?() == true {
+                drain?()
+                shiftedUncovered = shiftedUncovered.filter { entries[$0] != nil && !covers($0) }
+            }
+        }
         guard batchDepth == 0, onFeedback != nil, !dirty.isEmpty, filling?() != true else { return }
         // A queued measurement turn can precede the rest slice. Leave its
         // forced report to the pump, which supplies the retirement limit.
         if motion != nil {
-            for id in dirty where resting.contains(id) && sliceLimits[id] == nil && retireOwed[id] == nil {
+            for id in dirty where resting.contains(id) && sliceLimits[id] == nil && retireOwed[id] == nil && !shiftedUncovered.contains(id) {
                 dirty.remove(id)
                 fillPending.insert(id)
                 requestFill?()
@@ -1090,6 +1096,9 @@ final class CollectionHost: ListHosting {
         while !dirty.isEmpty {
             // A fill holds every report until it lands (T4).
             if filling?() == true { return }
+            if !shiftedUncovered.isEmpty {
+                shiftedUncovered = shiftedUncovered.filter { entries[$0] != nil && !covers($0) }
+            }
             let rescue = !rescuing.isDisjoint(with: dirty) || !shiftedUncovered.isDisjoint(with: dirty)
             guard budget.begin(rescue: rescue) else { return }
             #if os(iOS) || os(tvOS)

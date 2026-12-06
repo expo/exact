@@ -487,5 +487,52 @@ final class CollectionFillMacTests: XCTestCase {
         XCTAssertEqual(reports.wires.dropFirst(2).first.map(limit), 2)
         XCTAssertTrue(p.listHost.covers(1), "the commit shows no spacer")
     }
+
+    /// Scroll ending before the rebase applies leaves the list resting, but an
+    /// uncovered shift still rescues before the commit rather than deferring to the pump.
+    func testARestingShiftPastThePlannedOffsetIsRescuedBeforeTheCommit() throws {
+        let (p, _, scroll) = measuredWindow()
+        defer { p.listHost.reset() }
+        let drag = try XCTUnwrap(KnobDrag.of(scroll))
+        drag.began()
+        p.listHost.flushIfNeeded()
+        let reports = Reports()
+        record(p, into: reports, answered: 1)
+        p.listHost.motion = { _ in nil }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 60))
+        drag.ended()
+        XCTAssertTrue(p.listHost.resting.contains(1))
+        p.apply(batch(rebase))
+        XCTAssertFalse(p.listHost.covers(1))
+        p.listHost.flushIfNeeded()
+        XCTAssertEqual(reports.wires.count, 1, "an uncovered shift rescues at once even while resting")
+        XCTAssertTrue(p.listHost.covers(1), "the commit shows no spacer")
+    }
+
+    /// If draining an in-flight fill already restores coverage, remaining owed
+    /// measurements do not borrow a rescue pass past the turn's two-pass budget.
+    func testADrainThatCoversTheShiftDoesNotGrantAnExtraBudgetPass() throws {
+        let (p, list, _) = fixture(rows: 4)
+        defer { p.listHost.reset() }
+        let reports = Reports()
+        record(p, into: reports, answered: 3)
+        let clip = try XCTUnwrap(list.scroll?.contentView)
+        p.listHost.fillSlice(1, limit: 1)
+        clip.scroll(to: NSPoint(x: 0, y: 60))
+        p.listHost.changed(1)
+        p.listHost.flushIfNeeded()
+        XCTAssertEqual(reports.wires.count, 2, "the turn's two passes are spent")
+        p.apply(batch(rebase))
+        XCTAssertFalse(p.listHost.covers(1))
+        var inFlight = true
+        p.listHost.filling = { inFlight }
+        p.listHost.drain = {
+            inFlight = false
+            p.apply(self.batch(self.window(20..<24, revision: 4)))
+        }
+        p.listHost.flushIfNeeded()
+        XCTAssertTrue(p.listHost.covers(1), "the drained fill covered the viewport")
+        XCTAssertEqual(reports.wires.count, 2, "a covered list does not exceed the two-pass budget")
+    }
 }
 #endif
