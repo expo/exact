@@ -397,6 +397,26 @@ final class CollectionFillMacTests: XCTestCase {
         return ops
     }
 
+    /// A deep rebase answering the report from offset 0: rows 20…22 cover
+    /// the runner's port at 1440…1640 (document y 1460…1660, under the
+    /// list's 20-point top padding), and the anchor shifts the reader by 1440.
+    private var rebase: [[String: Any]] {
+        window(20..<23, revision: 3, correction: ["scrollSequence": 0, "offset": 1440, "from": 0])
+    }
+    private final class Reports { var wires: [Data] = [] }
+    /// Records each report. Report `rebaseDuring` gets the rebase applied, and the session's flush after it, from
+    /// inside its callback; report `answered` gets row 23 mounted, as the runner's answer to a rescue.
+    private func record(_ p: Presenter, into reports: Reports, rebaseDuring: Int? = nil, answered: Int) {
+        p.listHost.onFeedback = { [unowned self] wire in
+            reports.wires.append(wire)
+            if reports.wires.count == rebaseDuring {
+                p.apply(self.batch(self.rebase))
+                p.listHost.flushIfNeeded()
+            }
+            if reports.wires.count == answered { p.apply(self.batch(self.window(20..<24, revision: 4))) }
+        }
+    }
+
     /// A deep rebase realizes only the rows that show at the offset the
     /// runner planned from, and its anchor's correction moves the clip from
     /// where the batch found it. A reader who moved on between the two is
@@ -405,28 +425,66 @@ final class CollectionFillMacTests: XCTestCase {
     func testAShiftPastThePlannedOffsetIsCoveredBeforeTheCommit() throws {
         let (p, list, _) = fixture(rows: 4)
         defer { p.listHost.reset() }
-        var wires: [Data] = []
-        p.listHost.onFeedback = { wires.append($0) }
+        let reports = Reports()
+        record(p, into: reports, answered: 3)
+        let clip = try XCTUnwrap(list.scroll?.contentView)
+        p.listHost.fillSlice(1, limit: 1)
+        // Document y 60 is offset 40, below the 20-point padding.
+        clip.scroll(to: NSPoint(x: 0, y: 60))
+        p.listHost.changed(1)
+        p.listHost.flushIfNeeded()
+        XCTAssertEqual(reports.wires.count, 2, "the turn's two passes are spent")
+        p.apply(batch(rebase))
+        // Offset 40 + 1440 = 1480 is document y 1500; the port ends at 1700, past row 22's end at 1676.
+        XCTAssertEqual(clip.bounds.minY, 1500)
+        XCTAssertFalse(p.listHost.covers(1))
+        // As the session does after an outermost apply, in the same turn.
+        p.listHost.flushIfNeeded()
+        XCTAssertGreaterThan(reports.wires.count, 2, "what the shift uncovered is reported at once")
+        XCTAssertEqual(reports.wires.dropFirst(2).first.map(limit), 2)
+        XCTAssertTrue(p.listHost.covers(1), "the commit shows no spacer")
+    }
+
+    /// A rebase that lands inside a report's callback, as the report's own
+    /// answer does: the session's flush after it is refused as reentrant,
+    /// and the pass under way rescues the list once the callback returns.
+    func testAShiftDuringAReportIsRescuedByThePassUnderWay() throws {
+        let (p, list, _) = fixture(rows: 4)
+        defer { p.listHost.reset() }
+        let reports = Reports()
+        record(p, into: reports, rebaseDuring: 2, answered: 3)
         let clip = try XCTUnwrap(list.scroll?.contentView)
         p.listHost.fillSlice(1, limit: 1)
         clip.scroll(to: NSPoint(x: 0, y: 60))
         p.listHost.changed(1)
         p.listHost.flushIfNeeded()
-        XCTAssertEqual(wires.count, 2, "the turn's two passes are spent")
-        // The runner, answering the first report (offset 0), mounts rows
-        // 20…22 for its port at 1440…1640 and shifts the reader by 1440.
-        // From offset 40 the port lands at 1480…1680, past row 22's end at 1656.
-        p.listHost.onFeedback = { [unowned self] wire in
-            wires.append(wire)
-            if wires.count == 3 { p.apply(self.batch(self.window(20..<24, revision: 4))) }
-        }
-        p.apply(batch(window(20..<23, revision: 3, correction: ["scrollSequence": 0, "offset": 1440, "from": 0])))
+        XCTAssertGreaterThan(p.listHost.budget.refusedBusy, 0, "the session's flush ran inside the report")
         XCTAssertEqual(clip.bounds.minY, 1500)
-        XCTAssertFalse(p.listHost.covers(1))
-        // As the session does after an outermost apply, in the same turn.
+        XCTAssertGreaterThan(reports.wires.count, 2, "the pass under way reports what the shift uncovered")
+        XCTAssertEqual(reports.wires.dropFirst(2).first.map(limit), 2)
+        XCTAssertTrue(p.listHost.covers(1), "the commit shows no spacer")
+    }
+
+    /// An authored `scrollTop` in the rebase's batch voids its shift; the
+    /// port it jumps to is still past the rows realized for the runner's.
+    func testAJumpThatVoidsTheShiftIsRescuedToo() throws {
+        let (p, list, _) = fixture(rows: 4)
+        defer { p.listHost.reset() }
+        let reports = Reports()
+        record(p, into: reports, answered: 3)
+        let clip = try XCTUnwrap(list.scroll?.contentView)
+        p.listHost.fillSlice(1, limit: 1)
+        clip.scroll(to: NSPoint(x: 0, y: 60))
+        p.listHost.changed(1)
         p.listHost.flushIfNeeded()
-        XCTAssertGreaterThan(wires.count, 2, "what the shift uncovered is reported at once")
-        XCTAssertEqual(wires.dropFirst(2).first.map(limit), 2)
+        XCTAssertEqual(reports.wires.count, 2, "the turn's two passes are spent")
+        p.apply(batch(rebase + [["op": "props", "id": 1, "set": ["scrollTop": "1520"]]]))
+        // Document y 1520…1720, past row 22's end at 1676.
+        XCTAssertEqual(clip.bounds.minY, 1520, "the jump's offset, not the shift's")
+        XCTAssertFalse(p.listHost.covers(1))
+        p.listHost.flushIfNeeded()
+        XCTAssertGreaterThan(reports.wires.count, 2, "what the jump uncovered is reported at once")
+        XCTAssertEqual(reports.wires.dropFirst(2).first.map(limit), 2)
         XCTAssertTrue(p.listHost.covers(1), "the commit shows no spacer")
     }
 }
