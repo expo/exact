@@ -251,7 +251,9 @@ impl FetchWire {
     pub(super) fn fulfill(
         self,
         engine: &mut Engine,
-        host: &mut HostState,
+        // Hermes calls back into the same HostState to take the reader or bytes.
+        // Borrow the box so a borrow of its contents does not span engine.call.
+        host: &mut Box<HostState>,
         ticket: u64,
     ) -> Result<String, String> {
         let ticket = ticket.to_string();
