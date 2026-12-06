@@ -8073,6 +8073,97 @@ does. The core has fixed
 storage for up to 16 collectors per UI thread and does no per-callback allocation;
 these bounds do not substitute for measuring whole-hook overhead on real devices.
 
+### Expo Observe
+
+An app turns Expo Observe on in `app.json` with `"launch": ["observe"]` and
+`moduleConfig.observe`, as the [Expo Observe recipe](recipes/observe.md)
+shows. `projectId` is the app's EAS project ID, the ID that
+`extra.eas.projectId` holds for EAS builds. These settings are optional:
+
+- `endpoint`: the server that receives the data. The default is
+  `https://o.expo.dev`.
+- `sampleRate`: the part of installs that send data, from 0 to 1. Each install
+  is in the sample or out of it. An install out of the sample sends only
+  feedback.
+- `dispatchingEnabled`: `false` sends nothing.
+- `dispatchInDebug`: a development build sends nothing unless this is `true`.
+
+Observe groups the data by app version and build number. An iOS or Android
+build reports the `EXACT_VERSION` and `EXACT_BUILD_NUMBER` it was built with
+(`0.1.0` and `1` when they are not set).
+Linux and the web report `app.json`'s `version` and no build number.
+
+Exact keeps the data on the device and sends it a few seconds after each event.
+On iOS and Android it also sends when the app goes to the background. Observe
+drops a record that breaks its rules and still answers 200, so check what
+arrived with `eas observe:metrics-summary` and `eas observe:events`.
+
+Exact sends these metrics:
+
+| Metric | From | To |
+| --- | --- | --- |
+| `expo.app_startup.cold_launch_time`, `expo.app_startup.warm_launch_time` | process start | the end of launch: `didFinishLaunching` on Apple platforms, the host's start on Android, the display's opening on Linux |
+| `expo.app_startup.ttr` | the end of launch (on the web, the page's activation) | the first frame on screen |
+| `expo.app_startup.tti` | the end of launch | the first frame where nothing on screen is loading |
+| `expo.navigation.cold_ttr`, `expo.navigation.warm_ttr`, `expo.navigation.tti` | the input or the commit that changed the route | the new screen's first frame (`ttr`), or its first frame where nothing is loading (`tti`) |
+| `expo.updates.download_time` (Apple platforms) | the first file request | the staged update |
+
+`expo.navigation.tti` comes only with `cold_ttr`. A screen that showed before,
+for example after Back or on a tab that the person saw before, has no `tti`.
+
+Time to interactive ends at the first frame where nothing on screen is
+loading. Exact counts these as loading:
+
+- a resource that shows its placeholder (its `else`), until its answer
+  arrives;
+- a stream, until its first message;
+- an `after(ms)` task with `ms` of 1000 or less, until it runs;
+- images, a canvas or SVG that the host still draws;
+- an element with `aria-busy="true"`.
+
+A refresh of a resource that already shows an answer does not delay time to
+interactive, and neither does a mutation that the app sends.
+
+An action sends the app's own data with these commands:
+
+- `observe(name, Attributes(...), severity)` sends an event. Only the name is
+  necessary. The severity is `trace`, `debug`, `info` (the default), `warn`,
+  `error` or `fatal`.
+- `observeAttributes(Attributes(...))` adds attributes to each event that
+  follows.
+- `observeError(message, type)` reports an error. Only the message is
+  necessary.
+- `observeFeedback(id, message, rating, min, max, Attributes(...))` sends
+  feedback that the person wrote. The `id` says where the app asked for it.
+  The rating, its scale and the attributes are optional. The app draws the
+  form.
+
+Observe's rules apply:
+
+- An event name has 1 to 256 characters and does not start with `expo.`.
+- Exact drops attribute keys that start with `expo.`, and the keys
+  `session.id` and `event.name`. It keeps up to 128 attributes.
+- Feedback needs an `id` that is not blank, and a message or a rating. A
+  rating is a whole number on its scale. The scale's ends are whole numbers,
+  with 0 ≤ min < max ≤ 10. Without a scale, the rating is from 0 to 10. Exact
+  cuts the message to 4096 characters.
+- Exact drops feedback that breaks a rule, and writes a line on stderr (on the
+  web, in the console).
+
+Feedback can hold personal data. Declare it in the iOS privacy manifest
+(`NSPrivacyCollectedDataTypeOtherUserContent`), in the App Store privacy label
+and in the Google Play Data safety form.
+
+The hosts differ in these ways:
+
+- Android and Linux send no navigation metrics.
+- Android does not report battery or connectivity data.
+- On Apple platforms, crash capture records fatal signals. On Android and
+  Linux, it records Rust panics only.
+
+`modules/observe/README.md` tells how each host stores, samples and sends the
+data.
+
 ### Startup marks of any build: `EXACT_OBSERVE_LOG=1`
 
 An Apple app launched with `EXACT_OBSERVE_LOG=1` prints its startup measurement to stderr once launch

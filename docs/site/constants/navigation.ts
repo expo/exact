@@ -180,6 +180,7 @@ export const sections: NavSection[] = [
       'navigation-stack': 'A list pushing a detail, a Cancel/Save sheet, an alert (pattern list-detail).',
       'number-field': 'inputmode="decimal" is the iPhone\'s number pad with a decimal point, "numeric" digits only; without one, the full keyboard.',
       oauth: '@exact/oauth signs a person in and keeps them signed in: PKCE in the system browser, refresh, requests with the token, sign-out.',
+      observe: 'Send Expo Observe the startup and navigation metrics an Expo app sends, and your own events, errors and user feedback.',
       performance: 'Measure a slow screen, a slow transition or a hitch on a release build, then fix the part that is yours, report Exact\'s and leave the platform\'s.',
       permissions: 'A native module that needs the person\'s permission (location here) is asked for in the app\'s own UI, read as a fact, and recovered from in the app\'s own UI.',
       'phone-manifest': 'A phone app\'s manifest: orientation, appearance, HTTP, and a public setting.',
