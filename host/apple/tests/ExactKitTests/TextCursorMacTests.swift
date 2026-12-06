@@ -167,6 +167,32 @@ final class TextCursorMacTests: XCTestCase {
         assertInvalidated()
     }
 
+    func testClearingLinkPropWhileMakingViewInertStillInvalidatesCursorRects() throws {
+        let p = fixture()
+        let link = try XCTUnwrap(p.views[16])
+        let point = link.convert(NSPoint(x: link.bounds.midX, y: link.bounds.midY), to: nil)
+
+        window.invalidatedCursorViews.removeAll()
+        p.apply(wireBatch([["op": "props", "id": 16, "set": ["href": "/away"]]]))
+        XCTAssertTrue(link.cursorRect(at: point) === NSCursor.pointingHand)
+        XCTAssertEqual(window.invalidatedCursorViews.filter { $0 == ObjectIdentifier(link) }.count, 1)
+
+        // Removing the link prop and marking the view inert in one batch still invalidates
+        // the pointing-hand rectangle registered before the batch.
+        window.invalidatedCursorViews.removeAll()
+        p.apply(wireBatch([["op": "props", "id": 16, "set": ["inert": "true"], "clear": ["href"]]]))
+        XCTAssertNil(link.cursorRect(at: point))
+        XCTAssertEqual(window.invalidatedCursorViews.filter { $0 == ObjectIdentifier(link) }.count, 1)
+
+        // Clearing `accessibilityRole="link"` alone invalidates too.
+        p.apply(wireBatch([["op": "props", "id": 16, "set": ["accessibilityRole": "link"], "clear": ["inert"]]]))
+        XCTAssertTrue(link.cursorRect(at: point) === NSCursor.pointingHand)
+        window.invalidatedCursorViews.removeAll()
+        p.apply(wireBatch([["op": "props", "id": 16, "clear": ["accessibilityRole"]]]))
+        XCTAssertNil(link.cursorRect(at: point))
+        XCTAssertEqual(window.invalidatedCursorViews.filter { $0 == ObjectIdentifier(link) }.count, 1)
+    }
+
     func testPaddingContentBoxChangeRefreshesInlineLinkCursorRectWithoutParagraphOp() throws {
         let p = fixture()
         let paragraph = try XCTUnwrap(p.views[13])

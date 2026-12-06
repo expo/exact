@@ -899,10 +899,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if pendingScrollTop != nil || pendingScrollLeft != nil { presenter?.pendingScrolls.insert(id) }
         let popoverTouched = set["popover"] != nil || clear.contains("popover")
         let wasOutOfFlow = popoverTouched ? ["absolute", "fixed"].contains(layoutPosition) : false
+        let oldBoxCursor = boxCursor
         var next = props
         for k in clear { next.removeValue(forKey: k) }
         for (k, v) in set { next[k] = v }
         props = next
+        if boxCursor !== oldBoxCursor { presenter?.noteCursorRects(self) }
         let value = fieldValueWrite(set: set, clear: clear)
         if popoverTouched { popoverFlowChanged(wasOutOfFlow: wasOutOfFlow) }
         if set["fixedHidden"] != nil || clear.contains("fixedHidden") { isHidden = hostHidden }
