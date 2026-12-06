@@ -235,15 +235,18 @@ final class SidebarHost {
     /// for a view that is none of its tabs.
     func shows(_ node: NodeView) -> Bool? { row(of: node).map { _ in true } }
 
+    /// The click a table's delegate or action call for `row` was sent for (`TableHost.click`).
+    func click(on row: Int, in table: NSTableView) -> NSEvent? {
+        presenter.tables.click(on: row, of: table)
+    }
+
     /// A row chosen, by a person or by name: its authored tab is pressed,
     /// so the app's own handler runs and the next batch selects the row.
-    /// `table`: the sidebar's table, when the choice came through it. A
-    /// click on the row carries its modifiers and point
-    /// (`TableHost.click`); a key or VoiceOver carries none.
-    @discardableResult func press(row: Int, in table: NSTableView? = nil) -> Bool {
+    /// `click`: the left-mouse event validated by `TableHost.click`, or nil
+    /// for a key, VoiceOver, spring-loading or programmatic choice.
+    @discardableResult func press(row: Int, click: NSEvent? = nil) -> Bool {
         guard let shown, shown.rows.indices.contains(row), !shown.rows[row].face.disabled,
               let tab = presenter.views[shown.rows[row].tab], !tab.inert else { return false }
-        let click = table.flatMap { presenter.tables.click(on: row, of: $0) }
         presenter.press(tab.id, held: KeyCodes.held(click?.modifierFlags ?? []), click: click)
         return true
     }

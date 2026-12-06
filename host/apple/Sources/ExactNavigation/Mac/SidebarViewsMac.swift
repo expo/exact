@@ -787,12 +787,13 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     /// The table never selects a row by itself. A person's choice (a click,
-    /// an arrow key, a typed letter) presses the row's authored tab, here on
-    /// the way down as a sidebar acts, and the app's answer selects the row
-    /// in the batch that press makes.
+    /// an arrow key, a typed letter) presses the row's authored tab, on the
+    /// click's down or release as AppKit asks, and the app's answer selects
+    /// the row in the batch that press makes.
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        if let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp { pressed = (row, event.eventNumber) }
-        host.press(row: row, in: tableView)
+        let click = host.click(on: row, in: tableView)
+        pressed = click.map { (row, $0.eventNumber) }
+        host.press(row: row, click: click)
         return false
     }
 
@@ -806,9 +807,10 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         let row = sender.clickedRow, down = pressed
         pressed = nil
         guard row >= 0 else { return }
+        let click = host.click(on: row, in: sender)
         // Only a mouse event has a number: the click that already pressed, on its way down or up.
-        if let down, down.row == row, let event = NSApp.currentEvent, event.type == .leftMouseUp, event.eventNumber == down.click { return }
-        host.press(row: row, in: sender)
+        if let down, down.row == row, let click, click.eventNumber == down.click { return }
+        host.press(row: row, click: click)
     }
 }
 
