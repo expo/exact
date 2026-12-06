@@ -111,7 +111,7 @@ extension NavigationHost {
                 let routes = index == p.at ? first : base(p.wanted[index])
                 let navigation = needsNavigation[panel.id] ?? true
                 let owner: UIViewController
-                if UIDevice.current.userInterfaceIdiom == .pad, !ExactEnv.authoredChrome, routes.isEmpty,
+                if !ExactEnv.authoredChrome, routes.isEmpty,
                    kernel?.possibleSplits.contains(panel.id) == true {
                     owner = PendingTab(navigation: navigation)
                 } else {
