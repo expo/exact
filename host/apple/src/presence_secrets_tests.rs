@@ -558,6 +558,7 @@ fn prepare_plan_and_prepare_module_do_not_mutate_live_presence_vault_before_comm
             secrets: Some(Box::new(crate::store::Platform::of(&bindings))),
             bindings: Some(bindings),
             unbound: None,
+            complete: true,
         }
     }
 

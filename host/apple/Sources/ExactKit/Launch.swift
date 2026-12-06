@@ -90,9 +90,17 @@ public final class ExactLaunch: NSObject {
     /// Called from the app delegate's init, inside `UIApplicationMain` and after
     /// any prewarm pause. Observe calls this mark "main".
     public func delegateInit() {
-        if marks[.delegateInit] == nil { marks[.delegateInit] = CACurrentMediaTime() }
-        // The first code of a prewarmed process's real launch: what `main` deferred leaves here.
-        exact_preloads_launched()
+        let first = marks[.delegateInit] == nil
+        if first { marks[.delegateInit] = CACurrentMediaTime() }
+        // The first code of a prewarmed process's real launch: what `main` deferred leaves here. The composition has
+        // configured the app group by now, so the store is read for the first boot while UIKit launches, unless the
+        // device is locked: that boot reads for itself.
+        #if os(iOS)
+        let readStore = first && UIApplication.shared.isProtectedDataAvailable
+        #else
+        let readStore = false
+        #endif
+        exact_preloads_launched(readStore ? 1 : 0)
     }
 
     /// A person has opened the app: the preloads that wait for that leave
