@@ -862,39 +862,15 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         if collection.superview !== owner { owner.addSubview(collection); ScrollportBars.raise(in: owner) }
         let horizontal = UIEdgeInsets(top: 0, left: owner.padding("left"), bottom: 0, right: owner.padding("right"))
         if horizontal != horizontalPadding { horizontalPadding = horizontal; resized = true }
-        // Padding is room around the sections; final footer space is below
-        // the footer. Apply only this module's delta, keeping refresh and
-        // keyboard insets on the collection that owns them.
+        // Padding is room around the sections; final footer space is below the footer,
+        // held for D14's writer (`NodeView.writeTerms`, LLP 1123 D14).
         let added = UIEdgeInsets(
             top: owner.padding("top"), left: 0,
             bottom: owner.padding("bottom")
                 + (model.sections.last?.footer != nil ? model.spaceBelow ?? 0 : 0), right: 0)
         let roomChanged = added != addedInsets
         owner.mountNativeScrollView(collection, contentInsets: added)
-        #if os(iOS)
-        // D14's writer holds the collection: the room is its held term, written again with it (LLP 1123 D14)
-        let held = roomChanged && collection.writerHolds
-        if held { addedInsets = added; owner.writeTerms() }
-        #else
-        let held = false
-        #endif
-        if roomChanged, !held {
-            let delta = UIEdgeInsets(top: added.top - addedInsets.top, left: 0,
-                                     bottom: added.bottom - addedInsets.bottom, right: 0)
-            addedInsets = added
-            let atTop = abs(collection.contentOffset.y + collection.adjustedContentInset.top) < 0.5
-            var inset = collection.contentInset
-            inset.top += delta.top
-            inset.bottom += delta.bottom
-            assign(collection, \.contentInset, inset)
-            if delta.top != 0, atTop, !(collection.isTracking || collection.isDragging || collection.isDecelerating) {
-                collection.contentOffset.y = -collection.adjustedContentInset.top
-            }
-            var indicator = collection.verticalScrollIndicatorInsets
-            indicator.top += delta.top
-            indicator.bottom += delta.bottom
-            assign(collection, \.verticalScrollIndicatorInsets, indicator)
-        }
+        if roomChanged { addedInsets = added; if !owner.reachOwed { owner.writeTerms() } }
         // A short settings list bounces, as UIKit's collection default would not.
         assign(collection, \.alwaysBounceVertical, owner.scrollsVertically)
         assign(collection, \.bounces, owner.style["overscroll_behavior_y"]?.string != "none")
