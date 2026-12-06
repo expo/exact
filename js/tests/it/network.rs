@@ -511,8 +511,9 @@ fn overlapping_fetches_keep_their_own_response_bodies() {
   resource left = one("ORIGIN", "left", "GET") as shape Result
   resource right = one("ORIGIN", "right", "GET") as shape Result
   view
-    text left.text
-    text right.text
+    column
+      text left.text
+      text right.text
 "#,
     );
     submit(&mut runner, &executor);
