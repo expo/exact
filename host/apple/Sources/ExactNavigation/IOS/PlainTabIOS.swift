@@ -128,7 +128,7 @@ extension NavigationHost {
     }
 
     func tabWantsSplit(_ route: RouteController?) -> Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && !ExactEnv.authoredChrome &&
+        !ExactEnv.authoredChrome &&
             Self.tabSplitAsked(route?.node.props["navigationSplit"]) &&
             !NavigationRules.presents(route?.node.props["navigationPresentation"])
     }
