@@ -629,8 +629,8 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     private var scrollBottom: NSLayoutConstraint?
     private weak var pinnedFooter: NSView?
     private var rows: [SidebarRow] = []
-    /// The row a mouse-down pressed, and that click's number: its mouse-up
-    /// is the same click, not a second press.
+    /// The row a click pressed, and that click's number: the table's action
+    /// for the same click is not a second press.
     private var pressed: (row: Int, click: Int)?
     private var springActive: (sequence: Int, row: Int, id: UInt32, incarnation: UInt64, renewals: Int)?
     private weak var highlightedCell: SidebarCell?
@@ -791,7 +791,7 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     /// the way down as a sidebar acts, and the app's answer selects the row
     /// in the batch that press makes.
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        if let event = NSApp.currentEvent, event.type == .leftMouseDown { pressed = (row, event.eventNumber) }
+        if let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp { pressed = (row, event.eventNumber) }
         host.press(row: row, in: tableView)
         return false
     }
@@ -806,7 +806,7 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         let row = sender.clickedRow, down = pressed
         pressed = nil
         guard row >= 0 else { return }
-        // Only a mouse event has a number: the click that already pressed on its way down.
+        // Only a mouse event has a number: the click that already pressed, on its way down or up.
         if let down, down.row == row, let event = NSApp.currentEvent, event.type == .leftMouseUp, event.eventNumber == down.click { return }
         host.press(row: row, in: sender)
     }

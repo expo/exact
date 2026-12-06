@@ -58,6 +58,7 @@ extension GroupedListView {
         guard rows[id]?.pressable == true else { return letGo() }
         // UIKit selected the cell already
         let lifted = collection.lifting
+        collection.lifting = nil
         pressSelected(id, on: screen) { host.presenter.press(id, held: lifted?.held ?? "", at: lifted?.point) }
     }
 

@@ -7,8 +7,9 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// The touch UIKit is ending, while it selects the row the touch lifted
     /// on (`didSelectItemAt`): where it lifted in the window, and the
     /// modifiers held. None for a selection from the keyboard, the remote or
-    /// VoiceOver.
-    private(set) var lifting: (point: CGPoint, held: String)?
+    /// VoiceOver. The selection it ends takes it (`didSelectItemAt`), so a
+    /// selection made from code inside that one does not inherit it.
+    var lifting: (point: CGPoint, held: String)?
     #if os(iOS)
     weak var reorderList: GroupedListView?
     private var contact: GroupedReorderContact?

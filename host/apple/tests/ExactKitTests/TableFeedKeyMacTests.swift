@@ -730,27 +730,33 @@ final class TableFeedKeyMacTests: XCTestCase {
             presses.append((presenter.pressHeld, presenter.pressPoint))
             onPress?(id)
         }
-        /// A Command-Shift click in the middle of `view`, from AppKit's queue, delivered.
-        func click(_ view: NSView, number: Int) throws {
+        /// A Command-Shift click in the middle of `view`, from AppKit's queue, delivered; then
+        /// `delivered`, while its release is the current event (macOS 27 can make a later
+        /// `.kitDefined` event current once the queue is read again).
+        func click(_ view: NSView, number: Int, delivered: () -> Void) throws {
             let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 NSApp.postEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.command, .shift],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.window.windowNumber, context: nil,
                     eventNumber: number, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)), atStart: false)
             }
-            pump { NSApp.currentEvent?.type == .leftMouseUp && NSApp.currentEvent?.eventNumber == number }
+            let limit = Date().addingTimeInterval(3)
+            while let event = NSApp.nextEvent(matching: .any, until: limit, inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+                if let current = NSApp.currentEvent, current.type == .leftMouseUp, current.eventNumber == number { return delivered() }
+            }
+            XCTFail("click \(number) was not delivered")
         }
-        try click(f.node("title-3"), number: 21)
+        try click(f.node("title-3"), number: 21) {
+            // The table's tracking has ended: its click is still the current event, but no longer the table's.
+            XCTAssertNil(f.presenter.tables.click(on: 3, of: f.table))
+        }
         XCTAssertEqual(presses.map(\.modifiers), ["Shift+Meta+"])
-        // The table's tracking has ended: its click is still the current event, but no longer the table's.
-        XCTAssertEqual(NSApp.currentEvent?.eventNumber, 21)
-        XCTAssertNil(f.presenter.tables.click(on: 3, of: f.table))
-        // A click in the same window outside the table is current, then the table's action comes from code.
-        try click(f.node("status"), number: 22)
-        let current = try XCTUnwrap(NSApp.currentEvent)
-        XCTAssertTrue(current.type == .leftMouseUp && current.window === f.window && current.eventNumber == 22, "the unrelated click is current")
-        XCTAssertNil(f.presenter.tables.click(on: 3, of: f.table))
-        f.table.sendAction(f.table.action, to: f.table.target)
+        try click(f.node("status"), number: 22) {
+            // An unrelated click in the same window is current, and the table's action comes from code.
+            XCTAssertNil(f.presenter.tables.click(on: 3, of: f.table))
+            f.table.sendAction(f.table.action, to: f.table.target)
+        }
         XCTAssertEqual(presses.count, 1, "outside its tracking the table has no clicked row, and presses none")
     }
 
