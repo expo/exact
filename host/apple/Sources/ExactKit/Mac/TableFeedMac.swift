@@ -1081,14 +1081,9 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     /// was a context click (Control held, and a node in the row answered)
     /// presses nothing.
     @objc private func clicked() {
-        let event = NSApp.currentEvent
-        if let taken = contextEvent, event?.eventNumber == taken { return }
+        if let taken = contextEvent, NSApp.currentEvent?.eventNumber == taken { return }
         contextEvent = nil
-        let click = event.flatMap { event -> NSEvent? in
-            guard event.window === table.window, event.type == .leftMouseUp || event.type == .leftMouseDown else { return nil }
-            return event
-        }
-        pressRow(table.clickedRow, click: click)
+        pressRow(table.clickedRow, click: presenter?.tables.click(on: table.clickedRow, of: table))
     }
     /// The second click of two on a row whose root hears `dblclick`. A
     /// table sends its action for the first click and this for the second

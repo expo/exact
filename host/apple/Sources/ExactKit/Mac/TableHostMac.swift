@@ -32,14 +32,35 @@ package final class TableHost {
         pressCell = nil
     }
 
+    /// The last left mouse-down in a window of the session, and the view it
+    /// landed in, until the run loop is next in the default mode. A table
+    /// tracks a click in its own loop, in the event-tracking mode, so by
+    /// then that loop has ended (`Menus.settle` reads a release the same way).
+    private var down: (event: NSEvent, hit: NSView?)?
+    /// The click that a table's action or delegate call for `row` was sent
+    /// for: the application's current event when it is the left mouse-down
+    /// on that row that the table is tracking, or that click's release (a
+    /// click's down and up share an event number). Nil for a press from the
+    /// keyboard, VoiceOver, spring-loading or code, whatever click is still
+    /// current.
+    package func click(on row: Int, of table: NSTableView) -> NSEvent? {
+        guard row >= 0, let down, down.hit?.isDescendant(of: table) == true,
+              table.row(at: table.convert(down.event.locationInWindow, from: nil)) == row,
+              let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
+              event.window === down.event.window, event.eventNumber == down.event.eventNumber else { return nil }
+        return event
+    }
+
     /// Observe AppKit's contact without replacing the table's tracking loop.
     func pointer(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
             cancelPress()
-            guard !event.modifierFlags.contains(.control), let content = event.window?.contentView else { return }
-            let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
-            guard let table = content.hitTest(point) as? RunnerTableView, let feed = table.feed,
+            let content = event.window?.contentView
+            let hit = content?.hitTest(content?.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)
+            down = (event, hit)
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in if self?.down?.event === event { self?.down = nil } }
+            guard !event.modifierFlags.contains(.control), let table = hit as? RunnerTableView, let feed = table.feed,
                   let row = feed.row(at: table.row(at: table.convert(event.locationInWindow, from: nil))),
                   let node = feed.pressing(row), !node.disabled, !node.inert else { return }
             pressContact = PressNode(node, bubbled: false)

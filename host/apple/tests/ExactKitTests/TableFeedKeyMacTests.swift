@@ -721,6 +721,39 @@ final class TableFeedKeyMacTests: XCTestCase {
         XCTAssertNil(presses.last?.point)
     }
 
+    func testAnActionOutsideTheTablesTrackingCarriesNoClick() throws {
+        let f = try keyed(count: 20)
+        let onPress = f.presenter.onPress
+        var presses: [(modifiers: String, point: CGPoint?)] = []
+        f.presenter.onPress = { [weak presenter = f.presenter] id in
+            guard let presenter else { return }
+            presses.append((presenter.pressHeld, presenter.pressPoint))
+            onPress?(id)
+        }
+        /// A Command-Shift click in the middle of `view`, from AppKit's queue, delivered.
+        func click(_ view: NSView, number: Int) throws {
+            let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.postEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.command, .shift],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.window.windowNumber, context: nil,
+                    eventNumber: number, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)), atStart: false)
+            }
+            pump { NSApp.currentEvent?.type == .leftMouseUp && NSApp.currentEvent?.eventNumber == number }
+        }
+        try click(f.node("title-3"), number: 21)
+        XCTAssertEqual(presses.map(\.modifiers), ["Shift+Meta+"])
+        // The table's tracking has ended: its click is still the current event, but no longer the table's.
+        XCTAssertEqual(NSApp.currentEvent?.eventNumber, 21)
+        XCTAssertNil(f.presenter.tables.click(on: 3, of: f.table))
+        // A click in the same window outside the table is current, then the table's action comes from code.
+        try click(f.node("status"), number: 22)
+        let current = try XCTUnwrap(NSApp.currentEvent)
+        XCTAssertTrue(current.type == .leftMouseUp && current.window === f.window && current.eventNumber == 22, "the unrelated click is current")
+        XCTAssertNil(f.presenter.tables.click(on: 3, of: f.table))
+        f.table.sendAction(f.table.action, to: f.table.target)
+        XCTAssertEqual(presses.count, 1, "outside its tracking the table has no clicked row, and presses none")
+    }
+
     func testAContextClickAndADoubleClickOnARowAreTheRowsOwn() throws {
         let f = try keyed(count: 20, source: Self.acting)
         /// A press of a mouse button and its release in the middle of `view`, as `click` sends the left one.

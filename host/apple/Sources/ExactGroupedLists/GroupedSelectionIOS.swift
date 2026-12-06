@@ -57,7 +57,8 @@ extension GroupedListView {
         if let row = rows[id], let target = radio(row) { host.presenter.checkRadio(target) }
         guard rows[id]?.pressable == true else { return letGo() }
         // UIKit selected the cell already
-        pressSelected(id, on: screen) { host.presenter.press(id) }
+        let lifted = collection.lifting
+        pressSelected(id, on: screen) { host.presenter.press(id, held: lifted?.held ?? "", at: lifted?.point) }
     }
 
     /// The screen the list is on.

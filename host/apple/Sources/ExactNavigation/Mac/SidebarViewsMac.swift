@@ -792,7 +792,7 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     /// in the batch that press makes.
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         if let event = NSApp.currentEvent, event.type == .leftMouseDown { pressed = (row, event.eventNumber) }
-        host.press(row: row)
+        host.press(row: row, in: tableView)
         return false
     }
 
@@ -808,7 +808,7 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         guard row >= 0 else { return }
         // Only a mouse event has a number: the click that already pressed on its way down.
         if let down, down.row == row, let event = NSApp.currentEvent, event.type == .leftMouseUp, event.eventNumber == down.click { return }
-        host.press(row: row)
+        host.press(row: row, in: sender)
     }
 }
 
