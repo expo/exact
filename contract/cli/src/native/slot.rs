@@ -56,6 +56,37 @@ impl NativeSelection {
             crate::rerun_if_appears(file);
         }
     }
+
+    /// For an out-of-Cargo bake (`exact-js-bake --cargo`): the driver tracks
+    /// `exact-optional-input` directly, so missing declarations need no
+    /// parent-directory fallback watch.
+    pub fn watch_outside(&self) {
+        let mut stdout = std::io::stdout().lock();
+        let _ = self.write_watch_outside(&mut stdout);
+    }
+
+    /// [`Self::watch_outside`] when `outside` is true, else [`Self::watch`].
+    pub fn watch_for(&self, outside: bool) {
+        if outside {
+            self.watch_outside();
+        } else {
+            self.watch();
+        }
+    }
+
+    fn write_watch_outside(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        for file in &self.watched {
+            writeln!(out, "cargo:rerun-if-changed={}", file.display())?;
+        }
+        for file in &self.optional {
+            writeln!(
+                out,
+                "cargo:metadata=exact-optional-input={}",
+                file.display()
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// The package among the app's direct dependencies that declares `native`,
@@ -169,4 +200,30 @@ pub fn native_slot(app_root: &Path) -> Result<NativeSelection, String> {
         watched,
         optional,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NativeSelection;
+
+    #[test]
+    fn watch_outside_emits_optional_inputs_without_directory_fallback() {
+        let dir = std::env::temp_dir();
+        let selection = NativeSelection {
+            slot: None,
+            watched: vec![dir.join("package.json")],
+            optional: vec![dir.join("exact.json")],
+        };
+        let mut out = Vec::new();
+        selection.write_watch_outside(&mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(
+            out,
+            format!(
+                "cargo:rerun-if-changed={}\ncargo:metadata=exact-optional-input={}\n",
+                dir.join("package.json").display(),
+                dir.join("exact.json").display()
+            )
+        );
+    }
 }
