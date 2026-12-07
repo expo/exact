@@ -131,6 +131,8 @@ struct Shared {
     /// The paths of the build's files named by their content (LLP 1153.004
     /// D6), which a client keeps for good.
     content: std::collections::HashSet<String>,
+    /// The path of the auth callback page (`files::auth_callback`).
+    auth_callback: String,
     /// The shell is the JavaScript runtime's.
     js: bool,
     /// Build-time `data-exact-media` and media asset hash tables (JS builds).
@@ -261,6 +263,7 @@ impl Server {
             .into_values()
             .map(|to| format!("/{to}"))
             .collect();
+        let auth_callback = crate::files::auth_callback(&serve.dist);
         Ok(Server {
             listener,
             stop: Arc::new(AtomicBool::new(false)),
@@ -279,6 +282,7 @@ impl Server {
                 generations,
                 hints,
                 content,
+                auth_callback,
                 js,
                 tables,
                 composed,

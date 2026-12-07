@@ -166,9 +166,23 @@ pub(crate) fn named_stage(path: &str, tag: &str) -> bool {
 /// and never stored, as its script is.
 pub(crate) const AUTH_CALLBACK: &str = "/.exact/auth/callback";
 
+/// The path of the build's auth callback page: `routes.json` `authCallback`
+/// (app.json's `host.web.authCallback`), else [`AUTH_CALLBACK`].
+pub(crate) fn auth_callback(dist: &Path) -> String {
+    std::fs::read(dist.join("routes.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|table| Some(table.get("authCallback")?.as_str()?.to_owned()))
+        .unwrap_or_else(|| AUTH_CALLBACK.into())
+}
+
 /// A public file inside `dist`. HTML is rendered, except under `/.exact/`,
-/// where pages are served as written.
-pub(crate) fn static_file(dist: &Path, path: &str) -> Option<(PathBuf, &'static str)> {
+/// where pages are served as written. `callback` is the auth callback page's path.
+pub(crate) fn static_file(
+    dist: &Path,
+    path: &str,
+    callback: &str,
+) -> Option<(PathBuf, &'static str)> {
     let decoded = percent_decode(path, false)?;
     if decoded.split('/').any(|part| part == ".." || part == ".") || decoded.contains('\\') {
         return None;
@@ -192,7 +206,7 @@ pub(crate) fn static_file(dist: &Path, path: &str) -> Option<(PathBuf, &'static 
         return None;
     }
     // The auth callback page (LLP 1069.006 D4): one page at exactly this path.
-    if decoded == AUTH_CALLBACK {
+    if decoded == callback {
         return Some((file.clone(), content_type("html")));
     }
     Some((file.clone(), content_type(extension)))
@@ -333,8 +347,8 @@ mod tests {
             std::os::unix::fs::symlink(dist.join(".gen"), dist.join("intermediates")).unwrap();
             std::os::unix::fs::symlink(&dist, dist.join("loop")).unwrap();
             std::os::unix::fs::symlink(dist.join("assets/app.js"), dist.join("alias.js")).unwrap();
-            assert!(static_file(&dist, "/intermediates/plan.map.json").is_none());
-            assert!(static_file(&dist, "/alias.js").is_some());
+            assert!(static_file(&dist, "/intermediates/plan.map.json", AUTH_CALLBACK).is_none());
+            assert!(static_file(&dist, "/alias.js", AUTH_CALLBACK).is_some());
         }
         for path in [
             "/.gen/plan.map.json",
@@ -350,7 +364,7 @@ mod tests {
             "/.exact/../.gen/plan.map.json",
             "/.exact/%2e%2e/.gen/plan.map.json",
         ] {
-            assert!(static_file(&dist, path).is_none(), "{path}");
+            assert!(static_file(&dist, path, AUTH_CALLBACK).is_none(), "{path}");
         }
         for path in [
             "/.exact/auth/callback",
@@ -358,7 +372,7 @@ mod tests {
             "/.well-known/assetlinks.json",
             "/assets/app.js",
         ] {
-            assert!(static_file(&dist, path).is_some(), "{path}");
+            assert!(static_file(&dist, path, AUTH_CALLBACK).is_some(), "{path}");
         }
         let compressed = crate::encode::files(&dist);
         assert_eq!(compressed.len(), 2, "{compressed:?}");
@@ -369,5 +383,43 @@ mod tests {
                 .unwrap()
         ));
         assert!(compressed.contains(&dist.join("assets/app.js").canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn the_auth_callback_page_is_html_at_the_path_routes_json_names() {
+        let dist =
+            std::env::temp_dir().join(format!("exact-render-callback-{}", std::process::id()));
+        std::fs::create_dir_all(dist.join("oauth")).unwrap();
+        struct Remove(PathBuf);
+        impl Drop for Remove {
+            fn drop(&mut self) {
+                std::fs::remove_dir_all(&self.0).unwrap();
+            }
+        }
+        let _remove = Remove(dist.clone());
+        assert_eq!(auth_callback(&dist), AUTH_CALLBACK);
+        std::fs::write(
+            dist.join("routes.json"),
+            r#"{"routes":[],"authCallback":"/oauth/return"}"#,
+        )
+        .unwrap();
+        std::fs::write(dist.join("oauth/return"), "<!doctype html>").unwrap();
+        std::fs::write(dist.join("oauth/return.js"), "").unwrap();
+        let callback = auth_callback(&dist);
+        assert_eq!(callback, "/oauth/return");
+        assert_eq!(
+            static_file(&dist, "/oauth/return", &callback).unwrap().1,
+            content_type("html")
+        );
+        assert_eq!(
+            static_file(&dist, "/oauth/return.js", &callback).unwrap().1,
+            content_type("js")
+        );
+        assert_eq!(
+            static_file(&dist, "/oauth/return", AUTH_CALLBACK)
+                .unwrap()
+                .1,
+            "application/octet-stream"
+        );
     }
 }

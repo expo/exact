@@ -968,7 +968,7 @@ whole. `"auto"` (what an absent member means) and `"not-preferred"` claim
 nothing natively. These navigation claims exclude Exact's own paths under
 `/.exact/` and HTTPS auth callbacks. Android registers a separate exact-path
 App Link for a native `auth.callback`, so a browser without Auth Tab can return
-to the app. The web popup's `/.exact/auth/callback` stays in the browser.
+to the app. The web popup's `/.exact/auth/callback` (or `host.web.authCallback`) stays in the browser.
 A link that opens the app arrives as any incoming URL does: its path is the
 launch location, or one `navigate` event while the app runs.
 

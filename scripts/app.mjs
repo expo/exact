@@ -276,17 +276,21 @@ export function markWorlds(html, names) {
   return names.length ? html.replace(/<html\b/, `<html data-exact-worlds="${value}"`) : html;
 }
 
+/** The path of the web's sign-in callback page on the app's origin: `host.web.authCallback`, else Exact's own. */
+export const WEB_AUTH_CALLBACK = '/.exact/auth/callback';
+export const authCallbackPath = (manifest) => manifest?.host?.web?.authCallback ?? WEB_AUTH_CALLBACK;
+
 /** The AT Protocol client-metadata documents an app with auth sessions
  * serves beside its callback page (LLP 1069.006 D6; after review, item 3):
  * one per `application_type`, since a document names one type and a `web`
  * client's redirect URIs are https only. `client-metadata.native` lists the
  * private-use schemes and claimed https callbacks, `client-metadata.web` the
- * origin's `/.exact/auth/callback`; each `client_id` is its own URL on the
+ * origin's callback page (`authCallbackPath`); each `client_id` is its own URL on the
  * manifest's origin. Nothing without an origin, or for a type with no
  * callback. The scope is the manifest's `auth.scope` (default `atproto`). */
 export function authClientMetadata(app, callbacks) {
   if (!app.origin) return {};
-  const origin = new URL(app.origin).origin, page = `${origin}/.exact/auth/callback`;
+  const origin = new URL(app.origin).origin, page = `${origin}${authCallbackPath(app.manifest)}`;
   const base = (type) => ({
     client_id: `${origin}/.exact/auth/client-metadata.${type}.json`, client_name: app.displayName, client_uri: origin,
     application_type: type, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],

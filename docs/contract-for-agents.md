@@ -2380,9 +2380,22 @@ Grant the deployed site's exact `auth.callback https://app.example/.exact/auth/c
 and register it with the provider. A loopback development page grants its own
 callback automatically; deployment has no such exception.
 
+Where a provider already has another redirect URI registered, set
+`host.web.authCallback` in `app.json` to its path, for example `"/oauth/callback"`:
+`authCallback()` on the web is then `https://app.example/oauth/callback`, the JS web
+build writes the page there, and the grant names that URL. The build refuses a path
+an app route matches, since the page would hide the route. The wasm target and a
+site with a `host.web.base` keep `/.exact/auth/callback`. Natively the path is an
+ordinary HTTPS callback: an Android build granted it registers an App Link for it,
+which would take a browser's return into the installed app, so give a native
+callback a path of its own.
+
 Serve the generated `dist/.exact/auth/callback` at `/.exact/auth/callback`,
 without a router fallback or trailing-slash redirect, and its script at
-`/.exact/auth/callback.js`. Include the hidden `.exact/` directory in the upload.
+`/.exact/auth/callback.js`; with `host.web.authCallback`, the file at that path
+and the script beside it with `.js` appended. `exact serve` and the render server
+read the path from `routes.json` `authCallback`, which the build writes only for
+a path of the app's own. Include the hidden `.exact/` directory in the upload.
 With Wrangler or another static-assets uploader, verify that both URLs return
 the generated files after deploying; if the uploader omits them, serve them
 explicitly from the Worker. Keep the callback's `Cache-Control: no-store` and

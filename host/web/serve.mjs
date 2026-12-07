@@ -16,7 +16,7 @@ import { filesystem, filesystemRead, filesystemTree } from '../../scripts/filesy
 import { withLock } from './build-lock.mjs';
 import { linkedSourcesChanged } from '../../scripts/web-build.mjs';
 import { canonicalBytes, readAssetIndex } from '../../scripts/deploy-signing.mjs';
-import { copyShaders, resolveApp, webDist, webHostFiles } from '../../scripts/app.mjs';
+import { WEB_AUTH_CALLBACK as AUTH_CALLBACK, copyShaders, resolveApp, webDist, webHostFiles } from '../../scripts/app.mjs';
 import { settingChanges } from '../../js/bake/src/__exact_env.mjs';
 import { acceptsHTML, appDocumentPath, hasOriginStreams, prefersMarkdown, reservedPath, webRequestURL, parseWebRoot, sha256, webReleasePath, webRootPath } from '../../scripts/origin.mjs';
 import { canonical, filePathOf, matchPattern, withoutBase, withBase } from '../web-js/route-pattern.js';
@@ -49,9 +49,6 @@ const REQUIRED_BUILD_FILES = ['app.plan', 'app.wasm', 'exact.json', 'glue.js', '
 // one dot path a client fetches. Inside it every other dot name (the
 // stream's `.lock`) stays private.
 const UPDATE_TREE = '/.exact/';
-// The web's auth callback page and its script (LLP 1069.006 D4), under the
-// update tree: never stored, and sent with no referrer.
-export const AUTH_CALLBACK = '/.exact/auth/callback';
 
 function staticRelative(name) {
   if (typeof name !== 'string' || !name || name.startsWith('/') || name.includes('\\') || name.includes('\0')) throw new Error(`not a relative static-file path: ${JSON.stringify(name)}`);
@@ -657,24 +654,27 @@ function* servedRouteTable(dist) {
       bytes = yield {op: 'get', root: resolve(dist), path: 'routes.json'};
       if (routeFileIdentity(dist, ['routes.json'])?.key !== identity) continue;
     } catch { continue; }
-    let routes = [], kept = new Set();
+    let routes = [], kept = new Set(), callback = AUTH_CALLBACK;
     try {
       const table = bytes === null ? null : JSON.parse(Buffer.from(bytes, 'base64').toString('utf8'));
       if (Array.isArray(table?.routes) && table.routes.every((r) => typeof r?.pattern === 'string')) routes = table.routes.map((r) => ({pattern: r.pattern, notfound: r.notfound === true, render: r.render}));
       kept = new Set(Object.values(table?.files ?? {}).filter((name) => typeof name === 'string').map((name) => `/${name}`));
+      if (typeof table?.authCallback === 'string') callback = table.authCallback;
     } catch { /* not a route table */ }
     if (servedRoutePlans.size >= 32) servedRoutePlans.delete(servedRoutePlans.keys().next().value);
-    servedRoutePlans.set(key, {identity, plan: routes, kept});
+    servedRoutePlans.set(key, {identity, plan: routes, kept, callback});
     return routes;
   }
   return null;
 }
 /** The routes of the files the build at `dist` names by content (`routes.json` `files`, LLP 1153.004 D6), read with its
- * route table: a client may keep them for good. */
+ * route table: a client may keep them for good; and the path of its sign-in callback page (`routes.json` `authCallback`). */
 function* servedContentRoutes(dist) {
   yield* servedRouteTable(dist);
-  return servedRoutePlans.get(`routes:${resolve(dist)}`)?.kept ?? new Set();
+  return servedRoutePlans.get(`routes:${resolve(dist)}`) ?? { kept: new Set(), callback: AUTH_CALLBACK };
 }
+/** The sign-in callback page's and its script's own headers (LLP 1069.006 D4): never stored, and sent with no referrer. */
+export const authCallbackHeaders = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
 /** The route table a static root's plan declares, with where it was read (`path`; for a release's, `published` and
  * the release's `inventory`). `{ routes: [] }` where there is no plan: a directory with neither a plan nor a published pointer, and a published
  * inventory that lists none. Null for a plan that is there and was not read. The build, the plan and the published
@@ -888,9 +888,9 @@ function* treeFile(dist, pathname, accept, miss) {
     }
     const exact = /%2f/i.test(pathname) ? null : file(path);
     if (exact) {
-      const kept = yield* servedContentRoutes(root);
+      const { kept, callback } = yield* servedContentRoutes(root);
       if (!stillBuild(dist, was)) continue;
-      return kept.has(exact.route) ? { ...exact, immutable: true } : exact;
+      return { ...exact, ...(kept.has(exact.route) ? { immutable: true } : {}), ...(exact.route === callback || exact.route === `${callback}.js` ? { callback: true } : {}) };
     }
     const routes = navigation ? yield* servedRouteTable(root) : [];
     if (navigation && !stillBuild(dist, was)) continue;
@@ -977,8 +977,8 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
   }
   if (!r.body) return sendNoFile(req, res, target, r,
     async () => (await servedFile(dist, target.pathname, 'text/html', { pinned, base })).status);
-  const type = webContentType(r.route);
-  if (!compression || r.status !== 200) { sendStaticBody(req, res, r.body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
+  const type = r.callback && !r.route.endsWith('.js') ? 'text/html' : webContentType(r.route), callback = r.callback ? authCallbackHeaders : {};
+  if (!compression || r.status !== 200) { sendStaticBody(req, res, r.body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}), ...callback }, r.status); return; }
   const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body), digest = bodyDigest(body);
   let encoding = null;
   if (compressible(type)) {
@@ -987,7 +987,7 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
     void compression.warm(digest, body);
   }
   const headers = { 'content-type': type, 'cache-control': r.immutable ? 'public, max-age=31536000, immutable' : 'no-cache', etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
-    ...(compressible(type) || negotiated ? { vary: [negotiated && 'Accept', compressible(type) && 'Accept-Encoding'].filter(Boolean).join(', ') } : {}), ...(encoding ? { 'content-encoding': encoding } : {}) };
+    ...(compressible(type) || negotiated ? { vary: [negotiated && 'Accept', compressible(type) && 'Accept-Encoding'].filter(Boolean).join(', ') } : {}), ...(encoding ? { 'content-encoding': encoding } : {}), ...callback };
   if (matchesETag(req.headers['if-none-match'], headers.etag)) {
     const { 'content-type': _, 'content-encoding': __, ...validators } = headers;
     res.writeHead(304, validators); res.end(); return;
