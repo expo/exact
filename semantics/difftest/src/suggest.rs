@@ -83,7 +83,12 @@ impl Suggestions {
             .iter()
             .filter(|s| s.owner.is_none())
             .map(|s| (plan.str(s.name), s.ty))
-            .chain(plan.derives.iter().map(|d| (plan.str(d.name), d.ty)))
+            .chain(
+                plan.derives
+                    .iter()
+                    .filter(|d| !d.unsettled)
+                    .map(|d| (plan.str(d.name), d.ty)),
+            )
             .filter(|(n, _)| {
                 n.chars().enumerate().all(|(i, c)| {
                     c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
@@ -152,25 +157,30 @@ impl Suggestions {
         self.scripts += 1;
         self.steps += steps.len();
         for (name, values) in &mut self.values {
-            let mut seen = BTreeSet::<String>::new();
+            let mut seen = BTreeSet::<&str>::new();
             for (i, step) in steps.iter().enumerate().filter(|(_, s)| s.config) {
                 let Some(value) = step.value(name) else {
                     continue;
                 };
-                values.seen.insert(value.to_string());
+                if !values.seen.contains(value) {
+                    values.seen.insert(value.to_string());
+                }
                 if i > 0 {
                     values.after_boot += 1;
                     values.not_some |= !value.starts_with("some(");
                 }
-                for old in &seen {
-                    if old != value {
-                        values.broken_stays.insert(old.clone());
+                let had_other = seen.len() > usize::from(seen.contains(value));
+                if had_other {
+                    for &old in &seen {
+                        if old != value && !values.broken_stays.contains(old) {
+                            values.broken_stays.insert(old.to_string());
+                        }
+                    }
+                    if !values.became.contains(value) {
+                        values.became.insert(value.to_string());
                     }
                 }
-                if seen.iter().any(|old| old != value) {
-                    values.became.insert(value.to_string());
-                }
-                seen.insert(value.to_string());
+                seen.insert(value);
             }
         }
         for (i, step) in steps.iter().enumerate().skip(1) {
@@ -211,7 +221,7 @@ impl Suggestions {
         frame.count += 1;
         frame.changed.extend(changed(Some(before), after));
         for (name, values) in &mut self.values {
-            if before.value(name) != after.value(name) {
+            if before.value(name) != after.value(name) && !values.writers.contains(action) {
                 values.writers.insert(action.to_string());
             }
         }
