@@ -143,7 +143,10 @@ extension NavigationHost {
         let deferredAsk = tabHandoff.asking
         let owned = deferredAsk ? nil : askTabContainer(tabs, selected: p.at)
         guard tabHandoff.generation == installGen else {
-            if owned != nil { presenter.session?.natives.tabsHatch(nil, event: 3) }
+            if let owned {
+                Self.protectTabBarItems(navs.compactMap(\.tabBarItem), in: owned)
+                presenter.session?.natives.tabsHatch(nil, event: 3)
+            }
             if tabController != nil, !tabContainerAsked {
                 if tabHandoff.replaying { tabHandoff.replayPending = true } else { syncNextTurn() }
             }
@@ -215,7 +218,7 @@ extension NavigationHost {
         parent.addChild(holder)
         let view = holder.view!
         if let term, !(tabOwner === holder && tabOwnerTerm == term && self.container === root) {
-            if tabOwner !== holder || self.container !== root, holder.parent === parent {
+            if tabOwner !== holder, holder.parent === parent {
                 holder.willMove(toParent: nil)
                 holder.removeFromParent()
             }
@@ -230,13 +233,13 @@ extension NavigationHost {
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         mount.addSubview(view)
         if let term, !(tabOwner === holder && tabOwnerTerm == term && self.container === root) {
-            if tabOwner !== holder || self.container !== root { detachFromParent(holder) }
+            if tabOwner !== holder { detachFromParent(holder) }
             return
         }
         view.setPaintForeground(aboveAuthored: false)
         fitOwner()
         if let term, !(tabOwner === holder && tabOwnerTerm == term && self.container === root) {
-            if tabOwner !== holder || self.container !== root { detachFromParent(holder) }
+            if tabOwner !== holder { detachFromParent(holder) }
             return
         }
         holder.didMove(toParent: parent)
@@ -280,6 +283,10 @@ extension NavigationHost {
             passes += 1
             replayTabsOnce()
         } while tabHandoff.replayPending && passes < passLimit
+        if tabHandoff.replayPending {
+            tabHandoff.replayPending = false
+            syncNextTurn()
+        }
     }
 
     private func replayTabsOnce() {
@@ -870,6 +877,8 @@ extension NavigationHost {
     /// drops a route above its root that hides the tab bar, as More pops to
     /// its list (LLP 1075.003 §9.16).
     func selectInUIKit(_ index: Int, in tabs: UITabBarController) {
+        // Re-entry while `UITab`s are transiently detached during `tabContainer` handoff skips writing
+        // selection to UIKit; `routerTab` keeps the new tab and `restoreBuiltTabs` applies it on decline.
         guard tabHandoff.detachedBuiltSearch == nil, let stack = tabStack(index) else { return }
         let select = {
             if #available(iOS 18.0, tvOS 18.0, *), index != self.moreTab, !self.tabSplits.isEmpty, self.builtTabs.indices.contains(index), let tab = self.builtTabs[index] as? UITab {
@@ -1057,6 +1066,8 @@ extension NavigationHost {
         // `didMoveToWindow` never fires duplicate retirement events or clears a live successor.
         let retiringTabController = tabController
         let retiringOwner = tabOwner
+        let retiringTerm = tabOwnerTerm
+        let retiringMore = adoptedMore
         let hadTabsHatched = tabsHatched
         let hadAppContainer = hasAppTabContainer || tabHandoff.pendingAppContainer
         let retiringSplits = Array(tabSplits.values)
@@ -1070,6 +1081,7 @@ extension NavigationHost {
         tablistRoot = nil
         tablistOwed = nil
         tablistHidBar = false
+        adoptedMore = nil
         if !tabSplits.isEmpty { split = nil; tabSplits.removeAll() }
         if retiringOwner != nil { primaryNavigation = nil }
         tabController = nil
@@ -1105,14 +1117,14 @@ extension NavigationHost {
             if let nav = stack as? UINavigationController { release(nav) } else { (stack as? PlainTab)?.show(nil) }
         }
         retireUnpinnedOriginalStacks(replacedPinned)
-        releaseMore()
+        if let retiringMore { release(retiringMore) }
         if hadTabsHatched, let retiring = retiringTabController {
             presenter.session?.natives.tabsHatch(retiring, event: 1)
         }
         if hadAppContainer {
             presenter.session?.natives.tabsHatch(nil, event: 3)
         }
-        if let holder = retiringOwner {
+        if let holder = retiringOwner, !(tabOwner === holder && tabOwnerTerm != retiringTerm) {
             detachFromParent(holder)
         }
         if let retiring = retiringTabController {
