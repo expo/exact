@@ -151,6 +151,7 @@ extension Presenter {
         if !flightHost.isEmpty { flightHost.batchApplied() }
         glassGroups.reconcile()
         if !contextNodes.isEmpty { positionContexts() }
+        if owners.needsScrollerWrite { owners.writeScrollers() }
         applying = false
         if spatial, !fixedGradients.allObjects.isEmpty { reaimFixedGradients() }
         if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }

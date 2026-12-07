@@ -206,7 +206,7 @@ extension Presenter {
         // placed by its list once the batch's ops stand (`GroupedListView.placeReach`), and at once outside a batch.
         let native = applying ? nil : v.scrollView
         #if os(iOS)
-        if applying, v.extras?.scrollTerms != nil, v.scroll != nil { owners.write(v.id) }
+        if applying, v.extras?.scrollTerms != nil, v.scrollView != nil { owners.write(v.id) }
         else if let sv = v.scroll ?? native { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
         #else
         if let sv = v.scroll ?? native { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
@@ -248,6 +248,7 @@ extension Presenter {
                 if child.isParagraph && child.textRaster != nil {
                     moveOrPlace(child) { child.placeTextRaster() } // its text's box is placed from its absolute origin
                 }
+                if child.extras?.scrollTerms != nil, child.scrollView != nil { owners.write(child.id) }
                 menus.framed(child); stickies.regridded(child.id)
                 regridChildren(of: child)
                 return
