@@ -523,7 +523,7 @@ export function driveNotes(s, { host, storage, origins = [] }) {
       // Resource failures are normal authored states (failed/failure gates). Keep them in state/logs;
       // request-shape refusals above and failing assertions below still get actionable notes.
       if (process.env.EXACT_AGENT_DEBUG) for (const [name, why] of Object.entries(state?.failed ?? {})) note(`failed ${name} ${why}`, `resource ${name} failed: ${why}`);
-      const pending = (state?.pending ?? []).filter((p) => !p.device && !p.held && !p.hold).map((p) => p.name);
+      const pending = (state?.pending ?? []).filter((p) => !p.device && !p.held && !p.hold && !Number.isFinite(p.timer)).map((p) => p.name);
       if (early && pending.length) note('early', `${op} read the app with ${pending.length} request${pending.length === 1 ? '' : 's'} in flight (${pending.join(', ')}): a reply has surely landed only after a clock step, so a drive that reads the app's data starts with "clock data"`);
     } catch { /* advice only */ }
   };
@@ -955,8 +955,15 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       const held = heldBy.length ? ` (held by the server, which no clock waits on: ${heldBy.join(', ')}; after an action whose push you read, \`clock held\` waits for its reply)` : '';
       if (unpolled != null) return failures.push(`${message}${failed} (line ${unpolled} wrote to the server, and the clock has not moved past the app's next read since: \`clock +<its poll's ms>\`, then \`clock data\`)${held}`);
       if (input != null) return failures.push(`${message}${failed} (the clock has not moved since line ${input}'s input: a reply, a mutation's \`then\` or a transition lands at \`clock settle\`; a timer fires when the clock reaches its time, \`clock +N\`)${held}`);
-      const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold).map((p) => p.name);
-      failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${held}`);
+      const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold && !Number.isFinite(p.timer)).map((p) => p.name);
+      const timed = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold && Number.isFinite(p.timer));
+      const now = Number.isFinite(state.clock) ? state.clock : s.now;
+      const wait = timed.length ? Math.max(0, Math.ceil(Math.max(...timed.map((p) => p.timer)) - now)) : 0;
+      const timerNames = [...new Set(timed.map((p) => p.name).filter(Boolean))];
+      const timerNote = timerNames.length
+        ? ` (${timerNames.join(', ')} wait${timerNames.length === 1 ? 's' : ''} on ${wait > 0 ? `a ${wait} ms timer: \`clock +${wait}\` or \`clock settle\`` : 'a due timer: `clock data` or `clock settle`'} fires ${timerNames.length === 1 ? 'it' : 'them'})`
+        : '';
+      failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${timerNote}${held}`);
     };
     const held = new Map();
     const checkProperties = async (state, step, index) => {
@@ -1384,7 +1391,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       if (closedAt == null) try {
         for (const line of await acrossVisited(async (label) => inSession(label, unarranged(NO_FAILURES, await failureMark(s), { refusals: refusalsIn(label), churn: churnLines((await peekLogs(s, 0).catch(() => null))?.lines) })))) notes.push(`unarranged: ${line}`);
         const state = await s.state();
-        const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold && !p.stream).map((p) => p.name);
+        const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.hold && !p.stream && !Number.isFinite(p.timer)).map((p) => p.name);
         if (pending.length) notes.push(`ended with ${pending.length} request${pending.length === 1 ? '' : 's'} in flight (${pending.join(', ')}): a reply lands at a clock step, so what the test read last may not include it`);
       } catch { /* advice only */ }
       // The screen the test ended on against a fresh build (UIKit hosts); not under `verify`, whose end checks read it

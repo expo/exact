@@ -949,3 +949,92 @@ test "bare badge hints dotted form"
     expect(`${pwFail}\n${slotsFail}`).not.toContain('hunter2');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 180_000);
+
+engineTest.chromium('authored web tests settle due answer timers in clock data and report delayed ones accurately (#3709)', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  mkdirSync(join(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(join(root, 'target/answer-timers-3709-'));
+  const dist = join(dir, 'dist'), file = join(dir, 'app.test.contract');
+  const server = createServer((req, res) => serveBuildTree(dist, req, res));
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const appOrigin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({
+      name: 'Answer Timers Fixture',
+      app: { id: 'test.answer-timers-3709', name: 'Answer Timers Fixture' },
+      host: { web: {} },
+      rust: false,
+    }));
+    writeFileSync(join(dir, 'app.contract'), `shape Greeting
+  value: string
+component App
+  state mode = "zero"
+  state rev = 0
+  resource greeting = loadGreeting(mode, rev) as shape Greeting
+  action to_chained
+    mode = "chained"
+    rev = rev + 1
+  action to_delayed
+    mode = "delayed"
+    rev = rev + 1
+  view
+    column
+      if pending(greeting)
+        text "loading" testId="g"
+      else
+        text greeting.value testId="g"
+      button "Chained" testId="chained" press=to_chained
+      button "Delayed" testId="delayed" press=to_delayed
+`);
+    writeFileSync(join(dir, 'app.ts'), `export async function answer(_source: string, args: unknown[]) {
+  const mode = args[0] as string;
+  if (mode === 'zero') {
+    await new Promise(r => setTimeout(r, 0));
+    return { value: 'hi' };
+  }
+  if (mode === 'chained') {
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    await new Promise(r => setTimeout(r, 0));
+    return { value: 'chained-hi' };
+  }
+  await new Promise(r => setTimeout(r, 100));
+  return { value: 'later' };
+}
+`);
+    writeFileSync(file, `test "zero-delay and chained answer timers settle in clock data"
+  expect text "g" == "hi"
+  tap "chained"
+  clock data
+  expect text "g" == "chained-hi"
+  tap "delayed"
+  clock data
+  expect text "g" == "loading"
+  clock +100
+  expect text "g" == "later"
+  expect no failures
+test "delayed answer timer reports pending timer instead of request in flight"
+  tap "delayed"
+  clock data
+  expect text "g" == "later"
+`);
+    const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'answer-timers-3709', '--out', dist, '--render', 'none'], {
+      cwd: root,
+      env: { ...process.env, EXACT_APP_DIR: dir },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+    expect(status, stdout + stderr).toBe(0);
+    const result = await runTests({ host: 'web', app: dir, file, webDist: dist, url: `${appOrigin}/` });
+    expect([result.passed, result.failed]).toEqual([1, 1]);
+    expect(result.results[0].failures).toEqual([]);
+    expect(result.results[1].failures).toHaveLength(1);
+    expect(result.results[1].failures[0]).toContain('greeting waits on a 100 ms timer: `clock +100` or `clock settle` fires it');
+    expect(result.results[1].failures[0]).not.toContain('still in flight');
+    expect(result.results[1].notes.join('\n')).not.toContain('in flight');
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 180_000);

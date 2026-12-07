@@ -80,7 +80,8 @@ export function frames(action, name, index = order()) {
  * sent a request): true. A change receipt boundary also yields true; resume toward the same `to`. A refusal or 4096
  * commits stops there; a non-finite `to` (NonFiniteClock) leaves the clock where it was: its journal line, as the
  * runner's error. Under the agent the journal gets the runner's line for an advance that fired. `timers` false runs
- * only armed `then`s and change actions, at `to` = now, as an agent's input ends (Runner::land_then; trivia F3). */
+ * only armed `then`s and change actions, at `to` = now, as an agent's input ends (Runner::land_then; trivia F3);
+ * `'data'` also runs due answer timers (`clock data`). */
 export function advance(to, wall, stop, timers = true) {
   if (deferForReplacement(() => advance(to, wall, stop, timers))) return true;
   if (!Number.isFinite(to)) return (say(`refused advance: NonFiniteClock (${to})`), journal.at(-1));
@@ -100,7 +101,7 @@ export function advance(to, wall, stop, timers = true) {
     for (const t of clock.timers)
       if (
         (!clock.stopped || t.presentation) &&
-        (timers || t.change || t.presentation) &&
+        ((timers === 'data' ? t.data && t.call : timers) || t.change || t.presentation) &&
         (!t.change || t.ready) &&
         execution(t) <= to &&
         !(wall && t.frame) &&

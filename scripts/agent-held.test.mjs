@@ -83,9 +83,17 @@ test('its looks back off to 200 ms and the bound stays exact', async () => {
   expect(said.filter((r) => r.op === 'held').length).toBeLessThan(13);
 });
 
-test('a missed target names held asks apart, with the clock that waits for them', () => {
+test('a missed target names held asks and timer waits apart, with the clock that waits for them', () => {
   expect(inFlightNote([{ name: 'feed', ticket: 1 }, { name: 'changes', ticket: 2, held: true }]))
     .toBe('; 1 request is still in flight (feed): `clock data` waits for data, and `state` shows what is still pending; changes is held by the server: `clock held` waits for its reply');
+  expect(inFlightNote([
+    { name: 'feed', ticket: 1 },
+    { name: 'greeting', ticket: 2, timer: 100 },
+    { name: 'changes', ticket: 3, held: true },
+    { name: 'mic', ticket: 4, device: { capability: 'audio' } },
+  ])).toBe('; 1 request is still in flight (feed): `clock data` waits for data, and `state` shows what is still pending; greeting waits on a timer: `clock settle` or `clock +<ms>` fires it; changes is held by the server: `clock held` waits for its reply');
+  expect(inFlightNote([{ name: 'a', ticket: 1, timer: 50 }, { name: 'b', ticket: 2, timer: 100 }]))
+    .toBe('; a, b wait on a timer: `clock settle` or `clock +<ms>` fires them');
   expect(inFlightNote([])).toBe('');
 });
 

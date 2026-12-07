@@ -6,10 +6,10 @@ import { createContext, runInContext } from 'node:vm';
 
 const source = readFileSync(new URL('./time.js', import.meta.url), 'utf8');
 
-function realm() {
+function realm(at = '0') {
   const context = createContext({ AbortController, AbortSignal: class extends AbortSignal {}, DOMException });
   runInContext(source, context);
-  runInContext('__exact_time.timers(() => ({}), () => "0", () => undefined, () => {}, () => null);', context);
+  runInContext(`globalThis.__timers = __exact_time.timers(() => (globalThis.__call ?? {}), () => ${JSON.stringify(at)}, () => undefined, () => {}, () => null);`, context);
   return context;
 }
 
@@ -18,4 +18,17 @@ test('AbortSignal.timeout truncates its delay before the range check, as [Enforc
     try { return AbortSignal.timeout(ms).aborted; } catch (e) { return e.name; }
   })`, realm());
   expect(said).toEqual([false, false, false, false, false, 'TypeError', 'TypeError', 'TypeError', 'TypeError']);
+});
+
+test('setTimeout(fn, 0) stays due at or before a fractional clock while positive delays still round up', () => {
+  const due = runInContext(`(() => {
+    const zero = {}, positive = {};
+    globalThis.__call = zero;
+    setTimeout(() => {}, 0);
+    globalThis.__call = positive;
+    setTimeout(() => {}, 1);
+    return [__timers.wait(zero), __timers.wait(positive)];
+  })()`, realm('16.5'));
+  expect(due).toEqual([16, 18]);
+  expect(due[0]).toBeLessThanOrEqual(16.5);
 });

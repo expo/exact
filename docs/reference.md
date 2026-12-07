@@ -4173,14 +4173,17 @@ module that yields defines one (`globalThis.scheduler ??= { yield: async () => {
 An answer may wait on a timer of its own (LLP 1027.000 D1, amended
 2026-10-28): `await new Promise(r => setTimeout(r, 180))`, a retry's back-off,
 `fetch(url, {signal: AbortSignal.timeout(5000)})`. A timer is due on the
-app's clock, the agent's under the driver: `clock +180` or `clock settle`
-fires it, and a jump lands each timer's turn before it goes on, so three
-chained sleeps of 100, 200 and 400 ms all run within `clock +700`. It belongs
-to the answer that armed it: arming one outside an answer (module
-initialization, a stream's mapper, an overlay, background work, or after the
-answer has given its value) throws, and an answer that gives its value, fails
-or is let go clears the rest, whose callbacks never run. At build each timer
-fires at once, so a source that waits still bakes.
+app's clock, the agent's under the driver: `clock data` (and the test runner's
+wait before the first step) fires answer timers due at the current virtual time
+(such as `setTimeout(fn, 0)`) without moving the clock, while later timers
+remain pending until `clock +180` or `clock settle` fires them; a jump lands
+each timer's turn before it goes on, so three chained sleeps of 100, 200 and
+400 ms all run within `clock +700`. It belongs to the answer that armed it:
+arming one outside an answer (module initialization, a stream's mapper, an
+overlay, background work, or after the answer has given its value) throws, and
+an answer that gives its value, fails or is let go clears the rest, whose
+callbacks never run. At build each timer fires at once, so a source that waits
+still bakes.
 
 A timer raced against a fetch its answer awaits, or against the read of its
 body (`Promise.race`, or a `setTimeout` that calls `abort()`), runs on time,

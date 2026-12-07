@@ -65,7 +65,7 @@ export function counted(t, inflight) {
   if (t.call) { t.call.recount ??= () => counted(t, inflight); t.call.ticket ??= t; } // a fetch's start and end (ts-fetch.js)
   const waits = !!t.waiting && !t.closed, candidate = waits && t.call?.held > 0;
   // An answer with only its own timers or held fetches out waits on the clock or `release fetch`, not on I/O.
-  const held = candidate && !t.call.plain && !loose.n, timed = waits && !held && (t.call?.timers > 0 || t.call?.parked > 0) && !t.call.plain && !t.call.firing && !loose.n;
+  const held = candidate && !t.call.plain && !t.call.firing && !loose.n, timed = waits && !held && (t.call?.timers > 0 || t.call?.parked > 0) && !t.call.plain && !t.call.firing && !loose.n;
   // In a render an answer's ticket counts nothing (`answersAtWork` says what holds the page), and nor does a stream's
   // whose body file the render refused as it opened (ts-data.js `refuseInRender`): it started no request.
   const counts = waits && !held && !timed && !(globalThis.__exactRender && (t.call || t.ctl?.refused));

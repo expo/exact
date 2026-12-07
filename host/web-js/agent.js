@@ -554,20 +554,33 @@ export function install(exact, { passive = false } = {}) {
           seek(false);
           return { clock: exact.clock.now };
         }
-        // `clock data`: the app's data lands — a Rust module's activation (a resource `waiting`, rt.js) and every
-        // request in flight, each answer's `then` landed — at the clock as it stands, no timer fired. A test's
-        // first step waits for it (habits, pomodoro, kanban: storage opened after the first step).
+        // `clock data`: the app's data lands — a Rust module's activation (a resource `waiting`, rt.js), every
+        // request in flight, due answer timers (`due <= now`), and each answer's `then` — at the clock as it stands,
+        // without moving virtual time. A test's first step waits for it (habits, pomodoro, kanban: storage opened after
+        // the first step).
         if (req.data) {
-          const end = performance.now() + 20000, busy = () => exact.inflight.n > unwaited(), activating = () => exact.resources.some(r => r.waiting) || (exact.mutations ?? []).some(m => m.waiting);
+          const end = performance.now() + 20000,
+            busy = () => exact.inflight.n > unwaited(),
+            activating = () => exact.resources.some(r => r.waiting) || (exact.mutations ?? []).some(m => m.waiting),
+            dueData = () => !exact.clock.stopped && exact.clock.timers.some(t => t.data && t.call && t.due <= exact.clock.now);
+          let stops = 0;
           for (let round = 0; round < 16; round++) {
-            while ((busy() || activating()) && performance.now() < end) await new Promise(r => setTimeout(r, 5));
-            if (activating() || busy()) return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
+            for (let poll = 5; ;) {
+              while ((busy() || activating()) && performance.now() < end) await new Promise(r => setTimeout(r, poll));
+              if (activating() || busy()) return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
+              if (!dueData()) break;
+              if (stops++ >= 4096 || performance.now() >= end) return { clock: exact.clock.now, settled: false, reason: 'requests' };
+              const before = exact.inflight.n, stopped = exact.advance(exact.clock.now, false, () => exact.inflight.n > before, 'data');
+              seek(false);
+              if (typeof stopped === 'string') return { error: `clock: ${stopped}`, clock: exact.clock.now };
+              poll = stopped ? 1 : 5;
+            }
             const stopped = exact.advance(exact.clock.now, false, undefined, false);
             seek(false);
             if (typeof stopped === 'string') return { error: `clock: ${stopped}`, clock: exact.clock.now };
             // A `then` that sent asks again; what it sends lands in the next round.
             // A `then` that read a baked resource whose source is not ready leaves it waiting, in no flight (review b5-c 2).
-            if (!busy() && !activating()) return { clock: exact.clock.now, settled: true };
+            if (!busy() && !activating() && !dueData()) return { clock: exact.clock.now, settled: true };
           }
           return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
         }

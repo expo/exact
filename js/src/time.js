@@ -237,7 +237,7 @@
     function arm(api, run, ms, args) {
       var call = owner(api),
         id = next++;
-      armed.set(id, { call: call, due: Math.ceil(time() + ms), run: run, args: args });
+      armed.set(id, { call: call, due: ms > 0 ? Math.ceil(time() + ms) : Math.floor(time()), run: run, args: args });
       return id;
     }
     fixed("setTimeout", function setTimeout(callback, delay) {

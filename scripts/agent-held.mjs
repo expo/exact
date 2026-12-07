@@ -136,12 +136,15 @@ export async function untilClock(s, spec) {
   throw new Error(`clock until state ${path} == ${literal} within ${bound}: ${last} after ${real} ms of real time, the clock frozen at ${s.now} ms${hint}`);
 }
 
-/** A missed target's note on what is still out (`state.pending`): requests `clock data` lands, and held asks, whose
- * replies `clock held` waits for (LLP 1016.000 D9). A result kept while its source is held is neither. */
+/** A missed target's note on what is still out (`state.pending`): requests `clock data` lands, answers waiting on
+ * their own timers, and held asks, whose replies `clock held` waits for (LLP 1016.000 D9). A result kept while its
+ * source is held or a held device request is none of these. */
 export function inFlightNote(pending) {
-  const named = (held) => [...new Set(pending.filter((p) => !p.hold && !!p.held === held).map((p) => p.name).filter(Boolean))];
-  const waited = named(false), heldBy = named(true);
+  const waited = [...new Set(pending.filter((p) => !p.hold && !p.held && !p.device && !Number.isFinite(p.timer)).map((p) => p.name).filter(Boolean))];
+  const timed = [...new Set(pending.filter((p) => !p.hold && !p.held && !p.device && Number.isFinite(p.timer)).map((p) => p.name).filter(Boolean))];
+  const heldBy = [...new Set(pending.filter((p) => !p.hold && p.held).map((p) => p.name).filter(Boolean))];
   return (waited.length ? `; ${waited.length} request${waited.length === 1 ? ' is' : 's are'} still in flight (${waited.join(', ')}): \`clock data\` waits for data, and \`state\` shows what is still pending` : '')
+    + (timed.length ? `; ${timed.join(', ')} ${timed.length === 1 ? 'waits' : 'wait'} on a timer: \`clock settle\` or \`clock +<ms>\` fires ${timed.length === 1 ? 'it' : 'them'}` : '')
     + (heldBy.length ? `; ${heldBy.join(', ')} ${heldBy.length === 1 ? 'is' : 'are'} held by the server: \`clock held\` waits for ${heldBy.length === 1 ? 'its reply' : 'their replies'}` : '');
 }
 

@@ -436,3 +436,168 @@ test("AbortSignal.any converts its argument as the platform's does", async () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("clock.advance with timers = 'data' fires only due answer timers", async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-clock-data-'));
+  try {
+    for (const name of ['clock.js', 'beat.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
+    writeFileSync(resolve(dir, 'rt-link.js'), 'export const rt = {};\n');
+    writeFileSync(resolve(dir, 'rt.js'), `export const commit = f => { f(); return true; }, journal = [], say = s => journal.push(s),
+      Poisoned = false, Rev = 0, Sched = { next: () => true }, Clocked = new Set(), Writes = 0, Listener = null, Now = null,
+      read = () => 0, Origin = { cause: () => null, none: () => null, as: (_c, f) => f() }, deferForReplacement = () => false;\n`);
+    writeFileSync(resolve(dir, 'resources.js'), 'export const Mutations = [], Ticket = 0;\n');
+    writeFileSync(resolve(dir, 'mount.js'), 'export const start = 0;\n');
+    const { clock, advance } = await import(pathToFileURL(resolve(dir, 'clock.js')).href);
+    clock.agent = true;
+    clock.now = 10;
+    const ran = [];
+    const call = {};
+    clock.timers.push(
+      { due: 5, once: true, action: () => (ran.push('task'), true) },
+      { due: 5, once: true, data: true, action: () => (ran.push('wake'), true) },
+      { due: 10, once: true, data: true, call, action: () => (ran.push('due-now'), true) },
+      { due: 5, once: true, data: true, call, action: () => (ran.push('due-past'), true) },
+      { due: 11, once: true, data: true, call, action: () => (ran.push('future'), true) },
+    );
+    expect(advance(clock.now, false, () => ran.length >= 1, 'data')).toBe(true);
+    expect(ran).toEqual(['due-past']);
+    expect(advance(10, false, undefined, 'data')).toBe(false);
+    expect(ran).toEqual(['due-past', 'due-now']);
+    expect(clock.now).toBe(10);
+    expect(clock.timers.map(t => t.due)).toEqual([5, 5, 11]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('held.js counts a held-fetch answer in inflight while its timer callback is firing', async () => {
+  const { dir, held } = await load();
+  try {
+    const inflight = { n: 0 }, owner = {}, call = { held: 1, plain: 0, timers: 1, firing: 0 };
+    const ticket = { id: 1, name: 'raced', owner, call, waiting: true };
+    owner.ticket = ticket;
+    held.counted(ticket, inflight);
+    expect([inflight.n, held.heldAsks().length]).toEqual([0, 1]);
+    call.firing = 1;
+    call.recount();
+    expect([inflight.n, held.heldAsks().length]).toEqual([1, 0]);
+    call.firing = 0;
+    call.recount();
+    expect([inflight.n, held.heldAsks().length]).toEqual([0, 1]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('agent clock data settles single, chained, and >16 concurrent 0 ms answer timers, leaves later ones pending, and bounds self-rearming loops', async () => {
+  const batchNames = Array.from({ length: 20 }, (_, i) => `b${i}`);
+  const resourceNames = ['single', 'chained', ...batchNames, 'delayed', 'loop'];
+  const source = `import resume from '/async-context.js';
+import { setTimeout } from '/host/web-js/ts-fetch.js';
+export const answer = resume(function* (name, args) {
+  if (name === 'single') {
+    yield new Promise(r => setTimeout(r, 0));
+    return 'single-ok';
+  }
+  if (name === 'chained') {
+    yield new Promise(r => setTimeout(r, 0));
+    yield new Promise(r => setTimeout(r, 0));
+    yield new Promise(r => setTimeout(r, 0));
+    return 'chained-ok';
+  }
+  if (name.startsWith('b')) {
+    yield new Promise(r => setTimeout(r, 0));
+    return name + '-ok';
+  }
+  if (name === 'delayed') {
+    yield new Promise(r => setTimeout(r, 100));
+    return 'delayed-ok';
+  }
+  if (name === 'loop') {
+    if (!args[0]) return 'idle';
+    const spin = () => { setTimeout(spin, 0); };
+    spin();
+    yield new Promise(() => {});
+  }
+  return '';
+});`;
+  const glue = readFileSync(resolve(ROOT, 'host/web-js/ts-data.js'), 'utf8')
+    .replace('__APP_TS__', '/source.js').replace('__FETCH_MODULE__', './ts-fetch.js')
+    .replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '');
+  const sourceTypes = Object.fromEntries(resourceNames.map(n => [n, [n === 'loop' ? ['b'] : [], 's']]));
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/') return new Response('<div id="exact-root" data-boot-ms="0"></div><script>globalThis.exact = {};</script>', { headers: { 'content-type': 'text/html' } });
+    const generated = {
+      '/source.js': source,
+      '/async-context.js': asyncContextHelper,
+      '/host/web-js/ts-data.js': glue,
+      '/host/web-js/names.js': `export default [[], [], ${JSON.stringify(resourceNames)}]; export const types = [[], [], ${JSON.stringify(resourceNames.map(() => 's'))}], sourceTypes = ${JSON.stringify(sourceTypes)};`,
+      '/host/web-js/admission-data.js': "import { createGrantSet } from './admission.js'; export const tsGrantSet = createGrantSet('');",
+    }[path];
+    if (generated) return new Response(generated, { headers: { 'content-type': 'text/javascript' } });
+    const local = resolve(ROOT, '.' + path);
+    const file = existsSync(local) ? local : resolve(ROOT, 'host/web', path.split('/').at(-1));
+    return existsSync(file) ? new Response(hostFixtureFile(file), { headers: { 'content-type': 'text/javascript' } }) : new Response('Not found', { status: 404 });
+  } });
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(`${server.url.href}?agent=1`);
+    const result = await page.evaluate(async batchNames => {
+      const rt = await import('/host/web-js/rt.js');
+      const { install: installData } = await import('/host/web-js/ts-link.js').then(() => import('/host/web-js/ts-data.js'));
+      const { install: installAgent } = await import('/host/web-js/agent.js');
+      rt.clock.agent = true;
+      installData(rt.data);
+      const looping = rt.sig(false);
+      let readers;
+      rt.mount(root => {
+        const single = rt.res('single', 'single', () => [], undefined, undefined, 's', 'loading');
+        const chained = rt.res('chained', 'chained', () => [], undefined, undefined, 's', 'loading');
+        const batch = batchNames.map(n => rt.res(n, n, () => [], undefined, undefined, 's', 'loading'));
+        const delayed = rt.res('delayed', 'delayed', () => [], undefined, undefined, 's', 'loading');
+        const loop = rt.res('loop', 'loop', () => [looping()], undefined, undefined, 's', 'loading');
+        readers = [single, chained, ...batch, delayed, loop];
+        rt.hd(root, { headTitle: () => readers.map(r => r()).join(',') });
+      });
+      Object.assign(globalThis.exact, {
+        clock: rt.clock,
+        advance: rt.advance,
+        inflight: rt.inflight,
+        After: rt.After,
+        views: rt.Views,
+        viewId: rt.viewId,
+        resources: rt.Resources,
+        mutations: rt.Mutations,
+        journal: rt.journal,
+        state: [[], [], readers],
+        heldAsks: rt.heldAsks,
+        heldReplies: rt.heldReplies,
+        commit: rt.commit,
+      });
+      installAgent(globalThis.exact);
+      const dataReply = await globalThis.exact.agentSettled({ op: 'clock', data: true });
+      const afterData = await globalThis.exact.agentSettled({ op: 'state' });
+      const jumpReply = await globalThis.exact.agentSettled({ op: 'clock', to: 100 });
+      const afterJump = await globalThis.exact.agentSettled({ op: 'state' });
+      rt.commit(() => rt.W(looping, true), 'start-loop');
+      const loopReply = await globalThis.exact.agentSettled({ op: 'clock', data: true });
+      return { dataReply, afterData, jumpReply, afterJump, loopReply };
+    }, batchNames);
+    expect(result.dataReply).toMatchObject({ clock: 0, settled: true });
+    expect(result.afterData.resources.single).toBe('single-ok');
+    expect(result.afterData.resources.chained).toBe('chained-ok');
+    for (const n of batchNames) expect(result.afterData.resources[n]).toBe(`${n}-ok`);
+    expect(result.afterData.resources.delayed).toBe('loading');
+    expect(result.afterData.pending).toEqual([expect.objectContaining({ name: 'delayed', timer: 100 })]);
+    expect(result.jumpReply).toMatchObject({ clock: 100 });
+    expect(result.afterJump.resources.delayed).toBe('delayed-ok');
+    expect(result.afterJump.pending).toEqual([]);
+    expect(result.loopReply).toMatchObject({ clock: 100, settled: false, reason: 'requests' });
+  } finally {
+    await browser?.close();
+    server.stop(true);
+  }
+}, 60_000);

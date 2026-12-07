@@ -30,6 +30,28 @@ test('clock settle returns a busy reply before a next-commit task can open a dev
   expect(reply.diagnostic).toContain('aria-busy elements (17)');
 });
 
+test('clock data names a pending answer timer due within 1 ms when no next-commit task is due', async () => {
+  let stateReads = 0;
+  const s = {
+    now: 0,
+    async state() {
+      stateReads++;
+      return { tasks: {}, pending: [{ name: 'greeting', ticket: 1, timer: 1 }] };
+    },
+    async op(req) {
+      expect(req).toEqual({ op: 'clock', data: true });
+      return { clock: 0, settled: true };
+    },
+  };
+  const session = new Function('s', 'carrier', 'env', 'CLOCK_STEP_MS', 'nextCommitTasks', 'settleBound', 'worldTells',
+    `return ({${source.slice(start, end)}});`)(s, { host: 'web' }, {}, 250, nextCommitTasks, settleBound, (_s, r) => r);
+  const reply = await session.clock('data');
+  expect(reply).toMatchObject({ clock: 0, settled: true });
+  expect(reply.diagnostic).toContain('`greeting` waits on a timer due at 1 ms');
+  expect(reply.diagnostic).toContain('`clock settle` or `clock +1`');
+  expect(stateReads).toBe(1);
+});
+
 /** The method on a web host at clock 1000, its wall clock moving 100 ms a look; `at(ms)` runs as the wall passes ms. */
 function harness(events = {}) {
   let wall = 0;

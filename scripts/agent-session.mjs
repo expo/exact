@@ -670,8 +670,8 @@ export async function open({
       // clock it already has otherwise); a seek counts from where it stands. Settle needs no count.
       if (spec !== 'settle' && spec !== 'data' && ['ios', 'host-ios', 'macos', 'host'].includes(carrier.host))
         s.now = (await s.op({ op: 'clock', take: true })).clock;
-      // `data`: the app's data lands (activation, every request in flight, each `then`), the clock unmoved and no timer
-      // fired.
+      // `data`: the app's data lands (activation, every request in flight, due answer timers, each `then`), the clock
+      // unmoved and later timers left pending.
       if (spec === 'data') {
         const r = await s.op({ op: 'clock', data: true });
         if (Number.isFinite(r.clock)) s.now = Math.max(s.now, r.clock);
@@ -680,9 +680,20 @@ export async function open({
             r.reason === 'data'
               ? "clock data gave up on the data module's activation at its bound (20 s); logs say why"
               : 'clock data gave up on requests still in flight at its bound (20 s); state shows them under pending';
-        const soon = r.settled === false ? [] : await nextCommitTasks(s, r.clock);
-        if (soon.length)
-          r.diagnostic = `${soon.map(([name]) => `\`${name}\``).join(', ')} ${soon.length > 1 ? 'are' : 'is'} due a commit later (${soon[0][1]} ms: an \`after(1, …)\`), which a frozen clock reaches only when it moves: \`clock settle\` or \`clock +1\` runs ${soon.length > 1 ? 'them' : 'it'}`;
+        if (r.settled !== false) {
+          const st = await s.state();
+          const soon = await nextCommitTasks({ state: async () => st }, r.clock);
+          if (soon.length)
+            r.diagnostic = `${soon.map(([name]) => `\`${name}\``).join(', ')} ${soon.length > 1 ? 'are' : 'is'} due a commit later (${soon[0][1]} ms: an \`after(1, …)\`), which a frozen clock reaches only when it moves: \`clock settle\` or \`clock +1\` runs ${soon.length > 1 ? 'them' : 'it'}`;
+          else {
+            const timers = (st?.pending ?? [])
+              .filter(p => Number.isFinite(p.timer) && p.timer <= r.clock + 1)
+              .sort((a, b) => a.timer - b.timer);
+            const names = [...new Set(timers.map(p => p.name).filter(Boolean))];
+            if (names.length)
+              r.diagnostic = `${names.map(name => `\`${name}\``).join(', ')} ${names.length > 1 ? 'wait' : 'waits'} on a timer due at ${timers[0].timer} ms, which a frozen clock reaches only when it moves: \`clock settle\` or \`clock +1\` fires ${names.length > 1 ? 'them' : 'it'}`;
+          }
+        }
         return r;
       }
       const req = { op: 'clock' };
