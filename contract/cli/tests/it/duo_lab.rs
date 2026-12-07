@@ -7,7 +7,10 @@
 //! what lies below it is checked at the top edge.
 
 use crate::source::{boxed, NoData, Source};
-use exact_kernel::{BlockAxis, HostBlock, Kernel, Keyboard, KeyboardPolicy, Offer, PropId};
+use exact_kernel::style::env::{Rect, SegmentGrid};
+use exact_kernel::{
+    BlockAxis, HostBlock, Kernel, Keyboard, KeyboardPolicy, Offer, OwnerUpdate, PropId,
+};
 use exact_runner::Runner;
 use std::path::Path;
 
@@ -35,15 +38,15 @@ fn boot(plan: exact_plan::Plan) -> Runner<Source> {
 fn fixture(name: &str) -> Runner<Source> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../apps/duo-lab/fixtures/{name}.contract"));
-    boot(contract::compile(&std::fs::read_to_string(&path).unwrap()).unwrap())
+    boot(contract::compile_path(&path).unwrap())
 }
 
 /// The screen `component` of `apps/duo-lab/safe-areas/<file>.contract`, as the one route of a
 /// stack whose first root says `widget`, as Duo Lab's does.
 fn screen(file: &str, component: &str, widget: &str) -> Runner<Source> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab/safe-areas");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab");
     let src = format!(
-        "use {component} from \"./{file}.contract\"\nroutes nav\n  home \"/\"\ncomponent Lab\n  view\n    main testId=\"root\" interactive-widget=\"{widget}\" navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        {component}(routeKey=`${{e.id}}`)\n"
+        "use {component} from \"./safe-areas/{file}.contract\"\nroutes nav\n  home \"/\"\ncomponent Lab\n  view\n    main testId=\"root\" interactive-widget=\"{widget}\" navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        {component}(routeKey=`${{e.id}}`)\n"
     );
     boot(contract::compile_path_source(&dir.join("lab.contract"), &src).unwrap())
 }
@@ -425,4 +428,93 @@ fn the_keyboard_readings_lower_with_or_without_a_fallback() {
     let unknown = "component A\n  view\n    column padding-bottom=\"var(--exact-keyboard-inset-bottom, var(--gpa))\"\n";
     let refused = contract::compile(unknown).unwrap_err();
     assert!(refused.message.contains("--gpa"), "{}", refused.message);
+}
+
+#[test]
+fn an_overlay_outside_every_owner_observes_the_session_band() {
+    let mut r = fixture("root-cover");
+    let k = r.kernel_mut();
+    let root = id_of(k, "root");
+    // Under `viewport-fit="cover"` the session view's band is the iPhone 18 Pro's: the overlay along the top overlaps
+    // its status band and lies clear of the home indicator
+    k.set_session_band(BAND).unwrap();
+    k.compute_layout(root, Offer::definite(SIZE.0, SIZE.1))
+        .unwrap();
+    assert_eq!(observed(k, "root-cover-overlay"), [BAND[0], 0.0, 0.0, 0.0]);
+    // Turned on its side (C2), the sensor housing's inset and its twin at the sides, which the overlay spans
+    k.set_session_band([0.0, 62.0, 21.0, 62.0]).unwrap();
+    k.compute_layout(root, Offer::definite(SIZE.1, SIZE.0))
+        .unwrap();
+    assert_eq!(observed(k, "root-cover-overlay"), [0.0, 62.0, 0.0, 62.0]);
+}
+
+#[test]
+fn a_route_reads_its_own_segments_where_a_fold_divides_it() {
+    let mut r = screen("segments", "SegmentsScreen", "resizes-content");
+    let k = r.kernel_mut();
+    let (root, route) = (id_of(k, "root"), id_of(k, "segments-root"));
+    // The iPhone Duo's inner screen upright, folded like a laptop: the division 40 points tall across it
+    let size = (669.0, 951.0);
+    report(k, route, size, [0.0; 4]);
+    let ends = |k: &mut Kernel| {
+        k.compute_layout(root, Offer::definite(size.0, size.1))
+            .unwrap();
+        ["segments-first-end-probe", "segments-second-start-probe"]
+            .map(|t| k.node(id_of(k, t)).unwrap().frame.width)
+    };
+    // On one segment the route's segments are unavailable, and each probe takes its fallback
+    assert_eq!(ends(k), [7.0, 7.0]);
+    let rect = |y: f32| Rect {
+        x: 0.0,
+        y,
+        width: size.0,
+        height: 455.5,
+    };
+    let grid = SegmentGrid {
+        cols: 1,
+        rows: 2,
+        rects: vec![rect(0.0), rect(495.5)],
+    };
+    assert!(k.set_owner_segments(route, Some(grid)).unwrap());
+    // Folded, the first ends and the second starts where the division does, in the route's space
+    assert_eq!(ends(k), [455.5, 495.5]);
+    // Flat again, a fold with no bounds change: the fallbacks again
+    assert!(k.set_owner_segments(route, None).unwrap());
+    assert_eq!(ends(k), [7.0, 7.0]);
+}
+
+#[test]
+fn a_held_hero_keeps_the_largest_band_as_the_title_collapses() {
+    let mut r = screen("moving-edge", "MovingEdgeScreen", "resizes-content");
+    let k = r.kernel_mut();
+    let (root, route) = (id_of(k, "root"), id_of(k, "moving-edge-root"));
+    // iOS lifts the route's header into its navigation bar (covered whole), so the scroller meets the top band
+    k.set_host_cover(
+        id_of(k, "moving-edge-header"),
+        Some(exact_kernel::HostCover::Whole),
+    )
+    .unwrap();
+    let block = HostBlock {
+        tactic: Default::default(),
+        width: BlockAxis::Is(SIZE.0),
+        height: BlockAxis::Is(SIZE.1),
+    };
+    k.set_host_block(route, Some(block)).unwrap();
+    // The band under the iPhone 18 Pro's expanded large title, then collapsed, in one configuration of the bars
+    let tops = |k: &mut Kernel, top: f32| {
+        let update = OwnerUpdate {
+            band: Some([top, 0.0, BAND[2], 0.0]),
+            configuration: Some(1),
+            ..OwnerUpdate::default()
+        };
+        k.update_owner(route, update).unwrap();
+        k.compute_layout(root, Offer::definite(SIZE.0, SIZE.1))
+            .unwrap();
+        ["moving-edge-live-content", "moving-edge-held-content"]
+            .map(|t| k.node(id_of(k, t)).unwrap().frame.y)
+    };
+    // Each hero's content starts below its top padding, its own top observation: at rest the band's
+    assert_eq!(tops(k, 168.0), [168.0, 168.0]);
+    // Collapsed, the live one follows the band; the held one keeps the largest band the route has had
+    assert_eq!(tops(k, 116.0), [116.0, 168.0]);
 }

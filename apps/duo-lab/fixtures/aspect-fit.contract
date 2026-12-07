@@ -17,7 +17,7 @@ shape Board
 
 component AspectFit
   resource viewport = exactViewport() as shape Viewport
-  resource board = exactGeometry("board", "window") as shape Board
+  resource board = exactGeometry("board") as shape Board
   derive said = match board.frame { case some(f) => `${round(f.x)} ${round(f.y)} ${round(f.width)}×${round(f.height)}`, case none => "unavailable" }
   derive ratio = match board.frame { case some(f) => (f.height > 0 ? round(f.width / f.height * 100) / 100 : 0), case none => 0 }
   view
