@@ -148,23 +148,21 @@ extension NavigationHost {
     /// Fill `container` with tabs for `navs`, selecting tab `selected`.
     @available(iOS 18.0, tvOS 18.0, *)
     func buildTabs(_ container: UITabBarController, _ navs: [UIViewController], _ tabs: NavigationTabs, unsaid: Bool, selected: Int) {
-        autoreleasepool {
-            let made = makeTabs(navs, tabs)
-            builtTabs = made
-            // The faces `syncItems` already wrote on each stack's item
-            for (index, nav) in navs.enumerated() {
-                let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
-                #if os(iOS)
-                nav.tabBarItem.isSpringLoaded = false
-                #endif
-                writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
-            }
+        let made = makeTabs(navs, tabs)
+        builtTabs = made
+        // The faces `syncItems` already wrote on each stack's item
+        for (index, nav) in navs.enumerated() {
+            let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
             #if os(iOS)
-            container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
+            nav.tabBarItem.isSpringLoaded = false
             #endif
-            container.setTabs(made, animated: false)
-            if made.indices.contains(selected) { container.selectedTab = made[selected] }
+            writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
         }
+        #if os(iOS)
+        container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
+        #endif
+        container.setTabs(made, animated: false)
+        if made.indices.contains(selected) { container.selectedTab = made[selected] }
         let search = Self.searchTab(tabs)
         presenter.session?.log("navigation: the tabs are UITabs (\(sidebarAdapts(tabs, unsaid: unsaid) ? "a sidebar on a regular width" : "a tab bar")\(search.map { ", tab \($0) the search tab" } ?? ""))")
         // The search tab's form is its root's field's: build its panel now, after this first frame, so the bar knows
@@ -216,29 +214,22 @@ extension NavigationHost {
     }
 
     /// The tabs again, when an app's `tabContainer` took their stacks and
-    /// returned no container (`replayTabs`); whether it did.
-    func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController]) -> Bool {
+    /// returned no container (`replayTabs`); whether it handled the `UITab` path.
+    func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController], selectedDetached: Bool) -> Bool {
         guard #available(iOS 18.0, tvOS 18.0, *), !builtTabs.isEmpty else { return false }
-        let selectedDetached = navs.indices.contains(routerTab)
-            && container.viewIfLoaded?.window != nil
-            && navs[routerTab].viewIfLoaded?.isDescendant(of: container.view) != true
         guard selectedDetached || navs.contains(where: { !isHeldByExact($0, in: container) }) else { return true }
         let existing = builtTabs.compactMap { $0 as? UITab }
-        guard existing.count == navs.count else { return false }
-        presenter.session?.log("hatch: tabContainer took the tabs' stacks but returned no container; Exact's has them back")
-        for nav in navs where nav.parent != nil && !isHeldByExact(nav, in: container) {
-            detachFromParent(nav)
-        }
+        guard existing.count == navs.count else { return true }
+        detachStolenStacks(navs, in: container)
         // Cycle through a placeholder tab while muting Exact's delegate proxy so UIKit remounts
         // the selected stack's view while keeping existing UITab identities and selection intact.
-        let proxy = tabProxy
-        proxy?.host = nil
-        defer { proxy?.host = self }
-        let placeholder = UITab(title: "", image: nil, identifier: "exact.restore") { _ in UIViewController() }
-        container.setTabs([placeholder], animated: false)
-        container.selectedTab = placeholder
-        container.setTabs(existing, animated: false)
-        if existing.indices.contains(routerTab) { container.selectedTab = existing[routerTab] }
+        withMutedTabProxy {
+            let placeholder = UITab(title: "", image: nil, identifier: "exact.restore") { _ in UIViewController() }
+            container.setTabs([placeholder], animated: false)
+            container.selectedTab = placeholder
+            container.setTabs(existing, animated: false)
+            if existing.indices.contains(routerTab) { container.selectedTab = existing[routerTab] }
+        }
         return true
     }
 
@@ -311,6 +302,7 @@ extension TabDelegateProxy {
     /// the router (`mayShow`), as `shouldSelect` asks for a controller.
     @available(iOS 18.0, tvOS 18.0, *)
     @objc func tabBarController(_ tabs: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        guard !muted else { return true }
         if app?.tabBarController?(tabs, shouldSelectTab: tab) == false { return false }
         guard let host, !host.builtTabs.isEmpty, tabs === host.tabController, let controller = host.controller(ofTab: tab) else { return true }
         return host.mayShow(tabs, controller)
@@ -318,6 +310,7 @@ extension TabDelegateProxy {
 
     @available(iOS 18.0, tvOS 18.0, *)
     @objc func tabBarController(_ tabs: UITabBarController, didSelectTab tab: UITab, previousTab: UITab?) {
+        guard !muted else { return }
         let app = self.app
         if let host, !host.builtTabs.isEmpty, tabs === host.tabController { host.followUIKit(tabs) }
         app?.tabBarController?(tabs, didSelectTab: tab, previousTab: previousTab)
@@ -327,6 +320,7 @@ extension TabDelegateProxy {
     /// The sidebar's Edit hid or moved tabs, as More's Edit moves them (`syncNextTurn`).
     @available(iOS 18.0, tvOS 18.0, *)
     @objc func tabBarController(_ tabs: UITabBarController, displayOrderDidChangeFor group: UITabGroup) {
+        guard !muted else { return }
         let app = self.app
         host?.syncNextTurn()
         app?.tabBarController?(tabs, displayOrderDidChangeFor: group)
@@ -334,6 +328,7 @@ extension TabDelegateProxy {
 
     @available(iOS 18.0, tvOS 18.0, *)
     @objc func tabBarController(_ tabs: UITabBarController, visibilityDidChangeFor changed: [UITab]) {
+        guard !muted else { return }
         let app = self.app
         host?.syncNextTurn()
         app?.tabBarController?(tabs, visibilityDidChangeFor: changed)

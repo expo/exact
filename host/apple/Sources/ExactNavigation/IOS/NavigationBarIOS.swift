@@ -464,7 +464,7 @@ extension NavigationHost {
     /// remount, new tabs); More keeps its list.
     func release(_ nav: UINavigationController) {
         retireStack(nav)
-        nav.setViewControllers(nav.stackFront.filter { !($0 is PlainTab) }, animated: false)
+        nav.setViewControllers(nav.stackFront.filter { !($0 is PlainTab || $0 is PendingTab) }, animated: false)
     }
 
     /// The `navigation` hatch for a stack built before the module connected

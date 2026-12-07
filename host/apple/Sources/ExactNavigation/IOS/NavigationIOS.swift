@@ -98,6 +98,16 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// it leaves the tabs, even if the same container takes them again.
     private(set) var tabOwnerTerm = 0
     var tabsHatched = false, tabContainerAsked = false, routerTab = -1
+    /// Re-entrancy guard for `replayTabs()`: a nested call defers until the active handoff finishes
+    /// (losing synchronous nested replay so the retiring controller deallocates before mount).
+    var replayingTabs = false
+    var replayTabsPending = false
+    /// Whether `askTabContainer` returned an app container whose handoff has not yet transferred
+    /// ownership to `tabOwner` (so `retireTabs()` or abort retires its `ExactTabContents` once).
+    var pendingTabContainerHandoff = false
+    /// Anchor controllers keeping in-place rebound `UITabBarItem`s alive for synchronously adopted
+    /// stacks on iOS 27.2's `UITab` retirement path until `retireTabs()`.
+    var detachedTabBarItemHolders: [UIViewController] = []
     /// The router's tab's root route when a tap reselects it at that root,
     /// kept from `shouldSelect` to `didSelect` to scroll it to its top.
     weak var reselected: RouteController?
