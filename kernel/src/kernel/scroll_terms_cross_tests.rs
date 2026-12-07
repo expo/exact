@@ -1046,3 +1046,78 @@ fn scroll_max_cache_invalidates_when_child_overflow_grows_and_shrinks() {
     assert_eq!(extension(&k, 4), Some([0.0, 84.0, 0.0, 120.0]));
     assert_eq!(terms(&k, 5).reach, [0.0, 84.0, 0.0, 120.0]);
 }
+
+#[test]
+fn content_shorter_than_the_port_still_counts_the_keyboard_as_travel() {
+    // 6 scrolls sideways and its unset `overflow-y` pairs to `auto`; its one row, 4, is 120 tall in
+    // its port, so its layout overflow on y is below zero. The docked keyboard's bottom inset still
+    // gives that axis travel on every host, so 6 passes no top band to 4.
+    let mut ops: Vec<Op> = (3..=6).map(|id| create(id..=id).remove(0)).collect();
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    let mut patch = StyleProps::default();
+    for (row, val) in [
+        (StyleId::FlexGrow, StyleValue::Number(1.0)),
+        (StyleId::Display, StyleValue::Text("flex".into())),
+        (StyleId::FlexDirection, StyleValue::Text("column".into())),
+        (StyleId::OverflowX, StyleValue::Text("auto".into())),
+    ] {
+        patch.set_dynamic(row, &val).unwrap();
+    }
+    ops.push(Op::SetStyle {
+        id: 6,
+        patch: Box::new(patch),
+    });
+    let mut short = extend_edges("top bottom");
+    short.push((StyleId::Height, "120"));
+    ops.push(style(4, vec![], &short));
+    ops.push(children(1, &[2]));
+    ops.push(children(2, &[6]));
+    ops.push(children(6, &[4]));
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, Some(SIDE_BAND), &[]).unwrap();
+    k.set_keyboard_policy(Some(KeyboardPolicy::ResizesVisual));
+    k.set_owner_keyboard(
+        2,
+        Some(Keyboard {
+            frame: [0.0, UP, 390.0, 844.0 - UP],
+            docked: true,
+        }),
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(extension(&k, 4).map(|e| e[0]), Some(0.0));
+}
+
+#[test]
+fn a_paint_only_transform_that_overflows_stops_the_pass_at_once() {
+    let mut hero = extend_edges("start end");
+    hero.push((StyleId::Height, "120"));
+    hero.push((StyleId::Translate, "0px 0px"));
+    let mut k = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(6, column(&[]))],
+        &[(6, 4, hero)],
+        &[6],
+        None,
+    );
+    assert_eq!(extension(&k, 4), Some([0.0, 84.0, 0.0, 120.0]));
+    // Moving 4 500 points sideways is paint only, with no layout pass after it, yet it overflows 6
+    // on x, so the pass stops at once
+    k.apply(
+        0,
+        2,
+        &[style(4, vec![], &[(StyleId::Translate, "500px 0px")])],
+    )
+    .unwrap();
+    assert_eq!(extension(&k, 4), Some([0.0; 4]));
+}

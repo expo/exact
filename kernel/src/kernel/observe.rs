@@ -191,20 +191,11 @@ impl Observations {
         self.scroll_max_cache.get_mut().1.clear();
     }
 
-    /// Cached `scroll_extent::scroll_max(arena, slot, x)` for the current layout publication,
-    /// reusing `ranges` when already measured for `arena.last_pass()` and otherwise computing at
-    /// most once per `(slot, x)` per settled layout.
+    /// `scroll_extent::scroll_max(arena, slot, x)`, floored at 0 as every host floors its content
+    /// to the scrollport, measured at most once per `(slot, x)` per settled layout and measured
+    /// again after any document commit (`clear_scroll_max`)
     pub(super) fn scroll_max(&self, arena: &NodeArena, slot: u32, x: bool) -> f64 {
         let pass = arena.last_pass();
-        if self.ranges_pass == pass {
-            let (sx, sy) = super::area::scroll_axes(arena, slot);
-            let axis_scrolls = if x { sx } else { sy };
-            if axis_scrolls {
-                if let Some(r) = self.ranges.get(&slot) {
-                    return f64::from(if x { r[1].max(r[3]) } else { r[0].max(r[2]) });
-                }
-            }
-        }
         let axis = usize::from(x);
         {
             let mut cache = self.scroll_max_cache.borrow_mut();
@@ -215,7 +206,7 @@ impl Observations {
                 return v;
             }
         }
-        let v = crate::scroll_extent::scroll_max(arena, slot, x);
+        let v = crate::scroll_extent::scroll_max(arena, slot, x).max(0.0);
         let mut cache = self.scroll_max_cache.borrow_mut();
         if cache.0 == pass {
             cache.1.entry(slot).or_default()[axis] = Some(v);

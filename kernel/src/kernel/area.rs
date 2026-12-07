@@ -90,8 +90,6 @@ pub(super) struct BarSlot {
     pub(super) inner: f32,
 }
 
-/// Walk `slot`'s ancestors once to compute the incoming area, `band_reaches`,
-/// reservation provenance (`bar`), and, under [`Pass::Drawable`], reach stops
 /// Per-pass safe-area state carried down the ancestor walk: which incoming band edges remain open,
 /// the unsafe-area interval on each edge, and whether an ancestor reservation sits on each edge.
 #[derive(Clone, Copy)]
@@ -123,6 +121,8 @@ impl Track {
     }
 }
 
+/// Walk `slot`'s ancestors once to compute the incoming area, `band_reaches`,
+/// reservation provenance (`bar`), and, under [`Pass::Drawable`], reach stops
 /// across ancestor scrollers (D9, D11, D12, D13).
 pub(super) fn walk(
     arena: &NodeArena,
