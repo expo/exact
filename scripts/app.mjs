@@ -276,9 +276,8 @@ export function markWorlds(html, names) {
   return names.length ? html.replace(/<html\b/, `<html data-exact-worlds="${value}"`) : html;
 }
 
-/** The path of the web's sign-in callback page on the app's origin: `host.web.authCallback`, else Exact's own. */
-export const WEB_AUTH_CALLBACK = '/.exact/auth/callback';
-export const authCallbackPath = (manifest) => manifest?.host?.web?.authCallback ?? WEB_AUTH_CALLBACK;
+/** Whether `path` is a `host.web.authCallback` app.schema.json admits, for a server reading one from a build's routes.json. */
+export const authCallbackValid = (path) => typeof path === 'string' && new RegExp(schema().properties.host.properties.web.properties.authCallback.pattern).test(path);
 
 /** The AT Protocol client-metadata documents an app with auth sessions
  * serves beside its callback page (LLP 1069.006 D6; after review, item 3):
@@ -558,8 +557,8 @@ export { moduleDirectory } from './launch-modules.mjs';
 import { webManifestAtBase, webCspProblems, webHeadProblems } from './web-head.mjs';
 import { appIconProblems, launchImageProblems, missingMediaArtwork, mediaArtworkProblems, publishedIcons } from './app-icons.mjs';
 import { claimVariant, resolveVariant, selectedVariant, variantProblems } from './variants.mjs';
-import { REMOVED_DOMAINS, appleLinkDomains, androidLinkFilters, linkProblems, protocolHandlerProblems, isWebScheme, rawAppleDomains } from './links.mjs';
-export { DOCUMENT_UTIS, isWebScheme, ownDocumentType };
+import { REMOVED_DOMAINS, WEB_AUTH_CALLBACK, appleLinkDomains, callbackRoute, authCallbackPath, androidLinkFilters, linkProblems, protocolHandlerProblems, isWebScheme, rawAppleDomains } from './links.mjs';
+export { DOCUMENT_UTIS, WEB_AUTH_CALLBACK, callbackRoute, isWebScheme, ownDocumentType };
 
 /** The W3C keys of `app.json`, as the web builds write `manifest.json`
  * (LLP 1030 D2/D10; 1030.000 D7). A browser opens files only, so

@@ -10,13 +10,24 @@ import { withBase } from '../host/web-js/route-pattern.js';
 
 export const EXACT_PATHS = '/.exact/';
 
-/** A web popup return must stay in the browser, including its percent-encoded spellings. */
-export const webAuthCallback = (url) => url.protocol === 'https:' && decodeURIComponent(url.pathname).endsWith(`${EXACT_PATHS}auth/callback`);
+/** The path of the web's sign-in callback page on the app's origin: `host.web.authCallback`, else Exact's own. */
+export const WEB_AUTH_CALLBACK = `${EXACT_PATHS}auth/callback`;
+export const authCallbackPath = (manifest) => manifest?.host?.web?.authCallback ?? WEB_AUTH_CALLBACK;
+/** Whether `route` is the callback page at `callback` or its script beside it. */
+export const callbackRoute = (route, callback) => route === callback || route === `${callback}.js`;
+
+/** A web popup return must stay in the browser, including its percent-encoded spellings: Exact's path, and on
+ * `app.origin` the manifest's `host.web.authCallback`, which a deployed web app grants as its `auth.callback`. */
+export const webAuthCallback = (url, manifest) => {
+  if (url.protocol !== 'https:') return false;
+  const path = decodeURIComponent(url.pathname), own = manifest?.app?.origin && claimedOrigin(manifest.app.origin).origin;
+  return path.endsWith(WEB_AUTH_CALLBACK) || (!!own && url.origin === own && path === authCallbackPath(manifest));
+};
 
 /** The callbacks Android registers: private schemes and native HTTPS endpoints, without HTTP loopback or web popup returns. */
-export const androidAuthCallbacks = (callbacks) => [...new Set(callbacks.filter(callback => {
+export const androidAuthCallbacks = (callbacks, manifest) => [...new Set(callbacks.filter(callback => {
   const url = new URL(callback);
-  return url.protocol !== 'http:' && !webAuthCallback(url);
+  return url.protocol !== 'http:' && !webAuthCallback(url, manifest);
 }))];
 
 /** `text` as an origin a claim may name, or why it cannot be one. The URL Standard's parser serializes it: the host
@@ -330,7 +341,7 @@ export function unclaimedNote(manifest, host) {
  * release. Each is said when the app signs in (`signsIn`), the case the exclusions are for. */
 export function androidLinkNotes(manifest, filters, { signsIn = false, callbacks = [] } = {}) {
   const minimum = Number(manifest.host?.android?.minimumOS ?? '12'), notes = [];
-  const returns = androidAuthCallbacks(callbacks).map(c => new URL(c)).filter(url => url.protocol === 'https:');
+  const returns = androidAuthCallbacks(callbacks, manifest).map(c => new URL(c)).filter(url => url.protocol === 'https:');
   const hosts = [...new Set([...filters.map(f => f.host), ...returns.map(url => url.hostname)])];
   if (hosts.length > 1 && minimum < 12) notes.push(`App Links: below Android 12 one unverified host of ${hosts.join(', ')} leaves all of them unverified`);
   const paths = (key) => filters.flatMap((f) => f[key].map((p) => `${f.host}${p}`)), excluded = paths('exclude'), claimed = paths('claimed');

@@ -1314,7 +1314,7 @@ for(;;){
       }
       body += client(seq, logicRevision, { numbered: !!found.id && found.id === publishedGeneration && !/^\/(assets|deck)\//.test(found.route) });
     }
-    sendDevBody(req, res, found.route, body, { 'content-type': found.callback && !found.route.endsWith('.js') ? 'text/html' : webContentType(found.route), ...(found.callback ? authCallbackHeaders : {}) }, sendStaticBody, found.status);
+    sendDevBody(req, res, found.route, body, { 'content-type': webContentType(found.route, found.callback), ...(found.callback ? authCallbackHeaders : {}) }, sendStaticBody, found.status);
   });
   // The attach channel's driver (dev-attach.mjs); an upgrade to anything else is closed, as with no listener.
   server.on('upgrade', (req, socket, head) => { if (!attach.upgrade(req, socket, head)) socket.destroy(); });

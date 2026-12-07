@@ -15,6 +15,22 @@ const notes = { name: 'Notes', app: { id: 'com.example.notes', name: 'Notes', or
   handle_links: 'preferred', scope_extensions: [{ type: 'origin', origin: 'https://share.example' }], host: { ios: { team: 'TEAM' }, android: { certificates: [CERT] } } };
 const appOf = (manifest) => ({ manifest, id: manifest.app.id, origin: manifest.app.origin ?? null });
 
+// The app's host.web.authCallback is the web popup's return: association files for it let an installed app claim it.
+test("the app's configured web callback publishes no association, as Exact's own does not", () => {
+  const app = appOf({ ...notes, handle_links: 'auto', scope_extensions: [], host: { ...notes.host, web: { authCallback: '/oauth/callback' } } });
+  const options = { callbacks: ['https://notes.example/oauth/callback'] };
+  assert.equal(appleAssociation(app, options), null);
+  assert.deepEqual(androidStatements(app, options), []);
+  assert.deepEqual(elsewhereFiles(app, options), []);
+  const old = { ...app.manifest, host: { ...app.manifest.host, android: { minimumOS: '11' } } };
+  assert.deepEqual(androidLinkNotes(old, [{ host: 'other.example', exclude: [], claimed: [] }], options), []);
+  const root = mkdtempSync(resolve(tmpdir(), 'exact-auth-links-'));
+  try {
+    assert.deepEqual(writeLinkFiles(root, app, options), []);
+    assert.equal(existsSync(resolve(root, '.well-known')), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('https auth callbacks publish credentials and verified returns without claiming navigation', () => {
   const app = appOf({ ...notes, handle_links: 'auto', scope_extensions: [] });
   const callbacks = ['https://notes.example/cb', 'https://auth.example/cb', 'app.test:/cb'];

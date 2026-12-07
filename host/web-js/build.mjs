@@ -3,7 +3,8 @@ import { asyncContext, bundleOptions, lowered, webImplementations } from '../../
 import { webPackageEntries } from '../../js/bake/src/package-config.mjs';
 import { buildPageFiles, renderEntryPages, writeCrawlerFiles } from '../web/crawl.mjs';
 import { launchModules, moduleRoster } from '../../scripts/launch-modules.mjs';
-import { WEB_AUTH_CALLBACK, authCallbackPath, cargoEnvironment, checkModuleRoster, hatchWords, injectedProfiles, moduleDirectory, readManifest, resolveApp, webAppManifest, webToolchainEnv } from '../../scripts/app.mjs';
+import { WEB_AUTH_CALLBACK, authCallbackPath } from '../../scripts/links.mjs';
+import { cargoEnvironment, checkModuleRoster, hatchWords, injectedProfiles, moduleDirectory, readManifest, resolveApp, webAppManifest, webToolchainEnv } from '../../scripts/app.mjs';
 import { webRendererHost, rustDataOf } from '../../scripts/app-shells.mjs';
 import { namesApp } from '../../scripts/variants.mjs';
 import { webIconLinks, webThemeColors } from '../../scripts/app-icons.mjs';
@@ -768,7 +769,9 @@ for (const f of ['navigation.js', 'names.js']) {
 writeFileSync(resolve(gen, 'agent.js'), localImports(readFileSync(resolve(gen, 'agent.js'), 'utf8').replace("from './names.js'", "from './agent-names.js'").replace("from './navigation.js'", "from './agent-navigation.js'")));
 if (siteBase !== '/' && auth) throw new Error('host.web.base: auth callbacks currently require /; remove the base or use an app without auth.session, auth.apple or auth.google');
 const authCallback = authCallbackPath(manifest);
-// The callback page is a file at its path, which a server answers before any route: a route there would never be drawn.
+// The callback page is a file at its path, which a server answers before any route: a route there would never be
+// drawn, and one under it would need the file to be a directory. A parameter's page made at build is a file the
+// tree check (below) finds.
 if (authCallback !== WEB_AUTH_CALLBACK) {
   if (siteBase !== '/') throw new Error('host.web.authCallback: a callback path requires a root host.web.base');
   const { matchPattern, canonical } = await import('./route-pattern.js');
@@ -776,6 +779,12 @@ if (authCallback !== WEB_AUTH_CALLBACK) {
     const at = matchPattern(planRoutes, canonical(path));
     if (at >= 0) throw new Error(`host.web.authCallback: route ${planRoutes[at].name} ("${planRoutes[at].pattern}") matches ${path}, where the build writes the sign-in callback page; choose a path no route matches`);
   }
+  const page = authCallback.slice(1).split('/');
+  const under = planRoutes.find(r => {
+    const route = canonical(r.pattern).slice(1).split('/');
+    return !r.notfound && route.length > page.length && page.every((s, k) => route[k] === s);
+  });
+  if (under) throw new Error(`host.web.authCallback: route ${under.name} ("${under.pattern}") lies under ${authCallback}, which the build writes as the sign-in callback page's file; choose a path no route lies under`);
 }
 // A page whose modules never spell `exactStream` is built without the stream reader (LLP 1047.003 D5): its fetch
 // refuses the option by name, and `opener` loads no chunk. An upload is a stream (`exactUploadProgress`, LLP 1016.000
@@ -1306,14 +1315,8 @@ if (production && !planPath) {
     writeFileSync(resolve(out, 'exact.json'), JSON.stringify(envelope) + '\n');
   }
 }
-// The web's auth callback page (host/web/build.mjs does the same for the wasm target).
+// The web's auth callback page's client metadata (the page itself is written last, below).
 if (auth) {
-  // The page loads its script beside it by its own name: `./callback.js` at Exact's path.
-  const page = readFileSync(resolve(root, 'host/web/auth-callback.html'), 'utf8');
-  if (!page.includes('<script src="./callback.js">')) throw new Error('host/web/auth-callback.html: build.mjs names its script, which it no longer loads');
-  mkdirSync(dirname(resolve(out, authCallback.slice(1))), { recursive: true });
-  writeFileSync(resolve(out, authCallback.slice(1)), page.replace('./callback.js', `./${basename(authCallback)}.js`));
-  writeFileSync(resolve(out, `${authCallback.slice(1)}.js`), hostCopy('host/web/auth-callback.js'));
   const { authClientMetadata } = await import('../../scripts/app.mjs');
   const callbacks = tsGrantSet.entries.map(([, source]) => source).filter(l => l.startsWith('auth.callback ')).map(l => trimGrant(l.slice(14)));
   const docs = authClientMetadata({ origin: manifest.app?.origin ?? null, displayName: manifest.app?.name ?? manifest.name, manifest }, callbacks);
@@ -1450,6 +1453,24 @@ const lost = !unused.size || how === 'none' ? [] : readdirSync(out, { recursive:
   return cut.length ? [`error: ${relative(out, path)} has ${cut.join(', ')}, which the sheet's rules were left out for (host/web-js/writers.mjs)`] : [];
 });
 if (lost.length) { for (const line of lost) console.error(line); process.exit(1); }
+// The web's auth callback page (host/web/build.mjs does the same for the wasm target), after every other file, so a
+// moved one is checked against the whole tree: it may neither replace a file or directory nor lie under a file.
+if (auth) {
+  // The page loads its script beside it by its own name: `./callback.js` at Exact's path.
+  const page = readFileSync(resolve(root, 'host/web/auth-callback.html'), 'utf8');
+  if (!page.includes('<script src="./callback.js">')) throw new Error('host/web/auth-callback.html: build.mjs names its script, which it no longer loads');
+  if (authCallback !== WEB_AUTH_CALLBACK) for (const path of [authCallback, `${authCallback}.js`]) {
+    const parts = path.slice(1).split('/');
+    const clash = parts.map((_, k) => parts.slice(0, k + 1).join('/')).find((at, k) => {
+      const found = statSync(resolve(out, at), { throwIfNoEntry: false });
+      return found && (k === parts.length - 1 || !found.isDirectory());
+    });
+    if (clash) throw new Error(`host.web.authCallback: the build writes /${clash}, so the sign-in callback page's ${path} cannot be written; choose a path outside the build's files`);
+  }
+  mkdirSync(dirname(resolve(out, authCallback.slice(1))), { recursive: true });
+  writeFileSync(resolve(out, authCallback.slice(1)), page.replace('./callback.js', `./${basename(authCallback)}.js`));
+  writeFileSync(resolve(out, `${authCallback.slice(1)}.js`), hostCopy('host/web/auth-callback.js'));
+}
 const builtBytes = statSync(resolve(out, contentFiles['app.js'])).size;
 console.log(`${out}: ${contentFiles['app.js']} ${builtBytes} B, built`);
 const large = sizeWarning(contentFiles['app.js'], builtBytes, planCosts); if (large) console.error(large);

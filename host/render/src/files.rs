@@ -167,13 +167,35 @@ pub(crate) fn named_stage(path: &str, tag: &str) -> bool {
 pub(crate) const AUTH_CALLBACK: &str = "/.exact/auth/callback";
 
 /// The path of the build's auth callback page: `routes.json` `authCallback`
-/// (app.json's `host.web.authCallback`), else [`AUTH_CALLBACK`].
+/// (app.json's `host.web.authCallback`) where it is one the schema admits,
+/// else [`AUTH_CALLBACK`].
 pub(crate) fn auth_callback(dist: &Path) -> String {
     std::fs::read(dist.join("routes.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|table| Some(table.get("authCallback")?.as_str()?.to_owned()))
+        .filter(|path| auth_callback_valid(path))
         .unwrap_or_else(|| AUTH_CALLBACK.into())
+}
+
+/// scripts/app.schema.json's `host.web.authCallback` pattern: `/`-led
+/// segments of dot-separated URL-safe words, the last without a dot, outside
+/// Exact's own trees.
+fn auth_callback_valid(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let segments: Vec<&str> = rest.split('/').collect();
+    let word = |w: &str| {
+        !w.is_empty()
+            && w.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'~' | b'-'))
+    };
+    !matches!(
+        segments[0],
+        "assets" | "deck" | ".exact" | "__dev" | "__exact"
+    ) && segments.iter().all(|s| s.split('.').all(word))
+        && segments.last().is_some_and(|s| word(s))
 }
 
 /// A public file inside `dist`. HTML is rendered, except under `/.exact/`,
@@ -421,5 +443,32 @@ mod tests {
                 .1,
             "application/octet-stream"
         );
+        // A path the schema refuses names no callback: Exact's own stays.
+        for bad in [
+            "oauth/return",
+            "/oauth/return/",
+            "/oauth//return",
+            "/oauth/../return",
+            "/oauth/return.html",
+            "/index.html",
+            "/assets",
+            "/deck/return",
+            "/__dev/inspect",
+            "/__exact",
+            "/.exact/return",
+        ] {
+            std::fs::write(
+                dist.join("routes.json"),
+                format!(r#"{{"routes":[],"authCallback":{bad:?}}}"#),
+            )
+            .unwrap();
+            assert_eq!(auth_callback(&dist), AUTH_CALLBACK, "{bad}");
+        }
+        std::fs::write(
+            dist.join("routes.json"),
+            r#"{"routes":[],"authCallback":"/v1.2/oauth"}"#,
+        )
+        .unwrap();
+        assert_eq!(auth_callback(&dist), "/v1.2/oauth");
     }
 }
