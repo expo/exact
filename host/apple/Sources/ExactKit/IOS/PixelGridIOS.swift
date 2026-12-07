@@ -219,7 +219,7 @@ extension Presenter {
         if v.boxExtension != nil { v.placeExtension() }
         if let w = v.web, w.frame != v.bounds { w.frame = v.bounds }
         if v.reach != .zero || reached != nil { v.fitArrangement() }
-        if v.scroll != nil || v.extras?.nativeScrollView != nil { v.fitScroll() }
+        if v.scroll != nil { if applying { scrollFitOwed.insert(v.id) } else { v.fitScroll() } }
         v.applyTransform()
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
         menus.framed(v)
