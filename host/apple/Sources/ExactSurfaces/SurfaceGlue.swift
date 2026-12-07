@@ -14,6 +14,32 @@ extension CanvasesHost {
         entries.values.contains { $0.controls.values.contains { $0.node == node } }
     }
 
+    /// Whether a pointer-owned (non-keyboard, non-assistive) surface control is held on `canvas`.
+    func hasPointerControls(on canvas: UInt32) -> Bool {
+        entries[canvas]?.controls.keys.contains { $0 < NodeView.assistiveContact } == true
+    }
+
+    /// Cancel controls and deliver blur directly even if the canvas has already left its window.
+    func blurSurface(of view: NodeView) {
+        guard let e = entries[view.id] else { return }
+        cancelControls(e)
+        if e.id != 0, e.wantsInput, let m = e.module {
+            _ = input(e, m, ["t": "blur"])
+        }
+    }
+
+    /// Synchronously settle pending canvas blurs once another node takes focus,
+    /// and blur any enclosing canvas when one of its own editors takes focus.
+    func reconcileFocus(focused node: NodeView?) {
+        if let node, node.blursEnclosingCanvas, let canvas = node.inputCanvas,
+           let input = canvas.canvasInput as? CanvasInputHost {
+            input.blur()
+        }
+        for e in entries.values {
+            (e.view.canvasInput as? CanvasInputHost)?.reconcileBlurIfPending()
+        }
+    }
+
     /// Cancel every contact `node` holds on a surface.
     func cancelControls(of node: UInt32) {
         for e in entries.values {
@@ -32,6 +58,7 @@ extension CanvasesHost {
         if phase == "down" {
             guard let name = node.props["action"], !node.disabled, !node.inert, let canvas = node.inputCanvas, let e = live(canvas.id) else { return false }
             if e.controls[contact] != nil { return true }
+            (canvas.canvasInput as? CanvasInputHost)?.reconcileBlurIfPending()
             if contact != NodeView.assistiveContact { _ = node.focusSurfacePointer() }
             e.controls[contact] = SurfaceControl(node:node.id, name:name, offset:node.convert(.zero, to:canvas), position:point)
             entry = e
@@ -120,4 +147,30 @@ extension CanvasesHost {
         return reply
     }
     #endif
+}
+
+extension CanvasInputHost {
+    func focused() {
+        blurPending = false
+        CanvasPads.opened?.resync()
+    }
+    /// Reconcile pads and blur once responders settle: UIKit and AppKit resign
+    /// the old responder before its successor takes over, so moving focus between
+    /// a canvas and its own controls keeps active touches, keys and controls.
+    func focusLeft() {
+        CanvasPads.opened?.reconcile()
+        guard !blurPending else { return }
+        blurPending = true
+        DispatchQueue.main.async { [weak self] in self?.reconcileBlurIfPending() }
+    }
+    func reconcileBlurIfPending() {
+        guard blurPending else { return }
+        blurPending = false
+        guard view?.canvasInput === self else { return }
+        if shouldBlur { blur() }
+    }
+    var hasPointerControls: Bool {
+        guard let view, let host = view.canvases as? CanvasesHost else { return false }
+        return host.hasPointerControls(on: view.id)
+    }
 }

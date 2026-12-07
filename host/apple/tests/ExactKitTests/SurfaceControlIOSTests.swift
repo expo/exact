@@ -286,7 +286,6 @@ final class SurfaceControlIOSTests: XCTestCase {
         move.touchesBegan([stick], with: nil)
         stick.point.y -= 10
         move.touchesMoved([stick], with: nil)
-        // A second finger touches the canvas (or an overlay focuses it), then taps Jump.
         canvas.touchesBegan([miss], with: nil)
         canvas.touchesEnded([miss], with: nil)
         XCTAssertTrue(canvas.isFirstResponder)
@@ -339,6 +338,76 @@ final class SurfaceControlIOSTests: XCTestCase {
         XCTAssertTrue(innerField.becomeFirstResponder())
         waitForMainQueue()
         XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "focusing an editable input inside the canvas blurs")
+        withExtendedLifetime(window) {}
+    }
+
+    func testHeldPointerControlSurvivesExternalEditorAndKeyboardControlBlurs() throws {
+        let (s, canvas, jump) = SurfaceControlTests().fixture(); defer { s.destroy() }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 260))
+        s.presenter.viewport.frame = window.bounds
+        s.presenter.root.frame = window.bounds
+        window.addSubview(s.presenter.viewport); window.makeKeyAndVisible()
+        let externalButton = NodeView(id: 102, kind: "button", presenter: s.presenter)
+        externalButton.frame = CGRect(x: 0, y: 210, width: 80, height: 40)
+        s.presenter.root.addSubview(externalButton); s.presenter.views[102] = externalButton
+        let externalInput = NodeView(id: 103, kind: "input", presenter: s.presenter)
+        externalInput.frame = CGRect(x: 90, y: 210, width: 100, height: 34)
+        s.presenter.root.addSubview(externalInput); s.presenter.views[103] = externalInput
+        let externalField = try XCTUnwrap(externalInput.field)
+
+        let hold = CanvasTouch(CGPoint(x: 40, y: 40), on: jump)
+        controlEvents = []
+        jump.touchesBegan([hold], with: nil)
+        XCTAssertTrue(externalField.becomeFirstResponder())
+        waitForMainQueue()
+        hold.point.x += 10
+        jump.touchesMoved([hold], with: nil)
+        jump.touchesEnded([hold], with: nil)
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "an editor outside the canvas keeps a held pointer control")
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "control" }.compactMap { $0["phase"] as? String }, ["down", "move", "up"])
+
+        XCTAssertTrue(jump.becomeFirstResponder())
+        controlEvents = []
+        let space = Press()
+        jump.pressesBegan([space], with: nil)
+        XCTAssertTrue(externalButton.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "control" && $0["phase"] as? String == "cancel" })
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "a keyboard-held control does not suppress blur on external focus")
+        withExtendedLifetime(window) {}
+    }
+
+    func testSameTurnInnerEditorRoundTripAndNestedCanvasBlur() throws {
+        let (s, canvas, _) = SurfaceControlTests().fixture(); defer { s.destroy() }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        s.presenter.viewport.frame = window.bounds
+        s.presenter.root.frame = window.bounds
+        window.addSubview(s.presenter.viewport); window.makeKeyAndVisible()
+        let innerInput = NodeView(id: 102, kind: "input", presenter: s.presenter)
+        innerInput.frame = CGRect(x: 110, y: 110, width: 80, height: 34)
+        canvas.addSubview(innerInput); s.presenter.views[102] = innerInput
+        let innerField = try XCTUnwrap(innerInput.field)
+
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        controlEvents = []
+        XCTAssertTrue(innerField.becomeFirstResponder())
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "returning to the canvas in the same turn must not erase an inner editor blur")
+
+        let nested = NodeView(id: 200, kind: "canvas", presenter: s.presenter)
+        nested.frame = CGRect(x: 10, y: 110, width: 80, height: 80)
+        canvas.addSubview(nested); s.presenter.views[200] = nested
+        let entry = CanvasesHost.Entry(view: nested, name: "nested", values: Data("[]".utf8))
+        entry.id = 2; entry.wantsInput = true; entry.module = s.surfaceHost.modules[""]
+        s.surfaceHost.entries[200] = entry
+        nested.canvasInput = CanvasInputHost(view: nested)
+
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        controlEvents = []
+        XCTAssertTrue(nested.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "focusing a nested input canvas blurs the enclosing canvas")
         withExtendedLifetime(window) {}
     }
 }

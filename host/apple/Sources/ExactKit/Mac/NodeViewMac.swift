@@ -402,7 +402,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
     package override func flagsChanged(with event: NSEvent) {
         guard !inert else { return }
-        if canvasInput?.flags(event) != true { super.flagsChanged(with: event) }
+        if inputCanvas?.canvasInput?.flags(event) != true { super.flagsChanged(with: event) }
     }
     /// ⌘A while this node's field is being edited. The Edit menu is the
     /// usual path; this catches it when that item is disabled (a secure

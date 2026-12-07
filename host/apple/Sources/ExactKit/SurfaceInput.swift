@@ -52,6 +52,10 @@ extension NodeView {
         return nil
     }
     package var isSurfaceControl: Bool { props["action"] != nil && inputCanvas != nil }
+    /// A text or value editor whose focus belongs to form entry rather than its enclosing canvas.
+    package var blursEnclosingCanvas: Bool {
+        field != nil || textArea != nil || (kind == "control" && (props["type"] == "select" || ControlKinds.dates.contains(props["type"] ?? "")))
+    }
     /// The contact of a control pressed without a pointer, by a declared
     /// shortcut, as the web's assistive click (gpu-glue.js): it moves no
     /// focus, so a focused world keeps its keyboard and held keys.

@@ -611,6 +611,67 @@ final class SurfaceControlTests: XCTestCase {
         XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "focusing an editor inside the canvas blurs")
         withExtendedLifetime(window) {}
     }
+    func testMacModifierReleaseOnSurfaceControlAndFocusBoundaries() throws {
+        let (s, canvas, jump) = fixture(); defer { s.destroy() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 220), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = s.presenter.viewport
+        let external = NodeView(id: 102, kind: "button", presenter: s.presenter)
+        external.frame = NSRect(x: 210, y: 0, width: 80, height: 40)
+        s.presenter.root.addSubview(external); s.presenter.views[102] = external
+        let externalEditor = NSTextView(frame: NSRect(x: 210, y: 60, width: 80, height: 40))
+        s.presenter.root.addSubview(externalEditor)
+        let innerInput = NodeView(id: 103, kind: "input", presenter: s.presenter)
+        innerInput.frame = NSRect(x: 110, y: 110, width: 80, height: 30)
+        canvas.addSubview(innerInput); s.presenter.views[103] = innerInput
+        let innerField = try XCTUnwrap(innerInput.field)
+        let embeddedButton = NSButton(title: "Raw", target: nil, action: nil)
+        embeddedButton.frame = NSRect(x: 110, y: 10, width: 60, height: 30)
+        canvas.addSubview(embeddedButton)
+
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        controlEvents = []
+        let shiftDown = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [.shift, NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICELSHIFTKEYMASK))], timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)!
+        let shiftUp = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [], timestamp: 2, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)!
+        window.sendEvent(shiftDown)
+        XCTAssertTrue(jump.control("down", id: 1, point: CGPoint(x: 10, y: 10)))
+        XCTAssertTrue(window.firstResponder === jump)
+        XCTAssertTrue(jump.control("up", id: 1, point: CGPoint(x: 10, y: 10)))
+        window.sendEvent(shiftUp)
+        waitForMainQueue()
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" })
+        let shiftEdges = controlEvents.filter { $0["t"] as? String == "key" && $0["code"] as? String == "ShiftLeft" }
+            .compactMap { $0["down"] as? Bool }
+        XCTAssertEqual(shiftEdges, [true, false], "Shift release reaches the canvas through a focused surface control")
+
+        controlEvents = []
+        XCTAssertTrue(jump.controlKey("Space", down: true))
+        XCTAssertTrue(window.makeFirstResponder(external))
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "control" && $0["phase"] as? String == "cancel" })
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "a keyboard-held control does not suppress external blur")
+
+        XCTAssertTrue(window.makeFirstResponder(jump))
+        controlEvents = []
+        XCTAssertTrue(jump.control("down", id: 5, point: CGPoint(x: 10, y: 10)))
+        XCTAssertTrue(window.makeFirstResponder(externalEditor))
+        waitForMainQueue()
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "an editor outside the canvas keeps a held pointer control")
+        XCTAssertTrue(jump.control("up", id: 5, point: CGPoint(x: 10, y: 10)))
+
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        controlEvents = []
+        XCTAssertTrue(window.makeFirstResponder(innerField))
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "same-turn return from an inner editor still blurs")
+
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        controlEvents = []
+        XCTAssertTrue(window.makeFirstResponder(embeddedButton))
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "an embedded non-node NSButton does not count as canvas focus")
+        withExtendedLifetime(window) {}
+    }
     #else
     func testAgentHoldDoesNotInjectMoveUntilPositionChanges() {
         let (s,_,button) = fixture(); defer { s.destroy() }

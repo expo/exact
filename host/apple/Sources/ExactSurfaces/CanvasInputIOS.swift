@@ -31,46 +31,33 @@ final class CanvasInputHost {
     }
     /// Whether this canvas hears the pads: once its world reads them.
     private(set) var padsOpened = false
-    private var blurPending = false
+    var blurPending = false
     func openPads() {
         guard !padsOpened else { return }
         padsOpened = true
         CanvasPads.open().add(self)
     }
-    /// The pads follow the focus here (`CanvasPads.resync`).
-    func focused() {
-        blurPending = false
-        CanvasPads.opened?.resync()
-    }
-    /// Reconcile pads and blur once responders settle: UIKit resigns the old
-    /// responder before its successor takes over, so moving focus between a
-    /// canvas and its own controls keeps active touches, keys and controls.
-    func focusLeft() {
-        CanvasPads.opened?.reconcile()
-        guard !blurPending else { return }
-        blurPending = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.blurPending, self.view?.canvasInput === self else { return }
-            self.blurPending = false
-            if self.isEditing || (!self.hasCanvasFocus && !self.hasHeldControls) {
-                self.blur()
-            }
-        }
-    }
     /// Pads go to the canvas holding the focus, as keys do.
     var padFocus: Bool { hasCanvasFocus }
-    private var hasCanvasFocus: Bool {
+    var hasCanvasFocus: Bool {
+        guard let view, view.window != nil, let focused = view.presenter?.focusedNode else { return false }
+        return focused.isFirstResponder && !focused.blursEnclosingCanvas && focused.inputCanvas === view
+    }
+    private var hasEditableChildFocus: Bool {
         guard let view, view.window != nil else { return false }
-        return Self.hasNonEditableFocus(view)
+        if let focused = view.presenter?.focusedNode {
+            return focused.blursEnclosingCanvas && focused.inputCanvas === view
+        }
+        guard let responder = Self.firstResponder(in: view) else { return false }
+        return (responder is UITextField || responder is UITextView) && NodeView.innermost(responder)?.inputCanvas === view
     }
-    private var isEditing: Bool {
+    var shouldBlur: Bool {
         guard let view else { return false }
-        if view.presenter?.editing != nil { return true }
-        return view.window.map(Self.hasEditableFocus) ?? false
-    }
-    private var hasHeldControls: Bool {
-        guard let view, let host = view.canvases as? CanvasesHost, let entry = host.entries[view.id] else { return false }
-        return !entry.controls.isEmpty
+        #if os(iOS)
+        if view.presenter?.keyboardPrompt != nil { return true }
+        #endif
+        if view.window == nil || hasEditableChildFocus { return true }
+        return !hasCanvasFocus && !hasPointerControls
     }
     private func focusIfUnheld() {
         guard let v = view, let window = v.window, !CanvasInputHost.hasFocus(window) else { return }
@@ -150,31 +137,27 @@ final class CanvasInputHost {
         let p = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         view.canvases?.input(view, ["t": "pointer", "phase": phase, "id": 1, "x": p.x, "y": p.y, "dx": dx, "dy": dy, "kind": "mouse", "buttons": mouseButtons])
     }
-    private static func isEditableView(_ view: UIView) -> Bool {
-        view is UITextField || (view as? UITextView)?.isEditable == true
+    private static func firstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        for child in view.subviews {
+            if let found = firstResponder(in: child) { return found }
+        }
+        return nil
     }
-    private static func hasFocus(_ view: UIView) -> Bool { view.isFirstResponder || view.subviews.contains(where: hasFocus) }
-    private static func hasNonEditableFocus(_ view: UIView) -> Bool {
-        if isEditableView(view) { return false }
-        if view.isFirstResponder { return true }
-        return view.subviews.contains(where: hasNonEditableFocus)
-    }
-    private static func hasEditableFocus(_ view: UIView) -> Bool {
-        if isEditableView(view) { return hasFocus(view) }
-        return view.subviews.contains(where: hasEditableFocus)
-    }
+    private static func hasFocus(_ view: UIView) -> Bool { firstResponder(in: view) != nil }
     func blur() {
         blurPending = false
         unlock()
         touches.removeAll(); samples.removeAll(); keys.removeAll()
         if let view {
-            if let c=view.canvases as? CanvasesHost, let e=c.entries[view.id] {c.cancelControls(e)}
-            view.canvases?.input(view, ["t": "blur"])
+            if let c = view.canvases as? CanvasesHost { c.blurSurface(of: view) }
+            else { _ = view.canvases?.input(view, ["t": "blur"]) }
         }
         CanvasPads.opened?.blurred(self)
     }
     func touches(_ values: Set<UITouch>, phase: String, source: NodeView, event: UIEvent? = nil) -> Bool {
         guard let view, phase != "down" || (!view.disabled && !view.inert) else { return false }
+        if phase == "down" { reconcileBlurIfPending() }
         var sent = false
         for touch in values where touch.view === source || source.isSurfaceControl {
             let token = ObjectIdentifier(touch)
