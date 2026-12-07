@@ -63,6 +63,7 @@ fn ec(state: &mut HostState, op: u32, a: &str, data: &[u8]) -> Result<String, St
         | DataError::DeferredAtBake { message: m, .. }
         | DataError::Overrun(m)
         | DataError::Failed(_, m, _) => m,
+        DataError::Pending { due_ms } => format!("answer source is due at {due_ms} ms"),
     };
     let scratch = Store::new("", []);
     let store_ptr = state.store;

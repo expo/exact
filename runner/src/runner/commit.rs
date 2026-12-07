@@ -1300,6 +1300,7 @@ impl<D: DataSource> Runner<D> {
                 })
             }),
             reask_at: None,
+            fixture: false,
             kept: None,
             launch,
             reasks: 0,

@@ -121,6 +121,9 @@ pub struct Fault {
     pub method: Option<String>,
     /// Delay before this fixture answers, in milliseconds on the session clock.
     pub after_ms: u32,
+    /// A delayed `answer source` fixture's due time: set by the first ask that
+    /// finds it pending, so every ask until then waits on the same time.
+    pub answer_due_ms: Option<u64>,
     /// The count given at arming, if any.
     pub times: Option<u32>,
     /// What is left of it.
@@ -145,6 +148,10 @@ pub struct Fault {
 pub(crate) enum SourceFault {
     Fail(String),
     Answer(serde_json::Value),
+    /// A delayed answer not yet due; the ask waits until then.
+    Pending {
+        due_ms: f64,
+    },
 }
 
 fn response_json(response: &Response, after_ms: u32) -> serde_json::Value {
@@ -252,7 +259,11 @@ fn table_spec(entries: &[Fault]) -> String {
                 r#"{"holdSource":true}"#.to_string()
             } else if f.family == FaultFamily::Source {
                 if let Some(answer) = &f.source_value {
-                    serde_json::json!({ "source": true, "answer": answer }).to_string()
+                    let mut payload = serde_json::json!({ "source": true, "answer": answer });
+                    if f.after_ms != 0 {
+                        payload["afterMs"] = f.after_ms.into();
+                    }
+                    payload.to_string()
                 } else {
                     match &f.message {
                         Some(msg) => {
@@ -486,10 +497,17 @@ impl Faults {
                 }
                 Some(v) if v.get("source") == Some(&serde_json::Value::Bool(true)) => {
                     if let Some(answer) = v.get("answer") {
+                        let after_ms = match v.get("afterMs") {
+                            None => 0,
+                            Some(n) => n
+                                .as_u64()
+                                .and_then(|n| u32::try_from(n).ok())
+                                .ok_or("answer source: invalid delay in milliseconds")?,
+                        };
                         (
                             FaultFamily::Source,
                             None,
-                            0,
+                            after_ms,
                             None,
                             None,
                             Some(answer.clone()),
@@ -584,6 +602,7 @@ impl Faults {
                 prefix: prefix.to_string(),
                 method,
                 after_ms,
+                answer_due_ms: None,
                 times,
                 left,
                 hits,
@@ -637,6 +656,7 @@ impl Faults {
             prefix: prefix.to_string(),
             method: None,
             after_ms: 0,
+            answer_due_ms: None,
             times,
             left: times,
             hits: 0,
@@ -692,6 +712,7 @@ impl Faults {
             armed: true,
             method,
             after_ms,
+            answer_due_ms: None,
             response: Some(Arc::new(response)),
             stream: None,
             message: None,
@@ -733,6 +754,7 @@ impl Faults {
             prefix: prefix.into(),
             method: method.clone(),
             after_ms: 0,
+            answer_due_ms: None,
             times: None,
             left: None,
             hits: 0,
@@ -768,6 +790,7 @@ impl Faults {
             prefix: prefix.into(),
             method: method.clone(),
             after_ms: 0,
+            answer_due_ms: None,
             times: None,
             left: None,
             hits: 0,
@@ -899,6 +922,7 @@ impl Faults {
             prefix: source.to_string(),
             method: None,
             after_ms: 0,
+            answer_due_ms: None,
             times,
             left: times,
             hits: 0,
@@ -922,6 +946,7 @@ impl Faults {
         &self,
         source: &str,
         value: serde_json::Value,
+        after_ms: u32,
     ) -> Result<(), String> {
         if source.is_empty() || source.contains(['\t', '\r', '\n']) {
             return Err("answer source needs a source name without tabs or newlines".into());
@@ -933,7 +958,8 @@ impl Faults {
             family: FaultFamily::Source,
             prefix: source.to_string(),
             method: None,
-            after_ms: 0,
+            after_ms,
+            answer_due_ms: None,
             times: None,
             left: None,
             hits: 0,
@@ -1020,7 +1046,15 @@ impl Faults {
 
     /// Consume a live source-boundary fault or scripted answer for `source`.
     /// When `answers_only` is true, `fail source` entries are ignored (reserved sources).
-    pub(crate) fn take_source(&self, source: &str, answers_only: bool) -> Option<SourceFault> {
+    /// `now_ms` is the asking resource's time: a delayed answer not yet due
+    /// returns `SourceFault::Pending` instead of answering. A send (`None`)
+    /// answers at once, as it has no resource to leave pending.
+    pub(crate) fn take_source(
+        &self,
+        source: &str,
+        answers_only: bool,
+        now_ms: Option<f64>,
+    ) -> Option<SourceFault> {
         let mut table = self.table();
         let entry = table.iter_mut().find(|f| {
             f.family == FaultFamily::Source
@@ -1028,6 +1062,18 @@ impl Faults {
                 && f.prefix == source
                 && (!answers_only || f.source_value.is_some())
         })?;
+        if let (Some(now), Some(_), true) =
+            (now_ms, entry.source_value.as_ref(), entry.after_ms > 0)
+        {
+            let after = entry.after_ms;
+            let due = *entry
+                .answer_due_ms
+                .get_or_insert_with(|| (now + f64::from(after)).ceil() as u64);
+            if now < due as f64 {
+                return Some(SourceFault::Pending { due_ms: due as f64 });
+            }
+            entry.answer_due_ms = None;
+        }
         entry.hits += 1;
         entry.left = entry.left.map(|n| n - 1);
         if let Some(value) = entry.source_value.clone() {

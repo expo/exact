@@ -26,7 +26,7 @@ export const EMPTY_WASM = Uint8Array.of(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0);
 export const loadEmpty = async path => path.endsWith('.wasm') ? EMPTY_WASM : new ArrayBuffer(0);
 // Names whose do-nothing function would break their caller: `router.js` spreads `launchVisits()`'s list, and
 // mount.js iterates `checkpointFaults()`'s.
-const VALUES = { 'navigation.js': { launchVisits: '() => []' }, 'faults.js': { checkpointFaults: '() => []', takeSourceFault: '() => null', takeSourceAnswer: '() => null' } };
+const VALUES = { 'navigation.js': { launchVisits: '() => []' }, 'faults.js': { checkpointFaults: '() => []', takeSourceFault: '() => null', takeSourceAnswer: '() => null', delayedSourceAnswers: '() => 0' } };
 
 /** `file` of host/web-js as a stage holds it: its imports of the web host's modules (`../web/…`) point beside it, where
  * the stage puts each as it does a sibling, real or a stand-in. A module that only forwards the web host's module of

@@ -782,6 +782,10 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 | DataError::DeferredAtBake { message: s, .. }
                 | DataError::Overrun(s)
                 | DataError::Failed(_, s, _) => (4, s),
+                // (a delayed answer source is the runner's fixture, never a module's)
+                DataError::Pending { due_ms } => {
+                    (4, format!("answer source is due at {due_ms} ms"))
+                }
             };
             w.u8(tag);
             w.string(&message);

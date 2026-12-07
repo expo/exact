@@ -1307,6 +1307,11 @@ pub enum DataError {
     /// source's, so a resource refused by it is asked again, twice at most,
     /// before it fails (LLP 1027 as amended 2026-10-27). Never a mutation's.
     Overrun(String),
+    /// A delayed `answer source` fixture not yet due: the resource stays
+    /// pending and is asked again at `due_ms`. Internal to the runner.
+    Pending {
+        due_ms: f64,
+    },
 }
 
 impl std::fmt::Display for DataError {
@@ -1321,6 +1326,7 @@ impl std::fmt::Display for DataError {
             | Self::Interface(reason)
             | Self::Overrun(reason)
             | Self::Failed(_, reason, _) => f.write_str(reason),
+            Self::Pending { due_ms } => write!(f, "answer source is due at {due_ms} ms"),
         }
     }
 }

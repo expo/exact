@@ -377,6 +377,8 @@ pub enum Step {
         source: String,
         /// The answer as JSON text; a record may leave fields out.
         value: String,
+        /// How long the answer takes, in milliseconds; `None` answers at once.
+        after: Option<u32>,
         /// Where.
         span: Span,
     },

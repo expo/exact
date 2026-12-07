@@ -110,7 +110,7 @@ fn resource_inspection_restores_generations_when_a_later_resource_refuses() {
     );
 }
 
-struct Data {
+pub(crate) struct Data {
     value: Value,
     queries: usize,
     later: bool,
@@ -148,7 +148,7 @@ struct Data {
 }
 
 impl Data {
-    fn new(value: Value) -> Self {
+    pub(crate) fn new(value: Value) -> Self {
         Self {
             value,
             queries: 0,
@@ -286,7 +286,7 @@ impl DataSource for Data {
     }
 }
 
-fn records(count: usize) -> Value {
+pub(crate) fn records(count: usize) -> Value {
     Value::list(
         (0..count)
             .map(|i| Value::record(vec![Value::Number(i as f64)]))
@@ -294,7 +294,7 @@ fn records(count: usize) -> Value {
     )
 }
 
-fn plan(kind: TypeKind, baked: Option<&Value>, reader: bool, guard: bool) -> Plan {
+pub(crate) fn plan(kind: TypeKind, baked: Option<&Value>, reader: bool, guard: bool) -> Plan {
     plan_with(kind, baked, reader, guard, false)
 }
 
@@ -350,7 +350,7 @@ fn plan_with(
     b.finish().unwrap()
 }
 
-fn boot(plan: Plan, data: Data) -> Runner<Data> {
+pub(crate) fn boot(plan: Plan, data: Data) -> Runner<Data> {
     Runner::boot(
         plan,
         data,

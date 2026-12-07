@@ -67,7 +67,7 @@ function streamTiming(start) {
     messageRate: +(r.messages / seconds).toFixed(2), commitRate: +(r.commits / seconds).toFixed(2), decodeRate: +(r.decodes / seconds).toFixed(2), busy: +(r.busy / 1000 / seconds).toFixed(4), toEntry: pct(r.toEntry), toDecode: pct(r.toDecode), toCommit: pct(r.toCommit) })) };
 }
 import { observe } from './check.js';
-import { faultOp, faultOperationError, faultsJson, fetchesJson, setFaultLog } from '../web/faults.js';
+import { faultOp, faultOperationError, faultsJson, fetchesJson, setFaultLog, delayedSourceAnswers } from '../web/faults.js';
 import { Open } from './held.js';
 
 function dropStreams(prefix) {
@@ -411,7 +411,7 @@ export function install(exact, { passive = false } = {}) {
   const holds = () => [...exact.auth?.holds() ?? [], ...exact.files?.holds() ?? [], ...exact.extensions?.holds?.() ?? []];
   // What in flight no settle waits on: a held request, which the agent answers, and a send answered after a span,
   // which the clock ends (spans.js).
-  const unwaited = () => holds().length + (exact.extensions?.spans?.() ?? 0);
+  const unwaited = () => holds().length + (exact.extensions?.spans?.() ?? 0) + delayedSourceAnswers();
   // Asks the server holds (`exactHeld`, LLP 1016.000 D9): no clock waited on them; the reply says which.
   const heldNamed = r => { const h = exact.heldAsks?.() ?? []; return h.length && r && !r.error ? { ...r, held: h.length, heldTargets: h.map(x => x.name) } : r; };
   const settleGpu = async (wakes = false) => exact.gpu

@@ -52,7 +52,14 @@ pub(super) fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String
         if let Err(e) = crate::entry::decode_source_answer(runner.plan(), row.ty, answer) {
             return error(&format!("answer source {source}: {e}"));
         }
-        if let Err(e) = table.answer_source(&source, answer.clone()) {
+        let after_ms = match value["faults"].get("afterMs") {
+            None | Some(serde_json::Value::Null) => 0,
+            Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                Some(n) => n,
+                None => return error("answer source: invalid delay in milliseconds"),
+            },
+        };
+        if let Err(e) = table.answer_source(&source, answer.clone(), after_ms) {
             return error(&e);
         }
         runner.announce_source(&source);

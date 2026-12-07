@@ -1010,11 +1010,19 @@ impl Parser {
                 self.next();
                 let source = self.ident()?.0;
                 self.expect_word("with")?;
-                Step::AnswerSource {
-                    source,
-                    value: self.json_value()?,
-                    span,
-                }
+                let value = self.json_value()?;
+                let after = if self.at_ident("after") {
+                    self.next();
+                    let ms = self.step_number("a delay in milliseconds")?;
+                    if ms.fract() != 0.0 || !(0.0..=u32::MAX as f64).contains(&ms) {
+                        return self.err("syntax-expected-step", "answer source: after takes a nonnegative whole number of milliseconds up to 4294967295");
+                    }
+                    if self.at_ident("ms") { self.next(); }
+                    Some(ms as u32)
+                } else {
+                    None
+                };
+                Step::AnswerSource { source, value, after, span }
             }
             "answer" if self.at_ident("stream") => return self.answer_stream(span),
             "answer" => {

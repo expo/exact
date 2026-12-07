@@ -56,6 +56,7 @@ impl<D: DataSource> Runner<D> {
             module_again: Some(self.store.revision()),
             // Its streak of re-asks is over, as a landed answer's is.
             reask_at: None,
+            fixture: false,
             reasks: 0,
             // Never sent: no transport, turn or effects of its own.
             completion: None,

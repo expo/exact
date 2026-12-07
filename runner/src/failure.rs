@@ -162,6 +162,9 @@ impl Failure {
                 message: message.clone(),
                 reason: Reason::Overrun,
             },
+            DataError::Pending { due_ms } => {
+                Self::error(format!("answer source is due at {due_ms} ms"))
+            }
             DataError::UnknownSource(message)
             | DataError::BadArguments(message)
             | DataError::Unavailable(message)

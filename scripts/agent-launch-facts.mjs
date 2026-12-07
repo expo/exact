@@ -207,7 +207,7 @@ export function leadingFaultStep(st, facts, armed, armedSources, early) {
     return true;
   }
   if (st.op === 'answer-source') {
-    add(faultSpecOf([{ family: 'source', prefix: st.source, hasAnswer: true, answer: JSON.parse(st.json), times: null, left: null, hits: 0, failureHits: 0, armed: true }]));
+    add(faultSpecOf([{ family: 'source', prefix: st.source, hasAnswer: true, answer: JSON.parse(st.json), ...(st.afterMs != null ? { afterMs: st.afterMs } : {}), times: null, left: null, hits: 0, failureHits: 0, armed: true }]));
     return true;
   }
   if (st.op === 'answer-fetch' || st.op === 'answer-stream') {
@@ -262,7 +262,7 @@ export async function runFaultStep(st, { s, n, leading, beforeData, loaded, host
       return;
     case 'answer-source':
       if (n < leading) return;
-      await send({ answerSource: st.source, value: JSON.parse(st.json) });
+      await send({ answerSource: st.source, value: JSON.parse(st.json), ...(st.afterMs != null ? { afterMs: st.afterMs } : {}) });
       if (!beforeData || loaded) await data();
       return;
     case 'answer-stream':

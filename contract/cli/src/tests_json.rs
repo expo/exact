@@ -507,11 +507,19 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str(",\"stream\":");
             s.push_str(stream);
         }
-        Step::AnswerSource { source, value, .. } => {
+        Step::AnswerSource {
+            source,
+            value,
+            after,
+            ..
+        } => {
             s.push_str("{\"op\":\"answer-source\",\"source\":");
             q(source, s);
             s.push_str(",\"json\":");
             q(value, s);
+            if let Some(after) = after {
+                s.push_str(&format!(",\"afterMs\":{after}"));
+            }
         }
         Step::PassFetch { prefix, .. } => {
             s.push_str("{\"op\":\"pass-fetch\",\"prefix\":");

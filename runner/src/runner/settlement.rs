@@ -54,6 +54,9 @@ enum RequestEffect {
         reasks: usize,
         forced: bool,
         why: String,
+        /// The time it is due, for a delayed `answer source` fixture;
+        /// `None` for a turn over its budget, whose streak times it.
+        at: Option<f64>,
     },
 }
 
@@ -1190,13 +1193,15 @@ impl<D: DataSource> Runner<D> {
                                 // asked again, an ask in flight; its streak
                                 // spent, it fails as any refusal does. The
                                 // asking commit stands (LLP 1027.000 D3).
+                                // A delayed `answer source` fixture not yet due
+                                // waits the same way, at its own time.
                                 Err(e)
-                                    if super::overrun::is_overrun(&e)
+                                    if (super::overrun::is_overrun(&e)
+                                        || super::overrun::is_pending(&e))
                                         && !self.streaming(i)
                                         && (states[i].is_some()
                                             || self.placeholder(i, &row, &resources).is_some()) =>
                                 {
-                                    let why = crate::failure::Failure::of(&e);
                                     let kept = if let Some(state) = &states[i] {
                                         placeholder = state.placeholder;
                                         value_args = state.args.clone();
@@ -1208,17 +1213,19 @@ impl<D: DataSource> Runner<D> {
                                             self.placeholder(i, &row, &resources).expect("checked"),
                                         )
                                     };
-                                    let reasks =
-                                        self.overrun_reasks(Target::Resource(i), &args, refreshed);
-                                    if super::overrun::reask_after(reasks).is_some() {
+                                    if let Some((reasks, why, at)) =
+                                        self.held_wait(i, &e, &args, refreshed)
+                                    {
                                         effects[i] = RequestEffect::Wait {
                                             args: args.clone(),
                                             reasks,
                                             forced: refreshed,
-                                            why: why.message,
+                                            why,
+                                            at,
                                         };
                                         pending_res[i] = true;
                                     } else {
+                                        let why = crate::failure::Failure::of(&e);
                                         self.refuse_held_at_once(i)?;
                                         effects[i] = RequestEffect::Answered;
                                         pending_res[i] = false;
@@ -1471,7 +1478,8 @@ impl<D: DataSource> Runner<D> {
                         reasks,
                         forced,
                         why,
-                    } => self.hold_reask(i, source, args, reasks, forced, &why),
+                        at,
+                    } => self.hold_reask(i, source, args, reasks, forced, &why, at),
                     RequestEffect::None | RequestEffect::Answered => {}
                 }
             }
@@ -1488,4 +1496,4 @@ impl<D: DataSource> Runner<D> {
 
 #[cfg(test)]
 #[path = "settlement_tests.rs"]
-mod tests;
+pub(crate) mod tests;

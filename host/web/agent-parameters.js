@@ -29,7 +29,7 @@ export function editQuery(search, drop, set = []) {
 }
 
 const faultKeys = ['answerSource', 'failSource', 'passSource', 'answerStream', 'passStream',
-  'answer', 'fail', 'hold', 'release', 'pass', 'times', 'method', 'response', 'stream', 'value', 'message'];
+  'answer', 'fail', 'hold', 'release', 'pass', 'times', 'method', 'response', 'stream', 'value', 'message', 'afterMs'];
 
 // Wasm runner operations reply synchronously before the browser fault table module loads.
 export function faultOperationError(req, canDropStream = false) {

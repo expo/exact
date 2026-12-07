@@ -264,6 +264,7 @@ pub(crate) fn check_answers(
             source,
             value,
             span,
+            ..
         } = step
         {
             crate::oracle::check_answer(plan, source, value)
@@ -317,7 +318,13 @@ pub fn test_case(
                     launch_steps += 1;
                     continue;
                 }
-                Step::AnswerSource { source, value, .. } => {
+                // A delayed answer is left to `deliver`, which refuses it.
+                Step::AnswerSource {
+                    source,
+                    value,
+                    after: None,
+                    ..
+                } => {
                     answers.push((source.clone(), value.clone()));
                     launch_steps += 1;
                     continue;
@@ -430,6 +437,11 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
             append: false,
             ..
         } => Item::Event(Event::Type(target.clone(), text.clone())),
+        Step::AnswerSource { after: Some(_), .. } => {
+            return Err(
+                "answer source after is outside the synchronous oracle; run on a host drive".into(),
+            )
+        }
         Step::AnswerSource { source, value, .. } => {
             Item::Event(Event::Answer(source.clone(), value.clone()))
         }
@@ -715,6 +727,8 @@ mod tests {
 
     #[test]
     fn undeliverable_steps_keep_their_kind_and_location() {
+        // The declaration gives `check_answers` a source to validate the delayed answer against.
+        let app = APP.replace("  view\n", "  resource a = a() as shape string\n  view\n");
         for (step, kind) in [
             ("request GET \"/items\"", "request"),
             ("fail fetch \"https://example.test\"", "fail fetch"),
@@ -737,8 +751,9 @@ mod tests {
             ("pick \"file\" cancel", "pick"),
             ("resize 800x600", "resize"),
             ("prefer color-scheme dark", "prefer"),
+            ("answer source a with \"\" after 500", "answer source"),
         ] {
-            let source = format!("{APP}\ntest \"stops\"\n  {step}\n  tap \"add\"\n");
+            let source = format!("{app}\ntest \"stops\"\n  {step}\n  tap \"add\"\n");
             let s = scripted("test", &source, None).unwrap().remove(0);
             assert_eq!(s.delivery.taken, 0, "{step}");
             assert!(s.case.events.is_empty(), "{step}");

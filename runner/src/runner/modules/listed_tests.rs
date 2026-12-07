@@ -303,7 +303,9 @@ fn the_slices_case_and_named_rows() {
         let _ = sr.fulfill(p[0].ticket, super::response(&ans));
         assert_eq!(*scalls.lock().unwrap(), 1, "send={send}");
         // Scripted source answers and faults apply only to Decision::Forward, never prefer/refusal.
-        sr.faults().answer_source("get", json!("fixture")).unwrap();
+        sr.faults()
+            .answer_source("get", json!("fixture"), 0)
+            .unwrap();
         sr.as_cause(Cause::boot(), |r| r.act_named("fire", vec![]).unwrap());
         pump(&mut sr);
         assert!(sr
@@ -784,7 +786,7 @@ fn no_way_round() {
     r2.bind_extensions(&["listed"], &[]);
     pump(&mut r2);
     for name in ["get", "act"] {
-        r.faults().answer_source(name, json!("fixture")).unwrap();
+        r.faults().answer_source(name, json!("fixture"), 0).unwrap();
     }
     r.announce_source("get");
     let _ = r.land_then();

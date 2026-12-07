@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import {
   checkpointFaults,
   decodeSourceValue,
+  delayedSourceAnswers,
   faultOp,
   faultSpecOf,
   faultsJson,
@@ -87,6 +88,30 @@ test('answer source decodes typed records with optional defaults, round-trips TS
   }
 });
 
+test('a delayed answer source answers on the session clock', async () => {
+  const prevFaults = globalThis.__exactFaults;
+  const prevTypes = globalThis.__exactSourceTypes;
+  try {
+    globalThis.__exactFaults = { entries: [], log: null, pending: [] };
+    globalThis.__exactSourceTypes = { pairing: [[], { phase: 's' }] };
+    expect(faultOp({ answerSource: 'pairing', value: { phase: 'idle' }, afterMs: 500 }).error).toBeUndefined();
+    const clock = { now: 1000, timers: [], agent: true };
+    const answered = takeSourceAnswer('pairing', { clock });
+    expect(answered.promise).toBeInstanceOf(Promise);
+    expect(delayedSourceAnswers()).toBe(1);
+    expect(clock.timers.map(t => t.due)).toEqual([1500]);
+    clock.now = 1500;
+    clock.timers[0].action();
+    expect(await answered.promise).toEqual(['idle']);
+    expect(delayedSourceAnswers()).toBe(0);
+    expect(parseFaults(faultSpecOf(faultsJson())).find(f => f.prefix === 'pairing')).toMatchObject({ afterMs: 500 });
+    expect(faultOp({ answerSource: 'pairing', value: { phase: 'idle' }, afterMs: -1 }).error).toBe('answer source: invalid delay in milliseconds');
+  } finally {
+    globalThis.__exactFaults = prevFaults;
+    globalThis.__exactSourceTypes = prevTypes;
+  }
+});
+
 test('web-js resources and mutations settle from answer source without calling data.answer (#2322)', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-answer-source-rt-'));
   const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'held.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'budget.js', 'shape.js', 'persist.js', 'store.js'];
@@ -95,7 +120,7 @@ test('web-js resources and mutations settle from answer source without calling d
   const prevFaults = globalThis.__exactFaults;
   const prevTypes = globalThis.__exactSourceTypes;
   try {
-    const { sig, commit, res, mut, data, sourceChanged } = await import(pathToFileURL(resolve(dir, 'rt.js')).href);
+    const { sig, commit, res, mut, data, sourceChanged, clock } = await import(pathToFileURL(resolve(dir, 'rt.js')).href);
     globalThis.__exactFaults = { entries: [], log: null, pending: [] };
     globalThis.__exactSourceTypes = {
       loadOrders: [[], { rows: ['[', 's'], hasMore: 'b' }],
@@ -116,6 +141,27 @@ test('web-js resources and mutations settle from answer source without calling d
     commit(() => { sourceChanged(orders.r, 'answer source'); }, 'answer source');
     expect(orders()).toEqual([['a'], true]);
     expect(calls).toBe(0);
+
+    // A delayed answer leaves the resource pending, showing what it had, until the session clock
+    // reaches it; agent mode keeps the real timer `drive` would set out of this test.
+    clock.agent = true;
+    try {
+      expect(faultOp({ answerSource: 'loadOrders', value: { rows: ['b'], hasMore: false }, afterMs: 500 }).error).toBeUndefined();
+      commit(() => { sourceChanged(orders.r, 'answer source'); }, 'answer source');
+      expect(orders.p()).toBe(true);
+      expect(orders()).toEqual([['a'], true]);
+      const due = clock.now + 500;
+      expect(clock.timers.map(t => t.due)).toEqual([due]);
+      clock.now = due;
+      clock.timers.splice(0).forEach(t => t.action());
+      await Promise.resolve();
+      // The promise resolves at its time; a mounted page lands it, the way a source's own answer lands.
+      expect(delayedSourceAnswers()).toBe(0);
+      expect(orders.r.ticket.promise).toBeDefined();
+      expect(calls).toBe(0);
+    } finally {
+      clock.agent = false;
+    }
 
     // Mutation settles from answer source too.
     const slot = sig(null);

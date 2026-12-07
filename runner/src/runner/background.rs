@@ -110,6 +110,13 @@ impl<D: DataSource> Runner<D> {
                 let rounds = std::mem::take(&mut self.background.rounds) + 1;
                 self.log(exact_num::text!("background: done ({} operations)", rounds));
             }
+            Err(super::DataError::Pending { due_ms }) => {
+                self.background.rounds = 0;
+                self.log(exact_num::text!(
+                    "background failed: answer source is due at {} ms",
+                    due_ms as u64
+                ));
+            }
             Err(
                 super::DataError::UnknownSource(m)
                 | super::DataError::BadArguments(m)

@@ -465,7 +465,7 @@ impl<D: DataSource> Runner<D> {
             }
             return Some(answer.map(Answer::Now));
         }
-        let fault = self.faults.take_source(source, false)?;
+        let fault = self.faults.take_source(source, false, None)?;
         if let Target::Resource(i) = target {
             let res = self.plan.str(self.resource_row(i).name).to_owned();
             self.log(super::super::lines::query(&res, source));
@@ -476,6 +476,7 @@ impl<D: DataSource> Runner<D> {
             SourceFault::Fail(msg) => {
                 Err(DataError::Failed(FailureCode::Error, msg, String::new()))
             }
+            SourceFault::Pending { .. } => unreachable!("a listed send has no clock to wait on"),
             SourceFault::Answer(json) => crate::entry::decode_source_answer(&self.plan, ty, &json)
                 .map(Answer::Now)
                 .map_err(|e| DataError::Interface(format!("answer source {source}: {e}"))),

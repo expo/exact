@@ -246,7 +246,7 @@ const isFailureEntry = f => f.family === 'hold' ? false : f.family === 'source' 
 
 const families = ['fetch', 'hold', 'source', 'stream'];
 const rowKeys = ['family', 'prefix', 'times', 'left', 'hits', 'armed', 'failureHits', 'method',
-  'response', 'stream', 'hasAnswer', 'answer', 'message', 'parked'];
+  'response', 'stream', 'hasAnswer', 'answer', 'afterMs', 'message', 'parked'];
 const payloadKeys = new Set(['status', 'headers', 'body', 'afterMs', 'hold', 'source', 'answer', 'message', 'stream']);
 const badKind = key => Object.assign(new Error(`fault entry kind \`${key}\` is unavailable`), { faultEntryKind: true });
 
@@ -284,7 +284,7 @@ export const faultSpecOf = faults => (faults ?? []).map(f => {
       : f.family === 'hold'
         ? JSON.stringify({ hold: true })
         : f.family === 'source'
-          ? JSON.stringify({ source: true, ...(f.hasAnswer ? { answer: f.answer } : f.message !== undefined ? { message: f.message } : {}) })
+          ? JSON.stringify({ source: true, ...(f.hasAnswer ? { answer: f.answer, ...(f.afterMs !== undefined ? { afterMs: f.afterMs } : {}) } : f.message !== undefined ? { message: f.message } : {}) })
           : f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
     f.failureHits ?? (isFailureEntry(f) ? f.hits : 0),
     ...(f.method === undefined ? [] : [f.method]),
@@ -330,10 +330,14 @@ export function parseFaults(spec, options) {
     const normMethod = fixtureMethod(method);
     if (extra.length || normMethod !== undefined && !payload) throw new Error('answer fetch: invalid method in launch fixture');
     if (jsonError) throw jsonError;
-    let response, stream, sourceMessage, hasAnswer = false;
+    let response, stream, sourceMessage, hasAnswer = false, answerAfterMs;
     if (family === 'source') {
       if (normMethod !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
       hasAnswer = Object.hasOwn(obj, 'answer');
+      if (hasAnswer && obj.afterMs !== undefined) {
+        if (!Number.isInteger(obj.afterMs) || obj.afterMs < 0 || obj.afterMs > 0xffffffff) throw new Error('answer source: invalid delay in milliseconds');
+        answerAfterMs = obj.afterMs;
+      }
       if (!hasAnswer && obj.message != null) {
         if (typeof obj.message !== 'string') throw new Error('fail source: message must be a string');
         sourceMessage = obj.message;
@@ -350,7 +354,7 @@ export function parseFaults(spec, options) {
       ...(family === 'fetch' ? {} : { family }),
       prefix,
       ...(normMethod === undefined ? {} : { method: normMethod }),
-      ...(hasAnswer ? { hasAnswer: true, answer: obj.answer } : sourceMessage === undefined ? {} : { message: sourceMessage }),
+      ...(hasAnswer ? { hasAnswer: true, answer: obj.answer, ...(answerAfterMs !== undefined ? { afterMs: answerAfterMs } : {}) } : sourceMessage === undefined ? {} : { message: sourceMessage }),
       times: n,
       left: left === undefined ? n : count(left),
       hits: hitCount,
@@ -625,8 +629,15 @@ export function takeSourceFault(source) {
   return msg;
 }
 
-/** Consume a live `answer source` fixture, decoding against `globalThis.__exactSourceTypes` when available. */
-export function takeSourceAnswer(source) {
+/** Delayed `answer source` fixtures waiting on the clock: a clock step must not wait on one. */
+let delayedAnswers = 0;
+export const delayedSourceAnswers = () => delayedAnswers;
+/** The time each fixture's delayed answer is due, while it is in flight. */
+const answerDues = new WeakMap();
+
+/** Consume a live `answer source` fixture, decoding against `globalThis.__exactSourceTypes` when available.
+ * A fixture written `after <ms>` answers through a promise due on the session clock. */
+export function takeSourceAnswer(source, runtime) {
   if (!AGENT_ADMITTED) return null;
   const entry = state().entries.find(f => f.family === 'source' && f.hasAnswer && live(f) && f.prefix === source);
   if (!entry) return null;
@@ -635,7 +646,16 @@ export function takeSourceAnswer(source) {
   say(`source answered (driver fixture): ${source}`);
   const schema = globalThis.__exactSourceTypes?.[source]?.[1];
   const value = schema !== undefined ? decodeSourceValue(entry.answer, schema) : structuredClone(entry.answer);
-  return { value };
+  if (!entry.afterMs) return { value };
+  // Every ask while the answer is in flight waits on its first ask's time, as the runner's
+  // fixture does; a later ask after it landed starts a new delay.
+  const due = answerDues.get(entry) ?? runtime.clock.now + entry.afterMs;
+  answerDues.set(entry, due);
+  const promise = delayFixture(runtime, undefined, due).then(() => value);
+  delayedAnswers += 1;
+  const done = () => { delayedAnswers -= 1; if (runtime.clock.now >= due) answerDues.delete(entry); };
+  promise.then(done, done);
+  return { promise };
 }
 
 /** Whether a fetch fails, counting the longest live failure prefix. */
@@ -825,6 +845,7 @@ export function faultOp(req) {
   if (req.answerSource !== undefined) {
     if (typeof req.answerSource !== 'string' || !req.answerSource || /[\t\r\n]/.test(req.answerSource)) return { malformed: true, error: 'answer source needs a source name without tabs or newlines' };
     if (!Object.hasOwn(req, 'value')) return { malformed: true, error: 'answer source needs a JSON value' };
+    if (req.afterMs !== undefined && (!Number.isInteger(req.afterMs) || req.afterMs < 0 || req.afterMs > 0xffffffff)) return { malformed: true, error: 'answer source: invalid delay in milliseconds' };
     const types = globalThis.__exactSourceTypes;
     if (types) {
       if (!Object.hasOwn(types, req.answerSource)) return { error: `answer source ${req.answerSource}: the app has no source \`${req.answerSource}\`` };
@@ -832,7 +853,7 @@ export function faultOp(req) {
     }
     const same = f => f.family === 'source' && f.prefix === req.answerSource;
     const next = entries.filter(f => !same(f));
-    next.push({ family: 'source', prefix: req.answerSource, hasAnswer: true, answer: req.value, times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
+    next.push({ family: 'source', prefix: req.answerSource, hasAnswer: true, answer: req.value, ...(req.afterMs !== undefined ? { afterMs: req.afterMs } : {}), times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
     try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.failSource !== undefined) {

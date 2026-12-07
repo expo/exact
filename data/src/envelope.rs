@@ -236,6 +236,10 @@ fn error_json(error: &DataError) -> Json {
         DataError::Unavailable(m) | DataError::Interface(m) => ("Unavailable", m),
         // Transient: a peer that predates it reads it as `Unavailable` (`error_from`'s catch-all).
         DataError::Overrun(m) => ("Overrun", m),
+        // The runner's own delayed `answer source` fixture; a data module never returns it.
+        DataError::Pending { due_ms } => {
+            return json!({"kind": "Unavailable", "message": format!("answer source is due at {due_ms} ms")});
+        }
         // Its class travels with it (LLP 1109 D3).
         DataError::Failed(code, m, reason) => {
             return json!({"kind": "Failed", "code": code.name(), "message": m, "reason": reason});

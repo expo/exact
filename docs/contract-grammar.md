@@ -1577,6 +1577,12 @@ outside `answer stream`.
 
 `answer source pairing with {"phase": "code", "code": "123456"}` supplies a typed
 answer in `contract verify`. It applies to every argument list for that source.
+`after <ms>` makes that answer take time: every resource reading the source stays
+pending until the session clock reaches the delay, when the runner asks it again
+and the answer lands; step the clock with `clock +<ms>` (or `clock settle`) to
+reach it. Without `after`, the answer is immediate. `contract verify`'s
+synchronous oracle does not model the delay; a test that uses `after` stops at
+that step there, so run it on a host drive.
 An omitted record field keeps its previous value for those arguments, or the
 seeded value on the first call. Verify checks the named fields against the
 declared result type before running the test. If the run installs a source

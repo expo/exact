@@ -46,6 +46,8 @@ import {
   Sched,
   Origin,
   Invocation,
+  clock,
+  drive,
 } from './rt.js';
 import { booting, checkpoint, READER, keptAnswer } from './mount.js';
 /** Resource instances, including list members; list aggregates have no entry. */
@@ -220,8 +222,8 @@ function ask(source, args, name, mutation, forced, owner = mutation, send) {
   }
   if (['startActivity', 'updateActivity', 'endActivity'].includes(source))
     throw new Refusal(`${source} is not linked into this artifact`);
-  const answered = takeSourceAnswer(source);
-  if (answered !== null) return { v: answered.value };
+  const answered = takeSourceAnswer(source, { clock, drive });
+  if (answered !== null) return answered.promise ? { promise: answered.promise } : { v: answered.value };
   if (!data.reserved?.[source]) {
     const fault = takeSourceFault(source);
     if (fault !== null) throw Object.assign(new Error(fault), { code: 'error', reason: '', sourceFault: true });

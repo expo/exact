@@ -83,20 +83,31 @@ impl<D: DataSource> Runner<D> {
         }
         // Scripted `answer source` (#2322, #2571) intercepts reserved sources too,
         // matching `contract verify` (`Oracle::platform_answer`) and web-js.
-        if let Some(super::faults::SourceFault::Answer(json)) = (!self.is_listed_source(&source))
-            .then(|| self.faults.take_source(&source, true))
+        if let Some(outcome) = (!self.is_listed_source(&source))
+            .then(|| self.faults.take_source(&source, true, Some(self.now_ms)))
             .flatten()
         {
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
             self.take_fault_logs();
-            let ty = self.resource_row(i).ty;
-            return crate::entry::decode_source_answer(&self.plan, ty, &json)
-                .map(Answer::Now)
-                .map_err(|e| RunnerError::Data {
+            return match outcome {
+                super::faults::SourceFault::Answer(json) => {
+                    let ty = self.resource_row(i).ty;
+                    crate::entry::decode_source_answer(&self.plan, ty, &json)
+                        .map(Answer::Now)
+                        .map_err(|e| RunnerError::Data {
+                            resource,
+                            error: DataError::Interface(format!("answer source {source}: {e}")),
+                        })
+                }
+                super::faults::SourceFault::Pending { due_ms } => Err(RunnerError::Data {
                     resource,
-                    error: DataError::Interface(format!("answer source {source}: {e}")),
-                });
+                    error: DataError::Pending { due_ms },
+                }),
+                super::faults::SourceFault::Fail(_) => {
+                    unreachable!("an answers-only ask cannot fail the source")
+                }
+            };
         }
         // Delivery is the runner's own (LLP 1030 D7): the data seam never
         // sees it, and a data crate could not answer it if it did.
@@ -181,7 +192,7 @@ impl<D: DataSource> Runner<D> {
         // Driver source fault or scripted answer (`fail source`, `answer source`, #2294, #2322):
         // intercepts non-reserved resources before module, declared-fetch, or app data dispatch.
         if let Some(outcome) = (!self.is_listed_source(&source))
-            .then(|| self.faults.take_source(&source, false))
+            .then(|| self.faults.take_source(&source, false, Some(self.now_ms)))
             .flatten()
         {
             self.log(lines::query(&resource, &source));
@@ -195,6 +206,10 @@ impl<D: DataSource> Runner<D> {
                         message,
                         String::new(),
                     ),
+                }),
+                super::faults::SourceFault::Pending { due_ms } => Err(RunnerError::Data {
+                    resource,
+                    error: DataError::Pending { due_ms },
                 }),
                 super::faults::SourceFault::Answer(json) => {
                     let ty = self.resource_row(i).ty;

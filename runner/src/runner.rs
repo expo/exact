@@ -24,6 +24,8 @@ mod errors;
 mod reply;
 pub use completion::{Completion, CompletionCapability, CompletionReply, CompletionSubscription};
 #[cfg(test)]
+mod answer_source_tests;
+#[cfg(test)]
 mod request_set_tests;
 #[cfg(test)]
 mod shared_plan_tests;
@@ -329,8 +331,11 @@ struct PendingReq {
     /// `clock data` no longer waits on it while `pending(r)` still waits for the first mapped value.
     fixture_opened: bool,
     stream_meta: Option<Box<advance::stream_fixtures::StreamReqMeta>>,
-    /// Never sent: when a resource an overrun refused is asked again (`overrun.rs`).
+    /// Never sent: when a resource an overrun refused, or a delayed
+    /// `answer source` fixture, is asked again (`overrun.rs`).
     reask_at: Option<f64>,
+    /// The wait is a delayed fixture's, not an overrun's.
+    fixture: bool,
     /// Never sent: the result kept while its source is held (`advance/kept.rs`).
     kept: Option<advance::kept::Kept>,
     /// The launch's own ask (its target was in `Runner::launch` when asked),

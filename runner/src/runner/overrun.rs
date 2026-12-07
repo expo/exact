@@ -52,6 +52,17 @@ pub(super) fn is_overrun(error: &RunnerError) -> bool {
     )
 }
 
+/// Whether `error` is a delayed `answer source` fixture not yet due.
+pub(super) fn is_pending(error: &RunnerError) -> bool {
+    matches!(
+        error,
+        RunnerError::Data {
+            error: DataError::Pending { .. },
+            ..
+        }
+    )
+}
+
 impl<D: DataSource> Runner<D> {
     /// The streak an ask of `target` for `args` made now continues (a request
     /// sent, or a turn over its budget that refused it): a re-ask's, in its
@@ -69,6 +80,31 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// How resource `i`'s ask for `args` waits when `error` left it unanswered:
+    /// its re-asks' streak, why, and, for a delayed answer source, when it is
+    /// due. `None` when a turn over its budget has spent its streak.
+    pub(super) fn held_wait(
+        &self,
+        i: usize,
+        error: &RunnerError,
+        args: &[Value],
+        refreshed: bool,
+    ) -> Option<(usize, String, Option<f64>)> {
+        if let RunnerError::Data {
+            error: DataError::Pending { due_ms },
+            ..
+        } = error
+        {
+            return Some((
+                0,
+                format!("a delayed answer source, due at {due_ms} ms"),
+                Some(*due_ms),
+            ));
+        }
+        let reasks = self.overrun_reasks(Target::Resource(i), args, refreshed);
+        reask_after(reasks).map(|_| (reasks, Failure::of(error).message, None))
+    }
+
     /// Hold resource `i`'s ask for `args`, refused by a turn over its budget,
     /// to be asked again (settlement's publish). Asked again unforced (a store
     /// reader), the same wait as the one standing keeps it: its time, its
@@ -83,10 +119,16 @@ impl<D: DataSource> Runner<D> {
         reasks: usize,
         forced: bool,
         why: &str,
+        due: Option<f64>,
     ) {
         let target = Target::Resource(i);
+        let fixture = due.is_some();
         let standing = (self.pending.iter()).find(|p| {
-            p.target == target && p.reask_at.is_some() && p.args == args && p.reasks == reasks
+            p.target == target
+                && p.reask_at.is_some()
+                && p.fixture == fixture
+                && p.args == args
+                && p.reasks == reasks
         });
         if let Some(ticket) = standing.map(|p| p.ticket).filter(|_| !forced) {
             // It reads what this commit changed too (LLP 1133.023 D7a).
@@ -94,8 +136,7 @@ impl<D: DataSource> Runner<D> {
             self.finish_activation_wait(i);
             return;
         }
-        let after = REASK_MS[reasks];
-        let at = self.refused_at() + after;
+        let at = due.unwrap_or_else(|| self.refused_at() + REASK_MS[reasks]);
         if !self.forget_ticket(target) {
             return;
         }
@@ -131,6 +172,7 @@ impl<D: DataSource> Runner<D> {
             fixture_opened: false,
             stream_meta: None,
             reask_at: Some(at),
+            fixture,
             kept: None,
             launch: self.launch.contains(&i),
             reasks,
@@ -138,7 +180,12 @@ impl<D: DataSource> Runner<D> {
             effects: false,
             replay_unsafe: false,
         });
-        self.said_reask(i, why, after, reasks);
+        if fixture {
+            let name = self.plan.str(self.resource_row(i).name).to_string();
+            self.log(format!("source answer fixture due: {name} at {at} ms"));
+        } else {
+            self.said_reask(i, why, at - self.now_ms, reasks);
+        }
         self.finish_activation_wait(i);
     }
 
@@ -255,7 +302,7 @@ impl<D: DataSource> Runner<D> {
         let p = (self.pending.iter())
             .find(|p| p.ticket == ticket)
             .expect("a wait due");
-        let (Target::Resource(i), reasks) = (p.target, p.reasks) else {
+        let (Target::Resource(i), reasks, fixture) = (p.target, p.reasks, p.fixture) else {
             unreachable!("only a resource waits to be asked again")
         };
         let args = p.args.clone();
@@ -265,7 +312,12 @@ impl<D: DataSource> Runner<D> {
         let cause = self.ticket_cause(ticket);
         let result = self.as_cause(cause, |r| {
             let before = r.overrun.reasking.replace((i, reasks + 1, args));
-            let result = r.commit_again(vec![i], "a turn over its budget, asked again");
+            let why = if fixture {
+                "a delayed answer source, due"
+            } else {
+                "a turn over its budget, asked again"
+            };
+            let result = r.commit_again(vec![i], why);
             r.overrun.reasking = before;
             result
         });
@@ -286,7 +338,7 @@ impl<D: DataSource> Runner<D> {
         let Some(why) = refused.filter(|_| self.pending.iter().any(|p| p.ticket == ticket)) else {
             return result;
         };
-        match reask_after(reasks + 1) {
+        match reask_after(reasks + 1).filter(|_| !fixture) {
             Some(after) => {
                 let at = self.refused_at() + after;
                 if let Some(p) = self.pending.iter_mut().find(|p| p.ticket == ticket) {
@@ -297,9 +349,13 @@ impl<D: DataSource> Runner<D> {
                 self.said_reask(i, &why, after, reasks + 1);
             }
             None => {
-                let failure = Failure::error(format!(
-                    "asked again after a turn over its budget, its commit was refused: {why}"
-                ));
+                let failure = Failure::error(if fixture {
+                    format!("a delayed answer source, its commit was refused: {why}")
+                } else {
+                    format!(
+                        "asked again after a turn over its budget, its commit was refused: {why}"
+                    )
+                });
                 // The commit that fails it is what the host must see: the
                 // refusal is in the journal and in the failure's reason.
                 // (under its ask's origin and invocation, as each re-ask was)

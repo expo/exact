@@ -633,7 +633,7 @@ impl<D: DataSource> Runner<D> {
         if Self::activity_send(source) {
             self.activity_request(source, args)
         } else if let Some(outcome) = (!self.is_listed_source(source))
-            .then(|| self.faults.take_source(source, false))
+            .then(|| self.faults.take_source(source, false, None))
             .flatten()
         {
             self.take_fault_logs();
@@ -643,6 +643,9 @@ impl<D: DataSource> Runner<D> {
                     message,
                     String::new(),
                 )),
+                super::faults::SourceFault::Pending { .. } => {
+                    unreachable!("a send has no clock to wait on")
+                }
                 super::faults::SourceFault::Answer(json) => {
                     let ty = target
                         .mutation()
