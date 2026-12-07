@@ -41,7 +41,7 @@ final class CanvasInputHost {
     var padFocus: Bool { hasCanvasFocus }
     var hasCanvasFocus: Bool {
         guard let view else { return false }
-        return view.canvasFocusOwner()?.focusInputCanvas === view
+        return view.canvasFocusOwner()?.inputCanvas === view
     }
     private var hasEditableChildFocus: Bool {
         guard let view, view.window != nil, let responder = NodeView.firstResponder(in: view) else { return false }
@@ -153,17 +153,22 @@ final class CanvasInputHost {
     }
     func touches(_ values: Set<UITouch>, phase: String, source: NodeView, event: UIEvent? = nil) -> Bool {
         guard let view, phase != "down" || (!view.disabled && !view.inert) else { return false }
-        if phase == "down" { reconcileBlurIfPending() }
+        if phase == "down" {
+            reconcileBlurIfPending()
+            guard self.view === view, view.canvasInput === self, !view.disabled, !view.inert else { return false }
+        }
         var sent = false
         for touch in values where touch.view === source || source.isSurfaceControl {
             let token = ObjectIdentifier(touch)
             if phase == "down" {
+                guard self.view === view, view.canvasInput === self, !view.disabled, !view.inert else { return sent }
                 let id = nextTouch
                 nextTouch += 1
                 if source.isSurfaceControl || source.ownsSurfaceControl {
                     let p = source.local(touch.location(in: nil))
                     let ok = source.control(phase, id: id, point: p, timestamp: touch.timestamp)
-                    if ok, (view.canvases as? CanvasesHost)?.entries[view.id]?.controls[id] != nil {
+                    if ok, self.view === view, view.canvasInput === self,
+                       (view.canvases as? CanvasesHost)?.entries[view.id]?.controls[id] != nil {
                         touches[token] = id
                     }
                     sent = ok || sent; continue

@@ -518,6 +518,23 @@ final class SurfaceControlIOSTests: XCTestCase {
         let spacePhases = controlEvents.filter { $0["t"] as? String == "control" && $0["id"] as? Int == NodeView.spaceContact }
             .compactMap { $0["phase"] as? String }
         XCTAssertEqual(spacePhases, ["down", "up"], "Space pressed under external focus completes up after the pointer touch lifts")
+
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        let externalButton = NodeView(id: 104, kind: "button", presenter: s.presenter)
+        externalButton.frame = CGRect(x: 140, y: 210, width: 50, height: 34)
+        s.presenter.root.addSubview(externalButton); s.presenter.views[104] = externalButton
+        XCTAssertTrue(externalButton.becomeFirstResponder())
+        let oldHost = try XCTUnwrap(canvas.canvasInput as? CanvasInputHost)
+        oldHost.blurPending = true
+        s.surfaceHost.destroy(view: canvas.id)
+        let replacement = CanvasesHost.Entry(view: canvas, name: "world2", values: Data("[]".utf8))
+        replacement.id = 3; replacement.wantsInput = true; replacement.module = s.surfaceHost.modules[""]
+        s.surfaceHost.entries[canvas.id] = replacement
+        canvas.canvasInput = CanvasInputHost(view: canvas)
+        controlEvents = []
+        let staleTouch = CanvasTouch(CGPoint(x: 40, y: 40), on: jump)
+        XCTAssertFalse(oldHost.touches([staleTouch], phase: "down", source: jump), "a detached CanvasInputHost drops touch down after replacement")
+        XCTAssertTrue(replacement.controls.isEmpty, "replacement surface receives no orphaned control contact")
         withExtendedLifetime(window) {}
     }
 }

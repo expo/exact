@@ -46,15 +46,12 @@ extension NodeView {
         var ancestor: UIView? = self
         #endif
         while let view = ancestor {
-            if let node = view as? NodeView, node.canvasInput != nil { return node }
+            if let node = view as? NodeView, node.canvasInput != nil || node.kind == "canvas" {
+                return node.canvasInput != nil ? node : nil
+            }
             ancestor = view.superview
         }
         return nil
-    }
-    /// The input canvas that owns focus when `self` holds first responder.
-    /// A `canvas` node owns only its own surface and never walks up to an enclosing canvas.
-    package var focusInputCanvas: NodeView? {
-        kind == "canvas" ? (canvasInput != nil ? self : nil) : inputCanvas
     }
     package var isSurfaceControl: Bool { props["action"] != nil && inputCanvas != nil }
     /// A form input or selector whose focus belongs to form entry rather than its enclosing canvas.
@@ -99,11 +96,25 @@ extension NodeView {
         }
         return control(down ? "down" : "up", id: code == "Space" ? Self.spaceContact : Self.enterContact, timestamp: timestamp)
     }
+    #if os(macOS)
+    package func forwardsCanvasKey(_ code: String, command: Bool = false, responder: NSResponder? = nil) -> Bool {
+        guard !disabled, !inert, !isFormEditor, !command, code != "Tab" else { return false }
+        if let inline = responder as? InlineKeyView {
+            guard let run = inline.run, presenter?.inlineInert(inline.id) == false else { return false }
+            let activates = run.props["href"] != nil || run.handlers.contains("press")
+                || ["button", "link"].contains(run.props["accessibilityRole"] ?? "")
+            return !(["Space", "Enter", "NumpadEnter"].contains(code) && activates)
+        }
+        return !(["Space", "Enter", "NumpadEnter"].contains(code)
+            && (isButton || ["button", "link"].contains(props["accessibilityRole"] ?? "")))
+    }
+    #else
     package func forwardsCanvasKey(_ code: String, command: Bool = false) -> Bool {
         guard !disabled, !inert, !isFormEditor, !command, code != "Tab" else { return false }
         return !(["Space", "Enter", "NumpadEnter"].contains(code)
             && (isButton || ["button", "link"].contains(props["accessibilityRole"] ?? "")))
     }
+    #endif
 }
 
 #if EXACT_AGENT

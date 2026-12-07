@@ -39,7 +39,7 @@ final class CanvasInputHost {
     var hasCanvasFocus: Bool {
         guard let view, let window = view.window,
               let owner = NodeView.canvasFocusOwner(for: window.firstResponder, in: view.presenter) else { return false }
-        return owner.focusInputCanvas === view
+        return owner.inputCanvas === view
     }
     private var hasEditableChildFocus: Bool {
         guard let view, let window = view.window, let responder = window.firstResponder as? NSView else { return false }
@@ -124,9 +124,10 @@ final class CanvasInputHost {
         // moves; the surface still hears the name (`End`), as the web does.
         let key = KeyCodes.named(code) ? KeyCodes.key(code) : (event.characters.flatMap { $0.isEmpty ? nil : $0 } ?? KeyCodes.key(code))
         if down {
-            let focused = NodeView.canvasFocusOwner(for: view.window?.firstResponder, in: view.presenter) === source
+            let responder = view.window?.firstResponder
+            let focused = NodeView.canvasFocusOwner(for: responder, in: view.presenter) === source
             guard focused,
-                  source.forwardsCanvasKey(code, command: !event.modifierFlags.intersection([.command, .control]).isEmpty) else { return false }
+                  source.forwardsCanvasKey(code, command: !event.modifierFlags.intersection([.command, .control]).isEmpty, responder: responder) else { return false }
             keys[code] = key
         } else if keys.removeValue(forKey: code) == nil { return false }
         view.canvases?.input(view, ["t": "key", "code": code, "key": key, "down": down, "repeat": event.isARepeat], timestamp: event.timestamp)
@@ -175,6 +176,7 @@ final class CanvasInputHost {
         if phase == "down" {
             guard locked || fallsThrough(event, view) else { return false }
             reconcileBlurIfPending()
+            guard self.view === view, view.canvasInput === self, !view.disabled, !view.inert else { return false }
             _ = view.focusSurfacePointer()
             guard self.view === view, view.canvasInput === self, !view.disabled, !view.inert else { return false }
             // A second button joins the held contact as a move, as the web's chorded buttons do.
