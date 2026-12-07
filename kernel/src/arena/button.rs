@@ -599,6 +599,18 @@ impl crate::NodeRef<'_> {
         })
     }
 
+    /// A bar button that draws its face from the box its author gave it: a
+    /// pressable or native button inside a bar with a width and a height
+    /// written. A header the bar replaces is laid out as `display: none`, so
+    /// no frame tells the host the points (LLP 1115: the author's geometry
+    /// wins).
+    pub fn is_bar_face_button(&self) -> bool {
+        (self.arena.is_native_button(self.slot) || self.node_type == NodeType::Pressable)
+            && self.arena.inside_bar(self.slot)
+            && self.style.written.has(StyleId::Width)
+            && self.style.written.has(StyleId::Height)
+    }
+
     /// Whether a reader of what a button shows reads this node, as
     /// `Kernel::press_face` reads a button's children: it has a box, and it
     /// is not a text or an image that `visibility` hides inside a custom

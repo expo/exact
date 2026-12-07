@@ -33,19 +33,21 @@ package struct BadgeFace: Equatable {
     /// at or above it below `barOwner`. Nil for a part that is the bar's tint, or no tint.
     private let accents: [UIColor?]
     #endif
-    package init?(_ button: NodeView) {
+    package init?(_ button: NodeView, container: CGFloat? = nil) {
         // A child hidden as authored is no part of the face.
         let kids = button.childNodes.filter { $0.style["display"]?.string != "none" }
         guard kids.count == 1, let box = kids.first else { return nil }
-        self.init(box: box)
+        self.init(box: box, container: container)
     }
     /// The face of a filled box holding a text, a symbol or a picture (a title's
     /// avatar, §9.10, too). `authored`: draw it at the size the author gave
     /// the box (`faceBoxSize`, the authored points a replaced header has no frame for), between 20
-    /// and 44, as a title's avatar is; otherwise at a bar item's 36. `barOwner`: for a face drawn in
-    /// its view's tint (`image(dimmed:in:)`), the node at and above which an `accent-color` is the
-    /// bar's own tint, not the face's (a title's route).
-    package init?(box: NodeView, authored: Bool = false, barOwner: NodeView? = nil) {
+    /// and 44, as a title's avatar is; otherwise at a bar item's 36. `container`: the square a
+    /// bar button's face fills, the content box of the button its author sized, when the box's
+    /// own size is a percentage (LLP 1115: the author's geometry wins). `barOwner`: for a face
+    /// drawn in its view's tint (`image(dimmed:in:)`), the node at and above which an
+    /// `accent-color` is the bar's own tint, not the face's (a title's route).
+    package init?(box: NodeView, authored: Bool = false, container: CGFloat? = nil, barOwner: NodeView? = nil) {
         guard box.channels("background_color") != nil else { return nil }
         var text = "", symbol: String?, ink: NodeView?, pictured: NodeView?
         // Shown parts only: a part hidden as authored, or one `visibility`
@@ -69,7 +71,9 @@ package struct BadgeFace: Equatable {
             let parts = s.split(separator: "x").compactMap { Double($0) }
             return parts.count == 2 ? CGFloat(min(parts[0], parts[1])) : nil
         } : nil
-        size = min(max(given ?? Self.size, 20), 44)
+        // A title's avatar is a bar image like any other (20 to 44); a bar button's face fills the
+        // box its author gave the button (LLP 1115).
+        size = given.map { min(max($0, 20), 44) } ?? container ?? Self.size
         self.text = text; self.symbol = symbol
         pictureNode = pictured?.id
         picture = pictured?.raster?.image.image

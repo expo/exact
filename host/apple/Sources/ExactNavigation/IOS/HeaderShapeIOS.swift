@@ -22,6 +22,9 @@ struct HeaderShape: Equatable {
         /// badge: a shape holding a text or a symbol), when the button has
         /// one: the item's image, in the box's own colours and corners.
         let badge: BadgeFace?
+        /// The side of the border box its author gave the button, which the face
+        /// fills: a replaced header has no frame to give it (LLP 1115).
+        let faceBox: CGFloat?
         /// A dot or string badge beside the item's face (`UIBarButtonItem.badge`
         /// on iOS 26+ and `composite(onto:)` before 26 when size and full-round shape
         /// are unsaid; overlay at `frame(in:)` on iOS when authored; #2489, #3417).
@@ -117,6 +120,25 @@ struct HeaderShape: Equatable {
         }
         #endif
 
+        /// The square a bar button's face fills, when its author wrote both a
+        /// width and a height: the border box's side (the button's control) and
+        /// its content's (the face), which a header the bar replaces has no
+        /// frame to give (LLP 1115: the author's geometry wins).
+        static func faceBox(_ button: NodeView) -> (border: CGFloat, content: CGFloat)? {
+            guard button.wrote("width"), button.wrote("height"),
+                  let width = button.style["width"]?.number, let height = button.style["height"]?.number else { return nil }
+            let border = button.number("border_width")
+            let x = button.number("border_width_left", border) + button.number("border_width_right", border)
+                + button.number("padding_left") + button.number("padding_right")
+            let y = button.number("border_width_top", border) + button.number("border_width_bottom", border)
+                + button.number("padding_top") + button.number("padding_bottom")
+            // A border box's width and height include its border and padding; a content box's are its own.
+            let box = button.style["box_sizing"]?.string == "border-box"
+            let limits = box ? (CGFloat(width), CGFloat(height)) : (CGFloat(width) + x, CGFloat(height) + y)
+            let contentSide = min(box ? CGFloat(width) - x : CGFloat(width), box ? CGFloat(height) - y : CGFloat(height))
+            return min(limits.0, limits.1) > 0 && contentSide > 0 ? (min(limits.0, limits.1), contentSide) : nil
+        }
+
         init(_ button: NodeView, hosted: Bool = false, actionable: Bool = true, usesNativeBadge: Bool = Self.usesNativeBarBadge) {
             var symbol: String?, text = "", ink: (NodeView, String)?
             // A native button's children are its face, not views (LLP 1069.011.000 D1).
@@ -174,7 +196,9 @@ struct HeaderShape: Equatable {
             self.hosted = hosted
             self.actionable = actionable
             self.springload = button.props["springload"] == "true"
-            badge = button.isNativeButton || hosted ? nil : BadgeFace(button)
+            let authoredBox = Self.faceBox(button)
+            badge = button.isNativeButton || hosted ? nil : BadgeFace(button, container: authoredBox?.content)
+            faceBox = badge == nil ? nil : authoredBox?.border
             itemBadge = hosted || badge != nil ? nil : face?.itemBadge.flatMap { BarItemBadge(native: $0, on: button) } ?? customBadge?.1
             self.usesNativeBadge = usesNativeBadge
             pressed = hosted ? nil : button.props["accessibilityPressed"].flatMap { ["true", "false", "mixed"].contains($0) ? $0 : nil }
@@ -267,7 +291,7 @@ struct HeaderShape: Equatable {
             #else
             let paintedFace = badge?.source ?? ""
             #endif
-            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(itemBadge?.source ?? ""):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(font.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
+            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(faceBox ?? 0):\(itemBadge?.source ?? ""):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(font.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
         }
         func hasSameImage(as other: Item) -> Bool {
             #if os(tvOS)
@@ -283,7 +307,15 @@ struct HeaderShape: Equatable {
             #if os(tvOS)
             if let dot { return dot.image(dimmed: dimmed) }
             #endif
-            if let badge { return badge.image(dimmed: dimmed) }
+            if let badge {
+                let face = badge.image(dimmed: dimmed)
+                // The item's control is the button's authored border box: its face sits centred
+                // in it, so UIKit's glass capsule fits the authored box (LLP 1115).
+                guard let faceBox, faceBox > face.size.width || faceBox > face.size.height else { return face }
+                return UIGraphicsImageRenderer(size: CGSize(width: faceBox, height: faceBox)).image { _ in
+                    face.draw(at: CGPoint(x: (faceBox - face.size.width) / 2, y: (faceBox - face.size.height) / 2))
+                }.withRenderingMode(.alwaysOriginal)
+            }
             guard let base = symbol.flatMap({ FaceSymbol.image($0, points: FaceSymbol.barItemPoints) }) else { return nil }
             if usesCompositedBadge, let itemBadge {
                 let iconTint = accent ?? SystemColor.tint(1)

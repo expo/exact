@@ -616,7 +616,7 @@ extension NavigationHost: NavigationHosting {
         var boxes: [UInt32: BarLayoutBox] = [:]
         #if os(iOS)
         guard !ExactEnv.authoredChrome else { return boxes }
-        func read(_ source: BarSource?, items: [UInt32], controller: UIViewController, nav: UINavigationController) {
+        func read(_ source: BarSource?, items: [UInt32], store: any BarItemStore, controller: UIViewController, nav: UINavigationController) {
             guard let source, source.bar == .header, let header = source.header, nav.topViewController === controller,
                   controller.viewIfLoaded?.window != nil else { return }
             let bar = shownBar(of: nav), item = controller.navigationItem
@@ -629,6 +629,20 @@ extension NavigationHost: NavigationHosting {
             for id in items where boxes[id] == nil {
                 guard let node = presenter.views[id] else { continue }
                 boxes[id] = itemBox(node)
+                if let made = store.barItemsMade[id] {
+                    // The button author sized: its authored box, centred on the item, which UIKit
+                    // gives no frame of that size. A replaced header has none either (LLP 1115).
+                    if let box = made.item.faceBox, let place = boxes[id] {
+                        let region = CGRect(x: place.region.midX - box / 2, y: place.region.midY - box / 2, width: box, height: box)
+                        boxes[id] = BarLayoutBox(place.view, region, "UIBarButtonItem")
+                    }
+                    // A face's picture fills the face's square, centred in the item it draws.
+                    if let face = made.item.badge, let picture = face.pictureNode, let place = boxes[id] {
+                        let region = CGRect(x: place.region.midX - face.size / 2, y: place.region.midY - face.size / 2,
+                                            width: face.size, height: face.size)
+                        boxes[picture] = BarLayoutBox(place.view, region, "UIBarButtonItem")
+                    }
+                }
             }
             guard RouteGeometry.shownBar(bar) != nil else { return }
             if let route = controller as? RouteController, let node = route.search?.field,
@@ -652,12 +666,12 @@ extension NavigationHost: NavigationHosting {
                 }
             }
             if let nav = route.navigationController, barShows(nav) {
-                read(route.projectedSource, items: Array(route.barItemsMade.keys), controller: route, nav: nav)
+                read(route.projectedSource, items: Array(route.barItemsMade.keys), store: route, controller: route, nav: nav)
             }
         }
         for dialog in shownDialogBars {
             if let controller = dialog.controller, let nav = dialog.navigationController {
-                read(dialog.source, items: Array(dialog.barItemsMade.keys), controller: controller, nav: nav)
+                read(dialog.source, items: Array(dialog.barItemsMade.keys), store: dialog, controller: controller, nav: nav)
             }
         }
         #endif

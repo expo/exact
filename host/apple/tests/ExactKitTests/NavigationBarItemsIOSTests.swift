@@ -123,6 +123,29 @@ extension NavigationBarIOSTests {
         }
     }
 
+    /// A pressable header button's face is drawn, and reported, at the points its author gave it: push-bot's Chat
+    /// profile button, a 42 pt face in a 44 pt glass capsule with a 1 pt inset (LLP 1115: the author's geometry
+    /// wins). Neither is UIKit's 36 pt bar image.
+    func testAnAuthoredHeaderFaceIsDrawnAndReportedAtItsAuthoredSize() throws {
+        let session = try fixture("bar-authored-face", module: false, plan: "BAR_AUTHORED_FACE")
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        nav.view.layoutIfNeeded()
+        let agent = Agent(session: session)
+        let profile = try node(session, "profile"), avatar = try node(session, "avatar")
+        let item = try XCTUnwrap(nav.topViewController?.navigationItem.rightBarButtonItems?.first)
+        let controller = try XCTUnwrap(nav.topViewController as? RouteController)
+        let made = try XCTUnwrap(controller.barItemsMade[profile.id])
+        XCTAssertEqual(made.item.badge?.size, 42, "the bar draws the face at its authored 42 pt")
+        XCTAssertEqual(item.image?.size, CGSize(width: 44, height: 44), "the item's control is the authored 44 pt box the face sits in")
+        let rows = try XCTUnwrap(agent.layout()["nodes"] as? [[String: Any]])
+        func box(_ node: NodeView) throws -> CGSize {
+            let row = try XCTUnwrap(rows.first { $0["id"] as? Int == Int(node.id) }, "no layout row for \(node.id)")
+            return CGSize(width: try XCTUnwrap(row["w"] as? Double), height: try XCTUnwrap(row["h"] as? Double))
+        }
+        XCTAssertEqual(try box(profile), CGSize(width: 44, height: 44), "the button reports its authored 44 pt capsule")
+        XCTAssertEqual(try box(avatar), CGSize(width: 42, height: 42), "the face reports its authored 42 pt")
+    }
+
     /// UIKit gives a tab's button its identifier only once an accessibility client asks, so one it makes after that (a
     /// tab out of More, as the bar widens) has its name alone.
     func testATouchAimsAtATabsButtonThatHasNoIdentifier() throws {
