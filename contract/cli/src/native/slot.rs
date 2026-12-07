@@ -38,9 +38,24 @@ pub struct NativeSelection {
     /// The package that fills the slot, if one does.
     pub slot: Option<NativeSlot>,
     /// The app's `package.json`, each direct dependency's `package.json` and
-    /// its `exact.json`, or its directory where it has none, and the chosen
-    /// shim's root.
+    /// its `exact.json`, and the chosen shim's root.
     pub watched: Vec<PathBuf>,
+    /// The `exact.json` of each direct dependency that has none, watched for
+    /// its appearance (`crate::rerun_if_appears`).
+    pub optional: Vec<PathBuf>,
+}
+
+impl NativeSelection {
+    /// For a build script: `cargo:rerun-if-changed` for each watched file,
+    /// and each missing declaration watched for its appearance.
+    pub fn watch(&self) {
+        for file in &self.watched {
+            println!("cargo:rerun-if-changed={}", file.display());
+        }
+        for file in &self.optional {
+            crate::rerun_if_appears(file);
+        }
+    }
 }
 
 /// The package among the app's direct dependencies that declares `native`,
@@ -48,9 +63,8 @@ pub struct NativeSelection {
 /// is one per app), when the declaration lacks what the bake writes, when a
 /// dependency is not installed (`bake-native-missing`), and when an
 /// `exact.json` that is there cannot be read or one its `exports` "." names
-/// is not there (`bake-native-declaration`). Cargo cannot watch a missing
-/// file without running the script on every build, so a dependency with no
-/// `exact.json` has its directory watched instead (below).
+/// is not there (`bake-native-declaration`). A dependency with no
+/// `exact.json` has that path in `optional`.
 pub fn native_slot(app_root: &Path) -> Result<NativeSelection, String> {
     // Absolute, so the search walks past a relative root (`../../..`).
     let app_root =
@@ -61,6 +75,7 @@ pub fn native_slot(app_root: &Path) -> Result<NativeSelection, String> {
         .into_iter()
         .collect();
     let mut slot: Option<NativeSlot> = None;
+    let mut optional = Vec::new();
     for name in dependencies(&app_root) {
         let dir = (app_root.ancestors())
             .map(|a| a.join("node_modules").join(&name))
@@ -84,12 +99,10 @@ pub fn native_slot(app_root: &Path) -> Result<NativeSelection, String> {
         let text = match std::fs::read_to_string(&declaration) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // Cargo scans a watched directory for a newer file, so the
-                // declaration appearing there (`bun install` links it) asks
-                // for the choice again. The scan stats every file in the
-                // package on each build: a large package costs that walk, and
-                // an edit to any of its files reruns the bake.
-                watched.push(dir);
+                // Not the package's directory: Cargo scans one recursively, so
+                // an edit to any file in it (a linked package's own build
+                // output) would rerun the bake.
+                optional.push(declaration);
                 continue;
             }
             Err(e) => {
@@ -151,5 +164,9 @@ pub fn native_slot(app_root: &Path) -> Result<NativeSelection, String> {
         });
     }
     watched.extend(slot.as_ref().map(|slot| slot.root.clone()));
-    Ok(NativeSelection { slot, watched })
+    Ok(NativeSelection {
+        slot,
+        watched,
+        optional,
+    })
 }

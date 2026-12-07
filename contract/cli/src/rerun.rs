@@ -51,6 +51,28 @@ fn same_entry(path: &Path, watch_path: &Path) -> bool {
         && (path == watch_path || watch_path.canonicalize().is_ok_and(|entry| entry == path))
 }
 
+/// For a build script: a file read for its existence that is not there yet.
+/// Cargo reruns a script whose path is missing on every build. The bake
+/// builder tracks the selected package's optional inputs by existence; a
+/// linked bake records them before Cargo. Dependencies and direct Cargo
+/// watch the existing parent so an unchanged package stays warm.
+pub fn rerun_if_appears(path: &Path) {
+    println!("cargo:metadata=exact-optional-input={}", path.display());
+    let managed = std::env::var_os("EXACT_BAKE_PACKAGE_DIR")
+        .zip(std::env::var_os("CARGO_MANIFEST_DIR"))
+        .is_some_and(|(selected, current)| {
+            std::fs::canonicalize(selected)
+                .ok()
+                .zip(std::fs::canonicalize(current).ok())
+                .is_some_and(|(selected, current)| selected == current)
+        });
+    if !managed {
+        if let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir()) {
+            println!("cargo:rerun-if-changed={}", dir.display());
+        }
+    }
+}
+
 /// [`watch_sources`], for a build script that does not need the graph.
 pub fn rerun_if_changed(path: &Path) {
     watch_sources(path);
@@ -121,18 +143,6 @@ fn watch_graph(path: &Path, images: impl FnOnce(&File) -> Vec<String>) -> Source
             println!("cargo:rerun-if-changed={}", source.path.display());
         }
     }
-    // Cargo reruns a script whose path is missing on every build. The bake
-    // builder tracks its selected package's optional designs by existence;
-    // a linked bake records them before Cargo. Dependencies and direct Cargo
-    // watch the existing parent so an unchanged package stays warm.
-    let managed = std::env::var_os("EXACT_BAKE_PACKAGE_DIR")
-        .zip(std::env::var_os("CARGO_MANIFEST_DIR"))
-        .is_some_and(|(selected, current)| {
-            std::fs::canonicalize(selected)
-                .ok()
-                .zip(std::fs::canonicalize(current).ok())
-                .is_some_and(|(selected, current)| selected == current)
-        });
     for consulted in graph.consulted.iter().filter(|path| path.exists()) {
         println!("cargo:rerun-if-changed={}", consulted.display());
     }
@@ -144,15 +154,7 @@ fn watch_graph(path: &Path, images: impl FnOnce(&File) -> Vec<String>) -> Source
             .extension()
             .is_some_and(|e| e == "forma" || e.eq_ignore_ascii_case("svg"))
         {
-            println!(
-                "cargo:metadata=exact-optional-input={}",
-                consulted.display()
-            );
-            if !managed {
-                if let Some(dir) = consulted.ancestors().skip(1).find(|dir| dir.is_dir()) {
-                    println!("cargo:rerun-if-changed={}", dir.display());
-                }
-            }
+            rerun_if_appears(consulted);
             continue;
         }
         let Some(modules) = consulted
