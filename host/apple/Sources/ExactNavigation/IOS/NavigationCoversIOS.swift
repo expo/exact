@@ -529,8 +529,8 @@ extension NavigationHost {
     /// so it is compared by its tabs. One built from controllers is compared
     /// by its `viewControllers`, which reads nil once the app sets `tabs` on it.
     private func checkTabs() {
-        // Skip during a sync, which can set `builtTabs` before the container's tabs: the next batch checks them
-        guard !syncing, let tabs = tabController, tabOwner === tabs else { return }
+        // Skip during a sync or transient `UITab` handoff detach: the next batch checks them once settled.
+        guard !syncing, tabHandoff.detachedBuiltSearch == nil, let tabs = tabController, tabOwner === tabs else { return }
         // Skip within UIKit's change of its tabs, where it can list the moving tab twice
         if let changing = tabs as? TabController, changing.changes > 0 || changing.ends > 0 { return }
         // Compare by identity as sets: Exact's are distinct, so equal counts and equal sets are the same members

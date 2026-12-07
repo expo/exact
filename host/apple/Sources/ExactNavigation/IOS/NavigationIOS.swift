@@ -98,23 +98,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// it leaves the tabs, even if the same container takes them again.
     private(set) var tabOwnerTerm = 0
     var tabsHatched = false, tabContainerAsked = false, routerTab = -1
-    /// Re-entrancy guard for `replayTabs()`: a nested call runs after the active handoff finishes,
-    /// so the retiring controller deallocates cleanly before another replay starts.
-    var replayingTabs = false
-    var replayTabsPending = false
-    /// Re-entrancy guard for `askTabContainer`: a nested `installTabs` defers asking until the
-    /// outer call finishes so an aborted outer return never overwrites a successor's `ExactTabContents`.
-    var askingTabContainer = false
-    /// Advances on `installTabs` and `retireTabs` so an outer `askTabContainer` detects teardown or replacement.
-    var tabInstallGeneration: UInt64 = 0
-    /// Whether `askTabContainer` returned an app container whose handoff has not yet transferred
-    /// ownership to `tabOwner` (so `retireTabs()` or abort retires its `ExactTabContents` once).
-    var pendingTabContainerHandoff = false
-    /// Suppresses `followSelection` during internal placeholder swaps so synthetic appearance callbacks
-    /// do not route away from the active tab (for example, a tab under More).
-    var suppressingTabSelection = false
-    /// Prevents re-entrant `detachFromParent` on the same container during a `didMoveToWindow` retirement.
-    weak var detachingTabOwner: UIViewController?
+    /// Transient cold-launch `tabContainer` handoff, re-entrancy, and retirement state (`TabsIOS.swift`).
+    var tabHandoff = TabHandoffState()
     /// The router's tab's root route when a tap reselects it at that root,
     /// kept from `shouldSelect` to `didSelect` to scroll it to its top.
     weak var reselected: RouteController?
