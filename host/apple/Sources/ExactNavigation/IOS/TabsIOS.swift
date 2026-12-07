@@ -148,21 +148,23 @@ extension NavigationHost {
     /// Fill `container` with tabs for `navs`, selecting tab `selected`.
     @available(iOS 18.0, tvOS 18.0, *)
     func buildTabs(_ container: UITabBarController, _ navs: [UIViewController], _ tabs: NavigationTabs, unsaid: Bool, selected: Int) {
-        let made = makeTabs(navs, tabs)
-        builtTabs = made
-        // The faces `syncItems` already wrote on each stack's item
-        for (index, nav) in navs.enumerated() {
-            let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+        autoreleasepool {
+            let made = makeTabs(navs, tabs)
+            builtTabs = made
+            // The faces `syncItems` already wrote on each stack's item
+            for (index, nav) in navs.enumerated() {
+                let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+                #if os(iOS)
+                nav.tabBarItem.isSpringLoaded = false
+                #endif
+                writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+            }
             #if os(iOS)
-            nav.tabBarItem.isSpringLoaded = false
+            container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
             #endif
-            writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+            container.setTabs(made, animated: false)
+            if made.indices.contains(selected) { container.selectedTab = made[selected] }
         }
-        #if os(iOS)
-        container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
-        #endif
-        container.setTabs(made, animated: false)
-        if made.indices.contains(selected) { container.selectedTab = made[selected] }
         let search = Self.searchTab(tabs)
         presenter.session?.log("navigation: the tabs are UITabs (\(sidebarAdapts(tabs, unsaid: unsaid) ? "a sidebar on a regular width" : "a tab bar")\(search.map { ", tab \($0) the search tab" } ?? ""))")
         // The search tab's form is its root's field's: build its panel now, after this first frame, so the bar knows
@@ -217,20 +219,21 @@ extension NavigationHost {
     /// returned no container (`replayTabs`); whether it did.
     func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController]) -> Bool {
         guard #available(iOS 18.0, tvOS 18.0, *), !builtTabs.isEmpty else { return false }
-        guard navs.contains(where: { $0.parent == nil }), let root = self.container, let tabs = NavigationTabs.of(root, presenter),
-              tabs.panels.count == navs.count else { return true }
-        presenter.session?.log("hatch: tabContainer took the tabs' stacks but returned no container; Exact's has them back")
-        let made = makeTabs(navs, tabs)
-        builtTabs = made
-        for (index, nav) in navs.enumerated() {
-            let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
-            #if os(iOS)
-            nav.tabBarItem.isSpringLoaded = false
-            #endif
-            writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+        let stolen = navs.contains { nav in
+            nav.parent !== container && (nav.parent != nil || nav.tab?.tabBarController !== container)
         }
-        container.setTabs(made, animated: false)
-        if made.indices.contains(routerTab) { container.selectedTab = made[routerTab] }
+        guard stolen else { return true }
+        presenter.session?.log("hatch: tabContainer took the tabs' stacks but returned no container; Exact's has them back")
+        for nav in navs where nav.parent != nil && nav.parent !== container {
+            nav.willMove(toParent: nil)
+            nav.viewIfLoaded?.removeFromSuperview()
+            nav.removeFromParent()
+        }
+        let existing = builtTabs.compactMap { $0 as? UITab }
+        if existing.count == navs.count {
+            container.setTabs(existing, animated: false)
+            if existing.indices.contains(routerTab) { container.selectedTab = existing[routerTab] }
+        }
         return true
     }
 
