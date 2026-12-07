@@ -347,7 +347,7 @@ final class SurfaceControlIOSTests: XCTestCase {
     }
 
     func testHeldPointerControlSurvivesExternalEditorAndKeyboardControlBlurs() throws {
-        let (s, canvas, jump) = SurfaceControlTests().fixture(); defer { s.destroy() }
+        let (s, _, jump) = SurfaceControlTests().fixture(); defer { s.destroy() }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 260))
         s.presenter.viewport.frame = window.bounds
         s.presenter.root.frame = window.bounds
@@ -449,7 +449,6 @@ final class SurfaceControlIOSTests: XCTestCase {
         hudLabel.frame = CGRect(x: 110, y: 10, width: 80, height: 24)
         canvas.addSubview(hudLabel); s.presenter.views[103] = hudLabel
 
-        // Removing an unfocused HUD child while dragging on the canvas with external focus held must not blur.
         XCTAssertTrue(externalField.becomeFirstResponder())
         waitForMainQueue()
         controlEvents = []
@@ -464,7 +463,6 @@ final class SurfaceControlIOSTests: XCTestCase {
         XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "removing an unfocused HUD child must not blur an active touch drag")
         XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "pointer" }.compactMap { $0["phase"] as? String }, ["down", "move", "up"])
 
-        // Simultaneous held key + keyboard control + pointer control -> external focus releases keyboard state without cancelling pointer control.
         XCTAssertTrue(canvas.becomeFirstResponder())
         controlEvents = []
         let keyW = Press(chars: "w", usage: .keyboardW)
@@ -481,6 +479,45 @@ final class SurfaceControlIOSTests: XCTestCase {
         jump.touchesMoved([hold], with: nil)
         jump.touchesEnded([hold], with: nil)
         XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "control" && ($0["id"] as? Int ?? 0) < NodeView.firstReservedContact }.compactMap { $0["phase"] as? String }, ["down", "move", "up"])
+
+        let hudGroup = NodeView(id: 199, kind: "row", presenter: s.presenter)
+        hudGroup.frame = CGRect(x: 10, y: 110, width: 80, height: 80)
+        canvas.addSubview(hudGroup); s.presenter.views[199] = hudGroup
+        let innerCanvas = NodeView(id: 200, kind: "canvas", presenter: s.presenter)
+        innerCanvas.frame = CGRect(x: 0, y: 0, width: 80, height: 80)
+        hudGroup.addSubview(innerCanvas); s.presenter.views[200] = innerCanvas
+        let innerEntry = CanvasesHost.Entry(view: innerCanvas, name: "nested", values: Data("[]".utf8))
+        innerEntry.id = 2; innerEntry.wantsInput = true; innerEntry.module = s.surfaceHost.modules[""]
+        s.surfaceHost.entries[200] = innerEntry
+        innerCanvas.canvasInput = CanvasInputHost(view: innerCanvas)
+
+        XCTAssertTrue(innerCanvas.becomeFirstResponder())
+        waitForMainQueue()
+        controlEvents = []
+        let outerDrag = CanvasTouch(CGPoint(x: 150, y: 150), on: canvas)
+        s.presenter.preventedTouches.add(outerDrag)
+        canvas.touchesBegan([outerDrag], with: nil)
+        XCTAssertTrue(innerCanvas.isFirstResponder, "prevented touch keeps focus on the nested canvas")
+        s.presenter.apply(wireBatch([["op": "destroy", "id": 200], ["op": "destroy", "id": 199]]))
+        waitForMainQueue()
+        outerDrag.point.x += 10
+        canvas.touchesMoved([outerDrag], with: nil)
+        canvas.touchesEnded([outerDrag], with: nil)
+        s.presenter.preventedTouches.remove(outerDrag)
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "destroying a focused nested canvas and its wrapper must not blur an unfocused outer canvas drag")
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "pointer" }.compactMap { $0["phase"] as? String }, ["down", "move", "up"])
+
+        XCTAssertTrue(externalField.becomeFirstResponder())
+        waitForMainQueue()
+        controlEvents = []
+        let editorHold = CanvasTouch(CGPoint(x: 40, y: 40), on: jump)
+        jump.touchesBegan([editorHold], with: nil)
+        XCTAssertTrue(s.surfaceHost.pressedControlKey("Space", down: true))
+        jump.touchesEnded([editorHold], with: nil)
+        XCTAssertTrue(s.surfaceHost.pressedControlKey("Space", down: false))
+        let spacePhases = controlEvents.filter { $0["t"] as? String == "control" && $0["id"] as? Int == NodeView.spaceContact }
+            .compactMap { $0["phase"] as? String }
+        XCTAssertEqual(spacePhases, ["down", "up"], "Space pressed under external focus completes up after the pointer touch lifts")
         withExtendedLifetime(window) {}
     }
 }

@@ -40,10 +40,8 @@ final class CanvasInputHost {
     /// Pads go to the canvas holding the focus, as keys do.
     var padFocus: Bool { hasCanvasFocus }
     var hasCanvasFocus: Bool {
-        guard let view, view.window != nil,
-              let responder = NodeView.firstResponder(in: view),
-              let focused = NodeView.innermost(responder) else { return false }
-        return responder === focused && !focused.isFormEditor && focused.inputCanvas === view
+        guard let view else { return false }
+        return view.canvasFocusOwner()?.focusInputCanvas === view
     }
     private var hasEditableChildFocus: Bool {
         guard let view, view.window != nil, let responder = NodeView.firstResponder(in: view) else { return false }
@@ -144,10 +142,7 @@ final class CanvasInputHost {
         unlock()
         let held = keys.sorted { $0.key < $1.key }
         keys.removeAll()
-        for (code, key) in held {
-            _ = view.canvases?.input(view, ["t": "key", "code": code, "key": key, "down": false, "repeat": false])
-        }
-        (view.canvases as? CanvasesHost)?.cancelKeyboardControls(of: view)
+        (view.canvases as? CanvasesHost)?.releaseKeyboard(of: view, keys: held)
     }
     func blur() {
         blurPending = false
@@ -163,9 +158,19 @@ final class CanvasInputHost {
         for touch in values where touch.view === source || source.isSurfaceControl {
             let token = ObjectIdentifier(touch)
             if phase == "down" {
-                _ = (source.isSurfaceControl ? source : view).focusSurfacePointer()
-                touches[token] = nextTouch
+                let id = nextTouch
                 nextTouch += 1
+                if source.isSurfaceControl || source.ownsSurfaceControl {
+                    let p = source.local(touch.location(in: nil))
+                    let ok = source.control(phase, id: id, point: p, timestamp: touch.timestamp)
+                    if ok, (view.canvases as? CanvasesHost)?.entries[view.id]?.controls[id] != nil {
+                        touches[token] = id
+                    }
+                    sent = ok || sent; continue
+                }
+                _ = view.focusSurfacePointer()
+                guard self.view === view, view.canvasInput === self, !view.disabled, !view.inert else { return sent }
+                touches[token] = id
             }
             guard let id = touches[token] else { continue }
             let p = source.local(touch.location(in: nil))

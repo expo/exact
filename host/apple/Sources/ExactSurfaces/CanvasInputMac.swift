@@ -37,10 +37,9 @@ final class CanvasInputHost {
         CanvasPads.open().add(self)
     }
     var hasCanvasFocus: Bool {
-        guard let view, let window = view.window, let responder = window.firstResponder as? NSView,
-              let owner = view.presenter?.keyTarget(responder) else { return false }
-        guard responder === owner || owner.isNativeButton else { return false }
-        return !owner.isFormEditor && owner.inputCanvas === view
+        guard let view, let window = view.window,
+              let owner = NodeView.canvasFocusOwner(for: window.firstResponder, in: view.presenter) else { return false }
+        return owner.focusInputCanvas === view
     }
     private var hasEditableChildFocus: Bool {
         guard let view, let window = view.window, let responder = window.firstResponder as? NSView else { return false }
@@ -103,13 +102,7 @@ final class CanvasInputHost {
         let heldModifiers = modifiers.sorted()
         keys.removeAll()
         modifiers.removeAll()
-        for (code, key) in heldKeys {
-            _ = view.canvases?.input(view, ["t": "key", "code": code, "key": key, "down": false, "repeat": false])
-        }
-        for code in heldModifiers {
-            _ = view.canvases?.input(view, ["t": "key", "code": code, "key": KeyCodes.key(code), "down": false, "repeat": false])
-        }
-        (view.canvases as? CanvasesHost)?.cancelKeyboardControls(of: view)
+        (view.canvases as? CanvasesHost)?.releaseKeyboard(of: view, keys: heldKeys, modifiers: heldModifiers)
     }
     func blur() {
         blurPending = false
@@ -131,8 +124,7 @@ final class CanvasInputHost {
         // moves; the surface still hears the name (`End`), as the web does.
         let key = KeyCodes.named(code) ? KeyCodes.key(code) : (event.characters.flatMap { $0.isEmpty ? nil : $0 } ?? KeyCodes.key(code))
         if down {
-            let focused = view.window?.firstResponder === source
-                || (source.isNativeButton && view.presenter?.keyTarget(view.window?.firstResponder) === source)
+            let focused = NodeView.canvasFocusOwner(for: view.window?.firstResponder, in: view.presenter) === source
             guard focused,
                   source.forwardsCanvasKey(code, command: !event.modifierFlags.intersection([.command, .control]).isEmpty) else { return false }
             keys[code] = key
@@ -184,6 +176,7 @@ final class CanvasInputHost {
             guard locked || fallsThrough(event, view) else { return false }
             reconcileBlurIfPending()
             _ = view.focusSurfacePointer()
+            guard self.view === view, view.canvasInput === self, !view.disabled, !view.inert else { return false }
             // A second button joins the held contact as a move, as the web's chorded buttons do.
             if buttons != 0 { phase = "move" }
             buttons |= bit

@@ -488,7 +488,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package override func becomeFirstResponder() -> Bool {
         guard !formDisabled, !inert, !cssVisibilityHidden, !keepsFocus(from: self) else { return false }
         let ok = super.becomeFirstResponder()
-        if ok { presenter?.collections.pinsChanged(); if !isFormEditor { inputCanvas?.canvasInput?.focused() } }
+        if ok { presenter?.collections.pinsChanged(); if !isFormEditor { focusInputCanvas?.canvasInput?.focused() } }
         if ok, presenter?.menus.focus.quiet != true { presenter?.focus(id) } // a menu's set-aside focus returns quietly (MenuFocusIOS)
         return ok
     }
@@ -496,7 +496,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         let ok = super.resignFirstResponder()
         if ok { showFocusRing(false) }
         if ok { presenter?.collections.pinsChanged() }
-        if ok, !isFormEditor { inputCanvas?.canvasInput?.focusLeft() }
+        if ok, !isFormEditor { focusInputCanvas?.canvasInput?.focusLeft() }
         if ok, presenter?.menus.focus.quiet != true { presenter?.blur(id) }
         return ok
     }
@@ -682,8 +682,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
         cancelSurfaceControls()
-        if let responder = NodeView.firstResponder(in: self), let focused = NodeView.innermost(responder),
-           responder === focused, !focused.isFormEditor { inputCanvas?.canvasInput?.focusLeft() }
+        if kind != "canvas", presenter?.session?.canvases.isEmpty == false, let owner = canvasFocusOwner() {
+            owner.focusInputCanvas?.canvasInput?.focusLeft()
+        }
         invalidateText()
         cachedTextLayout = nil
         dropTextRaster()

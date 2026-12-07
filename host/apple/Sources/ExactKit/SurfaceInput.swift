@@ -51,6 +51,11 @@ extension NodeView {
         }
         return nil
     }
+    /// The input canvas that owns focus when `self` holds first responder.
+    /// A `canvas` node owns only its own surface and never walks up to an enclosing canvas.
+    package var focusInputCanvas: NodeView? {
+        kind == "canvas" ? (canvasInput != nil ? self : nil) : inputCanvas
+    }
     package var isSurfaceControl: Bool { props["action"] != nil && inputCanvas != nil }
     /// A form input or selector whose focus belongs to form entry rather than its enclosing canvas.
     package var isFormEditor: Bool {
@@ -311,6 +316,14 @@ extension NodeView {
         }
         return nil
     }
+    /// The non-editor `NodeView` holding first responder inside `self`, if any.
+    package func canvasFocusOwner() -> NodeView? {
+        guard window != nil,
+              let responder = Self.firstResponder(in: self),
+              let focused = NodeView.innermost(responder),
+              responder === focused, !focused.isFormEditor else { return nil }
+        return focused
+    }
     func pressedControls(_ presses: Set<UIPress>, down: Bool) -> Set<UIPress> {
         Set(presses.filter { press in
             guard let key=press.key, key.modifierFlags.intersection([.command,.control]).isEmpty else {return true}
@@ -323,6 +336,17 @@ extension NodeView {
 #if os(macOS)
 extension NodeView {
     package var canvasScale: CGFloat { metal?.layer?.contentsScale ?? pixelScale ?? 1 }
+    /// The non-editor `NodeView` owning `responder` for canvas focus, if `responder`
+    /// is that node itself, its native button control, or one of its `InlineKeyView` runs.
+    package static func canvasFocusOwner(for responder: NSResponder?, in presenter: Presenter?) -> NodeView? {
+        guard let responder = responder as? NSView,
+              let owner = presenter?.keyTarget(responder),
+              !owner.isFormEditor else { return nil }
+        if responder === owner || owner.isNativeButton || (responder as? InlineKeyView)?.owner === owner {
+            return owner
+        }
+        return nil
+    }
     package func focusCanvas() -> Bool {
         guard canvases?.wantsInput(id) == true, acceptsFirstResponder, let window else { return false }
         if window.firstResponder !== self { window.makeFirstResponder(self) }
