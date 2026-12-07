@@ -468,19 +468,25 @@ test('copying delivers the onboarding prompt and the current article after navig
   expect(markdown).not.toContain('# Start here: building an app with Exact');
 }));
 
-test('the canonical link and og:url name the page a link opens, and the page Back returns to', () => withPage({}, async page => {
-  const head = () => page.evaluate(() => [
-    [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
-    [...document.querySelectorAll('meta[property="og:url"]')].map(meta => meta.getAttribute('content')),
-  ]);
-  await visit(page, '/');
-  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
-  await page.getByTestId('nav-recipeWebsite').click();
-  await page.waitForFunction(() => document.title.startsWith('Recipe: a website'));
-  expect(await head()).toEqual([[`${site.origin}/recipes/website`], [`${site.origin}/recipes/website`]]);
+test('after a link opens another page, also from the 404 page, and after Back, every head tag but the style sheets is the one a direct load of that page has', () => withPage({}, async page => {
+  const tags = () => page.evaluate(() => [...document.head.children].filter(tag => tag.localName !== 'style').map(tag => tag.outerHTML).sort());
+  const followed = expected => pollUntil(tags, found => Bun.deepEquals(found, expected), { bound: 5000 });
+  const openWebsiteFrom = async path => {
+    await visit(page, path);
+    const direct = await tags();
+    await page.getByTestId('nav-recipeWebsite').click();
+    await page.waitForURL('**/recipes/website');
+    return direct;
+  };
+  await visit(page, '/recipes/website');
+  const website = await tags();
+  const home = await openWebsiteFrom('/');
+  expect(await followed(website)).toEqual(website);
   await page.goBack();
-  await page.waitForFunction(title => document.title === title, site.homeTitle);
-  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
+  await page.waitForURL(url => new URL(url).pathname === '/');
+  expect(await followed(home)).toEqual(home);
+  await openWebsiteFrom('/no-such-page');
+  expect(await followed(website)).toEqual(website);
 }));
 
 test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)', async () => {
