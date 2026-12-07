@@ -223,10 +223,11 @@ The page route's `head` in `app.contract` gives the title, description, share im
 link, and the runtime keeps their tags in step when a link opens another page. `tools/postbuild.ts`
 writes the other tags into each page's HTML: the page's Markdown link and JSON-LD, and `llms-txt`,
 `og:locale` and `twitter:site` on every page. The runtime never changes those, so postbuild also
-writes each page's Markdown link and JSON-LD to `assets/head/<path>.json` (`index.json` for the home
-page), and `assets/page-head.js`, which `host.web.head` loads, puts that file's tags in the head once
-the path changes. A new tag that differs by page needs the same. `tests/browser.test.mjs` compares
-every head tag but the style sheets, after a link and after Back, with a direct load of the page.
+writes each page's Markdown link and JSON-LD to `assets/head/<path>.json` (`assets/head.json` for
+the home page), and `assets/page-head.js`, which `host.web.head` loads, puts that file's tags in the
+head once the path changes. A new tag that differs by page needs the same. `tests/browser.test.mjs`
+compares every head tag but the style sheets, after a link and after Back, with a direct load of the
+page.
 
 ## Markdown parity
 
