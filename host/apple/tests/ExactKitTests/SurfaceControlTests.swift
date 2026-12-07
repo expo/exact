@@ -670,6 +670,37 @@ final class SurfaceControlTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(embeddedButton))
         waitForMainQueue()
         XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "an embedded non-node NSButton does not count as canvas focus")
+
+        let radio = NodeView(id: 104, kind: "control", presenter: s.presenter)
+        radio.props["type"] = "radio"; radio.frame = NSRect(x: 110, y: 150, width: 30, height: 30)
+        canvas.addSubview(radio); s.presenter.views[104] = radio
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        controlEvents = []
+        XCTAssertTrue(window.makeFirstResponder(radio))
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "focusing an in-canvas radio blurs the canvas")
+
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        controlEvents = []
+        let cmdDown = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [.command, NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICELCMDKEYMASK))], timestamp: 3, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)!
+        let cmdUp = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [], timestamp: 4, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)!
+        window.sendEvent(cmdDown)
+        XCTAssertTrue(jump.control("down", id: 6, point: CGPoint(x: 10, y: 10)))
+        XCTAssertTrue(jump.control("up", id: 6, point: CGPoint(x: 10, y: 10)))
+        window.sendEvent(cmdUp)
+        // Pressing Command directly on the focused surface control must not emit or double-emit MetaLeft.
+        window.sendEvent(cmdDown)
+        window.sendEvent(cmdUp)
+        let metaEdges = controlEvents.filter { $0["t"] as? String == "key" && $0["code"] as? String == "MetaLeft" }
+            .compactMap { $0["down"] as? Bool }
+        XCTAssertEqual(metaEdges, [true, false], "Command held from canvas releases once on a surface control without duplicating")
+
+        controlEvents = []
+        let keyDown = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 5, windowNumber: window.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)!
+        window.sendEvent(keyDown)
+        s.presenter.apply(wireBatch([["op": "destroy", "id": Int(jump.id)]]))
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "destroying a focused surface control blurs the canvas")
         withExtendedLifetime(window) {}
     }
     #else

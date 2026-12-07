@@ -193,7 +193,7 @@ package protocol CanvasInput: AnyObject {
     #if os(macOS)
     func pointer(_ event: NSEvent, phase: String) -> Bool
     func key(_ event: NSEvent, down: Bool, source: NodeView) -> Bool
-    func flags(_ event: NSEvent) -> Bool
+    func flags(_ event: NSEvent, source: NodeView) -> Bool
     func wheel(_ event: NSEvent) -> Bool
     #else
     func touches(_ values: Set<UITouch>, phase: String, source: NodeView, event: UIEvent?) -> Bool

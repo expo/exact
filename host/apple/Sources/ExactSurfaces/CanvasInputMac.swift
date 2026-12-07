@@ -40,12 +40,12 @@ final class CanvasInputHost {
         guard let view, let window = view.window, let responder = window.firstResponder as? NSView,
               let owner = view.presenter?.keyTarget(responder) else { return false }
         guard responder === owner || owner.isNativeButton else { return false }
-        return !owner.blursEnclosingCanvas && owner.inputCanvas === view
+        return !owner.isFormEditor && owner.inputCanvas === view
     }
     private var hasEditableChildFocus: Bool {
         guard let view, let window = view.window, let responder = window.firstResponder as? NSView else { return false }
         if let owner = view.presenter?.keyTarget(responder) {
-            return owner.blursEnclosingCanvas && owner.inputCanvas === view
+            return owner.isFormEditor && owner.inputCanvas === view
         }
         guard responder is NSTextView || responder is NSTextField || responder is NSDatePicker || responder is NSPopUpButton else { return false }
         return responder.isDescendant(of: view)
@@ -101,8 +101,7 @@ final class CanvasInputHost {
         guard let view else { return }
         unlock()
         buttons = 0; modifiers.removeAll(); keys.removeAll(); last = nil
-        if let c = view.canvases as? CanvasesHost { c.blurSurface(of: view) }
-        else { _ = view.canvases?.input(view, ["t": "blur"]) }
+        (view.canvases as? CanvasesHost)?.blurSurface(of: view)
         CanvasPads.opened?.blurred(self)
     }
     func key(_ event: NSEvent, down: Bool, source: NodeView) -> Bool {
@@ -114,7 +113,9 @@ final class CanvasInputHost {
             if source.controlKey(code, down: down, timestamp: event.timestamp) { return true }
         }
         if down {
-            guard view.window?.firstResponder === source,
+            let focused = view.window?.firstResponder === source
+                || (source.isNativeButton && view.presenter?.keyTarget(view.window?.firstResponder) === source)
+            guard focused,
                   source.forwardsCanvasKey(code, command: !event.modifierFlags.intersection([.command, .control]).isEmpty) else { return false }
             keys.insert(code)
         } else if keys.remove(code) == nil { return false }
@@ -124,14 +125,17 @@ final class CanvasInputHost {
         view.canvases?.input(view, ["t": "key", "code": code, "key": key, "down": down, "repeat": event.isARepeat], timestamp: event.timestamp)
         return !event.modifierFlags.contains(.command)
     }
-    func flags(_ event: NSEvent) -> Bool {
+    func flags(_ event: NSEvent, source: NodeView) -> Bool {
         guard let view, let code = KeyCodes.mac[Int(event.keyCode)] else { return false }
+        let owner = view.presenter?.keyTarget(view.window?.firstResponder)
+        guard owner === source || (owner == nil && source === view) else { return false }
         // NX_DEVICE* masks distinguish releasing one side while the other is held.
         guard let (side, pair, flag) = KeyCodes.sides[code] else { return false }
         let raw = event.modifierFlags.rawValue
         let down = raw & pair != 0 ? raw & side != 0 : event.modifierFlags.contains(flag) && !modifiers.contains(code)
         if down {
             guard hasCanvasFocus else { return false }
+            if source !== view && ["ControlLeft", "ControlRight", "MetaLeft", "MetaRight"].contains(code) { return false }
             modifiers.insert(code)
         } else if modifiers.remove(code) == nil { return false }
         view.canvases?.input(view, ["t": "key", "code": code, "key": KeyCodes.key(code), "down": down, "repeat": false], timestamp: event.timestamp)

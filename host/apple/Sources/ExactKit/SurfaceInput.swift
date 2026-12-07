@@ -52,14 +52,17 @@ extension NodeView {
         return nil
     }
     package var isSurfaceControl: Bool { props["action"] != nil && inputCanvas != nil }
-    /// A text or value editor whose focus belongs to form entry rather than its enclosing canvas.
-    package var blursEnclosingCanvas: Bool {
-        field != nil || textArea != nil || (kind == "control" && (props["type"] == "select" || ControlKinds.dates.contains(props["type"] ?? "")))
+    /// A form input or selector whose focus belongs to form entry rather than its enclosing canvas.
+    package var isFormEditor: Bool {
+        field != nil || textArea != nil || (kind == "control" && !isNativeButton && props["type"] != "progress")
     }
-    /// The contact of a control pressed without a pointer, by a declared
-    /// shortcut, as the web's assistive click (gpu-glue.js): it moves no
-    /// focus, so a focused world keeps its keyboard and held keys.
+    /// Reserved non-pointer control contact IDs (pointer contacts are strictly below `firstReservedContact`).
+    /// `assistiveContact` is a control pressed without a pointer, by a declared shortcut,
+    /// as the web's assistive click (gpu-glue.js): it moves no focus, so a focused world keeps its keyboard and held keys.
     package static let assistiveContact = 4_294_967_292
+    package static let enterContact = 4_294_967_293
+    package static let spaceContact = 4_294_967_294
+    package static let firstReservedContact = assistiveContact
     package var ownsSurfaceControl: Bool { presenter?.session?.canvases.ownsControl(id) == true }
     func cancelSurfaceControls() { presenter?.session?.canvases.cancelControls(of: id) }
     @discardableResult
@@ -89,12 +92,12 @@ extension NodeView {
             guard isFirstResponder else { return false }
             #endif
         }
-        return control(down ? "down" : "up", id:code == "Space" ? 4294967294 : 4294967293, timestamp:timestamp)
+        return control(down ? "down" : "up", id: code == "Space" ? Self.spaceContact : Self.enterContact, timestamp: timestamp)
     }
     package func forwardsCanvasKey(_ code: String, command: Bool = false) -> Bool {
-        guard !disabled, !inert, field == nil, textArea == nil, !command, code != "Tab" else { return false }
+        guard !disabled, !inert, !isFormEditor, !command, code != "Tab" else { return false }
         return !(["Space", "Enter", "NumpadEnter"].contains(code)
-            && (kind == "button" || ["button", "link"].contains(props["accessibilityRole"] ?? "")))
+            && (isButton || ["button", "link"].contains(props["accessibilityRole"] ?? "")))
     }
 }
 

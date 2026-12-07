@@ -40,21 +40,22 @@ final class CanvasInputHost {
     /// Pads go to the canvas holding the focus, as keys do.
     var padFocus: Bool { hasCanvasFocus }
     var hasCanvasFocus: Bool {
-        guard let view, view.window != nil, let focused = view.presenter?.focusedNode else { return false }
-        return focused.isFirstResponder && !focused.blursEnclosingCanvas && focused.inputCanvas === view
+        guard let view, view.window != nil,
+              let responder = Self.firstResponder(in: view),
+              let focused = NodeView.innermost(responder) else { return false }
+        return responder === focused && !focused.isFormEditor && focused.inputCanvas === view
     }
     private var hasEditableChildFocus: Bool {
-        guard let view, view.window != nil else { return false }
-        if let focused = view.presenter?.focusedNode {
-            return focused.blursEnclosingCanvas && focused.inputCanvas === view
+        guard let view, view.window != nil, let responder = Self.firstResponder(in: view) else { return false }
+        if let focused = NodeView.innermost(responder), focused.isFormEditor {
+            return focused.inputCanvas === view
         }
-        guard let responder = Self.firstResponder(in: view) else { return false }
         return (responder is UITextField || responder is UITextView) && NodeView.innermost(responder)?.inputCanvas === view
     }
     var shouldBlur: Bool {
         guard let view else { return false }
         #if os(iOS)
-        if view.presenter?.keyboardPrompt != nil { return true }
+        if view.presenter?.keyboardPrompt?.isFirstResponder == true { return true }
         #endif
         if view.window == nil || hasEditableChildFocus { return true }
         return !hasCanvasFocus && !hasPointerControls
@@ -149,10 +150,7 @@ final class CanvasInputHost {
         blurPending = false
         unlock()
         touches.removeAll(); samples.removeAll(); keys.removeAll()
-        if let view {
-            if let c = view.canvases as? CanvasesHost { c.blurSurface(of: view) }
-            else { _ = view.canvases?.input(view, ["t": "blur"]) }
-        }
+        if let view { (view.canvases as? CanvasesHost)?.blurSurface(of: view) }
         CanvasPads.opened?.blurred(self)
     }
     func touches(_ values: Set<UITouch>, phase: String, source: NodeView, event: UIEvent? = nil) -> Bool {

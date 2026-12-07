@@ -16,7 +16,7 @@ extension CanvasesHost {
 
     /// Whether a pointer-owned (non-keyboard, non-assistive) surface control is held on `canvas`.
     func hasPointerControls(on canvas: UInt32) -> Bool {
-        entries[canvas]?.controls.keys.contains { $0 < NodeView.assistiveContact } == true
+        entries[canvas]?.controls.keys.contains { $0 < NodeView.firstReservedContact } == true
     }
 
     /// Cancel controls and deliver blur directly even if the canvas has already left its window.
@@ -31,7 +31,7 @@ extension CanvasesHost {
     /// Synchronously settle pending canvas blurs once another node takes focus,
     /// and blur any enclosing canvas when one of its own editors takes focus.
     func reconcileFocus(focused node: NodeView?) {
-        if let node, node.blursEnclosingCanvas, let canvas = node.inputCanvas,
+        if let node, node.isFormEditor, let canvas = node.inputCanvas,
            let input = canvas.canvasInput as? CanvasInputHost {
             input.blur()
         }

@@ -402,7 +402,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
     package override func flagsChanged(with event: NSEvent) {
         guard !inert else { return }
-        if inputCanvas?.canvasInput?.flags(event) != true { super.flagsChanged(with: event) }
+        if inputCanvas?.canvasInput?.flags(event, source: self) != true { super.flagsChanged(with: event) }
     }
     /// ⌘A while this node's field is being edited. The Edit menu is the
     /// usual path; this catches it when that item is disabled (a secure
@@ -597,6 +597,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
         cancelSurfaceControls()
+        if !isFormEditor { inputCanvas?.canvasInput?.focusLeft() }
         invalidateText()
         cachedTextLayout = nil
         dropTextRaster()

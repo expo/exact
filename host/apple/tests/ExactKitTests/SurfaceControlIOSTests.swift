@@ -408,6 +408,25 @@ final class SurfaceControlIOSTests: XCTestCase {
         XCTAssertTrue(nested.becomeFirstResponder())
         waitForMainQueue()
         XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "focusing a nested input canvas blurs the enclosing canvas")
+
+        let radio = NodeView(id: 104, kind: "control", presenter: s.presenter)
+        radio.props["type"] = "radio"; radio.frame = CGRect(x: 110, y: 60, width: 30, height: 30)
+        canvas.addSubview(radio); s.presenter.views[104] = radio
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        controlEvents = []
+        XCTAssertTrue(radio.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "focusing an in-canvas radio blurs the canvas")
+
+        let innerArea = NodeView(id: 105, kind: "textarea", presenter: s.presenter)
+        innerArea.frame = CGRect(x: 110, y: 150, width: 80, height: 40)
+        canvas.addSubview(innerArea); s.presenter.views[105] = innerArea
+        let textView = try XCTUnwrap(innerArea.textArea)
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        controlEvents = []
+        XCTAssertTrue(textView.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "blur" }.count, 1, "focusing an inner textarea sends exactly one blur")
         withExtendedLifetime(window) {}
     }
 }
