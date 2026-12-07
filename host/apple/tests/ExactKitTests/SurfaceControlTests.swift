@@ -573,6 +573,44 @@ final class SurfaceControlTests: XCTestCase {
         XCTAssertNil(agent.contactWindow)
         withExtendedLifetime(window) {}
     }
+    func testSurfaceControlFocusKeepsHeldKeysAndExternalFocusOrEditorBlurs() {
+        let (s, canvas, jump) = fixture(); defer { s.destroy() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = s.presenter.viewport
+        let external = NodeView(id: 102, kind: "button", presenter: s.presenter)
+        external.frame = NSRect(x: 210, y: 0, width: 80, height: 40)
+        s.presenter.root.addSubview(external); s.presenter.views[102] = external
+        let editor = NSTextView(frame: NSRect(x: 110, y: 110, width: 80, height: 40))
+        canvas.addSubview(editor)
+
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        controlEvents = []
+        let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)!
+        let up = NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [], timestamp: 2, windowNumber: window.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)!
+        window.sendEvent(down)
+        XCTAssertTrue(jump.control("down", id: 1, point: CGPoint(x: 10, y: 10)))
+        XCTAssertTrue(window.firstResponder === jump)
+        XCTAssertTrue(jump.control("up", id: 1, point: CGPoint(x: 10, y: 10)))
+        waitForMainQueue()
+        window.sendEvent(up)
+
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "clicking a surface control inside the canvas must not blur held keys")
+        let keyPhases = controlEvents.filter { $0["t"] as? String == "key" && $0["code"] as? String == "KeyW" }
+            .compactMap { $0["down"] as? Bool }
+        XCTAssertEqual(keyPhases, [true, false])
+
+        controlEvents = []
+        XCTAssertTrue(window.makeFirstResponder(external))
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "leaving a surface control for external focus blurs")
+
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        controlEvents = []
+        XCTAssertTrue(window.makeFirstResponder(editor))
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "focusing an editor inside the canvas blurs")
+        withExtendedLifetime(window) {}
+    }
     #else
     func testAgentHoldDoesNotInjectMoveUntilPositionChanges() {
         let (s,_,button) = fixture(); defer { s.destroy() }

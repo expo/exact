@@ -234,5 +234,112 @@ final class SurfaceControlIOSTests: XCTestCase {
         XCTAssertFalse(canvas.isFirstResponder)
         withExtendedLifetime(window) {}
     }
+
+    func testCanvasTouchSurvivesTappingSurfaceControl() {
+        let (s, canvas, jump) = SurfaceControlTests().fixture(); defer { s.destroy() }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        s.presenter.viewport.frame = window.bounds
+        s.presenter.root.frame = window.bounds
+        window.addSubview(s.presenter.viewport); window.makeKeyAndVisible()
+        let stick = CanvasTouch(CGPoint(x: 140, y: 120), on: canvas)
+        let tap = CanvasTouch(CGPoint(x: 40, y: 40), on: jump)
+        controlEvents = []
+
+        canvas.touchesBegan([stick], with: nil)
+        XCTAssertTrue(canvas.isFirstResponder)
+        stick.point.x += 12
+        canvas.touchesMoved([stick], with: nil)
+
+        jump.touchesBegan([tap], with: nil)
+        XCTAssertTrue(jump.isFirstResponder)
+        jump.touchesEnded([tap], with: nil)
+        waitForMainQueue()
+
+        stick.point.x += 12
+        canvas.touchesMoved([stick], with: nil)
+        canvas.touchesEnded([stick], with: nil)
+
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "focus moving to a surface control inside the canvas must not blur it")
+        let pointers = controlEvents.filter { $0["t"] as? String == "pointer" }
+        XCTAssertEqual(pointers.compactMap { $0["phase"] as? String }, ["down", "move", "move", "up"])
+        XCTAssertEqual(Set(pointers.compactMap { $0["id"] as? Int }), Set([1]))
+        let controls = controlEvents.filter { $0["t"] as? String == "control" }
+        XCTAssertEqual(controls.compactMap { $0["phase"] as? String }, ["down", "up"])
+        withExtendedLifetime(window) {}
+    }
+
+    func testHeldSurfaceControlSurvivesCanvasFocusAndSecondControlTap() {
+        let (s, canvas, jump) = SurfaceControlTests().fixture(); defer { s.destroy() }
+        let move = NodeView(id: 102, kind: "button", presenter: s.presenter)
+        move.props["action"] = "move"
+        move.frame = CGRect(x: 0, y: 100, width: 100, height: 100)
+        canvas.addSubview(move); s.presenter.views[102] = move
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        s.presenter.viewport.frame = window.bounds
+        s.presenter.root.frame = window.bounds
+        window.addSubview(s.presenter.viewport); window.makeKeyAndVisible()
+        let stick = CanvasTouch(CGPoint(x: 40, y: 140), on: move)
+        let miss = CanvasTouch(CGPoint(x: 150, y: 150), on: canvas)
+        let tap = CanvasTouch(CGPoint(x: 40, y: 40), on: jump)
+        controlEvents = []
+
+        move.touchesBegan([stick], with: nil)
+        stick.point.y -= 10
+        move.touchesMoved([stick], with: nil)
+        // A second finger touches the canvas (or an overlay focuses it), then taps Jump.
+        canvas.touchesBegan([miss], with: nil)
+        canvas.touchesEnded([miss], with: nil)
+        XCTAssertTrue(canvas.isFirstResponder)
+        jump.touchesBegan([tap], with: nil)
+        jump.touchesEnded([tap], with: nil)
+        waitForMainQueue()
+
+        stick.point.y -= 10
+        move.touchesMoved([stick], with: nil)
+        move.touchesEnded([stick], with: nil)
+
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" })
+        let movePhases = controlEvents.filter { $0["t"] as? String == "control" && $0["name"] as? String == "move" }
+            .compactMap { $0["phase"] as? String }
+        XCTAssertEqual(movePhases, ["down", "move", "move", "up"])
+        let jumpPhases = controlEvents.filter { $0["t"] as? String == "control" && $0["name"] as? String == "jump" }
+            .compactMap { $0["phase"] as? String }
+        XCTAssertEqual(jumpPhases, ["down", "up"])
+        withExtendedLifetime(window) {}
+    }
+
+    func testLeavingCanvasOrSurfaceControlForExternalFocusOrEditorBlurs() throws {
+        let (s, canvas, jump) = SurfaceControlTests().fixture(); defer { s.destroy() }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        s.presenter.viewport.frame = window.bounds
+        s.presenter.root.frame = window.bounds
+        window.addSubview(s.presenter.viewport); window.makeKeyAndVisible()
+        let external = NodeView(id: 102, kind: "button", presenter: s.presenter)
+        external.frame = CGRect(x: 0, y: 210, width: 80, height: 40)
+        s.presenter.root.addSubview(external); s.presenter.views[102] = external
+        let innerInput = NodeView(id: 103, kind: "input", presenter: s.presenter)
+        innerInput.frame = CGRect(x: 110, y: 110, width: 80, height: 34)
+        canvas.addSubview(innerInput); s.presenter.views[103] = innerInput
+        let innerField = try XCTUnwrap(innerInput.field)
+
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        controlEvents = []
+        XCTAssertTrue(external.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "leaving canvas for external focus blurs")
+
+        XCTAssertTrue(jump.becomeFirstResponder())
+        controlEvents = []
+        XCTAssertTrue(external.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "leaving a surface control for external focus blurs")
+
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        controlEvents = []
+        XCTAssertTrue(innerField.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "blur" }, "focusing an editable input inside the canvas blurs")
+        withExtendedLifetime(window) {}
+    }
 }
 #endif

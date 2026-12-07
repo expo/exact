@@ -81,7 +81,6 @@ extension NodeView {
         focusVisible = false
         presenter?.selection.focusLeft()
         presenter?.collections.pinsChanged()
-        if !isSurfaceControl { inputCanvas?.canvasInput?.blur() }
         inputCanvas?.canvasInput?.focusLeft()
         presenter?.blur(id)
     }

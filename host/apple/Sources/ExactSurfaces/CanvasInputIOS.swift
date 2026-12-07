@@ -31,18 +31,47 @@ final class CanvasInputHost {
     }
     /// Whether this canvas hears the pads: once its world reads them.
     private(set) var padsOpened = false
+    private var blurPending = false
     func openPads() {
         guard !padsOpened else { return }
         padsOpened = true
         CanvasPads.open().add(self)
     }
     /// The pads follow the focus here (`CanvasPads.resync`).
-    func focused() { CanvasPads.opened?.resync() }
-    /// And away from here, wherever it went: an editor outside every canvas
-    /// says nothing as it takes the focus.
-    func focusLeft() { CanvasPads.opened?.reconcile() }
+    func focused() {
+        blurPending = false
+        CanvasPads.opened?.resync()
+    }
+    /// Reconcile pads and blur once responders settle: UIKit resigns the old
+    /// responder before its successor takes over, so moving focus between a
+    /// canvas and its own controls keeps active touches, keys and controls.
+    func focusLeft() {
+        CanvasPads.opened?.reconcile()
+        guard !blurPending else { return }
+        blurPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.blurPending, self.view?.canvasInput === self else { return }
+            self.blurPending = false
+            if self.isEditing || (!self.hasCanvasFocus && !self.hasHeldControls) {
+                self.blur()
+            }
+        }
+    }
     /// Pads go to the canvas holding the focus, as keys do.
-    var padFocus: Bool { view.map(CanvasInputHost.hasFocus) ?? false }
+    var padFocus: Bool { hasCanvasFocus }
+    private var hasCanvasFocus: Bool {
+        guard let view, view.window != nil else { return false }
+        return Self.hasNonEditableFocus(view)
+    }
+    private var isEditing: Bool {
+        guard let view else { return false }
+        if view.presenter?.editing != nil { return true }
+        return view.window.map(Self.hasEditableFocus) ?? false
+    }
+    private var hasHeldControls: Bool {
+        guard let view, let host = view.canvases as? CanvasesHost, let entry = host.entries[view.id] else { return false }
+        return !entry.controls.isEmpty
+    }
     private func focusIfUnheld() {
         guard let v = view, let window = v.window, !CanvasInputHost.hasFocus(window) else { return }
         _ = v.focusCanvas()
@@ -121,8 +150,21 @@ final class CanvasInputHost {
         let p = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         view.canvases?.input(view, ["t": "pointer", "phase": phase, "id": 1, "x": p.x, "y": p.y, "dx": dx, "dy": dy, "kind": "mouse", "buttons": mouseButtons])
     }
+    private static func isEditableView(_ view: UIView) -> Bool {
+        view is UITextField || (view as? UITextView)?.isEditable == true
+    }
     private static func hasFocus(_ view: UIView) -> Bool { view.isFirstResponder || view.subviews.contains(where: hasFocus) }
+    private static func hasNonEditableFocus(_ view: UIView) -> Bool {
+        if isEditableView(view) { return false }
+        if view.isFirstResponder { return true }
+        return view.subviews.contains(where: hasNonEditableFocus)
+    }
+    private static func hasEditableFocus(_ view: UIView) -> Bool {
+        if isEditableView(view) { return hasFocus(view) }
+        return view.subviews.contains(where: hasEditableFocus)
+    }
     func blur() {
+        blurPending = false
         unlock()
         touches.removeAll(); samples.removeAll(); keys.removeAll()
         if let view {
