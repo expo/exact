@@ -28,14 +28,6 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func waitFor(_ what: String, seconds: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line, _ done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !done(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertTrue(done(), what, file: file, line: line)
-    }
-
     private func bootColdLaunch(_ key: String, label: String, natives: TabContainerStub) throws -> (ExactSession, UIWindow) {
         let env = ProcessInfo.processInfo.environment
         let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env[key], "build.mjs --test --ios compiles \(key)")))
@@ -107,7 +99,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
 
     func testRetainedUITabAtOfferAndSynchronousNewUITabAdoption() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
-        // 1. Declining after retaining selectedTab in event 0 offers unpinned stack and restores original tab.
+        // Declining after retaining selectedTab in event 0 offers unpinned stack and restores original tab.
         do {
             let stub = TabContainerStub()
             let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "retained-offer", natives: stub)
@@ -132,7 +124,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // 2. Accepting by synchronously installing offered stacks in new UITabs succeeds without UIKit exception.
+        // Accepting by synchronously installing offered stacks in new UITabs succeeds without UIKit exception.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -169,7 +161,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
 
     func testDeclinedSynchronousForeignUITabAdoptionBothLocalAndRetained() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
-        // 1. Local scratch UITabBarController inside closure declines.
+        // Local scratch UITabBarController inside closure declines.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -190,7 +182,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // 2. Externally retained UITabBarController installs stacks via setTabs and declines.
+        // Externally retained UITabBarController installs stacks via setTabs and declines.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -212,7 +204,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // 3. Externally retained foreign UITab on a declined handoff still restores cleanly without crashing.
+        // Externally retained foreign UITab on a declined handoff still restores cleanly without crashing.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -239,7 +231,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
     }
 
     func testRetainedItemCrashFreeAfterAbortDirectRetireAndAppTabControllerDealloc() throws {
-        // 1. Aborted handoff in event 1 protects retained item even after Exact's TabController deallocates.
+        // Aborted handoff in event 1 protects retained item even after Exact's TabController deallocates.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -277,12 +269,12 @@ final class TabContainerHandoffIOSTests: XCTestCase {
                 session = nil
                 retainedItem = nil
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            waitForMainQueue("retired tabBar dealloc guard drains")
             XCTAssertNil(weakItem, "retained item must not leak")
             XCTAssertNil(retiredBar, "anchored retired tabBar must deallocate once item releases")
         }
 
-        // 2. Direct retireTabs() without replayTabs protects retained item and releases bar cleanly.
+        // Direct retireTabs() without replayTabs protects retained item and releases bar cleanly.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -309,12 +301,12 @@ final class TabContainerHandoffIOSTests: XCTestCase {
                 session = nil
                 retainedItem = nil
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            waitForMainQueue("direct retire tabBar dealloc guard drains")
             XCTAssertNil(weakItem)
             XCTAssertNil(retiredBar)
         }
 
-        // 3. App UITabBarController adopts stacks, then session.destroy() deallocates it; retained item stays safe.
+        // App UITabBarController adopts stacks, then session.destroy() deallocates it; retained item stays safe.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -346,7 +338,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             XCTAssertNotNil(retainedItem)
             retainedItem?.title = "AfterAppTBCDealloc"
             XCTAssertEqual(retainedItem?.title, "AfterAppTBCDealloc")
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            waitForMainQueue("app tabBar dealloc guard anchors bar onto retained item")
             retainedItem?.title = "AfterRunLoopAnchor"
             XCTAssertEqual(retainedItem?.title, "AfterRunLoopAnchor")
             autoreleasepool { retainedItem = nil }
@@ -355,9 +347,8 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         }
     }
 
-    func testCustomUITabBarMountedAfterReplayRendersItemUpdatesOnBothPaths() throws {
-        // 1. On the UITab path, Exact never installs `nav.tabBarItem` into a `setViewControllers`-backed
-        // `UITabBar`; removing `detachedTabBarItemSink` keeps a deferred custom `UITabBar` live-updating.
+    func testCustomUITabBarMountedAfterReplayPreservesItemOwnershipAndUpdates() throws {
+        // UITab-backed cold launch keeps deferred standalone custom UITabBar live-updating.
         if #available(iOS 18.0, *) {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -395,11 +386,10 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // 2. On the legacy `viewControllers` path, Exact does not hijack `bar.items` or trap after
-        // retirement. Measured on iOS 27.2: pure UIKit stops live-pushing title/badge mutations from a
-        // `UITabBarItem` previously owned by a retired `setViewControllers`-backed `UITabBarController`
-        // to a standalone `UITabBar` until `bar.items` is re-set (while a `UITabBarController` updates
-        // live, verified by `testColdLaunchFullSyncTabBarControllerKeepsAdoptedStacksIntact`).
+        // Legacy viewControllers cold launch preserves bar.items ownership without trapping after retirement.
+        // Measured on iOS 27.2: pure UIKit stops live-pushing title/badge mutations from a UITabBarItem
+        // previously owned by a retired setViewControllers-backed UITabBarController to a standalone
+        // UITabBar until bar.items is re-set.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -469,7 +459,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
 
     func testRetirementDuringPlaceholderSwapDoesNotOfferEmptyStacks() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
-        // 1. Direct `replayTabs()` aborts without offering stacks and leaves `tabContainerAsked == false`.
+        // Direct `replayTabs()` aborts without offering stacks and leaves `tabContainerAsked == false`.
         do {
             let stub = TabContainerStub()
             let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "placeholder-retire-direct", natives: stub)
@@ -500,7 +490,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // 2. Full `replayHatches()` (where `reportCovers()` may trigger a fresh `installTabs()`) must
+        // Full `replayHatches()` (where `reportCovers()` may trigger a fresh `installTabs()`) must
         // never deliver a 0-stack offer from the retired container.
         do {
             let stub = TabContainerStub()
@@ -600,7 +590,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
     }
 
     func testLegacyDeclinedMorePreservesNilCustomizableAndNavTabUnderMore() throws {
-        // 1. Declined 6-tab steal preserves customizableViewControllers == nil.
+        // Declined 6-tab steal preserves customizableViewControllers == nil.
         do {
             let stub = TabContainerStub()
             let (session, _) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "nil-custom-more", natives: stub)
@@ -619,7 +609,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
 
-        // 2. UINavigationController tab under More ("tab-five") survives both declined steal and accepted handoff.
+        // UINavigationController tab under More ("tab-five") survives both declined steal and accepted handoff.
         do {
             let stub = TabContainerStub()
             let (session, window) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "nav-under-more-decline", natives: stub)
@@ -642,6 +632,163 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             session.destroy()
             sessions.removeAll { $0 === session }
         }
+    }
+
+    func testEvent3ReacceptingSameAppContainerKeepsItMounted() throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "event3-reaccept", natives: stub)
+        let nav = session.presenter.navigationHost
+        let shared = UIViewController()
+        var reaccepted = false
+        stub.makeContainer = { _ in shared }
+        stub.onTabs = { _, event in
+            if event == 3, !reaccepted {
+                reaccepted = true
+                nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+            }
+        }
+        stub.connect()
+        XCTAssertTrue(nav.tabOwner === shared)
+        nav.retireTabs()
+        XCTAssertTrue(reaccepted)
+        XCTAssertTrue(nav.tabOwner === shared, "re-accepted app container must remain tabOwner")
+        XCTAssertNotNil(shared.parent, "re-accepted app container must not be detached by outgoing retireTabs")
+        XCTAssertNotNil(shared.viewIfLoaded?.window, "re-accepted app container must stay in the window")
+        stub.onTabs = nil
+        stub.makeContainer = nil
+    }
+
+    func testDeclinedHandoffPreservesRouterTabSelectionMadeDuringOffer() throws {
+        for key in ["EXACT_SEARCH_TAB_FORMS_PLAN", "EXACT_FIXTURE_PLAN"] {
+            let stub = TabContainerStub()
+            let (session, _) = try bootColdLaunch(key, label: "offer-select-\(key)", natives: stub)
+            let nav = session.presenter.navigationHost
+            let tabs = try XCTUnwrap(nav.tabController)
+            let root = try XCTUnwrap(nav.container)
+            let secondTab = try XCTUnwrap(NavigationTabs.of(root, session.presenter)?.tabs.dropFirst().first)
+            var pressedInOffer = false
+            stub.makeContainer = { stacks in
+                pressedInOffer = true
+                session.presenter.press(secondTab.id)
+                XCTAssertEqual(nav.routerTab, 1, "\(key): router moved to tab 1 during offer")
+                // Also steal stack 0 on legacy path so rebuild path exercises selection restore.
+                if key == "EXACT_FIXTURE_PLAN" {
+                    let thief = UIViewController()
+                    thief.addChild(stacks[0])
+                    stacks[0].didMove(toParent: thief)
+                }
+                return nil
+            }
+            stub.connect()
+            XCTAssertTrue(pressedInOffer)
+            XCTAssertEqual(nav.routerTab, 1, "\(key): declined handoff must not revert routerTab")
+            XCTAssertTrue(tabs.selectedViewController === nav.tabStack(1),
+                          "\(key): UIKit selection must match routerTab after decline")
+            if #available(iOS 18.0, *), !tabs.tabs.isEmpty {
+                XCTAssertEqual(tabs.selectedTab?.identifier, tabs.tabs[1].identifier)
+            }
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testDeclinedForeignRetainedUITabNeverReplacesAuthoredIdentifiers() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        for foreignID in ["foreign-0", "sibling-collision"] {
+            let stub = TabContainerStub()
+            var session: ExactSession!
+            try autoreleasepool {
+                (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "foreign-id-\(foreignID)", natives: stub)
+            }
+            let nav = session.presenter.navigationHost
+            let tabs = try XCTUnwrap(nav.tabController)
+            let originalIDs = tabs.tabs.map(\.identifier)
+            XCTAssertGreaterThanOrEqual(originalIDs.count, 2)
+            let chosenForeignID = foreignID == "sibling-collision" ? originalIDs[1] : foreignID
+            var retainedForeign: UITab?
+            stub.makeContainer = { stacks in
+                let foreign = UITab(title: "Foreign", image: nil, identifier: chosenForeignID) { _ in stacks[0] }
+                _ = foreign.viewController
+                retainedForeign = foreign
+                return nil
+            }
+            stub.connect()
+            let restoredIDs = tabs.tabs.map(\.identifier)
+            XCTAssertEqual(restoredIDs, originalIDs, "\(foreignID): Exact must restore its authored identifiers, never foreign \(chosenForeignID)")
+            XCTAssertEqual(Set(restoredIDs).count, restoredIDs.count, "\(foreignID): restored identifiers must remain unique")
+            withExtendedLifetime(retainedForeign) {}
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testUnpinningNavigationHatchRetirementDoesNotPolluteHost() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "unpin-nav-retire", natives: stub)
+        let nav = session.presenter.navigationHost
+        var retained: UITab?
+        var retiredDuringUnpin = false
+        var asked = 0
+        stub.onTabs = { controller, event in
+            if event == 0 { retained = (controller as? UITabBarController)?.selectedTab }
+        }
+        stub.onNavigation = { _, built in
+            if built, retained != nil, !retiredDuringUnpin {
+                retiredDuringUnpin = true
+                nav.retireTabs()
+            }
+        }
+        stub.makeContainer = { _ in
+            asked += 1
+            return nil
+        }
+        stub.onHatchesConnected = nil
+        stub.connect()
+        nav.replayTabs()
+        XCTAssertTrue(retiredDuringUnpin, "navigationHatch(built: true) during unpin must have run")
+        XCTAssertEqual(asked, 0, "retired host must not invoke tabContainer")
+        XCTAssertNil(nav.tabOwner)
+        XCTAssertTrue(nav.tabPanels.isEmpty)
+        XCTAssertTrue(nav.tabStacks.isEmpty, "stale replacement must not be written into retired tabStacks")
+        XCTAssertFalse(nav.tabContainerAsked, "retired host must not leave tabContainerAsked true")
+        withExtendedLifetime(retained) {}
+        stub.onNavigation = nil
+        stub.onTabs = nil
+        stub.makeContainer = nil
+    }
+
+    func testLegacyDeclineAfterLocalScratchTabControllerDoesNotTrap() throws {
+        let stub = TabContainerStub()
+        var session: ExactSession!
+        try autoreleasepool {
+            (session, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "legacy-scratch-decline", natives: stub)
+        }
+        let nav = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(nav.tabController)
+        stub.makeContainer = { stacks in
+            autoreleasepool {
+                let scratch = UITabBarController()
+                if #available(iOS 18.0, *) {
+                    scratch.setTabs(stacks.enumerated().map { i, vc in
+                        UITab(title: "Scratch-\(i)", image: nil, identifier: "legacy-scratch-\(i)") { _ in vc }
+                    }, animated: false)
+                } else {
+                    scratch.setViewControllers(stacks, animated: false)
+                }
+                scratch.loadViewIfNeeded()
+                scratch.view.layoutIfNeeded()
+            }
+            return nil
+        }
+        stub.connect()
+        XCTAssertNotNil(tabs.selectedViewController?.view.window)
+        let first = try XCTUnwrap(nav.tabStack(0))
+        first.tabBarItem.title = "MutatedAfterLegacyScratch"
+        XCTAssertEqual(first.tabBarItem.title, "MutatedAfterLegacyScratch")
+        stub.makeContainer = nil
     }
 }
 

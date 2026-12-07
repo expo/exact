@@ -1131,6 +1131,7 @@ private final class PartialSyncTabContainer: UIViewController {
 
 final class TabContainerStub: NativeModuleHosting {
     var onTabs: ((AnyObject?, UInt32) -> Void)?
+    var onNavigation: ((AnyObject, Bool) -> Void)?
     var makeContainer: (([UIViewController]) -> UIViewController?)?
     var hasTabHatchesOverride: Bool?
     private(set) var hatchesConnected = false
@@ -1181,7 +1182,10 @@ final class TabContainerStub: NativeModuleHosting {
         makeContainer?(controllers.compactMap { $0 as? UIViewController })
     }
     func tabNodesChanged(_ nodes: [UInt32]) {}
-    func navigationHatch(_ controller: AnyObject, built: Bool, showsBar: Bool, label: String) -> Bool { showsBar }
+    func navigationHatch(_ controller: AnyObject, built: Bool, showsBar: Bool, label: String) -> Bool {
+        onNavigation?(controller, built)
+        return showsBar
+    }
     func routeHatch(_ event: RouteHatchEvent, controller: AnyObject, navigation: AnyObject?, scroll: AnyObject?, key: String, dataset: String?) {}
     func toolbarHatch(_ toolbar: AnyObject, window: AnyObject) {}
     func create(owner: NodeView) {}
