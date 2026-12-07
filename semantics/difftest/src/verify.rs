@@ -308,8 +308,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     }
     let mut census = crate::census::Census::default();
     let mut totals = crate::property::Report::new(&properties);
-    let mut suggestions =
-        crate::suggest::Suggestions::from_program(&plan, &program_file, &expanded);
+    let mut suggestions = crate::suggest::Suggestions::new(&plan, &program_file, &expanded);
     let mut found = Vec::new();
     let mut candidates = 0;
     for (i, (l, rust)) in located.iter().zip(&observations).enumerate() {

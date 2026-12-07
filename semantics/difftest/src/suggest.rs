@@ -4,8 +4,6 @@ use crate::property::{changed, number, Step};
 use contract_syntax::{PropertyDecl, PropertyForm, PropertyKind, PropertyLine, PropertyTest, Span};
 use exact_plan::{Plan, TypeKind};
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(test)]
-use std::path::Path;
 
 #[derive(Default)]
 pub(crate) struct Precision {
@@ -58,18 +56,7 @@ pub(crate) struct Suggestions {
     steps: usize,
 }
 impl Suggestions {
-    #[cfg(test)]
-    pub fn new(plan: &Plan, path: &Path) -> Result<Self, String> {
-        let (file, expanded) = contract::property_program(path).map_err(|es| {
-            es.iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n")
-        })?;
-        Ok(Self::from_program(plan, &file, &expanded))
-    }
-
-    pub fn from_program(
+    pub fn new(
         plan: &Plan,
         file: &contract_syntax::File,
         expanded: &contract_syntax::Expanded,
@@ -93,12 +80,7 @@ impl Suggestions {
             .iter()
             .filter(|s| s.owner.is_none())
             .map(|s| (plan.str(s.name), s.ty))
-            .chain(
-                plan.derives
-                    .iter()
-                    .filter(|d| !d.unsettled)
-                    .map(|d| (plan.str(d.name), d.ty)),
-            )
+            .chain(plan.derives.iter().map(|d| (plan.str(d.name), d.ty)))
             .filter(|(n, _)| {
                 n.chars().enumerate().all(|(i, c)| {
                     c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
@@ -315,24 +297,13 @@ impl Suggestions {
         blocks
     }
 
-    #[cfg(test)]
     pub(crate) fn blocks(
         &self,
         existing: &[PropertyDecl],
-        file: &Path,
+        file: &contract_syntax::File,
+        expanded: &contract_syntax::Expanded,
     ) -> Result<(Vec<String>, Precision), String> {
-        let (program, expanded) = contract::property_program(file).map_err(|es| {
-            es.iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ")
-        })?;
-        check_blocks(
-            self.observed_blocks(existing),
-            existing,
-            &program,
-            &expanded,
-        )
+        check_blocks(self.observed_blocks(existing), existing, file, expanded)
     }
 
     pub fn print(
@@ -341,8 +312,7 @@ impl Suggestions {
         file: &contract_syntax::File,
         expanded: &contract_syntax::Expanded,
     ) -> Result<Precision, String> {
-        let (blocks, precision) =
-            check_blocks(self.observed_blocks(existing), existing, file, expanded)?;
+        let (blocks, precision) = self.blocks(existing, file, expanded)?;
         println!(
             "Observed over {} scripts and {} steps and code-consistent, not proved; keep the ones the app means:\n",
             self.scripts, self.steps

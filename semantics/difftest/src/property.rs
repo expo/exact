@@ -140,6 +140,9 @@ impl<'a> Step<'a> {
 }
 
 pub(crate) fn evaluate(properties: &[PropertyDecl], observation: &[String]) -> Report {
+    if properties.is_empty() {
+        return Report::default();
+    }
     let steps: Vec<_> = crate::chunks(observation)
         .into_iter()
         .map(Step::new)
