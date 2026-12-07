@@ -125,7 +125,9 @@ fn none_of_the_twelve_false_d6_blocks_can_print() {
     ];
     for (app, candidate, widened) in cases {
         let file = root().join(format!("apps/{app}/app.contract"));
-        let (blocks, receipt) = check_blocks(vec![candidate.into()], &[], &file).unwrap();
+        let (program, expanded) = contract::property_program(&file).unwrap();
+        let (blocks, receipt) =
+            check_blocks(vec![candidate.into()], &[], &program, &expanded).unwrap();
         let original = contract::properties(candidate).unwrap().remove(0);
         assert!(
             !blocks

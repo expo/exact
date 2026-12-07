@@ -4,6 +4,7 @@ use crate::property::{changed, number, Step};
 use contract_syntax::{PropertyDecl, PropertyForm, PropertyKind, PropertyLine, PropertyTest, Span};
 use exact_plan::{Plan, TypeKind};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::path::Path;
 
 #[derive(Default)]
@@ -57,6 +58,7 @@ pub(crate) struct Suggestions {
     steps: usize,
 }
 impl Suggestions {
+    #[cfg(test)]
     pub fn new(plan: &Plan, path: &Path) -> Result<Self, String> {
         let (file, expanded) = contract::property_program(path).map_err(|es| {
             es.iter()
@@ -64,6 +66,14 @@ impl Suggestions {
                 .collect::<Vec<_>>()
                 .join("\n")
         })?;
+        Ok(Self::from_program(plan, &file, &expanded))
+    }
+
+    pub fn from_program(
+        plan: &Plan,
+        file: &contract_syntax::File,
+        expanded: &contract_syntax::Expanded,
+    ) -> Self {
         let child_actions = expanded
             .component_actions()
             .filter(|(i, _)| i.parent.is_some())
@@ -112,7 +122,7 @@ impl Suggestions {
                 actions: Vec::new(),
             })
             .collect();
-        let refused: BTreeSet<_> = contract::check_properties(&file, &expanded, &mut properties)
+        let refused: BTreeSet<_> = contract::check_properties(file, expanded, &mut properties)
             .err()
             .unwrap_or_default()
             .into_iter()
@@ -142,11 +152,11 @@ impl Suggestions {
                 )
             })
             .collect();
-        Ok(Self {
+        Self {
             values,
             child_actions,
             ..Self::default()
-        })
+        }
     }
 
     pub fn observe(&mut self, observation: &[String]) {
@@ -305,16 +315,34 @@ impl Suggestions {
         blocks
     }
 
+    #[cfg(test)]
     pub(crate) fn blocks(
         &self,
         existing: &[PropertyDecl],
         file: &Path,
     ) -> Result<(Vec<String>, Precision), String> {
-        check_blocks(self.observed_blocks(existing), existing, file)
+        let (program, expanded) = contract::property_program(file).map_err(|es| {
+            es.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ")
+        })?;
+        check_blocks(
+            self.observed_blocks(existing),
+            existing,
+            &program,
+            &expanded,
+        )
     }
 
-    pub fn print(&self, existing: &[PropertyDecl], file: &Path) -> Result<Precision, String> {
-        let (blocks, precision) = self.blocks(existing, file)?;
+    pub fn print(
+        &self,
+        existing: &[PropertyDecl],
+        file: &contract_syntax::File,
+        expanded: &contract_syntax::Expanded,
+    ) -> Result<Precision, String> {
+        let (blocks, precision) =
+            check_blocks(self.observed_blocks(existing), existing, file, expanded)?;
         println!(
             "Observed over {} scripts and {} steps and code-consistent, not proved; keep the ones the app means:\n",
             self.scripts, self.steps
@@ -329,7 +357,8 @@ impl Suggestions {
 fn check_blocks(
     observed: Vec<String>,
     existing: &[PropertyDecl],
-    file: &Path,
+    file: &contract_syntax::File,
+    expanded: &contract_syntax::Expanded,
 ) -> Result<(Vec<String>, Precision), String> {
     let properties = observed
         .iter()
@@ -340,7 +369,7 @@ fn check_blocks(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let started = std::time::Instant::now();
-    let checked = contract::check_suggestions_path(file, &properties).map_err(|es| {
+    let checked = contract::check_suggestions(file, expanded, &properties).map_err(|es| {
         es.iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
