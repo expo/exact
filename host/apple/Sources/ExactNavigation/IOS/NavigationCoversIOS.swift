@@ -521,9 +521,9 @@ extension NavigationHost {
 
     /// The tabs and their controllers Exact made with its container, hooked
     /// or not (LLP 1075.003 §3.7): Exact never replaces a tab's controller,
-    /// and makes a container's `UITab`s again only when an app's
-    /// `tabContainer` took their stacks and returned no container
-    /// (`restoreBuiltTabs`). They are compared as members, since More's Edit
+    /// and rebuilds a container's `UITab`s only when cold-launch `replayTabs`
+    /// releases them for `tabContainer` and restores them after a declined
+    /// handoff (`restoreBuiltTabs`). They are compared as members, since More's Edit
     /// reorders them as UIKit lets a person do. A container built from
     /// `UITab`s holds them in its `tabs`, and its `viewControllers` reads nil,
     /// so it is compared by its tabs. One built from controllers is compared

@@ -213,24 +213,264 @@ extension NavigationHost {
         tabIndex(ofTab: tab).flatMap(tabStack) ?? tab.viewController
     }
 
-    /// The tabs again, when an app's `tabContainer` took their stacks and
-    /// returned no container (`replayTabs`); whether it handled the `UITab` path.
-    func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController], selectedDetached: Bool) -> Bool {
-        guard #available(iOS 18.0, tvOS 18.0, *), !builtTabs.isEmpty else { return false }
-        guard selectedDetached || navs.contains(where: { !isHeldByExact($0, in: container) }) else { return true }
-        let existing = builtTabs.compactMap { $0 as? UITab }
-        guard existing.count == navs.count else { return true }
-        detachStolenStacks(navs, in: container)
-        // Cycle through a placeholder tab while muting Exact's delegate proxy so UIKit remounts
-        // the selected stack's view while keeping existing UITab identities and selection intact.
-        withMutedTabProxy {
-            let placeholder = UITab(title: "", image: nil, identifier: "exact.restore") { _ in UIViewController() }
-            container.setTabs([placeholder], animated: false)
-            container.selectedTab = placeholder
-            container.setTabs(existing, animated: false)
-            if existing.indices.contains(routerTab) { container.selectedTab = existing[routerTab] }
+    /// Snapshot of Exact's `UITab`s taken before releasing them for `askTabContainer` so a declined
+    /// handoff restores `tabs`-hatch configuration, order, selection, and prominent tab state.
+    struct BuiltTabsState {
+        let tabs: [Any]
+        let selectedIdentifier: String?
+        let displayOrder: [String]
+        let prominentIdentifier: String?
+    }
+
+    struct DeclinedTabSnapshot {
+        let viewControllers: [UIViewController]?
+        let customizableViewControllers: [UIViewController]?
+        weak var selected: UIViewController?
+        let selectedWasMounted: Bool
+        let wasInMoreList: Bool
+        let builtState: BuiltTabsState?
+    }
+
+    /// Process-lifetime `UITabBar` used transiently to rebind retired `UITabBarItem`s away from a
+    /// deallocating `TabController` without retaining the items (`items` is immediately cleared to `nil`).
+    private static let detachedTabBarItemSink = UITabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
+
+    static func collectTabBarItems(_ navs: [UIViewController], in container: UITabBarController) -> [UITabBarItem] {
+        var items: [UITabBarItem] = []
+        mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &items)
+        if let barItems = container.tabBar.items { mergeTabBarItems(barItems, into: &items) }
+        return items
+    }
+
+    static func mergeTabBarItems(_ additions: [UITabBarItem], into items: inout [UITabBarItem]) {
+        var seen = Set(items.map(ObjectIdentifier.init))
+        for item in additions where seen.insert(ObjectIdentifier(item)).inserted {
+            items.append(item)
         }
-        return true
+    }
+
+    static func parkUnadoptedTabBarItems(_ items: [UITabBarItem], owner: UIViewController?) {
+        for item in items {
+            if let owner, itemAdopted(item, in: owner) { continue }
+            detachedTabBarItemSink.items = [item]
+            detachedTabBarItemSink.layoutIfNeeded()
+            detachedTabBarItemSink.items = nil
+        }
+    }
+
+    private static func itemAdopted(_ item: UITabBarItem, in owner: UIViewController) -> Bool {
+        var pendingControllers = [owner]
+        while let vc = pendingControllers.popLast() {
+            if let tbc = vc as? UITabBarController {
+                if #available(iOS 18.0, tvOS 18.0, *), !tbc.tabs.isEmpty {
+                    if tbc.children.contains(where: { $0.tabBarItem === item }) { return true }
+                } else if tbc.viewControllers?.contains(where: { $0.tabBarItem === item }) == true {
+                    return true
+                }
+            }
+            if let rootView = vc.viewIfLoaded {
+                var pendingViews = [rootView]
+                while let view = pendingViews.popLast() {
+                    if let bar = view as? UITabBar, bar.items?.contains(where: { $0 === item }) == true { return true }
+                    pendingViews += view.subviews
+                }
+            }
+            pendingControllers += vc.children
+        }
+        return false
+    }
+
+    /// Restore Exact's tab bar controller after `tabContainer` returned `nil`.
+    func restoreAfterDeclinedTabContainer(_ container: UITabBarController, tabs: NavigationTabs, snapshot: DeclinedTabSnapshot) {
+        let navs = tabPanels.compactMap { tabStacks[$0] }
+        if let builtState = snapshot.builtState {
+            restoreBuiltTabs(container, navs, tabs: tabs, state: builtState)
+            return
+        }
+        let order = (snapshot.viewControllers?.count == navs.count ? snapshot.viewControllers : nil) ?? navs
+        let selectedDetached = snapshot.selectedWasMounted
+            && snapshot.selected?.viewIfLoaded?.isDescendant(of: container.view) != true
+        if selectedDetached || container.viewControllers?.count != order.count || navs.contains(where: { !isHeldByExact($0, in: container) }) {
+            detachStolenStacks(navs, in: container)
+            withMutedTabProxy {
+                container.setViewControllers([UIViewController()], animated: false)
+                container.setViewControllers(order, animated: false)
+                #if os(iOS)
+                if let customizable = snapshot.customizableViewControllers {
+                    container.customizableViewControllers = customizable
+                }
+                if order.count > 5 { adoptMore(container.moreNavigationController) }
+                if snapshot.wasInMoreList {
+                    container.selectedViewController = container.moreNavigationController
+                } else if let selected = snapshot.selected, order.contains(where: { $0 === selected }) {
+                    container.selectedViewController = selected
+                } else if navs.indices.contains(routerTab) {
+                    container.selectedViewController = navs[routerTab]
+                }
+                #else
+                if let selected = snapshot.selected, order.contains(where: { $0 === selected }) {
+                    container.selectedViewController = selected
+                } else if navs.indices.contains(routerTab) {
+                    container.selectedViewController = navs[routerTab]
+                }
+                #endif
+            }
+        }
+    }
+
+    @available(iOS 18.0, tvOS 18.0, *)
+    private struct BuiltTabSnapshot {
+        weak var existing: UITab?
+        let identifier: String
+        let title: String
+        let subtitle: String?
+        let image: UIImage?
+        let selectedImage: UIImage?
+        let badgeValue: String?
+        let isEnabled: Bool?
+        let accessibilityIdentifier: String?
+        let isHidden: Bool
+        let isHiddenByDefault: Bool
+        let allowsHiding: Bool
+        let preferredPlacement: UITab.Placement
+        let userInfo: Any?
+        #if os(iOS)
+        let isSpringLoaded: Bool
+        let automaticallyActivatesSearch: Bool?
+        #endif
+
+        init(_ tab: UITab) {
+            existing = tab
+            identifier = tab.identifier
+            title = tab.title
+            subtitle = tab.subtitle
+            image = tab.image
+            if #available(iOS 26.1, tvOS 26.1, *) { selectedImage = tab.selectedImage } else { selectedImage = nil }
+            badgeValue = tab.badgeValue
+            if #available(iOS 18.4, tvOS 18.4, *) { isEnabled = tab.isEnabled } else { isEnabled = nil }
+            accessibilityIdentifier = tab.accessibilityIdentifier
+            isHidden = tab.isHidden
+            isHiddenByDefault = tab.isHiddenByDefault
+            allowsHiding = tab.allowsHiding
+            preferredPlacement = tab.preferredPlacement
+            userInfo = tab.userInfo
+            #if os(iOS)
+            isSpringLoaded = tab.isSpringLoaded
+            if #available(iOS 26.0, *), let search = tab as? UISearchTab {
+                automaticallyActivatesSearch = search.automaticallyActivatesSearch
+            } else {
+                automaticallyActivatesSearch = nil
+            }
+            #endif
+        }
+
+        func apply(to tab: UITab) {
+            tab.title = title
+            tab.subtitle = subtitle
+            tab.image = image
+            if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = selectedImage }
+            tab.badgeValue = badgeValue
+            if #available(iOS 18.4, tvOS 18.4, *), let isEnabled { tab.isEnabled = isEnabled }
+            tab.accessibilityIdentifier = accessibilityIdentifier
+            tab.isHidden = isHidden
+            tab.isHiddenByDefault = isHiddenByDefault
+            tab.allowsHiding = allowsHiding
+            tab.preferredPlacement = preferredPlacement
+            tab.userInfo = userInfo
+            #if os(iOS)
+            tab.isSpringLoaded = isSpringLoaded
+            if #available(iOS 26.0, *), let search = tab as? UISearchTab, let activates = automaticallyActivatesSearch {
+                search.automaticallyActivatesSearch = activates
+            }
+            #endif
+        }
+    }
+
+    /// Release Exact's `UITab`s before calling `askTabContainer` so an app container that calls
+    /// `setTabs(...)` synchronously with the offered stacks does not hit UIKit's
+    /// "UIViewController cannot be shared between multiple UITab" exception.
+    func detachBuiltTabsForHandoff(_ container: UITabBarController) -> BuiltTabsState? {
+        guard #available(iOS 18.0, tvOS 18.0, *), !builtTabs.isEmpty else { return nil }
+        // Drain Exact's UITab instances inside one pool so UIKit releases each stack's `_tab`
+        // association before app code runs `setTabs(...)`.
+        return autoreleasepool {
+            let existing = builtTabs.compactMap { $0 as? UITab }
+            guard !existing.isEmpty else { return nil }
+            var prominent: String?
+            #if os(iOS)
+            if #available(iOS 27.0, *) { prominent = container.prominentTabIdentifier }
+            #endif
+            let state = BuiltTabsState(
+                tabs: existing.map(BuiltTabSnapshot.init),
+                selectedIdentifier: container.selectedTab?.identifier,
+                displayOrder: container.tabs.map(\.identifier),
+                prominentIdentifier: prominent
+            )
+            UIView.performWithoutAnimation {
+                withMutedTabProxy {
+                    let placeholder = UITab(title: "", image: nil, identifier: "exact.handoff") { _ in UIViewController() }
+                    container.setTabs([placeholder], animated: false)
+                    container.selectedTab = placeholder
+                    container.setTabs([], animated: false)
+                }
+            }
+            builtTabs = []
+            return state
+        }
+    }
+
+    /// Restore Exact's `UITab`s after `askTabContainer` returned `nil`, preserving any `tabs` hatch
+    /// configuration, display order, selection, and prominent tab identifier. Reuses any `UITab`
+    /// instance still retained externally so UIKit never sees two `UITab`s share one stack.
+    func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController], tabs: NavigationTabs, state: BuiltTabsState) {
+        guard #available(iOS 18.0, tvOS 18.0, *) else { return }
+        let stolen = navs.contains { $0.parent != nil || $0.viewIfLoaded?.superview != nil }
+        if stolen { detachStolenStacks(navs, in: container) }
+        let snapshots = state.tabs.compactMap { $0 as? BuiltTabSnapshot }
+        let search = Self.searchTab(tabs)
+        let made: [UITab] = zip(tabs.panels, navs).enumerated().map { index, pair in
+            let (panel, nav) = pair
+            if snapshots.indices.contains(index), let reused = snapshots[index].existing {
+                snapshots[index].apply(to: reused)
+                return reused
+            }
+            let tab: UITab = index == search
+                ? UISearchTab { _ in nav }
+                : UITab(title: "", image: nil, identifier: panel.props["id"] ?? "panel-\(panel.id)") { _ in nav }
+            if snapshots.indices.contains(index) {
+                snapshots[index].apply(to: tab)
+            } else {
+                let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+                #if os(iOS)
+                nav.tabBarItem.isSpringLoaded = false
+                #endif
+                tab.title = nav.title ?? ""
+                tab.image = nav.tabBarItem.image
+                if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = nav.tabBarItem.selectedImage }
+                tab.badgeValue = nav.tabBarItem.badgeValue
+                #if os(iOS)
+                tab.isSpringLoaded = spring
+                #endif
+            }
+            return tab
+        }
+        builtTabs = made
+        let byID = Dictionary(uniqueKeysWithValues: made.map { ($0.identifier, $0) })
+        let ordered = state.displayOrder.compactMap { byID[$0] }
+        let finalTabs = ordered.count == made.count ? ordered : made
+        UIView.performWithoutAnimation {
+            withMutedTabProxy {
+                container.setTabs(finalTabs, animated: false)
+                if let id = state.selectedIdentifier, let chosen = byID[id] {
+                    container.selectedTab = chosen
+                } else if made.indices.contains(routerTab) {
+                    container.selectedTab = made[routerTab]
+                }
+                #if os(iOS)
+                if #available(iOS 27.0, *) { container.prominentTabIdentifier = state.prominentIdentifier }
+                #endif
+            }
+        }
     }
 
     /// What tab `index` shows of its face on its `UITab`: the title, the

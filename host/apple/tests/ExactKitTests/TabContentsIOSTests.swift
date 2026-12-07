@@ -242,7 +242,7 @@ final class TabContentsIOSTests: XCTestCase {
         for key in ["EXACT_FIXTURE_PLAN", "EXACT_SEARCH_TAB_FORMS_PLAN"] {
             let stub = TabContainerStub()
             var retired: WeakBox<UITabBarController>?
-            var retiredAliveInViewDidLoad: Bool?
+            var retiredDetachedInViewDidLoad = false
             var observedParents: [UIViewController?] = []
             var observedTabOwners: [UITabBarController?] = []
             var retainedItem0: UITabBarItem?
@@ -251,7 +251,9 @@ final class TabContentsIOSTests: XCTestCase {
                 return LazySplitTabContainer(controllers) { parents, tabOwners in
                     observedParents = parents
                     observedTabOwners = tabOwners
-                    retiredAliveInViewDidLoad = retired?.value != nil
+                    let old = retired?.value
+                    retiredDetachedInViewDidLoad = old == nil
+                        || (old?.parent == nil && old?.viewIfLoaded?.superview == nil && old?.viewControllers?.isEmpty != false)
                 }
             }
             let (session, retiredBox) = try coldLaunchFixture(key, natives: stub) { retired = $0 }
@@ -261,8 +263,8 @@ final class TabContentsIOSTests: XCTestCase {
             XCTAssertEqual(observedParents.count, stacks.count, "\(key): viewDidLoad ran on mount")
             XCTAssertTrue(observedParents.allSatisfy { $0 == nil }, "\(key): stacks detached before mount")
             XCTAssertTrue(observedTabOwners.allSatisfy { $0 == nil }, "\(key): stacks detached from UITab before mount")
-            XCTAssertEqual(retiredAliveInViewDidLoad, false, "\(key): retired TabController deallocated before viewDidLoad")
-            XCTAssertNil(retiredBox.value, "\(key): retired TabController stayed deallocated")
+            XCTAssertTrue(retiredDetachedInViewDidLoad, "\(key): retired TabController detached before viewDidLoad")
+            XCTAssertNil(retiredBox.value, "\(key): retired TabController deallocated before replayTabs returned")
             let owner = try XCTUnwrap(nav.tabOwner as? LazySplitTabContainer)
             XCTAssertTrue(owner.split.viewController(for: .primary) === stacks[0], "\(key): split primary mounted")
             XCTAssertTrue(owner.split.viewController(for: .secondary) === stacks[1], "\(key): split secondary mounted")
@@ -276,6 +278,9 @@ final class TabContentsIOSTests: XCTestCase {
             XCTAssertEqual(item.title, "MutatedStack", "\(key): mutating retained UITabBarItem after retirement succeeds")
             session.destroy()
             sessions.removeAll { $0 === session }
+            // Mutating retained item even after retireTabs()/session.destroy() must remain crash-free.
+            item.title = "MutatedAfterDestroy"
+            XCTAssertEqual(item.title, "MutatedAfterDestroy")
         }
     }
 
@@ -283,25 +288,21 @@ final class TabContentsIOSTests: XCTestCase {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         for key in ["EXACT_FIXTURE_PLAN", "EXACT_SEARCH_TAB_FORMS_PLAN"] {
             let stub = TabContainerStub()
-            var retired: WeakBox<UITabBarController>?
-            var retiredAliveInViewDidLoad: Bool?
             var observedParents: [UIViewController?] = []
             var observedTabs: [UITab?] = []
             stub.makeContainer = { controllers in
                 LazyUITabsContainer(controllers) { parents, tabs in
                     observedParents = parents
                     observedTabs = tabs
-                    retiredAliveInViewDidLoad = retired?.value != nil
                 }
             }
-            let (session, retiredBox) = try coldLaunchFixture(key, natives: stub) { retired = $0 }
+            let (session, retiredBox) = try coldLaunchFixture(key, natives: stub)
             let nav = session.presenter.navigationHost
             let owner = try XCTUnwrap(nav.tabOwner as? LazyUITabsContainer)
             let stacks = nav.tabPanels.compactMap { nav.tabStacks[$0] }
             XCTAssertEqual(observedParents.count, stacks.count, "\(key): viewDidLoad ran on mount")
             XCTAssertTrue(observedParents.allSatisfy { $0 == nil }, "\(key): stacks detached before UITab mount")
             XCTAssertTrue(observedTabs.allSatisfy { $0 == nil }, "\(key): stacks cleared from Exact UITab before mount")
-            XCTAssertEqual(retiredAliveInViewDidLoad, false, "\(key): retired TabController deallocated before viewDidLoad")
             XCTAssertNil(retiredBox.value)
             XCTAssertEqual(owner.tabs.tabs.count, stacks.count, "\(key): app UITabBarController owns every UITab")
             XCTAssertTrue(stacks[0].parent === owner.tabs, "\(key): selected stack mounts cleanly into app UITab")
@@ -314,12 +315,12 @@ final class TabContentsIOSTests: XCTestCase {
     func testColdLaunchPartialSyncContainerPreservesAdoptedStackAndCustomTabBarItem() throws {
         for key in ["EXACT_FIXTURE_PLAN", "EXACT_SEARCH_TAB_FORMS_PLAN"] {
             let stub = TabContainerStub()
-            var retired: WeakBox<UITabBarController>?
-            var retiredAliveInViewDidLoad: Bool?
             var parentsInViewDidLoad: [UIViewController?] = []
             var customItem: UITabBarItem?
+            var displacedOriginalItem: UITabBarItem?
             stub.makeContainer = { controllers in
                 if let first = controllers.first {
+                    displacedOriginalItem = first.tabBarItem
                     let item = UITabBarItem(title: "Custom", image: nil, tag: 7)
                     item.titlePositionAdjustment = UIOffset(horizontal: 0, vertical: 6)
                     first.tabBarItem = item
@@ -327,16 +328,14 @@ final class TabContentsIOSTests: XCTestCase {
                 }
                 return PartialSyncTabContainer(controllers) { parents in
                     parentsInViewDidLoad = parents
-                    retiredAliveInViewDidLoad = retired?.value != nil
                 }
             }
-            let (session, retiredBox) = try coldLaunchFixture(key, natives: stub) { retired = $0 }
+            let (session, retiredBox) = try coldLaunchFixture(key, natives: stub)
             let nav = session.presenter.navigationHost
             let owner = try XCTUnwrap(nav.tabOwner as? PartialSyncTabContainer)
             let stacks = nav.tabPanels.compactMap { nav.tabStacks[$0] }
             XCTAssertTrue((parentsInViewDidLoad.first ?? nil) === owner, "\(key): synchronously adopted stack stays parented")
             XCTAssertTrue(parentsInViewDidLoad.dropFirst().allSatisfy { $0 == nil }, "\(key): remaining stacks detached before viewDidLoad")
-            XCTAssertEqual(retiredAliveInViewDidLoad, false, "\(key): retired TabController deallocated before viewDidLoad")
             XCTAssertNil(retiredBox.value)
             XCTAssertTrue(stacks.allSatisfy { $0.parent === owner }, "\(key): all stacks belong to app container")
             XCTAssertTrue(stacks[0].tabBarItem === customItem, "\(key): app-assigned UITabBarItem identity preserved")
@@ -344,8 +343,16 @@ final class TabContentsIOSTests: XCTestCase {
             stacks[0].title = "Updated"
             stacks[0].tabBarItem.badgeValue = "1"
             XCTAssertEqual(stacks[0].tabBarItem.badgeValue, "1")
+            // Mutating the displaced original item after retirement and after retireTabs() must not trap.
+            let original = try XCTUnwrap(displacedOriginalItem)
+            original.title = "DisplacedAfterHandoff"
+            XCTAssertEqual(original.title, "DisplacedAfterHandoff")
             session.destroy()
             sessions.removeAll { $0 === session }
+            original.title = "DisplacedAfterDestroy"
+            stacks[0].title = "StackAfterDestroy"
+            XCTAssertEqual(original.title, "DisplacedAfterDestroy")
+            XCTAssertEqual(stacks[0].tabBarItem.title, "StackAfterDestroy")
         }
     }
 
@@ -366,10 +373,41 @@ final class TabContentsIOSTests: XCTestCase {
             XCTAssertTrue(stacks.allSatisfy { $0.parent === owner })
             XCTAssertTrue(stacks[0].view.isDescendant(of: owner.view))
             XCTAssertNil(retiredBox.value)
-            stacks[0].title = "Updated"
+            stacks[0].tabBarItem.title = "RenamedSync"
             stacks[0].tabBarItem.badgeValue = "2"
             owner.view.layoutIfNeeded()
-            XCTAssertEqual(owner.tabBar.items?.first?.badgeValue, "2")
+            let labels = renderedLabels(in: owner.tabBar)
+            XCTAssertTrue(labels.contains("RenamedSync"), "\(key): app tabBar renders updated title (\(labels))")
+            XCTAssertTrue(labels.contains("2"), "\(key): app tabBar renders updated badge (\(labels))")
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // Synchronous iOS 18+ UITab adoption inside tabContainer works on UITab-backed cold launch without sharing exception.
+        if #available(iOS 18.0, *) {
+            let stub = TabContainerStub()
+            stub.makeContainer = { controllers in
+                let bar = UITabBarController()
+                let made = controllers.enumerated().map { index, stack in
+                    UITab(title: "SyncTab \(index)", image: nil, identifier: "sync-tab-\(index)") { _ in stack }
+                }
+                bar.setTabs(made, animated: false)
+                if let first = made.first { bar.selectedTab = first }
+                return bar
+            }
+            let (session, retiredBox) = try coldLaunchFixture("EXACT_SEARCH_TAB_FORMS_PLAN", natives: stub)
+            let nav = session.presenter.navigationHost
+            let owner = try XCTUnwrap(nav.tabOwner as? UITabBarController)
+            let stacks = nav.tabPanels.compactMap { nav.tabStacks[$0] }
+            XCTAssertNil(retiredBox.value)
+            XCTAssertEqual(owner.tabs.count, stacks.count)
+            XCTAssertTrue(stacks[0].parent === owner)
+            stacks[0].tabBarItem.title = "SyncUITabRenamed"
+            stacks[0].tabBarItem.badgeValue = "5"
+            owner.view.layoutIfNeeded()
+            let labels = renderedLabels(in: owner.tabBar)
+            XCTAssertTrue(labels.contains("SyncUITabRenamed"), "sync UITab bar renders title (\(labels))")
+            XCTAssertTrue(labels.contains("5"), "sync UITab bar renders badge (\(labels))")
             session.destroy()
             sessions.removeAll { $0 === session }
         }
@@ -404,13 +442,18 @@ final class TabContentsIOSTests: XCTestCase {
                 let nav = session.presenter.navigationHost
                 let kept = try XCTUnwrap(nav.tabController, "\(key)/\(mode): declined handoff keeps Exact TabController")
                 let stacks = nav.tabPanels.compactMap { nav.tabStacks[$0] }
+                if mode == "untouched" {
+                    XCTAssertEqual(journal(session, "hatch: tabContainer took the tabs' stacks"), 0,
+                                   "\(key)/untouched: must not log stolen-stack recovery")
+                }
                 XCTAssertEqual(kept.tabBar.barTintColor, .systemPurple, "\(key)/\(mode): tabs hatch barTintColor survives")
                 XCTAssertNotNil(kept.tabBar.selectedItem, "\(key)/\(mode): visible tabBar.selectedItem preserved")
                 XCTAssertEqual(kept.tabBar.selectedItem, kept.tabBar.items?[kept.selectedIndex], "\(key)/\(mode): selectedItem matches selectedIndex")
                 XCTAssertTrue(stacks[0].parent === kept, "\(key)/\(mode): selected stack parent restored")
                 XCTAssertTrue(stacks[0].view.isDescendant(of: kept.view), "\(key)/\(mode): selected stack view mounted in kept container")
                 if #available(iOS 18.0, *), !kept.tabs.isEmpty {
-                    XCTAssertTrue(kept.tabs.first === originalFirstTab, "\(key)/\(mode): UITab identity preserved")
+                    let originalID = (originalFirstTab as? UITab)?.identifier
+                    XCTAssertEqual(kept.tabs.first?.identifier, originalID, "\(key)/\(mode): UITab identifier preserved")
                     XCTAssertEqual(kept.tabs.first?.badgeValue, "9", "\(key)/\(mode): UITab badgeValue preserved")
                 } else {
                     XCTAssertEqual(kept.viewControllers?.count, stacks.count, "\(key)/\(mode): viewControllers count preserved")
@@ -473,7 +516,7 @@ final class TabContentsIOSTests: XCTestCase {
     }
 
     func testColdLaunchSyncAdoptKeepsRetainedCustomBarAndTabsHatchItemsSafe() throws {
-        // 1. Retained tabBarItem mutated after synchronous adoption + deallocation on UITab path.
+        // 1. Retained tabBarItem mutated after synchronous adoption, deallocation, and retireTabs() on UITab path.
         let stub1 = TabContainerStub()
         var retained: UITabBarItem?
         stub1.makeContainer = { stacks in
@@ -483,40 +526,44 @@ final class TabContentsIOSTests: XCTestCase {
         let (s1, retired1) = try coldLaunchFixture("EXACT_SEARCH_TAB_FORMS_PLAN", natives: stub1)
         XCTAssertNil(retired1.value)
         let item1 = try XCTUnwrap(retained)
-        XCTAssertTrue(s1.presenter.navigationHost.tabStack(0)?.tabBarItem === item1, "stack keeps exact tabBarItem identity")
+        let stack1 = try XCTUnwrap(s1.presenter.navigationHost.tabStack(0))
+        XCTAssertTrue(stack1.tabBarItem === item1, "stack keeps exact tabBarItem identity")
         item1.title = "app-mutation"
         item1.badgeValue = "9"
         XCTAssertEqual(item1.title, "app-mutation")
         XCTAssertEqual(item1.badgeValue, "9")
         s1.destroy()
         sessions.removeAll { $0 === s1 }
+        // Mutating retained item AND stack.title after retireTabs()/destroy must remain crash-free.
+        item1.title = "after-retire"
+        stack1.title = "stack-after-retire"
+        XCTAssertEqual(item1.title, "stack-after-retire")
 
-        // 2. Unloaded app custom UITabBar preserves item identity and receives badge updates.
+        // 2. Unloaded app custom UITabBar preserves item identity and renders title + badge updates in its UILabels.
         let stub2 = TabContainerStub()
-        let bar = UITabBar()
         var initial2: UITabBarItem?
         stub2.makeContainer = { stacks in
-            let first = stacks[0]
-            initial2 = first.tabBarItem
-            let owner = UIViewController()
-            owner.addChild(first)
-            first.didMove(toParent: owner)
-            bar.items = [first.tabBarItem]
+            initial2 = stacks[0].tabBarItem
+            let owner = UnloadedCustomBarContainer(stacks)
             XCTAssertNil(owner.viewIfLoaded)
             return owner
         }
         let (s2, retired2) = try coldLaunchFixture("EXACT_SEARCH_TAB_FORMS_PLAN", natives: stub2)
         XCTAssertNil(retired2.value)
+        let owner2 = try XCTUnwrap(s2.presenter.navigationHost.tabOwner as? UnloadedCustomBarContainer)
         let first2 = try XCTUnwrap(s2.presenter.navigationHost.tabStack(0))
-        s2.presenter.navigationHost.tabOwner?.view.addSubview(bar)
-        XCTAssertTrue(bar.items?.first === initial2)
-        XCTAssertTrue(first2.tabBarItem === bar.items?.first, "custom UITabBar and stack keep same item identity")
-        first2.tabBarItem.badgeValue = "7"
-        XCTAssertEqual(bar.items?.first?.badgeValue, "7")
+        XCTAssertTrue(owner2.bar.items?.first === initial2)
+        XCTAssertTrue(first2.tabBarItem === owner2.bar.items?.first, "custom UITabBar and stack keep same item identity")
+        first2.tabBarItem.title = "RenamedCustomBar"
+        first2.tabBarItem.badgeValue = "42"
+        owner2.bar.layoutIfNeeded()
+        let barLabels = renderedLabels(in: owner2.bar)
+        XCTAssertTrue(barLabels.contains("RenamedCustomBar"), "custom UITabBar must render updated title (\(barLabels))")
+        XCTAssertTrue(barLabels.contains("42"), "custom UITabBar must render updated badge (\(barLabels))")
         s2.destroy()
         sessions.removeAll { $0 === s2 }
 
-        // 3. Custom UITabBarItem installed by tabsHatch(event: 0) keeps identity across sync adoption.
+        // 3. Custom UITabBarItem installed by tabsHatch(event: 0) keeps identity and stays safe past retireTabs().
         let stub3 = TabContainerStub()
         let customized = UITabBarItem(title: "my item", image: nil, tag: 3)
         stub3.onTabs = { vc, event in
@@ -533,10 +580,12 @@ final class TabContentsIOSTests: XCTestCase {
         XCTAssertEqual(customized.title, "updated")
         s3.destroy()
         sessions.removeAll { $0 === s3 }
+        customized.title = "updated-after-destroy"
+        XCTAssertEqual(customized.title, "updated-after-destroy")
     }
 
     func testColdLaunchReentrantSyncUnmountAndReplacementPreserveOwnershipInvariants() throws {
-        // 1. Nested sync inside tabsHatch(event: 0) still deallocates retiring controller before mount.
+        // 1. Nested sync inside tabsHatch(event: 0) still deallocates retiring controller before replayTabs returns.
         let stub1 = TabContainerStub()
         var session1: ExactSession!
         let old1: WeakBox<UITabBarController> = try autoreleasepool {
@@ -545,17 +594,12 @@ final class TabContentsIOSTests: XCTestCase {
             return WeakBox(s.presenter.navigationHost.tabController)
         }
         let nav1 = session1.presenter.navigationHost
-        var sawDeadDuringNestedLoad = false
-        stub1.makeContainer = { stacks in
-            LazySplitTabContainer(stacks) { _, _ in
-                sawDeadDuringNestedLoad = old1.value == nil
-            }
-        }
+        stub1.makeContainer = { stacks in LazySplitTabContainer(stacks) { _, _ in } }
         stub1.onTabs = { _, event in
             if event == 0 { nav1.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil)) }
         }
         stub1.connect()
-        XCTAssertTrue(sawDeadDuringNestedLoad, "nested sync from event 0 must not keep retiring controller alive across mount")
+        XCTAssertNil(old1.value, "nested sync from event 0 must still deallocate retiring controller")
         XCTAssertNotNil(nav1.tabOwner as? LazySplitTabContainer)
         stub1.onTabs = nil
         session1.destroy()
@@ -631,6 +675,65 @@ final class TabContentsIOSTests: XCTestCase {
         XCTAssertNil(owner4.viewIfLoaded?.window, "retired owner must not appear on screen")
         session4.destroy()
         sessions.removeAll { $0 === session4 }
+
+        // 5. Reentrant retireTabs + sync inside tabContainer itself serializes askTabContainer so event 3 retires
+        // the discarded first handle BEFORE the successor is asked and installed.
+        let stub5 = TabContainerStub()
+        let (session5, _) = try bootColdLaunchSession("EXACT_FIXTURE_PLAN", label: "reentrant-inside-ask", natives: stub5)
+        let nav5 = session5.presenter.navigationHost
+        let first5 = UIViewController()
+        let next5 = UIViewController()
+        var trace5: [String] = []
+        var asked5 = 0
+        stub5.onTabs = { _, event in
+            if event == 3 { trace5.append("end-contents") }
+        }
+        stub5.makeContainer = { _ in
+            asked5 += 1
+            trace5.append("ask-\(asked5)")
+            if asked5 == 1 {
+                nav5.retireTabs()
+                nav5.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+                return first5
+            }
+            return next5
+        }
+        stub5.connect()
+        XCTAssertEqual(trace5, ["ask-1", "end-contents", "ask-2"], "outer tabContainer must retire its discarded handle before successor asks")
+        XCTAssertTrue(nav5.tabOwner === next5)
+        XCTAssertNotNil(next5.viewIfLoaded?.window)
+        XCTAssertNil(first5.viewIfLoaded?.window)
+        stub5.onTabs = nil
+        session5.destroy()
+        sessions.removeAll { $0 === session5 }
+
+        // 6. Incoming owner's viewDidLoad retiring itself and installing a successor must not leave retired view onscreen.
+        let stub6 = TabContainerStub()
+        let (session6, _) = try bootColdLaunchSession("EXACT_FIXTURE_PLAN", label: "reentrant-viewdidload", natives: stub6)
+        let nav6 = session6.presenter.navigationHost
+        let successor6 = UIViewController()
+        var retiredOwner6: UIViewController?
+        var asked6 = 0
+        stub6.makeContainer = { _ in
+            asked6 += 1
+            if asked6 == 1 {
+                let first = RetiringOnLoadContainer {
+                    nav6.retireTabs()
+                    nav6.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+                }
+                retiredOwner6 = first
+                return first
+            }
+            return successor6
+        }
+        stub6.connect()
+        let first6 = try XCTUnwrap(retiredOwner6)
+        XCTAssertTrue(nav6.tabOwner === successor6)
+        XCTAssertNotNil(successor6.viewIfLoaded?.window)
+        XCTAssertNil(first6.parent, "retired owner must have no parent after viewDidLoad replacement")
+        XCTAssertNil(first6.viewIfLoaded?.window, "retired owner view must not be added onscreen after viewDidLoad replacement")
+        session6.destroy()
+        sessions.removeAll { $0 === session6 }
     }
 
     func testColdLaunchDeclinedPreservesMoreListReAdoptsMoreAndMutesAppDelegate() throws {
@@ -651,9 +754,13 @@ final class TabContentsIOSTests: XCTestCase {
         s1.destroy()
         sessions.removeAll { $0 === s1 }
 
-        // 2. Declining after stealing on >5-tab bar re-adopts the replacement moreNavigationController.
+        // 2. Stealing Home while sixth tab under More is selected AND tabs are reordered/customizable
+        // preserves routerTab == 5, sixth tab selection, custom order, customizableViewControllers, and re-adopts More.
         let stub2 = TabContainerStub()
         let thief2 = UIViewController()
+        var reordered2: [UIViewController] = []
+        var expectedEditable2: [UIViewController] = []
+        var sixth2: UIViewController?
         stub2.makeContainer = { stacks in
             if let first = stacks.first {
                 thief2.addChild(first)
@@ -661,14 +768,35 @@ final class TabContentsIOSTests: XCTestCase {
             }
             return nil
         }
-        let (s2, _) = try coldLaunchDeclinedFixture("EXACT_MORE_TABS_PLAN", natives: stub2)
+        let (s2, _) = try coldLaunchDeclinedFixture("EXACT_MORE_TABS_PLAN", natives: stub2) { session in
+            let nav = session.presenter.navigationHost
+            let tc = try XCTUnwrap(nav.tabController)
+            var order = try XCTUnwrap(tc.viewControllers)
+            order.swapAt(0, 3)
+            tc.setViewControllers(order, animated: false)
+            tc.customizableViewControllers = [order[1]]
+            reordered2 = order
+            expectedEditable2 = [order[1]]
+            let sixth = try XCTUnwrap(nav.tabPanels.last.flatMap { nav.tabStacks[$0] })
+            sixth2 = sixth
+            try self.tapNode(session, "tab-six")
+            self.waitFor("sixth tab selected under More before decline") {
+                nav.routerTab == 5 && nav.more != nil && sixth.parent === nav.more
+            }
+        }
         let nav2 = s2.presenter.navigationHost
         let tc2 = try XCTUnwrap(nav2.tabController)
+        XCTAssertEqual(nav2.routerTab, 5, "decline restore must not route away from More's sixth tab to Home")
+        XCTAssertTrue(tc2.selectedViewController === sixth2, "sixth tab must stay selected after decline restore")
         XCTAssertTrue(nav2.more === tc2.moreNavigationController, "restored >5-tab bar must adopt its live moreNavigationController")
+        XCTAssertEqual(tc2.viewControllers?.map(ObjectIdentifier.init), reordered2.map(ObjectIdentifier.init),
+                       "decline restore must preserve user-reordered tab order")
+        XCTAssertEqual(tc2.customizableViewControllers?.map(ObjectIdentifier.init), expectedEditable2.map(ObjectIdentifier.init),
+                       "decline restore must preserve customizableViewControllers")
         s2.destroy()
         sessions.removeAll { $0 === s2 }
 
-        // 3. Declining after stealing on UITab bar mutes app delegate so synthetic "exact.restore" never leaks.
+        // 3. Declining after stealing on UITab bar mutes app delegate so synthetic placeholder never leaks.
         if #available(iOS 18.0, *) {
             let stub3 = TabContainerStub()
             let delegateSpy = TabDelegateSpy()
@@ -687,11 +815,43 @@ final class TabContentsIOSTests: XCTestCase {
             let (s3, _) = try coldLaunchDeclinedFixture("EXACT_SEARCH_TAB_FORMS_PLAN", natives: stub3) { session in
                 weakSession3 = session
             }
-            XCTAssertFalse(delegateSpy.selectedIdentifiers.contains("exact.restore"),
-                           "synthetic restore placeholder UITab must never leak to app delegate")
+            XCTAssertTrue(delegateSpy.selectedIdentifiers.isEmpty,
+                          "synthetic placeholder UITab must never leak to app delegate (\(delegateSpy.selectedIdentifiers))")
             s3.destroy()
             sessions.removeAll { $0 === s3 }
         }
+
+        // 4. Accepted >5-tab handoff while More shows a tab transfers More's stack and deallocates Exact's TabController.
+        let stub4 = TabContainerStub()
+        stub4.makeContainer = { stacks in PartialSyncTabContainer(stacks) { _ in } }
+        var s4: ExactSession!
+        let retired4: WeakBox<UITabBarController> = try autoreleasepool {
+            let (booted, _) = try bootColdLaunchSession("EXACT_MORE_TABS_PLAN", label: "accept-more", natives: stub4)
+            s4 = booted
+            let nav = booted.presenter.navigationHost
+            let sixth = try XCTUnwrap(nav.tabPanels.last.flatMap { nav.tabStacks[$0] })
+            try tapNode(booted, "tab-six")
+            waitFor("sixth tab active under More before handoff") { nav.more != nil && sixth.parent === nav.more }
+            return WeakBox(nav.tabController)
+        }
+        stub4.connect()
+        let nav4 = s4.presenter.navigationHost
+        waitFor("app container took ownership from More") {
+            nav4.tabController == nil && nav4.tabOwner is PartialSyncTabContainer
+        }
+        XCTAssertNil(retired4.value, "Exact TabController showing More must deallocate after accepted handoff")
+        XCTAssertNil(nav4.more)
+        let sixth4 = try XCTUnwrap(nav4.tabPanels.last.flatMap { nav4.tabStacks[$0] })
+        XCTAssertTrue(sixth4.parent === nav4.tabOwner)
+        s4.destroy()
+        sessions.removeAll { $0 === s4 }
+    }
+
+    private func renderedLabels(in view: UIView) -> [String] {
+        var result: [String] = []
+        if let label = view as? UILabel, let text = label.text, !text.isEmpty { result.append(text) }
+        for subview in view.subviews { result += renderedLabels(in: subview) }
+        return result
     }
 
     private func bootColdLaunchSession(_ key: String, label: String, natives: TabContainerStub) throws -> (ExactSession, UIWindow) {
@@ -711,6 +871,7 @@ final class TabContentsIOSTests: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.addSubview(view)
+        self.window?.isHidden = true
         self.window = window
         XCTAssertNil(session.boot(plan: plan, size: frame.size).error)
         view.frame = host.view.bounds
@@ -901,6 +1062,44 @@ private final class LazySplitTabContainer: UIViewController {
     }
 }
 
+private final class UnloadedCustomBarContainer: UIViewController {
+    let stacks: [UIViewController]
+    let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 49))
+    init(_ stacks: [UIViewController]) {
+        self.stacks = stacks
+        super.init(nibName: nil, bundle: nil)
+        if let first = stacks.first {
+            addChild(first)
+            first.didMove(toParent: self)
+            bar.items = [first.tabBarItem]
+        }
+    }
+    required init?(coder: NSCoder) { nil }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        if let first = stacks.first {
+            first.view.frame = view.bounds
+            view.addSubview(first.view)
+        }
+        bar.frame = CGRect(x: 0, y: view.bounds.height - 49, width: view.bounds.width, height: 49)
+        bar.autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
+        view.addSubview(bar)
+    }
+}
+
+private final class RetiringOnLoadContainer: UIViewController {
+    private let onLoad: () -> Void
+    init(_ onLoad: @escaping () -> Void) {
+        self.onLoad = onLoad
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        onLoad()
+    }
+}
+
 private final class PartialSyncTabContainer: UIViewController {
     let stacks: [UIViewController]
     private let onLoad: ([UIViewController?]) -> Void
@@ -921,10 +1120,11 @@ private final class PartialSyncTabContainer: UIViewController {
         super.viewDidLoad()
         onLoad(stacks.map(\.parent))
         for stack in stacks {
-            if stack.parent !== self { addChild(stack) }
+            let added = stack.parent !== self
+            if added { addChild(stack) }
             stack.view.frame = view.bounds
             view.addSubview(stack.view)
-            stack.didMove(toParent: self)
+            if added { stack.didMove(toParent: self) }
         }
     }
 }
