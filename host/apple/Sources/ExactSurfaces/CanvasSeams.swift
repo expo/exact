@@ -99,6 +99,7 @@ extension CanvasesHost {
         guard let m = e.module else { e.controls.removeAll(); return }
         let owners=e.controls; e.controls.removeAll()
         for (contact,owner) in owners {
+            guard entries[e.view.id] === e, e.id != 0 else { return }
             _ = input(e,m,["t":"control","name":owner.name,"phase":"cancel","id":contact,"x":owner.position.x,"y":owner.position.y])
         }
     }

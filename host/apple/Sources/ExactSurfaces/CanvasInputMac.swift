@@ -8,7 +8,7 @@ final class CanvasInputHost {
     private var tracking: NSTrackingArea?
     private var inactive: NSObjectProtocol?
     private var resigned: NSObjectProtocol?
-    private var keys: Set<String> = []
+    private var keys: [String: String] = [:]
     private var buttons = 0
     private var modifiers: Set<String> = []
     private var last: NSPoint?
@@ -96,6 +96,21 @@ final class CanvasInputHost {
               let words = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return false }
         return words["pointer-lock"] == "true"
     }
+    func releaseKeyboard() {
+        guard let view else { return }
+        unlock()
+        let heldKeys = keys.sorted { $0.key < $1.key }
+        let heldModifiers = modifiers.sorted()
+        keys.removeAll()
+        modifiers.removeAll()
+        for (code, key) in heldKeys {
+            _ = view.canvases?.input(view, ["t": "key", "code": code, "key": key, "down": false, "repeat": false])
+        }
+        for code in heldModifiers {
+            _ = view.canvases?.input(view, ["t": "key", "code": code, "key": KeyCodes.key(code), "down": false, "repeat": false])
+        }
+        (view.canvases as? CanvasesHost)?.cancelKeyboardControls(of: view)
+    }
     func blur() {
         blurPending = false
         guard let view else { return }
@@ -112,16 +127,16 @@ final class CanvasInputHost {
             if down && event.isARepeat { return true }
             if source.controlKey(code, down: down, timestamp: event.timestamp) { return true }
         }
+        // A named key's characters are its function character, so the caret
+        // moves; the surface still hears the name (`End`), as the web does.
+        let key = KeyCodes.named(code) ? KeyCodes.key(code) : (event.characters.flatMap { $0.isEmpty ? nil : $0 } ?? KeyCodes.key(code))
         if down {
             let focused = view.window?.firstResponder === source
                 || (source.isNativeButton && view.presenter?.keyTarget(view.window?.firstResponder) === source)
             guard focused,
                   source.forwardsCanvasKey(code, command: !event.modifierFlags.intersection([.command, .control]).isEmpty) else { return false }
-            keys.insert(code)
-        } else if keys.remove(code) == nil { return false }
-        // A named key's characters are its function character, so the caret
-        // moves; the surface still hears the name (`End`), as the web does.
-        let key = KeyCodes.named(code) ? KeyCodes.key(code) : (event.characters.flatMap { $0.isEmpty ? nil : $0 } ?? KeyCodes.key(code))
+            keys[code] = key
+        } else if keys.removeValue(forKey: code) == nil { return false }
         view.canvases?.input(view, ["t": "key", "code": code, "key": key, "down": down, "repeat": event.isARepeat], timestamp: event.timestamp)
         return !event.modifierFlags.contains(.command)
     }

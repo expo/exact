@@ -304,6 +304,13 @@ extension Agent {
 
 #if os(iOS) || os(tvOS)
 extension NodeView {
+    package static func firstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        for child in view.subviews {
+            if let found = firstResponder(in: child) { return found }
+        }
+        return nil
+    }
     func pressedControls(_ presses: Set<UIPress>, down: Bool) -> Set<UIPress> {
         Set(presses.filter { press in
             guard let key=press.key, key.modifierFlags.intersection([.command,.control]).isEmpty else {return true}

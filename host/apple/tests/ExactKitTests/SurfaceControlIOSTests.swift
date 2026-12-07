@@ -106,13 +106,18 @@ final class SurfaceControlIOSTests: XCTestCase {
     }
 
     private final class Key: UIKey {
-        override var characters: String { " " }
-        override var charactersIgnoringModifiers: String { " " }
-        override var keyCode: UIKeyboardHIDUsage { .keyboardSpacebar }
+        var chars = " "
+        var usage: UIKeyboardHIDUsage = .keyboardSpacebar
+        override var characters: String { chars }
+        override var charactersIgnoringModifiers: String { chars }
+        override var keyCode: UIKeyboardHIDUsage { usage }
         override var modifierFlags: UIKeyModifierFlags { [] }
     }
     private final class Press: UIPress {
         let value = Key()
+        convenience init(chars: String, usage: UIKeyboardHIDUsage) {
+            self.init(); value.chars = chars; value.usage = usage
+        }
         override var key: UIKey? { value }
     }
 
@@ -427,6 +432,55 @@ final class SurfaceControlIOSTests: XCTestCase {
         XCTAssertTrue(textView.becomeFirstResponder())
         waitForMainQueue()
         XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "blur" }.count, 1, "focusing an inner textarea sends exactly one blur")
+        withExtendedLifetime(window) {}
+    }
+
+    func testUnfocusedHudRemovalKeepsTouchAndExternalFocusReleasesHeldKey() throws {
+        let (s, canvas, jump) = SurfaceControlTests().fixture(); defer { s.destroy() }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 260))
+        s.presenter.viewport.frame = window.bounds
+        s.presenter.root.frame = window.bounds
+        window.addSubview(s.presenter.viewport); window.makeKeyAndVisible()
+        let externalInput = NodeView(id: 102, kind: "input", presenter: s.presenter)
+        externalInput.frame = CGRect(x: 10, y: 210, width: 120, height: 34)
+        s.presenter.root.addSubview(externalInput); s.presenter.views[102] = externalInput
+        let externalField = try XCTUnwrap(externalInput.field)
+        let hudLabel = NodeView(id: 103, kind: "text", presenter: s.presenter)
+        hudLabel.frame = CGRect(x: 110, y: 10, width: 80, height: 24)
+        canvas.addSubview(hudLabel); s.presenter.views[103] = hudLabel
+
+        // Removing an unfocused HUD child while dragging on the canvas with external focus held must not blur.
+        XCTAssertTrue(externalField.becomeFirstResponder())
+        waitForMainQueue()
+        controlEvents = []
+        let drag = CanvasTouch(CGPoint(x: 140, y: 120), on: canvas)
+        canvas.touchesBegan([drag], with: nil)
+        XCTAssertTrue(externalField.isFirstResponder)
+        s.presenter.apply(wireBatch([["op": "destroy", "id": Int(hudLabel.id)]]))
+        waitForMainQueue()
+        drag.point.x += 12
+        canvas.touchesMoved([drag], with: nil)
+        canvas.touchesEnded([drag], with: nil)
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "removing an unfocused HUD child must not blur an active touch drag")
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "pointer" }.compactMap { $0["phase"] as? String }, ["down", "move", "up"])
+
+        // Simultaneous held key + keyboard control + pointer control -> external focus releases keyboard state without cancelling pointer control.
+        XCTAssertTrue(canvas.becomeFirstResponder())
+        controlEvents = []
+        let keyW = Press(chars: "w", usage: .keyboardW)
+        canvas.pressesBegan([keyW], with: nil)
+        let hold = CanvasTouch(CGPoint(x: 40, y: 40), on: jump)
+        jump.touchesBegan([hold], with: nil)
+        XCTAssertTrue(jump.controlKey("Space", down: true))
+        XCTAssertTrue(externalField.becomeFirstResponder())
+        waitForMainQueue()
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "held pointer control stays alive under external editor focus")
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "key" && $0["code"] as? String == "KeyW" }.compactMap { $0["down"] as? Bool }, [true, false], "held hardware key is released when focus leaves even while a pointer control is held")
+        XCTAssertTrue(controlEvents.contains { $0["t"] as? String == "control" && $0["id"] as? Int == NodeView.spaceContact && $0["phase"] as? String == "cancel" }, "keyboard control contact cancels when focus leaves")
+        hold.point.x += 10
+        jump.touchesMoved([hold], with: nil)
+        jump.touchesEnded([hold], with: nil)
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "control" && ($0["id"] as? Int ?? 0) < NodeView.firstReservedContact }.compactMap { $0["phase"] as? String }, ["down", "move", "up"])
         withExtendedLifetime(window) {}
     }
 }

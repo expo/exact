@@ -597,7 +597,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
         cancelSurfaceControls()
-        if !isFormEditor { inputCanvas?.canvasInput?.focusLeft() }
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self),
+           let owner = presenter?.keyTarget(responder), responder === owner || owner.isNativeButton, !owner.isFormEditor {
+            inputCanvas?.canvasInput?.focusLeft()
+        }
         invalidateText()
         cachedTextLayout = nil
         dropTextRaster()

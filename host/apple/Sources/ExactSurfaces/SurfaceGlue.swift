@@ -21,10 +21,21 @@ extension CanvasesHost {
 
     /// Cancel controls and deliver blur directly even if the canvas has already left its window.
     func blurSurface(of view: NodeView) {
-        guard let e = entries[view.id] else { return }
+        guard let e = entries[view.id], e.view === view else { return }
         cancelControls(e)
-        if e.id != 0, e.wantsInput, let m = e.module {
+        if entries[view.id] === e, e.view === view, e.id != 0, e.wantsInput, let m = e.module {
             _ = input(e, m, ["t": "blur"])
+        }
+    }
+
+    /// Cancel keyboard-owned control contacts on `view` without touching held pointer controls.
+    func cancelKeyboardControls(of view: NodeView) {
+        guard let e = entries[view.id], e.view === view, let m = e.module else { return }
+        let contacts = e.controls.keys.filter { $0 >= NodeView.firstReservedContact }.sorted()
+        for contact in contacts {
+            guard entries[view.id] === e, e.view === view, e.id != 0,
+                  let owner = e.controls.removeValue(forKey: contact) else { continue }
+            _ = input(e, m, ["t": "control", "name": owner.name, "phase": "cancel", "id": contact, "x": owner.position.x, "y": owner.position.y])
         }
     }
 
@@ -35,16 +46,17 @@ extension CanvasesHost {
            let input = canvas.canvasInput as? CanvasInputHost {
             input.blur()
         }
-        for e in entries.values {
+        for e in Array(entries.values) {
             (e.view.canvasInput as? CanvasInputHost)?.reconcileBlurIfPending()
         }
     }
 
     /// Cancel every contact `node` holds on a surface.
     func cancelControls(of node: UInt32) {
-        for e in entries.values {
+        for e in Array(entries.values) {
             guard let m = e.module else { continue }
             for (contact, owner) in e.controls where owner.node == node {
+                guard entries[e.view.id] === e, e.id != 0 else { break }
                 e.controls.removeValue(forKey: contact)
                 _ = input(e, m, ["t":"control", "name":owner.name, "phase":"cancel", "id":contact, "x":owner.position.x, "y":owner.position.y])
             }
@@ -75,7 +87,13 @@ extension CanvasesHost {
         owner.position = CGPoint(x:p.x-owner.offset.x, y:p.y-owner.offset.y)
         if ["up", "cancel"].contains(phase) { e.controls.removeValue(forKey:contact) }
         else { e.controls[contact] = owner }
-        return input(e, m, ["t":"control", "name":owner.name, "phase":phase, "id":contact, "x":owner.position.x, "y":owner.position.y], timestamp:timestamp)
+        let ok = input(e, m, ["t":"control", "name":owner.name, "phase":phase, "id":contact, "x":owner.position.x, "y":owner.position.y], timestamp:timestamp)
+        if ["up", "cancel"].contains(phase), contact < NodeView.firstReservedContact,
+           entries[e.view.id] === e, !hasPointerControls(on: e.view.id),
+           let canvasInput = e.view.canvasInput as? CanvasInputHost, !canvasInput.hasCanvasFocus {
+            canvasInput.releaseKeyboard()
+        }
+        return ok
     }
 
     #if EXACT_AGENT
@@ -168,6 +186,7 @@ extension CanvasInputHost {
         blurPending = false
         guard view?.canvasInput === self else { return }
         if shouldBlur { blur() }
+        else if !hasCanvasFocus { releaseKeyboard() }
     }
     var hasPointerControls: Bool {
         guard let view, let host = view.canvases as? CanvasesHost else { return false }

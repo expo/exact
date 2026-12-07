@@ -12,7 +12,7 @@ final class CanvasInputHost {
     private var inactive: NSObjectProtocol?
     private var touches: [ObjectIdentifier: Int] = [:]
     private var samples: [ObjectIdentifier: (sequence: CanvasTouchSamples, buttons: Int)] = [:]
-    private var keys: Set<String> = []
+    private var keys: [String: String] = [:]
     private var nextTouch = 1
     private let multiple: Bool
 
@@ -41,12 +41,12 @@ final class CanvasInputHost {
     var padFocus: Bool { hasCanvasFocus }
     var hasCanvasFocus: Bool {
         guard let view, view.window != nil,
-              let responder = Self.firstResponder(in: view),
+              let responder = NodeView.firstResponder(in: view),
               let focused = NodeView.innermost(responder) else { return false }
         return responder === focused && !focused.isFormEditor && focused.inputCanvas === view
     }
     private var hasEditableChildFocus: Bool {
-        guard let view, view.window != nil, let responder = Self.firstResponder(in: view) else { return false }
+        guard let view, view.window != nil, let responder = NodeView.firstResponder(in: view) else { return false }
         if let focused = NodeView.innermost(responder), focused.isFormEditor {
             return focused.inputCanvas === view
         }
@@ -138,14 +138,17 @@ final class CanvasInputHost {
         let p = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         view.canvases?.input(view, ["t": "pointer", "phase": phase, "id": 1, "x": p.x, "y": p.y, "dx": dx, "dy": dy, "kind": "mouse", "buttons": mouseButtons])
     }
-    private static func firstResponder(in view: UIView) -> UIView? {
-        if view.isFirstResponder { return view }
-        for child in view.subviews {
-            if let found = firstResponder(in: child) { return found }
+    private static func hasFocus(_ view: UIView) -> Bool { NodeView.firstResponder(in: view) != nil }
+    func releaseKeyboard() {
+        guard let view else { return }
+        unlock()
+        let held = keys.sorted { $0.key < $1.key }
+        keys.removeAll()
+        for (code, key) in held {
+            _ = view.canvases?.input(view, ["t": "key", "code": code, "key": key, "down": false, "repeat": false])
         }
-        return nil
+        (view.canvases as? CanvasesHost)?.cancelKeyboardControls(of: view)
     }
-    private static func hasFocus(_ view: UIView) -> Bool { firstResponder(in: view) != nil }
     func blur() {
         blurPending = false
         unlock()
@@ -226,10 +229,11 @@ final class CanvasInputHost {
             if down {
                 guard source.isFirstResponder, source.forwardsCanvasKey(code,
                     command: !key.modifierFlags.intersection([.command, .control]).isEmpty) else { continue }
-            } else if !keys.contains(code) { continue }
-            let repeated = down && keys.contains(code)
-            if down { keys.insert(code) } else { keys.remove(code) }
-            view.canvases?.input(view, ["t": "key", "code": code, "key": key.characters.isEmpty ? KeyCodes.key(code) : key.characters, "down": down, "repeat": repeated], timestamp: press.timestamp)
+            } else if keys[code] == nil { continue }
+            let repeated = down && keys[code] != nil
+            let name = key.characters.isEmpty ? KeyCodes.key(code) : key.characters
+            if down { keys[code] = name } else { keys.removeValue(forKey: code) }
+            view.canvases?.input(view, ["t": "key", "code": code, "key": name, "down": down, "repeat": repeated], timestamp: press.timestamp)
             handled = true
         }
         return handled && !presses.contains { $0.key?.modifierFlags.contains(.command) == true }
