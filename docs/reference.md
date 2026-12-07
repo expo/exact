@@ -7084,8 +7084,8 @@ const saved = await storage.fs.transformImage(photo, `app:/tmp/edits/${n}`,
 
 Its grants, queue, atomic write and refusals are `compressImage`'s, with
 `outside` for a crop that misses and no `unfit`. As there, create `to`'s parent
-directory first with `storage.fs.mkdir`; a missing one fails with `No such file
-or directory`. macOS and iOS encode JPEG, PNG
+directory first with `storage.fs.mkdir`, which succeeds when it already exists.
+macOS and iOS encode JPEG, PNG
 and HEIC; the web encodes PNG, and JPEG and WebP where the browser does, and a
 canvas keeps no metadata, colour space but sRGB or gain map, so there the
 record says `colorSpace: 'srgb'`, `hdr: false` and `metadata: 'none'` whatever
