@@ -464,7 +464,7 @@ component DuoLab
               if t.name == "arrangement"
                 ArrangementView(routeKey=`${entry.id}`, depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }), native=paneSupport.available, seed=arrangementSeed, openNext=openArrangement)
               if t.name == "safe-areas"
-                SafeAreaRoute(routeKey=`${entry.id}`, name=entry.name, screen=(entry.name == "safe-areas" ? "" : entry.params.screen), step=(entry.name == "safe-area-step" or entry.name == "safe-area-over" ? entry.params.step : ""), over=(entry.name == "safe-area-over" ? entry.params.over : ""), open=navigate, back=back)
+                SafeAreaRoute(routeKey=`${entry.id}`, name=entry.name, screen=(entry.name == "safe-areas" ? "" : entry.params.screen), step=(entry.name == "safe-area-step" or entry.name == "safe-area-over" ? entry.params.step : ""), over=(entry.name == "safe-area-over" ? entry.params.over : ""), native=paneSupport.available, open=navigate, back=back)
               if entry.name == "fold" or entry.name == "note"
                 column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area-ignore="container" class=Screen testId=`screen-${entry.name}` --route-safe-top="max(var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top)), var(--exact-safe-area-inset-top))" --route-safe-right="max(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)), var(--exact-safe-area-inset-right))" --route-safe-bottom="var(--exact-safe-area-inset-bottom)" --route-safe-left="max(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)), var(--exact-safe-area-inset-left))"
                   // Back's history names each screen by its tab's label, or the note's

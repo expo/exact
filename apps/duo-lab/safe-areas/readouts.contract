@@ -117,6 +117,7 @@ component Reading
 // The four edges of a target's raw insets, as a line
 fn insetsSaid(c: OwnerChain, number: number): string = `top ${said(entryInset(c, number, "top"))}, right ${said(entryInset(c, number, "right"))}, bottom ${said(entryInset(c, number, "bottom"))}, left ${said(entryInset(c, number, "left"))}`
 fn relationSaid(c: OwnerChain, relation: string): string = `top ${said(relationInset(c, relation, "top"))}, right ${said(relationInset(c, relation, "right"))}, bottom ${said(relationInset(c, relation, "bottom"))}, left ${said(relationInset(c, relation, "left"))}`
+fn kindSaid(c: OwnerChain, kind: string): string = `top ${said(kindInset(c, kind, "top"))}, right ${said(kindInset(c, kind, "right"))}, bottom ${said(kindInset(c, kind, "bottom"))}, left ${said(kindInset(c, kind, "left"))}`
 fn frameSaid(g: BoxGeometry): string = match g.frame { case some(f) => `x ${said(some(f.x))}, y ${said(some(f.y))}, ${said(some(f.width))} × ${said(some(f.height))}`, case none => "unavailable" }
 
 // The owner's allocation, entry 1's bounds in its window
@@ -150,6 +151,23 @@ component ContentRoot
 
 // Whether a value read agrees with the one expected within `within` points
 fn near(got: option<number>, want: option<number>, within: number): string = match got { case some(g) => match want { case some(w) => (max(g - w, w - g) <= within ? "holds" : "differs"), case none => "unavailable" }, case none => "unavailable" }
+
+// Whether a value read is at least the one expected within half a point
+fn atLeast(got: option<number>, want: option<number>): string = match got { case some(g) => match want { case some(w) => (g + 0.5 >= w ? "holds" : "differs"), case none => "unavailable" }, case none => "unavailable" }
+
+// One expectation that a value is at least another, as a route's band holding its embedder's inset
+component ExpectAtLeast
+  props
+    id: string
+    says: string
+    got: option<number>
+    want: option<number>
+  view
+    column gap=2 padding-top=6 padding-bottom=6 testId=id
+      text says
+      row gap=8 align-items="baseline"
+        text atLeast(got, want) font-weight=600 testId=`${id}-verdict`
+        text `read ${said(got)}, expected at least ${said(want)}` class=Readout testId=`${id}-read`
 
 // One expectation within a tolerance the screen names, as a fitted sheet's value rounded up to whole points
 component ExpectNear

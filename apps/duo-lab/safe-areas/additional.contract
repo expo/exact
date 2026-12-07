@@ -22,7 +22,10 @@ component AdditionalScreen
   props
     routeKey: string
   state mode = "none"
+  state baseTop = -1
   action choose(value: string)
+    if mode != "route-negative" and mode != "route-positive"
+      baseTop = topOf(raw)
     mode = value
   resource chain = exactNativeChain("sa-additional-probe") as shape Chain
   resource probe = exactGeometry("sa-additional-probe") as shape Box
@@ -32,6 +35,7 @@ component AdditionalScreen
   derive raw = ownerRaw(chain)
   derive native = match raw { case some(r) => true, case none => false }
   derive allocation = frameOf(probe)
+  derive routeTopWant = (mode == "route-negative" or mode == "route-positive") and baseTop >= 0 ? contentTop(mode, baseTop) : topOf(raw)
   view
     column navigationKey=routeKey navigationScroll="sa-additional-scroll" id="sa-additional-root" position="absolute" inset=0 display="flex" flex-direction="column" class=(mode == "route-negative" ? TakeTop : mode == "route-positive" ? AddTop : none) testId="screen-sa-additional"
       header
@@ -51,13 +55,13 @@ component AdditionalScreen
             button press=choose("route-positive") aria-pressed=(mode == "route-positive") testId="sa-additional-route-positive"
               text "Route +20 top"
           Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-additional-raw")
-          Readout(label="The content root's top", value=pt(frameOf(root).y), expected=(native ? pt(contentTop(mode, topOf(raw))) : ""), ok=(native ? near(frameOf(root).y, contentTop(mode, topOf(raw))) : true), testId="sa-additional-content")
+          Readout(label="The content root's top", value=pt(frameOf(root).y), expected=(native ? pt(routeTopWant) : ""), ok=(native ? near(frameOf(root).y, routeTopWant) and near(topOf(raw), routeTopWant) : true), testId="sa-additional-content")
           Readout(label="The box at the foot observes, at its bottom", value=pt(bottomOf(safeOf(box))), expected=(native ? `${pt(bottomOf(raw))}, the band, in every mode` : ""), ok=(native ? near(bottomOf(safeOf(box)), bottomOf(raw)) : true), testId="sa-additional-box")
           Readout(label="Its child: its bottom from the box's, and what it observes", value=`${pt(bottomEdge(box) - bottomEdge(child))}, ${pt(bottomOf(safeOf(child)))}`, expected=(native ? `0 and ${pt(childExpected(mode, bottomOf(raw)))}` : ""), ok=(native ? near(bottomEdge(box), bottomEdge(child)) and near(bottomOf(safeOf(child)), childExpected(mode, bottomOf(raw))) : true), testId="sa-additional-child")
       // The box stands on the route's foot, where it takes the band; inside the list the list's inset would
       // exact-accept lower-list-beside-fixed
       column id="sa-additional-box" -exact-safe-area-ignore="container bottom" class=(mode == "positive" ? AddBottom : mode == "negative" ? TakeBottom : none) background-color="-exact-secondary-background" testId="sa-additional-box"
-        // The child reaches the area's outer side, so its padding reads a depth its height does not move (D4)
+        // The child fills the extended box so it still reaches the reduced band under −20, and ignores any positive addition
         // exact-accept lower-value-moves-reader
-        column id="sa-additional-child" -exact-safe-area-ignore="container bottom" padding-top=8 padding-left=16 padding-right=16 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" background-color="-exact-tertiary-background" testId="sa-additional-child"
+        column id="sa-additional-child" flex=1 -exact-safe-area-ignore="container bottom" padding-top=8 padding-left=16 padding-right=16 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" background-color="-exact-tertiary-background" testId="sa-additional-child"
           text "The child pads by the depth it observes"

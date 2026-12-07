@@ -15,7 +15,31 @@ use SheetFormScreen from "./sheet-form.contract"
 use SheetFittedScreen from "./sheet-fitted.contract"
 use SheetNestedScreen from "./sheet-nested.contract"
 use FullscreenScreen from "./fullscreen.contract"
+use PopoverScreen from "./popover.contract"
+use DialogScreen from "./dialog.contract"
+use PanesScreen from "./panes.contract"
 use MovingEdgeScreen from "./moving-edge.contract"
+use KeyboardScreen from "./keyboard.contract"
+use KeyboardResizeScreen from "./keyboard-resize.contract"
+use KeyboardTrackingScreen from "./keyboard-tracking.contract"
+use ComposerScreen from "./composer.contract"
+use EdgeArtScreen from "./edge-art.contract"
+use IgnoreScreen from "./ignore.contract"
+use PaddingScreen from "./padding.contract"
+use AdditionalScreen from "./additional.contract"
+use BarsScreen from "./bars.contract"
+use ExtendedLayoutScreen from "./extended-layout.contract"
+use ReachScreen from "./reach.contract"
+use ExtendScreen from "./extend.contract"
+use ScrollPoliciesScreen from "./scroll-policies.contract"
+use AncestorsScreen from "./ancestors.contract"
+use CapturesScreen from "./captures.contract"
+use MarginsScreen from "./margins.contract"
+use GeometryScreen from "./geometry.contract"
+use NativeViewsScreen from "./native-views.contract"
+use FeedbackScreen from "./feedback.contract"
+use WebOwnersScreen from "./web-owners.contract"
+use MacWindowScreen from "./mac-window.contract"
 
 // The safe-areas tab (LLP 1123 §"Duo Lab"): its stack's root lists one screen per group of cases, each opening at
 // `/safe-areas/<screen>`; a screen's further routes (a pushed route, a sheet, a popover) are `/safe-areas/<screen>/<step>`
@@ -63,8 +87,34 @@ component SafeAreaList
           ScreenLink(screen="sheet-fitted", shows="A sheet whose content decides its height", cases="C24")
           ScreenLink(screen="sheet-nested", shows="A sheet over a sheet reading its presenter", cases="C22")
           ScreenLink(screen="fullscreen", shows="A full-screen presentation that clears the window's insets itself", cases="C21")
+          ScreenLink(screen="popover", shows="A native popover, and one adapted to a sheet in a compact width", cases="C24b")
+          ScreenLink(screen="dialog", shows="Document top-layer boxes measuring the session's band", cases="C24b")
+          ScreenLink(screen="panes", shows="Panes an arrangement sizes to their content over a band", cases="C24c")
           ScreenLink(screen="moving-edge", shows="A hero reading the moving top edge, live and held, and bar minimization", cases="C8, C11a")
-        // Part B's screens follow in a section of their own
+        section
+          header
+            text "Keyboard, content, targets and other hosts"
+          ScreenLink(screen="keyboard", shows="Docked, floating and hardware keyboards over a route and its scroller", cases="C25, C27, C28")
+          ScreenLink(screen="keyboard-resize", shows="The content root ending at the keyboard while the document stays full size", cases="C29")
+          ScreenLink(screen="keyboard-tracking", shows="The keyboard's rectangle, docked state and near or away tracking facts", cases="C29a")
+          ScreenLink(screen="composer", shows="A scroller between controls, a pane and a composer lifted over the keys", cases="C33a")
+          ScreenLink(screen="edge-art", shows="Artwork reaching the edges under chrome while text stays clear", cases="C30")
+          ScreenLink(screen="ignore", shows="Ignoring the container band by edge and alignment, reading the depth taken", cases="C31")
+          ScreenLink(screen="padding", shows="At least 16 points or the safe area, and safe-area padding for descendants", cases="C32, C36")
+          ScreenLink(screen="additional", shows="Adding to, taking from and removing the band descendants observe", cases="C36")
+          ScreenLink(screen="bars", shows="Authored bars on every edge with alignment, spacing and edge effects", cases="C37")
+          ScreenLink(screen="extended-layout", shows="A route's allocation extending or stopping under its bars", cases="C38")
+          ScreenLink(screen="reach", shows="Surface reach per edge and none, without changing layout or observations", cases="C39")
+          ScreenLink(screen="extend", shows="Mirroring a box's picture past its edge behind its children", cases="C39")
+          ScreenLink(screen="scroll-policies", shows="Scroll adjustment modes, indicator policies, authored insets and edge effects", cases="C40")
+          ScreenLink(screen="ancestors", shows="Ancestor controller insets by kind, chain position and relation", cases="C41")
+          ScreenLink(screen="captures", shows="Captures across nested owners, fallbacks and cycle handling", cases="C41")
+          ScreenLink(screen="margins", shows="Per-box margins, superview preservation, readable width and corner twins", cases="C34")
+          ScreenLink(screen="geometry", shows="Container units, geometry facts in named spaces and the feedback fence", cases="C35")
+          ScreenLink(screen="native-views", shows="A map, web view, lists and text area keeping their native safe-area behavior", cases="C42")
+          ScreenLink(screen="feedback", shows="Settled readers and an unsettled reader reported with its chain", cases="C44")
+          ScreenLink(screen="web-owners", shows="Browser owners, transparent bars and a composer over the keyboard", cases="V6")
+          ScreenLink(screen="mac-window", shows="Full-size Mac window, title bar accessories, window-content and screen insets", cases="C47")
 
 // One route of the tab: the list, or the screen its location names, with its steps
 component SafeAreaRoute
@@ -74,6 +124,7 @@ component SafeAreaRoute
     screen: string
     step: string
     over: string
+    native: bool
     open: action
     back: action
   view
@@ -113,6 +164,53 @@ component SafeAreaRoute
       SheetNestedScreen(routeKey=routeKey, step=step, over=over, open=open, back=back)
     if screen == "fullscreen"
       FullscreenScreen(routeKey=routeKey, step=step, open=open, back=back)
+    if screen == "popover"
+      PopoverScreen(routeKey=routeKey, step=step, open=open, back=back)
+    if screen == "dialog"
+      DialogScreen(routeKey=routeKey)
+    if screen == "panes"
+      PanesScreen(routeKey=routeKey, native=native)
     if screen == "moving-edge"
       MovingEdgeScreen(routeKey=routeKey)
-    // Part B's screens follow
+    if screen == "keyboard"
+      KeyboardScreen(routeKey=routeKey)
+    if screen == "keyboard-resize"
+      KeyboardResizeScreen(routeKey=routeKey)
+    if screen == "keyboard-tracking"
+      KeyboardTrackingScreen(routeKey=routeKey)
+    if screen == "composer"
+      ComposerScreen(routeKey=routeKey)
+    if screen == "edge-art"
+      EdgeArtScreen(routeKey=routeKey)
+    if screen == "ignore"
+      IgnoreScreen(routeKey=routeKey)
+    if screen == "padding"
+      PaddingScreen(routeKey=routeKey)
+    if screen == "additional"
+      AdditionalScreen(routeKey=routeKey)
+    if screen == "bars"
+      BarsScreen(routeKey=routeKey)
+    if screen == "extended-layout"
+      ExtendedLayoutScreen(routeKey=routeKey)
+    if screen == "reach"
+      ReachScreen(routeKey=routeKey)
+    if screen == "extend"
+      ExtendScreen(routeKey=routeKey)
+    if screen == "scroll-policies"
+      ScrollPoliciesScreen(routeKey=routeKey)
+    if screen == "ancestors"
+      AncestorsScreen(routeKey=routeKey)
+    if screen == "captures"
+      CapturesScreen(routeKey=routeKey)
+    if screen == "margins"
+      MarginsScreen(routeKey=routeKey)
+    if screen == "geometry"
+      GeometryScreen(routeKey=routeKey)
+    if screen == "native-views"
+      NativeViewsScreen(routeKey=routeKey)
+    if screen == "feedback"
+      FeedbackScreen(routeKey=routeKey)
+    if screen == "web-owners"
+      WebOwnersScreen(routeKey=routeKey)
+    if screen == "mac-window"
+      MacWindowScreen(routeKey=routeKey)

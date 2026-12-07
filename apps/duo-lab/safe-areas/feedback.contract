@@ -22,15 +22,15 @@ component FeedbackScreen
         text "Feedback" role="heading" aria-level=1
       // The strip stands on the route's top, where it takes the band; inside the list the list's inset would take it
       // exact-accept lower-list-beside-fixed
-      column id="sa-feedback-strip" -exact-safe-area-ignore="container top" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-secondary-background" testId="sa-feedback-strip"
+      column id="sa-feedback-strip" position="relative" -exact-safe-area-ignore="container top" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-secondary-background" testId="sa-feedback-strip"
         column id="sa-feedback-inner" padding-top="var(--exact-safe-area-inset-top)" padding-left=16 testId="sa-feedback-inner"
           text "Settled: this text stands below the bar"
         // The chip flips between the lines; the strip's first line is taller than any band
-        row flex-wrap="wrap" align-items="flex-start" position="absolute" top=0 left=0 right=0 pointer-events="none" aria-hidden=true
-          column width="50%" height=120
+        row flex-wrap="wrap" align-items="flex-start" position="absolute" top=0 left=0 right=0 height=232 pointer-events="none" aria-hidden=true
+          column width="50%" height=220
           // A reader with no fixed point, as this screen shows
           // exact-accept lower-value-moves-reader
-          column id="sa-feedback-flip" width="calc(40% + var(--exact-safe-area-inset-top) * 10)" height=12 background-color="-exact-system-orange" testId="sa-feedback-flip"
+          column id="sa-feedback-flip" width="calc(40% + var(--exact-safe-area-inset-top) * 200)" max-width="100%" height=12 background-color="-exact-system-orange" testId="sa-feedback-flip"
       scroll id="sa-feedback-scroll" flex=1 min-height=0 testId="sa-feedback-scroll"
         column padding=16 gap=4
           Readout(label="The strip and the box inside it observe, at their tops", value=`${pt(topOf(safeOf(strip)))} ${pt(topOf(safeOf(inner)))}`, expected=(native ? `${pt(topOf(raw))} and 0, settled` : "unavailable on the web"), ok=(native ? near(topOf(safeOf(strip)), topOf(raw)) and near(topOf(safeOf(inner)), 0) : true), testId="sa-feedback-settled")

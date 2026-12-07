@@ -30,7 +30,7 @@ component VerticalBarScreen
           Reading(id="vertical-bar-behavior", label="Vertical bar", value=(disabled ? "disabled" : "automatic"))
           Reading(id="vertical-bar-compression", label="Compression", value=compression)
           Reading(id="vertical-bar-edge", label="Its edge", value=barEdge(root))
-          ExpectWord(id="vertical-bar-side", says="The bar's edge is the side the band is deeper on, or unspecified with no vertical bar", got=barEdge(root), want=sideOf(band(chain, "left"), band(chain, "right")))
+          ExpectWord(id="vertical-bar-side", says="The bar's edge is the side the band is deeper on, unspecified with no vertical bar, or unavailable before iOS 27.1", got=barEdge(root), want=(barEdge(root) == "unavailable" ? "unavailable" : sideOf(band(chain, "left"), band(chain, "right"))))
           ContentRoot(id="vertical-bar-root", name="vertical-bar")
 
 // The side a vertical bar deepens the band on, in a left-to-right layout

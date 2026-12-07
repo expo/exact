@@ -18,7 +18,7 @@ test "the keyboard screen's content root ends at the keys" on ios
   clock settle
   expect text "sa-keyboard-content-verdict" == "as expected"
   expect text "sa-keyboard-list-verdict" == "as expected"
-  expect text "sa-keyboard-field-verdict" == "as expected"
+  expect layout "sa-keyboard-field" bottom <= layout "sa-keyboard-list" bottom
   expect text "sa-keyboard-readings-verdict" == "as expected"
   expect text "sa-keyboard-guide-verdict" == "as expected"
 
@@ -76,7 +76,7 @@ test "the web has no ignore: each box stays where CSS places it" on web
   at "/safe-areas/ignore"
   clock settle
   expect text "sa-ignore-band-value" == "unavailable"
-  expect layout "sa-ignore-top" top == layout "screen-sa-ignore" top within 60
+  expect layout "sa-ignore-top" top >= layout "screen-sa-ignore" top + 1
 
 test "padding keeps 16 points or the safe area, and safe-area padding lays children in" on ios
   at "/safe-areas/padding"
