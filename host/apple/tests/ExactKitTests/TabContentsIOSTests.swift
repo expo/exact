@@ -438,7 +438,7 @@ final class TabContentsIOSTests: XCTestCase {
                     }
                     return nil
                 }
-                let (session, originalFirstTab) = try coldLaunchDeclinedFixture(key, natives: stub)
+                let (session, originalFirstTabID) = try coldLaunchDeclinedFixture(key, natives: stub)
                 let nav = session.presenter.navigationHost
                 let kept = try XCTUnwrap(nav.tabController, "\(key)/\(mode): declined handoff keeps Exact TabController")
                 let stacks = nav.tabPanels.compactMap { nav.tabStacks[$0] }
@@ -452,8 +452,7 @@ final class TabContentsIOSTests: XCTestCase {
                 XCTAssertTrue(stacks[0].parent === kept, "\(key)/\(mode): selected stack parent restored")
                 XCTAssertTrue(stacks[0].view.isDescendant(of: kept.view), "\(key)/\(mode): selected stack view mounted in kept container")
                 if #available(iOS 18.0, *), !kept.tabs.isEmpty {
-                    let originalID = (originalFirstTab as? UITab)?.identifier
-                    XCTAssertEqual(kept.tabs.first?.identifier, originalID, "\(key)/\(mode): UITab identifier preserved")
+                    XCTAssertEqual(kept.tabs.first?.identifier, originalFirstTabID, "\(key)/\(mode): UITab identifier preserved")
                     XCTAssertEqual(kept.tabs.first?.badgeValue, "9", "\(key)/\(mode): UITab badgeValue preserved")
                 } else {
                     XCTAssertEqual(kept.viewControllers?.count, stacks.count, "\(key)/\(mode): viewControllers count preserved")
@@ -888,11 +887,12 @@ final class TabContentsIOSTests: XCTestCase {
         natives: TabContainerStub,
         waitForDecline: Bool = true,
         beforeConnect: ((ExactSession) throws -> Void)? = nil
-    ) throws -> (ExactSession, AnyObject?) {
+    ) throws -> (ExactSession, String?) {
         let (session, window) = try bootColdLaunchSession(key, label: "decline-\(key)", natives: natives)
         try beforeConnect?(session)
         let navigation = session.presenter.navigationHost
-        let originalFirstTab: AnyObject? = if #available(iOS 18.0, *) { navigation.tabController?.tabs.first } else { nil }
+        // Record only the identifier so tab 0 is not strongly retained across `detachBuiltTabsForHandoff`.
+        let originalFirstTabID: String? = if #available(iOS 18.0, *) { navigation.tabController?.tabs.first?.identifier } else { nil }
         natives.connect()
         if waitForDecline {
             waitFor("\(key): tabContainer asked and declined") {
@@ -900,7 +900,7 @@ final class TabContentsIOSTests: XCTestCase {
             }
         }
         window.layoutIfNeeded()
-        return (session, originalFirstTab)
+        return (session, originalFirstTabID)
     }
 
     private func coldLaunchFixture(
@@ -1087,7 +1087,7 @@ private final class UnloadedCustomBarContainer: UIViewController {
     }
 }
 
-private final class RetiringOnLoadContainer: UIViewController {
+final class RetiringOnLoadContainer: UIViewController {
     private let onLoad: () -> Void
     init(_ onLoad: @escaping () -> Void) {
         self.onLoad = onLoad
@@ -1129,9 +1129,10 @@ private final class PartialSyncTabContainer: UIViewController {
     }
 }
 
-private final class TabContainerStub: NativeModuleHosting {
+final class TabContainerStub: NativeModuleHosting {
     var onTabs: ((AnyObject?, UInt32) -> Void)?
     var makeContainer: (([UIViewController]) -> UIViewController?)?
+    var hasTabHatchesOverride: Bool?
     private(set) var hatchesConnected = false
     weak var session: ExactSession?
     var diagnostics: (any HatchDiagnosing)? { nil }
@@ -1174,7 +1175,7 @@ private final class TabContainerStub: NativeModuleHosting {
     func scopesChanged() {}
     func flushScopes() {}
     func windowLeaving(_ window: FocusWindow?) {}
-    var hasTabHatches: Bool { hatchesConnected }
+    var hasTabHatches: Bool { hasTabHatchesOverride ?? hatchesConnected }
     func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int) { onTabs?(controller, event) }
     func tabContainerHatch(names: [String], nodes: [UInt32], selected: Int, controllers: [AnyObject]) -> AnyObject? {
         makeContainer?(controllers.compactMap { $0 as? UIViewController })
