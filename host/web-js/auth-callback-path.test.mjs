@@ -1,7 +1,7 @@
 // app.json's `host.web.authCallback`: the JS web build writes the sign-in callback page and its script at the path,
 // names the path in routes.json, and serve answers both there as it answers Exact's own; a route at the path is refused.
 import { test, expect } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { serveBuildTree } from '../web/serve.mjs';
@@ -33,7 +33,9 @@ test('the callback page and its script land at host.web.authCallback and are ser
     const dist = resolve(dir, 'dist');
     expect(readFileSync(resolve(dist, 'oauth/return'), 'utf8')).toContain('<script src="./return.js">');
     expect(readFileSync(resolve(dist, 'oauth/return.js'), 'utf8')).toContain("type: 'exact-auth'");
-    expect(existsSync(resolve(dist, '.exact/auth/callback'))).toBe(false);
+    // Only the client metadata, which names the moved page, stays under Exact's path.
+    expect(readdirSync(resolve(dist, '.exact/auth'))).toEqual(['client-metadata.web.json']);
+    expect(JSON.parse(readFileSync(resolve(dist, '.exact/auth/client-metadata.web.json'), 'utf8')).redirect_uris).toEqual(['https://app.example/oauth/return']);
     expect(JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')).authCallback).toBe('/oauth/return');
     expect(readFileSync(resolve(dist, '.gen/ts-data.js'), 'utf8')).toContain('authCall, "/oauth/return");');
     await serving(dist, async origin => {
@@ -45,6 +47,11 @@ test('the callback page and its script land at host.web.authCallback and are ser
         expect(r.headers.get('referrer-policy'), path).toBe('no-referrer');
       }
     });
+    // With no client metadata to write, the build leaves no empty .exact/auth behind.
+    save(dir, 'app.json', JSON.stringify({ ...manifest({ authCallback: '/oauth/return' }), app: { id: 'test.signed', name: 'Signed' } }));
+    const bare = await build(dir);
+    expect(bare.status, bare.output).toBe(0);
+    expect(existsSync(resolve(dist, '.exact/auth'))).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
@@ -71,7 +78,9 @@ test('a callback path an app route matches, or one that is no plain path, is ref
     expect(routed.status).not.toBe(0);
     expect(routed.output).toContain('host.web.authCallback: route oauth ("/oauth/:step") matches /oauth/return');
     save(dir, 'app.contract', source);
-    for (const path of ['oauth/callback', '/oauth/return/', '/oauth/return?x=1', '/oauth/../callback', '/oauth//callback']) {
+    // A file extension types and caches the page by its name, and Exact's own trees are cached or hidden as theirs.
+    for (const path of ['oauth/callback', '/oauth/return/', '/oauth/return?x=1', '/oauth/../callback', '/oauth//callback', '/oauth/return.html', '/oauth/return.js',
+      '/assets/return', '/deck/return', '/.exact/auth/callback', '/.exact/return']) {
       save(dir, 'app.json', JSON.stringify(manifest({ authCallback: path })));
       const made = await build(dir);
       expect(made.status, path).not.toBe(0);

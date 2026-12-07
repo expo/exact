@@ -562,9 +562,17 @@ impl Response {
             // granted: the same promise the CSP makes for `connect-src`.
             out.push_str(page_headers);
         }
+        // A browser takes the last valid Referrer-Policy, so a response's own (the auth callback's) is the only one.
+        if !self
+            .headers
+            .iter()
+            .any(|(name, _)| *name == "Referrer-Policy")
+        {
+            out.push_str("Referrer-Policy: strict-origin-when-cross-origin\r\n");
+        }
         let _ = write!(
             out,
-            "X-Content-Type-Options: nosniff\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n",
+            "X-Content-Type-Options: nosniff\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n",
             self.file.as_ref().map_or(self.body.len() as u64, |(_, size)| *size)
         );
         let _ = stream.write_all(out.as_bytes());

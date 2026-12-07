@@ -1308,7 +1308,6 @@ if (production && !planPath) {
 }
 // The web's auth callback page (host/web/build.mjs does the same for the wasm target).
 if (auth) {
-  mkdirSync(resolve(out, '.exact/auth'), { recursive: true });
   // The page loads its script beside it by its own name: `./callback.js` at Exact's path.
   const page = readFileSync(resolve(root, 'host/web/auth-callback.html'), 'utf8');
   if (!page.includes('<script src="./callback.js">')) throw new Error('host/web/auth-callback.html: build.mjs names its script, which it no longer loads');
@@ -1318,6 +1317,7 @@ if (auth) {
   const { authClientMetadata } = await import('../../scripts/app.mjs');
   const callbacks = tsGrantSet.entries.map(([, source]) => source).filter(l => l.startsWith('auth.callback ')).map(l => trimGrant(l.slice(14)));
   const docs = authClientMetadata({ origin: manifest.app?.origin ?? null, displayName: manifest.app?.name ?? manifest.name, manifest }, callbacks);
+  if (Object.keys(docs).length) mkdirSync(resolve(out, '.exact/auth'), { recursive: true });
   for (const [name, doc] of Object.entries(docs)) writeFileSync(resolve(out, `.exact/auth/${name}.json`), JSON.stringify(doc, null, 2) + '\n');
 }
 // A production bake supplies the complete association files, including credentials. Otherwise derive the link

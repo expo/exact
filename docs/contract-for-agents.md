@@ -2383,8 +2383,9 @@ callback automatically; deployment has no such exception.
 Where a provider already has another redirect URI registered, set
 `host.web.authCallback` in `app.json` to its path, for example `"/oauth/callback"`:
 `authCallback()` on the web is then `https://app.example/oauth/callback`, the JS web
-build writes the page there, and the grant names that URL. The build refuses a path
-an app route matches, since the page would hide the route. The wasm target and a
+build writes the page there, and the grant names that URL. The path takes no file
+extension and lies outside `/assets/`, `/deck/` and `/.exact/`, and the build refuses
+one an app route matches, since the page would hide the route. The wasm target and a
 site with a `host.web.base` keep `/.exact/auth/callback`. Natively the path is an
 ordinary HTTPS callback: an Android build granted it registers an App Link for it,
 which would take a browser's return into the installed app, so give a native
