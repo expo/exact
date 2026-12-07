@@ -535,6 +535,15 @@ final class SurfaceControlIOSTests: XCTestCase {
         let staleTouch = CanvasTouch(CGPoint(x: 40, y: 40), on: jump)
         XCTAssertFalse(oldHost.touches([staleTouch], phase: "down", source: jump), "a detached CanvasInputHost drops touch down after replacement")
         XCTAssertTrue(replacement.controls.isEmpty, "replacement surface receives no orphaned control contact")
+
+        let clearedControl = NodeView(id: 105, kind: "button", presenter: s.presenter)
+        clearedControl.frame = CGRect(x: 0, y: 0, width: 60, height: 60)
+        canvas.addSubview(clearedControl); s.presenter.views[105] = clearedControl
+        let liveHost = try XCTUnwrap(canvas.canvasInput as? CanvasInputHost)
+        controlEvents = []
+        let strayTouch = CanvasTouch(CGPoint(x: 20, y: 20), on: clearedControl)
+        XCTAssertFalse(liveHost.touches([strayTouch], phase: "down", source: clearedControl), "a cleared control source does not fall through as a raw canvas touch")
+        XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "pointer" }, "non-canvas source never emits raw canvas pointer events")
         withExtendedLifetime(window) {}
     }
 }

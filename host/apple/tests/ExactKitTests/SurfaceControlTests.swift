@@ -732,7 +732,20 @@ final class SurfaceControlTests: XCTestCase {
         controlEvents = []
         s.surfaceHost.blurSurface(of: canvas)
         XCTAssertTrue(controlEvents.isEmpty, "a stale view with a reused id must not blur the replacement surface")
-        withExtendedLifetime(window) {}
+
+        let (s2, canvas2, jump2) = fixture(); defer { s2.destroy() }
+        let window2 = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window2.contentView = s2.presenter.viewport
+        XCTAssertTrue(jump2.control("down", id: 1, point: CGPoint(x: 10, y: 10)))
+        controlEvents = []
+        onControlEvent = { _, event in
+            if event["t"] as? String == "control", event["phase"] as? String == "cancel" {
+                canvas2.canvasInput?.blur()
+            }
+        }
+        s2.surfaceHost.blurSurface(of: canvas2)
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "blur" }.count, 1, "re-entrant blur during cancelControls sends a single blur")
+        withExtendedLifetime((window, window2)) {}
     }
 
     func testUnfocusedHudRemovalKeepsCanvasDragAndExternalFocusReleasesHeldKeys() {
@@ -925,6 +938,18 @@ final class SurfaceControlTests: XCTestCase {
         waitForMainQueue()
         XCTAssertFalse(controlEvents.contains { $0["t"] as? String == "blur" }, "same-turn external focus plus pointer up reconciles without a full blur")
         XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "key" && $0["code"] as? String == "KeyW" }.compactMap { $0["down"] as? Bool }, [true, false])
+
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        controlEvents = []
+        XCTAssertTrue(jump.control("down", id: 10, point: CGPoint(x: 10, y: 10)))
+        XCTAssertTrue(window.makeFirstResponder(externalEditor))
+        XCTAssertTrue(s.surfaceHost.pressedControlKey("Space", down: true))
+        XCTAssertTrue(jump.control("up", id: 10, point: CGPoint(x: 10, y: 10)))
+        XCTAssertTrue(s.surfaceHost.pressedControlKey("Space", down: false))
+        waitForMainQueue()
+        let sameTurnSpacePhases = controlEvents.filter { $0["t"] as? String == "control" && $0["id"] as? Int == NodeView.spaceContact }
+            .compactMap { $0["phase"] as? String }
+        XCTAssertEqual(sameTurnSpacePhases, ["down", "up"], "pressedControlKey reconciles pending blur before registering a new keyboard contact")
 
         s.presenter.apply(wireBatch([
             ["op": "create", "id": 106, "kind": "text"],

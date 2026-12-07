@@ -130,10 +130,17 @@ extension CanvasesHost {
         }
         guard down else {return false}
         for e in candidates {
-            if let id = e.controls.keys.filter({ $0 < NodeView.firstReservedContact }).sorted().first, let owner = e.controls[id], let m = e.module {
-                e.controls[contact]=owner
-                return input(e,m,["t":"control","name":owner.name,"phase":"down","id":contact,"x":owner.position.x,"y":owner.position.y],timestamp:timestamp)
-            }
+            guard isCurrent(e),
+                  e.controls.keys.contains(where: { $0 < NodeView.firstReservedContact }) else { continue }
+            (e.view.canvasInput as? CanvasInputHost)?.reconcileBlurIfPending()
+            guard isCurrent(e),
+                  e.controls[contact] == nil,
+                  let id = e.controls.keys.filter({ $0 < NodeView.firstReservedContact }).sorted().first,
+                  let owner = e.controls[id], let m = e.module else { continue }
+            e.controls[contact] = owner
+            let ok = input(e, m, ["t": "control", "name": owner.name, "phase": "down", "id": contact, "x": owner.position.x, "y": owner.position.y], timestamp: timestamp)
+            if !ok, isCurrent(e) { e.controls.removeValue(forKey: contact) }
+            return ok
         }
         return false
     }

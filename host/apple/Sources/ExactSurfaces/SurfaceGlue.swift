@@ -27,6 +27,10 @@ extension CanvasesHost {
     /// Cancel controls and deliver blur directly even if the canvas has already left its window.
     func blurSurface(of view: NodeView) {
         guard let e = entries[view.id], e.view === view else { return }
+        // Re-entry during cancelControls loses nothing: controls are already cleared and this pass sends the single blur on unwind.
+        guard !e.blurring else { return }
+        e.blurring = true
+        defer { e.blurring = false }
         cancelControls(e)
         if isCurrent(e), e.wantsInput, let m = e.module {
             _ = input(e, m, ["t": "blur"])

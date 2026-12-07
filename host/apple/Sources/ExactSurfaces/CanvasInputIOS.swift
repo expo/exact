@@ -173,6 +173,7 @@ final class CanvasInputHost {
                     }
                     sent = ok || sent; continue
                 }
+                guard source === view else { continue }
                 _ = view.focusSurfacePointer()
                 guard self.view === view, view.canvasInput === self, !view.disabled, !view.inert else { return sent }
                 touches[token] = id
@@ -185,6 +186,12 @@ final class CanvasInputHost {
                     touches.removeValue(forKey: token); samples.removeValue(forKey: token)
                 }
                 sent = ok || sent; continue
+            }
+            guard source === view else {
+                if phase == "up" || phase == "cancel" {
+                    touches.removeValue(forKey: token); samples.removeValue(forKey: token)
+                }
+                continue
             }
             if phase == "down" { lock() }
             if sceneLocked { cancelTouches(); continue } // the locked mouse speaks through GCMouse
