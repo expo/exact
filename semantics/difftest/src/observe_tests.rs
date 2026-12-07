@@ -1109,3 +1109,82 @@ test "record"
     assert!(matches!(s.items.first(), Some(script::Item::Observe(_))));
     crate::expectations(&s).unwrap();
 }
+
+#[test]
+fn indexed_state_and_cached_snapshot_preserve_persisted_derives_and_commands() {
+    let source = r#"shape Info
+  label: string
+
+component App
+  state n = 0 persist
+  state on = true
+  derive doubled = n * 2
+  resource info = readInfo() as shape Info
+  action bump
+    n = n + 1
+    focus("target")
+  view
+    column
+      Child(size="sm", shown=on)
+      Child(size="md", shown=not on)
+      button "Bump" press=bump testId="bump"
+      text `${doubled} ${info.label}` testId="target"
+
+component Child
+  props
+    size: enum<"sm", "md">
+    shown: bool
+  view
+    column
+      text size opacity=(shown ? 1 : 0.5)
+      text (size == "sm" ? "small" : "big")
+"#;
+    let case = script::Case {
+        name: "indexed-state".into(),
+        seed: Some(7),
+        source: source.into(),
+        events: vec![
+            script::Event::Tap("bump".into()),
+            script::Event::Tap("target".into()),
+        ],
+        path: None,
+        stored: true,
+        prerendered: false,
+        launch: Default::default(),
+        answers: Vec::new(),
+    };
+    let plan = compile(&case).unwrap();
+    assert!(
+        plan.derives.iter().any(|d| d.unsettled),
+        "expected an unsettled shared-argument derive in plan"
+    );
+    let (lines, _) = observe::run(plan.clone(), Oracle::for_case(&plan, &case), &case.events);
+    let steps = crate::chunks(&lines);
+    assert_eq!(steps.len(), 3, "{lines:?}");
+    for step in &steps {
+        assert!(step.iter().any(|l| l.starts_with("slot n ")), "{step:?}");
+        assert!(step.iter().any(|l| l.starts_with("store n ")), "{step:?}");
+        assert!(
+            step.iter().any(|l| l.starts_with("derive doubled ")),
+            "{step:?}"
+        );
+        assert!(
+            step.iter().any(|l| l.starts_with("resource info ")),
+            "{step:?}"
+        );
+        assert!(
+            !step.iter().any(|l| l.starts_with("derive @argument:")),
+            "unsettled derives must stay omitted: {step:?}"
+        );
+    }
+    assert!(
+        steps[1].iter().any(|l| l == "command focus \"target\""),
+        "{:?}",
+        steps[1]
+    );
+    assert!(
+        !steps[2].iter().any(|l| l == "untraced configuration moved"),
+        "step 1 commands must not leak into step 2's prior snapshot: {:?}",
+        steps[2]
+    );
+}

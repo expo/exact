@@ -637,4 +637,40 @@ mod tests {
         assert_eq!(root[1].actions, ["count"]);
         assert_eq!(root[2].actions, ["nothing"]);
     }
+
+    #[test]
+    fn step_index_avoids_prefix_collisions_and_tracks_slot_changes() {
+        let before_lines = [
+            "== boot",
+            "outcome ok",
+            "slot ab \"longer\"",
+            "slot a \"first\"",
+            "derive a \"shadowed\"",
+            "slot removed true",
+            "derive d \"old\"",
+        ]
+        .map(str::to_string);
+        let after_lines = [
+            "== clock +1",
+            "outcome ok",
+            "slot ab \"longer\"",
+            "slot a \"second\"",
+            "slot added false",
+            "derive d \"new\"",
+        ]
+        .map(str::to_string);
+        let before = Step::new(&before_lines);
+        let after = Step::new(&after_lines);
+        assert_eq!(before.value("a"), Some("\"first\""));
+        assert_eq!(before.value("ab"), Some("\"longer\""));
+        assert_eq!(before.value("d"), Some("\"old\""));
+        assert_eq!(before.value("missing"), None);
+        assert_eq!(
+            changed(Some(&before), &after),
+            ["a", "added", "removed"]
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        );
+    }
 }
