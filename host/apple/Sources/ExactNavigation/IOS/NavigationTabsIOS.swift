@@ -220,149 +220,217 @@ extension NavigationHost {
     /// (each batch asks again until then).
     func replayTabs() {
         guard let natives = presenter.session?.natives, natives.hatchesConnected, tabController != nil else { return }
-        if !tabsHatched {
-            autoreleasepool {
-                if let container = tabController {
-                    tabsHatched = true
-                    natives.tabsHatch(container, event: 0)
-                }
+        // Run the entire pre-mount handoff inside one autorelease pool so no Objective-C
+        // autoreleased reference from `tabsHatch`, `askTabContainer`, `releaseTabAccessory`,
+        // or `releaseMore` keeps Exact's retiring `TabController` alive across `mount`.
+        let handoff: (owned: UIViewController, parent: UIViewController, root: NodeView, heldInMore: Bool)? = autoreleasepool {
+            if !tabsHatched, let container = tabController {
+                tabsHatched = true
+                natives.tabsHatch(container, event: 0)
             }
-        }
-        guard !tabContainerAsked, presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
-              let root = self.container, let tabs = NavigationTabs.of(root, presenter), let parent = tabController?.parent,
-              let retiringID = tabController.map(ObjectIdentifier.init) else { return }
-        tabContainerAsked = true
-        // The stacks go without Exact's clearance for the rows above the tablist's room (LLP 1083.000 D4), and get none until
-        // they have moved; when Exact's container keeps them, the next pass gives it back
-        releaseRowStacks()
-        // Offer the stacks in place: a container the hook returns takes them from Exact's, as UIKit moves any
-        // child. Emptying Exact's first would lose its bar's selection or recreate `UITab` instances that a
-        // `tabs` hatch already configured.
-        guard let owned = askTabContainer(tabs, selected: routerTab) else {
-            siblings.rowStacksHeld = false
-            restoreAfterDeclinedTabContainer(expecting: retiringID)
-            return
-        }
-        #if os(iOS)
-        // The app's container holds no accessory of Exact's, and the hatch hears the end of Exact's after its last
-        // write; no pass claims one there meanwhile, and the block may go back as soon as the row is back home
-        tabAccessoryHandingOff = true
-        releaseTabAccessory(animated: false, publish: false)
-        // The release's UIKit calls reach only the covers, which retire no tabs; the handoff ends if they ever do
-        guard tabController.map(ObjectIdentifier.init) == retiringID, self.container === root else {
-            tabAccessoryHandingOff = false
-            siblings.rowStacksHeld = false
-            return
-        }
-        #else
-        guard tabController.map(ObjectIdentifier.init) == retiringID, self.container === root else {
-            siblings.rowStacksHeld = false
-            return
-        }
-        #endif
-        autoreleasepool {
-            if let container = tabController {
+            guard !tabContainerAsked, presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
+                  let root = self.container, let tabs = NavigationTabs.of(root, presenter),
+                  let parent = tabController?.parent else { return nil }
+            weak var retiring = tabController
+            let navs = tabPanels.compactMap { tabStacks[$0] }
+            let retiringItems = Dictionary(uniqueKeysWithValues: navs.compactMap { nav in
+                nav.tabBarItem.map { (ObjectIdentifier(nav), $0) }
+            })
+            tabContainerAsked = true
+            // The stacks go without Exact's clearance for the rows above the tablist's room (LLP 1083.000 D4), and get none until
+            // they have moved; when Exact's container keeps them, the next pass gives it back
+            releaseRowStacks()
+            // Offer the stacks in place: a container the hook returns takes them from Exact's, as UIKit moves any
+            // child. Emptying Exact's first would lose its bar's selection or recreate `UITab` instances that a
+            // `tabs` hatch already configured.
+            guard let owned = askTabContainer(tabs, selected: routerTab) else {
+                siblings.rowStacksHeld = false
+                if let container = retiring, tabController === container, self.container === root {
+                    restoreAfterDeclinedTabContainer(container)
+                }
+                return nil
+            }
+            guard retiring != nil, tabController === retiring, self.container === root else {
+                abortTabContainerHandoff(natives)
+                return nil
+            }
+            projectSidebarFooter(nil)
+            #if os(iOS)
+            // The app's container holds no accessory of Exact's, and the hatch hears the end of Exact's after its last
+            // write; no pass claims one there meanwhile, and the block may go back as soon as the row is back home
+            tabAccessoryHandingOff = true
+            releaseTabAccessory(animated: false, publish: false)
+            #endif
+            guard retiring != nil, tabController === retiring, self.container === root else {
+                abortTabContainerHandoff(natives)
+                return nil
+            }
+            if let container = retiring, tabsHatched {
+                tabsHatched = false
                 natives.tabsHatch(container, event: 1)
             }
+            guard retiring != nil, tabController === retiring, self.container === root else {
+                abortTabContainerHandoff(natives)
+                return nil
+            }
+            // Release More with Exact's container. The routes UIKit moved into it go first to their tab's own controller,
+            // which the app's container now shows; a plain tab More showed is the app's container's already
+            let heldInMore = moreTab != nil
+            if let more, let tab = moreTab, let own = tabStack(tab) as? UINavigationController {
+                setRoutes(more.stackRoutes.compactMap { $0 as? RouteController }, in: own)
+            }
+            if let more, primaryNavigation === more { primaryNavigation = tabStack(routerTab) as? UINavigationController }
+            releaseMore()
+            tablistRoot = nil
+            tablistOwed = nil
+            tablistHidBar = false
+            tabBarWishRoute = nil
+            tabTint = nil
+            guard let container = retiring, tabController === container, self.container === root else {
+                abortTabContainerHandoff(natives)
+                return nil
+            }
+            retireExactTabControllerForHandoff(container, replacingWith: owned, retiringItems: retiringItems)
+            return (owned, parent, root, heldInMore)
         }
-        // Release More with Exact's container. The routes UIKit moved into it go first to their tab's own controller,
-        // which the app's container now shows; a plain tab More showed is the app's container's already
-        let heldInMore = moreTab != nil
-        if let more, let tab = moreTab, let own = tabStack(tab) as? UINavigationController {
-            setRoutes(more.stackRoutes.compactMap { $0 as? RouteController }, in: own)
-        }
-        if let more, primaryNavigation === more { primaryNavigation = tabStack(routerTab) as? UINavigationController }
-        releaseMore()
-        tablistRoot = nil
-        tablistOwed = nil
-        tablistHidBar = false
-        tabBarWishRoute = nil
-        tabTint = nil
-        retireExactTabControllerForHandoff(expecting: retiringID, replacingWith: owned)
+        guard let handoff else { return }
         siblings.rowStacksHeld = false
-        mount(owned, in: parent, at: root)
+        mount(handoff.owned, in: handoff.parent, at: handoff.root)
         #if os(iOS)
         tabAccessoryHandingOff = false
         #endif
         presenter.owners.publish()
-        if heldInMore { syncNextTurn() }
-        presenter.session?.log("hatch: the app's \(type(of: owned)) holds the tabs; the content moved after the first frame")
+        if handoff.heldInMore { syncNextTurn() }
+        presenter.session?.log("hatch: the app's \(type(of: handoff.owned)) holds the tabs; the content moved after the first frame")
+    }
+
+    private func abortTabContainerHandoff(_ natives: any NativeModuleHosting) {
+        #if os(iOS)
+        tabAccessoryHandingOff = false
+        #endif
+        siblings.rowStacksHeld = false
+        natives.tabsHatch(nil, event: 3)
+    }
+
+    func isHeldByExact(_ nav: UIViewController, in container: UITabBarController) -> Bool {
+        nav.parent === container || (more != nil && nav.parent === more)
+    }
+
+    func detachFromParent(_ nav: UIViewController) {
+        nav.willMove(toParent: nil)
+        nav.viewIfLoaded?.removeFromSuperview()
+        nav.removeFromParent()
     }
 
     /// Restore Exact's tab bar controller if `tabContainer` took any stacks and still returned `nil`.
-    private func restoreAfterDeclinedTabContainer(expecting expected: ObjectIdentifier) {
-        guard let container = tabController, ObjectIdentifier(container) == expected else { return }
+    private func restoreAfterDeclinedTabContainer(_ container: UITabBarController) {
         let navs = tabPanels.compactMap { tabStacks[$0] }
+        let activeStack = routesStack(routerTab)
+        let selectedDetached = activeStack != nil
+            && container.viewIfLoaded?.window != nil
+            && activeStack?.viewIfLoaded?.isDescendant(of: container.view) != true
         if !restoreBuiltTabs(container, navs),
-           container.viewControllers?.count != navs.count || navs.contains(where: { $0.parent !== container }) {
+           selectedDetached || container.viewControllers?.count != navs.count || navs.contains(where: { !isHeldByExact($0, in: container) }) {
             presenter.session?.log("hatch: tabContainer took the tabs' stacks but returned no container; Exact's has them back")
-            for nav in navs where nav.parent != nil && nav.parent !== container {
-                nav.willMove(toParent: nil)
-                nav.viewIfLoaded?.removeFromSuperview()
-                nav.removeFromParent()
+            for nav in navs where nav.parent != nil && !isHeldByExact(nav, in: container) {
+                detachFromParent(nav)
             }
+            let proxy = tabProxy
+            proxy?.host = nil
+            defer { proxy?.host = self }
+            container.setViewControllers([UIViewController()], animated: false)
             container.setViewControllers(navs, animated: false)
             container.selectedIndex = max(0, routerTab)
         }
     }
 
-    /// Detach stacks still owned by Exact's retiring tab bar controller and release it inside an
-    /// autorelease pool before the app's container mounts, without disturbing any stack the app's
-    /// container already adopted synchronously inside `tabContainer(_:)`.
-    private func retireExactTabControllerForHandoff(expecting expected: ObjectIdentifier, replacingWith owned: UIViewController) {
+    /// Detach stacks still owned by Exact's retiring tab bar controller before the app's container
+    /// mounts, without disturbing stacks the app's container already adopted synchronously.
+    private func retireExactTabControllerForHandoff(
+        _ container: UITabBarController,
+        replacingWith owned: UIViewController,
+        retiringItems: [ObjectIdentifier: UITabBarItem]
+    ) {
         let navs = tabPanels.compactMap { tabStacks[$0] }
-        autoreleasepool {
-            guard let container = tabController, ObjectIdentifier(container) == expected else {
-                tabOwner = owned
-                return
+        tabController = nil
+        tabOwner = owned
+        builtTabs = []
+        if #available(iOS 18.0, tvOS 18.0, *), !container.tabs.isEmpty {
+            let placeholder = UITab(title: "", image: nil, identifier: "exact.handoff") { _ in UIViewController() }
+            container.setTabs([placeholder], animated: false)
+            container.selectedTab = placeholder
+            container.setTabs([], animated: false)
+            // On iOS 27.2 (measured), retiring a UITab-backed UITabBarController leaves UITabBarItem
+            // holding a dangling unowned bar observer. Cycling unadopted stacks through viewControllers
+            // unlinks their items in place; for stacks synchronously adopted outside another UITabBar,
+            // replace only the retiring item instance.
+            let unadopted = navs.filter { nav in
+                (nav.parent == nil || nav.parent === container)
+                    && !(nav.tabBarItem.map { Self.itemAdoptedInTabBar($0, inside: owned.viewIfLoaded) } ?? false)
             }
-            tabController = nil
-            tabOwner = owned
-            tabProxy?.host = nil
-            (container as? TabController)?.host = nil
-            builtTabs = []
-            if #available(iOS 18.0, tvOS 18.0, *), !container.tabs.isEmpty {
-                let placeholder = UITab(title: "", image: nil, identifier: "exact.handoff") { _ in UIViewController() }
-                container.setTabs([placeholder], animated: false)
-                container.selectedTab = placeholder
-                container.setTabs([], animated: false)
-                // On iOS 26/27, retiring a UITab-backed UITabBarController can leave each stack's
-                // UITabBarItem holding a dangling unowned observer to the deallocated bar view.
-                for nav in navs where !(nav.parent is UITabBarController && nav.parent !== container) {
-                    if let old = nav.tabBarItem { nav.tabBarItem = Self.detachedTabBarItem(copying: old) }
+            if !unadopted.isEmpty {
+                container.setViewControllers(unadopted, animated: false)
+                container.setViewControllers([UIViewController()], animated: false)
+                container.setViewControllers([], animated: false)
+            }
+            for nav in navs where nav.parent != nil && nav.parent !== container {
+                guard let old = nav.tabBarItem, old === retiringItems[ObjectIdentifier(nav)] else { continue }
+                let adoptedInTabBar = (nav.parent as? UITabBarController)?.viewControllers?.contains(where: { $0 === nav }) == true
+                    || Self.itemAdoptedInTabBar(old, inside: owned.viewIfLoaded)
+                if !adoptedInTabBar {
+                    nav.tabBarItem = Self.detachedTabBarItem(copying: old)
                 }
-            } else if container.viewControllers?.isEmpty == false {
-                // Swap to a placeholder controller before clearing so UIKit unlinks each stack's
-                // `tabBarItem` from the retiring tab bar (on iOS 26/27, `setViewControllers([])`
-                // alone can leave `UITabBarItem` referencing the deallocated bar view).
-                let adoptedByOtherTabBar = navs.allSatisfy { $0.parent is UITabBarController && $0.parent !== container }
-                if !adoptedByOtherTabBar {
-                    container.setViewControllers([UIViewController()], animated: false)
-                    container.setViewControllers([], animated: false)
-                }
             }
-            for nav in navs where nav.parent === container {
-                nav.willMove(toParent: nil)
-                nav.viewIfLoaded?.removeFromSuperview()
-                nav.removeFromParent()
+        } else if container.viewControllers?.isEmpty == false {
+            // On iOS 27.2 (measured), setViewControllers([]) alone can leave UITabBarItem bound to the
+            // retiring bar; swap through a placeholder controller unless another UITabBarController owns them.
+            let adoptedByOtherTabBar = navs.allSatisfy { nav in
+                (nav.parent as? UITabBarController).map { $0 !== container && $0.viewControllers?.contains(where: { $0 === nav }) == true } == true
             }
-            container.willMove(toParent: nil)
-            container.view.removeFromSuperview()
-            container.removeFromParent()
+            if !adoptedByOtherTabBar {
+                container.setViewControllers([UIViewController()], animated: false)
+                container.setViewControllers([], animated: false)
+            }
         }
+        for nav in navs where nav.parent === container {
+            detachFromParent(nav)
+        }
+        detachFromParent(container)
+    }
+
+    private static func itemAdoptedInTabBar(_ item: UITabBarItem, inside root: UIView?) -> Bool {
+        guard let root else { return false }
+        var pending = [root]
+        while let view = pending.popLast() {
+            if let bar = view as? UITabBar, bar.items?.contains(where: { $0 === item }) == true { return true }
+            pending += view.subviews
+        }
+        return false
     }
 
     private static func detachedTabBarItem(copying old: UITabBarItem) -> UITabBarItem {
         let fresh = UITabBarItem(title: old.title, image: old.image, selectedImage: old.selectedImage)
         fresh.tag = old.tag
         fresh.badgeValue = old.badgeValue
-        fresh.badgeColor = old.badgeColor
         fresh.isEnabled = old.isEnabled
+        fresh.imageInsets = old.imageInsets
         fresh.accessibilityLabel = old.accessibilityLabel
         fresh.accessibilityHint = old.accessibilityHint
         fresh.accessibilityIdentifier = old.accessibilityIdentifier
         fresh.accessibilityTraits = old.accessibilityTraits
+        for state: UIControl.State in [.normal, .highlighted, .disabled, .selected, .focused] {
+            if let attrs = old.titleTextAttributes(for: state) { fresh.setTitleTextAttributes(attrs, for: state) }
+            #if os(iOS)
+            if let attrs = old.badgeTextAttributes(for: state) { fresh.setBadgeTextAttributes(attrs, for: state) }
+            #endif
+        }
         #if os(iOS)
+        fresh.badgeColor = old.badgeColor
+        fresh.landscapeImagePhone = old.landscapeImagePhone
+        fresh.landscapeImagePhoneInsets = old.landscapeImagePhoneInsets
+        fresh.largeContentSizeImage = old.largeContentSizeImage
+        fresh.largeContentSizeImageInsets = old.largeContentSizeImageInsets
+        fresh.titlePositionAdjustment = old.titlePositionAdjustment
         fresh.isSpringLoaded = old.isSpringLoaded
         fresh.standardAppearance = old.standardAppearance
         fresh.scrollEdgeAppearance = old.scrollEdgeAppearance
@@ -1127,7 +1195,10 @@ extension NavigationHost {
             if let nav = stack as? UINavigationController { release(nav) } else { (stack as? PlainTab)?.show(nil) }
         }
         releaseMore()
-        if tabsHatched, tabController != nil { presenter.session?.natives.tabsHatch(tabController, event: 1) }
+        if tabsHatched, let retiring = tabController {
+            tabsHatched = false
+            presenter.session?.natives.tabsHatch(retiring, event: 1)
+        }
         if hasAppTabContainer { presenter.session?.natives.tabsHatch(nil, event: 3) }
         // Let the selected tab's stack, which `primaryNavigation` names while there are tabs, go with its container,
         // as the other tabs' stacks do: until a projection installs a new primary owner, `fitOwner` has none to take

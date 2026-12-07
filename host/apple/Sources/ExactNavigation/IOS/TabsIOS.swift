@@ -219,21 +219,26 @@ extension NavigationHost {
     /// returned no container (`replayTabs`); whether it did.
     func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController]) -> Bool {
         guard #available(iOS 18.0, tvOS 18.0, *), !builtTabs.isEmpty else { return false }
-        let stolen = navs.contains { nav in
-            nav.parent !== container && (nav.parent != nil || nav.tab?.tabBarController !== container)
-        }
-        guard stolen else { return true }
-        presenter.session?.log("hatch: tabContainer took the tabs' stacks but returned no container; Exact's has them back")
-        for nav in navs where nav.parent != nil && nav.parent !== container {
-            nav.willMove(toParent: nil)
-            nav.viewIfLoaded?.removeFromSuperview()
-            nav.removeFromParent()
-        }
+        let selectedDetached = navs.indices.contains(routerTab)
+            && container.viewIfLoaded?.window != nil
+            && navs[routerTab].viewIfLoaded?.isDescendant(of: container.view) != true
+        guard selectedDetached || navs.contains(where: { !isHeldByExact($0, in: container) }) else { return true }
         let existing = builtTabs.compactMap { $0 as? UITab }
-        if existing.count == navs.count {
-            container.setTabs(existing, animated: false)
-            if existing.indices.contains(routerTab) { container.selectedTab = existing[routerTab] }
+        guard existing.count == navs.count else { return false }
+        presenter.session?.log("hatch: tabContainer took the tabs' stacks but returned no container; Exact's has them back")
+        for nav in navs where nav.parent != nil && !isHeldByExact(nav, in: container) {
+            detachFromParent(nav)
         }
+        // Cycle through a placeholder tab while muting Exact's delegate proxy so UIKit remounts
+        // the selected stack's view while keeping existing UITab identities and selection intact.
+        let proxy = tabProxy
+        proxy?.host = nil
+        defer { proxy?.host = self }
+        let placeholder = UITab(title: "", image: nil, identifier: "exact.restore") { _ in UIViewController() }
+        container.setTabs([placeholder], animated: false)
+        container.selectedTab = placeholder
+        container.setTabs(existing, animated: false)
+        if existing.indices.contains(routerTab) { container.selectedTab = existing[routerTab] }
         return true
     }
 
