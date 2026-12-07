@@ -857,10 +857,18 @@ pub(crate) fn compatibility_with_trust(
             .pointer("/host/web/base")
             .and_then(Value::as_str)
             .unwrap_or("/");
-        if base != "/" {
-            if let Some(origin) = manifest.json.pointer("/app/origin").and_then(Value::as_str) {
-                inputs["webMount"] = serde_json::json!({"origin": origin, "base": base});
-            }
+        let origin = manifest.json.pointer("/app/origin").and_then(Value::as_str);
+        if let (true, Some(origin)) = (base != "/", origin) {
+            inputs["webMount"] = serde_json::json!({"origin": origin, "base": base});
+        }
+        // The web popup's moved return, which the runner keeps from every native carrier (`Delivery::web_callback`).
+        let page = manifest
+            .json
+            .pointer("/host/web/authCallback")
+            .and_then(Value::as_str);
+        if let (Some(origin), Some(page)) = (origin, page) {
+            inputs["webAuthCallback"] =
+                Value::String(format!("{}{page}", origin.trim_end_matches('/')));
         }
     }
     if let Some(links) = crate::links::claims(&manifest.json, platform) {

@@ -254,8 +254,12 @@ impl<'a> Url<'a> {
         ))
     }
 
-    fn web_callback(&self) -> bool {
-        self.scheme == "https" && decode(self.path).ends_with(WEB_CALLBACK_PATH)
+    /// Exact's web page, or `page`: the app's own (`Delivery::web_callback`).
+    fn web_callback(&self, page: Option<&str>) -> bool {
+        let at = |p: Url| p.origin() == self.origin() && decode(p.path) == decode(self.path);
+        self.scheme == "https"
+            && (decode(self.path).ends_with(WEB_CALLBACK_PATH)
+                || page.and_then(Url::parse).is_some_and(at))
     }
 }
 
@@ -412,11 +416,21 @@ pub fn callbacks(grants: &str) -> Vec<String> {
         .collect()
 }
 
-/// This carrier's callback, known before PAR (D2): on the web
-/// `<origin>/.exact/auth/callback`; natively the first private-use scheme
-/// the app grants, else its first claimed https callback that is not the
-/// web's page. `None` when the grants name none.
-pub fn carrier_callback(grants: &str, web_origin: Option<&str>) -> Option<String> {
+/// Whether `callback` is a web popup's return, which stays in the browser.
+pub fn web_return(callback: &str, page: Option<&str>) -> bool {
+    Url::parse(callback).is_some_and(|u| u.web_callback(page))
+}
+
+/// This carrier's callback, known before PAR (D2): on the web (the wasm
+/// target, which refuses a configured page) `<origin>/.exact/auth/callback`;
+/// natively the first private-use scheme the app grants, else its first
+/// claimed https callback that is no web return (`page`: the app's
+/// configured one, `Store::web_callback`). `None` when there is none.
+pub fn carrier_callback(
+    grants: &str,
+    web_origin: Option<&str>,
+    page: Option<&str>,
+) -> Option<String> {
     if let Some(origin) = web_origin {
         return Some(format!(
             "{}{WEB_CALLBACK_PATH}",
@@ -429,7 +443,7 @@ pub fn carrier_callback(grants: &str, web_origin: Option<&str>) -> Option<String
         // A loopback grant names no port, so it is no callback by itself.
         .or_else(|| {
             all.iter()
-                .find(|c| Url::parse(c).is_some_and(|u| u.scheme != "http" && !u.web_callback()))
+                .find(|c| Url::parse(c).is_some_and(|u| u.scheme != "http") && !web_return(c, page))
         })
         .cloned()
 }
@@ -918,8 +932,10 @@ pub fn arm_with_fixture<D: DataSource>(
         );
         return Arm::Held;
     }
+    let page = runner.delivery().web_callback.clone();
     if browser == Browser::Android
-        && Url::parse(&session.callback).is_some_and(|u| u.scheme == "http" || u.web_callback())
+        && (Url::parse(&session.callback).is_some_and(|u| u.scheme == "http")
+            || web_return(&session.callback, page.as_deref()))
     {
         settle(runner, ticket, 501, "Android auth does not support loopback or web popup callbacks; use a claimed https or custom-scheme callback");
         return Arm::Settled;
@@ -996,6 +1012,10 @@ pub(crate) fn check_answer<D: DataSource>(
         .ok_or_else(|| format!("not pending: @{ticket}"))?;
     live.accept(url)
 }
+
+#[cfg(test)]
+#[path = "auth_web_return_tests.rs"]
+mod web_return_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1343,34 +1363,13 @@ mod tests {
         assert!(accept(&t, "http://127.0.0.1:1455/auth/callback?st%61te=s+%41").is_ok());
         assert_eq!(decode("%+4"), "% 4");
         assert_eq!(
-            carrier_callback("auth.callback http://127.0.0.1/cb", None),
+            carrier_callback("auth.callback http://127.0.0.1/cb", None, None),
             None
         );
     }
 
     #[test]
-    fn the_carrier_callback_and_the_summary() {
-        let grants = "auth.callback https://app.example/.exact/auth/callback\nauth.callback social.exact.bluesky:/oauth";
-        assert_eq!(
-            carrier_callback(grants, None).as_deref(),
-            Some("social.exact.bluesky:/oauth")
-        );
-        assert_eq!(
-            carrier_callback(grants, Some("http://127.0.0.1:9/")).as_deref(),
-            Some("http://127.0.0.1:9/.exact/auth/callback")
-        );
-        for path in [
-            "/.exact/auth/callback",
-            "/%2Eexact/auth/callback",
-            "/site/%2eexact/auth%2Fcallback",
-        ] {
-            assert_eq!(
-                carrier_callback(&format!("auth.callback https://app.example{path}"), None),
-                None,
-                "{path}"
-            );
-        }
-        assert_eq!(carrier_callback("net.fetch https://x", None), None);
+    fn the_summary() {
         let summary = session("social.exact.bluesky:/oauth").summary();
         assert!(summary.starts_with(r#"{"origin":"https://bsky.social","path":"/oauth/authorize","params":["client_id","request_uri","id_token_hint"],"client_id":"https://app.example/c.json","request_uri":"urn:x""#), "{summary}");
         assert!(

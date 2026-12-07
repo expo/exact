@@ -19,8 +19,10 @@ export const callbackRoute = (route, callback) => route === callback || route ==
 /** A web popup return must stay in the browser, including its percent-encoded spellings: Exact's path, and on
  * `app.origin` the manifest's `host.web.authCallback`, which a deployed web app grants as its `auth.callback`. */
 export const webAuthCallback = (url, manifest) => {
+  let path;
+  try { path = decodeURIComponent(url.pathname); } catch { return false; } // a malformed escape names no page
   if (url.protocol !== 'https:') return false;
-  const path = decodeURIComponent(url.pathname), own = manifest?.app?.origin && claimedOrigin(manifest.app.origin).origin;
+  const own = manifest?.app?.origin && claimedOrigin(manifest.app.origin).origin;
   return path.endsWith(WEB_AUTH_CALLBACK) || (!!own && url.origin === own && path === authCallbackPath(manifest));
 };
 

@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { androidLinkFilters, androidLinkNotes, appleLinkDomains, claimedOrigin, defaultScope, linkClaims, processedId } from './links.mjs';
+import { androidLinkFilters, androidLinkNotes, appleLinkDomains, claimedOrigin, defaultScope, linkClaims, processedId, webAuthCallback } from './links.mjs';
+const webAuthCallbackOf = (url, manifest) => webAuthCallback(new URL(url), manifest);
 import { appleAssociation, androidStatements, elsewhereFiles, writeLinkFiles } from '../host/web/association.mjs';
 
 const CERT = Array(32).fill('AB').join(':');
@@ -29,6 +30,14 @@ test("the app's configured web callback publishes no association, as Exact's own
     assert.deepEqual(writeLinkFiles(root, app, options), []);
     assert.equal(existsSync(resolve(root, '.well-known')), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// A raw applinks: entry claims the whole origin: its AASA claimed the moved callback page for the installed app.
+test("a raw applinks domain leaves the app's configured web callback to the browser", () => {
+  const app = appOf({ ...notes, handle_links: 'auto', scope_extensions: [], host: { ...notes.host, ios: { team: 'TEAM', associatedDomains: ['applinks:notes.example'] }, web: { authCallback: '/oauth/callback' } } });
+  const components = appleAssociation(app).applinks.details[0].components;
+  assert.deepEqual(components.filter((c) => c.exclude).map((c) => c['/']), ['/.exact/*', '/oauth/callback', '/oauth/callback.js']);
+  assert.equal(webAuthCallbackOf('https://notes.example/%E0%A4%A', app.manifest), false, 'a malformed escape is no page and throws nothing');
 });
 
 test('https auth callbacks publish credentials and verified returns without claiming navigation', () => {

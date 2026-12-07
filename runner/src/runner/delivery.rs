@@ -146,12 +146,16 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         delivery: Delivery,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        self.replace_fact(
+        let receipt = self.replace_fact(
             |r| &mut r.delivery,
             delivery,
             SOURCE,
             |r, _, readers| r.recommit(readers, "delivery"),
-        )
+        );
+        // A refused commit keeps the previous facts, and with them their page.
+        self.store
+            .set_web_callback(self.delivery.web_callback.clone());
+        receipt
     }
 
     /// [`Runner::set_delivery`] with the binary's own three facts read out
