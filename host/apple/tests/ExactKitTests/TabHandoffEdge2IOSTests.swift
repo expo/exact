@@ -254,7 +254,7 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             session.destroy()
             sessions.removeAll { $0 === session }
         }
-        // 2. Retired item without a standalone bar stops scanning after 2 missed writes (bounded cost).
+        // 2. Retired item without a standalone bar bounds scans per turn, and still discovers a later mount.
         do {
             let stub = TabContainerStub()
             var session: ExactSession!
@@ -275,7 +275,19 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
                 item.title = "T\(idx)"
             }
             let elapsed = CFAbsoluteTimeGetCurrent() - start
-            XCTAssertLessThan(elapsed, 0.25, "retired item without standalone bar must stop scanning windows after 2 misses (took \(elapsed)s)")
+            XCTAssertLessThan(elapsed, 0.25, "retired item without standalone bar must bound per-turn scans (took \(elapsed)s)")
+            waitForMainQueue()
+            let lateBar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+            lateBar.items = [item]
+            lateBar.selectedItem = item
+            owner.view.addSubview(lateBar)
+            item.title = "LateTurnTitle"
+            item.badgeValue = "33"
+            lateBar.setNeedsLayout()
+            lateBar.layoutIfNeeded()
+            let lateLabels = renderedLabels(in: lateBar)
+            XCTAssertTrue(lateLabels.contains("LateTurnTitle") && lateLabels.contains("33"),
+                          "late-mounted standalone bar on a subsequent turn must still live-update (\(lateLabels))")
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
@@ -388,6 +400,274 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
         XCTAssertEqual(c1.didAppear, 1)
         XCTAssertEqual(c1.willDisappear, 0)
         XCTAssertEqual(c1.didDisappear, 0)
+    }
+
+    func testDrawnTabContainerPendingAppearanceFinishesAfterReparentAndSkipsForeignDisappear() throws {
+        // 1. Reparenting a pending appearing child away before teardown still delivers viewDidAppear.
+        do {
+            let drawn = DrawnTabContainer()
+            let child = LifecycleCountingController()
+            let successor = UIViewController()
+            drawn.setViewControllers([child], selected: 0)
+            drawn.loadViewIfNeeded()
+            drawn.beginAppearanceTransition(true, animated: false)
+            XCTAssertEqual(child.willAppear, 1)
+            XCTAssertEqual(child.didAppear, 0)
+            successor.addChild(child)
+            successor.view.addSubview(child.view)
+            child.didMove(toParent: successor)
+            drawn.detachRemainingControllers()
+            XCTAssertEqual(child.willAppear, 1, "reparented pending child must keep balanced willAppear")
+            XCTAssertEqual(child.didAppear, 1, "finishPendingAppearance must end the appearance transition Exact began")
+        }
+        // 2. Replacing a child already reparented into a foreign parent sends no spurious disappear callbacks.
+        do {
+            let drawn = DrawnTabContainer()
+            let stolen = LifecycleCountingController()
+            let fresh = LifecycleCountingController()
+            let other = LifecycleCountingController()
+            let foreign = UIViewController()
+            drawn.setViewControllers([stolen, other], selected: 0)
+            drawn.loadViewIfNeeded()
+            drawn.beginAppearanceTransition(true, animated: false)
+            drawn.endAppearanceTransition()
+            foreign.addChild(stolen)
+            foreign.view.addSubview(stolen.view)
+            stolen.didMove(toParent: foreign)
+            let beforeWill = stolen.willDisappear
+            let beforeDid = stolen.didDisappear
+            drawn.setViewControllers([fresh, other], selected: 0)
+            XCTAssertEqual(stolen.willDisappear, beforeWill, "foreign-owned child must not receive spurious willDisappear")
+            XCTAssertEqual(stolen.didDisappear, beforeDid, "foreign-owned child must not receive spurious didDisappear")
+            XCTAssertTrue(stolen.parent === foreign)
+        }
+    }
+
+    func testReentrantRetirementWithLayoutDoesNotCrashOnOutgoingNavigationBar() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        let stub = TabContainerStub()
+        let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "retire-reentrant-layout", natives: stub)
+        let nav = session.presenter.navigationHost
+        stub.makeContainer = { _ in nil }
+        stub.connect()
+        let firstTBC = try XCTUnwrap(nav.tabController)
+        let outgoingNav = try XCTUnwrap(nav.tabStack(0) as? UINavigationController)
+        var installedSuccessor = false
+        stub.onNavigation = { _, built in
+            guard !built, !installedSuccessor else { return }
+            installedSuccessor = true
+            nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+            // Force layout and snapshot on the retiring bar and window while inside the retirement callback.
+            outgoingNav.navigationBar.setNeedsLayout()
+            outgoingNav.navigationBar.layoutIfNeeded()
+            firstTBC.view.setNeedsLayout()
+            firstTBC.view.layoutIfNeeded()
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            _ = window.snapshotView(afterScreenUpdates: true)
+        }
+        nav.retireTabs()
+        window.layoutIfNeeded()
+        XCTAssertTrue(installedSuccessor)
+        XCTAssertTrue(nav.tabController !== firstTBC)
+        XCTAssertTrue(outgoingNav.viewControllers.isEmpty, "outgoing stack must be emptied before retirement hatch runs")
+        stub.onNavigation = nil
+        stub.makeContainer = nil
+    }
+
+    func testAcceptedUITabContainerWithScratchStandaloneBarRebindsStackItemsCrashFree() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        for (planKey, connected, label) in [
+            ("EXACT_SEARCH_TAB_FORMS_PLAN", false, "uitab-scratch-cold"),
+            ("EXACT_FIXTURE_PLAN", true, "uitab-scratch-warm"),
+        ] {
+            let stub = TabContainerStub()
+            let dest = UITabBarController()
+            var offered: [UIViewController] = []
+            let makeOwner: ([UIViewController]) -> UIViewController? = { stacks in
+                offered = stacks
+                let tabs = stacks.enumerated().map { idx, vc in
+                    UITab(title: "Tab\(idx)", image: nil, identifier: "scratch-\(idx)") { _ in vc }
+                }
+                dest.setTabs(tabs, animated: false)
+                if tabs.count > 1 { dest.selectedTab = tabs[1] }
+                autoreleasepool {
+                    let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                    scratch.items = stacks.compactMap(\.tabBarItem)
+                    scratch.layoutIfNeeded()
+                }
+                return dest
+            }
+            if connected { stub.makeContainer = makeOwner }
+            let session: ExactSession = try autoreleasepool {
+                let (s, _) = try bootLaunch(planKey, label: label, natives: stub, connected: connected)
+                if !connected {
+                    stub.makeContainer = makeOwner
+                    stub.connect()
+                }
+                waitForMainQueue()
+                return s
+            }
+            XCTAssertGreaterThanOrEqual(offered.count, 2, "\(label): expected at least 2 offered stacks")
+            offered[1].tabBarItem.title = "SafeAfterScratch"
+            offered[1].tabBarItem.badgeValue = "9"
+            XCTAssertEqual(offered[1].tabBarItem.title, "SafeAfterScratch")
+            XCTAssertEqual(offered[1].tabBarItem.badgeValue, "9")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testDeferredStandaloneBarDiscoversMountAfterMultiplePreMountWrites() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        let stub = TabContainerStub()
+        let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+        let owner = UIViewController()
+        var captured: UITabBarItem?
+        weak var retired: UITabBarController?
+        let session: ExactSession = try autoreleasepool {
+            let (s, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "premount-multi-writes", natives: stub)
+            retired = s.presenter.navigationHost.tabController
+            stub.makeContainer = { stacks in
+                let first = stacks[0].tabBarItem!
+                owner.addChild(stacks[0])
+                stacks[0].didMove(toParent: owner)
+                captured = first
+                bar.items = [first]
+                bar.layoutIfNeeded()
+                return owner
+            }
+            stub.connect()
+            waitForMainQueue()
+            return s
+        }
+        waitFor("retired TabController deallocated") { retired == nil }
+        let held = try XCTUnwrap(captured)
+        // Two or more writes before mounting must not permanently disable deferred standalone discovery.
+        held.title = "BeforeMount"
+        held.badgeValue = "11"
+        owner.view.addSubview(bar)
+        held.title = "AfterMount"
+        held.badgeValue = "22"
+        bar.setNeedsLayout()
+        bar.layoutIfNeeded()
+        let labels = renderedLabels(in: bar)
+        XCTAssertTrue(labels.contains("AfterMount"), "deferred bar must render updated title after 2+ pre-mount writes (\(labels))")
+        XCTAssertTrue(labels.contains("22"), "deferred bar must render updated badge after 2+ pre-mount writes (\(labels))")
+        stub.makeContainer = nil
+        session.destroy()
+        sessions.removeAll { $0 === session }
+    }
+
+    func testDeclinedRetainedForeignUITabPreservesForeignChildContainment() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        let stub = TabContainerStub()
+        var retainedTab1: UITab?
+        let foreignTBC = UITabBarController()
+        let otherTab = UITab(title: "Other", image: nil, identifier: "f.other") { _ in UIViewController() }
+        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "foreign-uitab-decline", natives: stub)
+        let nav = session.presenter.navigationHost
+        stub.onTabs = { controller, event in
+            if event == 0, let tbc = controller as? UITabBarController, tbc.tabs.count > 1 {
+                retainedTab1 = tbc.tabs[1]
+            }
+        }
+        stub.makeContainer = { _ in
+            if let tab1 = retainedTab1 {
+                foreignTBC.setTabs([otherTab, tab1], animated: false)
+                foreignTBC.loadViewIfNeeded()
+                foreignTBC.view.layoutIfNeeded()
+            }
+            return nil
+        }
+        stub.connect()
+        waitForMainQueue()
+        let tab1 = try XCTUnwrap(retainedTab1)
+        let tab1VC = try XCTUnwrap(tab1.viewController)
+        XCTAssertTrue(foreignTBC.tabs.contains(where: { $0 === tab1 }), "foreign TBC keeps retained UITab")
+        XCTAssertTrue(tab1VC.parent === foreignTBC, "declined restore must not detach retained UITab controller from foreign TBC")
+        XCTAssertTrue(foreignTBC.children.contains(where: { $0 === tab1VC }), "foreign TBC must keep child containment intact")
+        foreignTBC.selectedTab = tab1
+        XCTAssertTrue(foreignTBC.selectedTab === tab1, "selecting retained UITab on foreign TBC must succeed without throwing")
+        XCTAssertTrue(nav.tabStack(1) !== tab1VC, "Exact must have unpinned tab 1 onto a fresh stack")
+        stub.onTabs = nil
+        stub.makeContainer = nil
+    }
+
+    func testRebindAdoptedLegacyContainerPreservesExplicitMoreCustomizationAndItem() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        // 1. Subclass overriding customizableViewControllers and moreNavigationController.tabBarItem in setViewControllers keeps both.
+        do {
+            let stub = TabContainerStub()
+            let overrideMore = UITabBarItem(tabBarSystemItem: .more, tag: 99)
+            overrideMore.badgeValue = "M"
+            let dest = MoreOverrideTabBarController()
+            let (session, window) = try bootLaunch("EXACT_MORE_TABS_PLAN", label: "more-rebind-override", natives: stub)
+            stub.makeContainer = { stacks in
+                dest.setViewControllers(stacks, animated: false)
+                dest.customizableViewControllers = [stacks[0]]
+                let initialMore = UITabBarItem(tabBarSystemItem: .more, tag: 1)
+                initialMore.badgeValue = "1"
+                dest.moreNavigationController.tabBarItem = initialMore
+                dest.overrideCustomizable = []
+                dest.overrideMoreItem = overrideMore
+                dest.overrideActive = true
+                return dest
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            XCTAssertEqual(dest.customizableViewControllers?.count ?? -1, 0,
+                           "explicit customizableViewControllers cleared in setViewControllers must not be overwritten")
+            XCTAssertTrue(dest.moreNavigationController.tabBarItem === overrideMore,
+                          "explicit moreNavigationController.tabBarItem set in setViewControllers must not be overwritten")
+            XCTAssertEqual(dest.moreNavigationController.tabBarItem?.badgeValue, "M")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+        // 2. Plain legacy 6-tab destination preserves pre-handoff customizableViewControllers and More tabBarItem.
+        do {
+            let stub = TabContainerStub()
+            let initialMore = UITabBarItem(tabBarSystemItem: .more, tag: 42)
+            initialMore.badgeValue = "42"
+            let dest = UITabBarController()
+            var expectedCustom: UIViewController?
+            let (session, window) = try bootLaunch("EXACT_MORE_TABS_PLAN", label: "more-rebind-plain", natives: stub)
+            stub.makeContainer = { stacks in
+                dest.setViewControllers(stacks, animated: false)
+                expectedCustom = stacks[0]
+                dest.customizableViewControllers = [stacks[0]]
+                dest.moreNavigationController.tabBarItem = initialMore
+                return dest
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            XCTAssertEqual(dest.customizableViewControllers?.count, 1)
+            XCTAssertTrue(dest.customizableViewControllers?.first === expectedCustom,
+                          "plain legacy destination must preserve pre-handoff customizableViewControllers")
+            XCTAssertTrue(dest.moreNavigationController.tabBarItem === initialMore,
+                          "plain legacy destination must preserve pre-handoff moreNavigationController.tabBarItem")
+            XCTAssertEqual(dest.moreNavigationController.tabBarItem?.badgeValue, "42")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+}
+
+private final class MoreOverrideTabBarController: UITabBarController {
+    var overrideActive = false
+    var overrideCustomizable: [UIViewController]?
+    var overrideMoreItem: UITabBarItem?
+    override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
+        super.setViewControllers(viewControllers, animated: animated)
+        guard overrideActive, (viewControllers?.count ?? 0) > 5 else { return }
+        if let custom = overrideCustomizable { customizableViewControllers = custom }
+        if let moreItem = overrideMoreItem { moreNavigationController.tabBarItem = moreItem }
     }
 }
 

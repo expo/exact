@@ -344,6 +344,9 @@ final class TabContainerHandoffIOSTests: XCTestCase {
     }
 
     func testCustomUITabBarMountedAfterReplayPreservesItemOwnershipAndUpdates() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "deferred standalone UITabBar discovery requires a hosted window scene")
+        }
         // UITab-backed cold launch keeps deferred standalone custom UITabBar live-updating.
         if #available(iOS 18.0, *) {
             let stub = TabContainerStub()
