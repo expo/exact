@@ -5,10 +5,8 @@ import XCTest
 @testable import ExactNavigation
 @testable import ExactNativeViews
 
-/// Regression tests for unretained UITab identity preservation, accepted UITabBarController
-/// non-rebuilding, deferred standalone bar sync after retiring controller dealloc, explicit
-/// index-0 selection preservation during rebind, custom responder resign arbitration,
-/// bounded deferred scan invalidation, DrawnTabContainer appearance balance, and reserved tab IDs.
+/// Regression tests for UITab handoff identity preservation, DrawnTabContainer transitions,
+/// foreign tab detachment, responder resign arbitration, and reserved tab identifiers.
 final class TabHandoffEdge2IOSTests: XCTestCase {
     private var window: UIWindow?
     private var sessions: [ExactSession] = []
@@ -451,14 +449,10 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             let dest = MoreOverrideTabBarController()
             let (session, window) = try bootLaunch("EXACT_MORE_TABS_PLAN", label: "more-rebind-override", natives: stub)
             stub.makeContainer = { stacks in
-                dest.setViewControllers(stacks, animated: false)
-                dest.customizableViewControllers = [stacks[0]]
-                let initialMore = UITabBarItem(tabBarSystemItem: .more, tag: 1)
-                initialMore.badgeValue = "1"
-                dest.moreNavigationController.tabBarItem = initialMore
                 dest.overrideCustomizable = []
                 dest.overrideMoreItem = overrideMore
                 dest.overrideActive = true
+                dest.setViewControllers(stacks, animated: false)
                 return dest
             }
             stub.connect()
@@ -468,6 +462,11 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             XCTAssertTrue(dest.moreNavigationController.tabBarItem === overrideMore,
                           "explicit moreNavigationController.tabBarItem set in setViewControllers must not be overwritten")
             XCTAssertEqual(dest.moreNavigationController.tabBarItem?.badgeValue, "M")
+            overrideMore.badgeValue = "9"
+            dest.tabBar.setNeedsLayout()
+            dest.tabBar.layoutIfNeeded()
+            XCTAssertTrue(renderedLabels(in: dest.tabBar).contains("9"),
+                          "preserved override More item must render live badge updates")
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
@@ -867,33 +866,145 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             XCTAssertEqual(tabB.willAppear, 0)
             XCTAssertEqual(tabB.willDisappear, 0)
         }
+        // 3. Offscreen select/setViewControllers and viewDidDisappear re-entry never leave stale views mounted.
+        do {
+            let drawn = DrawnTabContainer()
+            let tabA = DisappearReenteringController()
+            let tabB = LifecycleCountingController()
+            let tabC = LifecycleCountingController()
+            drawn.setViewControllers([tabA, tabB, tabC], selected: 0)
+            drawn.loadViewIfNeeded()
+            XCTAssertEqual(drawn.view.subviews.count, 1)
+            drawn.select(1)
+            XCTAssertEqual(drawn.view.subviews.count, 1, "pre-appear select must remove prior child view")
+            XCTAssertNil(tabA.viewIfLoaded?.superview)
+            XCTAssertTrue(tabB.view.superview === drawn.view)
+            drawn.setViewControllers([tabA, tabB, tabC], selected: 0)
+            XCTAssertEqual(drawn.view.subviews.count, 1, "pre-appear setViewControllers must remove prior child view")
+            XCTAssertNil(tabB.viewIfLoaded?.superview)
+            XCTAssertTrue(tabA.view.superview === drawn.view)
+
+            drawn.beginAppearanceTransition(true, animated: false)
+            drawn.endAppearanceTransition()
+            tabA.onDidDisappear = { [weak drawn] in drawn?.select(1) }
+            drawn.beginAppearanceTransition(false, animated: false)
+            drawn.endAppearanceTransition()
+            XCTAssertTrue(drawn.selectedViewController === tabB)
+            XCTAssertEqual(drawn.view.subviews.count, 1, "viewDidDisappear select must remove outgoing view")
+            XCTAssertNil(tabA.viewIfLoaded?.superview)
+            XCTAssertTrue(tabB.view.superview === drawn.view)
+            drawn.select(2)
+            XCTAssertEqual(drawn.view.subviews.count, 1, "covered offscreen select must remove prior child view")
+            XCTAssertNil(tabB.viewIfLoaded?.superview)
+            XCTAssertTrue(tabC.view.superview === drawn.view)
+        }
+        // 4. Mid-appear select(B) where A.viewDidAppear calls select(C) keeps C active with balanced A transitions.
+        do {
+            let drawn = DrawnTabContainer()
+            let tabA = DisappearReenteringController()
+            let tabB = LifecycleCountingController()
+            let tabC = LifecycleCountingController()
+            drawn.setViewControllers([tabA, tabB, tabC], selected: 0)
+            drawn.loadViewIfNeeded()
+            drawn.beginAppearanceTransition(true, animated: false)
+            tabA.onDidAppear = { [weak drawn] in drawn?.select(2) }
+            drawn.select(1)
+            XCTAssertTrue(drawn.selectedViewController === tabC, "re-entrant select(C) in viewDidAppear must win")
+            XCTAssertEqual(tabA.willAppear, 1)
+            XCTAssertEqual(tabA.didAppear, 1)
+            XCTAssertEqual(tabA.willDisappear, 1, "outer select(B) must not double-disappear A")
+            XCTAssertEqual(tabA.didDisappear, 1, "outer select(B) must not double-didDisappear A")
+            XCTAssertEqual(tabB.willAppear, 0)
+            XCTAssertEqual(tabC.willAppear, 1)
+            XCTAssertEqual(tabC.didAppear, 1)
+            XCTAssertEqual(drawn.view.subviews.count, 1)
+            XCTAssertTrue(tabC.view.superview === drawn.view)
+        }
     }
 
     @available(iOS 18.0, *)
     func testDetachForeignTabAssociationsPreservesForeignDelegateTabMutations() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
-        let stub = TabContainerStub()
-        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "foreign-delegate-tabs", natives: stub)
-        let foreignTBC = DelegateMutatingForeignTabBarController()
-        let keepTab = UITab(title: "Keep", image: nil, identifier: "foreign.keep") { _ in UIViewController() }
-        let addedByDelegate = UITab(title: "Added", image: nil, identifier: "foreign.added") { _ in UIViewController() }
-        foreignTBC.appendOnSetTabs = addedByDelegate
-        stub.makeContainer = { stacks in
-            let stolen = UITab(title: "Stolen", image: nil, identifier: "foreign.stolen") { _ in stacks[0] }
-            foreignTBC.setTabs([stolen, keepTab], animated: false)
-            foreignTBC.selectedTab = stolen
-            foreignTBC.loadViewIfNeeded()
-            foreignTBC.view.layoutIfNeeded()
-            return nil
+        // 1. Foreign UITabBarControllerDelegate mutating tabs when selection leaves stolen tab keeps the added tab.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "foreign-delegate-tabs", natives: stub)
+            let foreignTBC = UITabBarController()
+            let keepTab = UITab(title: "Keep", image: nil, identifier: "foreign.keep") { _ in UIViewController() }
+            let addedByDelegate = UITab(title: "Added", image: nil, identifier: "foreign.added") { _ in UIViewController() }
+            let foreignDelegate = TabAppendingForeignDelegate(tabToAppend: addedByDelegate)
+            foreignTBC.delegate = foreignDelegate
+            stub.makeContainer = { stacks in
+                let stolen = UITab(title: "Stolen", image: nil, identifier: "foreign.stolen") { _ in stacks[0] }
+                foreignTBC.setTabs([stolen, keepTab], animated: false)
+                foreignTBC.selectedTab = stolen
+                foreignTBC.loadViewIfNeeded()
+                foreignTBC.view.layoutIfNeeded()
+                foreignDelegate.armed = true
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            let ids = foreignTBC.tabs.map(\.identifier)
+            XCTAssertFalse(ids.contains("foreign.stolen"))
+            XCTAssertTrue(ids.contains("foreign.keep"))
+            XCTAssertTrue(ids.contains("foreign.added"),
+                          "detachForeignTabAssociations must preserve tabs added by foreign delegate on selection change (\(ids))")
+            XCTAssertTrue(foreignTBC.selectedTab?.identifier != "foreign.stolen")
+            _ = foreignDelegate
+            finishSession(session, stub: stub)
         }
-        autoreleasepool { stub.connect() }
-        let ids = foreignTBC.tabs.map(\.identifier)
-        XCTAssertFalse(ids.contains("foreign.stolen"), "stolen tab must be removed from foreign controller")
-        XCTAssertTrue(ids.contains("foreign.keep"), "surviving foreign tab must stay")
-        XCTAssertTrue(ids.contains("foreign.added"),
-                      "detachForeignTabAssociations must not clobber tabs added by foreign delegate during detach (\(ids))")
-        XCTAssertTrue(foreignTBC.selectedTab?.identifier != "foreign.stolen")
-        finishSession(session, stub: stub)
+        // 2. clearTabsWithPlaceholder strips only placeholder and preserves app tab & selection appended in setTabs.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "foreign-placeholder-append", natives: stub)
+            let foreignTBC = DelegateMutatingForeignTabBarController()
+            let appTab = UITab(title: "App", image: nil, identifier: "foreign.app") { _ in UIViewController() }
+            foreignTBC.appendAndSelectOnPlaceholder = appTab
+            stub.makeContainer = { stacks in
+                let stolen = UITab(title: "Stolen", image: nil, identifier: "foreign.stolen") { _ in stacks[0] }
+                foreignTBC.setTabs([stolen], animated: false)
+                foreignTBC.selectedTab = stolen
+                foreignTBC.loadViewIfNeeded()
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            let ids = foreignTBC.tabs.map(\.identifier)
+            XCTAssertFalse(ids.contains("exact.handoff"), "placeholder must be stripped (\(ids))")
+            XCTAssertEqual(ids, ["foreign.app"], "app tab appended during placeholder swap must survive (\(ids))")
+            XCTAssertTrue(foreignTBC.selectedTab === appTab, "app tab selection must be preserved")
+            finishSession(session, stub: stub)
+        }
+        // 3. Nested UITabGroup callback appending a sibling to an outer group preserves the sibling.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "foreign-nested-group", natives: stub)
+            let foreignTBC = UITabBarController()
+            let sibling = UITab(title: "Sibling", image: nil, identifier: "foreign.sibling") { _ in UIViewController() }
+            let outer = UITabGroup(title: "Outer", image: nil, identifier: "foreign.outer") { _ in UIViewController() }
+            let inner = CallbackMutatingTabGroup(title: "Inner", image: nil, identifier: "foreign.inner") { _ in UIViewController() }
+            stub.makeContainer = { stacks in
+                let stolen = UITab(title: "Stolen", image: nil, identifier: "foreign.stolen") { _ in stacks[0] }
+                let keepInner = UITab(title: "KeepInner", image: nil, identifier: "foreign.keepInner") { _ in UIViewController() }
+                inner.children = [stolen, keepInner]
+                outer.children = [inner]
+                foreignTBC.setTabs([outer], animated: false)
+                foreignTBC.selectedTab = stolen
+                _ = stolen.viewController
+                foreignTBC.loadViewIfNeeded()
+                inner.onChildrenSet = { [weak outer] in
+                    guard let outer, !outer.children.contains(where: { $0 === sibling }) else { return }
+                    outer.children.append(sibling)
+                }
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            let outerIDs = outer.children.map(\.identifier)
+            XCTAssertTrue(outerIDs.contains("foreign.inner"), "inner group must remain (\(outerIDs))")
+            XCTAssertTrue(outerIDs.contains("foreign.sibling"),
+                          "sibling appended to outer UITabGroup during inner prune must survive (\(outerIDs))")
+            XCTAssertFalse(inner.children.map(\.identifier).contains("foreign.stolen"))
+            finishSession(session, stub: stub)
+        }
     }
 
     func testDrawnTabContainerMountSelectedRechecksSelectionAndReparentingInViewDidLoad() throws {
@@ -1249,7 +1360,9 @@ private final class DisappearReenteringController: UIViewController {
     var didAppear = 0
     var willDisappear = 0
     var didDisappear = 0
+    var onDidAppear: (() -> Void)?
     var onWillDisappear: (() -> Void)?
+    var onDidDisappear: (() -> Void)?
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -1258,6 +1371,9 @@ private final class DisappearReenteringController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         didAppear += 1
+        let callback = onDidAppear
+        onDidAppear = nil
+        callback?()
     }
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
@@ -1269,17 +1385,47 @@ private final class DisappearReenteringController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         didDisappear += 1
+        let callback = onDidDisappear
+        onDidDisappear = nil
+        callback?()
+    }
+}
+
+@available(iOS 18.0, *)
+private final class TabAppendingForeignDelegate: NSObject, UITabBarControllerDelegate {
+    var tabToAppend: UITab?
+    var armed = false
+    init(tabToAppend: UITab) { self.tabToAppend = tabToAppend }
+    func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
+        guard armed, let extra = tabToAppend, selectedTab.identifier != "foreign.stolen" else { return }
+        tabToAppend = nil
+        tabBarController.setTabs(tabBarController.tabs + [extra], animated: false)
     }
 }
 
 @available(iOS 18.0, *)
 private final class DelegateMutatingForeignTabBarController: UITabBarController {
-    var appendOnSetTabs: UITab?
+    var appendAndSelectOnPlaceholder: UITab?
+
     override func setTabs(_ tabs: [UITab], animated: Bool) {
         super.setTabs(tabs, animated: animated)
-        if let extra = appendOnSetTabs, !tabs.contains(where: { $0.identifier == "foreign.stolen" }) {
-            appendOnSetTabs = nil
-            super.setTabs(tabs + [extra], animated: false)
+        if let appTab = appendAndSelectOnPlaceholder,
+           tabs.count == 1, tabs[0].identifier == "exact.handoff" {
+            appendAndSelectOnPlaceholder = nil
+            super.setTabs(tabs + [appTab], animated: false)
+            super.selectedTab = appTab
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private final class CallbackMutatingTabGroup: UITabGroup {
+    var onChildrenSet: (() -> Void)?
+    override var children: [UITab] {
+        didSet {
+            let callback = onChildrenSet
+            onChildrenSet = nil
+            callback?()
         }
     }
 }

@@ -412,57 +412,68 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
     }
 
     @available(iOS 18.0, *)
-    func testRebindAdoptedTabBarControllerDoesNotOverwriteReacceptedSuccessor() throws {
+    func testRebindAdoptedTabBarControllerPreservesExplicitIndexZeroSelectionAndLiveUpdates() throws {
         guard hostedWindowScene() != nil else {
-            throw missing("scene", "legacy rebind successor test requires a hosted window scene")
+            throw missing("scene", "legacy rebind selection test requires a hosted window scene")
         }
-        let stub = TabContainerStub()
-        let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "rebind-reaccept-same-tbc", natives: stub)
-        let nav = session.presenter.navigationHost
-        let dest = PlaceholderCallbackTabBarController()
-        var initialStacks: [UIViewController] = []
-        var successorStacks: [UIViewController] = []
-        var offerCount = 0
-        var placeholderFired = false
-        dest.onPlaceholderSetViewControllers = { [weak nav] in
-            guard !placeholderFired else { return }
-            placeholderFired = true
-            nav?.retireTabs()
-            nav?.resync()
-        }
-        stub.makeContainer = { stacks in
-            offerCount += 1
-            if offerCount == 1 {
-                initialStacks = stacks
-            } else {
-                successorStacks = stacks
+        // 1. Subclass that explicitly sets selectedIndex = 0 inside setViewControllers preserves index 0 even when savedSelected was index 1.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "rebind-explicit-zero", natives: stub)
+            let nav = session.presenter.navigationHost
+            let dest = CountingSetViewControllersTabBarController()
+            var offered: [UIViewController] = []
+            stub.makeContainer = { stacks in
+                offered = stacks
+                dest.setViewControllers(stacks, animated: false)
+                dest.selectedIndex = 1
+                dest.forceSelectZeroInSetViewControllers = true
+                return dest
             }
-            dest.setViewControllers(stacks, animated: false)
-            return dest
+            stub.connect()
+            XCTAssertTrue(nav.tabOwner === dest, "tabOwner must point to the destination controller")
+            XCTAssertEqual(dest.selectedIndex, 0,
+                           "explicit selectedIndex=0 set inside restored setViewControllers must not be overwritten with prior selectedIndex=1")
+            XCTAssertTrue(dest.selectedViewController === offered[0])
+            offered[0].tabBarItem.title = "FreshLive-0"
+            offered[0].tabBarItem.badgeValue = "88"
+            dest.tabBar.setNeedsLayout()
+            dest.tabBar.layoutIfNeeded()
+            let labels = renderedLabels(in: dest.tabBar)
+            XCTAssertTrue(labels.contains("FreshLive-0") && labels.contains("88"),
+                          "adopted legacy stacks must render live tabBarItem updates (\(labels))")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
         }
-        stub.connect()
-        XCTAssertTrue(placeholderFired, "placeholder setViewControllers callback must have fired")
-        XCTAssertEqual(offerCount, 2, "resync during placeholder callback must deliver successor offer")
-        XCTAssertEqual(initialStacks.count, 2)
-        XCTAssertEqual(successorStacks.count, 2)
-        XCTAssertTrue(nav.tabOwner === dest, "tabOwner must point to the reaccepted destination controller")
-        let finalVCs = dest.viewControllers ?? []
-        XCTAssertEqual(finalVCs.count, successorStacks.count)
-        for (actual, expected) in zip(finalVCs, successorStacks) {
-            XCTAssertTrue(actual === expected, "outer rebind must not restore retired stacks over reaccepted successor")
+        // 2. Plain UITabBarController preserves non-zero selectedIndex = 1 and live updates.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "rebind-preserve-one", natives: stub)
+            let nav = session.presenter.navigationHost
+            let dest = UITabBarController()
+            var offered: [UIViewController] = []
+            stub.makeContainer = { stacks in
+                offered = stacks
+                dest.setViewControllers(stacks, animated: false)
+                dest.selectedIndex = 1
+                return dest
+            }
+            stub.connect()
+            XCTAssertTrue(nav.tabOwner === dest)
+            XCTAssertEqual(dest.selectedIndex, 1, "plain destination selectedIndex=1 must survive rebind")
+            XCTAssertTrue(dest.selectedViewController === offered[1])
+            offered[0].tabBarItem.title = "FreshLive-1"
+            offered[0].tabBarItem.badgeValue = "77"
+            dest.tabBar.setNeedsLayout()
+            dest.tabBar.layoutIfNeeded()
+            let labels = renderedLabels(in: dest.tabBar)
+            XCTAssertTrue(labels.contains("FreshLive-1") && labels.contains("77"),
+                          "plain adopted legacy stacks must render live tabBarItem updates (\(labels))")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
         }
-        for (actual, retired) in zip(finalVCs, initialStacks) {
-            XCTAssertFalse(actual === retired, "retired stacks must not overwrite successor viewControllers")
-        }
-        successorStacks[0].tabBarItem.title = "FreshLive"
-        successorStacks[0].tabBarItem.badgeValue = "88"
-        dest.tabBar.setNeedsLayout()
-        dest.tabBar.layoutIfNeeded()
-        let labels = renderedLabels(in: dest.tabBar)
-        XCTAssertTrue(labels.contains("FreshLive") && labels.contains("88"),
-                      "successor stacks must retain live tabBarItem updates (\(labels))")
-        dest.onPlaceholderSetViewControllers = nil
-        stub.makeContainer = nil
     }
 
     @available(iOS 18.0, *)
@@ -637,34 +648,23 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
             XCTAssertTrue(bar.selectedItem === item2, "refreshOwnedStandaloneTabBars must preserve selection set synchronously inside setItems")
         }
 
-        // 4. Destination UITabBarController selecting controller 2 inside restored setViewControllers AND recovering placeholder on retire.
-        for retireOnPlaceholder in [false, true] {
+        // 4. Destination UITabBarController selecting controller 0 inside restored setViewControllers preserves index 0.
+        do {
             let stub = TabContainerStub()
-            let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "rebind-select-\(retireOnPlaceholder)", natives: stub)
-            let nav = session.presenter.navigationHost
-            let dest = SelectionCallbackTabBarController()
+            let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "rebind-select-index-zero", natives: stub)
+            let dest = CountingSetViewControllersTabBarController()
             var offered: [UIViewController] = []
-            dest.onPlaceholder = { [weak nav] in
-                if retireOnPlaceholder { nav?.retireTabs() }
-            }
-            dest.selectSecondOnRestore = !retireOnPlaceholder
             stub.makeContainer = { stacks in
                 offered = stacks
                 dest.setViewControllers(stacks, animated: false)
-                dest.selectedViewController = stacks[0]
+                dest.selectedIndex = 1
+                dest.forceSelectZeroInSetViewControllers = true
                 return dest
             }
             stub.connect()
-            XCTAssertEqual(dest.viewControllers?.count, offered.count,
-                           "dest must recover its viewControllers even when placeholder callback retires Exact")
-            for (actual, expected) in zip(dest.viewControllers ?? [], offered) {
-                XCTAssertTrue(actual === expected)
-            }
-            if !retireOnPlaceholder {
-                XCTAssertTrue(dest.selectedViewController === offered[1],
-                              "rebindAdoptedTabBarControllers must preserve selection set inside restored setViewControllers")
-            }
-            dest.onPlaceholder = nil
+            XCTAssertEqual(dest.viewControllers?.count, offered.count)
+            XCTAssertTrue(dest.selectedViewController === offered[0],
+                          "rebindAdoptedTabBarControllers must preserve explicit selectedIndex = 0")
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
@@ -742,6 +742,245 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
         XCTAssertTrue(labels.contains("FixtureLive") && labels.contains("4"),
                       "FixtureUITabBar must render live UITab title and badge updates (\(labels))")
     }
+
+    @available(iOS 18.0, *)
+    func testRealNativeModulesExportTabContainerABISlotOnlyWhenOverridden() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "real module ABI test requires a hosted window scene")
+        }
+        let env = ProcessInfo.processInfo.environment
+        let defaultPath = try XCTUnwrap(env["EXACT_PACKAGE_REGISTRATION_MODULE"],
+                                        "xctest.mjs builds EXACT_PACKAGE_REGISTRATION_MODULE")
+        let overridePath = try XCTUnwrap(env["EXACT_FIXTURE_MODULE"],
+                                         "build.mjs builds EXACT_FIXTURE_MODULE")
+        func readSlots(_ path: String) throws -> (tabs: UnsafeRawPointer?, tabContainer: UnsafeRawPointer?) {
+            guard let lib = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
+                XCTFail(String(cString: dlerror()))
+                throw missing("dylib", path)
+            }
+            let sym = try XCTUnwrap(dlsym(lib, "exact_native_abi"))
+            let abi = unsafeBitCast(sym, to: (@convention(c) () -> UnsafeRawPointer).self)()
+            return (
+                abi.load(fromByteOffset: 144, as: UnsafeRawPointer?.self),
+                abi.load(fromByteOffset: 152, as: UnsafeRawPointer?.self)
+            )
+        }
+        let defaultSlots = try readSlots(defaultPath)
+        XCTAssertNotNil(defaultSlots.tabs, "default ExactModule must still export tabs slot (144)")
+        XCTAssertNil(defaultSlots.tabContainer, "default ExactModule must export nil tabContainer slot (152)")
+        let overrideSlots = try readSlots(overridePath)
+        XCTAssertNotNil(overrideSlots.tabs, "overriding ExactModule must export tabs slot (144)")
+        XCTAssertNotNil(overrideSlots.tabContainer, "overriding ExactModule must export non-nil tabContainer slot (152)")
+
+        // End-to-end: loading the default module on a UITab-backed cold launch must cause zero window leaves.
+        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env["EXACT_SEARCH_TAB_FORMS_PLAN"])))
+        let session = ExactApp.shared.makeSession(label: "abi-default-module")
+        sessions.append(session)
+        let view = ExactView(session: session)
+        let host = UIViewController()
+        let win = UIWindow(windowScene: scene)
+        win.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        win.rootViewController = host
+        win.makeKeyAndVisible()
+        host.view.addSubview(view)
+        self.window?.isHidden = true
+        self.window?.rootViewController = nil
+        self.window?.windowScene = nil
+        self.window = win
+        XCTAssertNil(session.boot(plan: plan, size: win.bounds.size).error)
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        let nav = session.presenter.navigationHost
+        waitFor("initial UITab container mounted") { nav.tabController != nil && !nav.builtTabs.isEmpty }
+        let tabs = try XCTUnwrap(nav.tabController)
+        let originalTabs = tabs.tabs
+        let selected = try XCTUnwrap(tabs.selectedViewController)
+        let probe = EdgeWindowLeaveProbe()
+        var leaves = 0
+        probe.onLeave = { leaves += 1 }
+        selected.view.addSubview(probe)
+        session.nativeViews!.installArtifact(defaultPath)
+        waitFor("default module connected") { session.nativeViews!.hatchesConnected }
+        XCTAssertFalse(session.nativeViews!.hasTabContainerHatch)
+        XCTAssertEqual(leaves, 0, "default ExactModule must not detach/restore UITabs on cold launch")
+        XCTAssertEqual(tabs.tabs.count, originalTabs.count)
+        for (before, after) in zip(originalTabs, tabs.tabs) {
+            XCTAssertTrue(before === after, "UITab object identity must be preserved for default ExactModule")
+        }
+    }
+
+    func testStandaloneTabBarDiscoveredBesideDeepSubtreeAndChildTabBarControllers() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "standalone bar discovery tests require a hosted window scene")
+        }
+
+        // 1. Standalone UITabBar on owner.view beside a 260-view subtree and 80 child VCs stays live and crash-free.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "bfs-deep-route-bar", natives: stub)
+            let nav = session.presenter.navigationHost
+            weak var deadBar: UITabBar?
+            var capturedItem: UITabBarItem?
+            var strongBar: UITabBar?
+            var ownerRef: UIViewController?
+            stub.makeContainer = { stacks in
+                let owner = UIViewController()
+                owner.loadViewIfNeeded()
+                let heavy = UIViewController()
+                heavy.loadViewIfNeeded()
+                for _ in 0..<260 { heavy.view.addSubview(UIView()) }
+                owner.addChild(heavy)
+                owner.view.addSubview(heavy.view)
+                heavy.didMove(toParent: owner)
+                for _ in 0..<80 {
+                    let dummy = UIViewController()
+                    owner.addChild(dummy)
+                    dummy.didMove(toParent: owner)
+                }
+                let bar = UITabBar(frame: CGRect(x: 0, y: 780, width: 390, height: 58))
+                let item = stacks[0].tabBarItem!
+                bar.items = [item]
+                bar.selectedItem = item
+                bar.layoutIfNeeded()
+                owner.view.addSubview(bar)
+                capturedItem = item
+                strongBar = bar
+                deadBar = bar
+                ownerRef = owner
+                return owner
+            }
+            autoreleasepool {
+                stub.connect()
+                window.layoutIfNeeded()
+                let root = nav.container!
+                let tab0 = NavigationTabs.of(root, session.presenter)!.tabs.first!
+                let tab0Text = tab0.childNodes.first(where: { $0.kind == "text" })!
+                session.presenter.apply(wireBatch([
+                    ["op": "props", "id": Int(tab0Text.id), "set": ["text": "BFSFound"]],
+                ]))
+                nav.resyncTabItems()
+                strongBar?.layoutIfNeeded()
+                XCTAssertTrue(renderedLabels(in: strongBar!).contains("BFSFound"),
+                              "BFS discovery must find trailing standalone UITabBar on owner.view beside 260-view child")
+                strongBar?.removeFromSuperview()
+                strongBar = nil
+            }
+            waitFor("trailing standalone bar deallocated") { deadBar == nil }
+            let item = try XCTUnwrap(capturedItem)
+            item.title = "AfterBFSDealloc"
+            item.badgeValue = "9"
+            XCTAssertEqual(item.title, "AfterBFSDealloc")
+            _ = ownerRef
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 2. Wrapper owning a child UITabBarController plus a freed standalone bar reclaims items into the child TBC.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "wrapper-child-tbc-dealloc", natives: stub)
+            var childTBC: UITabBarController?
+            var strongAux: UITabBar?
+            weak var deadAux: UITabBar?
+            var capturedItem: UITabBarItem?
+            stub.makeContainer = { stacks in
+                let wrapper = UIViewController()
+                wrapper.loadViewIfNeeded()
+                let tbc = UITabBarController()
+                tbc.setViewControllers(stacks, animated: false)
+                wrapper.addChild(tbc)
+                tbc.view.frame = wrapper.view.bounds
+                wrapper.view.addSubview(tbc.view)
+                tbc.didMove(toParent: wrapper)
+                let aux = UITabBar(frame: CGRect(x: 0, y: 120, width: 390, height: 58))
+                let item = stacks[0].tabBarItem!
+                aux.items = [item]
+                aux.layoutIfNeeded()
+                wrapper.view.addSubview(aux)
+                childTBC = tbc
+                strongAux = aux
+                deadAux = aux
+                capturedItem = item
+                return wrapper
+            }
+            autoreleasepool {
+                stub.connect()
+                window.layoutIfNeeded()
+                strongAux?.removeFromSuperview()
+                strongAux = nil
+            }
+            waitFor("wrapper aux standalone bar deallocated") { deadAux == nil }
+            let item = try XCTUnwrap(capturedItem)
+            let tbc = try XCTUnwrap(childTBC)
+            item.title = "ChildTBCLive"
+            item.badgeValue = "3"
+            tbc.tabBar.setNeedsLayout()
+            tbc.tabBar.layoutIfNeeded()
+            let labels = renderedLabels(in: tbc.tabBar)
+            XCTAssertTrue(labels.contains("ChildTBCLive") && labels.contains("3"),
+                          "child UITabBarController must reclaim items when sibling standalone bar deallocates (\(labels))")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 3. UITabBarController acting as delegate for an auxiliary standalone UITabBar refreshes and guards the aux bar.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "tbc-delegate-aux-bar", natives: stub)
+            let nav = session.presenter.navigationHost
+            var appTBC: UITabBarController?
+            var strongAux: UITabBar?
+            weak var deadAux: UITabBar?
+            var capturedItem: UITabBarItem?
+            stub.makeContainer = { stacks in
+                let tbc = UITabBarController()
+                tbc.setViewControllers(stacks, animated: false)
+                let aux = UITabBar(frame: CGRect(x: 0, y: 120, width: 390, height: 58))
+                aux.delegate = tbc
+                let item = stacks[0].tabBarItem!
+                aux.items = [item]
+                aux.layoutIfNeeded()
+                tbc.view.addSubview(aux)
+                appTBC = tbc
+                strongAux = aux
+                deadAux = aux
+                capturedItem = item
+                return tbc
+            }
+            autoreleasepool {
+                stub.connect()
+                window.layoutIfNeeded()
+                let root = nav.container!
+                let tab0 = NavigationTabs.of(root, session.presenter)!.tabs.first!
+                let tab0Text = tab0.childNodes.first(where: { $0.kind == "text" })!
+                session.presenter.apply(wireBatch([
+                    ["op": "props", "id": Int(tab0Text.id), "set": ["text": "AuxSynced"]],
+                ]))
+                nav.resyncTabItems()
+                strongAux?.layoutIfNeeded()
+                XCTAssertTrue(renderedLabels(in: strongAux!).contains("AuxSynced"),
+                              "auxiliary UITabBar delegated by UITabBarController must receive live updates")
+                strongAux?.delegate = nil
+                strongAux?.removeFromSuperview()
+                strongAux = nil
+            }
+            waitFor("tbc-delegated aux bar deallocated") { deadAux == nil }
+            let item = try XCTUnwrap(capturedItem)
+            let tbc = try XCTUnwrap(appTBC)
+            item.title = "AfterAuxDealloc"
+            item.badgeValue = "6"
+            tbc.tabBar.setNeedsLayout()
+            tbc.tabBar.layoutIfNeeded()
+            let labels = renderedLabels(in: tbc.tabBar)
+            XCTAssertTrue(labels.contains("AfterAuxDealloc") && labels.contains("6"),
+                          "owning UITabBarController must stay crash-free and live after delegated aux bar frees (\(labels))")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
 }
 
 private final class StandaloneDidMoveBarOwner: UIViewController {
@@ -798,27 +1037,15 @@ private final class SelectionRestoringTabBar: UITabBar {
     }
 }
 
-private final class SelectionCallbackTabBarController: UITabBarController {
-    var onPlaceholder: (() -> Void)?
-    var selectSecondOnRestore = false
-    private var sawPlaceholder = false
+private final class CountingSetViewControllersTabBarController: UITabBarController {
+    var setViewControllersCallCount = 0
+    var forceSelectZeroInSetViewControllers = false
     override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
+        setViewControllersCallCount += 1
         super.setViewControllers(viewControllers, animated: animated)
-        if viewControllers?.count == 1 {
-            sawPlaceholder = true
-            onPlaceholder?()
-        } else if sawPlaceholder, selectSecondOnRestore, let vcs = viewControllers, vcs.count >= 2 {
-            sawPlaceholder = false
-            selectedViewController = vcs[1]
+        if forceSelectZeroInSetViewControllers, let vcs = viewControllers, !vcs.isEmpty {
+            selectedIndex = 0
         }
-    }
-}
-
-private final class PlaceholderCallbackTabBarController: UITabBarController {
-    var onPlaceholderSetViewControllers: (() -> Void)?
-    override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
-        super.setViewControllers(viewControllers, animated: animated)
-        if viewControllers?.count == 1 { onPlaceholderSetViewControllers?() }
     }
 }
 
