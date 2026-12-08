@@ -658,7 +658,22 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         if let tabs = p.tabs {
             for (index, panel) in tabs.panels.enumerated() {
                 if let tab = tabStacks[panel.id] as? PendingTab, tab.children.isEmpty, !p.wanted[index].isEmpty {
-                    tab.install(makeTabStack(panel.id, base(p.wanted[index]), navigation: tab.navigation))
+                    let gen = tabHandoff.generation
+                    let made = makeTabStack(panel.id, base(p.wanted[index]), navigation: tab.navigation)
+                    guard tabHandoff.generation == gen, tabStacks[panel.id] === tab else {
+                        if let nav = made as? UINavigationController {
+                            release(nav)
+                        } else if let columns = tabSplits[panel.id], columns.controller === made {
+                            tabSplits.removeValue(forKey: panel.id)
+                            columns.empty.releasePlaceholder()
+                            release(columns.list)
+                            release(columns.detail)
+                        } else {
+                            (made as? PlainTab)?.show(nil)
+                        }
+                        break
+                    }
+                    tab.install(made)
                 }
             }
             let nextSplit = tabSplits[tabs.panels[p.at].id]

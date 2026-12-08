@@ -206,7 +206,11 @@ extension NavigationHost {
         guard navigation else {
             let plain = PlainTab()
             plain.host = self
-            setRoutes(routes, in: plain)
+            if !routes.isEmpty {
+                prepareRoutes(routes, in: plain)
+                guard tabHandoff.generation == gen else { return plain }
+                plain.show(routes.first)
+            }
             return plain
         }
         let nav = makeNavigation(first: routes.first?.node, lazy: routes.isEmpty)

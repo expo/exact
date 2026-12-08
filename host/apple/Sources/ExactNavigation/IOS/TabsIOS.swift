@@ -261,7 +261,18 @@ extension NavigationHost {
         let wasInMoreList: Bool
         let preAskRouterTab: Int
         let preAskTabItems: [String]
+        weak var firstResponder: UIView?
         let builtState: BuiltTabsState?
+    }
+
+    private static func findFirstResponder(in root: UIView?) -> UIView? {
+        guard let root else { return nil }
+        var views = [root]
+        while let view = views.popLast() {
+            if view.isFirstResponder { return view }
+            views += view.subviews
+        }
+        return nil
     }
 
     /// Swap in a disposable placeholder `UITab` before calling `setTabs([])`. Measured on iOS 27.2:
@@ -760,7 +771,9 @@ extension NavigationHost {
     /// `setTabs(...)` synchronously with the offered stacks does not hit UIKit's
     /// "UIViewController cannot be shared between multiple UITab" exception. Because `hasTabHatches`
     /// reflects the linked `(tabs, tabContainer)` hook pair, a module that registers tab hooks and
-    /// declines `tabContainer` still undergoes this detach/restore cycle once at cold launch.
+    /// declines `tabContainer` still undergoes this detach/restore cycle once at cold launch
+    /// (temporarily moving the selected stack out of the window while swapping in the placeholder;
+    /// `restoreBuiltTabs` restores first responder afterwards).
     func detachBuiltTabsForHandoff(_ container: UITabBarController) -> BuiltTabsState? {
         guard #available(iOS 18.0, tvOS 18.0, *), !builtTabs.isEmpty else { return nil }
         // Drain Exact's `UITab` instances inside one pool so UIKit releases each stack's
@@ -823,6 +836,7 @@ extension NavigationHost {
             if snapshots.indices.contains(index), let reused = snapshots[index].existing,
                reused.parent == nil,
                reused.tabBarController == nil || reused.tabBarController === container,
+               reused.viewController === nav,
                nav.tab == nil || nav.tab === reused {
                 // Keep live app mutations made on a retained `UITab` during the offer rather than overwriting them.
                 made.append(reused)
@@ -858,7 +872,8 @@ extension NavigationHost {
         let restoredItems = tabs.panels.compactMap { tabStacks[$0.id]?.tabBarItem }
         let byID = Dictionary(made.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = state.displayOrder.compactMap { byID[$0] }
-        let finalTabs = ordered.count == made.count ? ordered : made
+        let finalTabs = byID.count == made.count && ordered.count == made.count
+            && Set(ordered.map(ObjectIdentifier.init)).count == made.count ? ordered : made
         let changedFaceIndices = tabItems.indices.filter {
             !snapshot.preAskTabItems.indices.contains($0) || snapshot.preAskTabItems[$0] != tabItems[$0]
         }
@@ -894,6 +909,11 @@ extension NavigationHost {
             container.viewIfLoaded?.layoutIfNeeded()
         }
         guard tabHandoff.generation == expectedGen, tabController === container else { return }
+        if let responder = snapshot.firstResponder, !responder.isFirstResponder,
+           responder.window != nil, responder.canBecomeFirstResponder,
+           responder.isDescendant(of: container.view) {
+            responder.becomeFirstResponder()
+        }
         #if os(iOS)
         refollowTabBarWish()
         if !builtTabs.isEmpty { followSearchTab() }
@@ -1035,6 +1055,7 @@ extension NavigationHost {
             let wasInMoreList = more != nil && selected === more
             let preAskRouterTab = routerTab
             let preAskTabItems = tabItems
+            let firstResponder = hasBuiltTabs ? Self.findFirstResponder(in: selected?.viewIfLoaded) : nil
             let builtState = detachBuiltTabsForHandoff(initialContainer)
             return DeclinedTabSnapshot(
                 viewControllers: legacyOrder,
@@ -1045,6 +1066,7 @@ extension NavigationHost {
                 wasInMoreList: wasInMoreList,
                 preAskRouterTab: preAskRouterTab,
                 preAskTabItems: preAskTabItems,
+                firstResponder: firstResponder,
                 builtState: builtState
             )
         }

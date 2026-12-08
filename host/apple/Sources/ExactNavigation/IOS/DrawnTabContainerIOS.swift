@@ -149,10 +149,13 @@ extension NavigationHost {
               let root = self.container, let tabs = NavigationTabs.of(root, presenter),
               let parent = retiring.parent else { return nil }
         let installGen = tabHandoff.generation
+        var priorItems = tabPanels.compactMap { tabStacks[$0]?.tabBarItem }
+        tabHandoff.priorItems = priorItems
         tabContainerAsked = true
         releaseRowStacks()
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
             siblings.rowStacksHeld = false
+            tabHandoff.priorItems = []
             return nil
         }
         let offeredSelected = routerTab
@@ -163,6 +166,7 @@ extension NavigationHost {
         }
         guard let owned else {
             siblings.rowStacksHeld = false
+            tabHandoff.priorItems = []
             guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
             var navs = tabPanels.compactMap { tabStacks[$0] }
             let hadStolen = detachStolenStacks(navs, in: retiring)
@@ -201,17 +205,19 @@ extension NavigationHost {
             }
             return nil
         }
-        let priorItems = tabPanels.compactMap { tabStacks[$0]?.tabBarItem }
         tabHandoff.pendingAppContainer = true
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
             abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
             return nil
         }
+        Self.mergeTabBarItems(tabPanels.compactMap { tabStacks[$0]?.tabBarItem }, into: &priorItems)
+        tabHandoff.priorItems = priorItems
         detachFromParent(retiring)
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
             abortTabContainerHandoff(natives, discarding: owned, items: priorItems)
             return nil
         }
+        tabHandoff.priorItems = []
         tabOwner = owned
         tabHandoff.pendingAppContainer = false
         let term = tabOwnerTerm

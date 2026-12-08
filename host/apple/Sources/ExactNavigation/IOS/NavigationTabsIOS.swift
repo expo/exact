@@ -160,6 +160,9 @@ extension NavigationHost {
         primaryNavigation = split?.list ?? (navs[p.at] as? UINavigationController)
         ApplyProfile.time("nav.tabs.items") { syncItems(tabs) }
         let deferredAsk = tabHandoff.asking
+        let askedTabContainer = !deferredAsk
+            && presenter.session?.natives.hatchesConnected == true
+            && presenter.session?.natives.hasTabHatches == true
         let offeredSelected = p.at
         var owned: UIViewController?
         if !deferredAsk {
@@ -180,7 +183,7 @@ extension NavigationHost {
             return
         }
         var unpinnedWarmNavs: [UINavigationController] = []
-        if owned == nil, !deferredAsk, presenter.session?.natives.hatchesConnected == true {
+        if owned == nil, askedTabContainer {
             for nav in navs where nav.parent != nil || nav.viewIfLoaded?.superview != nil {
                 detachFromParent(nav)
                 guard tabHandoff.generation == installGen else { return }
@@ -214,7 +217,7 @@ extension NavigationHost {
         tablistAppearanceNone = authored
         let holder: UIViewController = ApplyProfile.time("nav.tabs.container") { owned ?? {
             if authored && navs.count > 5 {
-                if !deferredAsk, presenter.session?.natives.hatchesConnected == true {
+                if askedTabContainer {
                     Self.rebindRetiredTabBarItems(navs.compactMap(\.tabBarItem))
                 }
                 let drawn = DrawnTabContainer()
@@ -231,7 +234,7 @@ extension NavigationHost {
                     container.selectedIndex = p.at
                 }
             }
-            if !deferredAsk, presenter.session?.natives.hatchesConnected == true {
+            if askedTabContainer {
                 Self.withReboundTabBarItems(navs.compactMap(\.tabBarItem), installInContainer)
             } else {
                 installInContainer()
@@ -1260,6 +1263,7 @@ extension NavigationHost {
             detachFromParent(holder)
         }
         if let holder = retiringOwner, holder !== retiringTabController {
+            // Re-scan after event 1 / event 3 / detach callbacks to catch any UITabBar added there.
             Self.protectTabBarItems(retiringItems, in: holder)
         }
     }

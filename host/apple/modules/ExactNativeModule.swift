@@ -1246,7 +1246,7 @@ private let moduleTabs: @convention(c) (UnsafeMutableRawPointer?, UInt32, Unsafe
 /// `tab_container(module, json, len, controllers, count) → controller`: the
 /// tabs (`{"names": […], "nodes": […], "selected": i}`) and their controllers
 /// (`ExactTab.controller`); a container the app owns, retained once for the
-/// host, or nil.
+/// host, or nil (retiring declined, superseded, or stale contents at once).
 private let moduleTabContainer: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, UInt32, UnsafePointer<UnsafeMutableRawPointer?>?, UInt32) -> UnsafeMutableRawPointer? = { raw, json, length, controllers, count in
     #if os(iOS) || os(tvOS)
     guard let m = module(raw), let hatches = m.hatches, let json,

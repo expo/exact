@@ -113,21 +113,25 @@ extension NavigationHost {
     /// Rebind `items` onto a fresh plain `UITabBar`, clear it, and anchor it to `items` so
     /// externally still-live items remain crash-free after their previous bar deallocates.
     static func rebindRetiredTabBarItems(_ items: [UITabBarItem]) {
-        guard !items.isEmpty else { return }
+        var unique: [UITabBarItem] = []
+        mergeTabBarItems(items, into: &unique)
+        guard !unique.isEmpty else { return }
         let rebind = UITabBar()
-        rebind.items = items
+        rebind.items = unique
         rebind.layoutIfNeeded()
-        anchorRetiredTabBar(rebind, to: items, replacing: true)
+        anchorRetiredTabBar(rebind, to: unique, replacing: true)
     }
 
     /// Rebind still-live `items` after a guarded `UITabBar` deallocates, skipping any item currently
     /// mounted in another live `UITabBar` in an active window (and laying out that bar so the item's
     /// bar reference points to it rather than the deallocated bar).
     static func rebindUnmountedRetiredTabBarItems(_ items: [UITabBarItem]) {
-        guard !items.isEmpty else { return }
-        let targetIDs = Set(items.map(ObjectIdentifier.init))
+        var unique: [UITabBarItem] = []
+        mergeTabBarItems(items, into: &unique)
+        guard !unique.isEmpty else { return }
+        let targetIDs = Set(unique.map(ObjectIdentifier.init))
         var mounted = Set<ObjectIdentifier>()
-        for scene in UIApplication.shared.connectedScenes {
+        outer: for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows {
                 var views: [UIView] = [window]
@@ -139,15 +143,18 @@ extension NavigationHost {
                             hit = true
                         }
                         if hit {
-                            bar.setNeedsLayout()
-                            bar.layoutIfNeeded()
+                            UIView.performWithoutAnimation {
+                                bar.setNeedsLayout()
+                                bar.layoutIfNeeded()
+                            }
+                            if mounted.count == targetIDs.count { break outer }
                         }
                     }
                     views += view.subviews
                 }
             }
         }
-        let unmounted = items.filter { !mounted.contains(ObjectIdentifier($0)) }
+        let unmounted = unique.filter { !mounted.contains(ObjectIdentifier($0)) }
         rebindRetiredTabBarItems(unmounted)
     }
 
@@ -158,11 +165,13 @@ extension NavigationHost {
         let items = navs.compactMap(\.tabBarItem)
         guard !items.isEmpty else { return }
         withReboundTabBarItems(items) {
-            let saved = navs.map(\.tabBarItem)
-            for nav in navs { nav.tabBarItem = UITabBarItem() }
-            container.tabBar.layoutIfNeeded()
-            for (nav, item) in zip(navs, saved) { nav.tabBarItem = item }
-            container.tabBar.layoutIfNeeded()
+            UIView.performWithoutAnimation {
+                let saved = navs.map(\.tabBarItem)
+                for nav in navs { nav.tabBarItem = UITabBarItem() }
+                container.tabBar.layoutIfNeeded()
+                for (nav, item) in zip(navs, saved) { nav.tabBarItem = item }
+                container.tabBar.layoutIfNeeded()
+            }
         }
     }
 
