@@ -110,12 +110,14 @@ test or drive to investigate; it does not add another blocking check.
     commits (LLP 1016.000 D5), so for state a protocol reaches later (a socket's
     READY after its HELLO) use `clock until state <path> == <literal> within <ms>`.
     The clock stays frozen while it polls `state` on real time, and a miss
-    names the last value. `clock data` (and the test runner's wait before the
-    first step) lands replies and fires answer timers due at the current virtual
-    time (such as `setTimeout(fn, 0)`) without moving the clock; later timers
-    and authored tasks remain pending. `clock settle` can advance to an
-    `after(1, …)` task even when it was armed at mount and no motion is running.
-    Use `clock +N` to advance to a timer's due time directly.
+    names the last value. On the web JS host, `clock data` (and the test
+    runner's wait before the first step) lands replies and fires answer timers
+    due at the current virtual time (such as `setTimeout(fn, 0)`) without moving
+    the clock; later timers and authored tasks remain pending. The wasm, painted
+    and Apple hosts still land data without firing due answer timers (follow-up
+    to #3709). `clock settle` can advance to an `after(1, …)` task even when it
+    was armed at mount and no motion is running. Use `clock +N` to advance to a
+    timer's due time directly.
 - **Poll only when nothing notifies, and poll cheaply.** Every 50–100 ms, with a
   limit of tens of seconds that only stops hanging tests. A shorter interval can
   be considered for state that is cheap to read in the test's own process, when

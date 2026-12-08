@@ -679,7 +679,9 @@ export async function open({
           r.diagnostic =
             r.reason === 'data'
               ? "clock data gave up on the data module's activation at its bound (20 s); logs say why"
-              : 'clock data gave up on requests still in flight at its bound (20 s); state shows them under pending';
+              : r.reason === 'timers'
+                ? 'clock data stopped firing due answer timers at its loop bound (4096 firings); an answer or tool kept arming due timers'
+                : 'clock data gave up on requests still in flight at its bound (20 s); state shows them under pending';
         if (r.settled !== false) {
           const st = await s.state();
           const soon = await nextCommitTasks({ state: async () => st }, r.clock);

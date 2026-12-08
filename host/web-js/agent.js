@@ -565,15 +565,22 @@ export function install(exact, { passive = false } = {}) {
             dueData = () => !exact.clock.stopped && exact.clock.timers.some(t => t.data && t.call && t.due <= exact.clock.now);
           let stops = 0;
           for (let round = 0; round < 16; round++) {
-            for (let poll = 5; ;) {
-              while ((busy() || activating()) && performance.now() < end) await new Promise(r => setTimeout(r, poll));
-              if (activating() || busy()) return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
-              if (!dueData()) break;
-              if (stops++ >= 4096 || performance.now() >= end) return { clock: exact.clock.now, settled: false, reason: 'requests' };
-              const before = exact.inflight.n, stopped = exact.advance(exact.clock.now, false, () => exact.inflight.n > before, 'data');
-              seek(false);
-              if (typeof stopped === 'string') return { error: `clock: ${stopped}`, clock: exact.clock.now };
-              poll = stopped ? 1 : 5;
+            for (;;) {
+              if (dueData()) {
+                if (stops++ >= 4096 || performance.now() >= end) {
+                  seek(false);
+                  return { clock: exact.clock.now, settled: false, reason: 'timers' };
+                }
+                const stopped = exact.advance(exact.clock.now, false, () => true, 'data');
+                if (typeof stopped === 'string') { seek(false); return { error: `clock: ${stopped}`, clock: exact.clock.now }; }
+                // Let microtasks from the callback run before deciding whether to poll on wall time.
+                if (!dueData()) for (let i = 0; i < 8 && !dueData(); i++) await Promise.resolve();
+                continue;
+              }
+              if (!busy() && !activating()) break;
+              while ((busy() || activating()) && !dueData() && performance.now() < end) await new Promise(r => setTimeout(r, 5));
+              if (dueData()) continue;
+              if (activating() || busy()) { seek(false); return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' }; }
             }
             const stopped = exact.advance(exact.clock.now, false, undefined, false);
             seek(false);
@@ -582,7 +589,7 @@ export function install(exact, { passive = false } = {}) {
             // A `then` that read a baked resource whose source is not ready leaves it waiting, in no flight (review b5-c 2).
             if (!busy() && !activating() && !dueData()) return { clock: exact.clock.now, settled: true };
           }
-          return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
+          return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : dueData() ? 'timers' : 'requests' };
         }
         if (req.settle) {
           // Settled: no request in flight and no commit pending, within 20 s.

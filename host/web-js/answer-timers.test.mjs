@@ -451,20 +451,40 @@ test("clock.advance with timers = 'data' fires only due answer timers", async ()
     clock.agent = true;
     clock.now = 10;
     const ran = [];
+    const seenNow = [];
     const call = {};
     clock.timers.push(
       { due: 5, once: true, action: () => (ran.push('task'), true) },
       { due: 5, once: true, data: true, action: () => (ran.push('wake'), true) },
-      { due: 10, once: true, data: true, call, action: () => (ran.push('due-now'), true) },
-      { due: 5, once: true, data: true, call, action: () => (ran.push('due-past'), true) },
+      { due: 10, once: true, data: true, call, action: () => (ran.push('due-now'), seenNow.push(clock.now), true) },
+      { due: 5, once: true, data: true, call, action: () => (ran.push('due-past'), seenNow.push(clock.now), true) },
       { due: 11, once: true, data: true, call, action: () => (ran.push('future'), true) },
     );
     expect(advance(clock.now, false, () => ran.length >= 1, 'data')).toBe(true);
     expect(ran).toEqual(['due-past']);
+    expect(seenNow).toEqual([10]);
+    expect(clock.now).toBe(10);
     expect(advance(10, false, undefined, 'data')).toBe(false);
     expect(ran).toEqual(['due-past', 'due-now']);
+    expect(seenNow).toEqual([10, 10]);
     expect(clock.now).toBe(10);
     expect(clock.timers.map(t => t.due)).toEqual([5, 5, 11]);
+
+    // A floored 0 ms delay armed at a fractional clock never rewinds clock.now.
+    clock.now = 10.5;
+    let seenFractional = null;
+    clock.timers.push({ due: Math.floor(clock.now), once: true, data: true, call, action: () => ((seenFractional = clock.now), true) });
+    expect(advance(clock.now, false, () => true, 'data')).toBe(true);
+    expect(seenFractional).toBe(10.5);
+    expect(clock.now).toBe(10.5);
+
+    // A self-rearming data timer with no stop callback is bounded inside a single advance.
+    const spin = () => {
+      clock.timers.push({ due: clock.now, once: true, data: true, call, action: spin });
+      return true;
+    };
+    spin();
+    expect(advance(clock.now, false, undefined, 'data')).toContain('TIMER_FIRE_LIMIT');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -489,11 +509,11 @@ test('held.js counts a held-fetch answer in inflight while its timer callback is
   }
 });
 
-test('agent clock data settles single, chained, and >16 concurrent 0 ms answer timers, leaves later ones pending, and bounds self-rearming loops', async () => {
+test('agent clock data settles single, chained, concurrent, abort-timer, overdue and fractional timers, and bounds resource and tool timer loops', async () => {
   const batchNames = Array.from({ length: 20 }, (_, i) => `b${i}`);
-  const resourceNames = ['single', 'chained', ...batchNames, 'delayed', 'loop'];
+  const resourceNames = ['single', 'chained', ...batchNames, 'abort', 'delayed', 'fractional', 'loop'];
   const source = `import resume from '/async-context.js';
-import { setTimeout } from '/host/web-js/ts-fetch.js';
+import { fetch, setTimeout } from '/host/web-js/ts-fetch.js';
 export const answer = resume(function* (name, args) {
   if (name === 'single') {
     yield new Promise(r => setTimeout(r, 0));
@@ -509,9 +529,25 @@ export const answer = resume(function* (name, args) {
     yield new Promise(r => setTimeout(r, 0));
     return name + '-ok';
   }
+  if (name === 'abort') {
+    const controller = new AbortController();
+    const pending = fetch('/hung', { signal: controller.signal });
+    setTimeout(() => controller.abort(), 0);
+    try {
+      yield pending;
+      return 'fetched';
+    } catch (e) {
+      return e.name;
+    }
+  }
   if (name === 'delayed') {
     yield new Promise(r => setTimeout(r, 100));
     return 'delayed-ok';
+  }
+  if (name === 'fractional') {
+    if (!args[0]) return 'idle';
+    yield new Promise(r => setTimeout(r, 0));
+    return 'fractional-ok';
   }
   if (name === 'loop') {
     if (!args[0]) return 'idle';
@@ -520,20 +556,33 @@ export const answer = resume(function* (name, args) {
     yield new Promise(() => {});
   }
   return '';
-});`;
+});
+export const tools = {
+  spin() {
+    const loop = () => { setTimeout(loop, 0); };
+    loop();
+    return new Promise(() => {});
+  },
+};`;
   const glue = readFileSync(resolve(ROOT, 'host/web-js/ts-data.js'), 'utf8')
     .replace('__APP_TS__', '/source.js').replace('__FETCH_MODULE__', './ts-fetch.js')
     .replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '');
-  const sourceTypes = Object.fromEntries(resourceNames.map(n => [n, [n === 'loop' ? ['b'] : [], 's']]));
+  const sourceTypes = Object.fromEntries(resourceNames.map(n => [n, [n === 'loop' || n === 'fractional' ? ['b'] : [], 's']]));
+  const httpGrant = { version: 1, entries: [[1, 'net.fetch http:', ['fetch-scheme', 'http'], null]], error: null, seal: 'be870290ce2d3076' };
+  let hungRequests = 0;
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === '/') return new Response('<div id="exact-root" data-boot-ms="0"></div><script>globalThis.exact = {};</script>', { headers: { 'content-type': 'text/html' } });
+    if (path === '/hung') {
+      hungRequests++;
+      return new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    }
     const generated = {
       '/source.js': source,
       '/async-context.js': asyncContextHelper,
       '/host/web-js/ts-data.js': glue,
       '/host/web-js/names.js': `export default [[], [], ${JSON.stringify(resourceNames)}]; export const types = [[], [], ${JSON.stringify(resourceNames.map(() => 's'))}], sourceTypes = ${JSON.stringify(sourceTypes)};`,
-      '/host/web-js/admission-data.js': "import { createGrantSet } from './admission.js'; export const tsGrantSet = createGrantSet('');",
+      '/host/web-js/admission-data.js': `import { createGrantSet } from './admission.js'; export const tsGrantSet = createGrantSet(${JSON.stringify(httpGrant)});`,
     }[path];
     if (generated) return new Response(generated, { headers: { 'content-type': 'text/javascript' } });
     const local = resolve(ROOT, '.' + path);
@@ -551,15 +600,18 @@ export const answer = resume(function* (name, args) {
       const { install: installAgent } = await import('/host/web-js/agent.js');
       rt.clock.agent = true;
       installData(rt.data);
+      const runFractional = rt.sig(false);
       const looping = rt.sig(false);
       let readers;
       rt.mount(root => {
         const single = rt.res('single', 'single', () => [], undefined, undefined, 's', 'loading');
         const chained = rt.res('chained', 'chained', () => [], undefined, undefined, 's', 'loading');
         const batch = batchNames.map(n => rt.res(n, n, () => [], undefined, undefined, 's', 'loading'));
+        const abort = rt.res('abort', 'abort', () => [], undefined, undefined, 's', 'loading');
         const delayed = rt.res('delayed', 'delayed', () => [], undefined, undefined, 's', 'loading');
+        const fractional = rt.res('fractional', 'fractional', () => [runFractional()], undefined, undefined, 's', 'loading');
         const loop = rt.res('loop', 'loop', () => [looping()], undefined, undefined, 's', 'loading');
-        readers = [single, chained, ...batch, delayed, loop];
+        readers = [single, chained, ...batch, abort, delayed, fractional, loop];
         rt.hd(root, { headTitle: () => readers.map(r => r()).join(',') });
       });
       Object.assign(globalThis.exact, {
@@ -578,24 +630,79 @@ export const answer = resume(function* (name, args) {
         commit: rt.commit,
       });
       installAgent(globalThis.exact);
+      const tData = performance.now();
       const dataReply = await globalThis.exact.agentSettled({ op: 'clock', data: true });
+      const dataMs = performance.now() - tData;
       const afterData = await globalThis.exact.agentSettled({ op: 'state' });
       const jumpReply = await globalThis.exact.agentSettled({ op: 'clock', to: 100 });
       const afterJump = await globalThis.exact.agentSettled({ op: 'state' });
+
+      // Overdue answer timer and zero-delay timer armed at a fractional clock never rewind clock.now.
+      rt.clock.now = 100.5;
+      let overdueObserved = null, flooredObserved = null;
+      rt.clock.timers.push(
+        {
+          due: 5,
+          once: true,
+          data: true,
+          call: {},
+          action: () => ((overdueObserved = rt.clock.now), true),
+        },
+        {
+          due: Math.floor(rt.clock.now),
+          once: true,
+          data: true,
+          call: {},
+          action: () => ((flooredObserved = rt.clock.now), true),
+        },
+      );
+      rt.commit(() => rt.W(runFractional, true), 'start-fractional');
+      const fractionalReply = await globalThis.exact.agentSettled({ op: 'clock', data: true });
+      const fractionalClock = rt.clock.now;
+      const afterFractional = await globalThis.exact.agentSettled({ op: 'state' });
+
       rt.commit(() => rt.W(looping, true), 'start-loop');
+      const tLoop = performance.now();
       const loopReply = await globalThis.exact.agentSettled({ op: 'clock', data: true });
-      return { dataReply, afterData, jumpReply, afterJump, loopReply };
+      const loopMs = performance.now() - tLoop;
+
+      // Drop the resource loop so only a tools-handler self-rearming timer (no ticket) runs.
+      rt.commit(() => rt.W(looping, false), 'stop-loop');
+      await globalThis.exact.agentSettled({ op: 'clock', data: true });
+      rt.data.tool('spin', {}, rt.Store, 'app');
+      const toolTimersBefore = rt.clock.timers.length;
+      const tTool = performance.now();
+      const toolReply = await globalThis.exact.agentSettled({ op: 'clock', data: true });
+      const toolMs = performance.now() - tTool;
+
+      return {
+        dataReply, dataMs, afterData, jumpReply, afterJump,
+        overdueObserved, flooredObserved, fractionalReply, fractionalClock, afterFractional,
+        loopReply, loopMs, toolTimersBefore, toolReply, toolMs,
+      };
     }, batchNames);
     expect(result.dataReply).toMatchObject({ clock: 0, settled: true });
+    expect(result.dataMs).toBeLessThan(5000);
+    expect(hungRequests).toBe(1);
     expect(result.afterData.resources.single).toBe('single-ok');
     expect(result.afterData.resources.chained).toBe('chained-ok');
     for (const n of batchNames) expect(result.afterData.resources[n]).toBe(`${n}-ok`);
+    expect(result.afterData.resources.abort).toBe('AbortError');
     expect(result.afterData.resources.delayed).toBe('loading');
     expect(result.afterData.pending).toEqual([expect.objectContaining({ name: 'delayed', timer: 100 })]);
     expect(result.jumpReply).toMatchObject({ clock: 100 });
     expect(result.afterJump.resources.delayed).toBe('delayed-ok');
     expect(result.afterJump.pending).toEqual([]);
-    expect(result.loopReply).toMatchObject({ clock: 100, settled: false, reason: 'requests' });
+    expect(result.overdueObserved).toBe(100.5);
+    expect(result.flooredObserved).toBe(100.5);
+    expect(result.fractionalReply).toMatchObject({ clock: 100.5, settled: true });
+    expect(result.fractionalClock).toBe(100.5);
+    expect(result.afterFractional.resources.fractional).toBe('fractional-ok');
+    expect(result.loopReply).toMatchObject({ clock: 100.5, settled: false, reason: 'timers' });
+    expect(result.loopMs).toBeLessThan(5000);
+    expect(result.toolTimersBefore).toBe(1);
+    expect(result.toolReply).toMatchObject({ clock: 100.5, settled: false, reason: 'timers' });
+    expect(result.toolMs).toBeLessThan(5000);
   } finally {
     await browser?.close();
     server.stop(true);

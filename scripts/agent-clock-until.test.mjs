@@ -52,6 +52,24 @@ test('clock data names a pending answer timer due within 1 ms when no next-commi
   expect(stateReads).toBe(1);
 });
 
+test('clock data reports a due answer timer loop bound when reason is timers', async () => {
+  const s = {
+    now: 0,
+    async op(req) {
+      expect(req).toEqual({ op: 'clock', data: true });
+      return { clock: 100, settled: false, reason: 'timers' };
+    },
+  };
+  const session = new Function('s', 'carrier', 'env', 'CLOCK_STEP_MS', 'nextCommitTasks', 'settleBound', 'worldTells',
+    `return ({${source.slice(start, end)}});`)(s, { host: 'web' }, {}, 250, nextCommitTasks, settleBound, (_s, r) => r);
+  const reply = await session.clock('data');
+  expect(reply).toMatchObject({ clock: 100, settled: false, reason: 'timers' });
+  expect(reply.diagnostic).toContain('due answer timers');
+  expect(reply.diagnostic).toContain('4096');
+  expect(reply.diagnostic).not.toContain('20 s');
+  expect(reply.diagnostic).not.toContain('requests still in flight');
+});
+
 /** The method on a web host at clock 1000, its wall clock moving 100 ms a look; `at(ms)` runs as the wall passes ms. */
 function harness(events = {}) {
   let wall = 0;

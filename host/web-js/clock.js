@@ -90,6 +90,7 @@ export function advance(to, wall, stop, timers = true) {
   // A declared list's due entries fire at the cutoff, before authored timers (Runner::listed_due).
   if (to >= clock.now) clock.listedDue?.(to);
   let fired = 0,
+    dataFired = 0,
     stopped = false;
   for (;;) {
     let next = null,
@@ -128,6 +129,8 @@ export function advance(to, wall, stop, timers = true) {
     if (!next && !then && !head) break;
     if (next?.change && !then && !head && fired) return true;
     if (fired === 4096) return (say('refused advance: 4096 commits in one advance (TIMER_FIRE_LIMIT)'), journal.at(-1));
+    if (!head && !then && next.data && dataFired === 4096)
+      return (say('refused advance: 4096 data timers in one advance (TIMER_FIRE_LIMIT)'), journal.at(-1));
     // On the wall clock (the timers RFC, D2, D3) a repeat that missed beats fires once, its firing consumed first; each
     // callback observes the clock as it runs and as it ends, and what it arms takes its place; a repeat's next beat is
     // the first of its phase after the end, unless its callback dropped it, or re-armed it (a gate's step) from there.
@@ -139,7 +142,7 @@ export function advance(to, wall, stop, timers = true) {
       clock.now = Math.max(clock.now, then.due);
       then.due = Infinity;
     } else {
-      clock.now = wall ? Math.max(clock.now, execution(next)) : execution(next);
+      clock.now = Math.max(clock.now, execution(next));
       if (next.once) clock.timers.splice(clock.timers.indexOf(next), 1);
       else if (!next.hatch)
         next.due = next.frame
@@ -178,6 +181,8 @@ export function advance(to, wall, stop, timers = true) {
     // Hatch, data, stream fixture, and fetch hold callbacks have their own limits
     if (head || then || (!next.hatch && !next.data && !next.streamFixture && !next.fetchHold)) {
       fired++;
+    } else if (next.data) {
+      dataFired++;
     }
     if (!head && !then && next.change) return true;
     if (stop?.()) {
