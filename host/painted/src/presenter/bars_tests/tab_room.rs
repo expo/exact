@@ -276,8 +276,68 @@ component App
         near(mini.1 + mini.3, WINDOW.size.1 - 120.0),
         "padding-bottom=120 releases Room to Whole without stealing gap, got {mini:?}"
     );
+}
 
-    let big_gap_source = r#"routes nav
+#[test]
+fn gap_larger_than_overlap_stays_stable_across_commits() {
+    for (root_style, gap) in [(r#"height="100%""#, 120), ("height=812.25", 12)] {
+        let source = format!(
+            r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  state count = 0
+  action pick(name: string)
+    nav = select(nav, name)
+  action bump
+    count = count + 1
+  view
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" display="flex" flex-direction="column" width="100%" {root_style} gap={gap}
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${{t.name}}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${{e.id}}` position="absolute" inset=0
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+                button press=bump testId=`bump-${{t.name}}`
+                  text `${{count}}`
+      row id="now-playing" display="flex" align-items="center" height=56 testId="mini-player"
+        text "Song title" flex=1
+      row role="tablist" navigationTabAccessory="now-playing" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${{t.name}}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#
+        );
+        let (mut p, _) = barred(&source);
+        let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
+        let initial_cover = cover_of(&p, "tabs");
+        let initial_mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+        assert!(
+            initial_mini.1 + initial_mini.3 <= bar_top + 0.01,
+            "root={root_style} gap={gap} clears bar_top={bar_top}, got {initial_mini:?}"
+        );
+        for step in 0..4 {
+            tap(&mut p, "bump-library").unwrap();
+            assert_eq!(
+                cover_of(&p, "tabs"),
+                initial_cover,
+                "cover must stay stable on commit {step} (root={root_style}, gap={gap})"
+            );
+            let mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+            assert!(
+                near(mini.1 + mini.3, initial_mini.1 + initial_mini.3),
+                "mini bottom must stay stable on commit {step}, got {mini:?} vs {initial_mini:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ancestor_transforms_clips_singular_scales_and_containing_blocks() {
+    let parent_translated = r#"routes nav
   tab library "/"
   tab search "/search"
 
@@ -285,7 +345,7 @@ component App
   action pick(name: string)
     nav = select(nav, name)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%" gap=120
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height=800 translate="0 32px"
       column flex=1 min-height=0 position="relative"
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
@@ -300,13 +360,98 @@ component App
           button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
             text (t.name == "library" ? "Library" : "Search")
 "#;
-    let (mut p, _) = barred(big_gap_source);
+    let (mut p, _) = barred(parent_translated);
     let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
     let mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
     assert!(
-        mini.1 + mini.3 <= bar_top + 0.5,
-        "gap larger than bar height settles above bar_top={bar_top} without oscillating, got {mini:?}"
+        near(mini.1 + mini.3, bar_top),
+        "parent-translated accessory clears bar_top={bar_top}, got {mini:?}"
     );
+
+    let singular = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%"
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0 testId=`route-${t.name}`
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+      row id="now-playing" height=56 scale=0 testId="mini-player"
+        text "Song title"
+      row role="tablist" navigationTabAccessory="now-playing" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (p, _) = barred(singular);
+    assert_eq!(cover_of(&p, "tabs"), Some(HostCover::Whole));
+
+    let fixed_in_transformed_row = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%"
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+      row id="now-playing" visibility="hidden" height=48 translate="0 0" testId="mini-player"
+        box visibility="visible" position="fixed" bottom=0 width=100 height=48 testId="fixed-child"
+      row role="tablist" navigationTabAccessory="now-playing" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (mut p, _) = barred(fixed_in_transformed_row);
+    let bar_top = p.bars().1.expect("navigation bar shows").frame[1];
+    let fixed_child = p.rect_of(id(&p, "fixed-child")).expect("fixed child box");
+    assert!(
+        near(fixed_child.1 + fixed_child.3, bar_top),
+        "fixed descendant anchored to transformed row rests on bar_top={bar_top}, got {fixed_child:?}"
+    );
+
+    let out_of_subtree_abs_and_dialog = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%" position="relative"
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0 testId=`route-${t.name}`
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+      column flex-shrink=0
+        box position="absolute" bottom=0 width=100 height=48 background-color="red"
+      dialog id="confirm"
+        text "Confirm"
+      row role="tablist" testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (p, _) = barred(out_of_subtree_abs_and_dialog);
+    assert_eq!(cover_of(&p, "tabs"), Some(HostCover::Whole));
 }
 
 #[test]

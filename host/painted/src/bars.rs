@@ -68,6 +68,13 @@ fn lifted(kernel: &Kernel, shape: &HeaderShape<ViewId>) -> Vec<ViewId> {
     covered(kernel, shape.header, &kept)
 }
 
+const UNBOUNDED: [f32; 4] = [
+    f32::NEG_INFINITY,
+    f32::NEG_INFINITY,
+    f32::INFINITY,
+    f32::INFINITY,
+];
+
 fn map_rect(ts: tiny_skia::Transform, [l, t, r, b]: [f32; 4]) -> [f32; 4] {
     if ts.is_identity() {
         return [l, t, r, b];
@@ -100,20 +107,81 @@ fn intersect_rect(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
     (r > l && bt > t).then_some([l, t, r, bt])
 }
 
-/// The lowest visible painted bottom edge of `id` in page coordinates, clipped
-/// by ancestor overflow and clip-path bounds and accounting for box transforms,
+fn node_clip(node: &NodeRef<'_>, mapped: [f32; 4], clip: [f32; 4]) -> (bool, Option<[f32; 4]>) {
+    let cp = &node.style.rare.clip_path;
+    let (ox, oy) = crate::paint::effective_overflow(node);
+    let clips_x = ox != Overflow::Visible || cp.has_path() || cp.url().is_some();
+    let clips_y = oy != Overflow::Visible || cp.has_path() || cp.url().is_some();
+    if !clips_x && !clips_y {
+        return (false, Some(clip));
+    }
+    let own = [
+        if clips_x {
+            mapped[0]
+        } else {
+            f32::NEG_INFINITY
+        },
+        if clips_y {
+            mapped[1]
+        } else {
+            f32::NEG_INFINITY
+        },
+        if clips_x { mapped[2] } else { f32::INFINITY },
+        if clips_y { mapped[3] } else { f32::INFINITY },
+    ];
+    (clips_y, intersect_rect(own, clip))
+}
+
+/// Accumulated transform and clip rect from `id`'s ancestors in root-to-parent order.
+fn ancestor_space(kernel: &Kernel, id: ViewId) -> Option<(tiny_skia::Transform, [f32; 4])> {
+    let mut chain = Vec::new();
+    let mut cur = kernel.node(id)?.parent;
+    while let Some(p) = cur {
+        chain.push(p);
+        cur = kernel.node(p).and_then(|n| n.parent);
+    }
+    let mut ts = tiny_skia::Transform::identity();
+    let mut clip = UNBOUNDED;
+    for anc_id in chain.into_iter().rev() {
+        let anc = kernel.node(anc_id)?;
+        let f = anc.frame;
+        let presented = crate::paint::Presented::from_node(&anc);
+        if presented.is_singular() {
+            return None;
+        }
+        ts = ts.pre_concat(presented.node_transform(&anc, (f.x, f.y, f.width, f.height)));
+        if crate::paint::space::is_singular_affine(ts) {
+            return None;
+        }
+        let mapped = map_rect(ts, [f.x, f.y, f.x + f.width, f.y + f.height]);
+        clip = node_clip(&anc, mapped, clip).1?;
+    }
+    Some((ts, clip))
+}
+
+/// The lowest visible painted bottom edge of `id` in page coordinates, seeded
+/// with ancestor transforms and clips and honoring CSS containing-block rules,
 /// or `None` when nothing visible paints.
-fn row_bottom(
+fn row_bottom(kernel: &Kernel, id: ViewId) -> Option<f32> {
+    let (ts, clip) = ancestor_space(kernel, id)?;
+    row_bottom_walk(kernel, id, ts, clip, false, false, false)
+}
+
+fn row_bottom_walk(
     kernel: &Kernel,
     id: ViewId,
     ts: tiny_skia::Transform,
-    clip: Option<[f32; 4]>,
-    descendant: bool,
+    clip: [f32; 4],
+    in_subtree: bool,
+    abs_cb: bool,
+    fixed_cb: bool,
 ) -> Option<f32> {
     let node = kernel.node(id)?;
     let arena = kernel.arena();
     if node.node_type.is_metadata()
         || node.style.display == Display::None
+        || node.props.str(PropId::SemanticTag) == Some("dialog")
+        || kernel.host_block(id).is_some()
         || arena
             .slot_of(id)
             .and_then(|s| arena.cover(s))
@@ -121,68 +189,48 @@ fn row_bottom(
     {
         return None;
     }
-    if descendant
-        && (node.layout_position() == PositionType::Fixed || kernel.host_block(id).is_some())
+    let pos = node.layout_position();
+    if in_subtree
+        && ((pos == PositionType::Absolute && !abs_cb) || (pos == PositionType::Fixed && !fixed_cb))
     {
         return None;
     }
-    let rect = (
-        node.frame.x,
-        node.frame.y,
-        node.frame.width,
-        node.frame.height,
-    );
-    let local_ts = crate::paint::Presented::from_node(&node).node_transform(&node, rect);
-    let world_ts = ts.pre_concat(local_ts);
-    let raw = [
-        node.frame.x,
-        node.frame.y,
-        node.frame.x + node.frame.width,
-        node.frame.y + node.frame.height,
-    ];
-    let mapped = map_rect(world_ts, raw);
-    let visible = node.computed_row(StyleId::Visibility, |s| s.visibility) == Visibility::Visible;
-    if visible && node.frame.width > 0.0 && node.frame.height > 0.0 {
-        let clipped = match clip {
-            Some(c) => intersect_rect(mapped, c)?,
-            None => mapped,
-        };
-        return Some(clipped[3]);
+    let f = node.frame;
+    let presented = crate::paint::Presented::from_node(&node);
+    if presented.is_singular() {
+        return None;
     }
-    let cp = &node.style.rare.clip_path;
-    let (ox, oy) = crate::paint::effective_overflow(&node);
-    let clips_x = ox != Overflow::Visible || cp.has_path() || cp.url().is_some();
-    let clips_y = oy != Overflow::Visible || cp.has_path() || cp.url().is_some();
-    let next_clip = if clips_x || clips_y {
-        let own = [
-            if clips_x {
-                mapped[0]
-            } else {
-                f32::NEG_INFINITY
-            },
-            if clips_y {
-                mapped[1]
-            } else {
-                f32::NEG_INFINITY
-            },
-            if clips_x { mapped[2] } else { f32::INFINITY },
-            if clips_y { mapped[3] } else { f32::INFINITY },
-        ];
-        match clip {
-            Some(c) => Some(intersect_rect(own, c)?),
-            None => {
-                if own[2] <= own[0] || own[3] <= own[1] {
-                    return None;
-                }
-                Some(own)
-            }
-        }
-    } else {
-        clip
+    let world_ts = ts.pre_concat(presented.node_transform(&node, (f.x, f.y, f.width, f.height)));
+    if crate::paint::space::is_singular_affine(world_ts) {
+        return None;
+    }
+    let mapped = map_rect(world_ts, [f.x, f.y, f.x + f.width, f.y + f.height]);
+    let (clips_y, next_clip) = node_clip(&node, mapped, clip);
+    let visible = node.computed_row(StyleId::Visibility, |s| s.visibility) == Visibility::Visible;
+    let own_bottom = (visible && f.width > 0.0 && f.height > 0.0)
+        .then(|| intersect_rect(mapped, clip).map(|c| c[3]))
+        .flatten();
+    if clips_y && own_bottom.is_some() {
+        return own_bottom;
+    }
+    let Some(child_clip) = next_clip else {
+        return own_bottom;
     };
-    node.children()
+    let next_fixed_cb = fixed_cb || node.is_fixed_containing_block();
+    let next_abs_cb = abs_cb || next_fixed_cb || pos != PositionType::Static;
+    own_bottom
         .into_iter()
-        .filter_map(|child| row_bottom(kernel, child, world_ts, next_clip, true))
+        .chain(node.children().into_iter().filter_map(|child| {
+            row_bottom_walk(
+                kernel,
+                child,
+                world_ts,
+                child_clip,
+                true,
+                next_abs_cb,
+                next_fixed_cb,
+            )
+        }))
         .reduce(f32::max)
 }
 
@@ -214,13 +262,14 @@ fn removable_tablist_spacing(kernel: &Kernel, list: &NodeRef<'_>) -> f32 {
 /// instead of behind it, or `None` when `HostCover::Whole` applies
 /// (LLP 1083.000 D4).
 fn bar_room(kernel: &Kernel, tabs: &RootTabs, below: f32, viewport_height: f32) -> Option<f32> {
+    const EPS: f32 = 0.01;
     if below <= 0.0 || tabs.rows_above.is_empty() {
         return None;
     }
     let end = tabs
         .rows_above
         .iter()
-        .filter_map(|&id| row_bottom(kernel, id, tiny_skia::Transform::identity(), None, false))
+        .filter_map(|&id| row_bottom(kernel, id))
         .reduce(f32::max)?;
     let arena = kernel.arena();
     let current = arena
@@ -238,8 +287,8 @@ fn bar_room(kernel: &Kernel, tabs: &RootTabs, below: f32, viewport_height: f32) 
     };
     let bar_top = viewport_height - below;
     let needed = (room + end - bar_top).clamp(0.0, below);
-    if needed >= 0.01 {
-        if matches!(current, Some(HostCover::Room(_))) && (needed - room).abs() < 0.01 {
+    if needed >= EPS {
+        if matches!(current, Some(HostCover::Room(_))) && (needed - room).abs() < EPS {
             return Some(room);
         }
         return Some(needed);
@@ -247,7 +296,7 @@ fn bar_room(kernel: &Kernel, tabs: &RootTabs, below: f32, viewport_height: f32) 
     if matches!(current, Some(HostCover::Room(_))) {
         let list = kernel.node(tabs.tablist)?;
         let removable = removable_tablist_spacing(kernel, &list);
-        if removable > 0.0 && end + room + removable > bar_top + 0.5 {
+        if removable > 0.0 && end + room + removable >= bar_top + EPS {
             return Some(0.0);
         }
     }
@@ -462,12 +511,12 @@ impl<D: DataSource> Host<D> {
             });
             let below = if found.is_some() { below } else { 0.0 };
             let (width, height) = self.viewport();
-            // A tablist may hold the root's panels: those, and their routes,
-            // stay in the page.
             if let Some(tabs) = &found {
                 if let Some(room) = bar_room(kernel, tabs, below, height) {
                     wanted.insert(tabs.tablist, HostCover::Room(room));
                 } else {
+                    // A tablist may hold the root's panels: those, and their routes,
+                    // stay in the page.
                     for id in covered(kernel, tabs.tablist, &tabs.panels) {
                         wanted.insert(id, HostCover::Whole);
                     }

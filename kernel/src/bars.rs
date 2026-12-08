@@ -936,7 +936,10 @@ impl crate::arena::NodeArena {
                 .any(|&p| p == slot || self.is_ancestor(slot, p))
         };
         let row = |slot: u32| {
-            !holds(slot) && in_flow(slot) && crate::kernel::bar::edge(self, slot).is_none()
+            !holds(slot)
+                && in_flow(slot)
+                && !is_layer(self.props(slot))
+                && crate::kernel::bar::edge(self, slot).is_none()
         };
         // A flex column's children in the order its layout takes them, a stable sort by `order`
         let laid = |slot: u32| {
