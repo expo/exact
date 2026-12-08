@@ -222,6 +222,57 @@ extension NavigationHost {
     static var tabBarDiscoveryCalls = 0
     static var tabBarDiscoveryVisitedViews = 0
 
+    private static func scanTabBarViews(roots: [UIView], seenControllers: Set<ObjectIdentifier>,
+                                        budget: Int, depthLimit: Int, perParentCap: Int?,
+                                        targetIDs: Set<ObjectIdentifier>?,
+                                        seenBars: inout Set<ObjectIdentifier>,
+                                        bars: inout [UITabBar]) -> (visits: Int, exhausted: Bool) {
+        func recordBar(_ bar: UITabBar) {
+            if let targetIDs {
+                guard (bar.items ?? []).contains(where: { targetIDs.contains(ObjectIdentifier($0)) }) else { return }
+            }
+            if seenBars.insert(ObjectIdentifier(bar)).inserted { bars.append(bar) }
+        }
+        var visited = Set<ObjectIdentifier>()
+        var visits = 0
+        var exhausted = false
+        var queue: [(UIView, Int)] = roots.map { ($0, 0) }
+        var cursor = 0
+        while cursor < queue.count, visits < budget {
+            let (view, depth) = queue[cursor]
+            cursor += 1
+            guard visited.insert(ObjectIdentifier(view)).inserted else { continue }
+            visits += 1
+            if let bar = view as? UITabBar { recordBar(bar) }
+            guard !(view is ExactView), !(view.next is RouteController) else { continue }
+            if depth > 0, let nextVC = view.next as? UIViewController,
+               seenControllers.contains(ObjectIdentifier(nextVC)) {
+                continue
+            }
+            var enqueuedForParent = 0
+            for child in view.subviews {
+                if let bar = child as? UITabBar {
+                    recordBar(bar)
+                    visited.insert(ObjectIdentifier(bar))
+                    continue
+                }
+                guard depth < depthLimit else { exhausted = true; continue }
+                if let perParentCap, enqueuedForParent >= perParentCap {
+                    exhausted = true
+                    continue
+                }
+                if queue.count - cursor < budget - visits {
+                    queue.append((child, depth + 1))
+                    enqueuedForParent += 1
+                } else {
+                    exhausted = true
+                }
+            }
+        }
+        if cursor < queue.count { exhausted = true }
+        return (visits, exhausted)
+    }
+
     /// Discover `UITabBar`s strictly inside `owner`'s own controller/view hierarchy via bounded
     /// multi-root BFS starting at `owner` (skipping Exact route subtrees). Direct `UITabBar`
     /// subviews of every visited container are always scanned before capping ordinary sibling
@@ -268,98 +319,28 @@ extension NavigationHost {
         for bar in cachedStandaloneTabBars(for: owner, under: loadedRoots) {
             if seenBars.insert(ObjectIdentifier(bar)).inserted { bars.append(bar) }
         }
-        var visitedViews = Set<ObjectIdentifier>()
-        var visits = 0
-        let visitBudget = 256
-        let perParentCap = 32
-        var viewExhausted = false
-        var viewQueue: [(UIView, Int)] = loadedRoots.map { ($0, 0) }
-        var viewCursor = 0
-        while viewCursor < viewQueue.count, visits < visitBudget {
-            let (view, depth) = viewQueue[viewCursor]
-            viewCursor += 1
-            guard visitedViews.insert(ObjectIdentifier(view)).inserted else { continue }
-            visits += 1
-            if let bar = view as? UITabBar, seenBars.insert(ObjectIdentifier(bar)).inserted {
-                bars.append(bar)
-            }
-            guard !(view is ExactView),
-                  !(view is NodeView),
-                  !(view.next is RouteController) else { continue }
-            if depth > 0, let nextVC = view.next as? UIViewController,
-               seenControllers.contains(ObjectIdentifier(nextVC)) {
-                continue
-            }
-            // Scan direct `UITabBar` subviews first so wide ordinary sibling lists never mask a direct bar.
-            var enqueuedForParent = 0
-            for child in view.subviews {
-                if let bar = child as? UITabBar {
-                    if seenBars.insert(ObjectIdentifier(bar)).inserted { bars.append(bar) }
-                    visitedViews.insert(ObjectIdentifier(bar))
-                    continue
-                }
-                guard depth < 24 else { viewExhausted = true; continue }
-                guard enqueuedForParent < perParentCap else { viewExhausted = true; continue }
-                if viewQueue.count - viewCursor < visitBudget - visits {
-                    viewQueue.append((child, depth + 1))
-                    enqueuedForParent += 1
-                } else {
-                    viewExhausted = true
-                }
-            }
-        }
-        if viewCursor < viewQueue.count { viewExhausted = true }
+        let primary = scanTabBarViews(
+            roots: loadedRoots, seenControllers: seenControllers,
+            budget: 256, depthLimit: 24, perParentCap: 32, targetIDs: nil,
+            seenBars: &seenBars, bars: &bars
+        )
+        var viewExhausted = primary.exhausted
         var extraVisits = 0
         if viewExhausted, !targetItems.isEmpty {
-            let targetIDs = Set(targetItems.map(ObjectIdentifier.init))
-            var extraQueue: [(UIView, Int)] = loadedRoots.map { ($0, 0) }
-            var extraCursor = 0
-            var extraVisited = Set<ObjectIdentifier>()
-            let targetedBudget = 4096
-            var fallbackTruncated = false
-            while extraCursor < extraQueue.count, extraVisits < targetedBudget {
-                let (view, depth) = extraQueue[extraCursor]
-                extraCursor += 1
-                guard extraVisited.insert(ObjectIdentifier(view)).inserted else { continue }
-                extraVisits += 1
-                if let bar = view as? UITabBar {
-                    let matched = (bar.items ?? []).contains { targetIDs.contains(ObjectIdentifier($0)) }
-                    if matched, seenBars.insert(ObjectIdentifier(bar)).inserted {
-                        bars.append(bar)
-                    }
-                }
-                guard !(view is ExactView),
-                      !(view is NodeView),
-                      !(view.next is RouteController) else { continue }
-                if depth > 0, let nextVC = view.next as? UIViewController,
-                   seenControllers.contains(ObjectIdentifier(nextVC)) {
-                    continue
-                }
-                for child in view.subviews {
-                    if let bar = child as? UITabBar {
-                        let matched = (bar.items ?? []).contains { targetIDs.contains(ObjectIdentifier($0)) }
-                        if matched, seenBars.insert(ObjectIdentifier(bar)).inserted {
-                            bars.append(bar)
-                        }
-                        extraVisited.insert(ObjectIdentifier(bar))
-                        continue
-                    }
-                    guard depth < 32 else { fallbackTruncated = true; continue }
-                    if extraQueue.count - extraCursor < targetedBudget - extraVisits {
-                        extraQueue.append((child, depth + 1))
-                    } else {
-                        fallbackTruncated = true
-                    }
-                }
-            }
-            if extraCursor < extraQueue.count { fallbackTruncated = true }
-            viewExhausted = fallbackTruncated
+            let fallback = scanTabBarViews(
+                roots: loadedRoots, seenControllers: seenControllers,
+                budget: 4096, depthLimit: 32, perParentCap: nil,
+                targetIDs: Set(targetItems.map(ObjectIdentifier.init)),
+                seenBars: &seenBars, bars: &bars
+            )
+            extraVisits = fallback.visits
+            viewExhausted = fallback.exhausted
         }
         let exhausted = controllerExhausted || viewExhausted
-        tabBarDiscoveryVisitedViews &+= visits + extraVisits
+        tabBarDiscoveryVisitedViews &+= primary.visits + extraVisits
         cacheStandaloneTabBars(bars, for: owner)
         return TabBarDiscoveryResult(bars: bars, exhausted: exhausted,
-                                     visitedControllers: controllers.count, visitedViews: visits)
+                                     visitedControllers: controllers.count, visitedViews: primary.visits)
     }
 
     fileprivate static func discoveredTabBars(in owner: UIViewController, stacks: [UIViewController] = [],
@@ -735,24 +716,41 @@ extension NavigationHost {
                         // subclass shifted index-based selection onto an appended controller, while
                         // an explicit selection override during the final `setViewControllers` still wins.
                         tbc.setViewControllers([placeholder, sel], animated: false)
-                        if let seeded = tbc.viewControllers, seeded.contains(where: { $0 === sel }) {
-                            tbc.selectedViewController = sel
-                            if let reexpanded = expandPlaceholders([placeholder], with: savedVCs, in: seeded) {
-                                expanded = reexpanded
-                            }
+                        guard isStillActive(),
+                              let seeded = tbc.viewControllers,
+                              expandPlaceholders([placeholder], with: savedVCs, in: seeded) != nil else {
+                            return
                         }
+                        if seeded.contains(where: { $0 === sel }) {
+                            tbc.selectedViewController = sel
+                        }
+                        guard isStillActive(),
+                              let postSelect = tbc.viewControllers,
+                              let reexpanded = expandPlaceholders([placeholder], with: savedVCs, in: postSelect) else {
+                            return
+                        }
+                        expanded = reexpanded
                     } else if seedSavedSelection, restoreMore, placeholders.count == 1 {
                         #if os(iOS)
                         let morePlaceholders = (0..<6).map { _ in UIViewController() }
                         tbc.setViewControllers(morePlaceholders, animated: false)
-                        if let seeded = tbc.viewControllers, seeded.count > 5 {
-                            tbc.selectedViewController = tbc.moreNavigationController
-                            if let reexpanded = expandPlaceholders(morePlaceholders, with: savedVCs, in: seeded) {
-                                expanded = reexpanded
-                            }
+                        guard isStillActive(),
+                              let seeded = tbc.viewControllers,
+                              expandPlaceholders(morePlaceholders, with: savedVCs, in: seeded) != nil else {
+                            return
                         }
+                        if seeded.count > 5 {
+                            tbc.selectedViewController = tbc.moreNavigationController
+                        }
+                        guard isStillActive(),
+                              let postSelect = tbc.viewControllers,
+                              let reexpanded = expandPlaceholders(morePlaceholders, with: savedVCs, in: postSelect) else {
+                            return
+                        }
+                        expanded = reexpanded
                         #endif
                     }
+                    guard isStillActive() else { return }
                     tbc.setViewControllers(expanded, animated: false)
                     if let currentSelected = tbc.selectedViewController, !placeholderIDs.contains(ObjectIdentifier(currentSelected)) {
                         // Preserve explicit non-placeholder selection chosen by the subclass override.

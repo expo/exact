@@ -214,21 +214,23 @@ final class DrawnTabContainer: UIViewController {
                 guard selectionEpoch == epoch else { return }
             }
             if disappearingChild === outgoing {
-                finishDisappearing(for: outgoing, keepViewIfSelected: true)
-                guard selectionEpoch == epoch else { return }
+                if visible {
+                    finishDisappearing(for: outgoing, keepViewIfSelected: true)
+                    guard selectionEpoch == epoch else { return }
+                }
             } else if !wasShowing, selectedViewController !== outgoing,
                       let rootView = viewIfLoaded, outgoing.viewIfLoaded?.superview === rootView {
                 outgoing.viewIfLoaded?.removeFromSuperview()
                 if mountedChild === outgoing { mountedChild = nil }
                 guard selectionEpoch == epoch else { return }
             }
-        } else if let pendingOut = disappearingChild {
-            // A nested `select(_:)` triggered inside `outgoing.viewWillDisappear` closes the
-            // already-begun disappearance before beginning any incoming appearance transition.
+        } else if visible, let pendingOut = disappearingChild {
+            // A nested `select(_:)` triggered inside `outgoing.viewWillDisappear` while visible
+            // closes the already-begun disappearance before beginning any incoming appearance transition.
             finishDisappearing(for: pendingOut, keepViewIfSelected: true)
             guard selectionEpoch == epoch else { return }
         }
-        if isViewLoaded, selectedViewController === current, let current, current.parent === self {
+        if isViewLoaded, visible || disappearingChild == nil, selectedViewController === current, let current, current.parent === self {
             mountSelected(epoch: epoch)
             guard selectionEpoch == epoch, selectedViewController === current, current.parent === self else { return }
             let showCurrent = visible && presentedChild !== current
