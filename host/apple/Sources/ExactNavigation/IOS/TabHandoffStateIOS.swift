@@ -248,7 +248,7 @@ extension NavigationHost {
     static func findFirstResponderInScene(of window: UIWindow?) -> UIResponder? {
         guard let window else { return nil }
         var windows = [window]
-        for other in window.windowScene?.windows ?? [] where other !== window {
+        for other in window.windowScene?.windows ?? [] where other !== window && other.isKeyWindow {
             windows.append(other)
         }
         for w in windows {
@@ -658,9 +658,8 @@ extension NavigationHost {
     private func replayTabsOnce() {
         guard let natives = presenter.session?.natives, natives.hatchesConnected,
               tabController != nil || tabOwner is DrawnTabContainer else { return }
-        // One pool spanning `prepare` and `mount` so `retiring` stays live through `owned.viewDidLoad()`
-        // and deallocates before `replayTabsOnce()` returns, while its `UITabBar` carries a non-retaining
-        // deallocation guard (`protectTabBarItems`).
+        // Drain retiring containers inside one pool while their `UITabBar`s carry non-retaining
+        // deallocation guards (`protectTabBarItems`).
         autoreleasepool {
             guard let handoff = prepareTabContainerHandoff(natives: natives) else { return }
             func stillOwned() -> Bool {
