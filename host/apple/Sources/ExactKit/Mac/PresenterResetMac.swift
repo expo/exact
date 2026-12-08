@@ -104,12 +104,13 @@ extension Presenter {
             drags.reset()
             videoVisibility?.reset()
             selection.reset()
-            visibleText.removeAll()
+            visibleText.removeAll(); textNamespace = nil
             textViewportIndex = nil
             stopPump()
             listTravel.removeAll()
             listFillCosts.removeAll()
             textPending = false; dirtyCursorRects.removeAll()
+            for (_, _, dropped) in waiting { dropped() }
             waiting.removeAll(); afterBatchWork.removeAll(); intrinsicSizes.removeAll()
         }
     }

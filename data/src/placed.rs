@@ -1403,3 +1403,7 @@ impl<D> Drop for Placed<D> {
 #[cfg(test)]
 #[path = "placed_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "placed/facts_tests.rs"]
+mod facts_tests;

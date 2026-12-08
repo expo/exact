@@ -403,7 +403,7 @@ with no `accept` (or `accept="*/*"`) may pick any file, with no trade.
 **Extended (Daehyeon Mun, 2026-10-20; no trade):** for the same consumer,
 T3 Code's composer, whose drop, paste and Attach files are one path, `drop`
 takes files and folders of any type, and a paste carries its files
-(`ClipboardEvent.files`, pasted image data as a PNG), each a `doc:` handle
+(`ClipboardEvent.files`, pasted image data as a PNG), each a `Picked` whose `path` is a `doc:` handle (Charlie, 2026-12-05, expo/exact#2790: the record replaces the handle string, so a dropzone in a package reads a file's name, type and size)
 (LLP 1069.010, "Files dropped or pasted"); a drop's text and link are
 LLP 1094.001's (the gesture arena entry, below).
 Specific `accept` types remain bounded as above. `capture` stays refused
@@ -2993,3 +2993,5 @@ boot. In a dev loop a save that adds it reaches an Apple client, which refuses t
 plan at boot. The command neither follows nor releases a `scroll document` with
 `scrollFollowEnd`. Reserved document IDs, `scrollBy` on Apple, `scrollTo` and
 document `scrollMetrics` remain deferred.
+
+**Admitted (Charlie, 2026-12-06; take waived; #3606; LLP 1016 D4, LLP 1162):** `Request::keepalive()` (Rust module ABI 16, wrapper tag 21) and TypeScript `fetch(url, { keepalive: true })` / `Request.keepalive` (`typescriptRuntime` 27) pass Fetch `keepalive: true` on the web for plain HTTP requests with bodies up to 64 KiB so small teardown beacons can survive page close (with no guaranteed `parse` after teardown), and act as a validated no-op natively where `Runner::must_finish` and `@exact/background-transfer` handle background persistence; streams, `exactBodyFrom`, `exactBodyTo`, non-HTTP work and bodies over 64 KiB are refused.

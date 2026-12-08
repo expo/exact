@@ -221,6 +221,11 @@ final class GroupedListHost: GroupedLists {
     var covered: [UInt32: HostCover] = [:]
     /// A cell came on screen since the kernel was told (`tellSoon`).
     var tellOwed = false
+    #if DEBUG
+    var testRestoreCalls = 0
+    var testSendHomeCalls = 0
+    var testMountCalls = 0
+    #endif
     /// A list's model: the kernel's, through the runtime; a test's own.
     lazy var model: (UInt32) -> GroupedListModel? = { [unowned self] id in read(id) }
     /// Each list's model as last read, by the JSON it was read from: a batch
@@ -284,9 +289,12 @@ final class GroupedListHost: GroupedLists {
                     || list.resized
                     || list.collection.superview !== owner
                     || ancestorReshaped
+                    || list.needsQuietMount
                 if needsMount {
                     list.mount(looks: false)
                     anySynced = true
+                } else {
+                    list.refreshSwitches()
                 }
                 continue
             }
@@ -302,7 +310,8 @@ final class GroupedListHost: GroupedLists {
             reads[id] = nil
             anySynced = true
         }
-        if anySynced { tell() }
+        let removedTold = told.keys.contains { lists[$0] == nil }
+        if anySynced || tellOwed || removedTold { tell() }
     }
 
     func reset() {
@@ -575,8 +584,18 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     var slots: [UInt32: String] = [:]
     /// The row whose switch's action is running.
     private var flipping: UInt32?
-    /// A custom row's height changed since the list was last laid out.
-    var resized = false
+    /// Padding or a custom row's separator line moved since the list was last laid out.
+    var needsLayoutInvalidation = false
+    /// Custom rows whose height changed since the list was last laid out.
+    var resizedRows: [UInt32: CGFloat] = [:]
+    /// Sections whose custom header height changed since the list was last laid out.
+    var resizedHeaders: [UInt32: CGFloat] = [:]
+    /// Any layout invalidation waiting on the next mount or projection sync.
+    var resized: Bool { needsLayoutInvalidation || !resizedRows.isEmpty || !resizedHeaders.isEmpty }
+    #if os(iOS)
+    /// Each custom row's separator leading inset as UIKit's current layout last read it (`separator(_:at:)`).
+    var separatorLines: [UInt32: CGFloat] = [:]
+    #endif
     /// Whether `prepare` sent any carried row or hidden section home, requiring `mount` after the batch.
     var restoredInPrepare = false
     /// Re-entry guard for `mount` so `writeTerms` -> `geometryChanged` never recurses into `mount`
@@ -596,7 +615,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// back its geometry (LLP 1116.002 D2). UIKit never shows a cell with no
     /// height, so never configures it again to learn the row's later size:
     /// once the row has one, `remeasure` has UIKit measure it anew.
-    private var unsized: Set<UInt32> = []
+    var unsized: Set<UInt32> = []
     /// Each custom row's marked leading symbol and line start (`GroupedCustomRowsIOS.swift`).
     var customLooks: [UInt32: CustomLook] = [:]
 
@@ -615,6 +634,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         collection.setCollectionViewLayout(layout(), animated: false)
         collection.delegate = self
         collection.marginsChanged = { [weak self] in self?.host.tellSoon() }
+        #if os(iOS)
+        collection.onHeightsDropped = { [weak self] in self?.separatorLines.removeAll() }
+        #endif
         collection.accessibilityIdentifier = owner.props["testId"]
         let cell = UICollectionView.CellRegistration<GroupedCell, UInt32> { [unowned self] cell, _, id in configure(cell, id) }
         let header = UICollectionView.SupplementaryRegistration<GroupedHeaderView>(elementKind: UICollectionView.elementKindSectionHeader) { [unowned self] view, _, path in
@@ -758,6 +780,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         }
         layout.register(CardShadowView.self, forDecorationViewOfKind: CardShadowView.kind)
         layout.key = { [weak self] in self?.heightKey($0) }
+        #if os(iOS)
+        separatorLines.removeAll()
+        #endif
         return layout
     }
 
@@ -790,6 +815,11 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         switches = switches.filter { rows[$0.key]?.accessory == "toggle" }
         for id in Array(customLooks.keys) where rows[id]?.custom != true { forgetLook(id) }
         #endif
+        #if os(iOS)
+        separatorLines = separatorLines.filter { rows[$0.key]?.custom == true }
+        #endif
+        heights = heights.filter { rows[$0.key]?.custom == true }
+        resizedRows = resizedRows.filter { rows[$0.key]?.custom == true }
         var snapshot = NSDiffableDataSourceSnapshot<UInt32, UInt32>()
         var seen = Set<UInt32>()
         for s in next.sections where seen.insert(s.view).inserted {
@@ -842,7 +872,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         // An unchanged snapshot can reset UIKit's estimated geometry and
         // adjust its offset after the core's pending scroll write. Remounting
         // still refreshes switches and custom boxes; changed parts reconfigure.
-        if previous != next || !changed.isEmpty || source.snapshot().itemIdentifiers != snapshot.itemIdentifiers {
+        let snapshotApplied = previous != next || !changed.isEmpty || source.snapshot().itemIdentifiers != snapshot.itemIdentifiers
+        if snapshotApplied {
             // A UIKit list applies a snapshot at once unless its code asks
             // (`apply(_:animatingDifferences: true)`); here its rows ask, with
             // the motion a column's rows carry (a layout transition, an exit
@@ -870,20 +901,30 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             collection.collectionViewLayout.invalidateLayout()
         } else if regapped { collection.collectionViewLayout.invalidateLayout() }
         selectDetailRow()
-        mount()
+        mount(snapshotApplied: snapshotApplied)
     }
 
     /// The collection owns scrolling; the original sections retain their
     /// authored layout and custom rows are carried into their cells.
     /// `looks`: whether a batch changed what is in the list, so that a
     /// custom row's look is read again (`refreshLooks`).
-    func mount(looks: Bool = true) {
+    func refreshSwitches() {
+        #if !os(tvOS)
+        guard !switches.isEmpty else { return }
+        for (id, toggle) in switches { refresh(id, toggle) }
+        #endif
+    }
+
+    func mount(looks: Bool = true, snapshotApplied: Bool = false) {
+        #if DEBUG
+        host.testMountCalls &+= 1
+        #endif
         mounting = true
         defer { mounting = false }
         restoredInPrepare = false
         if collection.superview !== owner { owner.addSubview(collection); ScrollportBars.raise(in: owner) }
         let horizontal = UIEdgeInsets(top: 0, left: owner.padding("left"), bottom: 0, right: owner.padding("right"))
-        if horizontal != horizontalPadding { horizontalPadding = horizontal; resized = true }
+        if horizontal != horizontalPadding { horizontalPadding = horizontal; needsLayoutInvalidation = true }
         // Padding is room around the sections; final footer space is below the footer,
         // held for D14's writer (`NodeView.writeTerms`, LLP 1123 D14).
         let added = UIEdgeInsets(
@@ -901,6 +942,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         assign(collection, \.alwaysBounceVertical, owner.scrollsVertically)
         assign(collection, \.bounces, owner.style["overscroll_behavior_y"]?.string != "none")
         // Skip frame, layout, and shadow settlement while the batch still owes a reach or cover write (`owners.writeScrollers`)
+        let widthChanged = !deferred && collection.bounds.width != owner.scrollFrame.width
         if !deferred { owner.moveOrPlace { assign(collection, \.frame, owner.scrollFrame) } }
         collection.syncLayoutMargins(force: true)
         if looks { refreshLooks() }
@@ -922,12 +964,18 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             section.isHidden = true
         }
         remeasure()
-        if resized { resized = false; collection.collectionViewLayout.invalidateLayout() }
         if deferred {
+            invalidateResized(forceWhole: snapshotApplied || collection.bounds.width != owner.scrollFrame.width || owner.reachOwed)
             collection.shadowsOwed = true
         } else {
+            if widthChanged || snapshotApplied {
+                if needsLayoutInvalidation { invalidateResized(forceWhole: true) }
+            } else {
+                invalidateResized()
+            }
             collection.layoutIfNeeded()
             carryHeaders()
+            if resized { invalidateResized(); collection.layoutIfNeeded() }
             collection.castCardShadows()
             // The CSS origin can change without moving UIKit's physical offset.
             if roomChanged { owner.scrollViewDidScroll(collection) }
@@ -1315,7 +1363,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         // Never invalidated here: a cell is configured inside the data
         // source's update; `mount` lays the list out after it.
         cell.height = height
-        if heights.updateValue(height, forKey: id).map({ $0 != height }) ?? (sized && abs(cell.frame.height - height) > 0.5) { resized = true }
+        if heights.updateValue(height, forKey: id).map({ $0 != height }) ?? (sized && abs(cell.frame.height - height) > 0.5) {
+            resizedRows[id] = height
+        }
         if height > 0 { unsized.remove(id) } else { unsized.insert(id) }
         cell.contentView.clipsToBounds = true
         let arrives = row.superview !== cell.contentView
@@ -1355,6 +1405,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     /// Every carried row back in its authored place.
     func restore() {
+        #if DEBUG
+        host.testRestoreCalls &+= 1
+        #endif
         if !carried.isEmpty || !hiddenRoots.isEmpty { restoredInPrepare = true }
         for id in Array(carried.keys) {
             if let row = host.presenter.views[id], carried[id] != nil { sendHome(row) }
@@ -1403,6 +1456,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         // Displaying that prepared cell does not configure it again.
         carry(id, into: cell)
         interact(cell, id)
+        pruneSettledResizes()
         if resized { host.presenter.requestProjectionSync() } // a line that moved too
         if rows[id]?.accessoryView != nil { host.tellSoon() }
     }
@@ -1423,25 +1477,4 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         return target
     }
 }
-
-/// The list's data, and its section index: each lettered section's title, read against the sections UIKit has, which it
-/// asks about before and after a snapshot is applied. No index unless every section from the first with a title on has
-/// one, and every section has a row.
-final class GroupedSource: UICollectionViewDiffableDataSource<UInt32, UInt32> {
-    var titles: [UInt32: String] = [:]
-    /// How many sections stand above the first titled one.
-    private func lead(_ shown: NSDiffableDataSourceSnapshot<UInt32, UInt32>) -> Int {
-        shown.sectionIdentifiers.firstIndex { titles[$0] != nil } ?? shown.numberOfSections
-    }
-    override func indexTitles(for collectionView: UICollectionView) -> [String]? {
-        let shown = snapshot(), lead = lead(shown)
-        let all = shown.sectionIdentifiers.dropFirst(lead).compactMap { titles[$0] }
-        let full = shown.sectionIdentifiers.allSatisfy { shown.numberOfItems(inSection: $0) > 0 }
-        return all.count > 1 && all.count == shown.numberOfSections - lead && full ? all : nil
-    }
-    override func collectionView(_ collectionView: UICollectionView, indexPathForIndexTitle title: String, at index: Int) -> IndexPath {
-        IndexPath(item: 0, section: lead(snapshot()) + index)
-    }
-}
-
 #endif
