@@ -270,11 +270,11 @@ component App
   // out of the tab order and the accessibility tree.
   resource viewport = exactViewport() as shape Viewport
   state layoutProbe = -1
-  derive wide = layoutProbe < 0 ? viewport.width >= wideFrom() : layoutProbe >= 1
+  derive wide = layoutProbe < 0 ? viewport.width >= wideFrom() : layoutProbe >= 0.5
   derive still = viewport.prefersReducedMotion
   // The tab that holds the page; a route no tab holds (the not-found page) is shown under Home.
   derive tab = site.tabs.filter(t => t.routes.includes(top(nav).name)).map(t => t.id).concat(["home"]).slice(0, 1).join("")
-  derive roomy = layoutProbe < 0 ? viewport.width >= roomyFrom() : layoutProbe >= 2
+  derive roomy = layoutProbe < 0 ? viewport.width >= roomyFrom() : layoutProbe >= 1.5
   derive hasRail = roomy and not shownMissing and not shownFailed and shownReady and not shownHome
   derive steady = viewport.width >= (shownHome ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
   resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url : "") as shape Moved else empty()

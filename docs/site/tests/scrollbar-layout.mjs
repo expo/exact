@@ -63,7 +63,7 @@ export function registerScrollbarLayoutTests({ visit }) {
   });
 
   test('each breakpoint shows and enables the same chrome where a reserved gutter narrows 100vw', async () => {
-    const chrome = await suiteBrowser('chromium', { ignoreDefaultArgs: ['--hide-scrollbars'] });
+    const chrome = await suiteBrowser('chromium', { args: ['--disable-features=OverlayScrollbar'], ignoreDefaultArgs: ['--hide-scrollbars'] });
     try {
       for (const width of [840, 1280]) {
         const context = await chrome.newContext({ viewport: { width, height: 900 } });
