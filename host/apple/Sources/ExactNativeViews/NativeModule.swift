@@ -692,6 +692,8 @@ final class NativeViews: NativeModuleHosting {
         guard let instance, case .success(let table)? = NativeProcess.table else { return }
         self.instance = nil
         hatchesConnected = false
+        tabsCall = nil
+        tabContainerCall = nil
         quitWork = nil
         table.moduleDestroy(instance)
         log("module instance destroyed")
