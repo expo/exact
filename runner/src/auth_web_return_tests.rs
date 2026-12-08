@@ -51,3 +51,29 @@ fn a_native_carrier_never_takes_the_configured_web_page() {
     assert!(web_return("https://APP.example/oauth/%63allback", PAGE));
     assert!(!web_return("https://app.example/oauth/callback", None));
 }
+
+// Raw authority and path let `:443` and dot segments past the native guard, where scripts/links.mjs's URL parse
+// takes them as the page.
+#[test]
+fn the_web_page_is_matched_as_the_url_standard_reads_it() {
+    for callback in [
+        "https://app.example:443/oauth/callback",
+        "https://app.example/x/../oauth/callback",
+        "https://app.example/x/%2E%2e/oauth/./callback",
+        "https://app.example/oauth/x/../callback",
+    ] {
+        assert!(web_return(callback, PAGE), "{callback}");
+    }
+    assert!(web_return(
+        "https://app.example/x/../.exact/auth/callback",
+        None
+    ));
+    let ported = Some("https://app.example:8443/oauth/callback");
+    assert!(web_return(
+        "https://app.example:8443/oauth/callback",
+        ported
+    ));
+    assert!(!web_return("https://app.example/oauth/callback", ported));
+    assert!(!web_return("https://app.example:8443/oauth/callback", PAGE));
+    assert!(!web_return("https://app.example/oauth/callback/..", PAGE));
+}
