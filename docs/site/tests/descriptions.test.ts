@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { marked } from 'marked';
-import { descriptionOf, sectionDescriptionProblems, summaryOf } from '../tools/descriptions.ts';
+import { descriptionOf, repeatedDescriptionProblems, sectionDescriptionProblems } from '../tools/descriptions.ts';
 import { markdownHeadings, pageMarkdown } from '../tools/markdown-headings.ts';
 
 const siteDir = resolve(import.meta.dir, '..');
@@ -40,7 +40,10 @@ export const searchSuggestions = [];
 export const headTitles = {};
 export const tabs = [{ id: 'learn' }];
 export const sections = [{ title: 'Learn', tab: 'learn', pages: [
-  { route: 'guide', path: '/guide', source: 'guide.md', split: true },
+  { route: 'guide', path: '/guide', source: 'guide.md', split: true, description: 'A guide whose two sections share the title Overview.', sectionDescriptions: {
+    overview: 'The first Overview section, with no headings inside it.',
+    'overview-1': 'The second Overview section, with a setup section and its detail.',
+  } },
 ] }];
 `);
   write('constants/redirects.ts', 'export const redirects = {};\n');
@@ -276,13 +279,18 @@ test('section overrides report every empty value and unmatched key together', ()
   ]);
 });
 
-test('the title shows a written description only when the first paragraph does not already say it', () => {
-  const tokens = marked.lexer('# Guide\n\nA list keeps its place (LLP 1): it scrolls back to the row it `showed`.\n');
-  const written = 'A list that comes back to the row the reader left, after any route.';
-  expect([
-    summaryOf(undefined, tokens),
-    summaryOf('A list keeps its place (LLP 1).', tokens),
-    summaryOf('it scrolls back to the row it showed.', tokens),
-    summaryOf(written, tokens),
-  ]).toEqual(['', '', '', written]);
+test('a description that the text under its title repeats is reported', () => {
+  const tokens = marked.lexer([
+    '# Guide', '## Serving', 'A list keeps its place (LLP 1): it scrolls back to the row it `showed`.', '```prompt\nAdd a list that keeps its place.\n```',
+    '- Rows load in pages. Each page holds 20 rows.\n- A pull refreshes them.', '## Next', 'A later paragraph that is not the opening.',
+  ].join('\n\n'));
+  const pages = [
+    ['/copied', 'A list keeps its place (LLP 1).'],
+    ['/bullets', 'Rows load in pages. A pull refreshes them.'],
+    ['/later', 'A later paragraph that is not the opening.'],
+    ['/written', 'A list that comes back to the row the reader left, after any route.'],
+    ['/prompt', 'Add a list that keeps its place.'],
+    ['/empty', ''],
+  ].map(([path, description]) => ({ path, description, tokens }));
+  expect(repeatedDescriptionProblems(pages).map(problem => problem.split(':')[0])).toEqual(['/copied', '/bullets']);
 });

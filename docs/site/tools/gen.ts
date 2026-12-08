@@ -7,7 +7,7 @@ import { dirname, join, normalize, relative, resolve } from 'node:path';
 import { agentRows, headTitles, searchSuggestions, sections, tabs, type NavPage } from '../constants/navigation.ts';
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
-import { decode, descriptionOf, plain, sectionDescriptionProblems, summaryOf } from './descriptions.ts';
+import { decode, descriptionOf, plain, repeatedDescriptionProblems, sectionDescriptionProblems } from './descriptions.ts';
 import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
 import { promptOf } from './prompts.ts';
 
@@ -43,7 +43,7 @@ type TocItem = { id: string; title: string; href: string };
 
 type Section = { title: string; anchor: string; tokens: Token[] };
 type Doc = { nav: NavPage; title: string; description: string; intro: Token[]; sections: Section[]; anchors: Map<string, string> };
-type SitePage = { route: string; path: string; title: string; description: string; summary: string; source: string; tokens: Token[]; part: boolean; hidden: boolean; landing: boolean };
+type SitePage = { route: string; path: string; title: string; description: string; source: string; tokens: Token[]; part: boolean; hidden: boolean; landing: boolean };
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
 const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800' }, [THEMES.dark]: { '#6a737d': '#8b949e' } };
@@ -355,29 +355,30 @@ function sectionsFromLevelTwo(tokens: Token[], title?: Token): Token[] {
 }
 
 const pages: SitePage[] = docs.filter(doc => !(publishing && doc.nav.hidden)).flatMap(doc => {
-  const base: SitePage = { route: doc.nav.route, path: doc.nav.path, title: doc.title, description: doc.description, summary: summaryOf(doc.nav.description, doc.intro), source: doc.nav.source, tokens: sectionsFromLevelTwo(doc.intro), part: false, hidden: !!doc.nav.hidden, landing: !!doc.nav.landing };
+  const base: SitePage = { route: doc.nav.route, path: doc.nav.path, title: doc.title, description: doc.description, source: doc.nav.source, tokens: sectionsFromLevelTwo(doc.intro), part: false, hidden: !!doc.nav.hidden, landing: !!doc.nav.landing };
   // An unsplit page has no sections: its intro is the whole page.
   if (!doc.nav.split) return [base];
   const written = doc.nav.sectionDescriptions ?? {};
   return [
     base,
-    ...doc.sections.map(s => {
-      const own = Object.hasOwn(written, s.anchor) ? written[s.anchor] : undefined;
-      return {
-        route: routeName(`${doc.nav.path}/${s.anchor}`),
-        path: `${doc.nav.path}/${s.anchor}`,
-        title: s.title,
-        description: own ?? descriptionOf(s.tokens, doc.description),
-        summary: summaryOf(own, s.tokens),
-        source: doc.nav.source,
-        tokens: sectionsFromLevelTwo(s.tokens, s.tokens[0]),
-        part: true,
-        hidden: !!doc.nav.hidden,
-        landing: !!doc.nav.landing,
-      };
-    }),
+    ...doc.sections.map(s => ({
+      route: routeName(`${doc.nav.path}/${s.anchor}`),
+      path: `${doc.nav.path}/${s.anchor}`,
+      title: s.title,
+      description: Object.hasOwn(written, s.anchor) ? written[s.anchor] : descriptionOf(s.tokens, doc.description),
+      source: doc.nav.source,
+      tokens: sectionsFromLevelTwo(s.tokens, s.tokens[0]),
+      part: true,
+      hidden: !!doc.nav.hidden,
+      landing: !!doc.nav.landing,
+    })),
   ];
 });
+const repeatedDescriptions = repeatedDescriptionProblems(pages.filter(p => !p.landing));
+if (repeatedDescriptions.length) {
+  console.error(repeatedDescriptions.join('\n'));
+  process.exit(1);
+}
 
 rmSync(OUT, { recursive: true, force: true });
 rmSync(MARKDOWN, { recursive: true, force: true });
@@ -482,7 +483,6 @@ pages.forEach(page => {
     title: page.title,
     headTitle: headTitleOf(page),
     description: page.description,
-    summary: page.summary,
     updated: dateOf(page.source),
     prev,
     next,
