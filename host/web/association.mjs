@@ -2,7 +2,7 @@
 // origin a build deploys gets its files written into the build; every other origin a claim names gets them printed.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { EXACT_PATHS, WEB_AUTH_CALLBACK, authCallbackPath, appleComponents, appleCovers, baseIdentity, claimedOrigin, linkClaims, processedId, rawAndroidAppLinks, rawAppleDomains, webAuthCallback } from '../../scripts/links.mjs';
+import { appleComponents, appleCovers, baseIdentity, claimedOrigin, linkClaims, ownPaths, processedId, rawAndroidAppLinks, rawAppleDomains, webAuthCallback } from '../../scripts/links.mjs';
 
 const HANDLE_ALL_URLS = 'delegate_permission/common.handle_all_urls', LOGIN_CREDS = 'delegate_permission/common.get_login_creds';
 
@@ -36,8 +36,7 @@ export function appleAssociation(app, { webcredentials = false, callbacks = [] }
   webcredentials ||= authOrigins(callbacks, manifest).includes(ownOrigin(app));
   const claim = host && linkClaims(manifest, callbacks).find((c) => c.host === host);
   const raw = !!host && rawAppleDomains(manifest).some((d) => appleCovers(d, host));
-  const own = authCallbackPath(manifest), page = own === WEB_AUTH_CALLBACK ? [] : [own, `${own}.js`];
-  const components = claim ? appleComponents(claim) : raw ? appleComponents({ scope: '/', exclude: [EXACT_PATHS, ...page] }) : null;
+  const components = claim ? appleComponents(claim) : raw ? appleComponents({ scope: '/', exclude: ownPaths(manifest) }) : null;
   if (!team || !(components || webcredentials)) return null;
   return appleFile(manifest, team, { components, clip: true, webcredentials });
 }

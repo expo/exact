@@ -40,6 +40,31 @@ test("a raw applinks domain leaves the app's configured web callback to the brow
   assert.equal(webAuthCallbackOf('https://notes.example/%E0%A4%A', app.manifest), false, 'a malformed escape is no page and throws nothing');
 });
 
+// Derived sign-in (auth.google, auth.apple) grants no auth.callback: the AASA and the App Links claimed the moved page.
+test("handle_links and raw App Links leave the app's configured web callback to the browser without a grant", () => {
+  const web = { ...notes.host, web: { authCallback: '/oauth/callback' } }, own = ['/.exact/', '/oauth/callback', '/oauth/callback.js'];
+  const claimed = appOf({ ...notes, scope: '/', start_url: '/', scope_extensions: [], host: web });
+  assert.deepEqual(appleAssociation(claimed).applinks.details[0].components.filter((c) => c.exclude).map((c) => c['/']), ['/.exact/*', '/oauth/callback', '/oauth/callback.js']);
+  assert.deepEqual(androidLinkFilters({ ...claimed.manifest, host: { ...web, android: { minimumOS: '15' } } }).map((f) => f.exclude), [own]);
+  const raw = { ...notes, handle_links: 'auto', scope_extensions: [], host: { ...web, android: { minimumOS: '15', appLinks: [{ host: 'notes.example', pathPrefixes: ['/'] }] } } };
+  assert.deepEqual(androidLinkFilters(raw).map((f) => f.exclude), [own]);
+});
+
+// A grant spelt with :443 is the origin's: matched by its text, it was left out of the claim's exclusions.
+test('a callback grant written with the default port is excluded from its origin\'s claim', () => {
+  const claims = linkClaims({ ...notes, scope: '/', start_url: '/' }, ['https://share.example:443/cb', 'https://notes.example:443/cb']);
+  assert.deepEqual(claims.map((c) => c.exclude), [['/.exact/', '/cb'], ['/cb']]);
+});
+
+// links.mjs refused a schema-valid app.origin with a port, where bake/src/compat.rs keeps it, and the two disagreed.
+test("the web popup's return is matched on the parsed origin and path, a port and dot segments included", () => {
+  const moved = (origin) => ({ app: { origin }, host: { web: { authCallback: '/oauth/callback' } } });
+  assert.equal(webAuthCallbackOf('https://app.example:443/oauth/callback', moved('https://app.example')), true);
+  assert.equal(webAuthCallbackOf('https://app.example/x/../oauth/callback', moved('https://app.example')), true);
+  assert.equal(webAuthCallbackOf('https://app.example:8443/oauth/callback', moved('https://app.example:8443')), true);
+  assert.equal(webAuthCallbackOf('https://app.example/oauth/callback', moved('https://app.example:8443')), false);
+});
+
 test('https auth callbacks publish credentials and verified returns without claiming navigation', () => {
   const app = appOf({ ...notes, handle_links: 'auto', scope_extensions: [] });
   const callbacks = ['https://notes.example/cb', 'https://auth.example/cb', 'app.test:/cb'];
