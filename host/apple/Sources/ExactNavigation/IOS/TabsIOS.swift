@@ -771,9 +771,17 @@ extension NavigationHost {
         let keptTabs: [AnyObject] = snapshots.compactMap(\.existing)
         detachForeignTabAssociations(navs, excluding: container, keeping: keptTabs)
         guard tabHandoff.generation == expectedGen, tabController === container else { return }
-        let stolen = navs.contains { $0.parent != nil || $0.viewIfLoaded?.superview != nil }
+        let keptTabIDs = Set(keptTabs.map(ObjectIdentifier.init))
+        // Leave stacks pinned to a kept Exact `UITab` owned by a foreign `UITabBarController`
+        // parented there; lines below unpin them into fresh stacks without breaking that controller.
+        let toDetach = navs.filter { nav in
+            guard let tab = nav.tab, keptTabIDs.contains(ObjectIdentifier(tab)),
+                  let foreignTBC = tab.tabBarController, foreignTBC !== container else { return true }
+            return false
+        }
+        let stolen = toDetach.contains { $0.parent != nil || $0.viewIfLoaded?.superview != nil }
         if stolen {
-            detachStolenStacks(navs, in: container)
+            detachStolenStacks(toDetach, in: container)
             guard tabHandoff.generation == expectedGen, tabController === container else { return }
         }
         let search = Self.searchTab(tabs)
@@ -805,6 +813,9 @@ extension NavigationHost {
                 reusable[index] = reused
             }
         }
+        let rawIDs = tabs.panels.enumerated().map { index, panel in
+            snapshots.indices.contains(index) ? snapshots[index].identifier : (panel.props["id"] ?? "panel-\(panel.id)")
+        }
         for (index, (panel, initialNav)) in zip(tabs.panels, navs).enumerated() {
             var nav = initialNav
             if let reused = reusable[index] {
@@ -824,14 +835,15 @@ extension NavigationHost {
                 if let newNav = unpinned as? UINavigationController { unpinnedNewNavs.append(newNav) }
                 nav = unpinned
             }
-            let rawID = snapshots.indices.contains(index) ? snapshots[index].identifier : (panel.props["id"] ?? "panel-\(panel.id)")
+            let rawID = rawIDs[index]
             let tab: UITab
             if index == search {
                 let searchTab = UISearchTab { _ in nav }
                 usedIDs.insert(searchTab.identifier)
                 tab = searchTab
             } else {
-                let identifier = Self.uniqueTabIdentifier(rawID, panelID: panel.id, used: &usedIDs)
+                let reserved = Set(rawIDs.dropFirst(index + 1))
+                let identifier = Self.uniqueTabIdentifier(rawID, panelID: panel.id, used: &usedIDs, reserved: reserved)
                 tab = UITab(title: "", image: nil, identifier: identifier) { _ in nav }
             }
             if snapshots.indices.contains(index) {

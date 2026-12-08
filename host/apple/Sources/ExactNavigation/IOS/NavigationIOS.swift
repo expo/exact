@@ -1414,13 +1414,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// A stack Exact retired: its delegate slot leaves Exact, and its handle
     /// goes.
     func retireStack(_ nav: UINavigationController) {
-        let id = ObjectIdentifier(nav)
-        stackWriteRefusals.removeValue(forKey: id)
-        exhaustedStackWrites.removeValue(forKey: id)
-        unwatchPops(nav)
-        guard let stack = stacks.removeValue(forKey: id) else { return }
-        stack.retire()
-        guard stack.hatched else { return }
+        guard let stack = retireStackRecord(nav) else { return }
         _ = presenter.session?.natives.navigationHatch(nav, built: false, showsBar: stack.showsBar, label: stack.label)
     }
 

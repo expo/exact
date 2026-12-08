@@ -23,7 +23,10 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     var bar: UITabBar
     private var observations: [NSKeyValueObservation] = []
     private var isReclaiming = false
-    private var missedScans = 0
+    private var missedScansThisTurn = 0
+    private var turnResetScheduled = false
+    private var deferredRetryNeeded = false
+    private static let maxSyncScansPerTurn = 16
 
     init(_ bar: UITabBar) { self.bar = bar }
 
@@ -32,7 +35,8 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     func invalidate() {
         for obs in observations { obs.invalidate() }
         observations = []
-        missedScans = 0
+        missedScansThisTurn = 0
+        deferredRetryNeeded = false
     }
 
     @MainActor
@@ -75,7 +79,12 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     private func reclaimIfMountedStandalone(_ item: UITabBarItem) {
         // Re-entry while reclaiming a newly mounted standalone bar loses nothing: the active
         // `setItems` restore reads the item's latest values before returning.
-        guard !isReclaiming else { return }
+        guard !isReclaiming, !observations.isEmpty else { return }
+        if missedScansThisTurn >= Self.maxSyncScansPerTurn {
+            deferredRetryNeeded = true
+            scheduleTurnReset(for: item)
+            return
+        }
         var hidden: [UITabBar] = []
         var visible: [UITabBar] = []
         for scene in UIApplication.shared.connectedScenes {
@@ -99,8 +108,8 @@ private final class RetiredTabBarBox: @unchecked Sendable {
         }
         let found = hidden + visible
         guard !found.isEmpty else {
-            missedScans += 1
-            if missedScans >= 2 { invalidate() }
+            missedScansThisTurn += 1
+            scheduleTurnReset(for: item)
             return
         }
         isReclaiming = true
@@ -131,6 +140,24 @@ private final class RetiredTabBarBox: @unchecked Sendable {
             if !finalItems.isEmpty {
                 NavigationHost.protectTabBarItems(finalItems, bar: candidate)
                 NavigationHost.attachStandaloneLiveSync(for: finalItems, to: candidate)
+            }
+        }
+    }
+
+    @MainActor
+    private func scheduleTurnReset(for item: UITabBarItem) {
+        guard !turnResetScheduled else { return }
+        turnResetScheduled = true
+        DispatchQueue.main.async { [weak self, weak item] in
+            guard let self else { return }
+            MainActor.assumeIsolated {
+                self.turnResetScheduled = false
+                self.missedScansThisTurn = 0
+                let shouldRetry = self.deferredRetryNeeded
+                self.deferredRetryNeeded = false
+                if shouldRetry, let item, !self.observations.isEmpty {
+                    self.reclaimIfMountedStandalone(item)
+                }
             }
         }
     }
@@ -772,20 +799,21 @@ extension NavigationHost {
         var skipBars = excludingBarIDs
         var claimed = alreadyReclaimed
         if #available(iOS 18.0, tvOS 18.0, *) {
-            var modernTBCs = Set<ObjectIdentifier>()
             for bar in discoveredTabBars(in: owned, stacks: stacks) {
                 if let tbc = bar.delegate as? UITabBarController, tbc.tabBar === bar, !tbc.tabs.isEmpty {
-                    modernTBCs.insert(ObjectIdentifier(tbc))
+                    // Never rebuild a modern `UITab`-backed controller's bar (`setTabs`). Reclaim
+                    // stacks whose `tabBarItem` is currently in `bar.items` via `reclaimTabBarItems`
+                    // so any freed scratch standalone bar reference is cleared while keeping `UITab`
+                    // live updates attached to `bar` with zero `setTabs` / `didSelectTab` calls.
                     skipBars.insert(ObjectIdentifier(bar))
-                    for item in bar.items ?? [] { claimed.insert(ObjectIdentifier(item)) }
-                }
-            }
-            if !modernTBCs.isEmpty {
-                for stack in stacks {
-                    if let tbc = stack.tab?.tabBarController, modernTBCs.contains(ObjectIdentifier(tbc)),
-                       let item = stack.tabBarItem {
-                        claimed.insert(ObjectIdentifier(item))
+                    let barItemIDs = Set((bar.items ?? []).map(ObjectIdentifier.init))
+                    let matchingStacks = stacks.filter { stack in
+                        stack.tabBarItem.map { barItemIDs.contains(ObjectIdentifier($0)) } == true
                     }
+                    if !matchingStacks.isEmpty {
+                        reclaimTabBarItems(matchingStacks, in: tbc)
+                    }
+                    for item in bar.items ?? [] { claimed.insert(ObjectIdentifier(item)) }
                 }
             }
         }
@@ -888,9 +916,21 @@ extension NavigationHost {
                         var vcHits = 0
                         let idxObs = dest.observe(\.selectedIndex, options: []) { _, _ in idxHits += 1 }
                         let vcObs = dest.observe(\.selectedViewController, options: []) { _, _ in vcHits += 1 }
+                        #if os(iOS)
+                        var customHits = 0
+                        var moreItemHits = 0
+                        let customObs = dest.observe(\.customizableViewControllers, options: []) { _, _ in customHits += 1 }
+                        let moreItemObs: NSKeyValueObservation? = destVCs.count > 5
+                            ? dest.moreNavigationController.observe(\.tabBarItem, options: []) { _, _ in moreItemHits += 1 }
+                            : nil
+                        #endif
                         dest.setViewControllers(destVCs, animated: false)
                         idxObs.invalidate()
                         vcObs.invalidate()
+                        #if os(iOS)
+                        customObs.invalidate()
+                        moreItemObs?.invalidate()
+                        #endif
                         guard let current = dest.viewControllers,
                               current.count == destVCs.count,
                               zip(current, destVCs).allSatisfy({ $0 === $1 }) else { return }
@@ -902,8 +942,17 @@ extension NavigationHost {
                         let keptDefaultSelection = !explicitSelection
                             && (dest.selectedViewController == nil || dest.selectedViewController === destVCs.first)
                         #if os(iOS)
-                        dest.customizableViewControllers = destCustomizable
-                        if let savedMoreItem {
+                        // Measured on iOS 27.2: `super.setViewControllers` fires `customizableViewControllers`
+                        // KVO once and `moreNavigationController.tabBarItem` KVO zero times; explicit subclass
+                        // assignments produce `customHits > 1` / `moreItemHits > 0` and must be preserved.
+                        let currentCustom = dest.customizableViewControllers
+                        let keptDefaultCustomizable = customHits <= 1
+                            && (currentCustom == nil || (currentCustom!.count == destVCs.count
+                                && zip(currentCustom!, destVCs).allSatisfy { $0 === $1 }))
+                        if keptDefaultCustomizable {
+                            dest.customizableViewControllers = destCustomizable
+                        }
+                        if let savedMoreItem, moreItemHits == 0 {
                             dest.moreNavigationController.tabBarItem = savedMoreItem
                         }
                         if keptDefaultSelection {

@@ -461,12 +461,68 @@ extension NavigationHost {
         return stack
     }
 
+    /// Remove `nav`'s Exact stack record, pop watchers, and delegate without firing the
+    /// retirement hatch yet, returning the stack when its retirement hatch still needs to run.
+    func retireStackRecord(_ nav: UINavigationController) -> NavigationStack? {
+        let id = ObjectIdentifier(nav)
+        stackWriteRefusals.removeValue(forKey: id)
+        exhaustedStackWrites.removeValue(forKey: id)
+        unwatchPops(nav)
+        guard let stack = stacks.removeValue(forKey: id) else { return nil }
+        stack.retire()
+        return stack.hatched ? stack : nil
+    }
+
+    /// Detach `nav` from Exact and empty its routes (flushing its navigation bar) before any
+    /// retirement hatch callback can install a successor stack adopting those routes.
+    func detachReleasedStack(_ nav: UINavigationController) -> NavigationStack? {
+        let hatched = retireStackRecord(nav)
+        nav.setViewControllers(nav.stackFront.filter { !($0 is PlainTab || $0 is PendingTab) }, animated: false)
+        if nav.isViewLoaded {
+            UIView.performWithoutAnimation {
+                nav.navigationBar.setNeedsLayout()
+                nav.navigationBar.layoutIfNeeded()
+            }
+        }
+        return hatched
+    }
+
+    /// Detach every stack owned by a retiring tab set without firing app callbacks yet,
+    /// returning hatched navigation controllers whose retirement hatches run after teardown.
+    func detachRetiringStacks(splits: [SplitIOS], stacks retiringStacks: [UIViewController],
+                              replacedPinned: [(panel: UInt32, original: UIViewController, replacement: UIViewController)],
+                              more retiringMore: UINavigationController?) -> [(UINavigationController, NavigationStack)] {
+        var hatched: [(UINavigationController, NavigationStack)] = []
+        for columns in splits {
+            columns.empty.releasePlaceholder()
+            if let s = detachReleasedStack(columns.list) { hatched.append((columns.list, s)) }
+            if let s = detachReleasedStack(columns.detail) { hatched.append((columns.detail, s)) }
+        }
+        for owner in retiringStacks {
+            let stack = (owner as? PendingTab)?.children.first ?? owner
+            if let nav = stack as? UINavigationController {
+                if let s = detachReleasedStack(nav) { hatched.append((nav, s)) }
+            } else {
+                (stack as? PlainTab)?.show(nil)
+            }
+        }
+        for (_, original, _) in replacedPinned {
+            if let origNav = original as? UINavigationController, let s = retireStackRecord(origNav) {
+                hatched.append((origNav, s))
+            }
+        }
+        if let retiringMore, let s = detachReleasedStack(retiringMore) {
+            hatched.append((retiringMore, s))
+        }
+        return hatched
+    }
+
     /// `nav` leaves Exact: its record and its delegate go, and its routes and
     /// a plain tab leave it, as they may go into the next containers (a
     /// remount, new tabs); More keeps its list.
     func release(_ nav: UINavigationController) {
-        retireStack(nav)
-        nav.setViewControllers(nav.stackFront.filter { !($0 is PlainTab || $0 is PendingTab) }, animated: false)
+        guard let stack = detachReleasedStack(nav) else { return }
+        _ = presenter.session?.natives.navigationHatch(nav, built: false, showsBar: stack.showsBar, label: stack.label)
     }
 
     /// The `navigation` hatch for a stack built before the module connected

@@ -1319,17 +1319,14 @@ extension NavigationHost {
             Self.protectTabBarItems(retiringItems, in: holder, stacks: retiringStacks)
         }
 
-        for columns in retiringSplits {
-            columns.empty.releasePlaceholder()
-            release(columns.list)
-            release(columns.detail)
+        // Detach and empty all outgoing navigation stacks (flushing their navigation bars) before
+        // firing retirement callbacks so a callback installing a successor stack cannot leave an
+        // outgoing navigation bar referencing a `UINavigationItem` moved to the successor.
+        let hatchedNavs = detachRetiringStacks(splits: retiringSplits, stacks: retiringStacks,
+                                               replacedPinned: replacedPinned, more: retiringMore)
+        for (nav, stack) in hatchedNavs {
+            _ = presenter.session?.natives.navigationHatch(nav, built: false, showsBar: stack.showsBar, label: stack.label)
         }
-        for owner in retiringStacks {
-            let stack = (owner as? PendingTab)?.children.first ?? owner
-            if let nav = stack as? UINavigationController { release(nav) } else { (stack as? PlainTab)?.show(nil) }
-        }
-        retireUnpinnedOriginalStacks(replacedPinned)
-        if let retiringMore { release(retiringMore) }
         if hadTabsHatched, let retiring = retiringTabController {
             presenter.session?.natives.tabsHatch(retiring, event: 1)
         }
