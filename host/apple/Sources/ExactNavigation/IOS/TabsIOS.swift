@@ -1169,6 +1169,9 @@ extension NavigationHost {
             entry.replacementNavs.map { (entry.panel, $0) }
         }
         let wasLegacy = builtTabs.isEmpty && tabHandoff.detachedBuiltSearch == nil
+        #if os(iOS)
+        sidebarControls = SidebarControlsState()
+        #endif
         tabController = nil
         tabOwner = owned
         tabHandoff.pendingAppContainer = false

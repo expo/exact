@@ -363,6 +363,7 @@ extension NavigationHost {
             notifyAppTabSelection(routerTab)
             guard tabOwner === holder, tabOwnerTerm == term else { return }
         }
+        syncSidebarControls(liveTabs.tablist)
         tint(liveTabs.tablist)
         // Kept under the agent too, where the authored tablist shows in the
         // bar's place: a real touch refuses it (LLP 1080.000 D7).
@@ -384,7 +385,7 @@ extension NavigationHost {
         presenter.session?.log("navigation: \(navs.count) tabs in \(ownerKind)\(ExactEnv.authoredChrome ? " (the authored tablist shows)" : "")")
     }
 
-    private func mount(_ holder: UIViewController, in parent: UIViewController, at root: NodeView,
+    func mount(_ holder: UIViewController, in parent: UIViewController, at root: NodeView,
                        term: Int? = nil, isAppContainer: Bool = false, offeredStacks: [UIViewController] = []) {
         func stale() -> Bool {
             guard let term else { return false }
@@ -424,89 +425,6 @@ extension NavigationHost {
         }
         holder.didMove(toParent: parent)
         if isAppContainer, !stale() { Self.reconcilePostMountAppTabBars(in: holder, stacks: offeredStacks) }
-    }
-
-    /// At a cold launch the module connects after first pixel: Exact's tab
-    /// controller hears `tabs`, then `tabContainer` may take its stacks into
-    /// the app's own container; the content moves once (LLP 1075.003 Q3 (c)).
-    /// A sheet presented over the tabs keeps the controller it was presented
-    /// from: the app's container takes their place once nothing is presented
-    /// (each batch asks again until then).
-    func replayTabs() {
-        guard let natives = presenter.session?.natives, natives.hatchesConnected,
-              tabController != nil || tabOwner is DrawnTabContainer else { return }
-        if tabHandoff.asking {
-            // Re-entry while `askTabContainer` runs defers until the active handoff finishes.
-            if tabHandoff.replaying { tabHandoff.replayPending = true } else { syncNextTurn() }
-            return
-        }
-        guard !tabHandoff.replaying else {
-            tabHandoff.replayPending = true
-            return
-        }
-        tabHandoff.replaying = true
-        defer { tabHandoff.replaying = false }
-        let passLimit = 8
-        var passes = 0
-        repeat {
-            tabHandoff.replayPending = false
-            passes += 1
-            replayTabsOnce()
-        } while tabHandoff.replayPending && passes < passLimit
-        if tabHandoff.replayPending {
-            tabHandoff.replayPending = false
-            syncNextTurn()
-        }
-    }
-
-    private func replayTabsOnce() {
-        guard let natives = presenter.session?.natives, natives.hatchesConnected,
-              tabController != nil || tabOwner is DrawnTabContainer else { return }
-        // One pool spanning `prepare` and `mount` so `retiring` stays live through `owned.viewDidLoad()`
-        // and deallocates before `replayTabsOnce()` returns, while its `UITabBar` carries a non-retaining
-        // deallocation guard (`protectTabBarItems`).
-        autoreleasepool {
-            guard let handoff = prepareTabContainerHandoff(natives: natives) else { return }
-            func stillOwned() -> Bool {
-                tabOwner === handoff.owned && tabOwnerTerm == handoff.term
-                    && self.container === handoff.root && presenter.session != nil
-            }
-            guard stillOwned() else {
-                #if os(iOS)
-                tabAccessoryHandingOff = false
-                #endif
-                siblings.rowStacksHeld = false
-                return
-            }
-            siblings.rowStacksHeld = false
-            let mountStacks = tabPanels.compactMap { tabStacks[$0] }
-            Self.protectDisplayedTabBars(in: handoff.owned, stacks: mountStacks)
-            mount(handoff.owned, in: handoff.parent, at: handoff.root, term: handoff.term,
-                  isAppContainer: true, offeredStacks: mountStacks)
-            #if os(iOS)
-            tabAccessoryHandingOff = false
-            #endif
-            guard stillOwned() else { return }
-            if !replayingHatches {
-                for (panel, freshNav) in handoff.unpinnedFreshNavs
-                where tabStacks[panel] === freshNav || tabSplits[panel]?.holds(freshNav) == true {
-                    prepareUnpinnedNav(freshNav)
-                    guard stillOwned() else { return }
-                }
-            }
-            if let liveTabs = NavigationTabs.of(handoff.root, presenter) {
-                adoptedTablist = liveTabs.tablist.id
-                let liveIDs = liveTabs.tabs.map(\.id)
-                if liveIDs != handoff.offeredTabNodes {
-                    presenter.session?.natives.tabNodesChanged(liveIDs)
-                }
-            }
-            notifyAppTabSelection(routerTab)
-            guard stillOwned() else { return }
-            presenter.owners.publish()
-            if handoff.heldInMore { syncNextTurn() }
-            presenter.session?.log("hatch: the app's \(type(of: handoff.owned)) holds the tabs; the content moved after the first frame")
-        }
     }
 
     /// An intent of a tab container the app owns (`ExactTabContents.back`,
@@ -687,6 +605,7 @@ extension NavigationHost {
             }
         }
         followSidebar(p)
+        syncSidebarControls(tabs.tablist)
         let navs = tabs.panels.compactMap { tabStacks[$0.id] }
         guard navs.count == tabs.panels.count else { return }
         // Write each other tab's routes where UIKit holds them: in More's
@@ -1175,8 +1094,11 @@ extension NavigationHost {
         // with it, which UIKit's animation carries to its end (iOS 27.1): it goes on to the top under the bar as it is
         // then, wherever it landed, unless a finger holds the list (a drag that took it dropped this)
         node?.afterScrollAnimation = { [weak sv] in
-            guard let sv, !sv.isTracking, abs(sv.contentOffset.y + sv.adjustedContentInset.top) > 0.5 else { return nil }
-            return PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
+            // Inside `scrollViewDidEndScrollingAnimation`, `isScrollAnimating` is still true for the finishing animation; check user/zoom motion here (`ScrollEndIOS` checks `scrollsItself` on the next turn)
+            guard let sv, !sv.isTracking, !sv.isDragging, !sv.isDecelerating, !sv.isZooming, !sv.isZoomBouncing,
+                  abs(sv.contentOffset.y + sv.adjustedContentInset.top) > 0.5 else { return nil }
+            let target = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
+            return PixelGrid.same(sv.contentOffset, target, in: sv) ? nil : target
         }
     }
 
@@ -1195,14 +1117,17 @@ extension NavigationHost {
         let start = sv.contentOffset
         NodeView.probingScroll = true
         defer { NodeView.probingScroll = false }
-        restAtTop(sv, in: c)
-        let top = sv.contentOffset.y
-        UIView.performWithoutAnimation {
-            sv.contentOffset = start
-            nav.navigationBar.setNeedsLayout()
-            nav.view.setNeedsLayout()
-            nav.navigationBar.layoutIfNeeded()
-            nav.view.layoutIfNeeded()
+        var top = start.y
+        SafeAreaSteps.stepping {
+            restAtTop(sv, in: c)
+            top = sv.contentOffset.y
+            UIView.performWithoutAnimation {
+                ScrollView.writingOffset { sv.contentOffset = start }
+                nav.navigationBar.setNeedsLayout()
+                nav.view.setNeedsLayout()
+                nav.navigationBar.layoutIfNeeded()
+                nav.view.layoutIfNeeded()
+            }
         }
         return top
     }
@@ -1217,7 +1142,9 @@ extension NavigationHost {
     /// pulled past its top and put at rest there, unanimated, and no frame
     /// shows the pull.
     func restAtTop(_ sv: UIScrollView, in c: RouteController) {
-        sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+        ScrollView.writingOffset {
+            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+        }
         // tvOS has no large titles.
         #if !os(tvOS)
         guard c.navigationItem.barOpensAtTop, c.viewIfLoaded?.window != nil,
@@ -1228,7 +1155,9 @@ extension NavigationHost {
             // UIKit grows the inset by what the pull opened of it.
             for _ in 0..<4 {
                 let top = sv.adjustedContentInset.top
-                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -top - nav.navigationBar.frame.height), in: sv, clamped: false)
+                ScrollView.writingOffset {
+                    sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -top - nav.navigationBar.frame.height), in: sv, clamped: false)
+                }
                 // UIKit 26 can defer the bar's layout after an unanimated pull.
                 nav.navigationBar.setNeedsLayout()
                 nav.view.setNeedsLayout()
@@ -1236,7 +1165,9 @@ extension NavigationHost {
                 nav.view.layoutIfNeeded()
                 if sv.adjustedContentInset.top <= top + 0.5 { break }
             }
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+            ScrollView.writingOffset {
+                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+            }
         }
         #endif
     }
@@ -1283,6 +1214,9 @@ extension NavigationHost {
         if retiringOwner != nil || !retiringStacks.isEmpty || !retiringSplits.isEmpty { primaryNavigation = nil }
         tabController = nil
         tabOwner = nil
+        #if os(iOS)
+        sidebarControls = SidebarControlsState()
+        #endif
         siblings.rowStacksHeld = false
         #if os(iOS)
         tabAccessoryHandingOff = false
@@ -1339,10 +1273,11 @@ extension NavigationHost {
         }
     }
 
-    /// After a batch: the projection, unless the batch only moved a list's
-    /// rows and nothing is owed; then what presentations inherit, the
-    /// authored tablist's covers, and, while the tab bar shows an accessory or
-    /// the tablist names one, its pass once the batch ends.
+    /// After a batch: the projection, unless the batch changed nothing it
+    /// reads (`classifyListRows`) and nothing is owed; then what
+    /// presentations inherit, the authored tablist's covers, and, while the
+    /// tab bar shows an accessory or the tablist names one, its pass once the
+    /// batch ends.
     func batchApplied(_ batch: Batch, rowsOnly: Bool) {
         if !rowsOnly || syncOwed { sync(batch) }
         else if batch.ops.isEmpty, !leaveToTabsChange({ $0.layout = true }) {

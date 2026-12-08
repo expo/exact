@@ -621,5 +621,88 @@ extension NavigationHost {
             retireUnpinnedOriginal(entry)
         }
     }
+
+    /// At a cold launch the module connects after first pixel: Exact's tab
+    /// controller hears `tabs`, then `tabContainer` may take its stacks into
+    /// the app's own container; the content moves once (LLP 1075.003 Q3 (c)).
+    /// A sheet presented over the tabs keeps the controller it was presented
+    /// from: the app's container takes their place once nothing is presented
+    /// (each batch asks again until then).
+    func replayTabs() {
+        guard let natives = presenter.session?.natives, natives.hatchesConnected,
+              tabController != nil || tabOwner is DrawnTabContainer else { return }
+        if tabHandoff.asking {
+            // Re-entry while `askTabContainer` runs defers until the active handoff finishes.
+            if tabHandoff.replaying { tabHandoff.replayPending = true } else { syncNextTurn() }
+            return
+        }
+        guard !tabHandoff.replaying else {
+            tabHandoff.replayPending = true
+            return
+        }
+        tabHandoff.replaying = true
+        defer { tabHandoff.replaying = false }
+        let passLimit = 8
+        var passes = 0
+        repeat {
+            tabHandoff.replayPending = false
+            passes += 1
+            replayTabsOnce()
+        } while tabHandoff.replayPending && passes < passLimit
+        if tabHandoff.replayPending {
+            tabHandoff.replayPending = false
+            syncNextTurn()
+        }
+    }
+
+    private func replayTabsOnce() {
+        guard let natives = presenter.session?.natives, natives.hatchesConnected,
+              tabController != nil || tabOwner is DrawnTabContainer else { return }
+        // One pool spanning `prepare` and `mount` so `retiring` stays live through `owned.viewDidLoad()`
+        // and deallocates before `replayTabsOnce()` returns, while its `UITabBar` carries a non-retaining
+        // deallocation guard (`protectTabBarItems`).
+        autoreleasepool {
+            guard let handoff = prepareTabContainerHandoff(natives: natives) else { return }
+            func stillOwned() -> Bool {
+                tabOwner === handoff.owned && tabOwnerTerm == handoff.term
+                    && self.container === handoff.root && presenter.session != nil
+            }
+            guard stillOwned() else {
+                #if os(iOS)
+                tabAccessoryHandingOff = false
+                #endif
+                siblings.rowStacksHeld = false
+                return
+            }
+            siblings.rowStacksHeld = false
+            let mountStacks = tabPanels.compactMap { tabStacks[$0] }
+            Self.protectDisplayedTabBars(in: handoff.owned, stacks: mountStacks)
+            mount(handoff.owned, in: handoff.parent, at: handoff.root, term: handoff.term,
+                  isAppContainer: true, offeredStacks: mountStacks)
+            #if os(iOS)
+            tabAccessoryHandingOff = false
+            #endif
+            guard stillOwned() else { return }
+            if !replayingHatches {
+                for (panel, freshNav) in handoff.unpinnedFreshNavs
+                where tabStacks[panel] === freshNav || tabSplits[panel]?.holds(freshNav) == true {
+                    prepareUnpinnedNav(freshNav)
+                    guard stillOwned() else { return }
+                }
+            }
+            if let liveTabs = NavigationTabs.of(handoff.root, presenter) {
+                adoptedTablist = liveTabs.tablist.id
+                let liveIDs = liveTabs.tabs.map(\.id)
+                if liveIDs != handoff.offeredTabNodes {
+                    presenter.session?.natives.tabNodesChanged(liveIDs)
+                }
+            }
+            notifyAppTabSelection(routerTab)
+            guard stillOwned() else { return }
+            presenter.owners.publish()
+            if handoff.heldInMore { syncNextTurn() }
+            presenter.session?.log("hatch: the app's \(type(of: handoff.owned)) holds the tabs; the content moved after the first frame")
+        }
+    }
 }
 #endif
