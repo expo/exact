@@ -194,7 +194,7 @@ extension NavigationHost {
                 // A launch no link started shows the list first where the split starts folded (LLP 1127 D4)
                 columns.startDetailUnchosen = routes.count > 1 && presenter.session.map { $0.openedAtStartLocation && $0.firstDrawMs == nil } == true
             }
-            startSplit(columns, first: routes)
+            startSplit(columns, first: routes, forTab: true)
             guard tabHandoff.generation == gen else {
                 columns.empty.releasePlaceholder()
                 release(columns.list)

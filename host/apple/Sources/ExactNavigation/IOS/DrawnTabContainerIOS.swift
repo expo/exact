@@ -123,9 +123,10 @@ final class DrawnTabContainer: UIViewController {
         let remaining = controllers
         controllers = []
         selectedIndex = 0
+        let rootView = viewIfLoaded
         for child in remaining where child.parent === self {
             child.willMove(toParent: nil)
-            if child.viewIfLoaded?.superview === view { child.viewIfLoaded?.removeFromSuperview() }
+            if let rootView, child.viewIfLoaded?.superview === rootView { child.viewIfLoaded?.removeFromSuperview() }
             child.removeFromParent()
         }
     }
@@ -140,8 +141,8 @@ final class DrawnTabContainer: UIViewController {
 }
 
 extension NavigationHost {
-    /// Retry a deferred `tabContainer` offer when `DrawnTabContainer` was installed during an
-    /// active `askTabContainer` (six+ authored tabs with `appearance="none"`).
+    /// Offer a cold-launched or deferred `DrawnTabContainer` to `tabContainer`
+    /// (six+ authored tabs with `appearance="none"`).
     func prepareDrawnTabContainerHandoff(_ retiring: DrawnTabContainer, natives: any NativeModuleHosting) -> TabContainerHandoff? {
         guard !tabContainerAsked, natives.hasTabHatches, !tabHandoff.asking,
               presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
@@ -155,6 +156,7 @@ extension NavigationHost {
             return nil
         }
         let offeredSelected = routerTab
+        let offeredTabNodes = tabs.tabs.map(\.id)
         var owned: UIViewController?
         autoreleasepool {
             owned = askTabContainer(tabs, selected: offeredSelected)
@@ -162,13 +164,40 @@ extension NavigationHost {
         guard let owned else {
             siblings.rowStacksHeld = false
             guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
-            let navs = tabPanels.compactMap { tabStacks[$0] }
+            var navs = tabPanels.compactMap { tabStacks[$0] }
             let hadStolen = detachStolenStacks(navs, in: retiring)
             guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
+            var hadUnpinned = false
+            var unpinnedNewNavs: [UINavigationController] = []
+            if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
+                detachForeignTabAssociations(navs, excluding: nil)
+                guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
+                for (panel, nav) in zip(tabPanels, navs) where nav.tab != nil {
+                    guard let fresh = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
+                        if tabHandoff.generation != installGen || tabOwner !== retiring { return nil }
+                        continue
+                    }
+                    if let oldNav = nav as? UINavigationController {
+                        retireStack(oldNav)
+                        guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { return nil }
+                    }
+                    if let newNav = fresh as? UINavigationController { unpinnedNewNavs.append(newNav) }
+                    hadUnpinned = true
+                }
+                if hadUnpinned { navs = tabPanels.compactMap { tabStacks[$0] } }
+            }
+            Self.rebindRetiredTabBarItems(navs.compactMap(\.tabBarItem))
             let selectedMissing = navs.indices.contains(routerTab)
                 && navs[routerTab].viewIfLoaded?.isDescendant(of: retiring.view) != true
-            if hadStolen || selectedMissing || retiring.controllers.count != navs.count {
+            let missingChild = navs.contains { $0.parent !== retiring }
+            if hadStolen || hadUnpinned || selectedMissing || missingChild || retiring.controllers.count != navs.count {
                 retiring.setViewControllers(navs, selected: routerTab)
+            }
+            if !replayingHatches {
+                for newNav in unpinnedNewNavs {
+                    guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { break }
+                    prepareRoutes(newNav.stackRoutes.compactMap { $0 as? RouteController }, in: newNav)
+                }
             }
             return nil
         }
@@ -190,7 +219,7 @@ extension NavigationHost {
         retiring.detachRemainingControllers()
         return TabContainerHandoff(owned: owned, retiring: retiring, parent: parent, root: root,
                                    heldInMore: false, offeredSelected: offeredSelected,
-                                   unpinnedFreshNavs: [], term: term)
+                                   offeredTabNodes: offeredTabNodes, unpinnedFreshNavs: [], term: term)
     }
 }
 #endif

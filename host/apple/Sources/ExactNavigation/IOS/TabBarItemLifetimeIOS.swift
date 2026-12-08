@@ -14,16 +14,14 @@ private final class RetiredTabBarsBox {
     var bars: [UITabBar] = []
 }
 
-/// Keeps still-live `UITabBarItem`s crash-free once an owning container deallocates:
-/// follows moved standalone bars via their responder chain, anchors detached plain bars
-/// without disturbing another live bar, and rebinds subclass bars onto a fresh plain
-/// empty `UITabBar` so caching subclasses deallocate with no retain cycle.
+/// Associated directly onto a `UITabBar` without retaining it so the bar's items, selection,
+/// and lifetime are never disturbed while the bar lives. Once the bar itself deallocates
+/// (after `UITabBar.dealloc` and any subclass `deinit` release their references), any
+/// externally still-live `UITabBarItem`s are rebound onto a fresh plain empty `UITabBar`.
 private final class RetiredTabBarDeallocGuard {
-    let bar: UITabBar
     var items: [WeakTabBarItemBox]
 
-    init(bar: UITabBar, items: [UITabBarItem]) {
-        self.bar = bar
+    init(items: [UITabBarItem]) {
         self.items = items.map(WeakTabBarItemBox.init)
     }
 
@@ -36,47 +34,18 @@ private final class RetiredTabBarDeallocGuard {
     }
 
     deinit {
-        let bar = self.bar
-        let items = self.items
-        DispatchQueue.main.async {
+        let live = items.compactMap(\.item)
+        guard !live.isEmpty else { return }
+        if Thread.isMainThread {
             MainActor.assumeIsolated {
-                let live = items.compactMap(\.item)
-                guard !live.isEmpty else { return }
-                if bar.superview != nil || bar.window != nil,
-                   let newOwner: AnyObject = bar.next.flatMap({
-                       sequence(first: $0, next: \.next).first(where: { $0 is UIViewController })
-                   }) ?? bar.superview ?? bar.window {
-                    // The app moved this standalone `UITabBar` to another view or controller;
-                    // leave its items and selection untouched and follow its current owner.
-                    NavigationHost.attachRetiredTabBarGuard(live, to: newOwner, bar: bar)
-                    return
-                }
-                if type(of: bar) === UITabBar.self {
-                    // Clear `bar` inside its own pool before checking weak `items` so items
-                    // retained only by `bar` drop first without disturbing any other live bar.
-                    autoreleasepool {
-                        NavigationHost.clearDetachedTabBar(bar)
-                    }
-                    let stillLive = items.compactMap(\.item)
-                    if !stillLive.isEmpty {
-                        NavigationHost.anchorRetiredTabBar(bar, to: stillLive)
-                    }
-                } else {
-                    NavigationHost.rebindRetiredTabBarItems(live)
+                NavigationHost.rebindUnmountedRetiredTabBarItems(live)
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    NavigationHost.rebindUnmountedRetiredTabBarItems(live)
                 }
             }
-        }
-    }
-}
-
-private final class RetiredTabBarGuardBag {
-    var guards: [RetiredTabBarDeallocGuard] = []
-
-    func protect(_ items: [UITabBarItem], of bar: UITabBar) {
-        if let existing = guards.first(where: { $0.bar === bar }) {
-            existing.merge(items)
-        } else {
-            guards.append(RetiredTabBarDeallocGuard(bar: bar, items: items))
         }
     }
 }
@@ -115,7 +84,7 @@ extension NavigationHost {
     /// `title`/`badgeValue` writes if that `UITabBar` deallocates first. Clearing both `selectedItem`
     /// and `items` once detached breaks any retain cycle so both `item` and `bar` deallocate once
     /// unreferenced. Remove once Apple fixes `UITabBarItem` to clear or weaken its bar reference on detach.
-    static func anchorRetiredTabBar(_ bar: UITabBar, to items: [UITabBarItem]) {
+    static func anchorRetiredTabBar(_ bar: UITabBar, to items: [UITabBarItem], replacing: Bool = false) {
         clearDetachedTabBar(bar)
         for item in items {
             let box = (objc_getAssociatedObject(item, &retiredTabBarsKey) as? RetiredTabBarsBox) ?? {
@@ -123,67 +92,106 @@ extension NavigationHost {
                 objc_setAssociatedObject(item, &retiredTabBarsKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
                 return made
             }()
-            if !box.bars.contains(where: { $0 === bar }) {
+            if replacing {
+                box.bars = [bar]
+            } else if !box.bars.contains(where: { $0 === bar }) {
                 box.bars.append(bar)
             }
         }
     }
 
-    /// Rebind `items` onto a transient `UITabBar` across `body` so any dangling unowned bar reference
-    /// left by a deallocated scratch `UITabBarController` during a declined `tabContainer` call is
-    /// replaced before UIKit reads `tabBarItem` while restoring Exact's container. Measured on
-    /// iOS 27.2 with `MallocScribble=1`: without rebinding first, `container.setTabs` traps in
-    /// `swift_abortRetainUnowned` when the declined closure installed stacks into a local
-    /// `UITabBarController` that deallocated before returning `nil`. Remove once Apple fixes
-    /// `UITabBarItem`'s unowned bar reference on `UITabBarController` teardown.
+    /// Rebind `items` onto a fresh plain `UITabBar` before running `body` so any dangling unowned
+    /// bar reference left by a deallocated scratch `UITabBarController` or `UITabBar` during a
+    /// declined `tabContainer` call is replaced before UIKit reads `tabBarItem`. Measured on
+    /// iOS 27.2 with `MallocScribble=1`: without rebinding first, `container.setTabs` or later writes
+    /// trap in `swift_abortRetainUnowned`. Remove once Apple fixes `UITabBarItem`'s unowned bar reference.
     static func withReboundTabBarItems(_ items: [UITabBarItem], _ body: () -> Void) {
-        guard !items.isEmpty else { return body() }
-        let rebind = UITabBar()
-        rebind.items = items
-        rebind.layoutIfNeeded()
-        rebind.selectedItem = nil
-        rebind.items = nil
+        rebindRetiredTabBarItems(items)
         body()
-        anchorRetiredTabBar(rebind, to: items)
     }
 
     /// Rebind `items` onto a fresh plain `UITabBar`, clear it, and anchor it to `items` so
-    /// app-owned bars (including subclasses caching displayed items) deallocate immediately
-    /// without retain cycles or dangling unowned bar pointers.
+    /// externally still-live items remain crash-free after their previous bar deallocates.
     static func rebindRetiredTabBarItems(_ items: [UITabBarItem]) {
         guard !items.isEmpty else { return }
         let rebind = UITabBar()
         rebind.items = items
         rebind.layoutIfNeeded()
-        anchorRetiredTabBar(rebind, to: items)
+        anchorRetiredTabBar(rebind, to: items, replacing: true)
     }
 
-    static func attachRetiredTabBarGuard(_ items: [UITabBarItem], to owner: AnyObject, bar: UITabBar) {
+    /// Rebind still-live `items` after a guarded `UITabBar` deallocates, skipping any item currently
+    /// mounted in another live `UITabBar` in an active window (and laying out that bar so the item's
+    /// bar reference points to it rather than the deallocated bar).
+    static func rebindUnmountedRetiredTabBarItems(_ items: [UITabBarItem]) {
         guard !items.isEmpty else { return }
-        let bag = (objc_getAssociatedObject(owner, &retiredTabBarGuardKey) as? RetiredTabBarGuardBag) ?? {
-            let made = RetiredTabBarGuardBag()
-            objc_setAssociatedObject(owner, &retiredTabBarGuardKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            return made
-        }()
-        bag.protect(items, of: bar)
+        let targetIDs = Set(items.map(ObjectIdentifier.init))
+        var mounted = Set<ObjectIdentifier>()
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                var views: [UIView] = [window]
+                while let view = views.popLast() {
+                    if let bar = view as? UITabBar, let barItems = bar.items, !barItems.isEmpty {
+                        var hit = false
+                        for item in barItems where targetIDs.contains(ObjectIdentifier(item)) {
+                            mounted.insert(ObjectIdentifier(item))
+                            hit = true
+                        }
+                        if hit {
+                            bar.setNeedsLayout()
+                            bar.layoutIfNeeded()
+                        }
+                    }
+                    views += view.subviews
+                }
+            }
+        }
+        let unmounted = items.filter { !mounted.contains(ObjectIdentifier($0)) }
+        rebindRetiredTabBarItems(unmounted)
+    }
+
+    /// Reclaim `navs`'s `tabBarItem`s back into `container.tabBar` without calling `setViewControllers`
+    /// (zero window leaves, preserving item identity and live updates) after a declined offer that may
+    /// have laid out an item in a temporary standalone `UITabBar` that has since deallocated.
+    static func reclaimTabBarItems(_ navs: [UIViewController], in container: UITabBarController) {
+        let items = navs.compactMap(\.tabBarItem)
+        guard !items.isEmpty else { return }
+        withReboundTabBarItems(items) {
+            let saved = navs.map(\.tabBarItem)
+            for nav in navs { nav.tabBarItem = UITabBarItem() }
+            container.tabBar.layoutIfNeeded()
+            for (nav, item) in zip(navs, saved) { nav.tabBarItem = item }
+            container.tabBar.layoutIfNeeded()
+        }
     }
 
     /// Protect `items` against `bar` deallocating before `items` do. Anchors `bar`
     /// immediately only when `permanentlyCleared` is true (Exact's own cleared `TabController`, which
-    /// is never reused) and `bar` already holds neither items nor a selection. For all other
-    /// controllers (including app-owned `UITabBarController`s and custom containers hosting a
-    /// standalone `UITabBar`), attaches a deallocation guard on `owner`.
+    /// is never reused) and `bar` already holds neither items nor a selection. For all other bars
+    /// (including app-owned `UITabBarController.tabBar` and standalone `UITabBar`s), associates a
+    /// non-retaining deallocation guard directly on `bar`.
     static func protectTabBarItems(_ items: [UITabBarItem], of controller: UITabBarController, permanentlyCleared: Bool = false) {
-        protectTabBarItems(items, of: controller, bar: controller.tabBar, permanentlyCleared: permanentlyCleared)
+        protectTabBarItems(items, bar: controller.tabBar, permanentlyCleared: permanentlyCleared)
     }
 
-    static func protectTabBarItems(_ items: [UITabBarItem], of owner: UIViewController, bar: UITabBar, permanentlyCleared: Bool = false) {
+    static func protectTabBarItems(_ items: [UITabBarItem], bar: UITabBar, permanentlyCleared: Bool = false) {
         guard !items.isEmpty else { return }
-        if permanentlyCleared && bar.items?.isEmpty != false && bar.selectedItem == nil {
-            anchorRetiredTabBar(bar, to: items)
-            return
+        if permanentlyCleared {
+            let ids = Set(items.map(ObjectIdentifier.init))
+            let holdsSelected = bar.selectedItem.map { ids.contains(ObjectIdentifier($0)) } == true
+            let holdsItem = bar.items?.contains { ids.contains(ObjectIdentifier($0)) } == true
+            if !holdsSelected && !holdsItem {
+                anchorRetiredTabBar(bar, to: items)
+                return
+            }
         }
-        attachRetiredTabBarGuard(items, to: owner, bar: bar)
+        if let existing = objc_getAssociatedObject(bar, &retiredTabBarGuardKey) as? RetiredTabBarDeallocGuard {
+            existing.merge(items)
+        } else {
+            let guardObj = RetiredTabBarDeallocGuard(items: items)
+            objc_setAssociatedObject(bar, &retiredTabBarGuardKey, guardObj, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
     }
 
     /// Protect `items` across every `UITabBarController` and standalone `UITabBar` subview
@@ -202,7 +210,7 @@ extension NavigationHost {
             seenBars.insert(ObjectIdentifier(bar))
             var all = items
             if let barItems = bar.items { mergeTabBarItems(barItems, into: &all) }
-            protectTabBarItems(all, of: tbc, bar: bar)
+            protectTabBarItems(all, bar: bar)
         }
         for vc in controllers.reversed() {
             guard let rootView = vc.viewIfLoaded else { continue }
@@ -211,7 +219,7 @@ extension NavigationHost {
                 if let bar = view as? UITabBar, seenBars.insert(ObjectIdentifier(bar)).inserted {
                     var all = items
                     if let barItems = bar.items { mergeTabBarItems(barItems, into: &all) }
-                    protectTabBarItems(all, of: vc, bar: bar)
+                    protectTabBarItems(all, bar: bar)
                 }
                 views += view.subviews
             }

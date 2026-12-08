@@ -287,8 +287,14 @@ extension NavigationHost {
             withMutedTabProxy {
                 if #available(iOS 18.0, tvOS 18.0, *), !container.tabs.isEmpty {
                     Self.clearTabsWithPlaceholder(container)
-                } else if container.viewControllers?.isEmpty == false {
-                    container.setViewControllers([], animated: false)
+                } else {
+                    if container.viewControllers?.isEmpty == false {
+                        container.setViewControllers([], animated: false)
+                    }
+                    if container.tabBar.items?.isEmpty == false || container.tabBar.selectedItem != nil {
+                        container.setViewControllers([UIViewController()], animated: false)
+                        container.setViewControllers([], animated: false)
+                    }
                 }
             }
         }
@@ -308,7 +314,13 @@ extension NavigationHost {
         if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
             detachForeignTabAssociations(navs, excluding: container)
             guard tabHandoff.generation == expectedGen, tabController === container else { return }
-            for (panel, nav) in zip(tabPanels, navs) where nav.tab != nil {
+            for (index, (panel, nav)) in zip(tabPanels, navs).enumerated() where nav.tab != nil {
+                #if os(iOS)
+                if let more, moreTab == index, let oldNav = nav as? UINavigationController {
+                    setRoutes(more.stackRoutes.compactMap { $0 as? RouteController }, in: oldNav)
+                    guard tabHandoff.generation == expectedGen, tabController === container else { return }
+                }
+                #endif
                 guard let fresh = unpinSingleStack(panel: panel, old: nav, expectedGen: expectedGen) else {
                     if tabHandoff.generation != expectedGen || tabController !== container { return }
                     continue
@@ -406,6 +418,11 @@ extension NavigationHost {
                 guard tabHandoff.generation == expectedGen, tabController === container else { return }
                 container.viewIfLoaded?.layoutIfNeeded()
             }
+        } else {
+            // Even when containment was untouched, a declining offer may have laid out an item in
+            // a temporary standalone `UITabBar` that has since deallocated; reclaim items into
+            // `container.tabBar` without `setViewControllers` so there are zero window leaves.
+            Self.reclaimTabBarItems(order, in: container)
         }
         if !replayingHatches {
             for newNav in unpinnedNewNavs {
@@ -427,11 +444,20 @@ extension NavigationHost {
         let isEnabled: Bool?
         let accessibilityIdentifier: String?
         let accessibilityLabel: String?
+        let accessibilityAttributedLabel: NSAttributedString?
         let accessibilityHint: String?
+        let accessibilityAttributedHint: NSAttributedString?
         let accessibilityValue: String?
+        let accessibilityAttributedValue: NSAttributedString?
+        let accessibilityLanguage: String?
         let accessibilityTraits: UIAccessibilityTraits
         let isAccessibilityElement: Bool
+        let accessibilityElementsHidden: Bool
+        let accessibilityViewIsModal: Bool
+        let shouldGroupAccessibilityChildren: Bool
+        let accessibilityRespondsToUserInteraction: Bool
         let accessibilityUserInputLabels: [String]?
+        let accessibilityAttributedUserInputLabels: [NSAttributedString]?
         let accessibilityCustomActions: [UIAccessibilityCustomAction]?
         let isHidden: Bool
         let isHiddenByDefault: Bool
@@ -454,11 +480,20 @@ extension NavigationHost {
             if #available(iOS 18.4, tvOS 18.4, *) { isEnabled = tab.isEnabled } else { isEnabled = nil }
             accessibilityIdentifier = tab.accessibilityIdentifier
             accessibilityLabel = tab.accessibilityLabel
+            accessibilityAttributedLabel = tab.accessibilityAttributedLabel
             accessibilityHint = tab.accessibilityHint
+            accessibilityAttributedHint = tab.accessibilityAttributedHint
             accessibilityValue = tab.accessibilityValue
+            accessibilityAttributedValue = tab.accessibilityAttributedValue
+            accessibilityLanguage = tab.accessibilityLanguage
             accessibilityTraits = tab.accessibilityTraits
             isAccessibilityElement = tab.isAccessibilityElement
+            accessibilityElementsHidden = tab.accessibilityElementsHidden
+            accessibilityViewIsModal = tab.accessibilityViewIsModal
+            shouldGroupAccessibilityChildren = tab.shouldGroupAccessibilityChildren
+            accessibilityRespondsToUserInteraction = tab.accessibilityRespondsToUserInteraction
             accessibilityUserInputLabels = tab.accessibilityUserInputLabels
+            accessibilityAttributedUserInputLabels = tab.accessibilityAttributedUserInputLabels
             accessibilityCustomActions = tab.accessibilityCustomActions
             isHidden = tab.isHidden
             isHiddenByDefault = tab.isHiddenByDefault
@@ -483,12 +518,21 @@ extension NavigationHost {
             tab.badgeValue = badgeValue
             if #available(iOS 18.4, tvOS 18.4, *), let isEnabled { tab.isEnabled = isEnabled }
             tab.accessibilityIdentifier = accessibilityIdentifier
-            tab.accessibilityLabel = accessibilityLabel
-            tab.accessibilityHint = accessibilityHint
-            tab.accessibilityValue = accessibilityValue
+            if let attributed = accessibilityAttributedLabel { tab.accessibilityAttributedLabel = attributed }
+            else { tab.accessibilityLabel = accessibilityLabel }
+            if let attributed = accessibilityAttributedHint { tab.accessibilityAttributedHint = attributed }
+            else { tab.accessibilityHint = accessibilityHint }
+            if let attributed = accessibilityAttributedValue { tab.accessibilityAttributedValue = attributed }
+            else { tab.accessibilityValue = accessibilityValue }
+            tab.accessibilityLanguage = accessibilityLanguage
             tab.accessibilityTraits = accessibilityTraits
             tab.isAccessibilityElement = isAccessibilityElement
-            tab.accessibilityUserInputLabels = accessibilityUserInputLabels
+            tab.accessibilityElementsHidden = accessibilityElementsHidden
+            tab.accessibilityViewIsModal = accessibilityViewIsModal
+            tab.shouldGroupAccessibilityChildren = shouldGroupAccessibilityChildren
+            tab.accessibilityRespondsToUserInteraction = accessibilityRespondsToUserInteraction
+            if let attributed = accessibilityAttributedUserInputLabels { tab.accessibilityAttributedUserInputLabels = attributed }
+            else { tab.accessibilityUserInputLabels = accessibilityUserInputLabels }
             tab.accessibilityCustomActions = accessibilityCustomActions
             tab.isHidden = isHidden
             tab.isHiddenByDefault = isHiddenByDefault
@@ -515,7 +559,7 @@ extension NavigationHost {
     /// share one controller. Verifies `expectedGen` after `makeNavigation` so a re-entrant retirement
     /// inside `navigationHatch(built: true)` never publishes a replacement into a retired or successor host.
     @available(iOS 18.0, tvOS 18.0, *)
-    private func unpinSingleStack(panel: UInt32, old: UIViewController, expectedGen: UInt64) -> UIViewController? {
+    func unpinSingleStack(panel: UInt32, old: UIViewController, expectedGen: UInt64) -> UIViewController? {
         let fresh: UIViewController
         if let oldNav = old as? UINavigationController {
             let routes = oldNav.stackRoutes.compactMap { $0 as? RouteController }
@@ -673,8 +717,8 @@ extension NavigationHost {
 
     /// Detach any stolen `UITab`s from foreign `UITabBarController`s inside an autoreleasepool so
     /// UIKit releases `UIViewController.tab` before Exact restores its own `UITab`s.
-    private func detachForeignTabAssociations(_ navs: [UIViewController], excluding container: UITabBarController,
-                                              keeping preserved: [AnyObject] = []) {
+    func detachForeignTabAssociations(_ navs: [UIViewController], excluding container: UITabBarController?,
+                                      keeping preserved: [AnyObject] = []) {
         guard #available(iOS 18.0, tvOS 18.0, *) else { return }
         autoreleasepool {
             var foreignControllers: [UITabBarController] = []
@@ -934,6 +978,7 @@ extension NavigationHost {
         let root: NodeView
         let heldInMore: Bool
         let offeredSelected: Int
+        let offeredTabNodes: [UInt32]
         let unpinnedFreshNavs: [(panel: UInt32, nav: UINavigationController)]
         let term: Int
     }
@@ -1040,6 +1085,7 @@ extension NavigationHost {
         // UIKit's bar; on the `UITab` path Exact's `UITab`s were already released above so synchronous `setTabs(...)`
         // adoption never hits UIKit's shared-controller exception.
         let offeredSelected = routerTab
+        let offeredTabNodes = tabs.tabs.map(\.id)
         var owned: UIViewController?
         autoreleasepool {
             owned = askTabContainer(tabs, selected: offeredSelected)
@@ -1126,7 +1172,7 @@ extension NavigationHost {
             container, replacingWith: owned, offeredSelected: offeredSelected, priorItems: priorItems)
         return TabContainerHandoff(owned: owned, retiring: container, parent: parent, root: root,
                                    heldInMore: heldInMore, offeredSelected: offeredSelected,
-                                   unpinnedFreshNavs: unpinnedFreshNavs, term: term)
+                                   offeredTabNodes: offeredTabNodes, unpinnedFreshNavs: unpinnedFreshNavs, term: term)
     }
 
     func abortTabContainerHandoff(_ natives: any NativeModuleHosting, discarding owned: UIViewController? = nil, items: [UITabBarItem] = []) {
@@ -1181,7 +1227,9 @@ extension NavigationHost {
             let term = tabOwnerTerm
             if originalParent != nil { nav.willMove(toParent: nil) }
             if tabOwner === nav && (!wasOwner || tabOwnerTerm != term) { return }
-            nav.viewIfLoaded?.removeFromSuperview()
+            if originalParent == nil || nav.parent === originalParent {
+                nav.viewIfLoaded?.removeFromSuperview()
+            }
             if tabOwner === nav && (!wasOwner || tabOwnerTerm != term) { return }
             if nav.parent === originalParent, nav.parent != nil { nav.removeFromParent() }
         } while tabHandoff.redetachOwner && passes < 4 && tabOwner !== nav

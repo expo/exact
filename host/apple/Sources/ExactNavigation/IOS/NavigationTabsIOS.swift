@@ -138,7 +138,8 @@ extension NavigationHost {
                         let stack = (owner as? PendingTab)?.children.first ?? owner
                         if let nav = stack as? UINavigationController {
                             release(nav)
-                        } else if let columns = tabSplits.removeValue(forKey: panel.id), columns.controller === stack {
+                        } else if let columns = tabSplits[panel.id], columns.controller === stack {
+                            tabSplits.removeValue(forKey: panel.id)
                             columns.empty.releasePlaceholder()
                             release(columns.list)
                             release(columns.detail)
@@ -160,7 +161,12 @@ extension NavigationHost {
         ApplyProfile.time("nav.tabs.items") { syncItems(tabs) }
         let deferredAsk = tabHandoff.asking
         let offeredSelected = p.at
-        let owned = deferredAsk ? nil : askTabContainer(tabs, selected: offeredSelected)
+        var owned: UIViewController?
+        if !deferredAsk {
+            autoreleasepool {
+                owned = askTabContainer(tabs, selected: offeredSelected)
+            }
+        }
         guard tabHandoff.generation == installGen else {
             if let owned {
                 Self.protectTabBarItems(navs.compactMap(\.tabBarItem), in: owned)
@@ -173,22 +179,62 @@ extension NavigationHost {
             }
             return
         }
+        var unpinnedWarmNavs: [UINavigationController] = []
+        if owned == nil, !deferredAsk, presenter.session?.natives.hatchesConnected == true {
+            for nav in navs where nav.parent != nil || nav.viewIfLoaded?.superview != nil {
+                detachFromParent(nav)
+                guard tabHandoff.generation == installGen else { return }
+            }
+            if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
+                detachForeignTabAssociations(navs, excluding: nil)
+                guard tabHandoff.generation == installGen else { return }
+                var unpinnedAny = false
+                for (panel, nav) in zip(tabPanels, navs) where nav.tab != nil {
+                    guard let fresh = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
+                        if tabHandoff.generation != installGen { return }
+                        continue
+                    }
+                    if let oldNav = nav as? UINavigationController {
+                        retireStack(oldNav)
+                        guard tabHandoff.generation == installGen else { return }
+                    }
+                    if let newNav = fresh as? UINavigationController { unpinnedWarmNavs.append(newNav) }
+                    unpinnedAny = true
+                }
+                if unpinnedAny {
+                    navs = tabPanels.compactMap { tabStacks[$0] }
+                    guard tabPanels.indices.contains(p.at), navs.indices.contains(p.at) else { return }
+                    split = tabSplits[tabPanels[p.at]]
+                    primaryNavigation = split?.list ?? (navs[p.at] as? UINavigationController)
+                }
+            }
+        }
         tabContainerAsked = !deferredAsk && presenter.session?.natives.hatchesConnected == true
         let authored = tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none"
         tablistAppearanceNone = authored
         let holder: UIViewController = ApplyProfile.time("nav.tabs.container") { owned ?? {
             if authored && navs.count > 5 {
+                if !deferredAsk, presenter.session?.natives.hatchesConnected == true {
+                    Self.rebindRetiredTabBarItems(navs.compactMap(\.tabBarItem))
+                }
                 let drawn = DrawnTabContainer()
                 drawn.setViewControllers(navs, selected: p.at)
                 return drawn
             }
             let container = TabController()
             container.host = self
-            if #available(iOS 18.0, tvOS 18.0, *), buildsTabs(tabs) {
-                buildTabs(container, navs, tabs, unsaid: kernel?.unsaid ?? false, selected: p.at)
+            let installInContainer = {
+                if #available(iOS 18.0, tvOS 18.0, *), self.buildsTabs(tabs) {
+                    self.buildTabs(container, navs, tabs, unsaid: kernel?.unsaid ?? false, selected: p.at)
+                } else {
+                    container.setViewControllers(navs, animated: false)
+                    container.selectedIndex = p.at
+                }
+            }
+            if !deferredAsk, presenter.session?.natives.hatchesConnected == true {
+                Self.withReboundTabBarItems(navs.compactMap(\.tabBarItem), installInContainer)
             } else {
-                container.setViewControllers(navs, animated: false)
-                container.selectedIndex = p.at
+                installInContainer()
             }
             tabController = container
             if ExactEnv.authoredChrome || tablistAppearanceNone { hideTabBar(container) }
@@ -234,6 +280,13 @@ extension NavigationHost {
         // Kept under the agent too, where the authored tablist shows in the
         // bar's place: a real touch refuses it (LLP 1080.000 D7).
         adoptedTablist = liveTabs.tablist.id
+        if !replayingHatches {
+            for newNav in unpinnedWarmNavs {
+                guard tabOwner === holder, tabOwnerTerm == term else { return }
+                prepareRoutes(newNav.stackRoutes.compactMap { $0 as? RouteController }, in: newNav)
+            }
+        }
+        guard tabOwner === holder, tabOwnerTerm == term else { return }
         if deferredAsk {
             if tabHandoff.replaying { tabHandoff.replayPending = true } else { syncNextTurn() }
         } else if owned == nil, presenter.session?.natives.hatchesConnected == true, let container = tabController {
@@ -367,7 +420,10 @@ extension NavigationHost {
             }
             if let liveTabs = NavigationTabs.of(handoff.root, presenter) {
                 adoptedTablist = liveTabs.tablist.id
-                presenter.session?.natives.tabNodesChanged(liveTabs.tabs.map(\.id))
+                let liveIDs = liveTabs.tabs.map(\.id)
+                if liveIDs != handoff.offeredTabNodes {
+                    presenter.session?.natives.tabNodesChanged(liveIDs)
+                }
             }
             notifyAppTabSelection(routerTab)
             guard tabOwner === handoff.owned, tabOwnerTerm == handoff.term, self.container === handoff.root else { return }
@@ -1148,7 +1204,7 @@ extension NavigationHost {
         tablistHidBar = false
         adoptedMore = nil
         if !tabSplits.isEmpty { split = nil; tabSplits.removeAll() }
-        if retiringOwner != nil { primaryNavigation = nil }
+        if retiringOwner != nil || !retiringStacks.isEmpty || !retiringSplits.isEmpty { primaryNavigation = nil }
         tabController = nil
         tabOwner = nil
         siblings.rowStacksHeld = false
@@ -1194,7 +1250,7 @@ extension NavigationHost {
         }
         retireUnpinnedOriginalStacks(replacedPinned)
         if let retiringMore { release(retiringMore) }
-        if hadTabsHatched, let retiring = retiringTabController, !tabsHatched {
+        if hadTabsHatched, let retiring = retiringTabController {
             presenter.session?.natives.tabsHatch(retiring, event: 1)
         }
         if hadAppContainer, !hasAppTabContainer, !tabHandoff.pendingAppContainer {
