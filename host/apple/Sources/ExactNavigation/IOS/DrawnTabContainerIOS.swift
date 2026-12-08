@@ -110,14 +110,18 @@ final class DrawnTabContainer: UIViewController {
             if wasShowing { previous.endAppearanceTransition() }
         }
         if isViewLoaded {
-            let showCurrent = visible && (current !== previous || !previousOwned) && current?.parent === self
-            if showCurrent, let current {
-                appearingChild = current
-                current.beginAppearanceTransition(true, animated: false)
-            }
-            mountSelected()
-            if showCurrent, let current {
-                finishPendingAppearance(for: current)
+            // Re-check selection after `previous`'s disappearance callbacks because `viewWillDisappear`
+            // may synchronously select a third tab and already run its incoming transition.
+            if selectedViewController === current {
+                let showCurrent = visible && (current !== previous || !previousOwned) && current?.parent === self
+                if showCurrent, let current {
+                    appearingChild = current
+                    current.beginAppearanceTransition(true, animated: false)
+                }
+                mountSelected()
+                if showCurrent, let current {
+                    finishPendingAppearance(for: current)
+                }
             }
         }
         refreshSystemChrome()
@@ -139,14 +143,16 @@ final class DrawnTabContainer: UIViewController {
             if wasShowing { previous.endAppearanceTransition() }
         }
         if isViewLoaded {
-            let showCurrent = visible && current?.parent === self
-            if showCurrent, let current {
-                appearingChild = current
-                current.beginAppearanceTransition(true, animated: false)
-            }
-            mountSelected()
-            if showCurrent, let current {
-                finishPendingAppearance(for: current)
+            if selectedViewController === current {
+                let showCurrent = visible && current?.parent === self
+                if showCurrent, let current {
+                    appearingChild = current
+                    current.beginAppearanceTransition(true, animated: false)
+                }
+                mountSelected()
+                if showCurrent, let current {
+                    finishPendingAppearance(for: current)
+                }
             }
         }
         refreshSystemChrome()

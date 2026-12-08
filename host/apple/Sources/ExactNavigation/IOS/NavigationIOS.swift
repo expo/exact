@@ -666,10 +666,11 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                         } else if let columns = tabSplits[panel.id], columns.controller === made {
                             tabSplits.removeValue(forKey: panel.id)
                             if split === columns { split = nil }
-                            if primaryNavigation === columns.list { primaryNavigation = nil }
-                            columns.empty.releasePlaceholder()
-                            release(columns.list)
-                            release(columns.detail)
+                            if primaryNavigation === columns.list || primaryNavigation === columns.detail
+                                || (columns.inspector != nil && primaryNavigation === columns.inspector) {
+                                primaryNavigation = nil
+                            }
+                            releaseSplitColumns(columns)
                         } else {
                             (made as? PlainTab)?.show(nil)
                         }

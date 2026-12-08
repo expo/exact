@@ -14,7 +14,7 @@ struct ReplacedPinnedStack {
 
     var replacementNavs: [UINavigationController] {
         if let nav = replacement as? UINavigationController { return [nav] }
-        if let split = replacementSplit { return [split.list, split.detail] }
+        if let split = replacementSplit { return [split.list, split.detail] + [split.inspector].compactMap { $0 } }
         return []
     }
 }
@@ -316,7 +316,8 @@ extension NavigationHost {
         }
     }
 
-    private func installMigratedRoutes(_ routes: [RouteController], into columns: SplitIOS, copiedFrom source: SplitIOS) {
+    private func installMigratedRoutes(_ routes: [RouteController], inspector: RouteController? = nil,
+                                       into columns: SplitIOS, copiedFrom source: SplitIOS) {
         columns.startDetailUnchosen = source.startDetailUnchosen
         columns.sidebarRow = source.sidebarRow
         columns.pressedRows = source.pressedRows
@@ -330,6 +331,12 @@ extension NavigationHost {
         columns.detail.setNavigationBarHidden(hidden, animated: false)
         stacks[ObjectIdentifier(columns.detail)]?.hidBar = hidden
         columns.show(routes, animated: false)
+        if let inspector {
+            let inspectorNav = columns.inspector ?? makeNavigation(first: inspector.node)
+            prepareRoutes([inspector], in: inspectorNav)
+            columns.inspect(inspector, in: inspectorNav, animated: false)
+            watchPops(inspectorNav)
+        }
         syncSplitPlaceholder(columns)
         syncSplitBack(columns)
         for nav in [columns.list, columns.detail] { watchPops(nav) }
@@ -405,6 +412,7 @@ extension NavigationHost {
             fresh = newPending
         } else if let oldColumns = tabSplits[panel], oldColumns.controller === old {
             let routes = oldColumns.held
+            let inspectorRoute = oldColumns.inspecting ?? (oldColumns.inspector?.stackRoutes.first as? RouteController)
             let rule = oldColumns.rule ?? StackSplit(
                 asked: true, list: oldColumns.listNode,
                 width: Self.tabSplitWidth(routes.first?.node.props["navigationSplit"]), rows: [:]
@@ -421,7 +429,7 @@ extension NavigationHost {
             }
             nextColumns.controller.title = oldColumns.controller.title
             Self.transferTabBarItem(from: oldColumns.controller, to: nextColumns.controller)
-            installMigratedRoutes(routes, into: nextColumns, copiedFrom: oldColumns)
+            installMigratedRoutes(routes, inspector: inspectorRoute, into: nextColumns, copiedFrom: oldColumns)
             origSplit = oldColumns
             freshSplit = nextColumns
             fresh = nextColumns.controller
@@ -443,6 +451,7 @@ extension NavigationHost {
             if split === oldColumns { split = nextColumns }
             if primaryNavigation === oldColumns.list { primaryNavigation = nextColumns.list }
             else if primaryNavigation === oldColumns.detail { primaryNavigation = nextColumns.detail }
+            else if let oldInspector = oldColumns.inspector, primaryNavigation === oldInspector { primaryNavigation = nextColumns.inspector }
         }
         tabStacks[panel] = fresh
         return entry
@@ -555,13 +564,14 @@ extension NavigationHost {
                 tabStacks[panel] = original
             } else if let origSplit = entry.originalSplit, let freshSplit = entry.replacementSplit {
                 let routes = freshSplit.held
+                let inspectorRoute = freshSplit.inspecting ?? (freshSplit.inspector?.stackRoutes.first as? RouteController)
                 emptySplitColumns(freshSplit)
                 guard stillRestoring() else {
                     releaseSplitColumns(freshSplit)
                     retireSplitStacks(origSplit)
                     continue
                 }
-                installMigratedRoutes(routes, into: origSplit, copiedFrom: freshSplit)
+                installMigratedRoutes(routes, inspector: inspectorRoute, into: origSplit, copiedFrom: freshSplit)
                 guard stillRestoring() else {
                     releaseSplitColumns(freshSplit)
                     releaseSplitColumns(origSplit)
@@ -572,6 +582,7 @@ extension NavigationHost {
                 if split === freshSplit { split = origSplit }
                 if primaryNavigation === freshSplit.list { primaryNavigation = origSplit.list }
                 else if primaryNavigation === freshSplit.detail { primaryNavigation = origSplit.detail }
+                else if let freshInspector = freshSplit.inspector, primaryNavigation === freshInspector { primaryNavigation = origSplit.inspector }
                 retireSplitStacks(freshSplit)
             } else {
                 tabStacks[panel] = original

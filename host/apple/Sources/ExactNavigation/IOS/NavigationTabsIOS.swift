@@ -280,7 +280,6 @@ extension NavigationHost {
                 } else {
                     container.setViewControllers(navs, animated: false)
                     container.selectedIndex = p.at
-                    Self.markLegacyTabControllerItems(navs.compactMap(\.tabBarItem))
                 }
             }
             if askedTabContainer {
@@ -424,7 +423,7 @@ extension NavigationHost {
             if abortIfStale() { return }
         }
         holder.didMove(toParent: parent)
-        if isAppContainer { Self.reconcilePostMountAppTabBars(in: holder, stacks: offeredStacks) }
+        if isAppContainer, !stale() { Self.reconcilePostMountAppTabBars(in: holder, stacks: offeredStacks) }
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab

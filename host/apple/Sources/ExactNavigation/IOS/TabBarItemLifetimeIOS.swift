@@ -4,6 +4,7 @@
 #if os(iOS) || os(tvOS)
 import ObjectiveC
 import UIKit
+import ExactKit
 
 private final class WeakTabBarItemBox {
     weak var item: UITabBarItem?
@@ -21,6 +22,7 @@ private final class CandidateTabBarsBox {
 
 private final class RetiredTabBarBox: @unchecked Sendable {
     var bar: UITabBar
+    weak var owner: UIViewController?
     private var observations: [NSKeyValueObservation] = []
     private var isReclaiming = false
     private var pendingPostStandalone: [WeakTabBarBox] = []
@@ -52,8 +54,9 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     }
 
     @MainActor
-    func watchForDeferredStandaloneBar(on item: UITabBarItem) {
+    func watchForDeferredStandaloneBar(on item: UITabBarItem, owner: UIViewController? = nil) {
         invalidate()
+        self.owner = owner
         let onPrior: @Sendable () -> Void = { [weak self, weak item] in
             guard let self, let item, Thread.isMainThread else { return }
             MainActor.assumeIsolated { self.prepareBeforeWrite(item) }
@@ -107,15 +110,19 @@ private final class RetiredTabBarBox: @unchecked Sendable {
                 hidden.append(candidate)
             }
         }
-        func scanLayersShallow(_ root: CALayer) {
-            guard let firstLevel = root.sublayers else { return }
-            let descend = firstLevel.count <= 16
-            for layer in firstLevel {
+        func scanLayersBounded(_ root: CALayer, allowTrailingFallback: Bool) {
+            var visits = 0
+            var stack: [(CALayer, Int)] = [(root, 0)]
+            while let (layer, depth) = stack.popLast(), visits < 64 {
+                visits += 1
                 if let candidate = layer.delegate as? UITabBar { visit(candidate) }
-                if descend, let secondLevel = layer.sublayers, secondLevel.count <= 8 {
-                    for nested in secondLevel {
-                        if let candidate = nested.delegate as? UITabBar { visit(candidate) }
-                    }
+                guard depth < 16, let children = layer.sublayers, !children.isEmpty else { continue }
+                if children.count <= 16 {
+                    for child in children { stack.append((child, depth + 1)) }
+                } else if allowTrailingFallback, depth == 0, let last = children.last {
+                    // On the accepted owner's root view with >16 sibling subviews, check only the
+                    // trailing layer in O(1) without enumerating unrelated window roots or large lists.
+                    if let candidate = last.delegate as? UITabBar { visit(candidate) }
                 }
             }
         }
@@ -128,17 +135,21 @@ private final class RetiredTabBarBox: @unchecked Sendable {
                 }
             }
         }
+        let ownerWindow = owner?.viewIfLoaded?.window
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows {
                 if shallowOnly {
-                    scanLayersShallow(window.layer)
+                    let isOwnerWindow = ownerWindow == nil || window === ownerWindow
+                    scanLayersBounded(window.layer, allowTrailingFallback: false)
                     var controllers: [UIViewController] = window.rootViewController.map { [$0] } ?? []
                     var seenVCs = Set<ObjectIdentifier>()
                     while let vc = controllers.popLast() {
                         guard seenVCs.insert(ObjectIdentifier(vc)).inserted else { continue }
                         if let tbc = vc as? UITabBarController { visit(tbc.tabBar) }
-                        if let view = vc.viewIfLoaded { scanLayersShallow(view.layer) }
+                        if let view = vc.viewIfLoaded {
+                            scanLayersBounded(view.layer, allowTrailingFallback: isOwnerWindow && vc === owner)
+                        }
                         if let presented = vc.presentedViewController { controllers.append(presented) }
                         controllers += vc.children
                     }
@@ -160,6 +171,9 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     private func reclaimStandaloneBars(_ found: [UITabBar], for item: UITabBarItem) {
         for candidate in found {
             guard let savedItems = candidate.items, savedItems.contains(where: { $0 === item }) else { continue }
+            for sibling in savedItems where sibling !== item && NavigationHost.hasDeferredStandaloneWatcher(sibling) {
+                rebindAnchor(sibling)
+            }
             let sync = objc_getAssociatedObject(candidate, &standaloneLiveSyncKey) as? StandaloneTabBarLiveSync
             let refresh = {
                 UIView.performWithoutAnimation {
@@ -181,6 +195,7 @@ private final class RetiredTabBarBox: @unchecked Sendable {
             if let sync { sync.withSuspendedRefresh(refresh) } else { refresh() }
             let finalItems = candidate.items ?? []
             if !finalItems.isEmpty {
+                NavigationHost.disarmDeferredStandaloneWatchers(on: finalItems)
                 NavigationHost.protectTabBarItems(finalItems, bar: candidate)
                 NavigationHost.attachStandaloneLiveSync(for: finalItems, to: candidate)
             }
@@ -367,7 +382,6 @@ private final class RetiredTabBarDeallocGuard {
 private nonisolated(unsafe) var retiredTabBarsKey: UInt8 = 0
 private nonisolated(unsafe) var retiredTabBarGuardKey: UInt8 = 0
 private nonisolated(unsafe) var candidateTabBarsKey: UInt8 = 0
-private nonisolated(unsafe) var legacyTabControllerItemKey: UInt8 = 0
 private nonisolated(unsafe) var standaloneLiveSyncKey: UInt8 = 0
 
 /// Bridges live `UITabBarItem` property edits onto a standalone `UITabBar` after the item's owning
@@ -528,16 +542,6 @@ private final class StandaloneTabBarLiveSync: @unchecked Sendable {
 }
 
 extension NavigationHost {
-    static func markLegacyTabControllerItems(_ items: [UITabBarItem]) {
-        for item in items {
-            objc_setAssociatedObject(item, &legacyTabControllerItemKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        }
-    }
-
-    private static func isLegacyTabControllerItem(_ item: UITabBarItem) -> Bool {
-        (objc_getAssociatedObject(item, &legacyTabControllerItemKey) as? Bool) == true
-    }
-
     static func attachStandaloneLiveSync(for items: [UITabBarItem], to bar: UITabBar) {
         guard !(bar.delegate is UITabBarController), !items.isEmpty else { return }
         let sync = (objc_getAssociatedObject(bar, &standaloneLiveSyncKey) as? StandaloneTabBarLiveSync) ?? {
@@ -578,7 +582,8 @@ extension NavigationHost {
 
     /// Rebind `items` onto a fresh plain empty offscreen `UITabBar` and anchor that empty bar to
     /// `items` so externally still-live items remain crash-free without creating a retain cycle.
-    static func rebindRetiredTabBarItems(_ items: [UITabBarItem], watchForDeferred: Bool = false) {
+    static func rebindRetiredTabBarItems(_ items: [UITabBarItem], watchForDeferred: Bool = false,
+                                         owner: UIViewController? = nil) {
         var unique: [UITabBarItem] = []
         mergeTabBarItems(items, into: &unique)
         guard !unique.isEmpty else { return }
@@ -600,7 +605,7 @@ extension NavigationHost {
                 box = made
             }
             if watchForDeferred {
-                box.watchForDeferredStandaloneBar(on: item)
+                box.watchForDeferredStandaloneBar(on: item, owner: owner)
             } else {
                 box.invalidate()
             }
@@ -662,16 +667,34 @@ extension NavigationHost {
     }
 
     /// Guard every `UITabBar` currently held by `owner` (or any `UITabBarController` adopting
-    /// `stacks`) for ONLY the items that bar displays, without retaining or mutating the bar.
-    static func protectDisplayedTabBars(in owner: UIViewController, stacks: [UIViewController] = []) {
+    /// `stacks`) that displays Exact's offered `stacks`/`items`, leaving unrelated app-only bars untouched.
+    static func protectDisplayedTabBars(in owner: UIViewController, stacks: [UIViewController] = [],
+                                        items: [UITabBarItem] = []) {
+        var targetIDs = Set(items.map(ObjectIdentifier.init))
+        for item in stacks.compactMap(\.tabBarItem) { targetIDs.insert(ObjectIdentifier(item)) }
+        let stackIDs = Set(stacks.map(ObjectIdentifier.init))
         for bar in discoveredTabBars(in: owner, stacks: stacks) {
             var barItems = bar.items ?? []
             if let tbc = bar.delegate as? UITabBarController, tbc.tabBar === bar {
-                mergeTabBarItems((tbc.viewControllers ?? []).compactMap(\.tabBarItem), into: &barItems)
-            }
-            if !barItems.isEmpty {
+                let adoptsStack = (tbc.viewControllers ?? []).contains { stackIDs.contains(ObjectIdentifier($0)) }
+                    || stacks.contains { vc in
+                        if vc.tabBarController === tbc { return true }
+                        if #available(iOS 18.0, tvOS 18.0, *), vc.tab?.tabBarController === tbc { return true }
+                        return false
+                    }
+                let hasTargetItem = barItems.contains { targetIDs.contains(ObjectIdentifier($0)) }
+                guard adoptsStack || hasTargetItem else { continue }
+                var hasModernTabs = false
+                if #available(iOS 18.0, tvOS 18.0, *) { hasModernTabs = !tbc.tabs.isEmpty }
+                if !hasModernTabs {
+                    mergeTabBarItems((tbc.viewControllers ?? []).compactMap(\.tabBarItem), into: &barItems)
+                }
+                if !barItems.isEmpty { protectTabBarItems(barItems, bar: bar) }
+            } else {
+                let matched = barItems.filter { targetIDs.contains(ObjectIdentifier($0)) }
+                guard !matched.isEmpty else { continue }
                 protectTabBarItems(barItems, bar: bar)
-                attachStandaloneLiveSync(for: barItems, to: bar)
+                attachStandaloneLiveSync(for: matched, to: bar)
             }
         }
     }
@@ -696,7 +719,7 @@ extension NavigationHost {
                                             excludingBarIDs: Set<ObjectIdentifier> = [],
                                             alreadyReclaimed: Set<ObjectIdentifier> = [],
                                             preferredBar: UITabBar? = nil, rebindUnreclaimed: Bool = true,
-                                            watchForDeferred: Bool = false) {
+                                            watchForDeferred: Bool = false, owner: UIViewController? = nil) {
         var unique: [UITabBarItem] = []
         mergeTabBarItems(items, into: &unique)
         guard !unique.isEmpty else { return }
@@ -774,7 +797,11 @@ extension NavigationHost {
                         } else {
                             cycle()
                         }
-                        if let responder = savedResponder, !responder.isFirstResponder,
+                        let postCycleResponder = findFirstResponderInScene(of: tbc.viewIfLoaded?.window)
+                        let callbackClaimedFocus = postCycleResponder != nil
+                            && postCycleResponder !== savedResponder
+                            && !(postCycleResponder is ExactView)
+                        if !callbackClaimedFocus, let responder = savedResponder, !responder.isFirstResponder,
                            responderWindow(responder) != nil, responder.canBecomeFirstResponder {
                             responder.becomeFirstResponder()
                         }
@@ -799,7 +826,6 @@ extension NavigationHost {
                             reclaimed.insert(ObjectIdentifier(item))
                         }
                         if !liveItems.isEmpty {
-                            markLegacyTabControllerItems(liveItems)
                             protectTabBarItems(liveItems, bar: bar)
                         }
                     }
@@ -813,7 +839,6 @@ extension NavigationHost {
                             if currentMore === moreItem {
                                 reclaimed.insert(ObjectIdentifier(moreItem))
                             }
-                            markLegacyTabControllerItems([currentMore])
                             protectTabBarItems([currentMore], bar: bar)
                         }
                     }
@@ -850,6 +875,7 @@ extension NavigationHost {
                 }
                 for item in finalItems { reclaimIDs.insert(ObjectIdentifier(item)) }
                 if !finalItems.isEmpty {
+                    disarmDeferredStandaloneWatchers(on: finalItems)
                     protectTabBarItems(finalItems, bar: bar)
                     attachStandaloneLiveSync(for: finalItems, to: bar)
                 }
@@ -861,7 +887,7 @@ extension NavigationHost {
         }
         if rebindUnreclaimed {
             let unreclaimed = unique.filter { !reclaimed.contains(ObjectIdentifier($0)) }
-            rebindRetiredTabBarItems(unreclaimed, watchForDeferred: watchForDeferred)
+            rebindRetiredTabBarItems(unreclaimed, watchForDeferred: watchForDeferred, owner: owner)
         }
     }
 
@@ -873,7 +899,7 @@ extension NavigationHost {
         }
     }
 
-    private static func hasDeferredStandaloneWatcher(_ item: UITabBarItem) -> Bool {
+    fileprivate static func hasDeferredStandaloneWatcher(_ item: UITabBarItem) -> Bool {
         (objc_getAssociatedObject(item, &retiredTabBarsKey) as? RetiredTabBarBox)?.isWatching == true
     }
 
@@ -983,7 +1009,7 @@ extension NavigationHost {
                                               excluding retiringBarID: ObjectIdentifier? = nil,
                                               excludingBarIDs: Set<ObjectIdentifier> = [],
                                               alreadyReclaimed: Set<ObjectIdentifier> = []) {
-        protectDisplayedTabBars(in: owned, stacks: stacks)
+        protectDisplayedTabBars(in: owned, stacks: stacks, items: items)
         var all = items
         mergeTabBarItems(stacks.compactMap(\.tabBarItem), into: &all)
         guard !all.isEmpty else { return }
@@ -1009,7 +1035,7 @@ extension NavigationHost {
             }
         }
         reconcileRetiredTabBarItems(all, excluding: retiringBarID, excludingBarIDs: skipBars,
-                                    alreadyReclaimed: claimed, watchForDeferred: true)
+                                    alreadyReclaimed: claimed, watchForDeferred: true, owner: owned)
     }
 
     /// Once `owner` enters a window during `mount` (before `didMove(toParent:)`), reclaim any
@@ -1124,28 +1150,68 @@ extension NavigationHost {
         #if os(iOS)
         var explicitResignObserved = false
         var involuntaryRebase = false
-        let prevHook = container?.onFirstResponderRebaseQuery
-        container?.onFirstResponderRebaseQuery = { [weak responder, weak selected, weak container] in
-            if !explicitResignObserved && !involuntaryRebase {
-                let stillOwned: Bool
-                if let container, let containerView = container.viewIfLoaded, let responder {
-                    let inView = responderIsDescendant(responder, of: containerView)
-                    let inParent = selected.map { $0.parent === container } ?? true
-                    stillOwned = inView && inParent
-                } else {
-                    stillOwned = false
+        var leavingWindow = false
+        func isStillOwnedByContainer() -> Bool {
+            guard let container, let containerView = container.viewIfLoaded else { return false }
+            let inView = responderIsDescendant(responder, of: containerView)
+            let inParent = selected.map { $0.parent === container } ?? true
+            return inView && inParent
+        }
+        var mounts: [(mount: PresentationMount, prev: (() -> Void)?)] = []
+        func collectMounts(from vc: UIViewController?) {
+            guard let vc else { return }
+            if let mount = vc.viewIfLoaded as? PresentationMount {
+                let prev = mount.willLeaveWindow
+                mounts.append((mount, prev))
+                mount.willLeaveWindow = {
+                    leavingWindow = true
+                    prev?()
                 }
-                if responder?.isFirstResponder == true && stillOwned {
+                return
+            }
+            if let nav = vc as? UINavigationController {
+                collectMounts(from: nav.topViewController)
+            } else if let split = vc as? UISplitViewController {
+                for col in split.viewControllers { collectMounts(from: col) }
+            } else if let plain = vc as? PlainTab {
+                collectMounts(from: plain.route)
+            } else {
+                for child in vc.children { collectMounts(from: child) }
+            }
+        }
+        collectMounts(from: selected)
+        let prevHook = container?.onFirstResponderRebaseQuery
+        let prevNodeHook = NodeView.onFirstResponderRebaseQuery
+        let handleRebaseQuery: @MainActor () -> Void = { [weak responder] in
+            if !explicitResignObserved && !involuntaryRebase {
+                if !leavingWindow && responder?.isFirstResponder == true && isStillOwnedByContainer() {
                     explicitResignObserved = true
                 } else {
                     involuntaryRebase = true
                 }
             }
+        }
+        container?.onFirstResponderRebaseQuery = {
+            handleRebaseQuery()
             prevHook?()
         }
-        defer { container?.onFirstResponderRebaseQuery = prevHook }
+        NodeView.onFirstResponderRebaseQuery = { [weak responder] queried in
+            if let responder, queried !== responder, responderIsDescendant(responder, of: queried) {
+                handleRebaseQuery()
+            }
+            prevNodeHook?(queried)
+        }
+        defer {
+            container?.onFirstResponderRebaseQuery = prevHook
+            NodeView.onFirstResponderRebaseQuery = prevNodeHook
+            for entry in mounts.reversed() { entry.mount.willLeaveWindow = entry.prev }
+        }
         body()
-        return !responder.isFirstResponder && explicitResignObserved && !involuntaryRebase
+        if responder.isFirstResponder { return false }
+        if explicitResignObserved && !involuntaryRebase { return true }
+        // If neither `selected` nor `responder` left `container` during `body()`, losing first responder
+        // was explicit (including under a custom non-Exact focusable ancestor) rather than view detachment.
+        return !leavingWindow && !involuntaryRebase && isStillOwnedByContainer()
         #else
         body()
         return false

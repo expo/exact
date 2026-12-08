@@ -294,8 +294,6 @@ extension NavigationHost {
                     if container.viewControllers?.isEmpty == false
                         || container.tabBar.items?.isEmpty == false
                         || container.tabBar.selectedItem != nil {
-                        Self.markLegacyTabControllerItems((container.viewControllers ?? []).compactMap(\.tabBarItem)
-                            + (container.tabBar.items ?? []))
                         container.setViewControllers([UIViewController()], animated: false)
                         container.tabBar.setNeedsLayout()
                         container.tabBar.layoutIfNeeded()
@@ -1183,7 +1181,6 @@ extension NavigationHost {
         var reboundBars: Set<ObjectIdentifier> = []
         var reboundItems: Set<ObjectIdentifier> = []
         if wasLegacy {
-            Self.markLegacyTabControllerItems(items)
             Self.protectTabBarItems(items, of: container)
             let rebound = rebindAdoptedTabBarControllers(in: owned, owning: navs, excluding: container, term: term)
             reboundBars = rebound.barIDs
