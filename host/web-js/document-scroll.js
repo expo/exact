@@ -200,7 +200,7 @@ export function markDocument() {
   // runs the marks once the last is (mount.js `lazyDone`).
   if (!Marked && !rowsWait()) Marked = !!document.documentElement?.hasAttribute?.("data-scrolldocument");
   const offer = pageOffer(ownsScroll);
-  if (!Docs.size && !Marked && !Page && !offer) return;
+  if (!Docs.size && !Marked && !Page && !offer) { Moved = null; return; }
   const live = [];
   for (const e of Docs) {
     if (!e.isConnected) {
