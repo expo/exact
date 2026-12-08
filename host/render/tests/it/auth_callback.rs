@@ -55,7 +55,17 @@ fn the_auth_callback_page_and_its_script_send_one_referrer_policy_no_referrer() 
             .unwrap(),
             || Nothing,
         );
-        for target in [path.to_string(), format!("{path}.js")] {
+        // Another spelling of the path resolves to the page's file, which went out with the default policy.
+        let doubled = path
+            .rsplit_once('/')
+            .map(|(dir, name)| format!("{dir}//{name}"))
+            .unwrap();
+        for target in [
+            path.to_string(),
+            format!("{path}.js"),
+            doubled.clone(),
+            format!("{doubled}.js"),
+        ] {
             let (status, headers, _) = get(served.addr, &target);
             assert_eq!(status, 200, "{target}");
             let policies: Vec<_> = headers

@@ -50,6 +50,15 @@ test('the callback page and its script land at host.web.authCallback and are ser
       }
     };
     await serving(dist, answersTheCallback);
+    // Another spelling of the page's path resolves to its file, which went out as a download with no Referrer-Policy.
+    await serving(dist, async origin => {
+      for (const path of ['/oauth//return', '/oauth/return/', '/oauth//return.js']) {
+        const r = await fetch(origin + path, { headers: { accept: 'text/html' } });
+        expect(r.status, path).toBe(200);
+        expect(r.headers.get('content-type'), path).toStartWith(path.endsWith('.js') ? 'text/javascript' : 'text/html');
+        expect(r.headers.get('referrer-policy'), path).toBe('no-referrer');
+      }
+    });
     // A published release (`exact serve --origin`) is served by serveStatic, which sent the moved page as
     // application/octet-stream with no-cache and no Referrer-Policy.
     const published = resolve(dir, 'origin');
@@ -118,7 +127,9 @@ test('a callback path an app route matches, or one that is no plain path, is ref
     expect(file.output).toContain("host.web.authCallback: the build writes /index.html, so the sign-in callback page's /index.html/return cannot be written");
     // A file extension types and caches the page by its name, and Exact's own trees are cached or hidden as theirs.
     for (const path of ['oauth/callback', '/oauth/return/', '/oauth/return?x=1', '/oauth/../callback', '/oauth//callback', '/oauth/return.html', '/oauth/return.js',
-      '/assets/return', '/deck/return', '/.exact/auth/callback', '/.exact/return', '/assets', '/deck', '/.exact', '/__dev/open', '/__dev/inspect', '/__exact/trace']) {
+      '/assets/return', '/deck/return', '/.exact/auth/callback', '/.exact/return', '/assets', '/deck', '/.exact', '/__dev/open', '/__dev/inspect', '/__exact/trace',
+      // A case-insensitive volume writes these into Exact's trees.
+      '/Assets/return', '/DECK/return', '/.Exact/return', '/__Dev/open', '/__Exact/trace']) {
       save(dir, 'app.json', JSON.stringify(manifest({ authCallback: path })));
       const made = await build(dir);
       expect(made.status, path).not.toBe(0);

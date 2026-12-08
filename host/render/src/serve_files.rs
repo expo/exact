@@ -1,7 +1,7 @@
 //! Static representations selected before compression or conditional requests.
 use super::{stream_file, Request, Response, Shared, MAX_PAGE};
 use crate::encode;
-use crate::files::{build_version, named_stage, percent_decode, static_file};
+use crate::files::{build_version, named_stage, percent_decode, served_route, static_file};
 
 fn missing() -> Response {
     Response::text(404, "not found\n").header("Cache-Control", "no-store")
@@ -79,7 +79,10 @@ pub(super) fn response(request: &Request, shared: &Shared, path: &str) -> Option
         Some(_) => format!("\"{tag}-dcb\""),
         None => served.etag.clone(),
     };
-    let auth = decoded
+    let route = (shared.serve.dist.canonicalize().ok())
+        .and_then(|root| served_route(&root, &file))
+        .unwrap_or(decoded.clone());
+    let auth = route
         .strip_prefix(shared.auth_callback.as_str())
         .is_some_and(|rest| rest.is_empty() || rest == ".js");
     let cache = if auth {

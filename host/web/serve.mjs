@@ -870,9 +870,11 @@ function* treeFile(dist, pathname, accept, miss) {
     const was = buildRoot(dist);
     if (!was) continue;
     const { root } = was, prefix = root.endsWith(sep) ? root : root + sep;
+    // A file's route is its path in the tree: `/oauth//callback` and `/oauth/callback/` are typed, cached and
+    // marked as the callback page they resolve to.
     const file = (route) => {
       const at = resolve(root, '.' + route);
-      try { if (at.startsWith(prefix) && realpathSync(at) === at && statSync(at).isFile()) return { path: at, route }; } catch { /* none */ }
+      try { if (at.startsWith(prefix) && realpathSync(at) === at && statSync(at).isFile()) return { path: at, route: '/' + at.slice(prefix.length).split(sep).join('/') }; } catch { /* none */ }
       return null;
     };
     const named = filePathOf(pathname).replace(/\/?$/, '/index.html'), decoded = path.replace(/\/?$/, '/index.html');

@@ -180,7 +180,7 @@ pub(crate) fn auth_callback(dist: &Path) -> String {
 
 /// scripts/app.schema.json's `host.web.authCallback` pattern: `/`-led
 /// segments of dot-separated URL-safe words, the last without a dot, outside
-/// Exact's own trees.
+/// Exact's own trees in any letter case.
 fn auth_callback_valid(path: &str) -> bool {
     let Some(rest) = path.strip_prefix('/') else {
         return false;
@@ -191,10 +191,9 @@ fn auth_callback_valid(path: &str) -> bool {
             && w.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'~' | b'-'))
     };
-    !matches!(
-        segments[0],
-        "assets" | "deck" | ".exact" | "__dev" | "__exact"
-    ) && segments.iter().all(|s| s.split('.').all(word))
+    let reserved = ["assets", "deck", ".exact", "__dev", "__exact"];
+    !reserved.iter().any(|r| segments[0].eq_ignore_ascii_case(r))
+        && segments.iter().all(|s| s.split('.').all(word))
         && segments.last().is_some_and(|s| word(s))
 }
 
@@ -228,10 +227,22 @@ pub(crate) fn static_file(
         return None;
     }
     // The auth callback page (LLP 1069.006 D4): one page at exactly this path.
-    if decoded == callback {
+    if served_route(&root, &file).as_deref() == Some(callback) {
         return Some((file.clone(), content_type("html")));
     }
     Some((file.clone(), content_type(extension)))
+}
+
+/// `file`'s path in the canonical tree at `root`, `/`-led: what a request
+/// spelt with doubled or trailing slashes (`/oauth//callback`) resolves to.
+pub(crate) fn served_route(root: &Path, file: &Path) -> Option<String> {
+    let parts: Vec<_> = file
+        .strip_prefix(root)
+        .ok()?
+        .iter()
+        .map(|p| p.to_string_lossy())
+        .collect();
+    Some(format!("/{}", parts.join("/")))
 }
 
 /// Hidden build files are private; the two root namespaces are public routes.
@@ -456,6 +467,11 @@ mod tests {
             "/__dev/inspect",
             "/__exact",
             "/.exact/return",
+            "/Assets/return",
+            "/DECK/return",
+            "/.Exact/return",
+            "/__Dev/inspect",
+            "/__Exact/trace",
         ] {
             std::fs::write(
                 dist.join("routes.json"),
