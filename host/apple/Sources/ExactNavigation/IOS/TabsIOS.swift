@@ -534,9 +534,9 @@ extension NavigationHost {
 
     /// Release Exact's `UITab`s before calling `askTabContainer` so an app container that calls
     /// `setTabs(...)` synchronously with the offered stacks does not hit UIKit's
-    /// "UIViewController cannot be shared between multiple UITab" exception. Only Apple Swift
-    /// `ExactModule` subclasses that override `tabContainer(_:)` export the `tabContainer` hook
-    /// (`ExactNativeModule.swift`), so modules that inherit the default `nil` skip this cycle.
+    /// "UIViewController cannot be shared between multiple UITab" exception. Apple Swift
+    /// `ExactModule` subclasses advertise `hatches.tabContainer` in their roster (while keeping ABI 4
+    /// slot 152 populated for older hosts), so modules that inherit the default `nil` skip this cycle.
     func detachBuiltTabsForHandoff(_ container: UITabBarController) -> BuiltTabsState? {
         guard #available(iOS 18.0, tvOS 18.0, *), !builtTabs.isEmpty else { return nil }
         // Drain Exact's `UITab` instances inside one pool so UIKit releases each stack's
@@ -1142,9 +1142,13 @@ extension NavigationHost {
 
     @discardableResult
     func detachStolenStacks(_ navs: [UIViewController], in container: UIViewController) -> Bool {
-        let stolen = navs.filter {
-            ($0.parent != nil && !isHeldByExact($0, in: container))
-                || ($0.parent == nil && $0.viewIfLoaded?.superview != nil)
+        let stolen = navs.filter { nav in
+            if #available(iOS 18.0, tvOS 18.0, *),
+               let foreignTBC = nav.tab?.tabBarController, foreignTBC !== container {
+                return false
+            }
+            return (nav.parent != nil && !isHeldByExact(nav, in: container))
+                || (nav.parent == nil && nav.viewIfLoaded?.superview != nil)
         }
         guard !stolen.isEmpty else { return false }
         presenter.session?.log("hatch: tabContainer took the tabs' stacks but returned no container; Exact's has them back")
@@ -1202,12 +1206,17 @@ extension NavigationHost {
             Self.protectTabBarItems(items, of: container)
         }
         var reconciledBarIDs = rebindAdoptedTabBarControllers(in: owned, owning: navs, excluding: container, term: term)
+        var reconciliationComplete = true
         if tabOwnerTerm == term, tabOwner === owned, presenter.session != nil {
-            reconciledBarIDs = Self.reconcileAcceptedHandoffItems(items, in: owned, stacks: navs, excludingBarIDs: reconciledBarIDs)
+            let reconciled = Self.reconcileAcceptedHandoffItems(items, in: owned, stacks: navs, excludingBarIDs: reconciledBarIDs)
+            reconciledBarIDs = reconciled.barIDs
+            reconciliationComplete = reconciled.complete
         } else {
             Self.rebindRetiredTabBarItems(items)
         }
-        Self.disarmRetiredTabBarGuard(on: container.tabBar)
+        if reconciliationComplete {
+            Self.disarmRetiredTabBarGuard(on: container.tabBar)
+        }
         retireUnpinnedOriginalStacks(replaced)
         return (term, unpinnedFreshNavs, reconciledBarIDs)
     }

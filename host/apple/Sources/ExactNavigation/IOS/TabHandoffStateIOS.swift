@@ -527,13 +527,33 @@ extension NavigationHost {
                 retireUnpinnedOriginal(entry)
                 continue
             }
-            detachFromParent(replacement)
-            guard stillRestoring() else {
-                releaseUnpinnedReplacement(entry)
-                retireUnpinnedOriginal(entry)
-                continue
+            let replacementPinnedForeign: Bool
+            if #available(iOS 18.0, tvOS 18.0, *),
+               let foreignTBC = replacement.tab?.tabBarController, foreignTBC !== container {
+                replacementPinnedForeign = true
+            } else {
+                replacementPinnedForeign = false
+            }
+            if !replacementPinnedForeign {
+                detachFromParent(replacement)
+                guard stillRestoring() else {
+                    releaseUnpinnedReplacement(entry)
+                    retireUnpinnedOriginal(entry)
+                    continue
+                }
             }
             if Self.isPinnedInForeignController(original, excluding: container, replacement: replacement) {
+                if replacementPinnedForeign, #available(iOS 18.0, tvOS 18.0, *) {
+                    if let freshEntry = unpinSingleStack(panel: panel, old: replacement, expectedGen: expectedGen) {
+                        retireUnpinnedOriginal(entry)
+                        retireUnpinnedOriginal(freshEntry)
+                        guard stillRestoring() else { continue }
+                        keptMap[ObjectIdentifier(original)] = freshEntry.replacement
+                        keptNavs.append(contentsOf: freshEntry.replacementNavs)
+                        continue
+                    }
+                    guard stillRestoring() else { continue }
+                }
                 retireUnpinnedOriginal(entry)
                 guard stillRestoring() else { continue }
                 keptMap[ObjectIdentifier(original)] = replacement

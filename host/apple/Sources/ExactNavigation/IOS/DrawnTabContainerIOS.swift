@@ -13,6 +13,10 @@ final class DrawnTabContainer: UIViewController {
     private var contentsEpoch: UInt64 = 0
     /// Monotonic epoch incremented on every selection or visibility transition so re-entrant callbacks supersede outer work.
     private var selectionEpoch: UInt64 = 0
+    /// Monotonic epoch incremented only by explicit `select(_:)` calls (not visibility transitions).
+    private var selectCallEpoch: UInt64 = 0
+    /// Controllers currently being removed by an in-progress `setViewControllers(_:selected:)`.
+    private var removingControllers = Set<ObjectIdentifier>()
     /// The child whose view is currently mounted in `self.view` (whether visible or offscreen).
     private weak var mountedChild: UIViewController?
     /// The child currently shown (has completed or begun its appearance transition while visible).
@@ -57,17 +61,14 @@ final class DrawnTabContainer: UIViewController {
     private func finishDisappearing(for target: UIViewController? = nil, keepViewIfSelected: Bool = true) {
         guard let pending = disappearingChild, target == nil || pending === target else { return }
         disappearingChild = nil
-        let removeIfNeeded = {
-            if (!keepViewIfSelected || self.selectedViewController !== pending),
-               let rootView = self.viewIfLoaded, pending.viewIfLoaded?.superview === rootView {
-                pending.viewIfLoaded?.removeFromSuperview()
-                if self.mountedChild === pending { self.mountedChild = nil }
+        pending.endAppearanceTransition()
+        if (!keepViewIfSelected || selectedViewController !== pending),
+           let rootView = viewIfLoaded, pending.viewIfLoaded?.superview === rootView {
+            pending.viewIfLoaded?.removeFromSuperview()
+            if mountedChild === pending, pending.viewIfLoaded?.superview !== viewIfLoaded {
+                mountedChild = nil
             }
         }
-        removeIfNeeded()
-        pending.endAppearanceTransition()
-        // Re-check after `viewDidDisappear` in case a callback switched tabs while offscreen.
-        removeIfNeeded()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -114,8 +115,14 @@ final class DrawnTabContainer: UIViewController {
         contentsEpoch &+= 1
         let cEpoch = contentsEpoch
         selectionEpoch &+= 1
-        let initialSEpoch = selectionEpoch
-        for old in controllers where !next.contains(where: { $0 === old }) {
+        let initialSelectCallEpoch = selectCallEpoch
+        var seenRemoval = Set<ObjectIdentifier>()
+        let toRemove = (controllers + children).filter { old in
+            !next.contains(where: { $0 === old }) && seenRemoval.insert(ObjectIdentifier(old)).inserted
+        }
+        removingControllers = Set(toRemove.map(ObjectIdentifier.init))
+        defer { if contentsEpoch == cEpoch { removingControllers.removeAll() } }
+        for old in toRemove {
             finishAppearing(for: old)
             guard contentsEpoch == cEpoch else { return }
             let alreadyDisappearing = disappearingChild === old
@@ -152,6 +159,7 @@ final class DrawnTabContainer: UIViewController {
             }
         }
         guard contentsEpoch == cEpoch else { return }
+        removingControllers.removeAll()
         for child in next where child.parent !== self {
             addChild(child)
             guard contentsEpoch == cEpoch else { return }
@@ -160,7 +168,7 @@ final class DrawnTabContainer: UIViewController {
                 guard contentsEpoch == cEpoch else { return }
             }
         }
-        let nestedSelected = selectionEpoch != initialSEpoch ? selectedViewController : nil
+        let nestedSelected = selectCallEpoch != initialSelectCallEpoch ? selectedViewController : nil
         controllers = next
         if let nestedSelected, let idx = next.firstIndex(where: { $0 === nestedSelected }) {
             selectedIndex = idx
@@ -181,9 +189,12 @@ final class DrawnTabContainer: UIViewController {
     }
 
     func select(_ index: Int) {
-        guard controllers.indices.contains(index), index != selectedIndex, controllers[index].parent === self else { return }
+        guard controllers.indices.contains(index), index != selectedIndex,
+              controllers[index].parent === self,
+              !removingControllers.contains(ObjectIdentifier(controllers[index])) else { return }
         let outgoing = presentedChild ?? mountedChild
         let outgoingWasVisible = presentedChild != nil && outgoing?.parent === self
+        selectCallEpoch &+= 1
         selectionEpoch &+= 1
         let epoch = selectionEpoch
         selectedIndex = index
@@ -279,7 +290,9 @@ final class DrawnTabContainer: UIViewController {
         guard contentsEpoch == cEpoch else { return }
         presentedChild = nil
         mountedChild = nil
-        let remaining = controllers
+        removingControllers.removeAll()
+        var seenRemaining = Set<ObjectIdentifier>()
+        let remaining = (controllers + children).filter { seenRemaining.insert(ObjectIdentifier($0)).inserted }
         controllers = []
         selectedIndex = 0
         let rootView = viewIfLoaded
@@ -359,11 +372,6 @@ extension NavigationHost {
             let responderStolen = savedFirstResponder.map { !Self.responderIsDescendant($0, of: retiring.view) } == true
             let responderStillFocused = savedFirstResponder?.isFirstResponder == true
             var navs = tabPanels.compactMap { tabStacks[$0] }
-            let hadStolen = detachStolenStacks(navs, in: retiring)
-            guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
-                Self.rebindRetiredTabBarItems(mergeOfferedItems())
-                return nil
-            }
             var hadUnpinned = false
             var unpinnedNewNavs: [UINavigationController] = []
             if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
@@ -389,6 +397,11 @@ extension NavigationHost {
                     hadUnpinned = true
                 }
                 if hadUnpinned { navs = tabPanels.compactMap { tabStacks[$0] } }
+            }
+            let hadStolen = detachStolenStacks(navs, in: retiring)
+            guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
+                Self.rebindRetiredTabBarItems(mergeOfferedItems())
+                return nil
             }
             var rebindItems = priorItems
             Self.mergeTabBarItems(offeredNavs.compactMap(\.tabBarItem), into: &rebindItems)
@@ -436,7 +449,7 @@ extension NavigationHost {
         retiring.detachRemainingControllers()
         var reconciledBarIDs = Set<ObjectIdentifier>()
         if tabOwnerTerm == term, tabOwner === owned, presenter.session != nil {
-            reconciledBarIDs = Self.reconcileAcceptedHandoffItems(priorItems, in: owned, stacks: tabPanels.compactMap { tabStacks[$0] })
+            reconciledBarIDs = Self.reconcileAcceptedHandoffItems(priorItems, in: owned, stacks: tabPanels.compactMap { tabStacks[$0] }).barIDs
         } else {
             Self.rebindRetiredTabBarItems(priorItems)
         }

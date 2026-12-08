@@ -195,7 +195,7 @@ extension NavigationHost {
         tabHandoff.priorItems = []
         var warmReconciledBarIDs = Set<ObjectIdentifier>()
         if let owned {
-            warmReconciledBarIDs = Self.reconcileAcceptedHandoffItems(mergeOfferedItems(), in: owned, stacks: navs)
+            warmReconciledBarIDs = Self.reconcileAcceptedHandoffItems(mergeOfferedItems(), in: owned, stacks: navs).barIDs
             guard tabHandoff.generation == installGen, presenter.session != nil else {
                 if !hasAppTabContainer && !tabHandoff.pendingAppContainer {
                     presenter.session?.natives.tabsHatch(nil, event: 3)
@@ -205,13 +205,6 @@ extension NavigationHost {
         }
         var unpinnedWarmNavs: [UINavigationController] = []
         if owned == nil, askedTabContainer {
-            for nav in navs where nav.parent != nil || nav.viewIfLoaded?.superview != nil {
-                detachFromParent(nav)
-                guard tabHandoff.generation == installGen else {
-                    Self.rebindRetiredTabBarItems(mergeOfferedItems())
-                    return
-                }
-            }
             if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
                 detachForeignTabAssociations(navs, excluding: nil)
                 guard tabHandoff.generation == installGen else {
@@ -243,6 +236,13 @@ extension NavigationHost {
                     }
                     split = tabSplits[tabPanels[p.at]]
                     primaryNavigation = split?.list ?? (navs[p.at] as? UINavigationController)
+                }
+            }
+            for nav in navs where nav.parent != nil || nav.viewIfLoaded?.superview != nil {
+                detachFromParent(nav)
+                guard tabHandoff.generation == installGen else {
+                    Self.rebindRetiredTabBarItems(mergeOfferedItems())
+                    return
                 }
             }
         }
@@ -404,7 +404,7 @@ extension NavigationHost {
         if isAppContainer {
             reconciledBarIDs = Self.reconcileAcceptedHandoffItems(
                 offeredStacks.compactMap(\.tabBarItem), in: holder, stacks: offeredStacks,
-                excludingBarIDs: reconciledBarIDs)
+                excludingBarIDs: reconciledBarIDs).barIDs
             if abortIfStale() { return }
         }
         if view.accessibilityIdentifier == nil {
@@ -422,7 +422,7 @@ extension NavigationHost {
         if isAppContainer {
             reconciledBarIDs = Self.reconcileAcceptedHandoffItems(
                 offeredStacks.compactMap(\.tabBarItem), in: holder, stacks: offeredStacks,
-                excludingBarIDs: reconciledBarIDs)
+                excludingBarIDs: reconciledBarIDs).barIDs
             if abortIfStale() { return }
         }
         holder.didMove(toParent: parent)
@@ -702,15 +702,24 @@ extension NavigationHost {
         for (index, nav) in navs.enumerated() where index < faces.count && (!tabItems.indices.contains(index) || tabItems[index] != signature[index]) {
             changedItems.append(nav.tabBarItem)
         }
-        var standaloneBarsToLayout: [UITabBar] = []
+        var hiddenStandaloneBars: [UITabBar] = []
+        var visibleStandaloneBars: [UITabBar] = []
+        var visibleTabBarControllers: [UITabBarController] = []
         if !changedItems.isEmpty, hasAppTabContainer, let owned = tabOwner {
             let changedIDs = Set(changedItems.map(ObjectIdentifier.init))
             let discovery = Self.discoverTabBars(in: owned, stacks: navs, targetItems: changedItems)
             let ownedIDs = Self.ownedBarItemIDs(from: discovery.bars)
             Self.protectStandaloneTabBars(from: discovery.bars, in: owned, targetIDs: changedIDs)
-            standaloneBarsToLayout = discovery.bars.filter { bar in
-                Self.builtInTabBarController(for: bar) == nil
-                    && (bar.items ?? []).contains { changedIDs.contains(ObjectIdentifier($0)) }
+            for bar in discovery.bars {
+                if let tbc = Self.builtInTabBarController(for: bar) {
+                    if Self.isTabBarVisible(bar) { visibleTabBarControllers.append(tbc) }
+                } else if (bar.items ?? []).contains(where: { changedIDs.contains(ObjectIdentifier($0)) }) {
+                    if Self.isTabBarVisible(bar) {
+                        visibleStandaloneBars.append(bar)
+                    } else {
+                        hiddenStandaloneBars.append(bar)
+                    }
+                }
             }
             if !discovery.exhausted {
                 let toRebind = changedItems.filter { !ownedIDs.contains(ObjectIdentifier($0)) }
@@ -723,7 +732,7 @@ extension NavigationHost {
             // a bundled raster the same way, as a hand-built bar takes a custom image.
             let image = face.base.flatMap { FaceSymbol.image($0, points: FaceSymbol.tabBarPoints(traits)) }
                 ?? face.raster.flatMap { raster($0) }.flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits)) }
-            // Title both the item (so standalone `UITabBar`s update live without `setItems` churn)
+            // Title both the item (refreshed in place on standalone `UITabBar`s without offscreen anchor churn)
             // and the controller (so More's bar shows a plain tab's title when More pushes it).
             item.title = face.title
             nav.title = face.title
@@ -747,7 +756,15 @@ extension NavigationHost {
             writeBuiltTab(index, item: item, title: face.title, springload: face.springload)
         }
         tabItems = signature
-        Self.refreshStandaloneBarsInPlace(standaloneBarsToLayout)
+        Self.refreshStandaloneBarsInPlace(hiddenStandaloneBars)
+        if !hiddenStandaloneBars.isEmpty, !visibleTabBarControllers.isEmpty {
+            let hiddenIDs = Set(hiddenStandaloneBars.flatMap { ($0.items ?? []).map(ObjectIdentifier.init) })
+            for tbc in visibleTabBarControllers {
+                let matching = navs.filter { $0.tabBarItem.map { hiddenIDs.contains(ObjectIdentifier($0)) } == true }
+                if !matching.isEmpty { Self.reclaimTabBarItems(matching, in: tbc) }
+            }
+        }
+        Self.refreshStandaloneBarsInPlace(visibleStandaloneBars)
         tint(tabs.tablist)
         followSearchTab()
     }
