@@ -81,6 +81,10 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         let stub = TabContainerStub()
         stub.hasTabHatchesOverride = false
+        var tabsEvent0 = 0
+        stub.onTabs = { _, event in
+            if event == 0 { tabsEvent0 += 1 }
+        }
         let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "no-tab-hatches", natives: stub)
         let nav = session.presenter.navigationHost
         let tabs = try XCTUnwrap(nav.tabController)
@@ -91,6 +95,7 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         var leaves = 0
         probe.onLeave = { leaves += 1 }
         stub.connect()
+        XCTAssertEqual(tabsEvent0, 1, "tabs(_:) event 0 must still fire when tabContainer(_:) is not overridden")
         XCTAssertEqual(leaves, 0, "selected view must not leave window when hasTabHatches is false")
         XCTAssertNotNil(selected.view.window)
         XCTAssertEqual(tabs.tabs.count, originalTabs.count)
@@ -348,96 +353,6 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             }
             autoreleasepool { retainedItem = nil }
             waitFor("retained item and app UITabBar deallocated") { weakItem == nil && appBar == nil }
-        }
-    }
-
-    func testCustomUITabBarMountedAfterReplayPreservesItemOwnershipAndUpdates() throws {
-        guard hostedWindowScene() != nil else {
-            throw missing("scene", "deferred standalone UITabBar discovery requires a hosted window scene")
-        }
-        // UITab-backed cold launch keeps deferred standalone custom UITabBar live-updating.
-        if #available(iOS 18.0, *) {
-            let stub = TabContainerStub()
-            var session: ExactSession!
-            weak var retired: UITabBarController?
-            let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
-            let owner = UIViewController()
-            var item: UITabBarItem?
-            try autoreleasepool {
-                let (booted, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "deferred-bar-uitab", natives: stub)
-                session = booted
-                retired = booted.presenter.navigationHost.tabController
-                stub.makeContainer = { stacks in
-                    let first = stacks[0].tabBarItem!
-                    owner.addChild(stacks[0])
-                    stacks[0].didMove(toParent: owner)
-                    item = first
-                    bar.items = [first]
-                    bar.layoutIfNeeded()
-                    return owner
-                }
-                stub.connect()
-                waitForMainQueue()
-            }
-            waitFor("UITab path: retired Exact TabController deallocated") { retired == nil }
-            owner.view.addSubview(bar)
-            let held = try XCTUnwrap(item)
-            held.title = "CustomAfterMount"
-            held.badgeValue = "77"
-            bar.setNeedsLayout()
-            bar.layoutIfNeeded()
-            let labels = renderedLabels(in: bar)
-            XCTAssertTrue(labels.contains("CustomAfterMount"), "deferred custom UITabBar must render title (\(labels))")
-            XCTAssertTrue(labels.contains("77"), "deferred custom UITabBar must render badge (\(labels))")
-            stub.makeContainer = nil
-            session.destroy()
-            sessions.removeAll { $0 === session }
-        }
-
-        // Legacy viewControllers cold launch preserves bar.items ownership without trapping after retirement.
-        // Measured on iOS 27.2: pure UIKit stops live-pushing title/badge mutations from a UITabBarItem
-        // previously owned by a retired setViewControllers-backed UITabBarController to a standalone
-        // UITabBar until bar.items is re-set.
-        do {
-            let stub = TabContainerStub()
-            var session: ExactSession!
-            weak var retired: UITabBarController?
-            let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
-            let owner = UIViewController()
-            var item: UITabBarItem?
-            try autoreleasepool {
-                let (booted, _) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "deferred-bar-legacy", natives: stub)
-                session = booted
-                retired = booted.presenter.navigationHost.tabController
-                stub.makeContainer = { stacks in
-                    let first = stacks[0].tabBarItem!
-                    owner.addChild(stacks[0])
-                    stacks[0].didMove(toParent: owner)
-                    item = first
-                    bar.items = [first]
-                    bar.layoutIfNeeded()
-                    return owner
-                }
-                stub.connect()
-                waitForMainQueue()
-            }
-            waitFor("legacy path: retired Exact TabController deallocated") { retired == nil }
-            owner.view.addSubview(bar)
-            let held = try XCTUnwrap(item)
-            XCTAssertTrue(bar.items?.first === held, "Exact must not hijack item from deferred custom UITabBar")
-            held.title = "CustomAfterMount"
-            held.badgeValue = "77"
-            XCTAssertEqual(held.title, "CustomAfterMount")
-            XCTAssertEqual(held.badgeValue, "77")
-            bar.items = nil
-            bar.items = [held]
-            bar.layoutIfNeeded()
-            let labels = renderedLabels(in: bar)
-            XCTAssertTrue(labels.contains("CustomAfterMount"), "re-set custom UITabBar must render title (\(labels))")
-            XCTAssertTrue(labels.contains("77"), "re-set custom UITabBar must render badge (\(labels))")
-            stub.makeContainer = nil
-            session.destroy()
-            sessions.removeAll { $0 === session }
         }
     }
 

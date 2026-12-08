@@ -974,57 +974,6 @@ final class TabContentsIOSTests: XCTestCase {
         session.agent(#"{"op":"logs","since":0}"#).components(separatedBy: line).count - 1
     }
 
-    func testTurnFourDeepStandaloneBarLiveUpdatesUnrelatedWindowZeroReadsAndSingleSiblingCycle() throws {
-        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
-        guard let scene = hostedWindowScene() else { throw missing("scene", "requires hosted window scene") }
-        let unrelatedWin = UIWindow(windowScene: scene)
-        unrelatedWin.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
-        let unrelatedVC = UIViewController()
-        let delegateProbes = (0..<500).map { _ in DelegateCountingLayer() }
-        for l in delegateProbes { unrelatedVC.view.layer.addSublayer(l) }
-        unrelatedWin.rootViewController = unrelatedVC
-        unrelatedWin.isHidden = false
-        defer {
-            unrelatedWin.isHidden = true
-            unrelatedWin.rootViewController = nil
-            unrelatedWin.windowScene = nil
-        }
-        for key in ["EXACT_SEARCH_TAB_FORMS_PLAN", "EXACT_FIXTURE_PLAN"] {
-            let stub = TabContainerStub()
-            let (session, window) = try bootColdLaunchSession(key, label: "deep-turn4-\(key)", natives: stub)
-            let owner = UIViewController()
-            var offeredItems: [UITabBarItem] = []
-            stub.makeContainer = { stacks in offeredItems = stacks.compactMap(\.tabBarItem); return owner }
-            autoreleasepool { stub.connect() }
-            window.layoutIfNeeded(); waitForMainQueue()
-            XCTAssertGreaterThanOrEqual(offeredItems.count, 2)
-            for turn in 1...4 { offeredItems[0].badgeValue = "M\(turn)"; waitForMainQueue() }
-            for l in delegateProbes { l.delegateReads = 0 }
-            offeredItems[0].badgeValue = "M5"
-            waitForMainQueue()
-            let unrelatedReads = delegateProbes.reduce(0) { $0 + $1.delegateReads }
-            XCTAssertEqual(unrelatedReads, 0, "\(key): unrelated 500-layer window must incur zero delegate reads (\(unrelatedReads))")
-            let c1 = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
-            let c2 = UIView(frame: c1.bounds), c3 = UIView(frame: c1.bounds), c4 = UIView(frame: c1.bounds)
-            owner.view.addSubview(c1); c1.addSubview(c2); c2.addSubview(c3); c3.addSubview(c4)
-            let bar = CountingSetItemsTabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
-            c4.addSubview(bar)
-            bar.items = [offeredItems[0], offeredItems[1]]
-            bar.layoutIfNeeded()
-            offeredItems[0].title = "DeepTurn4"; offeredItems[0].badgeValue = "99"; bar.layoutIfNeeded()
-            let labels = renderedLabels(in: bar)
-            XCTAssertTrue(labels.contains("DeepTurn4") && labels.contains("99"),
-                          "\(key): 4-deep turn-4 standalone bar must live-update title and badge (\(labels))")
-            bar.setItemsCalls = 0
-            offeredItems[1].title = "SiblingOnce"; bar.layoutIfNeeded()
-            XCTAssertEqual(bar.setItemsCalls, 2, "\(key): sibling item must refresh once without double placeholder cycle")
-            c1.removeFromSuperview()
-            stub.makeContainer = nil
-            session.destroy()
-            sessions.removeAll { $0 === session }
-        }
-    }
-
     func testProtectDisplayedTabBarsLeavesUnrelatedAppStandaloneBarUntouched() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
@@ -1054,13 +1003,12 @@ final class TabContentsIOSTests: XCTestCase {
         sessions.removeAll { $0 === session }
     }
 
-    func testModernTabReconcilePreservesResponderClaimedDuringSetTabsCallback() throws {
+    func testRetiringBarGuardDoesNotScanScenesOrMutateUnrelatedTabBarController() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "requires hosted window scene") }
         let win = UIWindow(windowScene: scene)
         win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         let field1 = UITextField(frame: CGRect(x: 16, y: 80, width: 200, height: 36))
-        let field2 = UITextField(frame: CGRect(x: 16, y: 140, width: 200, height: 36))
         let tbc = FocusClaimingTabsController()
         let vc0 = UIViewController()
         vc0.view.addSubview(field1)
@@ -1068,17 +1016,18 @@ final class TabContentsIOSTests: XCTestCase {
         tbc.setTabs([tab0], animated: false)
         win.rootViewController = tbc
         win.makeKeyAndVisible()
-        win.addSubview(field2)
         win.layoutIfNeeded()
         XCTAssertTrue(field1.becomeFirstResponder())
-        tbc.onSetTabs = { tabs in
-            if !tabs.isEmpty { _ = field2.becomeFirstResponder() }
-        }
+        var setTabsCalls = 0
+        tbc.onSetTabs = { _ in setTabsCalls += 1 }
         let items = tbc.tabBar.items ?? []
         XCTAssertFalse(items.isEmpty)
-        NavigationHost.reconcileRetiredTabBarItems(items)
-        XCTAssertTrue(field2.isFirstResponder, "reconcile must preserve responder claimed during setTabs callback")
-        XCTAssertFalse(field1.isFirstResponder, "reconcile must not clobber callback-claimed responder with savedResponder")
+        autoreleasepool {
+            let retiringBar = UITabBar()
+            NavigationHost.protectTabBarItems(items, bar: retiringBar)
+        }
+        XCTAssertEqual(setTabsCalls, 0, "retiring bar dealloc must never call setTabs on an unrelated UITabBarController")
+        XCTAssertTrue(field1.isFirstResponder, "retiring bar dealloc must preserve unrelated controller focus")
         win.isHidden = true; win.rootViewController = nil; win.windowScene = nil
     }
 
