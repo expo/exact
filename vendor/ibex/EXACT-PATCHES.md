@@ -1540,3 +1540,20 @@ formatting. `stdlib/fs_read_range_tests.rs`,
 path matrix and bounds. Replay on a refresh unless upstream adds
 `FsOp::ReadRange` with the same bounds, `EISDIR`, and `ECHANGED` behavior
 (expo/exact#3640).
+
+## Cached statement validation and borrowed parameters in `ibex2-sqlite`
+
+`ibex2-sqlite` previously ran an uncached `Batch::new` prepare (`validate`)
+before every `prepare_cached`, executed `PRAGMA schema_version` before (and
+often after) every `execute` regardless of statement kind, and cloned every
+`Text`/`Blob` parameter into a freshly allocated `Vec<SqlValue>`. Each
+`Session` now keeps a bounded (`MAX_VALIDATED_SQL = 256`) map of validated
+single-statement SQL strings synchronized with `connection`'s prepared
+statement cache (`STATEMENT_CACHE_CAPACITY = 64`), skips `PRAGMA schema_version`
+reads when compile-time authorization observed only DML/SELECT actions, binds
+parameters directly via `ToSqlOutput::Borrowed`, enables `foreign_keys` via
+`SQLITE_DBCONFIG_ENABLE_FKEY`, and prepares `PRAGMA schema_version` and
+`ForeignKeys::Check` statements uncached so internal or check-mode pragmas
+never enter the statement cache. `tests::cached_validation_preserves_single_statement_schema_and_authorizer_rules`
+covers empty/comment/multi-statement rejection, cache eviction, and authorizer
+enforcement. Replay on a refresh.

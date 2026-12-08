@@ -775,3 +775,99 @@ fn a_large_foreign_key_check_failure_names_three_rows_and_counts_the_rest() {
         [[Value::Integer(MAX_ROWS as i64 + 1)]]
     );
 }
+
+#[test]
+fn cached_validation_preserves_single_statement_schema_and_authorizer_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir);
+    db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)", &[])
+        .unwrap();
+
+    // Internal PRAGMA schema_version from DDL above must never populate the statement cache.
+    for sql in ["PRAGMA schema_version", "PRAGMA schema_version;"] {
+        assert!(db.execute(sql, &[]).is_err(), "{sql}");
+        assert!(db.query(sql, &[]).is_err(), "{sql}");
+    }
+
+    // Empty, comment-only, and multi-statement SQL must be rejected on every entry point.
+    for empty in ["", "   ", "-- comment", "/* comment */", ";", "-- comment;"] {
+        for err in [
+            format!("{:?}", db.prepare(empty).err().unwrap()),
+            format!("{:?}", db.execute(empty, &[]).unwrap_err()),
+            format!("{:?}", db.query(empty, &[]).unwrap_err()),
+        ] {
+            assert!(err.contains("expected one SQL statement"), "{empty}: {err}");
+        }
+    }
+    for multi in [
+        "SELECT 1; SELECT 2",
+        "SELECT 1; SELECT 2;",
+        "INSERT INTO items VALUES (1, 'a'); INSERT INTO items VALUES (2, 'b')",
+        "SELECT 1; -- trailing\nSELECT 2",
+    ] {
+        assert!(db.prepare(multi).is_err(), "{multi}");
+        assert!(db.execute(multi, &[]).is_err(), "{multi}");
+        assert!(db.query(multi, &[]).is_err(), "{multi}");
+    }
+
+    // Single statements with trailing semicolons, comments, or semicolons inside literals work
+    // on both first execution and cached repeats.
+    for _ in 0..3 {
+        assert_eq!(
+            db.query("SELECT 1;", &[]).unwrap().rows,
+            vec![vec![Value::Integer(1)]]
+        );
+        assert_eq!(
+            db.query("SELECT 1; ", &[]).unwrap().rows,
+            vec![vec![Value::Integer(1)]]
+        );
+        assert_eq!(
+            db.query("SELECT 1; -- ok", &[]).unwrap().rows,
+            vec![vec![Value::Integer(1)]]
+        );
+    }
+    for i in 1..=3i64 {
+        let r = db
+            .execute(
+                "INSERT INTO items VALUES (?1, 'a;b');",
+                &[Value::Integer(i)],
+            )
+            .unwrap();
+        assert_eq!((r.changes, r.changed), (1, true));
+    }
+    // Cached DML reports changed=false when 0 rows move and changed=true when rows move.
+    let miss = db
+        .execute(
+            "UPDATE items SET val = ?1 WHERE id = ?2",
+            &[Value::Text("x".into()), Value::Integer(999)],
+        )
+        .unwrap();
+    assert_eq!((miss.changes, miss.changed), (0, false));
+    let hit = db
+        .execute(
+            "UPDATE items SET val = ?1 WHERE id = ?2",
+            &[Value::Text("x".into()), Value::Integer(1)],
+        )
+        .unwrap();
+    assert_eq!((hit.changes, hit.changed), (1, true));
+
+    // Evicting the validation cache (> MAX_VALIDATED_SQL distinct statements) keeps DDL
+    // schema-change detection accurate after the cache resets.
+    for i in 0..(MAX_VALIDATED_SQL + 16) {
+        let sql = format!("SELECT {i}");
+        assert_eq!(
+            db.query(&sql, &[]).unwrap().rows[0][0],
+            Value::Integer(i as i64)
+        );
+    }
+    let created = db
+        .execute("CREATE TABLE IF NOT EXISTS extra (id INTEGER)", &[])
+        .unwrap();
+    assert_eq!((created.changes, created.changed), (0, true));
+    let unchanged = db
+        .execute("CREATE TABLE IF NOT EXISTS extra (id INTEGER)", &[])
+        .unwrap();
+    assert_eq!((unchanged.changes, unchanged.changed), (0, false));
+    let dropped = db.execute("DROP TABLE extra", &[]).unwrap();
+    assert_eq!((dropped.changes, dropped.changed), (0, true));
+}
