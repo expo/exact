@@ -688,7 +688,9 @@ export async function open({
             r.reason === 'data'
               ? "clock data gave up on the data module's activation at its bound (20 s); logs say why"
               : r.reason === 'timers'
-                ? 'clock data stopped firing due answer timers at its loop bound (4096 firings); an answer or tool kept arming due timers'
+                ? r.bound === 'wall'
+                  ? `clock data stopped firing due answer timers at its bound (20 s, ${r.firings ?? 0} firing${r.firings === 1 ? '' : 's'}); an answer or tool kept arming due timers`
+                  : 'clock data stopped firing due answer timers at its loop bound (4096 firings); an answer or tool kept arming due timers'
                 : 'clock data gave up on requests still in flight at its bound (20 s); state shows them under pending';
         if (r.settled !== false) {
           const st = await s.state();

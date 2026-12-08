@@ -444,9 +444,10 @@ test("clock.advance with timers = 'data' fires only due answer timers", async ()
     writeFileSync(resolve(dir, 'rt-link.js'), 'export const rt = {};\n');
     writeFileSync(resolve(dir, 'rt.js'), `export const commit = f => { f(); return true; }, journal = [], say = s => journal.push(s),
       Poisoned = false, Rev = 0, Sched = { next: () => true }, Clocked = new Set(), Writes = 0, Listener = null, Now = null,
-      read = () => 0, Origin = { cause: () => null, none: () => null, as: (_c, f) => f() }, deferForReplacement = () => false;\n`);
-    writeFileSync(resolve(dir, 'resources.js'), 'export const Mutations = [], Ticket = 0;\n');
+      read = () => 0, Origin = { cause: () => null, none: () => null, as: (_c, f) => f() }, deferForReplacement = () => false, FocusQueue = null;\n`);
+    writeFileSync(resolve(dir, 'resources.js'), 'export const Resources = [], Mutations = [], Ticket = 0;\n');
     writeFileSync(resolve(dir, 'mount.js'), 'export const start = 0;\n');
+    writeFileSync(resolve(dir, 'pieces.js'), 'export const Sh = null;\n');
     const { clock, advance } = await import(pathToFileURL(resolve(dir, 'clock.js')).href);
     clock.agent = true;
     clock.now = 10;
@@ -587,7 +588,12 @@ export const tools = {
     if (generated) return new Response(generated, { headers: { 'content-type': 'text/javascript' } });
     const local = resolve(ROOT, '.' + path);
     const file = existsSync(local) ? local : resolve(ROOT, 'host/web', path.split('/').at(-1));
-    return existsSync(file) ? new Response(hostFixtureFile(file), { headers: { 'content-type': 'text/javascript' } }) : new Response('Not found', { status: 404 });
+    if (!existsSync(file)) return new Response('Not found', { status: 404 });
+    // A development build, so a dev replacement can defer an advance (rt.js deferForReplacement).
+    const code = path === '/host/web-js/rt.js'
+      ? String(hostFixtureFile(file)).replace('const DEVELOPMENT_STORE = null', 'const DEVELOPMENT_STORE = "fixture"')
+      : hostFixtureFile(file);
+    return new Response(code, { headers: { 'content-type': 'text/javascript' } });
   } });
   let browser;
   try {
@@ -661,6 +667,35 @@ export const tools = {
       const fractionalClock = rt.clock.now;
       const afterFractional = await globalThis.exact.agentSettled({ op: 'state' });
 
+      // A due timer's microtask runs before the next due timer fires: here it clears that timer.
+      let clearedFired = false;
+      const cleared = { i: 1, due: rt.clock.now, once: true, data: true, call: {}, action: () => ((clearedFired = true), true) };
+      rt.clock.timers.push(
+        {
+          i: 0,
+          due: rt.clock.now,
+          once: true,
+          data: true,
+          call: {},
+          action: () => (Promise.resolve().then(() => rt.clock.timers.splice(rt.clock.timers.indexOf(cleared), 1)), true),
+        },
+        cleared,
+      );
+      const microtaskReply = await globalThis.exact.agentSettled({ op: 'clock', data: true });
+
+      // A dev replacement that defers the advance gets one deferred advance, not one per loop turn.
+      let frozen = true, deferredFired = 0;
+      const deferred = [];
+      globalThis.__exactDevReplacement = { defer(f) { if (!frozen) return false; deferred.push(f); return true; } };
+      rt.clock.timers.push({ due: rt.clock.now, once: true, data: true, call: {}, action: () => (deferredFired++, true) });
+      const pendingReply = globalThis.exact.agentSettled({ op: 'clock', data: true });
+      await new Promise(r => setTimeout(r, 100));
+      const deferredQueued = deferred.length;
+      frozen = false;
+      for (const f of deferred.splice(0)) f();
+      const deferredReply = await pendingReply;
+      delete globalThis.__exactDevReplacement;
+
       rt.commit(() => rt.W(looping, true), 'start-loop');
       const tLoop = performance.now();
       const loopReply = await globalThis.exact.agentSettled({ op: 'clock', data: true });
@@ -679,6 +714,7 @@ export const tools = {
         dataReply, dataMs, afterData, jumpReply, afterJump,
         overdueObserved, flooredObserved, fractionalReply, fractionalClock, afterFractional,
         loopReply, loopMs, toolTimersBefore, toolReply, toolMs,
+        microtaskReply, clearedFired, deferredQueued, deferredReply, deferredFired,
       };
     }, batchNames);
     expect(result.dataReply).toMatchObject({ clock: 0, settled: true });
@@ -698,11 +734,16 @@ export const tools = {
     expect(result.fractionalReply).toMatchObject({ clock: 100.5, settled: true });
     expect(result.fractionalClock).toBe(100.5);
     expect(result.afterFractional.resources.fractional).toBe('fractional-ok');
-    expect(result.loopReply).toMatchObject({ clock: 100.5, settled: false, reason: 'timers' });
+    expect(result.loopReply).toMatchObject({ clock: 100.5, settled: false, reason: 'timers', bound: 'firings', firings: 4096 });
     expect(result.loopMs).toBeLessThan(5000);
     expect(result.toolTimersBefore).toBe(1);
     expect(result.toolReply).toMatchObject({ clock: 100.5, settled: false, reason: 'timers' });
     expect(result.toolMs).toBeLessThan(5000);
+    expect(result.microtaskReply).toMatchObject({ clock: 100.5, settled: true });
+    expect(result.clearedFired).toBe(false);
+    expect(result.deferredQueued).toBe(1);
+    expect(result.deferredReply).toMatchObject({ clock: 100.5, settled: true });
+    expect(result.deferredFired).toBe(1);
   } finally {
     await browser?.close();
     server.stop(true);

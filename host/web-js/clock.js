@@ -206,6 +206,9 @@ function advanceDue(to, wall, stop, timers) {
     } else if (next.data) {
       dataFired++;
     }
+    // Every timer or `then` an advance fires: `clock data` reads it to tell progress from an advance a dev replacement
+    // deferred.
+    clock.firings = (clock.firings ?? 0) + 1;
     // On the wall clock (the timers RFC, D2, D3) a repeat that missed beats fires once, its firing consumed first; each
     // callback observes the clock as it runs and as it ends, and what it arms takes its place; a repeat's next beat is
     // the first of its phase after the end, unless its callback dropped it, or re-armed it (a gate's step) from there.

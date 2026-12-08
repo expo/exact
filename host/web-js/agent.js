@@ -569,17 +569,26 @@ export function install(exact, { passive = false } = {}) {
             activating = () => exact.resources.some(r => r.waiting) || (exact.mutations ?? []).some(m => m.waiting),
             dueData = () => !exact.clock.stopped && exact.clock.timers.some(t => t.data && t.call && t.due <= exact.clock.now);
           let stops = 0;
+          const timersUnsettled = () => (
+            seek(false), { clock: exact.clock.now, settled: false, reason: 'timers', firings: stops, bound: stops >= 4096 ? 'firings' : 'wall' }
+          );
           for (let round = 0; round < 16; round++) {
             for (;;) {
               if (dueData()) {
-                if (stops++ >= 4096 || performance.now() >= end) {
-                  seek(false);
-                  return { clock: exact.clock.now, settled: false, reason: 'timers' };
-                }
+                if (stops >= 4096 || performance.now() >= end) return timersUnsettled();
+                const fired = exact.clock.firings ?? 0;
                 const stopped = exact.advance(exact.clock.now, false, () => true, 'data');
                 if (typeof stopped === 'string') { seek(false); return { error: `clock: ${stopped}`, clock: exact.clock.now }; }
-                // Let microtasks from the callback run before deciding whether to poll on wall time.
-                if (!dueData()) for (let i = 0; i < 8 && !dueData(); i++) await Promise.resolve();
+                if ((exact.clock.firings ?? 0) === fired) {
+                  // Nothing fired: a dev replacement deferred the advance. Wait for it to run rather than queue another.
+                  while ((exact.clock.firings ?? 0) === fired && dueData() && performance.now() < end) await new Promise(r => setTimeout(r, 5));
+                  continue;
+                }
+                stops++;
+                // Each callback's microtasks (a `then` that clears the next due timer) run before the next timer fires,
+                // and a timer that keeps re-arming itself yields to the event loop so in-flight requests can land.
+                for (let i = 0; i < 8; i++) await Promise.resolve();
+                if (stops % 64 === 0) await new Promise(r => setTimeout(r, 0));
                 continue;
               }
               if (!busy() && !activating()) break;
@@ -594,7 +603,8 @@ export function install(exact, { passive = false } = {}) {
             // A `then` that read a baked resource whose source is not ready leaves it waiting, in no flight (review b5-c 2).
             if (!busy() && !activating() && !dueData()) return { clock: exact.clock.now, settled: true };
           }
-          return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : dueData() ? 'timers' : 'requests' };
+          if (!activating() && dueData()) return timersUnsettled();
+          return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
         }
         if (req.settle) {
           // Settled: no request in flight and no commit pending, within 20 s.
