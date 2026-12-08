@@ -360,6 +360,144 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
                       "unchanged cold-launch accepted handoff must not call tabNodesChanged (\(stub.refreshedTabNodes))")
         stub.makeContainer = nil
     }
+
+    func testAcceptedCustomContainerPermanentlyClearedRetiringBarLeaksNothing() throws {
+        var retainedItem: UITabBarItem?
+        weak var weakRetiredBar: UITabBar?
+        weak var weakItem: UITabBarItem?
+        try autoreleasepool {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "accepted-perm-cleared-leak", natives: stub)
+            let nav = session.presenter.navigationHost
+            weakRetiredBar = nav.tabController?.tabBar
+            let customOwner = UIViewController()
+            stub.makeContainer = { stacks in
+                for stack in stacks {
+                    customOwner.addChild(stack)
+                    stack.didMove(toParent: customOwner)
+                }
+                if let first = stacks.first {
+                    customOwner.view.addSubview(first.view)
+                    first.view.frame = customOwner.view.bounds
+                }
+                retainedItem = stacks[0].tabBarItem
+                weakItem = stacks[0].tabBarItem
+                return customOwner
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            XCTAssertTrue(nav.tabOwner === customOwner)
+            let item = try XCTUnwrap(retainedItem)
+            item.title = "AfterAcceptedHandoff"
+            item.badgeValue = "4"
+            XCTAssertEqual(item.title, "AfterAcceptedHandoff")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+        autoreleasepool { retainedItem = nil }
+        waitForMainQueue()
+        XCTAssertNil(weakItem, "accepted handoff item must deallocate without retain cycle")
+        XCTAssertNil(weakRetiredBar, "permanentlyCleared retiring tabBar must deallocate once items drop")
+    }
+
+    func testDrawnContainerOfferRetiringAfterClearingStandaloneBarProtectsRetainedItem() throws {
+        var retainedItem: UITabBarItem?
+        weak var weakOwned: UIViewController?
+        weak var weakBar: UITabBar?
+        weak var weakItem: UITabBarItem?
+        try autoreleasepool {
+            let stub = TabContainerStub()
+            let (session, _) = try bootColdLaunch("EXACT_MORE_TABS_PLAN", label: "drawn-abort-prior-items", natives: stub)
+            let p = session.presenter
+            let nav = p.navigationHost
+            let tablist = try XCTUnwrap(nav.adoptedTablist.flatMap { p.views[$0] })
+            var asks = 0
+            stub.makeContainer = { stacks in
+                asks += 1
+                if asks == 1 {
+                    p.apply(wireBatch([["op": "style", "id": Int(tablist.id),
+                                        "style": ["appearance": "none", "written": ["appearance"]]]]))
+                    return nil
+                }
+                let owned = UIViewController()
+                let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                weakOwned = owned
+                weakBar = bar
+                let item = stacks[0].tabBarItem!
+                retainedItem = item
+                weakItem = item
+                owned.view.addSubview(bar)
+                bar.items = [item]
+                bar.layoutIfNeeded()
+                bar.items = nil
+                nav.retireTabs()
+                return owned
+            }
+            stub.connect()
+            waitFor("deferred DrawnTabContainer offer ran and retired") { asks == 2 }
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+        waitFor("discarded drawn offer owner and bar deallocated") { weakOwned == nil && weakBar == nil }
+        try autoreleasepool {
+            let item = try XCTUnwrap(retainedItem)
+            item.title = "SafeAfterDrawnAbort"
+            item.badgeValue = "8"
+            XCTAssertEqual(item.title, "SafeAfterDrawnAbort")
+            retainedItem = nil
+        }
+        XCTAssertNil(weakItem, "retained item must deallocate cleanly after drawn offer abort")
+    }
+
+    func testDeclinedUITabOfferRestoresFirstResponderAndDeduplicatesDuplicateTabIdentifiers() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        // 1. Declined cold-launch UITab offer restores first responder after placeholder swap.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-first-responder", natives: stub)
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            let selectedView = try XCTUnwrap(tabs.selectedViewController?.view)
+            let field = UITextField(frame: CGRect(x: 16, y: 80, width: 200, height: 40))
+            selectedView.addSubview(field)
+            window.layoutIfNeeded()
+            XCTAssertTrue(field.becomeFirstResponder())
+            XCTAssertTrue(field.isFirstResponder)
+            stub.makeContainer = { _ in nil }
+            stub.connect()
+            XCTAssertTrue(field.isFirstResponder,
+                          "declined UITab offer must restore first responder after placeholder detach/restore")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 2. Duplicate tab identifiers in displayOrder must not pass duplicate UITab instances to setTabs.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-dup-ids", natives: stub)
+            let p = session.presenter
+            let nav = p.navigationHost
+            XCTAssertGreaterThanOrEqual(nav.tabPanels.count, 2)
+            p.apply(wireBatch([
+                ["op": "props", "id": Int(nav.tabPanels[0]), "set": ["id": "dup-panel"], "clear": []],
+                ["op": "props", "id": Int(nav.tabPanels[1]), "set": ["id": "dup-panel"], "clear": []],
+            ]))
+            nav.retireTabs()
+            nav.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+            let tabs = try XCTUnwrap(nav.tabController)
+            let beforeCount = tabs.tabs.count
+            XCTAssertGreaterThanOrEqual(beforeCount, 2)
+            XCTAssertEqual(tabs.tabs[0].identifier, tabs.tabs[1].identifier)
+            stub.makeContainer = { _ in nil }
+            stub.connect()
+            XCTAssertEqual(tabs.tabs.count, beforeCount)
+            XCTAssertEqual(Set(tabs.tabs.map(ObjectIdentifier.init)).count, beforeCount,
+                           "restoreBuiltTabs must never pass duplicate UITab instances when identifiers collide")
+            stub.makeContainer = nil
+        }
+    }
 }
 
 private final class ReentryWindowLeaveProbe: UIView {
