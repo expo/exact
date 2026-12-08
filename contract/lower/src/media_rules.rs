@@ -5,9 +5,10 @@
 
 use crate::tags::{self, AttrTarget};
 use crate::{err, FontUse, LowerError, Lowerer, Scope};
-use contract_syntax::media::{media_of, WidthQuery};
+use contract_syntax::media::{media_attr, media_of, WidthQuery};
 use contract_syntax::{Attr, Expr, Span};
 use exact_kernel::StyleId;
+use exact_motion::animation::LONGHANDS;
 use exact_plan::{BindingKind, BindingsRow};
 use std::collections::BTreeSet;
 
@@ -138,7 +139,280 @@ pub(crate) fn extract(
     Ok((base, blocks, class_len.saturating_sub(class_media)))
 }
 
+/// Check effective `appearance` and `-exact-control-size` / `-exact-corner-style`
+/// across every viewport-width region induced by `blocks` and every reachable
+/// conditional-class branch.
+pub(crate) fn check(
+    tag: &str,
+    base: &[Attr],
+    blocks: &[MediaBlock],
+    native_button: bool,
+    branches: &crate::controls::ClassBranches<'_>,
+) -> Result<(), LowerError> {
+    let is_control_row = |a: &Attr| {
+        a.written
+            && matches!(
+                a.name.as_str(),
+                "-exact-control-size" | "-exact-corner-style"
+            )
+    };
+    if blocks.is_empty()
+        || (!base.iter().any(is_control_row)
+            && !blocks.iter().any(|b| b.attrs.iter().any(is_control_row)))
+    {
+        return Ok(());
+    }
+    let mut bounds: Vec<f64> = blocks
+        .iter()
+        .flat_map(|b| [b.query.min, b.query.max])
+        .flatten()
+        .map(|b| b.px)
+        .collect();
+    bounds.sort_by(f64::total_cmp);
+    bounds.dedup();
+    let mut widths = Vec::with_capacity(bounds.len() * 2 + 2);
+    if bounds.first().is_none_or(|&first| first > 0.0) {
+        widths.push(0.0);
+    }
+    for (i, &px) in bounds.iter().enumerate() {
+        widths.push(px);
+        if let Some(&next) = bounds.get(i + 1) {
+            widths.push((px + next) * 0.5);
+        }
+    }
+    if let Some(&last) = bounds.last() {
+        widths.push(last + 1.0);
+    }
+    let blocks_have_control = blocks.iter().any(|b| b.attrs.iter().any(is_control_row));
+    crate::controls::each_branch(base, branches, |branch_base| {
+        if !blocks_have_control && !branch_base.iter().any(|a| is_control_row(a)) {
+            return Ok(());
+        }
+        // Hosts decide native control chrome from the base appearance, so a base
+        // `appearance="none"` control cannot become native in a `@media` block.
+        let base_bare = crate::controls::appearance_may_be_none_in(branch_base.iter().copied());
+        for &w in &widths {
+            let matching: Vec<&Attr> = blocks
+                .iter()
+                .filter(|b| b.query.matches(w))
+                .flat_map(|b| &b.attrs)
+                .collect();
+            let active = branch_base.iter().copied().chain(matching.iter().copied());
+            if let Some(corner) = matching
+                .iter()
+                .copied()
+                .chain(branch_base.iter().copied())
+                .find(|a| a.written && a.name == "-exact-corner-style")
+            {
+                let effective =
+                    crate::controls::effective_control_row(active.clone(), "-exact-corner-style");
+                if !native_button
+                    || base_bare
+                    || (effective.is_some()
+                        && crate::controls::appearance_may_be_none_in(active.clone()))
+                {
+                    let span = matching
+                        .iter()
+                        .find(|a| a.name == "-exact-corner-style" || a.name == "appearance")
+                        .map_or(corner.span, |a| a.span);
+                    return Err(crate::controls::button_style_attr_error(
+                        "-exact-corner-style",
+                        span,
+                    ));
+                }
+            }
+            if let Some(sized) = matching
+                .iter()
+                .copied()
+                .chain(branch_base.iter().copied())
+                .find(|a| a.written && a.name == "-exact-control-size")
+            {
+                let effective =
+                    crate::controls::effective_control_row(active.clone(), "-exact-control-size");
+                let media_devolves = effective.is_some()
+                    && tag == "input"
+                    && crate::fields::is_text_input(branch_base.iter().copied())
+                    && matching
+                        .iter()
+                        .copied()
+                        .filter(|a| !matches!(a.value, Expr::None(_)))
+                        .flat_map(crate::tags::rows)
+                        .any(crate::fields::disables);
+                let invalid = base_bare
+                    || if effective.is_some() {
+                        media_devolves
+                            || !crate::controls::admits_control_size(tag, active, native_button)
+                    } else {
+                        !crate::controls::tag_admits_control_size(tag, active, native_button)
+                    };
+                if invalid {
+                    let span = matching
+                        .iter()
+                        .find(|a| {
+                            a.name == "-exact-control-size"
+                                || a.name == "appearance"
+                                || (media_devolves
+                                    && !matches!(a.value, Expr::None(_))
+                                    && crate::tags::rows(a)
+                                        .into_iter()
+                                        .any(crate::fields::disables))
+                        })
+                        .map_or(sized.span, |a| a.span);
+                    return Err(crate::controls::button_style_attr_error(
+                        "-exact-control-size",
+                        span,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 impl Lowerer<'_> {
+    /// Validate and compose `animation` and `animation-*` longhands within each
+    /// contiguous `@media` block (matching [`extract`]'s grouping) before
+    /// animation target checks and media lowering, so both read the exact same
+    /// composed `animation` row.
+    pub(crate) fn compose_media_animations(
+        &self,
+        attrs: &[Attr],
+        class_len: usize,
+        class_spans: &BTreeSet<Span>,
+    ) -> Result<(Option<Vec<Attr>>, usize), LowerError> {
+        let is_longhand = |name: &str| LONGHANDS.contains(&name);
+        let is_anim = |name: &str| name == "animation" || is_longhand(name);
+        let has_media_longhand = attrs
+            .iter()
+            .any(|a| media_of(&a.name).is_some_and(|(_, prop)| is_longhand(prop)));
+        if !has_media_longhand {
+            return Ok((None, class_len));
+        }
+        // Group `@media` attrs by contiguous same canonical query (ignoring
+        // intervening non-media attrs), mirroring `extract`.
+        let mut groups: Vec<(&str, Vec<(usize, Attr)>)> = Vec::new();
+        for (idx, a) in attrs.iter().enumerate() {
+            let Some((query_str, prop)) = media_of(&a.name) else {
+                continue;
+            };
+            let entry = is_anim(prop).then(|| {
+                (
+                    idx,
+                    Attr {
+                        name: prop.to_string(),
+                        ..a.clone()
+                    },
+                )
+            });
+            if let Some(last) = groups.last_mut().filter(|(q, _)| *q == query_str) {
+                if let Some(e) = entry {
+                    last.1.push(e);
+                }
+            } else {
+                groups.push((query_str, entry.into_iter().collect()));
+            }
+        }
+        let base_has_anim = attrs
+            .iter()
+            .any(|a| a.name == "animation" || a.name == "animation-name");
+        let mut replace: Vec<Option<Option<Attr>>> = vec![None; attrs.len()];
+        for (g_idx, (query_str, anim_attrs)) in groups.iter().enumerate() {
+            let Some((_, first_long)) = anim_attrs.iter().find(|(_, a)| is_longhand(&a.name))
+            else {
+                continue;
+            };
+            for (_, a) in anim_attrs {
+                if !is_media_literal(&a.value) {
+                    let (id, detail) = if a.written
+                        && class_spans.contains(&a.span)
+                        && is_literal_class_choice(
+                            &a.value,
+                            contract_syntax::class::MAX_CLASS_LEAVES,
+                        ) {
+                        ("lower-media-class", CLASS_VALUE_DETAIL)
+                    } else {
+                        ("lower-media-value", AUTHORED_VALUE_DETAIL)
+                    };
+                    return err(
+                        id,
+                        format!("`{}` inside `@media {query_str}`{detail}", a.name),
+                        a.span,
+                    );
+                }
+                if !matches!(a.value, Expr::Str(..) | Expr::Number(..)) {
+                    return err(
+                        "lower-animation-longhand",
+                        format!(
+                            "`{}` inside `@media {query_str}`: expected a literal CSS value",
+                            a.name
+                        ),
+                        a.span,
+                    );
+                }
+            }
+            let unwrapped: Vec<Attr> = anim_attrs.iter().map(|(_, a)| a.clone()).collect();
+            let composed = crate::svg::compose_animation(&unwrapped)?
+                .expect("group has at least one animation longhand");
+            let composed_attr = composed
+                .into_iter()
+                .find(|a| a.name == "animation")
+                .expect("compose_animation emits an animation attr");
+            let has_name_here = anim_attrs
+                .iter()
+                .any(|(_, a)| a.name == "animation" || a.name == "animation-name");
+            if !has_name_here {
+                let other_has_anim = base_has_anim
+                    || groups
+                        .iter()
+                        .enumerate()
+                        .any(|(other_i, (_, other_attrs))| {
+                            other_i != g_idx
+                                && other_attrs.iter().any(|(_, a)| {
+                                    a.name == "animation" || a.name == "animation-name"
+                                })
+                        });
+                if other_has_anim {
+                    return err(
+                        "lower-animation-longhand",
+                        format!(
+                            "`{}` inside `@media {query_str}` replaces the element's whole `animation` row: include `animation-name` or write the `animation` shorthand inside `@media {query_str}`",
+                            first_long.name
+                        ),
+                        first_long.span,
+                    );
+                }
+            }
+            let last_idx = anim_attrs.last().expect("non-empty").0;
+            for (idx, _) in anim_attrs {
+                replace[*idx] = Some(None);
+            }
+            replace[last_idx] = Some(Some(Attr {
+                name: media_attr(query_str, "animation"),
+                ..composed_attr
+            }));
+        }
+        let mut out = Vec::with_capacity(attrs.len());
+        let mut new_class_len = 0usize;
+        for (idx, a) in attrs.iter().enumerate() {
+            match replace[idx].take() {
+                None => {
+                    if idx < class_len {
+                        new_class_len += 1;
+                    }
+                    out.push(a.clone());
+                }
+                Some(Some(composed)) => {
+                    if idx < class_len {
+                        new_class_len += 1;
+                    }
+                    out.push(composed);
+                }
+                Some(None) => {}
+            }
+        }
+        Ok((Some(out), new_class_len))
+    }
+
     /// Lower an element's extracted `@media` blocks into `Plan.media` tuples, refusing
     /// any style property that is also dynamically computed on the same element's base.
     #[allow(clippy::too_many_arguments)]
@@ -164,6 +438,11 @@ impl Lowerer<'_> {
         for block in blocks {
             let mut m_bindings = Vec::new();
             for a in &block.attrs {
+                debug_assert!(
+                    !LONGHANDS.contains(&a.name.as_str()),
+                    "media animation longhands must compose before lowering: {}",
+                    a.name
+                );
                 let normalized;
                 let a = if a.name == "transform" && !crate::box_transform::is_svg(tag, in_svg) {
                     if let Some(value) = crate::box_transform::normalize_box(&a.value, a.span)? {

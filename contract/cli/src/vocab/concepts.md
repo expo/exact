@@ -101,12 +101,12 @@ component App
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
 - `scrollBy(x, y)` scrolls the document viewport by CSS pixels (`Window.scrollBy`) and
   `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), both clamped to
-  the scroller's travel (zero travel moves zero). Web JS and painted hosts run both.
-  Terminal and watchOS refuse `scrollBy(x, y)` at compile time; iOS, macOS, tvOS and
-  watchOS refuse it in `exact-bake` and at boot; terminal and the wasm web host refuse
-  it at boot (the wasm web build accepts it). In a dev loop an Apple or wasm client
-  refuses a plan that adds it by name at boot, and `scrollBy(x, y)` neither follows nor
-  releases a `scroll document` with `scrollFollowEnd`.
+  the scroller's travel (zero travel moves zero). Both web targets (JS and wasm) and
+  painted hosts run both. Terminal and watchOS refuse `scrollBy(x, y)` at compile time.
+  iOS, macOS, tvOS and watchOS refuse it in `exact-bake` and at boot. The terminal
+  also refuses it at boot. In a dev loop an Apple client refuses a plan that adds it
+  by name at boot. `scrollBy(x, y)` neither follows nor releases a `scroll document`
+  with `scrollFollowEnd`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 
@@ -544,9 +544,8 @@ More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
 The host reads a root `state` declared `persist` from storage before the first frame.
-On the web JS target, an unsaved state starts writing to storage when a commit
-first leaves it at a different value. Once saved, a return to the initial value
-is also saved.
+An unsaved state starts writing to storage when a standing commit first leaves it at
+another storable value. Once saved, a return to the initial value is also saved.
 
 ```contract
 component App
@@ -570,12 +569,12 @@ More: docs/recipes/persisted-setting.md
 
 ## forget: reset a remembered setting
 
-On the web JS target, `forget <slot>` removes the stored value of a root state
-declared `persist` or `persist window`. The action restores the state's initial
-value in the same commit. The key stays absent until a commit leaves the state
-at a different storable value. A tab that sees a shared key's removal restores
-its own initial value. Runner hosts refuse the statement at build time
-(LLP 1018 D2).
+`forget <slot>` removes the stored value of a root state declared `persist` or
+`persist window` and restores its initial value in the same commit (LLP 1018 D2).
+The key stays absent until a standing commit leaves the state at another
+storable value. Another open tab or window that sees a shared key's removal
+restores its own initial value without writing it back. The terminal keeps no
+persisted state, so a terminal build refuses `forget` (`lower-forget-host`).
 
 More: docs/recipes/persisted-setting.md
 
@@ -659,9 +658,11 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 A `task` has one schedule: `every(ms, action)` repeats, `after(ms, action)` fires once,
-`every(frame, action)` ticks once a display frame per armed instance. `task t mount` runs from mount; `task t
-when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The interval is
-a literal number of milliseconds, and the action takes no parameters.
+`every(frame, action)` ticks each frame per armed instance. `task t mount` runs from mount;
+`task t when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The
+action takes no parameters. `every` and `mount` take literal milliseconds; `after(expr, action)`
+under `when` or `key=` also takes a computed delay, read on arm or `key=` change (`key=` reads
+it again).
 
 ```contract
 component App
@@ -688,7 +689,7 @@ names: send, mutate, post, put, patch, request
 `send name = source(args)` asks the data module. `pending(name)` reports a
 request in flight. `refreshes res` asks `res` again when the reply lands.
 `then act` can pass the last admitted reply of type `T` before the action runs,
-even if the slot changed. Web JS uses a parameterless action that can read the slot.
+even if the slot changed. A parameterless action can read the slot.
 A send replaces the one in flight. `queue` sends in order. `parallel` allows
 overlap and takes no `then`.
 
@@ -2011,7 +2012,7 @@ A keyboard's height, a bar's, a device's name or its size is none of the layout'
 More: `contract vocab safe-area`, docs/recipes/foldables.md, docs/recipes/keyboard-and-focus.md
 
 ## safe-area: the notch, the status bar and the home indicator
-names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, react-native-safe-area-context, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area-ignore, ignoresSafeArea, contentInsetAdjustmentBehavior
+names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, react-native-safe-area-context, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, --exact-safe-area-inset-start, --exact-safe-area-inset-end, --exact-owner-safe-area-inset-top, --exact-owner-safe-area-inset-right, --exact-owner-safe-area-inset-bottom, --exact-owner-safe-area-inset-left, --exact-owner-safe-area-inset-start, --exact-owner-safe-area-inset-end, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area-ignore, ignoresSafeArea, contentInsetAdjustmentBehavior
 
 Inside a route, leave it unsaid: the host keeps the route's content clear of the status bar
 and its bars (UIKit's inset on the route's scroller, else the route's safe-area band), and a
@@ -2026,14 +2027,45 @@ route's bars. On the web `env()` is the browser's. `var(--exact-layout-margins-i
 UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`, `-start`, `-end`) is the
-safe area where the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status
-bar, the bars and a large title included, as UIKit's `safeAreaInsets` and React Navigation's
-`useHeaderHeight` give it; outside every route the screen's, even where `env()` is 0. A
-background under the navigation bar uses `-exact-safe-area-ignore="container top"` (or
-`-exact-safe-area-extend-bounds="top"`) on the box at the route's top, or `-exact-safe-area-ignore`
-on the route with `padding-top="var(--exact-safe-area-inset-top)"` on its content. Use
-`-exact-safe-area-bar` to reserve space for a bar, `-exact-additional-safe-area` to add safe
-area for descendants, and `-exact-safe-area-padding` to pad by the observed safe area.
+safe area remaining at the box's final edge on native hosts (LLP 1123 D9). A route and any
+child whose border box stays clear of the band read `0` there. Once a box takes an edge with
+`-exact-safe-area-ignore="container <edge>"`, it reads the band it entered — the status bar,
+bars, large title and home indicator included. Outside every owner it reads the session's band
+where the document covers it, even where `env()` is 0. A background under the navigation bar uses
+`-exact-safe-area-ignore="container top"` (or `-exact-safe-area-extend-bounds="top"`) on the
+box at the route's top, or `-exact-safe-area-ignore` on the route with
+`padding-top="var(--exact-safe-area-inset-top)"` on its content. Use `-exact-safe-area-bar` to
+reserve space for a bar. Both `-exact-additional-safe-area` and `-exact-safe-area-padding` change
+the unsafe area inside a box (LLP 1123 D11).
+
+`max(6px, calc(40px - var(--foot, 0px)))` works as the bar's bottom padding when `--foot`
+measures the band already cleared below it. Declare
+`--foot="var(--exact-safe-area-inset-bottom)"` on an ancestor outside every owner whose
+border box reaches the band's outer edge, such as a full-height `main` or a stack-holding
+`tabpanel` that reaches that edge. Capture on a scroller only if its border box reaches
+that edge. Native scroll reach can extend its view past the border box. A direct-content
+`tabpanel` clears its own band when the host gives it a content root. The outer capture
+reads the session's band, which can differ from what a route clears inside a sheet or
+above a tab bar or toolbar.
+
+To reserve the route's own band, add `bottom` to its ignored edges. A route that already
+ignores `container top` uses `-exact-safe-area-ignore="container top bottom"`. Set
+`padding-bottom="var(--exact-safe-area-inset-bottom)"` and the same `--foot` on the route.
+Use `box-sizing="border-box"` with an explicit height or `position="absolute" inset=0` with
+automatic height. On web, use this padding before subtracting `--foot` if a full-height route
+has yet to clear the band. The browser can report an inset under either `viewport-fit` policy
+(LLP 1123 D1, D17).
+
+`var(--exact-owner-safe-area-inset-<side>, <fallback>)` reads the owner view's current raw
+`safeAreaInsets` on Apple hosts and takes the fallback elsewhere. The bar can use
+`var(--exact-owner-safe-area-inset-bottom, var(--foot, 0px))` when the selected reading measures
+the cleared band. The same padding rule applies when the expression falls back to `--foot`.
+
+To extend the bar into the band, remove any route padding used to reserve the band. Keep the
+route's bottom safe area and put `-exact-safe-area-ignore="container bottom"` on the bar.
+On web, lay the bar flush with the viewport bottom. Pad the bar by
+`max(40px, calc(6px + var(--exact-safe-area-inset-bottom)))`.
+
 On Android a bar of your own needs neither `cover` nor that margin: a box at the top or bottom
 of the page, with square corners there and nothing above it that clips or scrolls, paints its
 background on under the status or navigation bar (LLP 1115.001 D3.7).
@@ -2068,7 +2100,7 @@ component App
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+More: docs/recipes/safe-areas.md, docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
@@ -2095,7 +2127,8 @@ component App
 - `bun exact.mjs forma import css tokens.css` writes a stylesheet's `:root` custom properties
   into `app.forma`, a `prefers-color-scheme: dark` redeclaration as `light-dark()`, between
   `// forma:import tokens.css` and `// forma:end`; after an edit, import again. A `.dark` or
-  `[data-theme]` scope, or a value built around a `var()`, is refused by name. For `:root`
+  `[data-theme]` scope, or a value built around a `var()`, is refused by name and writes
+  nothing. For `:root`
   with `.dark` (the dark side of a colour pair) or a named theme (`.theme-blue`,
   `[data-theme=blue]`), use `forma import shadcn`; for Tailwind v4 `@theme` themes, use
   `forma import tailwind`. Both propose renamed tokens (`shadcn.*` and `tw.*` by default:
@@ -2230,12 +2263,13 @@ changes with ordinary app commits. `none` clears the offset. The node remains
 the containing block of its absolute descendants in either press state and
 when a computed target is `none` (LLP 1074).
 
-On the web, press-in uses the `:active` list, falling back to the node's list
-and then to platform timing. The node's list times the release, so a press with
-a `transition` only in `:active` releases on platform timing. A property left
-out of the selected list lands at once. Write `transition="none"` on the node
-for an immediate release. The `active-transition-host` build warning names
-shipped targets that still use their earlier press timing.
+On the web, Linux, Windows and Android, press-in uses the `:active` list,
+falling back to the node's list and then to platform timing. The node's list
+times the release, so a press with a `transition` only in `:active` releases on
+platform timing. A property left out of the selected list lands at once. Write
+`transition="none"` on the node for an immediate release. The
+`active-transition-host` build warning names shipped targets that still use
+their earlier press timing.
 
 Layout stays unchanged. On the web, the hit area moves with the paint, as
 CSS does, and the browser's click rules apply. Native hosts keep the unpressed

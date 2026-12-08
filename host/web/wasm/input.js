@@ -73,6 +73,15 @@ export function rootStop(el, first) {
   if (first) el.removeAttribute("tabindex");
   else el.tabIndex = 0;
 }
+function trackResize(pending) {
+  host.mediaAttaching.add(pending);
+  host.sizes.add(pending);
+  pending.then(() => {
+    host.mediaAttaching.delete(pending);
+    host.sizes.delete(pending);
+  });
+}
+
 export function attach(el, id, handlers) {
   el.dataset.view = String(id);
   el.exactHandlers = handlers;
@@ -299,23 +308,32 @@ export function attach(el, id, handlers) {
       const first = new Promise((r) => {
         landed = r;
       });
-      host.mediaAttaching.add(first);
-      host.sizes.add(first);
-      first.finally(() => {
-        host.mediaAttaching.delete(first);
-        host.sizes.delete(first);
-      });
+      trackResize(first);
       el.exactResize = landed;
       (loadOnce(host, "resizes", () => Promise.all([loadAfterPaint("./resize-glue.js", "observeResize"), host.geometryLoading?.catch(() => {})]).then(([o]) => o))).then((observe) => {
-        observe(el, (r) => {
+        if (views.get(id) !== el || retiredViews.has(el)) {
+          landed();
+          return;
+        }
+        const watched = (host.watchedResizes ??= new Set());
+        watched.add(el);
+        const stop = observe(el, (r) => {
+          host.reportingResize = el;
           try {
             if (views.get(id) === el && !retiredViews.has(el)) {
               send(host.wasm.exact_dispatch(id, 39, writeIn(`${r.x},${r.y},${r.width},${r.height}`), now()));
             }
           } finally {
+            host.reportingResize = null;
             landed();
           }
-        });
+        }, log, trackResize);
+        el.exactResize = () => {
+          watched.delete(el);
+          host.ownResizes?.delete(el);
+          stop();
+          landed();
+        };
         if (!el.isConnected || !el.getClientRects().length) {
           landed();
         } else {
@@ -569,10 +587,10 @@ export function attach(el, id, handlers) {
         finally { host.inputField = outer; }
       });
     } else if (kind === "hover") {
-      // pointerenter/pointerleave: the element's own, not a bubbling mouseover. A finger has no hover, as on iOS
-      // (LLP 1008): its tap sends both around itself.
-      on("pointerenter", (e) => e.pointerType === "touch" || send(host.wasm.exact_dispatch(id, 2, 0, now())));
-      on("pointerleave", (e) => e.pointerType === "touch" || send(host.wasm.exact_dispatch(id, 3, 0, now())));
+      // pointerenter/pointerleave: the element's own, not a bubbling mouseover or an SVG <use> shadow copy
+      // (LLP 1055.000 D17). A finger has no hover, as on iOS (LLP 1008): its tap sends both around itself.
+      on("pointerenter", (e) => e.pointerType === "touch" || e.target !== el || send(host.wasm.exact_dispatch(id, 2, 0, now())));
+      on("pointerleave", (e) => e.pointerType === "touch" || e.target !== el || send(host.wasm.exact_dispatch(id, 3, 0, now())));
     } else if (kind === "focusin" || kind === "focusout") {
       on(kind, (e) => {
         if (e.exactStopped) {

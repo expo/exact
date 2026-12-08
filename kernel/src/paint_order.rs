@@ -164,13 +164,27 @@ pub struct Placed {
 }
 
 /// The motion properties that change stacking while they animate (D3):
-/// `filter` too, whose `none` end stacks nothing (LLP 1003.002 D9).
+/// `filter` (LLP 1003.002 D9) and `clip-path` (CSS Masking 1 §5.1) too, whose
+/// `none` end stacks nothing.
 fn stacking_property(p: exact_motion::Property) -> bool {
     use exact_motion::Property as P;
     matches!(
         p,
-        P::Translate | P::Scale | P::Rotate | P::Opacity | P::Layout | P::Filter
+        P::Translate | P::Scale | P::Rotate | P::Opacity | P::Layout | P::Filter | P::ClipPath
     )
+}
+
+/// Whether keyframes move a property that stacks (D3), so a node they play
+/// on stacks at rest: the web writes `isolation: isolate` for it.
+pub fn keyframes_stack(keyframes: &exact_motion::Keyframes) -> bool {
+    keyframes.0.iter().any(|k| {
+        let lists = k.lists.iter().map(exact_motion::ListValue::property);
+        k.values
+            .iter()
+            .map(|(p, _)| *p)
+            .chain(lists)
+            .any(stacking_property)
+    })
 }
 
 /// Whether a node's motion can stack it (D3), so it stacks at rest.
@@ -184,12 +198,7 @@ fn motion_stacks(s: &crate::StyleProps) -> bool {
             T::BorderColor => false,
         }
     });
-    let animation = s.animation.0.iter().any(|a| {
-        a.keyframes
-            .0
-            .iter()
-            .any(|k| k.values.iter().any(|(p, _)| stacking_property(*p)))
-    });
+    let animation = s.animation.0.iter().any(|a| keyframes_stack(&a.keyframes));
     (m.has(StyleId::Transition) && transition)
         || (m.has(StyleId::Animation) && animation)
         || m.has(StyleId::LayoutTransition)
@@ -219,6 +228,27 @@ pub struct Facts<'a> {
 
 /// A node's own facts from its rows, props and structure (§2.1, D2, D3).
 pub fn own_from(f: Facts<'_>) -> Own {
+    let position = crate::style::top_layer::of(f.style, f.props);
+    let edges = [
+        SafeAreaBar::Top,
+        SafeAreaBar::Right,
+        SafeAreaBar::Bottom,
+        SafeAreaBar::Left,
+        SafeAreaBar::Start,
+        SafeAreaBar::End,
+    ];
+    let bar = !f.root
+        && !position.is_out_of_flow()
+        && f.style.display != Display::None
+        && edges
+            .iter()
+            .filter(|e| f.style.rare.safe_area_bar & e.keyword_bits() != 0)
+            .count()
+            == 1;
+    own_from_bar(f, bar)
+}
+
+fn own_from_bar(f: Facts<'_>, bar: bool) -> Own {
     let s = f.style;
     let m = &s.mask;
     let props = f.props;
@@ -233,20 +263,6 @@ pub fn own_from(f: Facts<'_>) -> Own {
     // (D13): it paints over that content, at z-index 1 unless authored, as a UIKit bar pinned over
     // its content and SwiftUI's `safeAreaInset` content draw above it, a scroller that traps its
     // positioned rows at level 0 included
-    let edges = [
-        SafeAreaBar::Top,
-        SafeAreaBar::Right,
-        SafeAreaBar::Bottom,
-        SafeAreaBar::Left,
-        SafeAreaBar::Start,
-        SafeAreaBar::End,
-    ];
-    let bar = position == PositionType::Static
-        && edges
-            .iter()
-            .filter(|e| s.rare.safe_area_bar & e.keyword_bits() != 0)
-            .count()
-            == 1;
     let positioned = position != PositionType::Static || f.root || bar;
     let item = matches!(f.parent_display, Some(Display::Flex | Display::Grid));
     let z = (m.has(StyleId::ZIndex) && (positioned || item))
@@ -321,18 +337,21 @@ fn beside_exclusion(arena: &NodeArena, parent: u32) -> bool {
 
 fn own_beside(arena: &NodeArena, slot: u32, beside_exclusion: bool) -> Own {
     let style = arena.effective_style(slot);
-    own_from(Facts {
-        style: &style,
-        props: arena.props(slot),
-        kind: arena.node_type(slot),
-        root: arena.is_root(slot),
-        parent_display: arena.parent(slot).map(|p| arena.style(p).display),
-        beside_exclusion,
-        holds_layout_transition: arena
-            .children(slot)
-            .iter()
-            .any(|&c| arena.style(c).mask.has(StyleId::LayoutTransition)),
-    })
+    own_from_bar(
+        Facts {
+            style: &style,
+            props: arena.props(slot),
+            kind: arena.node_type(slot),
+            root: arena.is_root(slot),
+            parent_display: arena.parent(slot).map(|p| arena.style(p).display),
+            beside_exclusion,
+            holds_layout_transition: arena
+                .children(slot)
+                .iter()
+                .any(|&c| arena.style(c).mask.has(StyleId::LayoutTransition)),
+        },
+        crate::kernel::bar::edge(arena, slot).is_some(),
+    )
 }
 
 impl Kernel {
@@ -767,7 +786,30 @@ mod tests {
             motion_stacks(&s)
         };
         assert!(covering("filter 1s"));
+        assert!(covering("clip-path 1s"));
         assert!(!covering("color 1s"));
+    }
+
+    /// expo/exact#3616: keyframes that move `clip-path` stack their node at
+    /// rest, as keyframes that move `opacity` do, so the reveal's `none`
+    /// ends paint where its middle does.
+    #[test]
+    fn keyframes_moving_clip_path_stack_at_rest() {
+        exact_motion::link_animations();
+        let playing = |frames: &str| {
+            let rule = exact_motion::Keyframes::parse(frames).unwrap();
+            let mut s = crate::StyleProps::default();
+            s.animation = exact_motion::Animations::parse("k 1s").unwrap().into();
+            assert!(s.animation.resolve(|_| Some(&rule)).is_empty());
+            s.mask.set(StyleId::Animation);
+            assert_eq!(keyframes_stack(&rule), motion_stacks(&s), "{frames}");
+            motion_stacks(&s)
+        };
+        assert!(playing(
+            "from{clip-path:inset(0 100% 0 0)}to{clip-path:none}"
+        ));
+        assert!(playing("to{opacity:0}"));
+        assert!(!playing("to{color:red}"));
     }
 
     #[test]

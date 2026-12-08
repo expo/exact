@@ -31,16 +31,28 @@ impl<D: DataSource> Presenter<D> {
                 .and_then(|id| self.host.kernel().node(id))
                 .is_some_and(|n| n.key == *key)
         });
-        for key in arrivals.into_iter().chain(focus) {
+        for (key, clear_pinned) in arrivals
+            .into_iter()
+            .map(|k| (k, false))
+            .chain(focus.into_iter().map(|k| (k, true)))
+        {
             let Some(id) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
                 continue;
             };
-            self.scroll_into_with(id, false, true, false, Geometry::Current, |t, p| {
-                (
-                    aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
-                    aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
-                )
-            });
+            self.scroll_into_with(
+                id,
+                false,
+                true,
+                false,
+                clear_pinned,
+                Geometry::Current,
+                |t, p| {
+                    (
+                        aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
+                        aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
+                    )
+                },
+            );
         }
     }
     /// `{"revealed":id,"scrolled":…}`, with the observed middle before and after the request.
@@ -122,28 +134,17 @@ impl<D: DataSource> Presenter<D> {
     /// tap's clear of a sticky box).
     pub(crate) fn scroll_by(&mut self, id: ViewId, dy: f32) -> bool {
         self.restore_scroll_anchors();
-        let kernel = self.host.kernel();
-        let Some(node) = kernel.node(id) else {
+        let Some((min, max)) = self.travel_down(id) else {
             return false;
         };
-        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
-            let limits = self.collection_scroll_limits();
-            self.brush.scroll_bounds(
-                kernel,
-                self.host.content_region(),
-                &node,
-                limits.get(&id).copied(),
-                &|id| self.host.presented(id),
-                self.host.scaled_presented(),
-            )
-        });
         let off = self.scroll.get(&id).copied().unwrap_or((0.0, 0.0));
-        let ny = (off.1 + dy).clamp(bounds.min.1.min(0.0), bounds.max.1.max(0.0));
+        let ny = (off.1 + dy).clamp(min, max);
         let moved = self.anchor_input(id, off, dy, (off.0, ny));
         if ny == off.1 && moved.is_none_or(|dy| dy == 0.) {
             return false;
         }
         self.scroll.insert(id, (off.0, ny));
+        self.publish_scroll_offset(id);
         self.scroll_end_input(id, off, Completion::Instant);
         self.dirty = true;
         self.collection_scroll_input(id, off);
@@ -152,6 +153,25 @@ impl<D: DataSource> Presenter<D> {
             self.host.log(error);
         }
         true
+    }
+
+    /// The least and greatest offset down `id` scrolls to, in points, as [`Self::scroll_by`] clamps it; `None` for a
+    /// node that is gone.
+    pub(crate) fn travel_down(&self, id: ViewId) -> Option<(f32, f32)> {
+        let kernel = self.host.kernel();
+        let node = kernel.node(id)?;
+        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
+            let limits = self.collection_scroll_limits();
+            self.brush.scroll_bounds(
+                kernel,
+                self.host.content_region(),
+                &node,
+                limits.get(&id).copied(),
+                &|id| self.host.presented(id),
+                self.host.transformed_presented(),
+            )
+        });
+        Some((bounds.min.1.min(0.0), bounds.max.1.max(0.0)))
     }
 
     /// A target whose middle (`at`) a sticky box of its own scroller covers, as the tap's own hit test finds it (the
@@ -297,7 +317,7 @@ impl<D: DataSource> Presenter<D> {
         };
         let (block, inline) = (text(1).unwrap_or("start"), text(2).unwrap_or("nearest"));
         let glide = self.reveal_glides(text(3));
-        self.scroll_into_with(id, true, true, glide, Geometry::Presented, |t, p| {
+        self.scroll_into_with(id, true, true, glide, false, Geometry::Presented, |t, p| {
             (
                 aligned(inline, t.0, t.0 + t.2, p.0, p.2) - p.0,
                 aligned(block, t.1, t.1 + t.3, p.1, p.3) - p.1,
@@ -391,6 +411,7 @@ impl<D: DataSource> Presenter<D> {
             .collect();
         for (id, off) in scrolled {
             self.scroll.insert(id, (0.0, 0.0));
+            self.publish_scroll_offset(id);
             self.scroll_end_input(id, off, Completion::Instant);
             self.collection_scroll_input(id, off);
             self.dirty = true;
@@ -424,7 +445,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     limits.get(&id).copied(),
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 )
             });
             let (min_x, min_y, rx, ry) = (bounds.min.0, bounds.min.1, bounds.max.0, bounds.max.1);
@@ -451,6 +472,7 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             }
             self.scroll.insert(id, at);
+            self.publish_scroll_offset(id);
             self.scroll_end_input(id, before, Completion::Instant);
             self.collection_scroll_input(id, before);
             self.dirty = true;
@@ -531,7 +553,7 @@ impl<D: DataSource> Presenter<D> {
                 &node,
                 collection_limits.get(&id).copied(),
                 &|id| self.host.presented(id),
-                self.host.scaled_presented(),
+                self.host.transformed_presented(),
             )
         });
         let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
@@ -561,10 +583,7 @@ impl<D: DataSource> Presenter<D> {
         );
         let moved = self.anchor_input(id, off, if scrolls(oy) { by(2) } else { 0. }, next);
         if next != off || moved.is_some_and(|dy| dy != 0.) {
-            self.scroll.insert(id, next);
-            self.scroll_end_input(id, off, Completion::Instant);
-            self.dirty = true;
-            self.collection_scroll_input(id, off);
+            self.set_scroll_offset(id, off, next, Completion::Instant);
         }
     }
 
@@ -576,10 +595,13 @@ impl<D: DataSource> Presenter<D> {
     /// and every ancestor clip, with no shape clips or `mask-image`.
     pub(super) fn keep_in_view(&mut self, id: ViewId, cause: Cause) {
         let keep_x = matches!(cause, Cause::InsetAdjustment) && self.editing_visible_x(id);
-        self.scroll_into(
+        self.scroll_into_with(
             id,
             false,
             matches!(cause, Cause::FieldNavigation | Cause::FocusMove),
+            false,
+            true,
+            Geometry::Presented,
             |t, p| {
                 (
                     if keep_x {
@@ -603,18 +625,28 @@ impl<D: DataSource> Presenter<D> {
         completion: bool,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
-        self.scroll_into_with(id, spacing, completion, false, Geometry::Presented, by)
+        self.scroll_into_with(
+            id,
+            spacing,
+            completion,
+            false,
+            false,
+            Geometry::Presented,
+            by,
+        )
     }
 
     /// [`Self::scroll_into`], each move a glide when `glide` says so: the
     /// destinations are found as for a jump, then each port is put back
     /// where it was and glides there from it.
+    #[allow(clippy::too_many_arguments)]
     fn scroll_into_with(
         &mut self,
         id: ViewId,
         spacing: bool,
         completion: bool,
         glide: bool,
+        clear_pinned: bool,
         geometry: Geometry,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
@@ -659,7 +691,7 @@ impl<D: DataSource> Presenter<D> {
                         &node,
                         collection_limits.get(&a).copied(),
                         &|id| self.host.presented(id),
-                        self.host.scaled_presented(),
+                        self.host.transformed_presented(),
                     )
                 });
             // `auto` scrolls as `scroll` does (a `scroll`'s default, `wheel_at`).
@@ -707,7 +739,15 @@ impl<D: DataSource> Presenter<D> {
             // painted, so the region begins at the port's laid-out start and is as long as the clear region.
             let port = match self.host.presented(a).scroll {
                 Some(c) => {
-                    let [t, r, b, l] = std::array::from_fn(|i| c.insets[i] - c.reach[i]);
+                    let bottom_inset = if clear_pinned {
+                        c.insets[2].max(c.pinned_depth)
+                    } else {
+                        c.insets[2]
+                    };
+                    let t = c.insets[0] - c.reach[0];
+                    let r = c.insets[1] - c.reach[1];
+                    let b = bottom_inset - c.reach[2];
+                    let l = c.insets[3] - c.reach[3];
                     inset(port, [0.0, l + r, t + b, 0.0])
                 }
                 None => port,
@@ -751,6 +791,7 @@ impl<D: DataSource> Presenter<D> {
             if next != off || moved.is_some_and(|dy| dy != 0.) {
                 scrolled = true;
                 self.scroll.insert(a, next);
+                self.publish_scroll_offset(a);
                 if completion {
                     self.scroll_end_input(a, off, Completion::Instant);
                 }
@@ -821,10 +862,11 @@ impl<D: DataSource> Presenter<D> {
     /// a current presented picture, with no pending commit, motion, resize,
     /// density change, horizontal scroll shift, or horizontal safe-area claim.
     /// Non-field targets (`editing: None`) return `false`.
-    fn editing_visible_x(&mut self, id: ViewId) -> bool {
+    pub(super) fn editing_visible_x(&mut self, id: ViewId) -> bool {
         self.restore_scroll_anchors();
         if !self.display.is_current(
             self.host.kernel().epoch(),
+            self.host.kernel().layouts(),
             self.host.presented_generation,
             self.viewport,
             self.brush.scale,
@@ -911,19 +953,24 @@ impl<D: DataSource> Presenter<D> {
             if !caret.0.is_finite() || !caret.2.is_finite() {
                 return false;
             }
-            if caret.2 > 0.0 && (caret.0 < clip_l_pt - EPS || caret.0 + caret.2 > clip_r_pt + EPS) {
+            if caret.2 > 0.0
+                && (caret.0 < clip_l_pt - EPS
+                    || caret.0 + caret.2 > clip_r_pt + EPS
+                    || self.caret_occluded_by_sibling(id, caret))
+            {
                 return false;
             }
         }
         #[cfg(windows)]
-        if let Some([x, _, w, _]) = exact_ink::device::d3d11::fields::caret(id) {
+        if let Some([x, y, w, h]) = exact_ink::device::d3d11::fields::caret(id) {
             let s = self.brush.scale;
             if s.is_finite() && s > 0.0 && w > 0.0 {
-                let (cx, cw) = (x / s, w / s);
-                if !cx.is_finite()
-                    || !cw.is_finite()
-                    || cx < clip_l_pt - EPS
-                    || cx + cw > clip_r_pt + EPS
+                let caret = (x / s, y / s, w / s, h / s);
+                if !caret.0.is_finite()
+                    || !caret.2.is_finite()
+                    || caret.0 < clip_l_pt - EPS
+                    || caret.0 + caret.2 > clip_r_pt + EPS
+                    || self.caret_occluded_by_sibling(id, caret)
                 {
                     return false;
                 }
@@ -996,6 +1043,58 @@ impl<D: DataSource> Presenter<D> {
         } else {
             e_fits_pt || layout_fits
         }
+    }
+
+    /// Whether any later-painted opaque box outside `id`'s subtree overlaps `caret` in the
+    /// acknowledged picture, so a keyboard-inset reveal should fall back to `nearest`.
+    fn caret_occluded_by_sibling(&self, id: ViewId, caret: Rect4) -> bool {
+        let Some(pos) = self.boxes.iter().rposition(|b| b.id == id) else {
+            return false;
+        };
+        let kernel = self.host.kernel();
+        let (cx0, cy0, cx1, cy1) = (caret.0, caret.1, caret.0 + caret.2, caret.1 + caret.3);
+        for later in &self.boxes[pos + 1..] {
+            if !later.visible || later.id == id || self.is_inside(later.id, id) {
+                continue;
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (
+                later.rect.0,
+                later.rect.1,
+                later.rect.0 + later.rect.2,
+                later.rect.1 + later.rect.3,
+            );
+            if let Some(c) = later.clip {
+                x0 = x0.max(c.0);
+                y0 = y0.max(c.1);
+                x1 = x1.min(c.0 + c.2);
+                y1 = y1.min(c.1 + c.3);
+            }
+            if x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1 {
+                continue;
+            }
+            let Some(node) = kernel.node(later.id) else {
+                continue;
+            };
+            if node.style.opacity < 1.0 {
+                continue;
+            }
+            let opaque_fill = node.style.background_color.is_some_and(|c| {
+                let _accent = crate::paint::accent_scope(&node);
+                crate::paint::rgba(c.resolve(self.dark_at(later.id)))[3] == 255
+            });
+            let replaced = matches!(
+                node.node_type,
+                NodeType::Image
+                    | NodeType::Canvas
+                    | NodeType::WebView
+                    | NodeType::Video
+                    | NodeType::NativeView
+            );
+            if opaque_fill || replaced {
+                return true;
+            }
+        }
+        false
     }
 
     pub(super) fn reveal_box(&mut self, id: ViewId, geometry: Geometry) -> Option<PaintedBox> {

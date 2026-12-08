@@ -2880,11 +2880,21 @@ it stays in its ordinary window.
 The [recipe](recipes/over-the-air-updates.md) goes from a signing key to an
 update banner. This section is what it leaves out (LLP 1030).
 
-`keygen` writes the private key to `~/.config/exact/keys/<id>.pem`, or to the
-directory `EXACT_SIGNING_KEY_DIR` names; keep it out of the repository. A
-binary takes only updates signed by a key its `app.json` named when it was
-built. The web has no update store: there `exactDelivery().staged` stays
-false.
+`keygen <id> [--algorithm MLDSA65-Ed25519-SHA512|ed25519]` writes the private key
+to `~/.config/exact/keys/<id>.pem`, or to the directory `EXACT_SIGNING_KEY_DIR`
+(or `--keys`) names; keep it out of the repository. Without `--algorithm`,
+`keygen` writes a composite `MLDSA65-Ed25519-SHA512` key (two PKCS#8 PEM blocks:
+ML-DSA-65 seed form then Ed25519) and prints
+`MLDSA65-Ed25519-SHA512:<base64 of 1,984 bytes>`. Pass `--algorithm ed25519` for
+a single-block Ed25519 key (required for `"appdrop"`). The publisher signs each
+cohort with a key of its kind and verifies the outgoing head bytes through
+`exact-bake verify-head` under the cohort's keys and production trust before
+writing any blob, release record or head. A binary takes only updates signed by
+a key its `app.json` named when it was built. The publisher judges a stream's
+head and release records by those keys, not by the current `app.json`: it repairs a
+head signed by a key the binary does not carry, and a release signed by a key
+since removed still raises the stream's sequence. The web has no update store: there
+`exactDelivery().staged` stays false.
 
 Beside those keys, `deploy` and `push` keep a per-stream sequence mark at
 `<keys dir>/floors/<app id>/<channel>/<compatibility id>` (LLP 1030.000 D3
@@ -2921,19 +2931,42 @@ Every key in `deploy.signing.keys` — and in a binary's baked
 `MLDSA65-Ed25519-SHA512` keys in one table is refused at bake and when a binary
 loads its compatibility metadata; a release that trusts both kinds is not built.
 
-Moving an app between key kinds is a new binary. Because `deploy.signing.keys`
-is a compatibility input, replacing the table with keys of the other kind moves
-the compatibility id: the next release binary is a new cohort with its own
-stream, while already-installed binaries stay on their old stream and continue
-verifying heads signed with their own keys, a sunset card included. Composite
-binaries verify composite-signed updates, while composite signing is not yet
-available in `deploy keygen`, `deploy` or `push`.
+Moving an app from Ed25519 to composite keys is a new binary, because
+`deploy.signing.keys` is a compatibility input:
 
-After an Ed25519 key rotation in `deploy.signing.keys`, `push` leaves an
-earlier-key stream as frozen (`keys`) once `exact-bake verify-head --retired`
-verifies its head under the key table in its own cohort receipt, and publishes
-to the remaining streams; any other unauthenticated head still refuses the whole
-push.
+1. Generate a composite key: `bun <exact2>/scripts/deploy.mjs keygen <new-id>`.
+2. Replace `deploy.signing.key` and `deploy.signing.keys` in `app.json` with
+   `<new-id>` and the `MLDSA65-Ed25519-SHA512:...` entry `keygen` printed. Keep
+   no Ed25519 key beside it. Replace every `"appdrop"` declaration (or explicit
+   AppDrop URL) in `app.origin` and all `deploy.channels` — including unselected
+   channels — with an HTTPS URL serving a writable origin directory, because
+   AppDrop takes Ed25519 keys only. If an existing Ed25519 stream on that
+   channel has a cohort receipt whose `compat.inputs` no longer hashes to its
+   stream id (for example, an older receipt that normalized a float-spelled
+   integer such as `1.0` to `1`, or a head with no cohort receipt),
+   `verify-head --retired` cannot prove retirement and blocks a shared-channel
+   `push`; bake a separate channel or origin directory into the new release
+   before building.
+3. Build and ship the new release binary with `EXACT_UPDATE_GENESIS=1`. Its
+   compatibility id differs from the Ed25519 cohort's, so it starts its own
+   update stream.
+4. Run `bun exact.mjs push --origin <dir>` (or `bun exact.mjs deploy --origin
+   <dir> --yes`) to start the composite stream in the directory that HTTPS URL
+   serves. On a shared origin directory, `push` leaves an earlier-key stream
+   frozen (`keys`) once `exact-bake verify-head --retired` verifies its head
+   and cohort receipt under the key table in that receipt, and publishes to the
+   remaining streams; any other unauthenticated head (including an older stream
+   whose stored cohort receipt cannot prove its compatibility id) still refuses
+   the whole push.
+5. Already-installed Ed25519 binaries stay on their old stream and continue
+   checking the origin baked into them, verifying heads signed with their own
+   keys. To publish an update or a sunset card (`deploy.sunset.<compatId>`) to
+   that old cohort without republishing the old checkout's web root, check out
+   a commit whose `app.json` still names its Ed25519 key and original channel
+   origin, keep the old `<id>.pem` in the keys directory, and run
+   `bun exact.mjs deploy --only bundle --origin <dir> --yes` for a self-hosted
+   HTTPS channel, or `bun exact.mjs deploy --only bundle --yes` (omitting
+   `--origin`) if the old cohort used `"appdrop"`.
 
 ### The origin a binary checks
 
@@ -3016,14 +3049,18 @@ repo cannot build (such as `windows`) refuses a deploy that does not name
 `--platform`, and not one that names only other platforms.
 
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
-when the files it reads differ from that commit. Files git ignores count as
-source too, with two exceptions: the workspaces Exact generates for the app
-under `.exact/` (including `.exact/package-gpu/`, one per package GPU module),
-which the snapshot builds again, and what Exact records of
-its own runs (`app.contract.d.ts`, its logs under `.exact/`). `--dirty`
-publishes the working tree instead; the table is marked `(DIRTY)` and lists
-what differs. An app's first build for a platform edits `app.json`: commit
-after it. `push` always publishes the working tree.
+when the files it reads differ from that commit. Files Git ignores count as
+source too. The snapshot leaves out build outputs such as `target/`,
+`node_modules/`, and `dist/` at their build roots, generated workspaces
+under `.exact/`, and run records such as `app.contract.d.ts` and logs under
+`.exact/`. It also leaves out the repository's nested linked Git worktrees and untracked
+entries under `.claude/worktrees/`. You can deploy from a worktree. Relative
+dependency paths through a symlink beside it are staged when they lead to
+captured source.
+
+`--dirty` publishes the working tree and lists what differs in the table
+marked `(DIRTY)`. An app's first build for a platform edits `app.json`.
+Commit that edit before deploying. `push` always publishes the working tree.
 
 When the non-base language tables together reach 4 KiB gzipped, the JS web root
 includes a content-named file for each of them. A static host serves
@@ -5117,30 +5154,38 @@ allow an immediate retry. Returning focus to the app does not end the wait.
 `openAuthSession` answers 501 on the headless Linux host and Windows, and on Android
 when no system browser resolves or `ephemeral: true` is requested (this build has no
 ephemeral session support). Android supports custom-scheme and claimed HTTPS callbacks
-from `auth.callback` grants. HTTPS uses Auth Tab when Exact can target a supporting
-browser before launch (the default or sole available browser), otherwise a verified
-App Link on the callback's exact path (including when a browser chooser is shown). The bake writes
-the filter; the callback host must serve `assetlinks.json` with the app's package
-and signing fingerprints. See the [OAuth recipe](recipes/oauth.md) for the domain
+from `auth.callback` grants. Both use Auth Tab when Exact can target a supporting
+browser before launch (the default or sole available browser, Chrome 137 and later).
+Otherwise, a custom-scheme callback opens a Custom Tab, plain browser or browser
+chooser returning through its manifest scheme filter, and an HTTPS callback opens a
+plain browser or browser chooser returning through a verified App Link on the
+callback's exact path. The bake writes
+the filter; for HTTPS, the callback host must serve `assetlinks.json` with the app's
+package and signing fingerprints. See the [OAuth recipe](recipes/oauth.md) for the domain
 associations and publishing. HTTP loopback and reserved `/.exact/auth/callback`
-web popup callbacks answer 501. An Auth Tab wait ends on its result or the ten-minute
-bound; returning to the activity alone keeps it. For a custom-scheme or App Link wait,
+web popup callbacks answer 501. An Auth Tab wait ends on its result—including
+immediate 499 when dismissed with Back before `onStop`, and 502 when a returned URI
+fails full scheme, host, path or state checks—or at the ten-minute bound; returning to
+the activity without an Auth Tab result keeps it, while an action that closes the Auth
+Tab without a matching callback (such as an ordinary `singleTask` link clearing
+activities above the activity) ends it through `RESULT_CANCELED` with 499 (a matching
+callback delivered by intent on that return still settles the wait first). For a
+non-Auth-Tab wait (fallback Custom Tab, plain browser, browser chooser or App Link),
 returning after the activity stopped without a callback cancels with 499, whether by
 Back or another link that brings the activity forward. A pause without a stop—such as
-a permission dialog, a multi-window focus change, or a Custom Tab closed with Back
-before the activity reaches `onStop`—keeps the wait on that resume; it still ends on a
-callback or Auth Tab result, on a later return after `onStop` without a callback (499,
-for a custom-scheme or App Link wait only), when the app releases or supersedes the
-request, or at the ten-minute bound. While `pending(signedIn)` is
-true, offer Cancel (`signedIn = none`) or let a new press supersede the pending sign-in
-so a fast-closed Custom Tab cannot block retries. Callbacks
-are routed by endpoint and state: a stale, wrong-state or missing-state callback is
-consumed without completing the live sign-in or cancelling it on that resume.
+a permission dialog, a multi-window focus change, or a fallback Custom Tab closed with
+Back before the activity reaches `onStop`—keeps the wait on that resume; it still ends
+on a callback, on a later return after `onStop` without a callback (499), when the app
+releases or supersedes the request, or at the ten-minute bound. While `pending(signedIn)`
+is true, offer Cancel (`signedIn = none`) or let a new press supersede the pending
+sign-in so a fallback Custom Tab closed before `onStop` cannot block retries. Intent
+callbacks are routed by endpoint and state: a stale, wrong-state or missing-state
+callback is consumed without completing the live sign-in or cancelling it on that resume.
 A matching state with invalid callback data, such as repeated state or userinfo,
 settles with 502. Callbacks without a live session are discarded. Reload retires the old wait. A browser wait survives activity
 recreation in the live process so a callback or Auth Tab result can still complete it;
-recreating without a callback after `onStop` still cancels a custom-scheme or App Link
-wait with 499 on resume. Every wait expires after ten minutes, including device sleep,
+recreating without a callback after `onStop` still cancels a non-Auth-Tab wait with 499
+on resume. Every wait expires after ten minutes, including device sleep,
 with 499. A launch
 delivered while no activity is attached cancels with 499. A sign-in
 interrupted by process death must be started again.
@@ -6472,17 +6517,19 @@ JPEG is supported on both desktop hosts.
 On macOS, status is `prompt` until this install has asked, `denied` after an
 unsuccessful request, and `granted` when the OS permits capture. It is read
 again when the app becomes active. A denial is changed in System Settings.
-On macOS, select a display with `screen` from `getScreenDetails()`. A `rect` within that
-display uses display-local CSS pixels. Select a window with the handle from
-`getWindowAtPoint({x, y})` or `getFrontmostWindow()`. Both lookups use the
-capture grant and app origin. The window still adds its desktop `frame`.
-The Screen Capture API's `cursor` accepts `always` or `never` (default).
+Select a display with `screen` from `getScreenDetails()`, and optionally crop
+it with `rect` in display-local CSS pixels. The Screen Capture API's `cursor`
+accepts `always` or `never` (default). Select a window with the
+handle from `getWindowAtPoint({x, y})` or `getFrontmostWindow()`; both lookups
+use the capture grant and app origin, and the window still adds its desktop
+`frame`. Pass `point: {x, y}` in desktop CSS pixels to receive the mapped image
+pixel coordinates in each capture's `point` field across mixed-scale displays.
 See the [capture recipe](recipes/screen-capture.md) for setup and fixtures.
 
 | host | still capture |
 | --- | --- |
 | macOS 14+ | `SCScreenshotManager`, sRGB at backing pixels, Screen Recording checked at each capture |
-| Windows | per-monitor GDI for the default call. Window lookup and explicit capture selectors or cursor settings return `NotSupportedError` |
+| Windows | per-monitor GDI `BitBlt` for the default all-display freeze; Windows.Graphics.Capture for `window`, `screen`, `rect`, and `cursor: "always"`, plus `getWindowAtPoint` and `getFrontmostWindow` |
 | web, Linux | deterministic fixture images under the agent; real capture answers `NotSupportedError` |
 | mobile, TV, watch, terminal | unavailable |
 
@@ -7684,20 +7731,33 @@ returns clipboard items. Inspect `item.types` and call
 the 64 MiB and 64-million-pixel bounds. File access uses the app's ordinary
 file grants.
 
-On macOS and iOS, foreground data code can declare `clipboard.probe` to
-use `await has(type)` and `await changeCount()` without a press or a
-system paste alert. `has("text/plain")` checks for a representation that
-conforms to plain text. `has("image/png")` checks for PNG, TIFF or any
-other image type that ImageIO can decode for `read()`. Both checks use
-the formats advertised by individual pasteboard items.
-Other MIME types return false on Apple, including HTML and a URL with no
-plain-text representation.
+On macOS, iOS, Android and Windows, foreground data code can declare
+`clipboard.probe` to use `await has(type)` and `await changeCount()` without a
+press or a system paste alert. `has("text/plain")` checks for a plain-text
+format the host accepts. `has("image/png")` checks for a pasteable image format
+(on Apple, PNG, TIFF or any image type ImageIO decodes; on Android, an
+`image/*` clip description; on Windows, registered `PNG` or `CF_BITMAP`).
+Other MIME types return false, including HTML and a URL with no plain-text
+representation. On Android, the app must be in the foreground with a resumed
+activity, input focus, an unlocked device and clipboard access (probes issued
+while entering the foreground or resuming before window focus wait for resume
+and window focus, rejecting if the activity pauses, stops, detaches or never
+gains focus; a null description rejects with `NotAllowedError` on Android 13
+while a non-default display is present and on Android 14+ for a virtual-device
+activity or while any virtual device is active), and on Windows a live host
+window must be active in the foreground with window-station clipboard access
+(probes issued while a resident window is reopening wait until window
+activation settles), or the probe rejects with `NotAllowedError`.
 A later read can still fail if the pasteboard changes, access is refused,
 or the data cannot be decoded or exceeds the read limits.
 `changeCount()` returns an opaque string. Compare two values from the
-same session for equality only. Under the agent both methods use the
-session pasteboard by default. On other targets both reject
-`NotSupportedError`.
+same session for equality only. Android has no clipboard sequence number,
+and a clipboard change listener counts as clipboard access, so there the
+token changes when a probe finds a clip description (timestamp, MIME types,
+label, extras) unlike the last one probed. An empty clipboard copied to and
+cleared again between two probes keeps the earlier token.
+Under the agent both methods use the session pasteboard by default. On
+other targets both reject `NotSupportedError`.
 
 On macOS, iOS and the web, a clipboard item can carry formatted text.
 Supply the plain-text alternative explicitly when writing for both rich and
@@ -8572,7 +8632,9 @@ other. To start one, copy the generated workspaces up and rebase what pointed in
 1. Run a native verb once (`bun exact.mjs mac`): it writes `.exact/shells/`, and `.exact/gpu/` for a
    GPU crate.
 2. Copy the host's up: `cp -R .exact/shells/. . && rm -rf module .stamp.json`. The web build makes its
-   own Rust module for an authored workspace.
+   own Rust module for an authored workspace. Keep the copied `web/` crate: the dev loop's builds for a
+   native client, `deploy` (when app.json names a native platform) and `push` (without `app.ts` or
+   `rust.module.package`) compile it.
 3. The copied files are two directories shallower than they were, so each of their paths drops two
    `../`. Run this on the root `Cargo.toml` and each copied host crate's `Cargo.toml` and `build.rs`, not
    on your own crates: `sed -i.bak 's#"\.\./\.\./#"#g' Cargo.toml web/Cargo.toml web/build.rs apple/Cargo.toml
@@ -8931,6 +8993,65 @@ crate that `[patch]` puts in place of a registry or git dependency counts
 only where Cargo's default-feature resolve reaches it. When only an optional
 dependency that resolve leaves off reaches it, an edit to it does not move
 the id; declare that dependency with `path` to have it counted.
+
+From the lock, the id takes what Cargo compiles into the data crate when it
+builds the platform's host crate for the target (LLP 1030.007 D3): each
+package's version, source, checksum, features and edges, over normal
+dependencies, proc-macros, and the build dependencies of crates whose build
+script Cargo schedules (respecting `[target.<triple>.<links>]` overrides in
+Cargo's configuration hierarchy, including nested `include` files).
+`cargo tree --target <target> -p <host>` on the host crate, with the host
+crate's features, supplies that graph, so neither another workspace member,
+`default-members`, nor another target can hide a change or move the id; a build
+without `--target` compiles the same crates. Host units (build scripts, their
+build dependencies, proc-macros) are selected and unified for the build machine,
+whose triple is recorded on the receipt as `buildHost` for replay and hashed
+into `dataCrate.buildHost` only when the closure runs host units (or falls back
+after reading Cargo's tree). A publisher on another machine replays the cohort
+with `--build-host`, `--target-cfg` (when target rustflags changed `rustc
+--print=cfg` without altering the build's tree), and `--links-overrides` (the
+machine-local `[target.<triple>.<links>]` overrides from `$CARGO_HOME` or
+ancestors above the project root that were active in the closure, isolating
+replay from the publisher's own `$CARGO_HOME` while keeping project configs
+live). `exact-bake` answers Cargo as `RUSTC_WORKSPACE_WRAPPER` (with
+`RUSTC_WRAPPER` cleared) for foreign build hosts and replayed `targetCfg`, so an
+optional build dependency or a later lock upgrade gated on those cfgs still
+counts. A build with non-default host features records them in `hostFeatures`,
+and the publisher replays them. No path crate's tree includes the lock, so a
+path dependency on the workspace's root package, whose directory holds it, does
+not bring the whole lock back.
+
+These builds keep the whole lock and record `wholeLock: true`, which the
+publisher replays with `--whole-lock`: a Cargo build that Exact's builders do
+not run (Cargo does not tell a build script about `--features dep/feat` or
+`--workspace`); a build whose target rustflags change `rustc --print=cfg`
+(`--cfg with_codec`, `-C target-feature=…`) in a way that alters Cargo's
+resolved tree (flags that leave the tree unchanged, such as Apple's
+`--cfg=exact_apple_deployment_targets=…` or `-Ctarget-feature=+crt-static`
+when no dependency selects on it, keep the closure and record `targetCfg` for
+replay); and a managed build in which a compiled unit or a build script other
+than the host crate's reads the lock (`include_str!("../../Cargo.lock")`, a
+hard or symbolic link to it, or `rerun-if-changed` on a directory that holds it
+or a link to it), watches an unreadable path, or forces unconditional reruns
+with a missing `rerun-if-changed` path, which bakes again before the binary is
+finalized and stays whole while those units remain in the build and unchanged. The whole lock
+also stays when the lock `lockfile()` picks differs from Cargo's effective lock
+for the workspace (a byte-identical captured `app/Cargo.lock` over
+`.exact/shells/Cargo.lock`, or `CARGO_RESOLVER_LOCKFILE_PATH` naming the same
+lock, matches), when the workspace uses feature resolver v1, when no host crate
+in the data crate's workspace links it for the target, when the host crate
+declares two features a build script sees as one (`foo-bar` and `foo_bar`),
+when the build machine is another and `exact-bake` cannot run itself as its
+rustc, where a linked registry package lacks a checksum, or where a path crate
+outside the workspace names its own in a spelling the bake does not read (an
+inline `package = { … }` without `[workspace]`, a multiline string, a nested
+array, or an escape).
+A data crate the host workspace excludes resolves from that workspace's lock
+and graph, with `--locked`; its own lock is neither read nor written.
+Captured-lock workspaces likewise resolve `[patch]` path crates from the host
+workspace. Other files outside the data crate's and its path crates' trees
+read with `include_str!` stay outside `dataCrate` (and are recorded in
+`binary.sourceInputs`).
 
 The repository's app entries use `contract::rust_entry` to select a concrete
 factory at bake time. A custom host adapter must do the same (and depend on

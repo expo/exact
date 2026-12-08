@@ -9,6 +9,14 @@ use super::{CanvasHost, Section};
 use crate::presenter::{PointerKind, Presenter};
 use exact_runner::DataSource;
 
+pub(super) fn pointer_kind(tool: i32) -> PointerKind {
+    match tool {
+        3 => PointerKind::Mouse,
+        2 | 4 => PointerKind::Pen,
+        _ => PointerKind::Touch,
+    }
+}
+
 /// Translate one Android touch sample (physical pixels and Android's tool type)
 /// into presenter input: 0 down, 1 up, 2 move, 3 cancel, 4 long press.
 pub(super) fn deliver_touch<D: DataSource>(
@@ -18,13 +26,10 @@ pub(super) fn deliver_touch<D: DataSource>(
     point: (f32, f32),
     tool: i32,
     (now, at): (f64, f64),
+    crossing: Option<i32>,
 ) -> ((f32, f32), Result<(), String>) {
     debug_assert!(scale.is_finite() && scale > 0.0);
-    p.set_pointer_kind(match tool {
-        3 => PointerKind::Mouse,
-        2 | 4 => PointerKind::Pen,
-        _ => PointerKind::Touch,
-    });
+    p.set_pointer_kind(pointer_kind(tool));
     let (x, y) = (point.0 / scale, point.1 / scale);
     let r = if matches!(action, 1 | 2) {
         p.transform_finger((u64::MAX, (x, y)), None, action, now, at)
@@ -35,7 +40,7 @@ pub(super) fn deliver_touch<D: DataSource>(
         if took {
             Ok(())
         } else {
-            p.reader_touch(action, x, y, now, at)
+            p.reader_touch_with_crossing(action, x, y, (now, at), crossing.filter(|_| tool != 3))
         }
     });
     ((x, y), r)
@@ -70,9 +75,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// geometry, or the selected text for a clipboard or share action.
     #[cfg(target_os = "android")]
     pub fn reader_selection(&mut self, action: i32, x: f32, y: f32) -> Option<String> {
-        let reply = self
-            .p
-            .reader_select(action, x / self.scale, y / self.scale, self.scale)?;
+        let (now, scale) = (self.now(), self.scale);
+        let reply = self.p.person(now, |p| {
+            p.reader_select(action, x / scale, y / scale, scale)
+        })?;
         Some(match reply {
             serde_json::Value::String(text) => text,
             geometry => geometry.to_string(),
@@ -95,6 +101,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         y: f32,
         tool: i32,
         at_ns: i64,
+        crossing: i32,
     ) -> Option<[i32; 4]> {
         let _s = Section::begin(c"exact touch");
         if action == 5 {
@@ -104,7 +111,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             if self.p.record_pan_sample(px, py, at) {
                 return None;
             }
-            return self.touch(2, x, y, tool, at_ns);
+            return self.touch(2, x, y, tool, at_ns, crossing);
         }
         let waited = self.p.waits_on_pair();
         self.scroll_hold.touch(action);
@@ -117,7 +124,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
         let now = self.now();
         let at = self.input_clock.android(action == 0, at_ns, now);
-        let ((x, y), r) = deliver_touch(&mut self.p, self.scale, action, (x, y), tool, (now, at));
+        let scale = self.scale;
+        let ((x, y), r) = self.p.person_if(now, action != 3, |p| {
+            deliver_touch(p, scale, action, (x, y), tool, (now, at), Some(crossing))
+        });
         self.touched(action, x, y, now, r);
         if waited {
             self.p.note_pair(self.scale);
@@ -165,24 +175,25 @@ impl<D: DataSource + Default> CanvasHost<D> {
         // The reader waits on what a second finger makes of the touch.
         let waited = action == 0 || self.p.waits_on_pair();
         let now = self.now();
-        let taken = self
-            .p
-            .canvas_finger(id, action, x / self.scale, y / self.scale, now);
-        if !taken {
-            let pos = (x / self.scale, y / self.scale);
-            let event = self.input_clock.android(false, at_ns, now);
+        let scale = self.scale;
+        let event = self.input_clock.android(false, at_ns, now);
+        let (took_force, cancel_primary) = self.p.person_if(now, action != 3, |p| {
+            let taken = p.canvas_finger(id, action, x / scale, y / scale, now);
+            if taken {
+                return (false, false);
+            }
+            let pos = (x / scale, y / scale);
             let id = id as u64;
             let own = u64::try_from(peer).unwrap_or(u64::MAX);
-            let first = (own, (primary.0 / self.scale, primary.1 / self.scale));
+            let first = (own, (primary.0 / scale, primary.1 / scale));
             let peer = primary.0.is_finite().then_some(first);
             let result = if action == 0 && tool != 1 {
-                Ok(self.p.tracking_transform_pinch())
+                Ok(p.tracking_transform_pinch())
             } else {
-                self.p
-                    .transform_finger((id, pos), peer, action, now, event)
+                p.transform_finger((id, pos), peer, action, now, event)
                     .and_then(|took| {
                         if !took && action == 0 && peer.is_some_and(|p| p.0 == u64::MAX) {
-                            self.p.begin_transform_pinch(first, id, pos, event)
+                            p.begin_transform_pinch(first, id, pos, event)
                         } else {
                             Ok(took)
                         }
@@ -196,23 +207,27 @@ impl<D: DataSource + Default> CanvasHost<D> {
             match result {
                 Ok(false) => {
                     let took = crate::presenter::pointer::finger(
-                        &mut self.p,
-                        id as i32,
-                        action,
-                        pos.0,
-                        pos.1,
-                        tool_kind,
-                        now,
+                        p, id as i32, action, pos.0, pos.1, tool_kind, now,
                     );
                     if took {
-                        self.force |= action != 2;
-                    } else if action == 0 && !crate::presenter::pointer::has_primary(&self.p) {
-                        self.touch(3, x, y, 0, -1);
+                        (action != 2, false)
+                    } else {
+                        (
+                            false,
+                            action == 0 && !crate::presenter::pointer::has_primary(p),
+                        )
                     }
                 }
-                Err(e) => self.p.host_mut().log(e),
-                _ => {}
+                Err(e) => {
+                    p.host_mut().log(e);
+                    (false, false)
+                }
+                _ => (false, false),
             }
+        });
+        self.force |= took_force;
+        if cancel_primary {
+            self.touch(3, x, y, 0, -1, 0);
         }
         if waited {
             self.p.note_pair(self.scale);
@@ -230,7 +245,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
 mod tests {
     use super::deliver_touch;
     use crate::presenter::top::SurfacePainter;
-    use crate::presenter::{PainterChoice, Presenter};
+    use crate::presenter::{PainterChoice, PointerKind, Presenter};
     use std::path::PathBuf;
 
     struct Windows;
@@ -245,7 +260,7 @@ mod tests {
         }
     }
 
-    fn boot(source: &str, scale: f32) -> Presenter<()> {
+    fn boot(source: &str, scale: f32, separate_windows: bool) -> Presenter<()> {
         let (mut p, error) = Presenter::boot_with_fixture_fonts(
             &crate::test_plan(source),
             (),
@@ -256,7 +271,9 @@ mod tests {
         )
         .unwrap();
         assert!(error.is_none(), "{error:?}");
-        p.serve_windows(Box::new(Windows));
+        if separate_windows {
+            p.serve_windows(Box::new(Windows));
+        }
         p.frame();
         p
     }
@@ -273,6 +290,140 @@ mod tests {
     fn view_id(p: &Presenter<()>, test_id: &str) -> u32 {
         let k = p.host().kernel();
         k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
+    }
+
+    #[test]
+    fn reader_crossing_survives_density_rounding_and_yields_permitted_moves() {
+        let source = r#"component App
+  state log = ""
+  action moved(e: PointerEvent)
+    log = `${log}m`
+  action ended(e: PointerEvent)
+    log = `${log}u`
+  action swiped
+    log = `${log}s`
+  view
+    scroll width=400 height=300
+      box width=400 height=160 swipe=swiped swipe-follow="right" touch-action="pan-right pan-y" pointermove=moved pointerup=ended
+      box height=600
+"#;
+        let scale = 2.625;
+        for (way, start, samples, expected) in [
+            ("right", 88., &[(67., 0), (140., 1), (420., 0)][..], "mmmus"),
+            ("left", 320., &[(160., 32), (40., 0)][..], "mmu"),
+        ] {
+            let mut p = boot(
+                &source.replace("swipe-follow=\"right\"", &format!("swipe-follow=\"{way}\"")),
+                scale,
+                false,
+            );
+            assert!(p
+                .set_device(&crate::presenter::Device {
+                    touch: true,
+                    touch_slop: 8.,
+                    night: false,
+                    font_scale: 1.,
+                    screen_reader: exact_runner::ScreenReader::Off,
+                    orientation: None,
+                    locale: "en-US".into(),
+                    rtl: false,
+                    hour24: false,
+                    reduced_motion: false,
+                    bold_text: false,
+                    high_contrast: false,
+                    tv: false,
+                    dates: String::new(),
+                    format_locale: String::new(),
+                })
+                .is_none());
+            assert!(67. / scale - 88. / scale < -8.0_f32);
+            deliver_touch(&mut p, scale, 0, (start, 100.), 1, (0., 0.), None)
+                .1
+                .unwrap();
+            for (i, &(x, crossing)) in samples.iter().enumerate() {
+                let at = (i + 1) as f64 * 64.;
+                deliver_touch(&mut p, scale, 2, (x, 100.), 1, (at, at), Some(crossing))
+                    .1
+                    .unwrap();
+            }
+            let end = samples.last().unwrap().0;
+            deliver_touch(&mut p, scale, 1, (end, 100.), 1, (256., 256.), None)
+                .1
+                .unwrap();
+            assert_eq!(slot_str(&p, "log"), expected);
+        }
+
+        let mut p = boot(
+            &source.replace("swipe-follow=\"right\"", "swipe-follow=\"left\""),
+            1.,
+            false,
+        );
+        p.set_pointer_kind(PointerKind::Touch);
+        p.pointer_down(320., 80., 0.).unwrap();
+        p.pointer_move(160., 80., 64.).unwrap();
+        p.pointer_move(40., 80., 128.).unwrap();
+        p.pointer_up(40., 80., 256.).unwrap();
+        assert_eq!(slot_str(&p, "log"), "mmu");
+    }
+
+    #[test]
+    fn an_unowned_reader_crossing_can_pan_and_disarms_a_plain_press() {
+        let source = r#"component App
+  state log = ""
+  action panned(dx: number, dy: number)
+    log = `${log}p`
+  action released(vx: number, vy: number)
+    log = `${log}r`
+  action pressed
+    log = `${log}c`
+  action moved(e: PointerEvent)
+    log = `${log}m`
+  action ended(e: PointerEvent)
+    log = `${log}u`
+  view
+    box width=300 height=160 press=pressed pointermove=moved pointerup=ended
+"#;
+        for (bindings, expected) in [("", "mmu"), (" pan=panned panrelease=released", "pmpmur")] {
+            let mut p = boot(
+                &source.replace(" press=pressed", &format!("{bindings} press=pressed")),
+                1.,
+                false,
+            );
+            for (action, x, at, crossing) in [
+                (0, 40., 0., None),
+                (2, 60., 16., Some(32)),
+                (2, 240., 32., Some(0)),
+                (1, 240., 48., None),
+            ] {
+                deliver_touch(&mut p, 1., action, (x, 50.), 1, (at, at), crossing)
+                    .1
+                    .unwrap();
+            }
+            assert_eq!(slot_str(&p, "log"), expected);
+        }
+    }
+
+    #[test]
+    fn a_reader_lift_past_slop_disarms_a_plain_press_without_a_move() {
+        let source = r#"component App
+  state log = ""
+  action pressed
+    log = `${log}c`
+  action ended(e: PointerEvent)
+    log = `${log}u`
+  view
+    box width=300 height=160 press=pressed pointerup=ended
+"#;
+        for (x, crossing, expected) in [(240., 1, "u"), (43., 0, "uc")] {
+            let mut p = boot(source, 1., false);
+            deliver_touch(&mut p, 1., 0, (40., 50.), 1, (0., 0.), None)
+                .1
+                .unwrap();
+            deliver_touch(&mut p, 1., 1, (x, 50.), 1, (16., 16.), Some(crossing))
+                .1
+                .unwrap();
+            assert_eq!(slot_str(&p, "log"), expected);
+        }
     }
 
     #[test]
@@ -298,7 +449,7 @@ mod tests {
         column id="padded" testId="padded" padding="6px 12px" pointerdown=down pointercancel=cancelled contextmenu=heldPadded width=200 height=100 background-color="#8899aa"
 "##;
         let scale = 2.0_f32;
-        let mut p = boot(source, scale);
+        let mut p = boot(source, scale, true);
         let pad = view_id(&p, "pad");
         let (ox, oy, ..) = p.rect_of(pad).unwrap();
         let px = ((ox + 60.) * scale, (oy + 35.) * scale);
@@ -306,11 +457,11 @@ mod tests {
         // Finger long press (Android tool 1) with Shift held: delivers client & content-box point,
         // button -1, buttons 0, pressure 0, pointerType "touch", and does not press on lift.
         p.hold_modifier("ShiftLeft", true);
-        let (_, r) = deliver_touch(&mut p, scale, 0, px, 1, (0., 0.));
+        let (_, r) = deliver_touch(&mut p, scale, 0, px, 1, (0., 0.), None);
         r.unwrap();
-        let (_, r) = deliver_touch(&mut p, scale, 4, px, 1, (500., 500.));
+        let (_, r) = deliver_touch(&mut p, scale, 4, px, 1, (500., 500.), None);
         r.unwrap();
-        let (_, r) = deliver_touch(&mut p, scale, 1, px, 1, (600., 600.));
+        let (_, r) = deliver_touch(&mut p, scale, 1, px, 1, (600., 600.), None);
         r.unwrap();
         p.hold_modifier("ShiftLeft", false);
         assert_eq!(
@@ -323,11 +474,11 @@ mod tests {
         let padded = view_id(&p, "padded");
         let (px0, py0, ..) = p.rect_of(padded).unwrap();
         let pen = ((px0 + 42.) * scale, (py0 + 26.) * scale);
-        let (_, r) = deliver_touch(&mut p, scale, 0, pen, 2, (700., 700.));
+        let (_, r) = deliver_touch(&mut p, scale, 0, pen, 2, (700., 700.), None);
         r.unwrap();
-        let (_, r) = deliver_touch(&mut p, scale, 4, pen, 2, (1200., 1200.));
+        let (_, r) = deliver_touch(&mut p, scale, 4, pen, 2, (1200., 1200.), None);
         r.unwrap();
-        let (_, r) = deliver_touch(&mut p, scale, 1, pen, 2, (1300., 1300.));
+        let (_, r) = deliver_touch(&mut p, scale, 1, pen, 2, (1300., 1300.), None);
         r.unwrap();
         assert_eq!(
             slot_str(&p, "log"),
@@ -351,7 +502,7 @@ mod tests {
             text visibility="visible" press=pressed testId="word" "Visible word"
 "##;
         let scale = 2.0_f32;
-        let mut p = boot(source, scale);
+        let mut p = boot(source, scale, true);
         let hidden = view_id(&p, "hidden-inline");
         let word = view_id(&p, "word");
         assert!(
@@ -362,11 +513,11 @@ mod tests {
         let (cx, cy) = ((wx + ww * 0.5).round(), (wy + wh * 0.5).round());
         let px = (cx * scale, cy * scale);
         p.hold_modifier("ShiftLeft", true);
-        let (_, r) = deliver_touch(&mut p, scale, 0, px, 1, (0., 0.));
+        let (_, r) = deliver_touch(&mut p, scale, 0, px, 1, (0., 0.), None);
         r.unwrap();
-        let (_, r) = deliver_touch(&mut p, scale, 4, px, 1, (500., 500.));
+        let (_, r) = deliver_touch(&mut p, scale, 4, px, 1, (500., 500.), None);
         r.unwrap();
-        let (_, r) = deliver_touch(&mut p, scale, 1, px, 1, (600., 600.));
+        let (_, r) = deliver_touch(&mut p, scale, 1, px, 1, (600., 600.), None);
         r.unwrap();
         p.hold_modifier("ShiftLeft", false);
         assert_eq!(
@@ -391,7 +542,7 @@ mod tests {
         text at testId="at"
         column id="pad" testId="pad" press=pressed contextmenu=held width=200 height=100 background-color="#8899aa"
 "##;
-        let mut p = boot(source, 1.0);
+        let mut p = boot(source, 1.0, true);
         let pad = view_id(&p, "pad");
         let reply: serde_json::Value = serde_json::from_str(&crate::agent::answer(
             &mut p,

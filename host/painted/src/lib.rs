@@ -112,9 +112,13 @@ pub mod transfer;
 #[path = "canvas/travel.rs"]
 mod travel;
 mod wake;
+#[cfg(target_os = "linux")]
+pub mod web_engine;
 pub mod window_title;
 mod zone;
 
+#[cfg(test)]
+mod box_transform_tests;
 #[cfg(test)]
 mod install_id_tests;
 
@@ -344,6 +348,7 @@ pub(crate) fn own_process() -> bool {
         .env_remove("XDG_DATA_HOME")
         .env_remove("XDG_CACHE_HOME")
         .env_remove("EXACT_AGENT")
+        .env_remove("EXACT_AGENT_BIND")
         .env_remove("EXACT_AGENT_STORAGE")
         .env_remove("EXACT_AGENT_STORAGE_FRESH")
         .env_remove("EXACT_AGENT_PADS")

@@ -242,10 +242,8 @@ final class GroupedListHost: GroupedLists {
     /// The owner's frame moved outside a batch: the list mounts again by it, seats its custom headers by the settled
     /// layout, and tells the kernel the margins that layout gives.
     func geometryChanged(_ id: UInt32) {
-        guard let list = lists[id], list.movingRow == nil else { return }
+        guard let list = lists[id], list.movingRow == nil, !list.mounting else { return }
         list.mount(looks: false)
-        list.collection.layoutIfNeeded()
-        list.carryHeaders()
         tellSoon()
     }
 
@@ -258,11 +256,12 @@ final class GroupedListHost: GroupedLists {
         }
     }
 
-    /// After a batch. `changed` is the touched views and their ancestors; a
-    /// list outside it keeps its model and only carries its rows again.
-
-    func sync(changed: Set<UInt32>? = nil) {
+    /// After a batch. `changed` is the touched views and their ancestors; `reshaped` excludes pure
+    /// frame ops. A list whose model inputs did not change (unchanged structure/props/style, width,
+    /// theme, direction, and sidebar state) keeps its model and only mounts again.
+    func sync(changed: Set<UInt32>? = nil, reshaped: Set<UInt32>? = nil) {
         var live = Set<UInt32>()
+        var anySynced = false
         // A live edit of the theme's roles (LLP 1121 stage 5) changes no row,
         // but every list draws from them: each one updates.
         let rethemed = theme != ThemeRoles.generation
@@ -273,8 +272,22 @@ final class GroupedListHost: GroupedLists {
             // A collection view whose direction turns keeps the cells it laid
             // out mirrored: a list whose own direction changed is built again.
             let turned = lists[owner.id].map { $0.direction != GroupedListView.direction(of: owner) } ?? false
-            if let list = lists[owner.id], list.owner === owner, let changed, !changed.contains(owner.id), !rethemed, !turned {
-                list.mount(looks: false)
+            if let list = lists[owner.id], list.owner === owner, !rethemed, !turned,
+               let reshaped, !reshaped.contains(owner.id),
+               list.modelWidth == owner.contentBox().width,
+               !list.sidebarStateChanged {
+                let ancestorReshaped = !reshaped.isEmpty
+                    && (owner.parentNode.map { sequence(first: $0, next: \.parentNode).contains { reshaped.contains($0.id) } } ?? false)
+                let needsMount = !presenter.applying
+                    || changed?.contains(owner.id) == true
+                    || list.restoredInPrepare
+                    || list.resized
+                    || list.collection.superview !== owner
+                    || ancestorReshaped
+                if needsMount {
+                    list.mount(looks: false)
+                    anySynced = true
+                }
                 continue
             }
             guard let model = model(owner.id) else { continue }
@@ -282,9 +295,14 @@ final class GroupedListHost: GroupedLists {
             let list = lists[owner.id] ?? GroupedListView(owner: owner, host: self)
             lists[owner.id] = list
             list.update(model)
+            anySynced = true
         }
-        for id in Array(lists.keys) where !live.contains(id) { lists.removeValue(forKey: id)?.remove(); reads[id] = nil }
-        tell()
+        for id in Array(lists.keys) where !live.contains(id) {
+            lists.removeValue(forKey: id)?.remove()
+            reads[id] = nil
+            anySynced = true
+        }
+        if anySynced { tell() }
     }
 
     func reset() {
@@ -482,6 +500,7 @@ final class GroupedListHost: GroupedLists {
     func inspectionOwns(_ view: UIView) -> Bool { lists.values.contains { $0.collection === view } }
     func hidSection(_ node: NodeView) -> Bool { lists.values.contains { $0.hiddenSection(node) } }
     func hides(_ node: NodeView) -> Bool { lists.values.contains { $0.hidesAuthored(node) } }
+    func ownsCover(_ id: UInt32) -> Bool { covered[id] != nil }
     func projects(_ view: UIView) -> Bool { lists.values.contains { $0.carried.keys.contains((view as? NodeView)?.id ?? 0) } }
 
     func projectedRect(for node: NodeView, in scroll: UIScrollView) -> CGRect? {
@@ -529,6 +548,13 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     var sidebar = false, onMaterial = false
     /// The collection view's background as this list last set it; nil while UIKit chooses it.
     private var setGround: UIColor?
+    /// The owner content width when the list model was last updated (percentage section margins and
+    /// `content-box` `min-height` depend on width alone, never y or height).
+    private(set) var modelWidth: CGFloat?
+    /// Whether split sidebar or material state differs from what `update` last applied.
+    var sidebarStateChanged: Bool {
+        material != onMaterial || host.presenter.navigation.showsAsSidebar(owner) != sidebar
+    }
     /// The theme's roles this list last drew with (LLP 1095 D4): a new table
     /// (an update, a dev reload) configures every row and the layout again.
     private var theme = ThemeRoles.generation
@@ -551,6 +577,10 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     private var flipping: UInt32?
     /// A custom row's height changed since the list was last laid out.
     var resized = false
+    /// Whether `prepare` sent any carried row or hidden section home, requiring `mount` after the batch.
+    var restoredInPrepare = false
+    /// Re-entry guard for `mount` so `writeTerms` -> `geometryChanged` never recurses into `mount`
+    private(set) var mounting = false
     /// Each custom row's height when it was last carried: what the layout
     /// learned of its item, the first time from its configured cell's
     /// preferred attributes; a cell reused for another row takes that row's.
@@ -704,7 +734,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
                 else if let below = model.spaceBelow { insets.bottom = below }
             }
             section.contentInsets = insets
-            (collection as? GroupedCollectionView)?.decorate(section, at: index)
+            collection.decorate(section, at: index)
             // A plain list's footer stays under its rows, as its header
             // stays at their top: UIKit pins both by default.
             for item in section.boundarySupplementaryItems where item.elementKind == UICollectionView.elementKindSectionFooter {
@@ -742,6 +772,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     func update(_ next: GroupedListModel) {
         let previous = model, old = rows
+        modelWidth = owner.contentBox().width
         let rethemed = theme != ThemeRoles.generation
         theme = ThemeRoles.generation
         let writes = owner.wrote("background_color"), flipped = followSidebar(), relooked = flipped && !authoredSidebar
@@ -847,6 +878,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// `looks`: whether a batch changed what is in the list, so that a
     /// custom row's look is read again (`refreshLooks`).
     func mount(looks: Bool = true) {
+        mounting = true
+        defer { mounting = false }
+        restoredInPrepare = false
         if collection.superview !== owner { owner.addSubview(collection); ScrollportBars.raise(in: owner) }
         let horizontal = UIEdgeInsets(top: 0, left: owner.padding("left"), bottom: 0, right: owner.padding("right"))
         if horizontal != horizontalPadding { horizontalPadding = horizontal; resized = true }
@@ -858,22 +892,24 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
                 + (model.sections.last?.footer != nil ? model.spaceBelow ?? 0 : 0), right: 0)
         let roomChanged = added != addedInsets
         owner.mountNativeScrollView(collection, contentInsets: added)
-        if roomChanged { addedInsets = added; if !owner.reachOwed { owner.writeTerms() } }
+        let deferred = owner.scrollFrameDeferred
+        if roomChanged {
+            addedInsets = added
+            if host.presenter.applying { owner.writeKeptTerms() } else if !deferred { owner.writeTerms() }
+        }
         // A short settings list bounces, as UIKit's collection default would not.
         assign(collection, \.alwaysBounceVertical, owner.scrollsVertically)
         assign(collection, \.bounces, owner.style["overscroll_behavior_y"]?.string != "none")
-        // Moved in an animation UIKit has open only where the last frame showed the list (`moveOrPlace`): results
-        // a search shows again take their place at once, as UIKit fades its results in. Not while the batch owes the
-        // list a new reach: its write places the collection with it (`NodeView.reachOwed`, LLP 1123 D13).
-        if !owner.reachOwed { owner.moveOrPlace { assign(collection, \.frame, owner.scrollFrame) } }
-        collection.syncLayoutMargins()
+        // Skip frame, layout, and shadow settlement while the batch still owes a reach or cover write (`owners.writeScrollers`)
+        if !deferred { owner.moveOrPlace { assign(collection, \.frame, owner.scrollFrame) } }
+        collection.syncLayoutMargins(force: true)
         if looks { refreshLooks() }
         for cell in collection.visibleCells {
             guard let cell = cell as? GroupedCell, let id = cell.row else { continue }
             carry(id, into: cell)
             interact(cell, id)
         }
-        carryHeaders()
+        if deferred { carryHeaders() }
         // A switch shows its control as it now stands, which a batch may
         // change without changing the row.
         #if !os(tvOS)
@@ -887,12 +923,15 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         }
         remeasure()
         if resized { resized = false; collection.collectionViewLayout.invalidateLayout() }
-        // Settle UIKit's dirty layout before the core applies pending offsets.
-        // This is a no-op when unchanged, including a simple remount.
-        collection.layoutIfNeeded()
-        (collection as? GroupedCollectionView)?.castCardShadows()
-        // The CSS origin can change without moving UIKit's physical offset.
-        if roomChanged { owner.scrollViewDidScroll(collection) }
+        if deferred {
+            collection.shadowsOwed = true
+        } else {
+            collection.layoutIfNeeded()
+            carryHeaders()
+            collection.castCardShadows()
+            // The CSS origin can change without moving UIKit's physical offset.
+            if roomChanged { owner.scrollViewDidScroll(collection) }
+        }
     }
 
     func hiddenSection(_ node: NodeView) -> Bool {
@@ -1114,7 +1153,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     func accessories(_ row: GroupedListModel.Row, cell: GroupedCell) -> [UICellAccessory] {
         switch row.accessory {
-        case "disclosure": return sidebar ? [] : [.disclosureIndicator()]
+        case "disclosure":
+            let always = row.accessoryView.flatMap { host.presenter.views[$0] }?.props["rowDisclosure"] == "always"
+            return sidebar && !always ? [] : [.disclosureIndicator()]
         case "checkmark": return [.checkmark()]
         // A radio is the chosen row's checkmark, as a list of choices in
         // Settings has it (LLP 1115.000 D13.2); UIKit has no radio.
@@ -1314,6 +1355,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     /// Every carried row back in its authored place.
     func restore() {
+        if !carried.isEmpty || !hiddenRoots.isEmpty { restoredInPrepare = true }
         for id in Array(carried.keys) {
             if let row = host.presenter.views[id], carried[id] != nil { sendHome(row) }
             forget(id)

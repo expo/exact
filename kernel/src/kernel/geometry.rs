@@ -23,6 +23,13 @@ impl<'a> crate::NodeRef<'a> {
     pub fn content_reversed(&self) -> [bool; 2] {
         self.arena.content_reversed(self.slot)
     }
+
+    /// This node's CSS transform reference box `(rx, ry, rw, rh)` in border-box space
+    /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
+    pub fn transform_reference_box(&self, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        self.arena
+            .transform_reference_box(self.slot, self.style, w, h)
+    }
 }
 
 impl crate::arena::NodeArena {
@@ -53,16 +60,16 @@ impl crate::arena::NodeArena {
         })
     }
 
-    /// `slot`'s composed 2D box transform in border-box space against its `transform-box`
+    /// `slot`'s CSS transform reference box `(rx, ry, rw, rh)` in border-box space
     /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
-    pub fn box_transform(
+    pub fn transform_reference_box(
         &self,
         slot: u32,
         style: &crate::StyleProps,
         w: f32,
         h: f32,
-    ) -> crate::svg::transform::BoxTransform {
-        let r = match (style.transform_box, self.inset(slot)) {
+    ) -> (f32, f32, f32, f32) {
+        match (style.transform_box, self.inset(slot)) {
             (crate::TransformBox::ContentBox | crate::TransformBox::FillBox, Some(i)) => {
                 let ([bl, bt, br, bb], [pl, pt, pr, pb], [v, hb]) =
                     (i.border, i.padding, i.scrollbar);
@@ -74,7 +81,19 @@ impl crate::arena::NodeArena {
                 )
             }
             _ => (0.0, 0.0, w, h),
-        };
+        }
+    }
+
+    /// `slot`'s composed 2D box transform in border-box space against its `transform-box`
+    /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
+    pub fn box_transform(
+        &self,
+        slot: u32,
+        style: &crate::StyleProps,
+        w: f32,
+        h: f32,
+    ) -> crate::svg::transform::BoxTransform {
+        let r = self.transform_reference_box(slot, style, w, h);
         crate::svg::transform::box_transform(style, r)
     }
 }
@@ -112,11 +131,7 @@ impl Kernel {
 
     pub(super) fn laid_out_slot(&self, key: NodeKey) -> Option<u32> {
         let slot = self.arena.resolve(key)?;
-        if self.arena.is_inline_run(slot) || self.arena.flags(slot).has(NodeFlags::CREATED) {
-            return None;
-        }
-        self.root_above(slot)?;
-        Some(slot)
+        has_laid_out_slot(&self.arena, slot).then_some(slot)
     }
 
     /// A node's border box as if its `height` were `auto`, with presented
@@ -464,6 +479,44 @@ impl Kernel {
         Some(item)
     }
 
+    /// Whether a descendant can transform scrollable overflow. Box transform lists
+    /// count when the host draws them.
+    pub fn has_scroll_transform_descendant(&self, key: NodeKey, box_transform: bool) -> bool {
+        self.has_matching_descendant(key, self.arena.translated_or_rotated.iter())
+            || if box_transform {
+                self.has_matching_descendant(key, self.arena.scaled.iter())
+            } else {
+                self.has_scaled_descendant(key)
+            }
+    }
+
+    pub(crate) fn has_matching_scaled_descendant(
+        &self,
+        key: NodeKey,
+        matches: impl Fn(&crate::StyleProps) -> bool,
+    ) -> bool {
+        self.has_matching_descendant(
+            key,
+            self.arena
+                .scaled
+                .iter()
+                .filter(|&slot| matches(self.arena.style(slot))),
+        )
+    }
+
+    fn has_matching_descendant(&self, key: NodeKey, mut slots: impl Iterator<Item = u32>) -> bool {
+        slots.any(|slot| {
+            let mut parent = self.arena.parent(slot);
+            while let Some(at) = parent {
+                if self.arena.key(at) == key {
+                    return true;
+                }
+                parent = self.arena.parent(at);
+            }
+            false
+        })
+    }
+
     /// The CSS padding the last layout resolved, in points: left, top,
     /// right, bottom. A percentage is of the containing block's width, which
     /// in a multi-column container is the column's (CSS Multi-column §3.4).
@@ -537,23 +590,7 @@ impl Kernel {
     /// containing block is laid out from the node that has it (LLP
     /// 1115.002 D8.2), whose flag says whether anything above hid it.
     fn root_above(&self, slot: u32) -> Option<u32> {
-        let mut top = slot;
-        let mut at = Some(slot);
-        while let Some(s) = at {
-            // A route waiting for its block has no geometry, nor has what it holds (LLP 1123)
-            if self.arena.flags(s).has(NodeFlags::HIDDEN) || self.arena.blocks.pending(s) {
-                return None;
-            }
-            top = s;
-            if self.arena.blocks.holds(s) {
-                while let Some(above) = self.arena.parent(top) {
-                    top = above;
-                }
-                return self.arena.is_root(top).then_some(s);
-            }
-            at = self.arena.parent(s);
-        }
-        self.arena.is_root(top).then_some(top)
+        root_above_in(&self.arena, slot)
     }
 
     /// Whether layout under `key` still stands in for a size a host reports
@@ -605,4 +642,30 @@ impl Kernel {
                 && self.arena.props(s).str(crate::PropId::SemanticTag) != Some("audio")
         })
     }
+}
+
+pub(super) fn has_laid_out_slot(arena: &crate::arena::NodeArena, slot: u32) -> bool {
+    !arena.is_inline_run(slot)
+        && !arena.flags(slot).has(NodeFlags::CREATED)
+        && root_above_in(arena, slot).is_some()
+}
+
+fn root_above_in(arena: &crate::arena::NodeArena, slot: u32) -> Option<u32> {
+    let mut top = slot;
+    let mut at = Some(slot);
+    while let Some(s) = at {
+        // A route waiting for its block has no geometry, nor has what it holds (LLP 1123)
+        if arena.flags(s).has(NodeFlags::HIDDEN) || arena.blocks.pending(s) {
+            return None;
+        }
+        top = s;
+        if arena.blocks.holds(s) {
+            while let Some(above) = arena.parent(top) {
+                top = above;
+            }
+            return arena.is_root(top).then_some(s);
+        }
+        at = arena.parent(s);
+    }
+    arena.is_root(top).then_some(top)
 }

@@ -282,7 +282,7 @@ final class CollectionHost: ListHosting {
     func readerScrolling(_ id: UInt32) -> Bool {
         #if os(macOS)
         guard !ExactEnv.agentFreezes, let scroll = presenter?.views[id]?.scroll, let entry = entries[id] else { return false }
-        return KnobDrag.of(scroll)?.live == true || entry.quietDue
+        return scroll.scrollsItself || KnobDrag.of(scroll)?.live == true || entry.quietDue
         #else
         return false
         #endif
@@ -338,6 +338,8 @@ final class CollectionHost: ListHosting {
     var nextPendingToken = 0
     #if os(iOS) || os(tvOS)
     var offsetDrivers: [UInt32: OffsetDriver] = [:]
+    /// Active `portMark` stack per list so nested reach and D14 inset writes telescope without dropping inner updates.
+    var portMarks: [UInt32: [(css: CGPoint, list: CGFloat)]] = [:]
     #endif
     /// The running animation's number, for each animating list only: a
     /// callback for one that has since been stopped, or replaced, is not
@@ -479,6 +481,7 @@ final class CollectionHost: ListHosting {
         resting.removeAll()
         #if os(iOS) || os(tvOS)
         offsetDrivers.values.forEach { $0.cancel() }; offsetDrivers.removeAll()
+        portMarks.removeAll()
         batchLeaving.removeAll(); rideOwed.removeAll(); riding.removeAll()
         focusFound = nil
         #else
@@ -496,7 +499,12 @@ final class CollectionHost: ListHosting {
             for (view, entry) in entries {
                 entry.batchInsets = batchPortInsets(view); entry.batchStart = batchOffset(view)
                 #if os(iOS) || os(tvOS)
-                (entry.batchRows, entry.batchShown) = rowsAtBegin(view)
+                // Skip capturing pre-batch row snapshots while the scroller moves itself (`rideBatch` is a no-op then)
+                if presenter?.views[view]?.scroll?.scrollsItself == true {
+                    entry.batchRows = [:]; entry.batchShown = []
+                } else {
+                    (entry.batchRows, entry.batchShown) = rowsAtBegin(view)
+                }
                 #endif
             }
         }
@@ -612,7 +620,7 @@ final class CollectionHost: ListHosting {
             // together they put an opened transcript's end an inset short.
             // Where the port starts stays (CSS's scrollTop), before any
             // correction lands; a list resting at its end keeps its end.
-            if !keptEnd, let start = entry.batchStart, let insets = entry.batchInsets, let nowInsets = batchPortInsets(view), insets != nowInsets {
+            if !keptEnd, let insets = entry.batchInsets, let nowInsets = batchPortInsets(view), insets != nowInsets, let start = entry.batchStart {
                 correcting = true
                 keepStart(view, at: start)
                 correcting = false
@@ -670,7 +678,12 @@ final class CollectionHost: ListHosting {
             // The corrections landed under the geometry just kept: where the port rests now says whether it is at its end
             if !animating.contains(view) { held?.judgeEnd(settledNow: true) }
             #endif
-            if batchDepth == 1 { entry.batchStart = nil }
+            if batchDepth == 1 {
+                entry.batchStart = nil
+                #if os(iOS) || os(tvOS)
+                entry.batchRows = [:]; entry.batchShown = []
+                #endif
+            }
             dirty.insert(view)
         }
         #if os(iOS) || os(tvOS)
@@ -778,7 +791,7 @@ final class CollectionHost: ListHosting {
         #else
         guard isAttached(id) else { return false }
         refreshMacRows(id)
-        guard !entry.rowsChanged, !entry.rowsUnacknowledged else { return false }
+        guard !entry.rowsChanged, !entry.rowsUnacknowledged, covered(id) == entry.covered else { return false }
         let focus = focusedView()
         #endif
         guard (owningCollection(focus) == id ? focus : nil) == previous.focus,
@@ -832,6 +845,17 @@ final class CollectionHost: ListHosting {
         }
         #endif
         if user && !sequenceAdvanced { advanceScrollSequence(view) }
+        #if os(iOS) || os(tvOS)
+        if user && batchDepth == 0 && SafeAreaSteps.isStepping {
+            guard let scroll = presenter?.views[view]?.scroll else { dirty.insert(view); schedule(); return }
+            let captured = generation
+            SafeAreaSteps.after(scroll) { [weak self] in
+                guard let self, self.generation == captured else { return }
+                self.changed(view, user: true, sequenceAdvanced: true)
+            }
+            return
+        }
+        #endif
         if user && batchDepth == 0 {
             entry.travelled = true
             if let facts = geometry(view) {
@@ -1222,11 +1246,7 @@ final class CollectionHost: ListHosting {
                 // opens on none, and the first visible report, its reading changed, is sent
                 let reading = Reading(scrolling: readerScrolling(id), gesture: entry.gesture, animating: animating.contains(id) || visibleFacts == nil)
                 // What the bars cover goes to the runner with a report, so a change of it alone owes one
-                #if os(iOS) || os(tvOS)
                 let coveredMoved = covered(id) != entry.covered
-                #else
-                let coveredMoved = false
-                #endif
                 #if os(macOS)
                 refreshMacRows(id)
                 #endif
@@ -1284,9 +1304,7 @@ final class CollectionHost: ListHosting {
                     entry.lastLimit = limit
                     reported = true
                     shiftedUncovered.remove(id)
-                    #if os(iOS) || os(tvOS)
                     reportCovered(id, entry)
-                    #endif
                     // While its outer list moves, an inner list builds only
                     // what it owes (LLP 1070 F2); its pending report
                     // continues once the outer list rests.

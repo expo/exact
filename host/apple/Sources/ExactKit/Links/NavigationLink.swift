@@ -40,6 +40,8 @@ package protocol RouteSurface: UIViewController {
     /// Where the route draws: its boot surface while it has one, else its view.
     var surface: UIView { get }
     var bootSurface: UIView? { get }
+    /// Whether `viewSafeAreaInsetsDidChange` invalidated layout and `viewDidLayoutSubviews` has not run yet.
+    var safeAreaPending: Bool { get }
     var contentViewport: Viewport? { get }
     /// The scrollers the bar's collapse and the bottom edge follow: the ones the route registers
     /// on its top and bottom edges (`registerEdges`).
@@ -393,7 +395,8 @@ package protocol NavigationHosting: AnyObject {
     func unmounted()
     func replayHatches()
     func presentationCleared()
-    func presentOpacity(_ id: UInt32, _ value: CGFloat)
+    /// `node` took a presented opacity; `alphaBefore` is its alpha before it.
+    func presentOpacity(_ node: NodeView, alphaBefore: CGFloat)
 
     // Routes and containment.
     var container: NodeView? { get }
@@ -414,6 +417,12 @@ package protocol NavigationHosting: AnyObject {
     /// The authored parent of a paired search's results root, which UIKit's results controller holds out of it, where
     /// `view` is that root: a press there bubbles to the parent. Nil for any other view.
     func searchResultsParent(of view: UIView) -> NodeView?
+    /// Shown split placeholders (LLP 1127 D17): each placeholder box mounted in an expanded split's empty detail.
+    var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { get }
+    /// The authored parent of a mounted split placeholder, so events and presses bubble to its route.
+    func splitPlaceholderParent(of view: UIView) -> NodeView?
+    /// Clears pending restyle flags on mounted split placeholders after `OwnersIOS` sends their show records.
+    func clearPlaceholderRestyled()
     /// A paired search's results fitted to their controller now (LLP 1127.000 D1): the root, the view that holds it,
     /// its block in that view, and whether UIKit shows it. Nil with no paired search.
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)?
@@ -542,6 +551,8 @@ package protocol NavigationHosting: AnyObject {
     func barItem(_ node: NodeView) -> Result<(bar: UIView, item: CGRect), BarItemMissing>?
     func tipItem(_ node: NodeView) -> (UIBarButtonItem, UIViewController)?
     #if os(iOS)
+    /// Whether one of the app's bars shows `node` as UIKit's own control, pressed with no touch.
+    func standsForBarItem(_ node: NodeView) -> Bool
     /// The bar's title that shows `node`, the pressable group the page hides for it, now
     func titleSurface(for node: NodeView) -> (any UIView & TitleMenuSurface)?
     /// Whether `dialog`'s sheet would show its header as its bar now: its
@@ -622,6 +633,10 @@ package protocol NavigationHosting: AnyObject {
     /// Every bar button item made for an authored node, with the node's id: each route's navigation bar and bottom
     /// toolbar items, and each dialog bar's.
     func madeBarItems() -> [(id: UInt32, item: UIBarButtonItem)]
+    /// The view (or same-frame copies) UIKit draws each shown navigation bar's title with, a route's or a dialog's
+    /// sheet's, with the id of the node whose element `tree --ax` joins it to: the heading it shows, or the group its
+    /// title view presses. A failure where the title lookup reached its limit.
+    func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)]
     #endif
     /// The tabs a route's search scope control shows, by segment; nil when
     /// `segments` is no route's scope control.
@@ -810,7 +825,7 @@ package final class NoNavigation: NavigationHosting {
     package func appearanceChanged() {}
     package func replayHatches() {}
     package func presentationCleared() {}
-    package func presentOpacity(_ id: UInt32, _ value: CGFloat) {}
+    package func presentOpacity(_ node: NodeView, alphaBefore: CGFloat) {}
 
     package var container: NodeView? { nil }
     package var routeSurfaces: [UInt32: any RouteSurface] { [:] }
@@ -828,6 +843,9 @@ package final class NoNavigation: NavigationHosting {
     package func retainsRemovedView(_ node: NodeView) -> Bool { false }
     package func logicalParent(of route: NodeView) -> NodeView? { nil }
     package func searchResultsParent(of view: UIView) -> NodeView? { nil }
+    package var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { [] }
+    package func splitPlaceholderParent(of view: UIView) -> NodeView? { nil }
+    package func clearPlaceholderRestyled() {}
     package func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? { nil }
     package var searchResultsMount: (root: NodeView, mount: UIView)? { nil }
     package func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? { nil }
@@ -893,10 +911,7 @@ package final class NoNavigation: NavigationHosting {
     package func resignSearch() -> Bool { false }
 
     package func shownScroll(_ node: NodeView?) -> UIScrollView? { node?.scrollView }
-    package func scrollBackendChanged(_ node: NodeView) {
-        presenter.pageGeometryOwed = true
-        presenter.listRowDependencies = nil
-    }
+    package func scrollBackendChanged(_ node: NodeView) {}
     package func contentScrollView(of route: any RouteSurface) -> UIScrollView? { nil }
     package func automaticContentScroller(of route: any RouteSurface) -> NodeView? { nil }
     package func routeShowsBar(_ route: any RouteSurface, in nav: UINavigationController) -> Bool { false }
@@ -908,6 +923,7 @@ package final class NoNavigation: NavigationHosting {
     package func barItem(_ node: NodeView) -> Result<(bar: UIView, item: CGRect), BarItemMissing>? { nil }
     package func tipItem(_ node: NodeView) -> (UIBarButtonItem, UIViewController)? { nil }
     #if os(iOS)
+    package func standsForBarItem(_ node: NodeView) -> Bool { false }
     package func titleSurface(for node: NodeView) -> (any UIView & TitleMenuSurface)? { nil }
     package func wantsDialogBar(_ dialog: NodeView) -> Bool { false }
     package func projectDialogBar(_ dialog: NodeView, on controller: UIViewController) -> Bool {
@@ -962,6 +978,7 @@ package final class NoNavigation: NavigationHosting {
     #if os(iOS)
     package func bottomItem(_ id: UInt32) -> (UIBarButtonItem, UINavigationController)? { nil }
     package func madeBarItems() -> [(id: UInt32, item: UIBarButtonItem)] { [] }
+    package func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)] { [] }
     #endif
     package func searchScopeTabs(of segments: UISegmentedControl) -> [UInt32]? { nil }
     #endif

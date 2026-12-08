@@ -117,10 +117,11 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             let wasHidden = super.isHidden
             let hidden = hostHidden || css || sectionInTable
             super.isHidden = hidden
+            if wasHidden != hidden { coverHiddenChanged() }
             if wasHidden && !hidden {
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
-            }
+            } else if hidden && !wasHidden { presenter?.session?.rasters?.leftScreen() }
             if shadowStand != nil { followShadowStand() }
         }
     }
@@ -172,7 +173,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// raster, symbol, surface).
     var layerPaintCache: Bool?
     /// What the host last wrote to AppKit accessibility (props and form state).
-    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var formInitialized = false; var text: TextAccessibilityWrite? }
+    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var formInitialized = false; var expanded: Bool?; var expandedInitialized = false; var text: TextAccessibilityWrite? }
     var hadFormActionRefs = false
     var lastAccessibilityWrite = AccessibilityWrite()
     var boxGradient: CAGradientLayer?
@@ -199,7 +200,14 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package var contentOrigin = CGPoint.zero
     /// The platform view returned by the dlopened iframe arm (@ref LLP 1020 D3).
     package var video: (any VideoPlaying)?
-    package var web: NSView? { didSet { if web !== oldValue { placeWeb() } } }
+    package var web: NSView? {
+        didSet {
+            if web !== oldValue {
+                if web != nil { presenter?.webNodes.insert(id) } else { presenter?.webNodes.remove(id) }
+                placeWeb()
+            }
+        }
+    }
     /// A canvas node's Metal layer (LLP 1009).
     package var metal: MetalView?
     package var canvasInput: CanvasInput?
@@ -283,7 +291,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 springHighlightLayer = h
                 return h
             }()
-            highlight.frame = bounds
+            highlight.frame = ownBox
             highlight.cornerRadius = layer.cornerRadius
             let alpha: CGFloat = springLoadingHighlight == .emphasized ? 0.24 : 0.12
             effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -395,7 +403,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
     package override func flagsChanged(with event: NSEvent) {
         guard !inert else { return }
-        if canvasInput?.flags(event) != true { super.flagsChanged(with: event) }
+        if inputCanvas?.canvasInput?.flags(event, source: self) != true { super.flagsChanged(with: event) }
     }
     /// ⌘A while this node's field is being edited. The Edit menu is the
     /// usual path; this catches it when that item is disabled (a secure
@@ -448,7 +456,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func resetCursorRects() {
         super.resetCursorRects()
         guard !held, !cursorInert else { return }
-        if let cursor = boxCursor { addCursorRect(bounds, cursor: cursor); return }
+        if let cursor = boxCursor { addCursorRect(ownBox, cursor: cursor); return }
         // An inline link has a pointing hand over its own fragments (LLP 1115 §3).
         for run in inlineText where run.isLink && !run.hidden {
             for rect in inlineRects(run) { addCursorRect(rect, cursor: .pointingHand) }
@@ -504,12 +512,22 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         }
         return own.isEmpty ? nil : own
     }
+    nonisolated(unsafe) static var postAccessibility: (Any, NSAccessibility.Notification) -> Void = {
+        NSAccessibility.post(element: $0, notification: $1)
+    }
     package override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
-        withTableAttributes(super.accessibilityAttributeNames()) + (["AXLanguage"] + Self.ariaAttributes.filter { ariaAttribute($0) != nil }).map { .init(rawValue: $0) }
+        var names = withTableAttributes(super.accessibilityAttributeNames())
+        if props["accessibilityExpanded"] != nil {
+            if !names.contains(.expanded) { names.append(.expanded) }
+        } else {
+            names.removeAll { $0 == .expanded }
+        }
+        return names + (["AXLanguage"] + Self.ariaAttributes.filter { ariaAttribute($0) != nil }).map { .init(rawValue: $0) }
     }
     package override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute == .parent, let parent = dialogWebArea ?? modalAccessibilityParent { return parent }
         if attribute == .role, let role = reorderAccessibilityRole { return role.rawValue }
+        if attribute == .expanded { return props["accessibilityExpanded"].map { $0 == "true" } }
         if attribute.rawValue == "AXLanguage" {
             let language = paragraphLanguage
             return language.isEmpty ? nil : language
@@ -575,11 +593,16 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// The view is gone: no load in flight may report for it.
     func forget() {
         springLoadingHighlight = .none
-        scroll?.snap = ScrollSnap.State()
+        if let sv = scroll { detachScroll(sv) }
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
         cancelSurfaceControls()
+        if kind != "canvas", presenter?.session?.canvases.isEmpty == false,
+           let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self),
+           let owner = NodeView.canvasFocusOwner(for: responder, in: presenter) {
+            owner.inputCanvas?.canvasInput?.focusLeft()
+        }
         invalidateText()
         cachedTextLayout = nil
         dropTextRaster()
@@ -948,6 +971,13 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         }
         updateTextAccessibility()
         updateRoleAccessibility()
+        let expanded = props["accessibilityExpanded"].map { $0 == "true" }
+        let expandedChanged = lastAccessibilityWrite.expandedInitialized && lastAccessibilityWrite.expanded != expanded
+        lastAccessibilityWrite.expanded = expanded
+        lastAccessibilityWrite.expandedInitialized = true
+        if expandedChanged, !held, kind != "control", field == nil, textArea == nil {
+            NodeView.postAccessibility(self, .valueChanged)
+        }
         if kind == "image", let src = props["imageSource"], src != imageSource { renewSource(); loadImage(src) }
         if kind == "image", props["imageSource"] == nil, imageSource != nil {
             loadGeneration += 1
@@ -957,6 +987,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             clearSymbol()
             image = nil
             presenter?.intrinsic(id, nil)
+        }
+        if clear.contains("boxExtension") { setExtension(NSEdgeInsetsZero) }
+        if let edges = set["boxExtension"]?.split(separator: " ").compactMap({ Double($0) }), edges.count == 4 {
+            setExtension(NSEdgeInsets(top: edges[0], left: edges[3], bottom: edges[2], right: edges[1]))
         }
         updateEmbedded()
         video?.update()
@@ -1017,7 +1051,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let old = style
         style = s
         if kind == "image", old["image_rendering"] != s["image_rendering"] { presenter?.session?.rasters?.resized(self) }
-        if old["display"] != s["display"] { isHidden = hostHidden }
+        if old["display"] != s["display"] { isHidden = hostHidden; coverHiddenChanged() }
         if old["display"] != s["display"] { presenter?.session?.rasters?.destinationsChanged(under: self) }
         if old["zoom"] != s["zoom"], kind == "iframe" { updateEmbedded() } // the guest's page zoom (LLP 1020.002 D6)
         if old["cursor"] != s["cursor"] { window?.invalidateCursorRects(for: self) }
@@ -1037,7 +1071,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             || number("border_width_left", uniformBorder) > 0
         layerContentsRedrawPolicy = kind != "text" && wantsUpdateLayer ? .onSetNeedsDisplay : .duringViewResize
         updateSymbol()
-        (clipPath, clipRule) = (ClipPath.path(s["clip_path"], size: bounds.size), ClipPath.rule(s["clip_path"]))
+        (clipPath, clipRule) = (ClipPath.path(s["clip_path"], size: laidOutBox.size), ClipPath.rule(s["clip_path"]))
         // Inline text is unmounted run data. Its containing paragraph owns
         // the backing store; create this node's layer only when it mounts.
         if kind != "text" || superview != nil { wantsLayer = true }
@@ -1055,7 +1089,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let ownScroller = kind == "text" || isTextControl
         let ox = ownScroller ? "visible" : s["overflow_x"]?.string ?? "visible", oy = ownScroller ? "visible" : s["overflow_y"]?.string ?? "visible"
         if ((ox == "scroll" || ox == "auto") || (oy == "scroll" || oy == "auto")) && scroll == nil {
-            let sv = ChainingScrollView(frame: bounds, everyWheelEvent: needsEveryWheelEvent)
+            let sv = ChainingScrollView(frame: scrollFrame, everyWheelEvent: needsEveryWheelEvent)
             sv.pointerOwner = self
             sv.collectionWillScroll = { [weak self] in
                 guard let self else { return }
@@ -1074,12 +1108,16 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             sv.contentView.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification, object: sv.contentView)
             observeLiveScroll(sv, replacing: scroll)
-            sv.autoresizingMask = [.width, .height]
             GlassGroups.moving(in: self) {
                 let children = structuralChildren
                 scroll = sv
                 addSubview(sv)
                 for child in children { sv.documentView?.addSubview(child) }
+            }
+            if !NSEdgeInsetsEqual(reach, NSEdgeInsetsZero) {
+                setCover(reach, forceFrame: true)
+                syncAncestorsCover()
+                sv.frame = scrollFrame
             }
             presenter?.scrollers.insert(id)
         }
@@ -1089,7 +1127,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 for child in sv.documentView?.subviews ?? [] where child is NodeView { (overlay ?? materialContent ?? self).addSubview(child) }
                 sv.removeFromSuperview()
             }
-            observeLiveScroll(nil, replacing: sv)
+            detachScroll(sv)
             scroll = nil
             presenter?.covers.report("scroller-\(id)", [:])
             presenter?.scrollers.remove(id)
@@ -1105,6 +1143,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         syncShadowClip()
         applyClipRadius()
         applyShadow()
+        ScrollportBars.raise(in: self)
+        coverStyleChanged(from: old, to: s)
         syncGlassGroup()
         if materialView != nil { applyTransform() }
         // `overscroll-behavior` (CSS): `auto` chains, `contain` keeps the
@@ -1180,11 +1220,17 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         }
     }
 
+    package override func viewWillMove(toSuperview newSuperview: NSView?) {
+        coverWillMove(to: newSuperview)
+        super.viewWillMove(toSuperview: newSuperview)
+    }
+
     package override func viewDidMoveToSuperview() {
         Self.scrollLayoutEpoch &+= 1; textStyleEpoch &+= 1
         presenter?.session?.rasters?.destinationsChanged(under: self)
         pressMoves &+= 1
         super.viewDidMoveToSuperview()
+        coverDidMoveToSuperview()
         overflowClipGeometryChanged()
         if superview == nil {
             boxFilter?.remove()
@@ -1216,7 +1262,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         super.setFrameSize(newSize)
         guard changed else { return }
         overflowClipGeometryChanged()
-        if let row = superview as? NodeView, row.style["appearance"] != nil { row.needsLayout = true } // its bezel (FormRowsMac.swift)
+        if let row = parentNode, row.style["appearance"] != nil { row.needsLayout = true } // its bezel (FormRowsMac.swift)
         if focusVisible { noteFocusRingMaskChanged() } // the ring follows the box
         layerPaintCache = nil
         if hasBoxPaint || clipsToBounds || clipBox != nil || scroll != nil { applyClipRadius() } // a scroller's corner is its scroll view's
@@ -1237,7 +1283,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             presenter?.session?.rasters?.destinationsChanged(under: self)
             retint()
             if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
-        }
+            if web != nil { syncWebObscured() }
+            if kind == "native", let terms = presenter?.ownerTerms.nativeTerms[id] { presenter?.session?.natives.syncSafeArea(self, terms: terms) }
+        } else { presenter?.session?.rasters?.leftScreen() }
         glassFollower?.follow() // its display link runs only in a window (`GlassGeometryMac.swift`)
         presenter?.transformGeometry.changed()
         presenter?.videoVisibility?.changed()
@@ -1320,9 +1368,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let layerPaint = layerBoxEligible && (!Capture.capturing || captureShowsLayerPaint)
         if layerPaint, !Capture.capturing { applyLayerPaint() }
         let paintsBox = hasBoxPaint && (!layerPaint || boxNeedsDraw) && !cssVisibilityHidden
-        let rounded = cornerRadii(in: bounds).contains { $0 > 0 }
+        let box = ownBox
+        let rounded = cornerRadii(in: box).contains { $0 > 0 }
         // The box's outline only where something is painted through it.
-        lazy var path = roundedPath(in: bounds)
+        lazy var path = roundedPath(in: box)
         // A layout transition's size shows the surface on its own layer.
         if paintsBox, materialContent == nil { drawBackground(path, rounded: rounded) }
         if !cssVisibilityHidden, let ctx = NSGraphicsContext.current?.cgContext { drawCapturedInsetShadow(ctx) }

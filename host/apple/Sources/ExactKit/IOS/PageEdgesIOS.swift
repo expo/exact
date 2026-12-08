@@ -50,18 +50,6 @@ extension Presenter {
 }
 
 extension NodeView {
-    /// The vertical scroller at this box's top, itself or through boxes each at their parent's top (this box's content
-    /// box, a deeper box's bounds), as layout put them.
-    package func scrollerAtTop(root: Bool = true) -> NodeView? {
-        if scrollsVertically, scrollView != nil { return self }
-        let top = root ? contentBox().minY : bounds.minY
-        for case let child as NodeView in container.subviews where !child.isHidden
-            && convert(ControlBars.laid(child), from: child.superview).minY <= top + 0.5 {
-            if let found = child.scrollerAtTop(root: false) { return found }
-        }
-        return nil
-    }
-
     /// Reach (LLP 1123 D13): the scroll view's frame grows past the box by `reach` on each edge,
     /// as the kernel's terms give it, keeping CSS `scrollTop` and `scrollLeft` unclamped. D14's
     /// writer, called next, measures every term from the reached frame, writes the insets that put
@@ -79,20 +67,45 @@ extension NodeView {
         if settleGrouped, changed, groupedOwner { presenter?.groupedLists?.geometryChanged(id) }
     }
 
-    /// The scroll view's move for D13 reach.
+    /// The scroll view's move for D13 reach, covering the scroll view on this node and its native
+    /// ancestors so UIKit propagates `safeAreaInsets` natively.
     func reachScroll(_ reach: UIEdgeInsets) {
         guard let sv = scrollView, reach != self.reach else { return }
-        let top = sv.contentOffset.y + scrollTopInset(sv), left = sv.contentOffset.x + scrollLeftInset(sv)
-        let mark = presenter?.collections.portMark(id)
-        defer { if let mark { presenter?.collections.portMoved(id, since: mark) } }
-        more.reach = reach
-        // A layout transition's surface that took the clip over keeps it until it ends (`endSurface`)
-        if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
-        sv.frame = scrollFrame
-        syncScrollCorner()
-        fitScroll()
-        ScrollView.writingOffset {
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
+        let beforeOffset = sv.contentOffset
+        let beforeOrigin = Self.scrollScreenOrigin(sv)
+        let top = beforeOffset.y + scrollTopInset(sv), left = beforeOffset.x + scrollLeftInset(sv)
+        let free = sv.scrollsItself
+        SafeAreaSteps.stepping {
+            var mark = presenter?.collections.portMark(id)
+            defer { if let mark { presenter?.collections.portMoved(id, since: mark) } }
+            more.reach = reach
+            // A layout transition's surface that took the clip over keeps it until it ends (`endSurface`)
+            if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
+            let chain = collectCoverChain(from: self)
+            let highest = applyCoverChainTopDown(chain)
+            let nextFrame = scrollFrame
+            if sv.frame != nextFrame { sv.frame = nextFrame }
+            syncScrollCorner()
+            fitScroll()
+            if let highest, window != nil {
+                var layoutChain: [NodeView] = []
+                var cur: NodeView? = self
+                while let node = cur {
+                    layoutChain.append(node)
+                    if node === highest { break }
+                    cur = node.parentNode
+                }
+                (sv as? any SafeIndicators)?.clearPendingRewrite()
+                for node in layoutChain.reversed() {
+                    node.setNeedsLayout()
+                    node.layoutIfNeeded()
+                }
+                (sv as? any SafeIndicators)?.clearPendingRewrite()
+            }
+            restoreScrollOffset(sv, top: top, left: left,
+                                beforeOffset: beforeOffset, beforeScreenOrigin: beforeOrigin, free: free) { target in
+                if let m = mark { mark = nil; presenter?.collections.portMoved(id, since: m, at: target) }
+            }
         }
     }
 }

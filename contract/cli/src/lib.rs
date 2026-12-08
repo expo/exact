@@ -73,7 +73,7 @@ use surface::fact_shape;
 mod symbols;
 pub use contract_analyze::SuggestionCheck;
 pub use properties::{
-    check_and_resolve_test_substitutes, check_properties, check_properties_path,
+    check_and_resolve_test_substitutes, check_properties, check_properties_path, check_suggestions,
     check_suggestions_path, check_test_substitutes, properties, property_program,
     resolve_properties_path, resolve_test_states_path, tests, tests_with_defaults,
 };
@@ -107,7 +107,9 @@ pub use manifest::{Control, ControlAction};
 pub use map::{compile_for_comparison, plan_digest, ComparisonInput, SourceMap};
 pub use module_rust::{build_module_rust, module_rust, module_rust_path};
 pub use preload::preload_expression;
-pub use rerun::{rerun_if_changed, watch_native_build, watch_sources, NativeWatch};
+pub use rerun::{
+    rerun_if_appears, rerun_if_changed, watch_native_build, watch_sources, NativeWatch,
+};
 pub use resolve::Origin;
 pub use rust::{build_rust, compile_path_for_rust, rust, write_output};
 pub use sources::{
@@ -169,6 +171,9 @@ impl std::fmt::Display for BakeError {
                  the refusal in the source (`e.code === 'bake'` in TypeScript) and answer a \
                  placeholder; every host asks the source again at launch"
             ),
+            BakeError::Runner(RunnerError::Plan(e @ exact_plan::PlanError::BadCount { .. })) => {
+                write!(f, "{e}")
+            }
             BakeError::Runner(e) => write!(f, "{e:?}"),
             BakeError::Lint { id, message, .. } => write!(f, "[{id}] {message}"),
         }
@@ -385,7 +390,7 @@ pub fn compile_warned(src: &str) -> (Result<Plan, CompileError>, Vec<CompileErro
                 .map_err(first)?;
             compile_file_warned(
                 &file,
-                None,
+                contract_lower::Roots::default(),
                 None,
                 false,
                 Profile::Web,
@@ -764,13 +769,13 @@ fn game_shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<
     out
 }
 
-/// Lower a plan for declaration generation. Surface arguments are checked
-/// separately, and the plan can describe actions specific to the web JS host.
+/// Lower a plan for declaration generation, without the surface-argument check,
+/// which the author's commands make apart ([`surface_findings`]).
 pub fn compile_path_all_unchecked(
     path: &Path,
     mapped: bool,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_all_warned_with(path, None, mapped, false, None, Profile::WebJs, None, None).0
+    compile_path_all_warned_with(path, None, mapped, false, None, Profile::Web, None, None).0
 }
 
 /// What a build's result and warnings are: the plan or the refusals, and
@@ -958,7 +963,10 @@ fn compile_loaded(
     }
     let compiled = compile_file_warned(
         &file,
-        Some(app_root),
+        contract_lower::Roots {
+            assets: Some(app_root),
+            manifest: Some(&manifest.dir),
+        },
         strings,
         mapped,
         profile,
@@ -999,6 +1007,7 @@ fn compile_loaded(
     }
     native::implementation_imports(path, app_root, &mut plan)?;
     reach::from_manifest(path, manifest, &file, &mut plan)?;
+    declaration::origin::check_plan(Some(path), &plan)?;
     Ok((plan, sites.map(|sites| SourceMap::new(sites, sources))))
 }
 
@@ -1015,7 +1024,15 @@ fn compile_file_output(
     mapped: impl Into<SourceOutput>,
     profile: Profile,
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
-    compile_file_warned(file, asset_root, strings, mapped, profile, None, None)
+    compile_file_warned(
+        file,
+        contract_lower::Roots::same(asset_root),
+        strings,
+        mapped,
+        profile,
+        None,
+        None,
+    )
 }
 
 /// [`compile_file_output`], adding to `warned`, when given, the warnings of
@@ -1025,7 +1042,7 @@ fn compile_file_output(
 /// reads warnings from does not look for them.
 fn compile_file_warned(
     file: &File,
-    asset_root: Option<&Path>,
+    roots: contract_lower::Roots<'_>,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     mapped: impl Into<SourceOutput>,
     profile: Profile,
@@ -1091,7 +1108,7 @@ fn compile_file_warned(
         Ok(analysis) => contract_lower::lower_all(
             &checked,
             &analysis,
-            asset_root,
+            roots,
             output,
             profile,
             warned
@@ -1111,7 +1128,7 @@ fn compile_file_warned(
             if !refused.is_empty() {
                 return Err(each(refused, |e| e));
             }
-            if let Some(app) = asset_root {
+            if let Some(app) = roots.assets {
                 package_gpu::check(app, &checked.expanded.root.view)?;
             }
             Ok(built)

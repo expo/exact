@@ -212,6 +212,8 @@ struct SurfaceView {
     input: input::Input,
     extent: (u32, u32, f32),
     focused: bool,
+    /// The compositor said nothing of the window can be seen.
+    occluded: bool,
 }
 
 impl<D: DataSource + Default> App<'_, D> {
@@ -321,6 +323,7 @@ impl<D: DataSource + Default> App<'_, D> {
             input,
             extent: (phys.width, phys.height, scale),
             focused: false,
+            occluded: false,
         })
     }
 
@@ -658,7 +661,16 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             let _ = self.proxy.send_event(Event::Wake);
         }
 
+        // The frames follow the tree before the loop waits: winit delivers
+        // this turn's redraws (frame tasks, the paint) before `about_to_wait`,
+        // and nothing after this point commits. A page that cannot be seen is
+        // throttled. What a frame told may commit: another turn runs at once.
+        let seen = self.view.as_ref().is_some_and(|view| !view.occluded);
+        let frames_told = session.presenter.web_turn(seen);
         let mut wait = session.presenter.turn_due_ms(now);
+        if frames_told {
+            wait = Some(0.);
+        }
         if let Some(view) = self.view.as_mut() {
             view.input.update_ime(&mut session.presenter, &view.window);
             let caret = session.caret.update(
@@ -729,7 +741,9 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     if let Some(session) = self.session.as_mut() {
                         warn(session.presenter.advance(now));
                         let host_now = session.presenter.host().now();
-                        session.presenter.status_press(node, host_now);
+                        session
+                            .presenter
+                            .person(host_now, |p| p.status_press(node, host_now));
                     }
                 }
                 return;
@@ -738,7 +752,9 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 if let Some(session) = self.session.as_mut() {
                     warn(session.presenter.advance(now));
                     let host_now = session.presenter.host().now();
-                    session.presenter.status_menu_invoke(node, action, host_now);
+                    session
+                        .presenter
+                        .person(host_now, |p| p.status_menu_invoke(node, action, host_now));
                 }
                 self.handle_status_exit(events, now);
                 return;
@@ -772,6 +788,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                         &view.window,
                         session.title.caption(&self.app_name),
                         event.window_event,
+                        now,
                     );
                 }
                 return;
@@ -949,6 +966,9 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             }
             event => {
                 session.caret.input(&event, now);
+                if let WindowEvent::Occluded(occluded) = &event {
+                    view.occluded = *occluded;
+                }
                 if let WindowEvent::Focused(focused) = &event {
                     view.focused = *focused;
                     session.presenter.update_foreground(*focused);

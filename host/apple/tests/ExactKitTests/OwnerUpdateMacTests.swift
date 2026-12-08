@@ -84,7 +84,9 @@ final class OwnerUpdateMacTests: XCTestCase {
         XCTAssertTrue(NSEdgeInsetsEqual(claim.scrollers, NSEdgeInsetsZero),
                       "the claim finds the zero scroller insets it was made with: no chrome writer changed them first")
         XCTAssertEqual(sv.convert(sv.bounds, to: container).minY, 0, accuracy: 0.5, "it reaches the container's top")
-        XCTAssertEqual(list.convert(list.bounds, to: container).minY, safe, accuracy: 0.5, "its box lies below the title bar")
+        XCTAssertEqual(list.convert(list.laidOutBox, to: container).minY, safe, accuracy: 0.5, "its box lies below the title bar")
+        XCTAssertEqual(list.convert(list.bounds, to: container).minY, 0, accuracy: 0.5, "its view covers the reached strip")
+        XCTAssertEqual(sv.safeAreaInsets.top, safe, accuracy: 0.5, "AppKit propagates safeAreaInsets into the reached scroller")
         XCTAssertFalse(sv.automaticallyAdjustsContentInsets)
         XCTAssertEqual(sv.contentInsets.top, safe, accuracy: 0.5, "its content starts below the bar")
     }
@@ -300,6 +302,9 @@ final class OwnerUpdateMacTests: XCTestCase {
         XCTAssertNil(update.keyboardPolicy)
         XCTAssertTrue(update.relations.contains { $0.relation == OwnerUpdateMac.Relation.session && $0.target.id == TargetIds.id(of: view) })
         XCTAssertNotNil(update.configuration)
+        XCTAssertNotNil(update.chrome, "session update carries screen auxiliary chrome for single-column Mac windows")
+        XCTAssertNotNil(update.ownerMargins, "session update carries AppKit layout margins")
+        XCTAssertNotNil(update.windowMap, "session update carries window map")
         XCTAssertNil(s.runtime.ownerReports(session: update.encode()).error)
     }
 
@@ -412,6 +417,12 @@ final class OwnerUpdateMacTests: XCTestCase {
         // Exact's contribution to the container, with its effect, AppKit's addition
         ContributionsMac.of(container).write(.init(node: node.id, operation: .additionalInsets), NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 20))
         window.contentView?.layoutSubtreeIfNeeded()
+        // ScrollInsetsMac.band strips Exact's own contribution so D14 does not double-count it
+        let probeScroll = NSScrollView(frame: container.bounds)
+        container.addSubview(probeScroll)
+        let incomingBand = ScrollInsetsMac.band(of: probeScroll, in: container)
+        XCTAssertEqual(incomingBand[1], shown.band?.right ?? 0, accuracy: 0.5, "ScrollInsetsMac.band subtracts ContributionsMac")
+        probeScroll.removeFromSuperview()
         let added = try XCTUnwrap(blocks.toldUpdates[node.id])
         XCTAssertEqual(added.contributions, [.init(node: node.id, operation: ContributionOperation.additionalInsets.rawValue, effect: .init(top: 0, right: 20, bottom: 0, left: 0))])
         XCTAssertEqual(added.band?.right ?? 0, (shown.band?.right ?? 0) + 20, accuracy: 0.5)

@@ -1210,10 +1210,8 @@ pub fn transition_css(t: &Transitions) -> (String, bool) {
                 let names: Vec<&str> = match tr.property {
                     // Every property no spring drives as physics, the four
                     // sides as their shorthand.
-                    TransitionProperty::All => Property::ALL
-                        .into_iter()
-                        .chain(Property::TRANSITION_ONLY)
-                        .filter(|p| !p.springs() && *p != Property::ShadowColor)
+                    TransitionProperty::All => Property::transitionable_properties()
+                        .filter(|p| !p.springs())
                         .map(|p| match p {
                             Property::BorderTopColor => "border-color",
                             p => p.css_name(),
@@ -1298,8 +1296,8 @@ pub(crate) fn dimension(out: &mut String, d: Dimension) {
             num_into(out, plus.abs());
             out.push_str("px)");
         }
-        // The browser resolves the inset itself (under `viewport-fit=cover`, which the glue sets
-        // from the root's prop; zero otherwise).
+        // The browser resolves the inset itself (non-zero when the root sets a non-`auto`
+        // `viewport-fit`, which `page.rs` emits; zero otherwise, LLP 1123 D17).
         Dimension::Env(edge, plus) => {
             let inset = if plus == 0.0 { "env(" } else { "calc(env(" };
             out.push_str(inset);

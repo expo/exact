@@ -250,6 +250,17 @@ impl<D: DataSource> Presenter<D> {
         now: f64,
         at: f64,
     ) -> Result<(), String> {
+        self.reader_touch_with_crossing(action, x, y, (now, at), None)
+    }
+
+    pub(crate) fn reader_touch_with_crossing(
+        &mut self,
+        action: i32,
+        x: f32,
+        y: f32,
+        (now, at): (f64, f64),
+        crossing: Option<i32>,
+    ) -> Result<(), String> {
         if action != 2 {
             self.top.lift = None;
         }
@@ -267,13 +278,14 @@ impl<D: DataSource> Presenter<D> {
             1 => {
                 self.reader.lifting_touch = true;
                 self.reader.height_scroll_release = None;
+                if crossing.is_some_and(|word| word != 0) {
+                    self.disarm_plain_press();
+                }
                 let result = self.pointer_up_at(x, y, now, at);
                 self.reader.lifting_touch = false;
                 result.map(|_| ())
             }
-            // Drag-out hands the contact to the shell and closes its menu at presentation time.
-            2 if self.lift_moved(x, y, now) => Ok(()),
-            2 => self.pointer_move_at(x, y, now, at).map(|_| ()),
+            2 => self.reader_move(x, y, now, at, crossing),
             4 => {
                 self.long_press(x, y, now);
                 Ok(())
@@ -283,6 +295,23 @@ impl<D: DataSource> Presenter<D> {
                 self.pointer_cancel(now)
             }
         }
+    }
+
+    pub(crate) fn reader_move(
+        &mut self,
+        x: f32,
+        y: f32,
+        now: f64,
+        at: f64,
+        crossing: Option<i32>,
+    ) -> Result<(), String> {
+        // Drag-out hands the contact to the shell and closes its menu at presentation time.
+        if self.lift_moved(x, y, now) {
+            return Ok(());
+        }
+        use super::contact::crossing::Slop;
+        let slop = crossing.map_or(Slop::Local, Slop::from_reader);
+        self.pointer_move_with_slop(x, y, now, at, slop).map(|_| ())
     }
 
     /// Whether a touch is down on the shell's view, for a shell that routes
@@ -512,14 +541,14 @@ impl<D: DataSource> Presenter<D> {
         self.executor = self.host.executor_with(self.start_executor);
         self.host.runner_mut().uploads_started(&started);
         self.images.reset();
+        self.text = candidate_text.clone();
+        self.brush.text = candidate_text;
         self.replaced();
         if self.display.new_session() {
             self.painted = false;
         }
         self.activation_failed = None;
         self.module = module;
-        self.text = candidate_text.clone();
-        self.brush.text = candidate_text;
         self.restore_focus(kept);
         let e = self.after_commit();
         Ok(e)

@@ -25,7 +25,7 @@ pub(crate) mod area;
 pub(crate) mod bar;
 pub(crate) mod block;
 mod cover;
-mod document;
+pub(crate) mod document;
 mod edge_bar;
 mod edge_scrollers;
 mod environment;
@@ -78,8 +78,8 @@ pub use edge_bar::BarEdgeEffect;
 pub use keyboard::{Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, PairedSearch};
 pub use margins::{OwnerMargins, WindowCorners};
 pub use owner_update::{
-    decode_registration, encode_registration, BarRegion, Overscan, OwnerChrome, OwnerUpdate,
-    VerticalBarEdge,
+    decode_registration, encode_registration, BarRegion, KeyboardTracking, Overscan, OwnerChrome,
+    OwnerUpdate, ScrollGeometry, VerticalBarEdge,
 };
 pub use provenance::{Contribution, Operation};
 pub use regions::{RegionKind, ReservedRegion};
@@ -428,6 +428,7 @@ pub struct Kernel {
     pub(crate) inline_image_paragraphs: Vec<NodeKey>,
     /// This kernel as a holder of wide colours, for the table's sweep.
     wide: crate::style::wide::Holder,
+    focus_watch: document::FocusWatch,
 }
 
 /// The engine tree, which a layout path has made sure of with `mirror`.
@@ -439,23 +440,23 @@ fn engine(layout: &mut Option<Box<dyn LayoutMirror>>) -> &mut LayoutTree {
 }
 
 impl Kernel {
-    /// Whether any live node has a non-identity scale row.
+    /// Whether any live node has a non-identity scale row or tracked box transform.
     pub fn has_scale(&self) -> bool {
         !self.arena.scaled.is_empty()
     }
 
     /// Whether a descendant has a non-identity scale row.
     pub fn has_scaled_descendant(&self, key: NodeKey) -> bool {
-        self.arena.scaled.iter().any(|slot| {
-            let mut parent = self.arena.parent(slot);
-            while let Some(at) = parent {
-                if self.arena.key(at) == key {
-                    return true;
-                }
-                parent = self.arena.parent(at);
-            }
-            false
-        })
+        self.has_matching_scaled_descendant(key, |s| s.scale.x != 1.0 || s.scale.y != 1.0)
+    }
+
+    /// For every live node whose X or Y layout position comes from a containing block rather than
+    /// its parent's normal flow, returns `(id, x_anchor, y_anchor)` in preorder.
+    pub fn layout_anchors(&self) -> Vec<(ViewId, crate::LayoutAnchor, crate::LayoutAnchor)> {
+        self.layout
+            .as_deref()
+            .and_then(LayoutMirror::tree_ref)
+            .map_or_else(Vec::new, |tree| tree.layout_anchors(&self.arena))
     }
 
     /// Nodes the layout engine holds: the live nodes, when every removal
@@ -529,6 +530,7 @@ impl Kernel {
             segments_revision: None,
             inline_image_paragraphs: Vec::new(),
             wide: Default::default(),
+            focus_watch: Default::default(),
         }
     }
 
@@ -1122,6 +1124,7 @@ impl Kernel {
         self.restyled.clear();
         self.awaiting.clear();
         self.inline_image_paragraphs.clear();
+        self.focus_watch = Default::default();
         self.incarnation += 1;
         self.epoch += 1;
         self.wide_changed();
@@ -1163,6 +1166,7 @@ impl Kernel {
             segments_revision: None,
             inline_image_paragraphs: Vec::new(),
             wide: Default::default(),
+            focus_watch: Default::default(),
         }
         .published()
     }

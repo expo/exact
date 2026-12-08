@@ -263,6 +263,8 @@ impl<D: DataSource> Presenter<D> {
             .then(|| self.host.press_generation());
         self.brush
             .set_drag_row_ancestors(self.host.drag_row_ancestors());
+        self.brush
+            .set_box_transform(self.host.box_transform_enabled());
         let page = if deferred {
             self.model_page()
         } else {
@@ -277,15 +279,13 @@ impl<D: DataSource> Presenter<D> {
         let paint_scroll = override_scroll.unwrap_or(&self.scroll);
         let host = &self.host;
         let presented = |id: ViewId| host.presented(id);
+        let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
         let scene = Scene {
             kernel: host.kernel(),
-            hidden: &|id| match shows.is_empty() {
-                true => host.route_visibility(id).0,
-                false => host.route_hidden_but(id, &shows),
-            },
+            hidden: &|id| host.route_hidden_memo(id, &shows, &mut memo.borrow_mut()),
             roots: &roots,
             presented: &presented,
-            scaled_presented: host.scaled_presented(),
+            transformed_presented: host.transformed_presented(),
             paths: &|id| host.presented_path(id),
             filters: &|id| host.presented_filter(id),
             clips: &|id| host.presented_clip(id),
@@ -421,6 +421,7 @@ impl<D: DataSource> Presenter<D> {
             self.host.flow_damage.clear();
         }
         if self.last_frame_succeeded && !deferred {
+            let mut published = Vec::new();
             if let Some(region) = self.host.content_region() {
                 // Replay clamps against the selected picture BEFORE drawing.
                 // Publish precisely those offsets only after backend success;
@@ -431,11 +432,28 @@ impl<D: DataSource> Presenter<D> {
                             self.brush.region_scroll_bounds(region, n.key).is_some()
                         }) && (offset != (0., 0.) || self.scroll.contains_key(&b.id))
                         {
-                            self.scroll.insert(b.id, offset);
+                            let before = self.scroll.insert(b.id, offset).unwrap_or_default();
+                            if before != offset {
+                                published.push(b.id);
+                            }
                         }
                     }
                 }
             }
+            for id in published {
+                self.publish_scroll_offset(id);
+                self.queue_clamped_scroll(id);
+            }
+        }
+        #[cfg(any(target_os = "android", test))]
+        if self.last_frame_succeeded
+            && !reveal_probe
+            && target != FrameTarget::Geometry
+            && self.brush.backend() == "canvas"
+        {
+            crate::canvas::stream::set_finished_logical_groups(
+                model_scroll.as_ref().unwrap_or(&self.scroll),
+            );
         }
         if !deferred
             && !feedback_before

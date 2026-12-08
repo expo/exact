@@ -109,7 +109,7 @@ pub(super) const PAN_RELEASE_DONE: u8 = 2;
 /// One runner, one painter.
 pub struct Host<D: DataSource> {
     runner: Runner<D>,
-    acts: dispatch::Acts,
+    pub(crate) acts: dispatch::Acts,
     pub(crate) incoming_links: crate::app::IncomingLinks,
     secret_session: system::SecretSession,
     doc_watch: Option<crate::doc_watch::DocWatch>,
@@ -117,7 +117,7 @@ pub struct Host<D: DataSource> {
     pub(crate) engine: Engine,
     keys: BTreeMap<NodeKey, ViewId>,
     presented: BTreeMap<ViewId, Presented>,
-    scaled_presented: std::collections::BTreeSet<ViewId>,
+    transformed_presented: std::collections::BTreeSet<ViewId>,
     /// Paint motion's owners and the appearance they resolve by (LLP 1062).
     paint: PaintMotion,
     viewport: (f32, f32),
@@ -310,6 +310,7 @@ impl<D: DataSource> Host<D> {
             std::sync::Arc<std::sync::Mutex<crate::presenter::requests::packages::ModuleInbox>>,
         >,
     ) -> Result<(Host<D>, Option<String>), HostError> {
+        error::check_supported(&plan)?;
         // @ref LLP 1075.003.000 §3.3 — whether the plan marks nodes for a hatch.
         let hatched = plan.bindings.iter().any(|b| {
             b.kind == exact_plan::BindingKind::Prop
@@ -394,7 +395,7 @@ impl<D: DataSource> Host<D> {
             engine: Engine::new(),
             keys: BTreeMap::new(),
             presented: BTreeMap::new(),
-            scaled_presented: Default::default(),
+            transformed_presented: Default::default(),
             paint: Default::default(),
             viewport: (width, height),
             now_ms: 0.0,
@@ -780,8 +781,18 @@ impl<D: DataSource> Host<D> {
         self.runner.roots()
     }
 
-    pub(crate) fn scaled_presented(&self) -> &std::collections::BTreeSet<ViewId> {
-        &self.scaled_presented
+    pub(crate) fn presented_map(&self) -> &BTreeMap<ViewId, Presented> {
+        &self.presented
+    }
+
+    pub(crate) fn transformed_presented(&self) -> &std::collections::BTreeSet<ViewId> {
+        &self.transformed_presented
+    }
+
+    /// Whether this host draws CSS `transform` lists on boxes (desktop painted hosts only;
+    /// Android's Canvas reader is split to its own follow-up lane).
+    pub(crate) fn box_transform_enabled(&self) -> bool {
+        !cfg!(target_os = "android") && !self.flights.enabled && !self.lowering
     }
 
     /// A node's presentation values: the engine's, else the committed style's.
@@ -789,11 +800,16 @@ impl<D: DataSource> Host<D> {
         let Some(node) = self.runner.kernel().node(id) else {
             return Presented::IDENTITY;
         };
-        let mut shown = self
-            .presented
-            .get(&id)
-            .copied()
-            .unwrap_or_else(|| Presented::from_style(node.style));
+        let mut shown = match self.presented.get(&id).copied() {
+            Some(mut cached) => {
+                cached.transform = Presented::box_transform(node.node_type, node.style);
+                cached
+            }
+            None => Presented::from_node(&node),
+        };
+        if !self.box_transform_enabled() {
+            shown.transform = None;
+        }
         // The node's own appearance, if it has one: a `color-scheme` it sets
         // (LLP 1034 §8), else a report for its view (LLP 1062 D4). The
         // painter carries it to the subtree, and the session's to the rest.
@@ -997,7 +1013,7 @@ impl<D: DataSource> Host<D> {
     /// agent's jump ([`exact_runner::Runner::advance_until_request`]).
     /// While a node declares a layout transition, in steps (`presence.rs`).
     pub fn advance_until_request(&mut self, now_ms: f64) -> Option<String> {
-        self.advance_in_layout_steps(now_ms)
+        self.advance_in_layout_steps(now_ms).0
     }
 
     /// The `then`s an agent's input settled, the clock unmoved
@@ -1015,11 +1031,10 @@ impl<D: DataSource> Host<D> {
 
     /// A presented frame (LLP 1073 D2): the timers due by `now_ms`, then
     /// every frame task once at it; effects as [`Host::advance_effects`].
-    pub(crate) fn frame(&mut self, now_ms: f64) -> (Option<String>, bool) {
+    pub(crate) fn frame(&mut self, now_ms: f64) -> exact_runner::Advanced {
         // The frame source started: frame tasks are its, not the timers' (LLP 1073 D4).
         self.runner.present_frames(true);
-        let a = self.runner.frame(now_ms);
-        self.advanced(a)
+        self.runner.frame(now_ms)
     }
 
     pub(crate) fn advanced(&mut self, a: exact_runner::Advanced) -> (Option<String>, bool) {
@@ -1177,11 +1192,7 @@ impl<D: DataSource> Host<D> {
 
     /// The display preferences (LLP 1061 D5): re-answer `exactViewport()` in one commit.
     pub fn set_preferences(&mut self, preferences: exact_runner::Preferences) -> Option<String> {
-        let was = self.runner.viewport().preferences.reduced_motion;
-        let answer = self.runner.set_preferences(preferences);
-        let error = self.told(answer, "preferences");
-        self.flights_restyled(error.is_none() && was != preferences.reduced_motion);
-        error
+        self.set_preferences_with_scheme(preferences, None, None)
     }
 
     /// The page's visibility, connectivity and share sheet (LLP 1069.000
@@ -1232,26 +1243,15 @@ impl<D: DataSource> Host<D> {
         let mut paint = error.is_some() || self.content_region.is_some();
         for t in receipts {
             let r = &t.receipt;
-            self.snap_changes.commit(self.runner.kernel(), r);
             self.navigation
                 .split
                 .renewed(self.runner.kernel(), &r.renewed);
-            self.flow_damage.commit(self.runner.kernel(), r);
-            self.row_dirty.commit(r, t.at_ms.min(self.now_ms));
             self.values.fields_committed(self.runner.kernel(), r);
             paint |= r.layout_invalidated
                 || !r.created.is_empty()
                 || !r.destroyed.is_empty()
                 || !r.touched.is_empty();
-            for key in &r.destroyed {
-                self.forget_height_handle(*key);
-                self.forget_transform_handle(*key);
-                if let Some(id) = self.keys.remove(key) {
-                    self.presented.remove(&id);
-                    self.scaled_presented.remove(&id);
-                    self.values.committed(id, |_| false);
-                }
-            }
+            self.note_receipt(r, t.at_ms.min(self.now_ms));
             for node in r
                 .touched
                 .iter()
@@ -1260,18 +1260,13 @@ impl<D: DataSource> Host<D> {
                 self.values
                     .committed(node.id, |at| crate::paint::control::bound_at(&node, at));
             }
-            for key in &r.created {
-                if let Some(node) = self.runner.kernel().node_by_key(*key) {
-                    self.keys.insert(*key, node.id);
-                }
-            }
             // A renewed node is a new mount (LLP 1078): nothing presented
             // or pressed carries over; the presenter resets the rest.
             for key in &r.renewed {
                 self.cancel_press(*key);
                 if let Some(id) = self.keys.get(key).copied() {
                     self.presented.remove(&id);
-                    self.scaled_presented.remove(&id);
+                    self.transformed_presented.remove(&id);
                     self.renewed.push(id);
                     self.scroll_anchors.renewed(id, *key);
                     self.values.committed(id, |_| false);
@@ -1335,28 +1330,7 @@ impl<D: DataSource> Host<D> {
         let pan_release_done = pan_flags & PAN_RELEASE_DONE != 0;
         let receipt_count = receipts.len();
         for (idx, t) in receipts.iter().enumerate() {
-            // A pointer sample may advance presentation past an overdue timer.
-            // Keep runner due-time order, but never replay the engine backwards,
-            // nor run it past the host's clock: a live runner observes an
-            // input's commit at a sample after the input's time, and the
-            // gesture that follows (a release ending its hold) runs on at it.
-            let seek = self
-                .engine
-                .advance((t.at_ms.min(self.now_ms) / 1000.0).max(self.engine.now()));
-            debug_assert!(seek.is_ok(), "the clock never runs backwards here");
-            let first_frame = self.before_first_present();
-            self.runner
-                .kernel_mut()
-                .coalesce_restated(&t.receipt, &mut self.engine, first_frame);
-            let mut sync = self.runner.kernel().motion_sync(&t.receipt);
-            self.looks_shown
-                .motion
-                .apply(self.runner.kernel(), &mut sync);
-            self.promote_drag_layers(&sync, pan_commit && idx + 1 == receipt_count);
-            let applied = sync.apply(&mut self.engine);
-            debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
-            self.retire_svg_geometry(&sync.retired);
-            self.lower_eligibility(&sync);
+            self.sync_motion_receipt(&t.receipt, t.at_ms, pan_commit && idx + 1 == receipt_count);
             self.reconcile_drag_layers(&t.receipt);
             self.sync_paint(&t.receipt);
             self.start_flights(&t.receipt);
@@ -1416,6 +1390,18 @@ impl<D: DataSource> Host<D> {
     /// Whether `id` is hidden, the routes in `shown` counting as shown.
     pub(crate) fn route_hidden_but(&self, id: ViewId, shown: &[ViewId]) -> bool {
         self.navigation.hidden_but(self.runner.kernel(), id, shown)
+    }
+
+    /// [`Host::route_hidden_but`] for the many nodes one walk asks about, the
+    /// tree unchanged while `memo` lives: what a walk's `hidden` answers.
+    pub(crate) fn route_hidden_memo(
+        &self,
+        id: ViewId,
+        shown: &[ViewId],
+        memo: &mut crate::navigation::HiddenMemo,
+    ) -> bool {
+        self.navigation
+            .hidden_but_memo(self.runner.kernel(), id, shown, memo)
     }
 
     pub(crate) fn route_visibility_to(&self, id: ViewId, roots: &[ViewId]) -> (bool, bool) {

@@ -619,9 +619,8 @@ guide](contract-for-agents.md#optimistic-writes-the-overlay) has the pattern).
 advance. The agent driver runs it at the end of the input that settled the
 answer. The action may take one parameter of the mutation's answer type. It
 receives the last reply admitted before it runs, even if the slot has changed.
-A parameterless action can read the slot and is the form the web JS target
-supports. A failure without an answer runs no `then`. The action cannot send
-its own mutation.
+A parameterless action reads the slot. A failure without an answer runs no
+`then`. The action cannot send its own mutation.
 
 `pending(resourceOrMutation)` asks whether a request is in flight.
 `failed(resourceOrMutation)` asks whether its latest admitted request failed
@@ -1029,15 +1028,17 @@ percentages, the safe-area insets and viewport lengths: `padding-bottom="clamp(1
 env(safe-area-inset-bottom), 60px)"`, `bottom="calc(max(15px,
 env(safe-area-inset-bottom)) + 44px)"`, `width="min(50%, 600px)"`. `env()` is the
 document's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
-`-left`) is the part of the safe area that reaches the box itself (LLP 1123 D9). A
-route lays its content out inside its safe area, its bars included, so a box inside
-it reads 0 there; `-exact-safe-area-ignore="container top"` on a box lets it extend
-under the bar, where it then reads the bar's depth (D3, D4). On native hosts a margin
-that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`); a
-browser resolves the inset by CSS inheritance, so a read only the web reaches is not
-warned. `docs/recipes/safe-areas.md` has the forms. Supported values are property-specific; this is not
-an unrestricted browser stylesheet. The compiler and kernel reject unsupported
-names or values. `line-height=1.5` is a ratio; `line-height="24px"` is fixed.
+`-left`, `-start`, `-end`) is the part of the safe area that reaches the box on a native
+host (LLP 1123 D9). A route and any child whose border-box edge stays clear of the band
+read 0 there.
+`-exact-safe-area-ignore="container bottom"` lets the route or an edge box extend into the
+bottom band and read its depth (D3, D4). On Apple hosts
+`var(--exact-owner-safe-area-inset-<side>, <fallback>)` reads the owner view's current raw
+`safeAreaInsets` from inside the route. Other hosts use the fallback (D17). On native hosts
+a margin that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`).
+A browser resolves the inset by CSS inheritance. See the [safe-area recipe](recipes/safe-areas.md).
+The compiler and kernel check supported values for each property. `line-height=1.5` is a ratio
+and `line-height="24px"` is fixed.
 
 A reusable `style` contains literal style values:
 
@@ -1333,9 +1334,12 @@ column), sets image-to-title spacing. Leave it absent for the platform's
 spacing. Title-to-subtitle spacing stays the platform's. `align-items` and
 `justify-content` accept only `center`. `-exact-control-size` takes `mini`,
 `small`, `medium`, `large`; `-exact-corner-style` takes `dynamic`, `small`,
-`medium`, `large`, `capsule`. These are styleable rows for native buttons only,
-but a segmented control (a `tablist` or `radiogroup`) also takes
-`-exact-control-size`, which makes it the platform's segmented control of that size.
+`medium`, `large`, `capsule`. `-exact-corner-style` is for native buttons only;
+`-exact-control-size` also works on native `select` and single-line `input`
+controls on the web (directly or in a `control` part alongside `accent-color`;
+native bakes, terminal, and watchOS refuse it on `select` and `input` by name
+until their host mappings land) and on segmented controls (a `tablist` or
+`radiogroup`), while `textarea` and `appearance="none"` controls refuse it.
 With explicit `appearance="auto"`, `border-radius` sets a radius and wins over
 the named corner style. Under the default, a radius makes the button bare. `padding`
 and its longhands set content insets; leave them absent for the style's own.
@@ -1626,7 +1630,10 @@ component Clock
 ```
 
 `every(ms, action)` first fires one interval after its instance mounts, and
-`after(ms, action)` fires once, `ms` after that mount. Intervals are whole-number literals of at least 1.
+`after(ms, action)` fires once, `ms` after that mount. `every` and `mount` intervals are
+whole-number literals of at least 1; a gated or keyed `after(expr, action)` may compute its
+delay (a whole number from 1 to 4,294,967,295), read when the gate turns true or `key=`
+changes (`key=` is how the delay is read again).
 `every(frame, action)` runs once per presented frame without catching up missed
 frames. Each task body contains one schedule. A child at a bounded use owns the
 same forms for its instance's lifetime; each firing runs in that instance's frame.
@@ -1655,7 +1662,7 @@ The timer exists while `toast != ""` holds, as an `if` arm's nodes do, and a new
 `toastUntil` restarts it, as a new key makes a new `for` row: a replaced toast
 gets its whole five seconds. Nothing runs when the gate changes, and an idle task
 keeps no host awake. The action runs at the deadline exactly, so it clears the
-toast without testing the time again. Gates and keys read state, never `performanceNow()`
+toast without testing the time again. Gates, keys and computed delays read state, never `performanceNow()`
 (LLP 1092).
 
 `performanceNow()` reads milliseconds since this launch of the app on the runner's clock (it
@@ -1761,7 +1768,13 @@ Use `object-fit` for replaced media; distinguish text content from markup.
 (`text markup="markdown"`) renders on every host. The Markdown editor and
 `format()` run on the web, macOS and iOS; on Linux, Windows and Android a
 `textarea markup="markdown"` is a plain textarea of the source. Linux has no
-`iframe` or `video`.
+`video`. Windows shows an `iframe` in WebView2, a window above the app's own
+drawing: painted content that overlaps the frame is hidden behind it. Linux shows
+an `iframe` in the system's WPE WebKit 2.54 or later and draws its picture as part
+of the app's own paint, on every display and headless; where WPE WebKit is not
+installed (Debian testing and unstable package it; Debian 13 has 2.48, and Ubuntu
+and Fedora do not package it yet) the frame keeps its box and
+draws nothing, and the journal says why.
 
 A hyphenated tag can address the app's native module: the bake checks the tag
 against `app.json`'s `modules` list, and its unknown attributes pass to the

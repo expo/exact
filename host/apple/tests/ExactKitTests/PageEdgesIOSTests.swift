@@ -82,7 +82,8 @@ final class PageEdgesIOSTests: XCTestCase {
         node.setReach(band)
         XCTAssertFalse(node.clipsToBounds)
         XCTAssertTrue(scroll.clipsToBounds)
-        XCTAssertEqual(scroll.frame.minY, -56)
+        XCTAssertEqual(scroll.frame.minY - node.laidOutBox.minY, -56)
+        XCTAssertEqual(scroll.convert(scroll.bounds, to: node.superview).minY, 0)
         node.syncScroll()
         XCTAssertFalse(node.clipsToBounds, "a restyle keeps the reach's clip off")
         node.setReach(.zero)
@@ -180,8 +181,8 @@ final class PageEdgesIOSTests: XCTestCase {
         XCTAssertEqual(sv.contentOffset.y + list.scrollTopInset(sv), 0, accuracy: 0.5, "scrollTop 0 is the rest under the band")
         let top = try node(session, "list-top")
         XCTAssertEqual(top.convert(top.bounds, to: nil).minY, safe.top, accuracy: 0.5, "its content shows where it did")
-        // The CSS port is the box: the band is neither port nor content.
-        XCTAssertEqual(sv.bounds.height - list.scrollPortInsets(sv).top - list.scrollPortInsets(sv).bottom, list.bounds.height, accuracy: 0.5)
+        // The CSS port is the laid-out box: the band is neither port nor content.
+        XCTAssertEqual(sv.bounds.height - list.scrollPortInsets(sv).top - list.scrollPortInsets(sv).bottom, list.laidOutBox.height, accuracy: 0.5)
         // A scroller that clips its own overflow (`overflow-x: hidden`) keeps its reach, its clip given to its scroll view
         list.style["overflow_x"] = .string("hidden")
         list.syncScroll()
@@ -217,7 +218,7 @@ final class PageEdgesIOSTests: XCTestCase {
         until("the list's scroll view reaches the page's margins") { list.reach == margins }
         let sv = try XCTUnwrap(list.scroll)
         XCTAssertTrue(sv.writtenWhole, "the writer holds it")
-        let area = p.viewport.convert(p.viewport.bounds.inset(by: margins), to: nil), page = list.convert(list.bounds, to: nil)
+        let area = p.viewport.convert(p.viewport.bounds.inset(by: margins), to: nil), page = list.convert(list.laidOutBox, to: nil)
         let reached = sv.convert(sv.bounds, to: nil)
         for (edge, margin, past) in [("top", margins.top, page.minY - reached.minY), ("right", margins.right, reached.maxX - page.maxX),
                                      ("bottom", margins.bottom, reached.maxY - page.maxY), ("left", margins.left, page.minX - reached.minX)] {
@@ -258,6 +259,35 @@ final class PageEdgesIOSTests: XCTestCase {
             route.contentScrollView(for: .top) === long && route.contentScrollView(for: .bottom) === long
         }
         XCTAssertTrue(route.collapseScroll?.scrollView === long, "the title collapses with the long list")
+    }
+
+    /// A scroller an app selects for a route's edge (`setContentScrollView`) is the route's registration there, which
+    /// the edge pass lets go once the scroller leaves the window and takes back once it returns, as it does one the
+    /// kernel registers.
+    func testARouteLetsGoOfAScrollerAnAppSelectedWhileItIsOutOfTheWindow() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("the edge pass follows a scroller's window from iOS 26") }
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "a route's bars are a scene window's") }
+        let (session, _) = try fixture("OWNER_EDGE_SCROLLERS")
+        let p = session.presenter, routeNode = try node(session, "route")
+        let route = try XCTUnwrap(p.navigationHost.controllers[routeNode.id])
+        let short = try node(session, "short"), long = try node(session, "list")
+        p.press(try node(session, "name").id)
+        until("both edges follow the long list the route names") { route.collapseScroll === long && route.edgeScroll === long }
+        route.setContentScrollView(try XCTUnwrap(short.scrollView), for: .bottom)
+        XCTAssertTrue(p.navigationHost.runOwedScrollEdges(of: route), "the edge pass the selection owes")
+        XCTAssertTrue(route.edgeScroll === short, "the app's selection is the bottom edge's registration")
+        waitForMainQueue()
+        XCTAssertFalse(route.scrollEdgesOwed)
+        XCTAssertEqual((p.viewport as? Viewport)?.edgesOwed, false, "no edge pass waits to run")
+        let parent = try XCTUnwrap(short.superview), index = try XCTUnwrap(parent.subviews.firstIndex(of: short))
+        short.removeFromSuperview()
+        XCTAssertEqual((p.viewport as? Viewport)?.edgesOwed, true, "leaving the window queued an edge pass")
+        waitForMainQueue()
+        XCTAssertNil(route.edgeScroll, "the bottom edge let the scroller go")
+        parent.insertSubview(short, at: index)
+        XCTAssertEqual((p.viewport as? Viewport)?.edgesOwed, true, "coming back queued an edge pass")
+        waitForMainQueue()
+        XCTAssertTrue(route.edgeScroll === short, "the bottom edge took the app's selection back")
     }
 
     /// The route's content root clears the bar's band, so a control bar above a large title's list
@@ -462,7 +492,7 @@ final class PageEdgesIOSTests: XCTestCase {
         let band = route.view.safeAreaInsets
         XCTAssertGreaterThan(band.bottom, 0.5)
         var v = try XCTUnwrap(list()), sv = try XCTUnwrap(v.scrollView)
-        let box = v.convert(v.bounds, to: nil)
+        let box = v.convert(v.laidOutBox, to: nil)
         XCTAssertEqual(box.maxY, foot() - band.bottom, accuracy: 0.5, "laid out in the content root, above the band")
         XCTAssertEqual(v.reach, band, "it reaches the band on each edge it meets, under the status bar too, as a tab's table runs")
         XCTAssertEqual(sv.convert(sv.bounds, to: nil).maxY, foot(), accuracy: 0.5, "its scroll view reaches the route's foot, under the bar")
@@ -516,7 +546,7 @@ final class PageEdgesIOSTests: XCTestCase {
         let v = try XCTUnwrap(shown("list")), sv = try XCTUnwrap(v.scrollView), lead = try XCTUnwrap(shown("lead"))
         let bar = try XCTUnwrap(route.navigationController?.navigationBar), foot = route.view.convert(route.view.bounds, to: nil).maxY
         XCTAssertFalse(route.collapseScroll === v, "the scroller is not the title's")
-        XCTAssertEqual(v.convert(v.bounds, to: nil).maxY, foot - band.bottom, accuracy: 0.5, "laid out in the content root, above the band")
+        XCTAssertEqual(v.convert(v.laidOutBox, to: nil).maxY, foot - band.bottom, accuracy: 0.5, "laid out in the content root, above the band")
         XCTAssertEqual(v.reach.bottom, band.bottom, accuracy: 0.5, "its foot reaches the band")
         XCTAssertEqual(v.reach.top, 0, accuracy: 0.5, "its top keeps its place")
         XCTAssertEqual(sv.convert(sv.bounds, to: nil).maxY, foot, accuracy: 0.5, "its scroll view reaches the route's foot, under the bar")

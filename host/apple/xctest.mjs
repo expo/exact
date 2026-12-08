@@ -46,7 +46,7 @@ export async function buildTestArms({ root, pkg, armDir, ios, triple, only, env,
   const arm = (name, sources, frameworks, out = resolve(armDir, `lib${name}.dylib`)) => (runApple('xcrun', ['--sdk', sdk, 'swiftc', '-parse-as-library', '-emit-library', '-O', '-module-name', name,
     '-module-cache-path', resolve(armDir, 'cache'), ...sources, ...frameworks.flatMap(f => ['-framework', f]), '-target', triple, '-o', out]), out);
   const named = ios ? 'TEST_RUNNER_' : '';
-  if (!only || only.includes('PackageRegistrationsTests')) env[`${named}EXACT_PACKAGE_REGISTRATION_MODULE`] = await packageRegistrationFixture(root, resolve(armDir, 'registration'), sdk, triple, runApple);
+  if (!only || ['PackageRegistrationsTests', 'PackageContextTests', 'ModuleAssetTests'].some(c => only.includes(c))) env[`${named}EXACT_PACKAGE_REGISTRATION_MODULE`] = await packageRegistrationFixture(root, resolve(armDir, 'registration'), sdk, triple, runApple);
   env[`${named}EXACT_WIDGET_RELOAD_TEST`] = arm('WidgetReloadTest', [resolve(pkg, 'tests/ExactKitTests/WidgetContainerTests.swift'), '-D', 'EXACT_TEST_WIDGET_RELOAD'], ['Foundation']);
   env[`${named}EXACT_VIDEO_DYLIB`] = arm('ExactVideoArm', ['VideoArm.swift', 'NowPlaying.swift', 'PictureInPicture.swift', 'VideoBackgroundPlayback.swift'].map(f => resolve(root, 'host/apple/videoarm', f)), ['AVKit', 'MediaPlayer']);
   if (!ios) env.EXACT_MIDI_DYLIB = arm('ExactMIDIArm', [resolve(root, 'host/apple/midiarm/MIDIArm.swift'), '-import-objc-header', resolve(root, 'host/apple/midiarm/midi_ring.h')], ['CoreMIDI']); // MIDITests' loopback
@@ -151,6 +151,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/quiet-scroll.contract'), '-o', env[`${prefix}_QUIET_SCROLL_PLAN`] = resolve(dir, 'quiet-scroll.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/padded-rows.contract'), '-o', env[`${prefix}_PADDED_ROWS_PLAN`] = resolve(dir, 'padded-rows.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/image-rows-route.contract'), '-o', env[`${prefix}_IMAGE_ROWS_ROUTE_PLAN`] = resolve(dir, 'image-rows-route.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/swipe-rows-route.contract'), '-o', env[`${prefix}_SWIPE_ROWS_ROUTE_PLAN`] = resolve(dir, 'swipe-rows-route.plan')]);
   const filteredFeed = resolve(dir, 'filtered-feed.contract');
   writeFileSync(filteredFeed, readFileSync(resolve(root, 'host/apple/tests/fixtures/quiet-scroll.contract'), 'utf8')
     .replace('for n in items ', 'for n in items.filter(n => n % 2 != 0) '));
@@ -207,12 +208,16 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   const written = resolve(dir, 'split-ground-written.contract');
   writeFileSync(written, readFileSync(resolve(root, 'scripts/fixtures/split-ground.contract'), 'utf8').replace('list testId="books" appearance="auto"', 'list testId="books" appearance="auto" background-color="light-dark(#fff8e1, #3e2723)"'));
   contract([written, '-o', env[`${prefix}_SPLIT_GROUND_WRITTEN_PLAN`] = resolve(dir, 'split-ground-written.plan')]);
+  const persistV2 = resolve(dir, 'persist-forget-v2.contract');
+  writeFileSync(persistV2, readFileSync(resolve(root, 'scripts/fixtures/persist-forget.contract'), 'utf8').replace('state theme = "light" persist', 'state theme = "system" persist'));
+  contract([persistV2, '-o', env[`${prefix}_PERSIST_FORGET_V2_PLAN`] = resolve(dir, 'persist-forget-v2.plan')]);
   // One fixture to a line, so branches that each add one merge as a union
   const fixtures = [
     ['saved-scheme', 'SAVED_SCHEME'],
     ['grouped-card', 'GROUPED_CARD'],
     ['frame-health', 'FRAME_HEALTH'],
     ['store-refresh', 'STORE_REFRESH'],
+    ['persist-forget', 'PERSIST_FORGET'],
     ['headless', 'HEADLESS'],
     ['headless-markdown', 'HEADLESS_MARKDOWN'],
     ['headless-hidden-markdown', 'HEADLESS_HIDDEN_MARKDOWN'],
@@ -259,6 +264,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['layout-insert', 'LAYOUT_INSERT'],
     ['search-scope', 'SEARCH_SCOPE'],
     ['barless-tab', 'BARLESS_TAB'],
+    ['hidden-tablist', 'HIDDEN_TABLIST'],
     ['pull-refresh', 'PULL_REFRESH'],
     ['edge-effect', 'EDGE_EFFECT'],
     ['sticky-bar', 'STICKY_BAR'],
@@ -396,12 +402,14 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   // NavigationBarIOSTests': a header's title drawn as a face, in an ink per scheme.
   contract([resolve(root, 'host/apple/tests/fixtures/bar-face-scheme.contract'), '-o', env[`${prefix}_BAR_FACE_SCHEME_PLAN`] = resolve(dir, 'bar-face-scheme.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/nav-back-guard.contract'), '-o', env[`${prefix}_NAV_BACK_GUARD_PLAN`] = resolve(dir, 'nav-back-guard.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/empty-id-back.contract'), '-o', env[`${prefix}_EMPTY_ID_BACK_PLAN`] = resolve(dir, 'empty-id-back.plan')]);
   // NavigationBackIOSTests': the named Back control's written font, in a stack and with `home` as a split's list.
   const backFont = resolve(root, 'host/apple/tests/fixtures/back-font.contract'), backFontSplit = resolve(dir, 'back-font-split.contract');
   contract([backFont, '-o', env[`${prefix}_BACK_FONT_PLAN`] = resolve(dir, 'back-font.plan')]);
   writeFileSync(backFontSplit, readFileSync(backFont, 'utf8').replace('testId="home"', 'testId="home" navigationSplit="split"'));
   contract([backFontSplit, '-o', env[`${prefix}_BACK_FONT_SPLIT_PLAN`] = resolve(dir, 'back-font-split.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/split-back-guard.contract'), '-o', env[`${prefix}_SPLIT_BACK_GUARD_PLAN`] = resolve(dir, 'split-back-guard.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/split-placeholder.contract'), '-o', env[`${prefix}_SPLIT_PLACEHOLDER_PLAN`] = resolve(dir, 'split-placeholder.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/dialog-sheet-reads.contract'), '-o', env[`${prefix}_DIALOG_SHEET_READS_PLAN`] = resolve(dir, 'dialog-sheet-reads.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/route-backdrop.contract'), '-o', env[`${prefix}_ROUTE_BACKDROP_PLAN`] = resolve(dir, 'route-backdrop.plan')]);
   // RouteAllocationIOSTests': a route's controller allocation and vertical bar (LLP 1123 D4).
@@ -427,6 +435,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/route-overflow.contract'), '-o', env[`${prefix}_ROUTE_OVERFLOW_PLAN`] = resolve(dir, 'route-overflow.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/progress-contexts.contract'), '-o', env[`${prefix}_PROGRESS_CONTEXTS_PLAN`] = resolve(dir, 'progress-contexts.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-unmounted.contract'), '-o', env[`${prefix}_AGENT_UNMOUNTED_PLAN`] = resolve(dir, 'agent-unmounted.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/agent-layout-swap.contract'), '-o', env[`${prefix}_AGENT_LAYOUT_SWAP_PLAN`] = resolve(dir, 'agent-layout-swap.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-password-state.contract'), '-o', env[`${prefix}_AGENT_PASSWORD_STATE_PLAN`] = resolve(dir, 'agent-password-state.plan')]);
   const perspectiveBehind = resolve(root, 'host/apple/tests/fixtures/agent-perspective-behind.contract');
   contract([perspectiveBehind, '-o', env[`${prefix}_AGENT_PERSPECTIVE_BEHIND_PLAN`] = resolve(dir, 'agent-perspective-behind.plan')]);
@@ -442,6 +451,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   // PositionAreaRegionIOSTests' pages: Chrome's position-area table, and mirrored.
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region.contract'), '-o', env[`${prefix}_POSITION_AREA_PLAN`] = resolve(dir, 'position-area-region.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region-rtl.contract'), '-o', env[`${prefix}_POSITION_AREA_RTL_PLAN`] = resolve(dir, 'position-area-region-rtl.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/event-records.contract'), '-o', env[`${prefix}_EVENT_RECORDS_PLAN`] = resolve(dir, 'event-records.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/event-records-bars.contract'), '-o', env[`${prefix}_EVENT_RECORDS_BARS_PLAN`] = resolve(dir, 'event-records-bars.plan')]);
   const question = 'host/apple/tests/ExactKitTests/SnapshotFixtures/open-question';
   const refusing = resolve(dir, 'entries/refusing');
   mkdirSync(refusing, { recursive: true });

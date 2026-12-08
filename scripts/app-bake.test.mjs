@@ -4,7 +4,7 @@ import { test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { cargoBakeInputs } from './cargo-dep-info.mjs';
-import { cargoDiagnosticFilter, cargoDiagnosticsCommand } from './cargo-check.mjs';
+import { cargoDiagnosticFilter } from './cargo-check.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -635,28 +635,6 @@ test('Cargo diagnostics retain unrelated text across chunks and shared patch hel
   }
 });
 
-test('the Cargo diagnostic relay preserves exit status, stdout and the build environment', () => {
-  mkdirSync(resolve(import.meta.dir, '../target'), {recursive:true});
-  const dir = pinned(realpathSync(mkdtempSync(resolve(import.meta.dir, '../target/cargo-relay-'))));
-  const env = { ...process.env, RUSTUP_AUTO_INSTALL: '0' };
-  delete env.RUSTUP_TOOLCHAIN;
-  try {
-    writeFileSync(resolve(dir, '.env'), 'RUSTUP_TOOLCHAIN=exact-relay-must-not-load\n');
-    const options = { cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' };
-    const args = ['--version'];
-    assert.deepEqual(cargoDiagnosticsCommand('rustc', args, options), ['rustc', args, options]);
-    const piped = { ...options, stdio: ['ignore', 'pipe', 'pipe'] };
-    assert.deepEqual(cargoDiagnosticsCommand('cargo', args, piped), ['cargo', args, piped]);
-    const run = args => spawnSync(...cargoDiagnosticsCommand('cargo', args, options));
-    const version = run(args);
-    assert.equal(version.status, 0);
-    assert.match(version.stdout, /^cargo \d+\./);
-    const refused = run(['--exact-invalid-option']);
-    assert.equal(refused.status, 1);
-    assert.equal(refused.stdout, '');
-  } finally { rmSync(dir, {recursive:true, force:true}); }
-});
-
 test.each([false, true])('ordinary buildBake with split directories=%s streams progress and retains product receipts', async split => {
   mkdirSync(resolve(import.meta.dir, '../target'), {recursive:true});
   const dir = pinned(realpathSync(mkdtempSync(resolve(import.meta.dir, '../target/r14-no-lock-'))));
@@ -669,6 +647,8 @@ test.each([false, true])('ordinary buildBake with split directories=%s streams p
     write('linux/Cargo.toml', '[package]\nname="plain-linux"\nversion="0.1.0"\nedition="2021"\n');
     write('linux/src/main.rs', 'fn main() { let unused = 1; }');
     write('app.contract', 'component App\n  view\n    text "plain"\n');
+    write('app.ts', 'const origin = "http://127.0.0.1:4444";\n');
+    const grants = 'net.fetch http://127.0.0.1:9\n';
     write('linux/build.rs', `fn main() {
       println!("cargo:warning=application build warning");
       let release = std::path::Path::new(${JSON.stringify(resolve(dir,'progress-received'))});
@@ -678,7 +658,10 @@ test.each([false, true])('ordinary buildBake with split directories=%s streams p
         std::thread::sleep(std::time::Duration::from_millis(10));
       }
       let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-      std::fs::write(out.join("compat.json"), r#"${JSON.stringify({target,inputs:{platform:'linux',app:id,store:{L:'0'},keys:[]}})}"#).unwrap();
+      std::fs::write(out.join("compat.json"), r#"${JSON.stringify({target,inputs:{platform:'linux',app:id,store:{L:'0'},keys:[],grantCeiling:grants,rustGrants:grants,javascriptGrants:null}})}"#).unwrap();
+      std::fs::write(out.join("app.hbc"), b"stale bytecode").unwrap();
+      std::fs::write(out.join("app.module.json"), r#"{"backendOrigin":"http://127.0.0.1:4444","env":{"SERVER":{"value":"stale","source":"environment"}}}"#).unwrap();
+      std::fs::write(out.join("app.sources.json"), r#"{"modules":[["app.ts","app.ts"]],"types":[]}"#).unwrap();
       std::fs::write(out.join("artifacts.json"), r#"{"version":1,"artifacts":[],"sources":{}}"#).unwrap();
       std::fs::write(out.join("app.plan"), b"fixture").unwrap();
     }`);
@@ -715,6 +698,11 @@ test.each([false, true])('ordinary buildBake with split directories=%s streams p
     };
     diagnostics(built.stderr);
     const receipt = JSON.parse(built.stdout);
+    assert.equal(receipt.typescript, false);
+    assert.equal(receipt.compat.inputs.grantCeiling, grants);
+    assert.equal(receipt.backendOrigin, null);
+    assert.equal(receipt.typescriptSources, undefined);
+    assert.equal(receipt.settings, undefined);
     assert.ok(receipt.products.some(p=>basename(p.path) === `plain-linux${process.platform === 'win32' ? '.exe' : ''}`));
     assert.ok(receipt.binary.sourceInputs.files.some(file => file.root === 'app' && file.path === 'linux/src/main.rs'));
     assert.equal(JSON.stringify(receipt.binary.sourceInputs).includes(dir), false);
@@ -1329,9 +1317,9 @@ test('game web, release and unwired gpu-dev bakes never open registry generation
       const appPath=${JSON.stringify(resolve(import.meta.dir,'app.mjs'))}, checkPath=${JSON.stringify(resolve(import.meta.dir,'cargo-check.mjs'))};
       // Each stub is written into the module that defines its function, and the check refuses a run without both.
       const stubbed=new Set();
-      globalThis.stubBuild=(command,args)=>{
+      globalThis.stubBuild=(command,args,_at,env)=>{
         assert.equal(command,'cargo');
-        const pkg=args[args.indexOf('-p')+1]; builds.push(pkg);
+        const pkg=args[args.indexOf('-p')+1]; builds.push([pkg,env.EXACT_BAKE_SNAPSHOT]);
         return {stdout:JSON.stringify({reason:'compiler-artifact',package_id:pkg,filenames:[dir+'/'+pkg+'.so']})};
       };
       globalThis.stubReceipt=(app,platform,target,graph,messages,roots)=>{
@@ -1355,18 +1343,19 @@ test('game web, release and unwired gpu-dev bakes never open registry generation
       const {buildBake}=await import(appPath);
       assert.deepEqual([...stubbed].sort(),['buildCommand','completeBuild']);
       const dir=${JSON.stringify(dir)};
-      for(const [platform,profile,target] of [['web','web','wasm32-unknown-unknown'],['linux','release',${JSON.stringify(bakeTarget('linux'))}],['linux','gpu-dev',${JSON.stringify(bakeTarget('linux'))}]]) {
+      for(const [platform,profile,target,check] of [['web','web','wasm32-unknown-unknown',false],['web','web','wasm32-unknown-unknown',true],['linux','release',${JSON.stringify(bakeTarget('linux'))},false],['linux','gpu-dev',${JSON.stringify(bakeTarget('linux'))},false]]) {
         const name='fixture-'+platform;
         const host={id:name,name,manifest_path:dir+'/host/Cargo.toml',targets:[{kind:[platform==='web'?'cdylib':'bin'],name:'fixture'}]};
         const gpu={id:'fixture-gpu',name:'fixture-gpu',manifest_path:dir+'/gpu/Cargo.toml',targets:[{kind:['cdylib'],name:'surface'}]};
         const metadata={workspace_root:dir,packages:[host,gpu],resolve:{nodes:[{id:host.id,deps:[]},{id:gpu.id,deps:[]}]}};
         const app={dir,workspace:dir,target:dir+'/target',hasGpu:true,manifest:{app:{id:'fixture'},rust:false,game:{}},crate:kind=>'fixture-'+kind,prepare:()=>metadata};
         const before=builds.length;
-        const receipt=buildBake(app,platform,target,{kind:platform,profile,output:dir+'/bakes',env:{EXACT_UPDATE_TRUST:'development'}});
-        assert.deepEqual(builds.slice(before),[gpu.name,host.name]);
+        const receipt=buildBake(app,platform,target,{kind:platform,profile,check,output:dir+'/bakes',env:{EXACT_UPDATE_TRUST:'development',EXACT_BAKE_SNAPSHOT:'1'}});
+        const snap=platform==='web'&&check?'1':undefined;
+        assert.deepEqual(builds.slice(before),[[gpu.name,snap],[host.name,snap]]);
         assert.equal(receipt.products.length,2); assert.equal(calls,0);
       }
-      assert.equal(receipts,3); assert.equal(lints,2); assert.equal(calls,0);
+      assert.equal(receipts,4); assert.equal(lints,3); assert.equal(calls,0);
     `);
     const result=spawnSync(process.execPath,[script],{cwd:dir,encoding:'utf8'});
     assert.equal(result.status,0,result.stderr);

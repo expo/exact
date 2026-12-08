@@ -7,7 +7,7 @@ import { appleMetadataProblem, vendorPlistProblems } from '../host/apple/plist.m
 import { appleImplementations } from '../js/bake/src/typescript.mjs';
 import { webHostFiles, hostModuleSources, MODULE_PRELUDE } from '../host/web-js/glue.mjs';
 export { webHostFiles } from '../host/web-js/glue.mjs';
-import { compilerPaths, unitDepInfo, cargoBakeInputs, cargoLibraryTarget, bakeSourceInputs, pendingSourceInputs, inputProducts, inputHashes, sourcePath, packageDirectories, directoryInputNames, buildInputCollector, binarySourceInputs, swiftTargetInputs, watchOutput, refreshCargoRustBindings, usesWasmGetrandom } from './cargo-dep-info.mjs';
+import { appLock, cargoLockPaths, compilerPaths, unitDepInfo, lockReadingUnits, cargoBakeInputs, cargoLibraryTarget, bakeSourceInputs, pendingSourceInputs, inputProducts, inputHashes, sourcePath, packageDirectories, directoryInputNames, buildInputCollector, binarySourceInputs, swiftTargetInputs, watchOutput, refreshCargoRustBindings, usesWasmGetrandom } from './cargo-dep-info.mjs';
 import { notificationServiceBuildInventory, notificationServiceInputChanges, notificationServiceSourceRoot } from './notification-service.mjs';
 export { compilerPaths, unitDepInfo } from './cargo-dep-info.mjs';
 import { LIBRARY_CACHE, directDependencies, prepareLibrary, addedSwiftPackageInputs, swiftPackageInventories, swiftPackageInputChanged } from './package-libraries.mjs';
@@ -19,7 +19,7 @@ import { spawnSync } from '../host/apple/toolchain.mjs';
 import { checkDesignName } from './forma-design-path.mjs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, relative, resolve, sep, toNamespacedPath } from 'node:path';
-import { assertOwnTarget, parseManifest, pathFrom, preservePaths, samePath, within } from './paths.mjs';
+import { assertOwnTarget, checkShellCheckout, parseManifest, pathFrom, preservePaths, samePath, useShellCheckout, within } from './paths.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 export { INHERITING_KEYS, assertOwnTarget, cargoCheckout, checkoutPathDependencies, checkoutPathRefusal, parseManifest, pathFrom } from './paths.mjs';
 import { homedir, tmpdir } from 'node:os';
@@ -27,15 +27,16 @@ import { fileURLToPath } from 'node:url';
 import { BINARYEN, packageGpuWasm, webGpuTools } from '../host/web/stages.mjs';
 import { SHELL_SOURCES } from '../host/web/look.mjs';
 import { createHash } from 'node:crypto';
-import { refuse } from './deploy-signing.mjs';
+import { canonicalJson, parseJson, refuse, stringifyExactJson } from './deploy-signing.mjs';
 import { nativeSource, prepareRustBundle } from './rust.mjs';
 import { bakeOutside, buildAndroidBake, compiledBakeDir, linkable, linkedInputs, recordRustBake } from './linked-plan.mjs';
 import { filesystem, installedModules, OFFLINE_MISSING, removePrivateTree, withHostDeployment } from './filesystem.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
-import { holdAppOutput, startSweep } from './sweep.mjs';
+import { TARGET_SCOPE, appOutput, startSweep } from './sweep.mjs';
+export { scopeAppTarget } from './sweep.mjs';
 import { WEB_TOOLCHAIN, WEB_STD, WEB_SIZE, WEB_RUSTFLAGS, webToolchainEnv, refuseStdLockfile, cargoEnvironment,
   appCrates, authoredWorkspace, buildCommand, cargoOnPath, claimTargetCrates, physicalPath, writtenPath,
-  wholeProgram, declaredWorkspace, knownWorkspace, refuseLoose, rememberWorkspace, shellsDir, targetRustflags, windowsCrtMode, windowsFlagFingerprint } from './cargo-check.mjs';
+  wholeProgram, declaredWorkspace, knownWorkspace, refuseLoose, rememberWorkspace, runUpdateTrustGate, shellsDir, targetRustflags, windowsCrtMode, windowsFlagFingerprint } from './cargo-check.mjs';
 export { WEB_TOOLCHAIN, WEB_STD, WEB_SIZE, webToolchainEnv, refuseStdLockfile, cargoEnvironment, cargoOnPath, wholeProgram } from './cargo-check.mjs';
 import { configTarget, nativePackageConfig } from '../js/bake/src/package-config.mjs';
 import { runnerOwnedSource, sourceMissing } from './source-compat.mjs';
@@ -43,7 +44,7 @@ import { installProblems } from './install-page.mjs';
 import { gameCargoEnv, gameDefaults, lintGame, prepareGame } from '../game/app/shells.mjs';
 import { generatedInputFiles } from '../game/inputs.mjs';
 import { shareTargetOn, shareTargetProblems, webShareTarget } from './share-target.mjs';
-import { bakedSettings, noteBunLoaded, settingChanges } from '../js/bake/src/__exact_env.mjs';
+import { bakedSettings, compatHasTypescript, noteBunLoaded, settingChanges } from '../js/bake/src/__exact_env.mjs';
 noteBunLoaded(); // before this script starts a process: the settings Bun loaded from `.env` files (LLP 1153 D4)
 cargoOnPath(); process.env.HERMES_LEAN_SYS_OFFLINE = '1';
 // @ref llp/1046.006.000-render-hooks.rfc.md#d5-shaders-that-live-with-the-game
@@ -361,6 +362,20 @@ export function platformCrateKind(dir, kind) {
     ? (existsSync(resolve(dir, kind, 'Cargo.toml')) ? kind : 'apple') : kind;
 }
 
+const rustUsers = new Map();
+process.once('exit', () => { for (const { release } of rustUsers.values()) release(); });
+
+function holdRustCheckout(dir) {
+  const user = rustUsers.get(dir) ?? { release: useShellCheckout(dir), count: 0 };
+  rustUsers.set(dir, user);
+  user.count++;
+  return () => {
+    if (--user.count !== 0) return;
+    rustUsers.delete(dir);
+    user.release();
+  };
+}
+
 /** The app `nameOrCrate` selects (`caltrain`, `caltrain-web`, …; or `EXACT_APP_DIR`): its directory, Cargo workspace,
  * target directory, crate identity (`appCrateName`), and manifest. */
 export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
@@ -419,28 +434,38 @@ export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
   }
   const generated = workspace === shellsDir(dir), own = manifest.game || generated ? dir : workspace;
   const target = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(own, 'target');
-  assertOwnTarget(target, own);
-  let outputUsed = false;
-  const output = () => {
-    if (useOutput && !outputUsed) {
-      holdAppOutput(target);
-      outputUsed = true;
-    }
-    return target;
-  };
+  const output = appOutput(target, own, useOutput);
   // What a build asks for before it runs Cargo in the workspace, once: a generated workspace written current with the
   // manifest (LLP 1153 D1.3) and its copied lock resolved (the first build fetches what the cache lacks), or an
   // authored workspace's lock checked. Every build helper reads `workspace`, so every build passes here; a web
   // verb reads `dir` and `target` and runs no Cargo (D2.1). A generated app's GPU crates build in `.exact/gpu`
   // (LLP 1153.003 D5.1; `gpuWorkspace` is null without any), any other app's with its host crates.
   let settled = null, gpuWorkspace = generated ? null : workspace;
+  let releaseCheckout;
+  function releaseRust() {
+    if (!releaseCheckout) return;
+    releaseCheckout();
+    releaseCheckout = null;
+    settled = null;
+    packages = null;
+  }
   function rust(current = this?.manifest ?? manifest) {
     const key = generated ? `${JSON.stringify(current)}\0${existsSync(resolve(dir, 'gpu/Cargo.toml'))}` : true;
-    if (settled === key) return workspace;
+    if (settled === key) {
+      if (generated) checkShellCheckout(dir);
+      return workspace;
+    }
     output();
     // A deploy builds its capture of the app where the app builds (scripts/deploy.mjs `materializeSnapshot`).
     if (settled === null && process.env.CARGO_TARGET_DIR && own !== ROOT && !process.env.EXACT_DEPLOY_CAPSULE) claimTargetCrates(target, name, dir);
-    if (generated) gpuWorkspace = settleShells(dir, current, name); else checkLock?.();
+    if (generated) {
+      releaseCheckout ??= holdRustCheckout(dir);
+      try { gpuWorkspace = settleShells(dir, current, name); }
+      catch (error) {
+        if (settled === null) releaseRust();
+        throw error;
+      }
+    } else checkLock?.();
     settled = key;
     return workspace;
   }
@@ -467,8 +492,8 @@ export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
     return packages.find(pkg => pkg.name === crate(kind));
   };
   return {
-    name, dir, get target() { return output(); }, crate, generated, rust, outside: !!outside,
-    selector,
+    name, dir, get target() { return output(); }, crate, generated, rust, releaseRust, outside: !!outside,
+    selector, workspaceDir: workspace,
     get workspace() { return this.rust(); },
     get gpuWorkspace() { this.rust(); return gpuWorkspace; },
     cargoPackage, prepare,
@@ -501,6 +526,7 @@ export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
     origin: manifest.app.origin ?? null,
     /** Whether the app declares its own manifest (false: the defaults above stand in). */
     declared: existsSync(resolve(dir, 'app.json')),
+    [TARGET_SCOPE]: { own, target, useOutput },
   };
 }
 
@@ -676,7 +702,7 @@ export const PINNED_RUST = existsSync(resolve(ROOT, 'rust-toolchain.toml'))
   ? /^channel\s*=\s*"([^"]+)"/m.exec(readFileSync(resolve(ROOT, 'rust-toolchain.toml'), 'utf8'))?.[1] : null;
 let ignoredToolchain = null;
 
-/** Developer entrypoints explicitly bake unsigned-update permission. Direct Cargo/contract bakes default to production; release callers can select it here too.
+/** Developer entrypoints set EXACT_UPDATE_TRUST to development when unset (matching bake/src/compat.rs); release callers can select production here too.
  * The Rust build scripts spawn `bun`: the one that ran this script's version check leads the child's PATH. */
 export function developmentBuildEnv() {
   const env = cargoEnvironment({ ...process.env, EXACT_UPDATE_TRUST: process.env.EXACT_UPDATE_TRUST ?? 'development' });
@@ -735,12 +761,13 @@ export function bakeOutput(app, env = process.env) {
   return env.EXACT_BAKE_OUTPUT ?? resolve(app.target, 'bake', appSourceKey(app), app.id, env.EXACT_UPDATE_TRUST ?? 'development');
 }
 
+/** The compatibility id of `inputs`, as `exact_bake::compatibility_digest` computes it (bake/src/compat.rs). */
+export const compatibilityId = (inputs) => createHash('sha256').update('exact2 compatibility id v1\n').update(canonicalJson(inputs, false, { preserveNumbers: true })).digest('hex').slice(0, 32);
+
 /** Read and validate the receipt emitted by the app's actual target/grants bake. */
 export function readBake(app, platform, target, directory = bakeOutput(app)) {
-  const receipt = JSON.parse(readFileSync(resolve(directory, `${platform}-${target}.json`), 'utf8'));
-  const canonical = (v) => v === null || typeof v !== 'object' ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
-  const id = createHash('sha256').update('exact2 compatibility id v1\n').update(canonical(receipt.inputs)).digest('hex').slice(0, 32);
-  if (receipt.id !== id || receipt.inputs.app !== app.id || receipt.inputs.platform !== platform || receipt.target !== target || !receipt.embedded || !Array.isArray(receipt.embedded.assets)) throw new Error(`invalid baked receipt for ${app.id} ${platform} ${target}`);
+  const receipt = parseJson(readFileSync(resolve(directory, `${platform}-${target}.json`), 'utf8'));
+  if (receipt.id !== compatibilityId(receipt.inputs) || receipt.inputs.app !== app.id || receipt.inputs.platform !== platform || receipt.target !== target || !receipt.embedded || !Array.isArray(receipt.embedded.assets)) throw new Error(`invalid baked receipt for ${app.id} ${platform} ${target}`);
   return receipt;
 }
 
@@ -784,7 +811,7 @@ export function verifyBakeFiles(receipt, plan, assets) {
 // The compiler owns both the loaded files and the bundle requirements. This
 // outer receipt is completed after Cargo succeeds; it is not embedded in the
 // product whose inputs it describes. @ref LLP 1030 D3/D3a.
-const canonicalBuild = (v) => v === null || typeof v !== 'object' ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonicalBuild).join(',')}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalBuild(v[k])}`).join(',')}}`;
+const canonicalBuild = (v) => v === null || typeof v !== 'object' ? (typeof v === 'bigint' ? v.toString() : JSON.stringify(v)) : Array.isArray(v) ? `[${v.map(canonicalBuild).join(',')}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalBuild(v[k])}`).join(',')}}`;
 const buildHash = (v) => createHash('sha256').update(v).digest('hex');
 const under = (root, path) => {
   const child = relative(root, path);
@@ -839,6 +866,33 @@ const linuxTarget = app => app.hasGpu || gpuModules(app.manifest, 'linux').lengt
 export const linuxBinary = (app, bin = linuxBin(app)) => resolve(app.target, linuxTarget(app) ?? '', HOST_DEV, bin);
 /** The command that builds it. An app outside this repo gets the root's profiles on the command line, as its Apple build does (injectedProfiles). */
 export const linuxBuild = (app, bin = null, target = linuxTarget(app)) => ['cargo', 'build', ...injectedProfiles(app), '--profile', HOST_DEV, '-p', app.crate('linux'), ...(target ? ['--target', target] : []), ...(bin ? ['--bin', bin] : [])];
+/** Whether a package carries an iframe's web module (`exact_web.dll` on Windows, `libexact_web.so` on Linux; LLP 1020
+ * D3): as an Apple build carries its web arm, only where the bake says the plan can make an `iframe` (`graph.loads`),
+ * and in any build whose plan can change after it is packaged. */
+export function carriesWebView(build) {
+  const loads = build.graph?.loads;
+  const settled = build.trust === 'production' && build.compat?.inputs?.store?.L === '0' && Array.isArray(loads);
+  return !settled || loads.includes('web');
+}
+/** Cargo's arguments for the Linux iframe module (`host/linux/web`), built in this checkout for the host's `target`
+ * (none: this machine's, on `platform`) in `profile`, so it lands beside the executable `linuxBinary` names; null where
+ * the host is built for another system than Linux (a Mac, where it runs headless): WPE WebKit is Linux's, and there the
+ * frames keep their boxes and the journal says there is no web engine. */
+export const linuxWebArgs = (app, profile = HOST_DEV, target = linuxTarget(app), platform = process.platform) =>
+  (target ? /-linux-(gnu|musl)/.test(target) : platform === 'linux')
+    ? ['build', '-p', 'exact-linux-web', '--lib', '--profile', profile, ...(target ? ['--target', target] : []), '--message-format=json-render-diagnostics']
+    : null;
+/** The Linux iframe module among Cargo's JSON messages, or null. */
+export function linuxWebProduct(stdout) {
+  for (const line of String(stdout).split('\n')) {
+    let message;
+    try { message = JSON.parse(line); } catch { continue; }
+    const library = message.reason === 'compiler-artifact' && message.target?.name === 'exact_web'
+      && message.filenames?.find(file => file.endsWith('.so'));
+    if (library) return library;
+  }
+  return null;
+}
 /** What an iOS bundle's root holds beside the executable, which a name the same but for case would collide with
  * (expo/exact-build#89): its own files and folders, the static trees (`APPLE_STATIC_TREES`), localizations and icons. */
 const BUNDLE_ROOT = new Set(['assets', 'deck', 'shaders', 'exact-metal', 'rust', 'plans', 'typescript', 'activities', 'frameworks', 'plugins',
@@ -951,17 +1005,18 @@ export function bakedBackendOrigin(baked) {
   const moduleReceipt = resolve(baked, 'app.module.json');
   return existsSync(moduleReceipt) ? JSON.parse(readFileSync(moduleReceipt, 'utf8')).backendOrigin : null;
 }
-function completeBuild(app, platform, target, graph, messages, roots, env, prepared = new Map(), generatedInputs = {products:[], watchedDirectories:[]}, privacyManifests = [], since = Infinity, captureBake) {
+export function completeBuild(app, platform, target, graph, messages, roots, env, prepared = new Map(), generatedInputs = {products:[], watchedDirectories:[]}, privacyManifests = [], since = Infinity, captureBake) {
   const scripts = messages.filter((m) => m.reason === 'build-script-executed' && graph.roles.has(m.package_id));
   const targetDirs = [app.target, graph.metadata.build_directory].map(dir => resolve(dir, target));
   const roleOf = (path) => targetDirs.some(dir => under(dir, path)) ? target : 'host';
   const generated = scripts.map((m) => ({ path: resolve(m.out_dir), pkg: graph.packages.get(m.package_id), role: roleOf(m.out_dir) })).sort((a,b) => b.path.length-a.path.length);
   const rootOutput = generated.find((g) => g.pkg.id === graph.root.id && g.role === target)?.path;
   if (!rootOutput) throw new Error('Cargo did not report the selected target bake output');
-  const baked = existsSync(resolve(rootOutput, 'compat.json')) ? rootOutput : env.EXACT_BAKED /* a bake before Cargo keeps the plan and its receipts apart (linked-plan.mjs) */, compat = JSON.parse(readFileSync(resolve(baked, 'compat.json'), 'utf8'));
+  const baked = existsSync(resolve(rootOutput, 'compat.json')) ? rootOutput : env.EXACT_BAKED /* a bake before Cargo keeps the plan and its receipts apart (linked-plan.mjs) */, compat = parseJson(readFileSync(resolve(baked, 'compat.json'), 'utf8'));
   if (compat.target !== target || compat.inputs.platform !== platform || compat.inputs.app !== app.id) throw new Error('actual bake receipt names another target, platform or app');
   const bundleGraph = JSON.parse(readFileSync(resolve(baked, 'artifacts.json'), 'utf8'));
-  const backendOrigin = bakedBackendOrigin(baked);
+  const hasTypescript = compatHasTypescript(compat) === true;
+  const backendOrigin = hasTypescript ? bakedBackendOrigin(baked) : null;
   // Recreate packaging outputs from Cargo's actual bake, even on a cache hit.
   // A build script must never watch its own receipt: writing it dirties every next build.
   const stem = `${platform}-${target}`;
@@ -1036,8 +1091,8 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
     }
     const output = scriptOutput(m); const environment = [];
     if (resolve(m.out_dir) === rootOutput && baked === rootOutput) captureBake?.(baked, output, compat.embedded?.plan?.sha256);
-    for (const line of output.split('\n')) {
-      const changed = /^cargo::?(rerun-if-changed|metadata=exact-optional-input)=(.*)$/.exec(line);
+    for (const line of output.split(/\r?\n/)) {
+      const changed = /^cargo::?(rerun-if-changed|metadata=exact-optional-input|metadata=exact-compat-input)=(.*)$/.exec(line);
       if (changed) sourceInputs.add(resolve(dirname(pkg.manifest_path), changed[2]));
       // The app's plan/manifest/static watches are inputs of replaceable
       // artifacts. Its generated entry and typed metadata are binary inputs.
@@ -1045,7 +1100,8 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
       // An optional design the app's own bake looked for and did not find (Cargo
       // does not watch it) is a replaceable input too, kept for its existence.
       const path = changed && resolve(dirname(pkg.manifest_path), changed[2]);
-      if (changed && pkg.id === graph.root.id && platform !== 'windows' && changed[1] === 'metadata=exact-optional-input') optionalInputs.add(path);
+      if (changed?.[1] === 'metadata=exact-compat-input') add(path, true, pkg); // what decides the data crate's part of the id, by bytes or absence (bake/src/path_crates.rs `watch_closure`)
+      else if (changed && pkg.id === graph.root.id && platform !== 'windows' && changed[1] === 'metadata=exact-optional-input') optionalInputs.add(path);
       else if (changed && pkg.id !== graph.root.id && !shaderRoots(app).some(root => under(root, path)) && !(pkg.name === dataCrate && contractInputs.has(path))) add(path, true, pkg);
       const variable = /^cargo::?rerun-if-env-changed=(.*)$/.exec(line)?.[1];
       if (variable && !variable.startsWith('EXACT_') && !['OUT_DIR','CARGO_MANIFEST_DIR'].includes(variable)) environment.push(normalizeEnv([variable,env[variable]??null]));
@@ -1057,6 +1113,21 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
       else if (under(LIBRARY_CACHE, resolve(dir))) add(resolve(dir)); // a package's library, which the product carries
     }
     builders.push({package:pkg.name,role,cfgs:m.cfgs,environment:orderedBuild(environment),libraries:m.linked_libs,env:m.env.filter(([key])=>!key.startsWith('EXACT_')).map(normalizeEnv)});
+  }
+  // A linked-plan bake (`take_linked`, bake/src/link.rs) keeps its directives in `<baked>/rust-output.txt` and strips
+  // non-warning lines from Cargo's stdout on Apple (and `bakeOutside` updates only that file on manifest edits).
+  const bakedOutput = resolve(baked) !== rootOutput && resolve(baked, 'rust-output.txt');
+  if (bakedOutput && existsSync(bakedOutput)) {
+    let base = dirname(graph.root.manifest_path);
+    const registry = resolve(baked, 'rust-baker.json');
+    if (existsSync(registry)) try { base = JSON.parse(readFileSync(registry, 'utf8')).cwd || base; } catch { /* fall back to root manifest dir */ }
+    for (const line of readFileSync(bakedOutput, 'utf8').split(/\r?\n/)) {
+      const match = /^cargo::?metadata=exact-compat-input=(.*)$/.exec(line);
+      if (!match) continue;
+      const path = resolve(base, match[1]);
+      sourceInputs.add(path);
+      add(path, true, graph.root);
+    }
   }
   for (const pkg of packages) if(usedPackages.has(pkg.id))add(pkg.manifest_path);
   for (const workspace of graph.cargoGraphs.keys()) for (const file of ['Cargo.toml', 'Cargo.lock']) add(resolve(workspace, file));
@@ -1139,7 +1210,7 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
     .concat(generatedInputs.products);
   hashes.save();
   const sourceRecord = platform === 'windows' ? {sourceInputs:bakeSourceInputs(app, sourceInputs, watchOutputs)} : {};
-  return {version:1,backendOrigin,...sourceRecord,watchedDirectories:[...packageDirectories([...sourceInputs],watchOutputs,since), ...generatedInputs.watchedDirectories],...(platform==='android'?{androidOut:baked}:{}),...(env.EXACT_RUST_BUNDLE?{rust:resolve(baked,'rust')}:{}),...(optionalInputs.size?{optionalInputs:[...optionalInputs].sort()}:{}),...(baked!==rootOutput?{linkedPlan:baked,linkedInputs:linkedInputs(baked)}:{}),...bakedSettings(baked,app.dir),trust:env.EXACT_UPDATE_TRUST??'development',compat,graph:bundleGraph,binary:{sourceInputs:sourceInputsRecord,...(privacyManifests.length ? {privacyManifests} : {}),...(assetCatalogApp ? {assetCatalogApp} : {}),...(nativeResources.length ? {nativeResourceApp:{dir:app.dir,manifest:app.manifest,platform}} : {}),sha256:buildHash(canonicalBuild(fingerprint)),...fingerprint,inventories,inputs:files,watchOutputs,links:[...links.values()],directories:[...directories.values()],missing:[...absent.values()]},products};
+  return {version:1,typescript:hasTypescript,backendOrigin,...sourceRecord,watchedDirectories:[...packageDirectories([...sourceInputs],watchOutputs,since), ...generatedInputs.watchedDirectories],...(platform==='android'?{androidOut:baked}:{}),...(env.EXACT_RUST_BUNDLE?{rust:resolve(baked,'rust')}:{}),...(optionalInputs.size?{optionalInputs:[...optionalInputs].sort()}:{}),...(baked!==rootOutput?{linkedPlan:baked,linkedInputs:linkedInputs(baked)}:{}),...(hasTypescript ? bakedSettings(baked,app.dir) : {}),trust:env.EXACT_UPDATE_TRUST??'development',compat,graph:bundleGraph,binary:{sourceInputs:sourceInputsRecord,...(privacyManifests.length ? {privacyManifests} : {}),...(assetCatalogApp ? {assetCatalogApp} : {}),...(nativeResources.length ? {nativeResourceApp:{dir:app.dir,manifest:app.manifest,platform}} : {}),sha256:buildHash(canonicalBuild(fingerprint)),...fingerprint,inventories,inputs:files,watchOutputs,links:[...links.values()],directories:[...directories.values()],missing:[...absent.values()],lockOverride:lockOverride(env)},products};
 }
 // The permanent companion inode owns exclusion; the JSON claim is only its diagnostic record.
 export function claimBuildOutput(app, path) {
@@ -1192,10 +1263,14 @@ export { cargoLibraryTarget } from './cargo-dep-info.mjs';
 export const cargoProductClaims = (app, target, units) => [...new Set(units.map(unit =>
   resolve(app.target, target.endsWith('-linux-android') ? '.android-cargo-locks' : '.apple-cargo-locks', target, `lib${unit.name.replace(/-/g, '_')}.lock`)))].sort();
 
-/** What an app's bake watches besides its sources (its asset roots that exist, whether a backend origin is chosen, which of the settings files `.env.local` and `.env` exist); unset, a missing one stays an input where the app holds its build output, and every build reruns the script and relinks (bake/src/receipt/watch.rs). Every baking build passes it. `app`: its `dir`, `manifest`. */
-export const bakeWatchEnv = app => ({ EXACT_ASSET_ROOTS: ['assets', 'deck', ...(app.manifest.game ? [] : ['gpu/shaders'])].filter(root => (root === 'assets' && app.manifest.game && (app.manifest.game.assets === true || existsSync(resolve(app.dir, 'art')))) || existsSync(resolve(app.dir, root))).join(','), EXACT_BACKEND_SELECTION: existsSync(resolve(app.dir, '.exact/backend-origin')) ? 'present' : 'absent', EXACT_ENV_FILES: ['.env.local', '.env'].filter(file => existsSync(resolve(app.dir, file))).join(',') });
+/** `CARGO_RESOLVER_LOCKFILE_PATH` in `env`, else null: the lock Cargo resolves against in place of the workspace's, relative to the app's workspace, where `buildCommand` runs it. Cargo refuses an empty one. */
+const lockOverride = env => env.CARGO_RESOLVER_LOCKFILE_PATH ?? null;
+/** What an app's bake watches besides its sources (its asset roots that exist, whether a backend origin is chosen, which of the settings files `.env.local` and `.env` exist, which lock file its data crate's id reads); unset, a missing one stays an input where the app holds its build output, and every build reruns the script and relinks (bake/src/receipt/watch.rs). Every baking build passes it. `app`: its `dir`, `manifest`. */
+export const bakeWatchEnv = app => ({ EXACT_ASSET_ROOTS: ['assets', 'deck', ...(app.manifest.game ? [] : ['gpu/shaders'])].filter(root => (root === 'assets' && app.manifest.game && (app.manifest.game.assets === true || existsSync(resolve(app.dir, 'art')))) || existsSync(resolve(app.dir, root))).join(','), EXACT_BACKEND_SELECTION: existsSync(resolve(app.dir, '.exact/backend-origin')) ? 'present' : 'absent', EXACT_ENV_FILES: ['.env.local', '.env'].filter(file => existsSync(resolve(app.dir, file))).join(','), EXACT_APP_LOCK: appLock(app.dir) });
 /** The dev loop's bake driver (host/web/dev.mjs): an app's `<app>-dev` bin (`devBin`), else `exact-dev`, on host-dev (seconds after an edit, not release's minute), with `bakeWatchEnv` (nothing rebuilt when nothing changed): its cargo args before `--`, cwd and env over `env`. */
 export const devBinRun = (app, devBin, env) => ({ args: ['run', '-q', ...(devBin ? injectedProfiles(app) : []), '--profile', HOST_DEV, '-p', devBin ? app.crate('web') : 'exact-web', '--bin', devBin ?? 'exact-dev'], cwd: devBin ? app.workspace : ROOT, env: { ...env, ...bakeWatchEnv(app) } });
+/** Run early production update-input admission before compiling GPU or host crates (LLP 1030 D3a, LLP 1030.000). */
+export const checkUpdateTrustGate = (app, options) => runUpdateTrustGate(app, { ...options, external: !samePath(app.workspace, ROOT) });
 /** Build the target and optional GPU, returning Cargo's actual receipt. `check` builds no linked product; `options.kind` selects a crate kind independently of the receipt's platform. */
 export function buildBake(app, platform, target, options = {}) {
   const started = Date.now();
@@ -1207,6 +1282,7 @@ export function buildBake(app, platform, target, options = {}) {
   const privacyManifests = apple ? [capturePrivacyManifest(resolve(app.dir, 'PrivacyInfo.xcprivacy'))] : [], watch = target.includes('apple-watchos');
   if(platform==='web'||watch){env=webToolchainEnv(env,{linksWasm:target==='wasm32-unknown-unknown'&&!options.check});refuseStdLockfile(env,app.dir,app.name);}
   if(app.manifest.game)env=gameCargoEnv(env);if(options.analysis && env.EXACT_UPDATE_TRUST==='production')env.EXACT_BAKE_ANALYSIS='1';else delete env.EXACT_BAKE_ANALYSIS;
+  if(platform==='web'&&options.check)env.EXACT_BAKE_SNAPSHOT='1';else delete env.EXACT_BAKE_SNAPSHOT;
   mkdirSync(env.EXACT_BAKE_OUTPUT,{recursive:true});
   if(platform!=='web')prepareLibrary(app.dir,target); // a package's library, fetched and checked before Cargo links it (LLP 1154 D3)
   const rustBundle=prepareRustBundle(app,platform,target,env);if(rustBundle)env.EXACT_RUST_BUNDLE=rustBundle;
@@ -1220,7 +1296,7 @@ export function buildBake(app, platform, target, options = {}) {
   if(app.manifest.game&&(options.profile??'')!=='gpu-dev')lintGame(app.dir,app.manifest.game,{env});
   const gpuPackage=(pkg)=>pkg.id===graph.surface?.id||graph.modules.some((m)=>m.id===pkg.id), moduleProducts={}, preparedProducts=new Map();
   let generatedInputs = {products:[], watchedDirectories:[]};
-  delete env.EXACT_GPU_PRODUCT; delete env.EXACT_GPU_MODULES; delete env.EXACT_GPU_WEB_PRODUCTS; delete env.EXACT_BAKE_INPUTS;
+  delete env.EXACT_GPU_PRODUCT; delete env.EXACT_GPU_MODULES; delete env.EXACT_GPU_WEB_PRODUCTS; delete env.EXACT_BAKE_INPUTS; delete env.EXACT_BAKE_WHOLE_LOCK; delete env.EXACT_UPDATE_TRUST_GATE;
   if (options.part && !bindGpuProduct(options.profile, env.EXACT_UPDATE_TRUST) && graph.surface) {
     const extension = target.includes('apple') ? 'dylib' : target.includes('windows') ? 'dll' : 'so';
     env.EXACT_GPU_DEVELOPMENT = `lib${cargoLibraryTarget(graph.surface).name.replaceAll('-','_')}.${extension}`;
@@ -1238,6 +1314,8 @@ export function buildBake(app, platform, target, options = {}) {
     if (apple || kind === 'android' || ['web', 'windows'].includes(platform)) for (const path of cargoProductClaims(app, target, selected.map(({unit}) => unit))) {
       releases.push(awaitBuildOutput(app, path, owner => console.error(`waiting for the ${platform} build of ${owner}`)));
     }
+    // Production update admission runs after `app.prepare` and before kept crates, GPU payloads, or the host.
+    if (selected.some(({ pkg }) => pkg.id === graph.root.id)) checkUpdateTrustGate(app, { kind, target, env, linkedBaker: apple && options.link && !env.EXACT_RUST_BUNDLE && linkable(app, graph.root) && !existsSync(resolve(app.dir, 'data/Cargo.toml')), platform });
     const kept = keptForBake(ROOT, app, platform, kind, target, options, env);
   for(const {pkg,unit} of selected) {
     if (pkg.id === graph.root.id && pkg.targets.some(t => t.kind.includes('custom-build'))) env.EXACT_BAKE_PACKAGE_DIR = realpathSync(dirname(pkg.manifest_path));
@@ -1255,21 +1333,32 @@ export function buildBake(app, platform, target, options = {}) {
     const args=[archive?'rustc':options.check?'check':'build',...(archive?['--crate-type','staticlib']:[]),...cargoReproducibilityFlags(at),...injectedProfiles(at),...whole,...(sized||watch?WEB_STD:[]),...(target==='wasm32-unknown-unknown'?wasmRemapFlags(at,sized?WEB_TOOLCHAIN:null,!at.manifest?.game&&usesWasmGetrandom(graph.metadata,pkg.id)?['--cfg','getrandom_backend="custom"']:[]):[]),'-p',pkg.name,'--target',target,'--profile',profile,...(['linux','windows'].includes(kind)&&pkg.id===graph.root.id?['--bin',unit.name]:['--lib']),...(gpuPackage(pkg)?['--config',`profile.${profile}.strip=false`]:[]),'--message-format=json-render-diagnostics'];
     const outputs = buildOutputs(app,graph,env);
     if (archive && app.generated) generatedInputs = inputProducts([pkg.manifest_path, ...pkg.targets.map(t => t.src_path), ...generatedPin(app.dir)], app.workspace, outputs); // a generated workspace's host crate and the generated pin beside app.json, which this build may have written after its start, are bound by their bytes before Cargo reads them
+    const linked = archive && options.link && !env.EXACT_RUST_BUNDLE && linkable(app,pkg);
+    const bakeLinked = () => bakeOutside(app,platform,target,env,dir =>
+      buildCommand('cargo',['build',...args.slice(3)],at,{...env,EXACT_BAKED:dir},'inherit'),
+    {cargoArgs:[...whole,'--profile',profile],outputs});
     delete env.EXACT_BAKED;
-    if (archive && options.link && !env.EXACT_RUST_BUNDLE && linkable(app,pkg)) {
-      env.EXACT_BAKED = bakeOutside(app,platform,target,env,dir =>
-        buildCommand('cargo',['build',...args.slice(3)],at,{...env,EXACT_BAKED:dir},'inherit'),
-      {cargoArgs:[...whole,'--profile',profile],outputs});
-    }
+    const hasBuild = pkg.id === graph.root.id && pkg.targets.some(t => t.kind.includes('custom-build'));
+    const recordInputs = hasBuild ? cargoBakeInputs(pkg,target,profile,env,platform === 'windows' ? app : null,{linked,packages:graph.packages}) : () => {};
+    if (linked) env.EXACT_BAKED = bakeLinked();
     const android = kind === 'android' && pkg.id === graph.root.id && options.androidPayload;
     if (android && app.manifest.game) generatedInputs = inputProducts(['app.json', 'keys.json', 'surfaces.json'].map(file => resolve(app.dir, '.shells', file)), app.dir, outputs);
-    const recordInputs = pkg.id === graph.root.id ? cargoBakeInputs(pkg,target,profile,env,platform === 'windows' ? app : null) : () => {};
-    const shared = archive && env.EXACT_BAKED && !existsSync(resolve(app.dir,'data/Cargo.toml')) && env.CARGO_TARGET_DIR ? compiledBakeDir(env.EXACT_BAKED, resolve(env.CARGO_TARGET_DIR,'bake-compiled')) : null;
-    const {result, dir} = android ? buildAndroidBake(app,pkg,target,env,at.workspace,outputs,options.androidPayload(),(cargoEnv,recover) => buildCommand('cargo',args,at,cargoEnv,'inherit',recover),profile) :
-      {result:buildCommand('cargo',args,at,shared?{...env,EXACT_BAKED:shared}:env,'inherit')};
     const cargo = { workspace: at.workspace, metadata: graph.cargoGraphs.get(at.workspace) };
-    const output=result.stdout.split('\n').filter(Boolean).map(line => ({...JSON.parse(line), cargo}));messages.push(...output);roots.push({package:pkg.id,name:unit.name});
-    recordInputs(output);
+    const compile = () => {
+      const shared = archive && env.EXACT_BAKED && !existsSync(resolve(app.dir,'data/Cargo.toml')) && env.CARGO_TARGET_DIR ? compiledBakeDir(env.EXACT_BAKED, resolve(env.CARGO_TARGET_DIR,'bake-compiled')) : null;
+      const built = android ? buildAndroidBake(app,pkg,target,env,at.workspace,outputs,options.androidPayload(),(cargoEnv,recover) => buildCommand('cargo',args,at,cargoEnv,'inherit',recover),profile) :
+        {result:buildCommand('cargo',args,at,shared?{...env,EXACT_BAKED:shared}:env,'inherit')};
+      return { dir: built.dir, output: built.result.stdout.split('\n').filter(Boolean).map(line => ({...JSON.parse(line), cargo})) };
+    };
+    let { dir, output } = compile();
+    const lockRead = hasBuild ? lockReadingUnits(output, at.workspace, cargo.metadata, cargoLockPaths(app.dir, at.workspace, env), pkg.id) : null;
+    if (hasBuild && (lockRead !== null) !== (env.EXACT_BAKE_WHOLE_LOCK === '1')) {
+      if (lockRead !== null) env.EXACT_BAKE_WHOLE_LOCK = '1'; else delete env.EXACT_BAKE_WHOLE_LOCK;
+      if (linked) env.EXACT_BAKED = bakeLinked();
+      ({ dir, output } = compile());
+    }
+    messages.push(...output); roots.push({package:pkg.id,name:unit.name});
+    recordInputs(output, { wholeLock: env.EXACT_BAKE_WHOLE_LOCK === '1', lockReaders: lockRead?.files ?? [], lockReaderPackages: lockRead?.packages ?? [] });
     if (dir) env.EXACT_BAKED = dir;
     else if (env.EXACT_BAKED) recordRustBake(env, outputs);
     // Generated host inputs can postdate the build's start; bind their bytes before host compilation.
@@ -1301,7 +1390,7 @@ export function buildBake(app, platform, target, options = {}) {
   }
   const receipt=completeBuild(app,platform,target,graph,messages,roots,env,preparedProducts,generatedInputs,privacyManifests,started,options.captureBake);
   kept.finish();
-  if (options.record !== false) writeFileSync(resolve(env.EXACT_BAKE_OUTPUT,`${platform}-${target}.build.json`),JSON.stringify(receipt)+'\n');
+  if (options.record !== false) writeFileSync(resolve(env.EXACT_BAKE_OUTPUT,`${platform}-${target}.build.json`),stringifyExactJson(receipt)+'\n');
   options.capture?.(receipt);
   return receipt;
   } finally { for (const release of releases.reverse()) release(); }
@@ -1310,7 +1399,7 @@ export function buildBake(app, platform, target, options = {}) {
  * unbuilt rather than acquiring a second, guessed compatibility identity. */
 export function readBuilds(app, env = process.env) {
   const directory=bakeOutput(app,env);if(!existsSync(directory))return [];
-  return readdirSync(directory).filter((name)=>name.endsWith('.build.json')).map((name)=>JSON.parse(readFileSync(resolve(directory,name),'utf8'))).filter((r)=>r.version===1&&r.compat?.inputs?.app===app.id);
+  return readdirSync(directory).filter((name)=>name.endsWith('.build.json')).map((name)=>parseJson(readFileSync(resolve(directory,name),'utf8'))).filter((r)=>r.version===1&&r.compat?.inputs?.app===app.id);
 }
 /** The shared dev/deploy comparison (LLP 1030 D3). A new binary and a safe
  * bundle are independent results. Compatibility-id equality decides neither. */
@@ -1319,7 +1408,7 @@ export function classifyArtifacts(candidate, cohort, signingKey = null, delivery
   const have=cohort.compat.inputs;
   const needsBinary = missingMediaArtwork(have, delivery), missing = [...needsBinary];
   if(candidate.trust==='production'&&have.store?.L!=='0') {
-    if(!signingKey||have.keys?.[signingKey.id]!==signingKey.public)missing.push(`envelope: signing key ${signingKey?.id??'(not selected)'} is not carried by this cohort`);
+    if(!signingKey?.public||!Object.hasOwn(have.keys??{},signingKey.id)||have.keys[signingKey.id]!==signingKey.public)missing.push(`envelope: signing key ${signingKey?.id??'(not selected)'} is not carried by this cohort`);
   }
   for(const artifact of candidate.graph.artifacts) for(const [key,need] of Object.entries(artifact.requires)) {
     const fail=(detail,proof=true)=>{const said=`${artifact.name}: ${key}${detail}`;missing.push(said);if(proof)needsBinary.push(said);};
@@ -1370,6 +1459,7 @@ export function pendingBuildInputs(build, { includeSources = false, launch } = {
     catch {changed.push(file.name);}
   }
   for(const path of [...build.binary.missing, ...(build.optionalInputs ?? [])])if(existsSync(path))changed.push(path);
+  if((build.binary.lockOverride??null)!==lockOverride(process.env))changed.push('CARGO_RESOLVER_LOCKFILE_PATH'); // the lock Cargo resolved against in place of the workspace's, which also takes a data crate's id off its closure
   for(const {name} of build.settings?settingChanges(build.settings.env,process.env,build.settings.dir,{launch:launch??(['macos','windows'].includes(build.compat?.inputs?.platform)?process.env:null),windows:build.compat?.inputs?.platform==='windows'}):[])changed.push(`import.meta.env.${name}`); // a setting the module inlined, as its sources give it now (LLP 1153 D4); a marked name `launch`, the environment a drive starts the app with, sets is the launch's (LLP 1153.002 D2): unsaid, this one on a Mac or Windows, which a desktop process inherits
   const output = watchOutput(build.binary.watchOutputs, build.binary.directories.map(({path}) => path));
   for(const {path,names} of build.binary.directories) {
@@ -1389,81 +1479,4 @@ export function pendingBuildInputs(build, { includeSources = false, launch } = {
   return changed;
 }
 
-/** Diagnostics that edit inputs run on the deploy snapshot's closed source
- * graph. Build outputs and child process state belong to this invocation.
- * `warm` keeps one Cargo target per checkout and app between runs: the capture
- * and run directories sit at stable paths (Cargo keys path crates by path),
- * staged files keep the live files' mtimes (so only real edits rebuild), and
- * a lock refuses a concurrent run on the same directories. */
-export async function withAppFixture(app, use, { warm = false } = {}) {
-  const key = createHash('sha256').update(`${realpathSync(ROOT)}\0${app.dir}`).digest('hex').slice(0, 16);
-  if (!warm) return fixtureRun(app, use, realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-diagnostic-'))), null);
-  const run = resolve(realpathSync(tmpdir()), `exact-diagnostic-${key}`);
-  mkdirSync(run, { recursive: true });
-  // An OS lock a helper process holds: released however this process ends, never mistaken for a reused process id.
-  const { filesystemLock } = await import('./filesystem.mjs');
-  let entered = false;
-  try {
-    return await filesystemLock(run, 'held/.lock', () => { entered = true; return fixtureRun(app, use, run, key); });
-  } catch (error) {
-    if (!entered && error.message.includes('locked by another')) throw new Error(`another diagnostic run is using ${run}; wait for it`);
-    throw error;
-  }
-}
-async function fixtureRun(app, use, run, key) {
-  const started = Date.now(), warm = key !== null;
-  const { snapshotOf, materializeSnapshot, disposeSnapshot } = await import('./deploy.mjs');
-  let snapshot;
-  try {
-    snapshot = snapshotOf(app, { dirty: true, ...(warm ? { captureRoot: resolve(realpathSync(tmpdir()), `exact-capture-${key}`) } : {}) }, ROOT);
-    // materializeSnapshot honors the caller's target override. Scope this synchronous call to the diagnostic's private target, then restore it.
-    const previousTarget = process.env.CARGO_TARGET_DIR;
-    let fixture;
-    try {
-      process.env.CARGO_TARGET_DIR = resolve(run, 'target');
-      fixture = materializeSnapshot(snapshot, run, app);
-    } finally {
-      if (previousTarget === undefined) delete process.env.CARGO_TARGET_DIR;
-      else process.env.CARGO_TARGET_DIR = previousTarget;
-    }
-    // Hermes (js/build.rs) is provisioned beside the checkout, in `ibex`; a capture has none there, so a TypeScript app's bake failed in it. Link the
-    // live checkout's, as that layout expects.
-    const ibex = resolve(dirname(ROOT), 'ibex'), besideCapture = resolve(dirname(fixture.exactRoot), 'ibex');
-    if (existsSync(ibex) && !existsSync(besideCapture)) symlinkSync(ibex, besideCapture);
-    const env = { ...process.env, EXACT_APP_DIR: fixture.app.dir, EXACT: fixture.exactRoot, EXACT2: fixture.exactRoot,
-      CARGO_TARGET_DIR: resolve(run, 'target'), EXACT_WEB_DIST: resolve(fixture.exactRoot, 'host/web/dist'),
-      EXACT_BAKE_OUTPUT: resolve(run, 'bake'), EXACT_UPDATE_DIR: resolve(run, 'update'),
-      EXACT_DIAGNOSTIC_ROOT: fixture.exactRoot, GIT_CEILING_DIRECTORIES: dirname(fixture.sourceRoot),
-      GIT_DISCOVERY_ACROSS_FILESYSTEM: '0', EXACT_DIAGNOSTIC_SOURCE: JSON.stringify({
-        app: { name: app.name, id: app.id, dir: app.dir }, snapshot: snapshot.id, started,
-        sources: snapshot.sources.map(({ repo, roles, commit, workingSha256 }) => ({ repo, roles, commit, workingSha256 })),
-      }) };
-    for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
-      'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'EXACT_DEPLOY_CAPSULE',
-      'EXACT_UPDATE_RECEIPT', 'EXACT_UPDATE_GENESIS', 'EXACT_UPDATE_ORIGIN', 'EXACT_GPU_DYLIB', 'EXACT_RUST_BUNDLE', 'EXACT_NATIVE_SOURCE',
-      'EXACT_DEV_PLAN', 'EXACT_PLAN', 'EXACT_ASSETS']) delete env[name];
-    const barrier = resolve(fixture.sourceRoot, '.git');
-    if (readFileSync(barrier, 'utf8') !== 'exact deploy source boundary\n') throw new Error('unexpected diagnostic Git boundary');
-    rmSync(barrier);
-    const git = (args) => {
-      const result = spawnSync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false',
-        '-c', 'user.name=Exact diagnostic', '-c', 'user.email=diagnostic@exact.invalid', ...args],
-      { cwd: fixture.sourceRoot, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-      if (result.status !== 0) throw new Error(`diagnostic git ${args[0]}: ${result.stderr || result.error?.message}`);
-      return result.stdout;
-    };
-    // The capture's installed node_modules and the workspace generated in it are outputs, as in the live checkout.
-    const installed = [...[...new Set([fixture.exactRoot, fixture.app.workspace, fixture.app.dir])].map((root) => resolve(root, 'node_modules')), ...fixture.generated].map((path) => `:(exclude)${relative(fixture.sourceRoot, path)}`);
-    for (const args of [['init', '-q', '-b', 'main'], ['add', '-f', '-A', '--', '.', ...installed], ['commit', '-qm', 'Captured diagnostic source']]) git(args);
-    const manifest = readManifest(fixture.app.dir, app.name);
-    return await use({ ...fixture, run, env, git, snapshot, app: { ...app, ...fixture.app,
-      target: env.CARGO_TARGET_DIR, manifest, id: manifest.app.id, displayName: manifest.app.name,
-      origin: manifest.app.origin ?? null } });
-  } finally {
-    try { if (snapshot) disposeSnapshot(snapshot); }
-    finally {
-      if (!warm) removePrivateTree(run);
-      else for (const entry of readdirSync(run)) if (entry !== 'target' && entry !== 'held') removePrivateTree(resolve(run, entry));
-    }
-  }
-}
+export { withAppFixture } from './app-fixture.mjs';

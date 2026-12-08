@@ -292,5 +292,46 @@ final class ScrollInsetsMacTests: XCTestCase {
         ScrollInsetsMac.write(scroll, in: owner, terms: .init(), rows: .init())
         XCTAssertTrue(scroll.automaticallyAdjustsContentInsets)
     }
+
+    /// `scrollRange` accounts for `contentInsets`: at rest under a non-zero top inset, CSS `scrollTop` is 0 and
+    /// writing `scrollTop` places the clip at `scrollTop - contentInsets.top`.
+    func testScrollRangeReportsZeroCssScrollTopAtRestUnderNonZeroContentInsets() throws {
+        let (owner, p, node, scroll) = try titled()
+        let band = owner.safeAreaInsets.top
+        XCTAssertGreaterThan(band, 0)
+        ScrollInsetsMac.write(scroll, in: owner, terms: .init(), rows: .init())
+        XCTAssertEqual(scroll.contentInsets.top, band, accuracy: 0.5)
+        XCTAssertEqual(scroll.scrollRange.minY, -band, accuracy: 0.5)
+
+        var reported: [(Double, Double)] = []
+        p.onScrolled = { _, x, y in reported.append((x, y)) }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: -band))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        node.clipScrolled()
+        XCTAssertEqual(try XCTUnwrap(reported.last).1, 0, accuracy: 0.5, "CSS scrollTop is 0 at rest under contentInsets.top")
+
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["scrollTop": "40"]]]))
+        XCTAssertEqual(scroll.contentView.bounds.minY, 40 - band, accuracy: 0.5, "authored scrollTop offsets from minY")
+    }
+
+    /// Non-zoom inset writes wait for an active live scroll to finish so AppKit does not clamp overscroll mid-fling.
+    func testInsetWritesDeferDuringLiveScrollAndFlushOnEnd() throws {
+        let (owner, _, _, scroll) = try titled()
+        let band = owner.safeAreaInsets.top
+        XCTAssertGreaterThan(band, 0)
+        ScrollInsetsMac.write(scroll, in: owner, terms: .init(), rows: .init())
+        XCTAssertEqual(scroll.contentInsets.top, band, accuracy: 0.5)
+
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        XCTAssertTrue(scroll.scrollsItself)
+        var rows = ScrollInsetsMac.Rows()
+        rows.authored = [20, 0, 0, 0]
+        ScrollInsetsMac.write(scroll, in: owner, terms: .init(), rows: rows)
+        XCTAssertEqual(scroll.contentInsets.top, band, accuracy: 0.5, "deferred during live scroll")
+
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        XCTAssertFalse(scroll.scrollsItself)
+        XCTAssertEqual(scroll.contentInsets.top, band + 20, accuracy: 0.5, "flushed when live scroll ends")
+    }
 }
 #endif

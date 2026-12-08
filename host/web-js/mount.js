@@ -2,10 +2,11 @@
 // runs out, the boot, and the page's checkpoint.
 import { rt as Link } from './rt-link.js';
 import { inOrder, rowKey } from './rows.js';
+import { servedKeyText } from './served-keys.js';
 import { reloadOnGone } from './generation-reload.js';
 import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves, refreshPreparedLinkHrefs } from './navigation.js';
 import { head } from './document.js';
-import { autofocus } from './focus.js';
+import { BOOT_AUTOFOCUS, EARLY_FOCUS, autofocus, bootAutofocus, resumeAutofocus, waitRows } from './focus.js';
 import {
   Owner,
   onEnd,
@@ -53,6 +54,7 @@ export let Adopt = false,
   // The parents whose rows a keyed list adopted: one holding rows past the list's (a page built ahead, opened at a
   // query it was not built at) is no projection of this plan either (`mount`).
   AdoptedLists = new Set();
+let Replaying = false;
 /** Build fresh inside an adopted page (a virtualized list's rows). */
 export function unadopted(f) {
   const a = Adopt;
@@ -74,19 +76,23 @@ export function adoptRow(w, f) {
   const a = Adopt;
   Adopt = true;
   const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
-  let mismatch = false;
+  let mismatch = false,
+    adopted = false;
   try {
-    return f();
+    const out = f();
+    adopted = true;
+    return out;
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
     if (!globalThis.__exactProduction) mismatch = true;
     say(`list: a row built afresh: ${e.message}`);
+    w.textContent = '';
+    w.$n = undefined;
   } finally {
     if (!globalThis.__exactProduction) endStage?.(!mismatch);
     Adopt = a;
+    if (!a && !Replaying) Hooks.adopted?.(adopted);
   }
-  w.textContent = '';
-  w.$n = undefined;
   return unadopted(f);
 }
 /** A `head` (LLP 1048.003 D1): its node, which the kernel keeps in the tree, and its fields, the page's while it is
@@ -351,7 +357,7 @@ export function each(p, list, key, row, pure, _region, sh) {
               last = next ? next.previousSibling : p.lastChild;
             // A served row of anything but one element begins at its own anchor.
             const served = next?.nodeType === 8 ? mark(p) : null;
-            r.s = scope(() => row(p, r.item, r.index, r.k), own);
+            r.s = buildRow(p, r, row, own);
             // A row of one element is that element, as a fresh build keeps it
             // (a region at its top would have put its own anchors beside it).
             const first = last ? last.nextSibling : p.firstChild;
@@ -367,7 +373,7 @@ export function each(p, list, key, row, pure, _region, sh) {
         } else {
           r = { k, item: sig(item), index: sig(i) };
           const frag = fragment(parent);
-          r.s = scope(() => row(frag, r.item, r.index, r.k), own, !!PrepareTasks);
+          r.s = buildRow(frag, r, row, own, !!PrepareTasks);
           if (PrepareTasks) {
             pending.set(k, r);
             const made = r;
@@ -501,41 +507,98 @@ export function each(p, list, key, row, pure, _region, sh) {
 const ADOPT_MS = 16,
   SLICE_MS = 8;
 let AdoptBy = Infinity;
+// `LazyLists`, each list's waiting rows, and `AdoptingLazy`, whether a waiting row is being adopted or built, are the
+// boot's autofocus's (focus.js `waitRows`), kept only where the plan can carry autofocus on a rendered document.
 const Lazy = [],
-  LazyRows = new Map();
+  LazyRows = new Map(),
+  LazyLists = BOOT_AUTOFOCUS ? new Set() : null;
 let LazyAt = 0,
-  LazyTask = null;
+  LazyTask = null,
+  AdoptingLazy = 0;
+let RecordingControls = null;
+export const REPLAY_SITE = 'data-exact-replay';
+/** Collect a replacement's control identities while its row builds. */
+export function recordControlSites(sites, build) {
+  const was = RecordingControls;
+  RecordingControls = sites;
+  try {
+    return build();
+  } finally {
+    RecordingControls = was;
+  }
+}
+function buildRow(p, r, row, own, prepared) {
+  return scope(() => {
+    if (Adopt || RecordingControls || globalThis.__exactRender) Owner.$eachKey = r.k;
+    row(p, r.item, r.index, r.k);
+  }, own, prepared);
+}
+/** The site fixes a control's enclosing arms for this plan. Row keys supply the dynamic part of its identity. */
+export function controlSite(el, site) {
+  if (!globalThis.__exactRender && !RecordingControls) return;
+  const keys = [];
+  for (let s = Owner; s; s = s.up) {
+    if (s.$row) {
+      keys.push(s.$row.wrapper.getAttribute('data-listitemkey'));
+    } else if (s.$eachKey !== undefined) {
+      const [, repeat, kind, value] = /^(?:d(\d+):)?(string|number|boolean):([\s\S]*)$/.exec(s.$eachKey);
+      if (kind === 'string' && !value.isWellFormed()) return;
+      keys.push(servedKeyText(kind === 'string' ? value : kind === 'number' ? Number(value) : value === 'true', Number(repeat ?? 0)));
+    }
+  }
+  if (!keys.length || keys.includes(null)) return;
+  const id = `${site} ${keys.reverse().join(' ')}`;
+  if (RecordingControls) RecordingControls.set(id, RecordingControls.has(id) ? null : el);
+  else el.setAttribute(REPLAY_SITE, id);
+}
 /** Whether a rendered row still waits to be adopted. */
 export const rowsWait = () => LazyRows.size > 0;
+// Each list's waiting set holds its rows in ascending DOM order, so its first live row is its earliest.
+function waitingForAutofocus(el, inside) {
+  if (!LazyLists.size) return false;
+  if (inside) return !!Waiting.at(el);
+  for (const set of LazyLists) {
+    for (const x of set) {
+      const row = x[1].start;
+      if (x[1].s || x[3]?.gone || !row.isConnected) { set.delete(x); LazyRows.delete(row); continue; }
+      if (!el || row === el || (row.compareDocumentPosition(el) & 4)) return true;
+      break;
+    }
+    if (!set.size) LazyLists.delete(set);
+  }
+  return false;
+}
+if (BOOT_AUTOFOCUS) waitRows(waitingForAutofocus, () => Booting || AdoptingLazy > 0);
 // `x`: a waiting row's parent, row, builder, owner and its list's waiting rows.
 function lazy(x) {
   Paint?.wait(x[1].start);
   Lazy.push(x);
   LazyRows.set(x[1].start, x);
   x[4].add(x);
+  if (BOOT_AUTOFOCUS) LazyLists.add(x[4]);
 }
-/** Adopt a waiting row in place, or build it afresh where it is not the plan's projection. The focus the row holds
- * and `nodes`, elements of it that an act is on, are found again in a row built afresh (page-checkpoint.js `keep`):
- * the answer is then each one's element there, or null. */
-function adoptLazy(x, nodes = []) {
+/** Adopt in place. On a rebuild, give the reader the replacement for each proven control. */
+function adoptLazy(x, defer = false) {
   const [p, r, row, own, waiting] = x,
     old = r.start;
   LazyRows.delete(old);
   waiting.delete(x);
   // A row whose list left (its region's arm ended) has nothing to adopt.
-  if (r.s || own?.gone || !old.isConnected) return;
-  const active = document.activeElement;
-  if (old.contains(active)) nodes = [active, ...nodes];
-  // Before adoption writes the plan's attributes over the rendered ones.
-  const kept = nodes.length ? Documents?.keep(old, nodes) : null,
+  if (r.s || own?.gone || !old.isConnected) return false;
+  const keep = Documents?.keep(old),
     save = p.$n,
     a = Adopt;
   p.$n = old;
   Adopt = true;
   const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
-  let mismatch = false;
+  let mismatch = false,
+    adopted = false,
+    restore;
+  if (BOOT_AUTOFOCUS) AdoptingLazy++;
   try {
-    r.s = scope(() => row(p, r.item, r.index, r.k), own);
+    r.s = buildRow(p, r, row, own);
+    adopted = true;
+    return false;
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
     if (!globalThis.__exactProduction) {
@@ -545,7 +608,10 @@ function adoptLazy(x, nodes = []) {
     say(`each: a row built afresh: ${e.message}`);
     Adopt = false;
     const frag = fragment(p);
-    r.s = scope(() => row(frag, r.item, r.index, r.k), own);
+    const build = () => buildRow(frag, r, row, own);
+    const sites = keep && new Map();
+    r.s = keep ? recordControlSites(sites, build) : build();
+    restore = keep?.(frag, sites);
     if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
     else {
       r.start = document.createComment('');
@@ -554,13 +620,18 @@ function adoptLazy(x, nodes = []) {
       frag.append(r.end);
     }
     old.replaceWith(frag);
-    return kept?.(r.start === r.end ? r.start : null) ?? new Map();
   } finally {
+    if (BOOT_AUTOFOCUS) AdoptingLazy--;
     if (!globalThis.__exactProduction && !mismatch) endStage?.(true);
     markRow(r);
     Adopt = a;
     p.$n = save;
+    if (!a && !Replaying) {
+      if (defer && adopted) queueMicrotask(() => Hooks.adopted?.(true));
+      else Hooks.adopted?.(adopted);
+    }
   }
+  return { focus: restore?.() ?? false };
 }
 // A language change adopts every waiting row, whose text is the render's (language-assets.js; a build with languages
 // exports this).
@@ -578,6 +649,7 @@ function lazyDone() {
   LazyRows.clear();
   inflight.n--;
   Documents?.hear(document.getElementById('exact-root'));
+  if (BOOT_AUTOFOCUS) resumeAutofocus();
 }
 // What page-checkpoint.js adopts waiting rows with as the reader reaches them: the row a node is in, its adoption
 // outside a commit, and the check that none waits any more.
@@ -588,10 +660,10 @@ const Waiting = {
       if (x) return x;
     }
   },
-  adopt(x, nodes) {
-    const now = adoptLazy(x, nodes);
+  adopt(x, defer) {
+    const rebuilt = adoptLazy(x, defer);
     Paint?.flush();
-    return now;
+    return rebuilt;
   },
   done: lazyDone,
 };
@@ -602,9 +674,9 @@ export function adoptDropTarget(path) {
   for (const node of path) {
     const row = node.nodeType === 1 && LazyRows.get(node);
     if (!row) continue;
-    const afresh = Waiting.adopt(row);
+    const rebuilt = Waiting.adopt(row, true);
     Waiting.done();
-    return afresh !== undefined;
+    return !!rebuilt;
   }
   return false;
 }
@@ -620,8 +692,10 @@ function slice() {
     AdoptBy = Infinity;
   }
   Paint?.flush();
-  if (LazyAt < Lazy.length) LazyTask = post(slice);
-  else lazyDone();
+  if (LazyAt < Lazy.length) {
+    if (BOOT_AUTOFOCUS) resumeAutofocus();
+    LazyTask = post(slice);
+  } else lazyDone();
 }
 const post = f =>
   globalThis.scheduler?.postTask ? scheduler.postTask(f, { priority: 'user-visible' }) : setTimeout(f);
@@ -670,6 +744,10 @@ export function mount(f) {
     }
   }
   let built = false;
+  if (EARLY_FOCUS) checkpoint();
+  // The reader's acts are taken before the boot changes the document: emptying it blurs its focused field, which is no
+  // act of the reader's.
+  const replay = Documents?.early(Waiting, root);
   // A document whose page links no reader (page-checkpoint.js: its plan renders none) is built afresh, as one
   // rendered at another location or without its named answers.
   if (checkpoint().afresh || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
@@ -678,7 +756,6 @@ export function mount(f) {
   // Elapsed time continues from where a render's clock stopped.
   start = clock.start = performance.now() - clock.now;
   const adopting = Adopt;
-  const replay = Documents?.early(Waiting);
   AdoptBy = performance.now() + ADOPT_MS;
   Booting = true;
   const bootCause = Origin.current ?? Origin.cause();
@@ -712,8 +789,10 @@ export function mount(f) {
   if (!built || booted === false) {
     Lazy.length = LazyAt = 0;
     LazyRows.clear();
+    if (BOOT_AUTOFOCUS) LazyLists.clear();
   }
   Adopted = adopting && built && booted !== false;
+  if (!Adopted) Hooks.adopted?.(false);
   if (!globalThis.__exactProduction) endStage?.(Adopted);
   if (!built && adopting) {
     // The document isn't this plan's projection: build afresh (and say so).
@@ -733,13 +812,13 @@ export function mount(f) {
   // shows.
   Booting = false;
   if (!built || booted === false) {
+    if (EARLY_FOCUS) replay?.(null);
     root.textContent = '';
     throw new Error(`boot refused ${Why}`);
   }
   // the runner's journal line (LLP 1012 logs)
   say(`boot: ${root.getElementsByTagName('*').length} nodes, epoch ${clock.epoch}`);
   if (Adopted) say('adopted the document');
-  autofocus(root); // the document's autofocus (LLP 1035.000 D9), then each commit's mounts (`commit`, focus.js)
   // Rows waiting are in flight, for the agent's `clock settle`.
   if (Lazy.length) {
     inflight.n++;
@@ -747,7 +826,23 @@ export function mount(f) {
     LazyTask = post(slice);
   }
   root.dataset.bootMs = String(Math.round(performance.now()));
-  replay?.();
+  // The document's autofocus (LLP 1035.000 D9), then each commit's mounts (`commit`, focus.js). A rendered page offers
+  // it once the rows the reader reached are adopted and before the reader's early acts replay (page-checkpoint.js).
+  // Replay pre-activation input before reconciling resting hover, including lazy rows adopted during replay,
+  // so a later pointer move cannot run a hover handler that removes an earlier click's target.
+  let replayed = false;
+  Replaying = true;
+  try {
+    if (BOOT_AUTOFOCUS && replay) replay(bootAutofocus, Adopted);
+    else {
+      autofocus(root);
+      replay?.();
+    }
+    replayed = true;
+  } finally {
+    Replaying = false;
+    if (Adopted) Hooks.adopted?.(replayed);
+  }
 }
 /** The page's checkpoint (LLP 1048.000 D6; page-checkpoint.js `read`), read once: none on a page whose plan renders no
  * document, which links no reader. */

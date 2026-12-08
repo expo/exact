@@ -54,11 +54,11 @@ extension NavigationHost {
         let shown = primaryRoutes.filter { $0.viewIfLoaded?.window != nil && presenter.views[$0.node.id] === $0.node }
         let routes = shown.map { c in
             let parent = logicalParent(of: c.node) ?? root
-            let frame = parent.container.convert(presenter.owners.placed(c.node.id, laid: c.node.frame), to: root)
-            let within = frame.intersection(parent.convert(parent.bounds, to: root))
+            let frame = parent.container.convert(presenter.owners.placed(c.node.id, laid: c.node.placedFrame), to: root)
+            let within = frame.intersection(parent.convert(parent.laidOutBox, to: root))
             return within.isEmpty ? frame : within
         }.filter { !$0.isEmpty }
-        let drawn = shown.map { $0.node.convert(presenter.owners.placed($0.node.id, laid: $0.node.bounds), to: root) }.filter { !$0.isEmpty }
+        let drawn = shown.map { $0.node.convert(presenter.owners.placed($0.node.id, laid: $0.node.laidOutBox), to: root) }.filter { !$0.isEmpty }
         var owned = Set(tabPanels + (tablistAppearanceNone ? [] : [adoptedTablist].compactMap { $0 }))
         if let footer = sidebarFooter() { owned.insert(footer.id) }
         #if os(iOS)
@@ -154,7 +154,7 @@ extension NavigationHost {
     /// it is (LLP 1123 D1).
     func unsafeEdges(of node: NodeView) -> HostCover.Edges? {
         guard wantsWholeView, presenter.viewportFit != "cover", let view = presenter.session?.view, view.window != nil else { return nil }
-        let rect = node.convert(node.bounds, to: view).intersection(view.bounds)
+        let rect = node.convert(node.laidOutBox, to: view).intersection(view.bounds)
         guard !rect.isNull, !rect.isEmpty else { return nil }
         let safe = view.bounds.inset(by: view.safeAreaInsets)
         let edges = HostCover.Edges(top: max(0, min(rect.height, safe.minY - rect.minY)), right: max(0, min(rect.width, rect.maxX - safe.maxX)),
@@ -188,11 +188,10 @@ extension NavigationHost {
     /// Whether the scroller rests at its top under the bar as UIKit lays it out now: nothing moving it (the reader, a
     /// deceleration, an animation) and no refresh holding it open.
     static func restsAtTop(_ sv: UIScrollView) -> Bool {
-        guard !sv.isTracking, !sv.isDragging, !sv.isDecelerating else { return false }
+        guard !sv.scrollsItself else { return false }
         #if os(iOS)
         if sv.refreshControl?.isRefreshing == true { return false }
         #endif
-        if #available(iOS 17.4, tvOS 17.4, *), sv.isScrollAnimating { return false }
         return abs(sv.contentOffset.y + sv.adjustedContentInset.top) < 0.5
     }
 
@@ -274,6 +273,7 @@ extension NavigationHost {
         var changes: [(UInt32, HostCover?)] = []
         var wanted: [UInt32: HostCover] = [:]
         if let hiddenSidebarFooter { wanted[hiddenSidebarFooter.id] = .whole }
+        for id in syncRowDisclosures().ids { wanted[id] = .whole }
         #if os(iOS)
         wanted.merge(dialogBarCovers) { a, _ in a }
         #endif
@@ -566,10 +566,11 @@ extension RouteController {
     /// the next turn, after UIKit's layout, as a title that turns large
     /// again in place is (`restAtTop`).
     func reopenTitle() {
-        guard collapseScroll != nil, let host, let sv = host.contentScrollView(of: self), !sv.isTracking, !sv.isDecelerating,
+        guard collapseScroll != nil, let host, let sv = host.contentScrollView(of: self), !sv.scrollsItself,
               sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
         DispatchQueue.main.async { [weak self, weak sv] in
-            guard let self, let sv, let host = self.host, sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+            guard let self, let sv, let host = self.host, !sv.scrollsItself,
+                  sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
             host.restAtTop(sv, in: self)
         }
     }

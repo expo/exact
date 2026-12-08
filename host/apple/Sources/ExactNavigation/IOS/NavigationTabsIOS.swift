@@ -74,9 +74,11 @@ extension NavigationHost {
         primaryStacks.compactMap { $0 as? UINavigationController } + presentedNavigations
     }
 
+    /// Whether Exact's tab bar stands for the root tabs, whichever chrome draws them.
+    var tabBarHoldsTabs: Bool { tabController != nil && tabOwner === tabController && !tablistAppearanceNone }
     /// Whether Exact's tab bar shows: not under the agent's own chrome,
     /// which sees the authored tablist (LLP 1021 D4's one presentation).
-    package var tabBarShows: Bool { tabController != nil && tabOwner === tabController && !ExactEnv.authoredChrome && !tablistAppearanceNone }
+    package var tabBarShows: Bool { tabBarHoldsTabs && !ExactEnv.authoredChrome }
     /// Whether the app's own `tabContainer` hatch owns the tabs (neither Exact's
     /// `UITabBarController` nor its drawn container for >5 `appearance="none"` tabs).
     var hasAppTabContainer: Bool { tabController == nil && tabOwner != nil && !(tabOwner is DrawnTabContainer) }
@@ -944,8 +946,11 @@ extension NavigationHost {
         // with it, which UIKit's animation carries to its end (iOS 27.1): it goes on to the top under the bar as it is
         // then, wherever it landed, unless a finger holds the list (a drag that took it dropped this)
         node?.afterScrollAnimation = { [weak sv] in
-            guard let sv, !sv.isTracking, abs(sv.contentOffset.y + sv.adjustedContentInset.top) > 0.5 else { return nil }
-            return PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
+            // Inside `scrollViewDidEndScrollingAnimation`, `isScrollAnimating` is still true for the finishing animation; check user/zoom motion here (`ScrollEndIOS` checks `scrollsItself` on the next turn)
+            guard let sv, !sv.isTracking, !sv.isDragging, !sv.isDecelerating, !sv.isZooming, !sv.isZoomBouncing,
+                  abs(sv.contentOffset.y + sv.adjustedContentInset.top) > 0.5 else { return nil }
+            let target = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
+            return PixelGrid.same(sv.contentOffset, target, in: sv) ? nil : target
         }
     }
 
@@ -964,14 +969,17 @@ extension NavigationHost {
         let start = sv.contentOffset
         NodeView.probingScroll = true
         defer { NodeView.probingScroll = false }
-        restAtTop(sv, in: c)
-        let top = sv.contentOffset.y
-        UIView.performWithoutAnimation {
-            sv.contentOffset = start
-            nav.navigationBar.setNeedsLayout()
-            nav.view.setNeedsLayout()
-            nav.navigationBar.layoutIfNeeded()
-            nav.view.layoutIfNeeded()
+        var top = start.y
+        SafeAreaSteps.stepping {
+            restAtTop(sv, in: c)
+            top = sv.contentOffset.y
+            UIView.performWithoutAnimation {
+                ScrollView.writingOffset { sv.contentOffset = start }
+                nav.navigationBar.setNeedsLayout()
+                nav.view.setNeedsLayout()
+                nav.navigationBar.layoutIfNeeded()
+                nav.view.layoutIfNeeded()
+            }
         }
         return top
     }
@@ -986,7 +994,9 @@ extension NavigationHost {
     /// pulled past its top and put at rest there, unanimated, and no frame
     /// shows the pull.
     func restAtTop(_ sv: UIScrollView, in c: RouteController) {
-        sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+        ScrollView.writingOffset {
+            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+        }
         // tvOS has no large titles.
         #if !os(tvOS)
         guard c.navigationItem.barOpensAtTop, c.viewIfLoaded?.window != nil,
@@ -997,7 +1007,9 @@ extension NavigationHost {
             // UIKit grows the inset by what the pull opened of it.
             for _ in 0..<4 {
                 let top = sv.adjustedContentInset.top
-                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -top - nav.navigationBar.frame.height), in: sv, clamped: false)
+                ScrollView.writingOffset {
+                    sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -top - nav.navigationBar.frame.height), in: sv, clamped: false)
+                }
                 // UIKit 26 can defer the bar's layout after an unanimated pull.
                 nav.navigationBar.setNeedsLayout()
                 nav.view.setNeedsLayout()
@@ -1005,7 +1017,9 @@ extension NavigationHost {
                 nav.view.layoutIfNeeded()
                 if sv.adjustedContentInset.top <= top + 0.5 { break }
             }
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+            ScrollView.writingOffset {
+                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv, clamped: false)
+            }
         }
         #endif
     }
@@ -1027,6 +1041,7 @@ extension NavigationHost {
         tablistOwed = nil
         tablistHidBar = false
         for columns in tabSplits.values {
+            columns.empty.releasePlaceholder()
             release(columns.list)
             release(columns.detail)
         }
@@ -1082,8 +1097,10 @@ extension NavigationHost {
         }
         presenter.modalHost.inheritFromAncestors()
         followAuthoredTablist()
+        notePlaceholderBatch(batch)
+        if syncRowDisclosures().changed { reportCovers() }
         #if os(iOS)
-        barHosted.refreshNames()
+        barHosted.refreshNames(rowsOnly: rowsOnly)
         // A batch that projects nothing (a scroller's rows, a pane given back) can change the accessory's authored
         // ancestors or free a named element another host held, and no picture drawn for a batch outlives it: while
         // an accessory is claimed or named, unless the covers already owe a pass, one runs once the batch ends

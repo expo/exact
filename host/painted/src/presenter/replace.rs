@@ -26,7 +26,7 @@ impl<D: DataSource> Presenter<D> {
             zooms,
             page,
             focus_reveal,
-            focus_out,
+            focus_state,
             type_ahead,
             autofocus_from,
             disabled_blur,
@@ -68,7 +68,7 @@ impl<D: DataSource> Presenter<D> {
             field_change_tasks,
             bars,
             stage,
-            frame_absence_said,
+            frames,
             // The tree's, made anew by the calls below.
             surfaces: _,
             brush: _,
@@ -140,7 +140,6 @@ impl<D: DataSource> Presenter<D> {
             reader_drew_after_paint: _,
             viewport: _,
             compat: _,
-            window_active: _,
             clipboard: _,
             url_opener: _,
             file_viewer: _,
@@ -159,6 +158,8 @@ impl<D: DataSource> Presenter<D> {
             pointer_buttons: _,
             scheme: _,
             device: _,
+            #[cfg(any(target_os = "android", test))]
+                fine_pointer: _,
             text_scale: _,
             pointer_kind: _,
             slop: _,
@@ -195,7 +196,7 @@ impl<D: DataSource> Presenter<D> {
         *zooms = zoom::Zooms::kept(zooms);
         *page = (0.0, 0.0);
         *focus_reveal = None;
-        focus_out.clear();
+        *focus_state = Default::default();
         *type_ahead = Default::default();
         *autofocus_from = None;
         disabled_blur.clear();
@@ -253,7 +254,7 @@ impl<D: DataSource> Presenter<D> {
         // Sheets, a crossing and a preview are the old tree's routes.
         *stage = Default::default();
         // The new runner's journal does not have the line.
-        *frame_absence_said = false;
+        frames.replaced();
         self.read_ranges();
         self.give_clock();
         self.modules_replaced();
@@ -276,5 +277,18 @@ impl<D: DataSource> Presenter<D> {
         self.hosts += 1;
         self.host.runner_mut().set_console(console_line);
         self.measure();
+    }
+}
+
+impl<D: DataSource> Presenter<D> {
+    /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
+    /// a `delivery` resource is answered again, and the picture follows.
+    pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
+        crate::executor::configure_user_agent_from_compat(json);
+        self.compat = json.to_string();
+        self.measure();
+        let e = self.host.set_delivery_from_compat(json);
+        let after = self.after_commit();
+        e.or(after)
     }
 }

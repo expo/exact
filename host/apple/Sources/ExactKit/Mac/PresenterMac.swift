@@ -93,12 +93,12 @@ package final class Presenter {
         refreshVisibleText()
     }
     /// Scroll containers: the only views with a position to keep across a batch.
-    var scrollers: Set<UInt32> = []
+    var scrollers: Set<UInt32> = [], webNodes: Set<UInt32> = []
     /// Nodes carrying drag, sticky, flight, animation, table, block, SVG or canvas state.
     var subsystemTracked: Set<UInt32> = []
     let glassGroups = GlassGroups()
     /// Views with an authored offset waiting for their frames.
-    var pendingScrolls: Set<UInt32> = []
+    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []
     var oneAxisClips: Set<ObjectIdentifier> = []
     /// Scrollers that may owe a re-snap (`settleOwedSnaps`).
     var snapOwed: Set<UInt32> = []
@@ -448,10 +448,9 @@ package final class Presenter {
             // Elastic overscroll past either end returns to the edge it left:
             // neither the bounce nor the frame that lands back on the edge
             // is travel for the fill to lead.
-            if let document = scroll.documentView {
-                let insets = scroll.contentInsets
-                let first = horizontal ? -insets.left : -insets.top
-                let last = max(first, (horizontal ? document.frame.width + insets.right : document.frame.height + insets.bottom) - length)
+            if scroll.documentView != nil {
+                let r = scroll.scrollRange
+                let first = horizontal ? r.minX : r.minY, last = horizontal ? r.maxX : r.maxY
                 if at < first - 0.5 || at > last + 0.5 || travel.top < first - 0.5 || travel.top > last + 0.5 {
                     listTravel[id] = ListTravel(top: at, time: now)
                     continue
@@ -498,7 +497,7 @@ package final class Presenter {
 
     /// A scroll container moved. Nothing here may take long: AppKit is inside
     /// its scroll synchronizer, and the scrolling thread is waiting on it.
-    func scrolled() {
+    func scrolled(id: UInt32? = nil) {
         ImageLink.pixelated?.refresh(in: self)
         ImageLink.animated?.poke()
         followPointerAfterScroll()
@@ -512,7 +511,11 @@ package final class Presenter {
         // Most ticks move inside the band the mounted rows already cover: then
         // there is nothing to report, and nothing here reads or writes the
         // scroll view again until AppKit next calls in.
-        sampleListTravel()
+        if let id {
+            if listViews[id] != nil, !collections.owns(id) { sampleListTravel(only: id) }
+        } else {
+            sampleListTravel()
+        }
         leaves?.scrolled()
         // Only what is already on screen without paint; the rest is pumped.
         textPending = refreshVisibleText(limit: 0) || textPending
@@ -700,8 +703,9 @@ package final class Presenter {
             // What overflows a root that does not clip is the document's (`content`).
             let v = r as? NodeView, extent = v.flatMap { $0.scroll == nil && !$0.overflowClips && !$0.isHidden ? $0.content : nil }
             let reach = extent.flatMap { _ in v?.documentOverflow(in: root) } ?? .zero
-            size.width = max(size.width, r.frame.maxX, reach.maxX)
-            size.height = max(size.height, r.frame.maxY, reach.maxY)
+            let placed = v?.placedFrame ?? r.frame
+            size.width = max(size.width, placed.maxX, reach.maxX)
+            size.height = max(size.height, placed.maxY, reach.maxY)
         }
         if root.frame.size != size { root.frame = NSRect(origin: .zero, size: size) }
         // The document just changed size; whether the page can scroll — and
@@ -818,11 +822,13 @@ package final class Presenter {
         // A view made later may have this one's identifier: its `autofocus` is its own to offer.
         if let view = views[id] { autofocusProcessed.remove(ObjectIdentifier(view)) }
         let gone = views.removeValue(forKey: id)
+        if let gone { ScrollportBars.forget(gone, in: self) }
         ownerTerms.forget(id)
         if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id) }
         // Only a scroller reports what covers it.
         if scrollers.remove(id) != nil || gone?.scroll != nil { covers.report("scroller-\(id)", [:]) }
-        pendingScrolls.remove(id)
+        webNodes.remove(id)
+        pendingScrolls.remove(id); scrollFitOwed.remove(id)
         listViews.removeValue(forKey: id)
         listTravel.removeValue(forKey: id)
         listFillCosts.removeValue(forKey: id)
@@ -857,19 +863,17 @@ package final class Presenter {
     var nativeClick: NSEvent?
     /// Where a synthetic agent inline tap landed in the window when no `NSEvent` exists.
     var pressWindowPoint: CGPoint?
-    /// Where that click was in the viewport, its `MouseEvent`'s `clientX`/`clientY`
-    /// (LLP 1021 D2); none for a key's or VoiceOver's press, which DOM puts at 0, 0.
-    var pressPoint: CGPoint? {
-        if let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) {
-            return client(NodeView.point(click, in: viewport.window))
-        }
-        return pressWindowPoint.map(client)
-    }
+    /// Explicit press input (checkbox/switch clicks or painted `NSMenu` rows); takes precedence over `activeClick`.
+    var pressGivenInput: PressInput?
+    private var activeClick: NSEvent? { (pressClick ?? nativeClick).flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0 : nil } }
+    /// Click point in the viewport (`MouseEvent.clientX`/`clientY`, LLP 1021 D2); none for eventless presses.
+    var pressPoint: CGPoint? { activeClick.map { client(NodeView.point($0, in: viewport.window)) } ?? pressWindowPoint.map(client) }
+    /// Click count and device (`MouseEvent.detail`/`pointerType`); none for eventless presses.
+    var pressInput: PressInput? { pressGivenInput ?? activeClick.map(NodeView.pressInput(of:)) ?? (pressWindowPoint == nil ? nil : PressInput(detail: 1, pointerType: "mouse")) }
     /// The row of the split's list the press being sent is (`press`), which its batch carries (`Batch.splitPress`).
     var pressSplitRow: (row: UInt32, list: UInt32)?
-    /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`).
-    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, at: CGPoint? = nil, splitList: UInt32? = nil) {
-        pressHeld = held; pressWindowPoint = at; defer { pressHeld = ""; pressWindowPoint = nil } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
+    /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`); `outsideModal`: an app-wide menu item's (`ShortcutsMac.enabled`).
+    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil, splitList: UInt32? = nil) {
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
               fromNativeMenu || (segments.shown(node) ?? sidebar.shows(node) ?? dataTables.shows(node) ?? !node.isHiddenOrHasHiddenAncestor) || toolbar.contains(node) else { return }
         fieldSelections.flush(); commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)
@@ -886,8 +890,8 @@ package final class Presenter {
             return
         }
         // A link takes its press, whether it is followed, follows nothing or invokes: no `press` above it hears
-        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, click: click ?? pressClick) } }
-        else if (command == nil && popover == nil) || node.handlers.contains("press") { pressClick = click ?? pressClick; onPress?(id); pressClick = nil }
+        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, held: held, click: click, nativeClick: nativeClick, at: at, input: input) } }
+        else if (command == nil && popover == nil) || node.handlers.contains("press") { dispatchPress(id, held: held, click: click, nativeClick: nativeClick, at: at, input: input) }
         guard views[node.id] === node else { return }
         guard node !== menus.invocationOwner else { return }
         dialogs.command(node, fromNativeMenu: fromNativeMenu, bubbled: bubbled)?()
@@ -1237,7 +1241,7 @@ package final class Presenter {
                 if let v = views[id] {
                     v.content = CGSize(width: op.w, height: op.h)
                     v.contentOrigin = CGPoint(x: op.x, y: op.y)
-                    v.fitScroll()
+                    if isApplying { scrollFitOwed.insert(id) } else { v.fitScroll() }
                 }
             case .present:
                 guard let v = views[id] ?? leaving[id]?.view else { continue }
@@ -1269,6 +1273,13 @@ package final class Presenter {
         navigation.sync(batch, reparented: stage.map { reparented.subtracting($0.tops.keys) } ?? reparented)
         sidebar.sync(batch)
         if !pendingTips.isEmpty { settleTips() }
+        // The page's canvas colour is the first root's background — what
+        // shows beyond a document shorter than the viewport, as a browser
+        // paints the root element's background over the whole canvas.
+        // Unset, the platform's window background (LLP 1115 D2).
+        paintCanvas(canvasColor())
+        insetScrollersFromChrome()
+        ownerTerms.writeScrollers(geometryChanged: structureChanged || stage != nil || batch.ops.contains { $0.op == .frame || $0.op == .present })
         if !keepFit || !viewport.hasCurrentDocumentFit {
             if !batch.ops.isEmpty || batch.rootTabs != nil || batch.routeInspectors != nil || batch.controls || batch.layoutProvisional || stage != nil {
                 textViewportIndex = nil
@@ -1277,13 +1288,6 @@ package final class Presenter {
         } else if batch.ops.contains(where: { $0.property != "opacity" && selection.mayMoveParagraph($0.id) }) {
             textViewportIndex = nil
         }
-        // The page's canvas colour is the first root's background — what
-        // shows beyond a document shorter than the viewport, as a browser
-        // paints the root element's background over the whole canvas.
-        // Unset, the platform's window background (LLP 1115 D2).
-        paintCanvas(canvasColor())
-        insetScrollersFromChrome()
-        ownerTerms.writeScrollers(geometryChanged: structureChanged || stage != nil || batch.ops.contains { $0.op == .frame })
         let first = root.subviews.first as? NodeView
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }

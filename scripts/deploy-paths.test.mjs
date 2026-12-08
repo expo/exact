@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { DirectoryOrigin, sha256 } from './origin.mjs';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep, toNamespacedPath } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,7 +17,7 @@ import * as asyncLane from './async.mjs';
 import { gameAppleLeg } from './affected.mjs';
 import { pinned } from './test-workspace.mjs';
 import { packageSpecifier } from './exact.mjs';
-import { pathFrom } from './paths.mjs';
+import { pathFrom, useShellCheckout } from './paths.mjs';
 const {changedPaths, failures, owners, retainSkippedFailures} = asyncLane;
 
 beforeAll(() => {
@@ -143,6 +143,7 @@ test('web deploys copy completed receipts and generated entries from a stable ca
       const build=JSON.parse(readFileSync('fixture.json')), out=process.env.EXACT_BAKE_OUTPUT;
       const stem='web-${target}';
       appendFileSync('outputs',out+'\\n');
+      appendFileSync('flags',process.argv.slice(2).join(' ')+'\\n');
       mkdirSync(resolve(out,stem+'.entries/plans'),{recursive:true});
       for(const [suffix,bytes] of [['.json',JSON.stringify(build.compat)],['.artifacts.json',JSON.stringify(build.graph)],['.plan','web plan'],['.build.json',JSON.stringify(build)],['.entries/plans/widget.plan','widget plan']]) writeFileSync(resolve(out,stem+suffix),bytes);
       mkdirSync(process.env.EXACT_WEB_DIST,{recursive:true});
@@ -155,8 +156,14 @@ test('web deploys copy completed receipts and generated entries from a stable ca
       expect(readFileSync(output+'.entries/plans/widget.plan')).toEqual(entry);
       expect(readdirSync(join(dir,run,'bake')).every(name=>name.startsWith(`web-${target}`))).toBe(true);
     }
+    const gameApp = { ...app, manifest: { ...app.manifest, game: {} } };
+    bake(gameApp, join(dir, 'game-web'), dir, dir, { wantOrigin: true });
+    bake(gameApp, join(dir, 'game-native'), dir, dir, { wantOrigin: false });
+    expect(readFileSync(join(dir, 'flags'), 'utf8').trim().split('\n')).toEqual([
+      'receipts-web --bake', 'receipts-web --bake', 'receipts-web --wasm', 'receipts-web --bake',
+    ]);
     expect(readFileSync(interrupted,'utf8')).toBe('{"version":');
-    expect(readFileSync(join(dir,'outputs'),'utf8').trim().split('\n')).toEqual([cache,cache]);
+    expect(readFileSync(join(dir,'outputs'),'utf8').trim().split('\n')).toEqual([cache,cache,cache,cache]);
     writeFileSync(join(cache,`web-${target}.entries/plans/widget.plan`),'incomplete entry');
     expect(()=>copyBake(app,join(dir,'corrupt'),build,cache)).toThrow('not the file');
     expect(existsSync(join(dir,'corrupt/bake',`web-${target}.build.json`))).toBe(false);
@@ -215,7 +222,7 @@ test('the Swappable executor rename moves the cohort and refuses the old executo
       graph: { version: 1, artifacts: [{ name: 'app.plan', sha256: bundle.plan.sha256, bytes: bundle.plan.bytes.length }] },
       binary: { sha256: '0'.repeat(64) } };
     previous.compat.inputs = { app: app.id, platform: 'linux', store: { L: 'A', acceptedKinds: ['plan', 'assets', 'wasm'] },
-      executors: ['native', 'wasmtime'], keys: { test: key } };
+      executors: ['native', 'wasmtime'], trust: 'production', keys: { test: key } };
     previous.graph.sources = { count: { params: [], result: 'Int' } };
     previous.graph.artifacts[0].requires = { sources: previous.graph.sources, executors: previous.compat.inputs.executors };
     const compatibilityId = inputs => createHash('sha256').update('exact2 compatibility id v1\n')
@@ -750,6 +757,7 @@ test('a deploy snapshot omits the app\'s generated workspace and Exact\'s run re
   commit(dir);
   commit(exact);
   const appOutputs = ['.exact/shells/Cargo.toml', '.exact/shells/.stamp.json', '.exact/shells/src/lib.rs',
+    '.exact/shells.use.lock', '.exact/shells.refresh.lock',
     '.exact/gpu/Cargo.toml', '.exact/package-gpu/sky/Cargo.toml', '.exact/commands.jsonl', '.exact/runs.jsonl',
     '.exact/verify/a.png', '.exact/warnings-web.txt', '.exact/ios-build.log', '.exact/web-js-loop.json.lock',
     '.exact/typescript-inputs.json', 'app.contract.d.ts'];
@@ -990,6 +998,10 @@ test('an external app installs its captured lockfile and keeps SDK mounts frozen
     expect(snapshot.dirty).toBe(false);
     write('exact/snapback4/ts/driver.ts', 'export const driver = "edited after capture";');
     const captured = materializeSnapshot(snapshot, join(root, 'run'), app);
+    const checkoutLink = join(captured.app.dir, '.exact/checkout');
+    expect(isAbsolute(readlinkSync(checkoutLink))).toBe(false);
+    const release = useShellCheckout(captured.app.dir, captured.exactRoot);
+    release();
     for (const name of ['two', 'game', 'launcher'])
       expect(realpathSync(join(captured.app.dir, name, '.exact/checkout'))).toBe(captured.exactRoot);
     const library = join(captured.app.dir, 'node_modules/@fixture/ui/index.contract');
@@ -1161,9 +1173,9 @@ test('file dependencies reject actual native roots and retain relocatable refere
   const file = put('library/package.json', '{}');
   expect(unrelocatableContractDependency(`file:${dirname(file)}`)).toBe(true);
   expect(unrelocatableContractDependency(pathToFileURL(dirname(file)).href)).toBe(true);
-  for (const spec of ['file:../library', 'file:./library', 'file:library', 'workspace:*', '^1.0.0', null])
+  for (const spec of ['file:../library', 'file:./library', 'file:library', '../library', './library', 'bundles/library-1.0.0.tgz', 'https://example.com/library.tgz', 'workspace:*', '^1.0.0', '~1.0.0', null])
     expect(unrelocatableContractDependency(spec)).toBe(false);
-  for (const spec of ['file:/absolute', 'file://server/share/library', 'link:../library', 'link:library'])
+  for (const spec of ['file:/absolute', 'file://server/share/library', '/absolute', '/absolute/library.tgz', '~/library', '~/library.tgz', 'file:~/library', 'link:../library', 'link:library'])
     expect(unrelocatableContractDependency(spec)).toBe(true);
 });
 

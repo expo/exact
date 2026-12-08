@@ -317,6 +317,8 @@ public final class ExactSession {
     public var generation: Int { runtime.completionLease.generation }
     let storeRefresh = SessionStoreRefresh()
     public internal(set) var windowState = [String: String]()
+    /// Whether the plan keeps `persist window` state, even while every value rests unstored (LLP 1018 D2).
+    public internal(set) var keepsWindowState = false
     public var windowStateDidChange: (() -> Void)?
     var activatedGeneration: Int?
     /// The generation whose deferred data has activated (or failed to): the
@@ -757,7 +759,7 @@ public final class ExactSession {
         }
         presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.closeEvent(id, now: now())) } }
         presenter.onCancel = { [unowned self] id in applyInput(runtime.cancel(id, now: now()), at: id) }
-        presenter.onPress = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, splitRow: pressSplitRow, now: now()), at: id) } }
+        presenter.onPress = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, input: presenter.pressInput, splitRow: pressSplitRow, now: now()), at: id) } }
         // A text field's `input` and `change` carry the selection the edit
         // left, its `select` the one the person or a script made (x2apps
         // codeedit #2, `FieldSelections`).
@@ -920,6 +922,7 @@ public final class ExactSession {
         }
         if !ApplyProfile.on { ApplyProfile.begin() }; ApplyProfile.add("runner", since: started)
         apply(batch); applyParts = ApplyProfile.end()
+        if batch.error == nil { finishWindowState(batch) }
         treeIsIn()
         if batch.error == nil { tellTime(); refuseUnheardLaunch(); ExactLaunch.shared.treeApplied(self, path: "baked") }
         // A fresh runner must receive the view's current viewport and insets.
@@ -1022,6 +1025,7 @@ public final class ExactSession {
         appFileRoots = AppFiles.learn(runtime)
         resetActivationForReplacement()
         apply(batch)
+        finishWindowState(batch)
         reloadAssets(assetChanges)
         treeIsIn()
         tellTime()

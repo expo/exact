@@ -20,6 +20,9 @@ impl<D: DataSource> Presenter<D> {
     /// refused mapping, a window without the focus): its contact and every
     /// button, none of which is down any more.
     pub fn pointer_lost(&mut self, now_ms: f64) -> Result<(), String> {
+        // A press a frame's guest holds ends too.
+        #[cfg(target_os = "linux")]
+        self.web_pointer_lost();
         self.pressed = 0;
         self.pointers.cancelled = 0;
         let result = self.pointer_abandoned(now_ms);
@@ -39,6 +42,7 @@ impl<D: DataSource> Presenter<D> {
     /// pointercancel before a pan that began releases at rest. The
     /// button may still be down: its release is the shell's to say.
     pub fn pointer_cancel(&mut self, now_ms: f64) -> Result<(), String> {
+        self.advance_overdue(now_ms);
         self.brush.ripples.input(now_ms);
         self.stage_cancel(now_ms);
         self.overlay_pointer_cancel();
@@ -85,7 +89,7 @@ impl<D: DataSource> Presenter<D> {
             .map(|contact| contact.position)
             .or_else(|| self.agent_contact.position());
         let mut result = self
-            .pointer_lifted_by(at, None, now_ms)
+            .defer_role_recovery(|p| p.pointer_lifted_by(at, None, now_ms))
             .0
             .map_or(Ok(()), Err);
         let Some(contact) = contact else {

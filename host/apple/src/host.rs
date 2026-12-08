@@ -140,6 +140,8 @@ use layout::{published_content_box, scroll_overflow::content_extent};
 mod reach;
 #[path = "resize.rs"]
 mod resize;
+#[path = "restate.rs"]
+mod restate;
 #[path = "scale.rs"]
 mod scale;
 #[path = "share_in.rs"]
@@ -578,12 +580,8 @@ impl<D: DataSource> Host<D> {
             None => None,
         };
         let carried = entry_props.as_ref().or(carried);
-        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5).
-        if exact_runner::uses::runs_document_scroll_by(&plan) {
-            return Err(HostError::Unsupported(
-                "`scrollBy(x, y)` is unavailable on Apple hosts",
-            ));
-        }
+        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5; LLP 1069.011.001 D8).
+        crate::link::check_supported(&plan)?;
         if let Some(names) = crate::link::missing(&plan, crate::link::linked()) {
             return Err(HostError::Unlinked(names));
         }
@@ -626,15 +624,13 @@ impl<D: DataSource> Host<D> {
         } else {
             exact_runner::page::Platform::Ios
         };
+        // The boot sends the window archive, empty or not, exactly when the plan
+        // declares `persist window`: its absence tells Swift that the window keeps
+        // no state (`finishWindowState`, LLP 1018 D2).
         let window_state_changed = plan
             .slots
             .iter()
-            .any(|row| row.persist == exact_plan::PersistScope::Window)
-            || carried.is_some_and(|c| {
-                c.store
-                    .iter()
-                    .any(|(k, _)| k.starts_with(exact_runner::Store::WINDOW_STATE))
-            });
+            .any(|row| row.persist == exact_plan::PersistScope::Window);
         let runner = platform.boot(|| {
             Runner::boot_with_delivery_linked(
                 links.runner,

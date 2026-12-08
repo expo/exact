@@ -70,8 +70,6 @@ pub enum HostError {
     RuntimeIdExhausted,
     /// The plan uses these capabilities, which this artifact doesn't link (LLP 1047 D6).
     Unlinked(String),
-    /// The plan runs a command this host does not support (LLP 1010 §6.5).
-    Unsupported(&'static str),
 }
 
 impl std::fmt::Display for HostError {
@@ -759,6 +757,24 @@ impl<D: DataSource> Host<D> {
         self.told(answer, "changed")
     }
 
+    /// A peer tab changed `localStorage`, or with `window` another frame of
+    /// this tab changed `sessionStorage` (LLP 1018 D2, LLP 1126.001 WP12),
+    /// the `storage` event naming `named` (`None`: the area was cleared).
+    pub fn store_changed(
+        &mut self,
+        snapshot: Vec<(String, Vec<u8>)>,
+        window: bool,
+        named: Option<&str>,
+    ) -> String {
+        let scope = if window {
+            exact_plan::PersistScope::Window
+        } else {
+            exact_plan::PersistScope::App
+        };
+        let answer = self.runner.store_changed(snapshot, scope, named);
+        self.told(answer, "store changed")
+    }
+
     /// The viewer's locale and zone, beside the date.
     pub fn set_place(
         &mut self,
@@ -830,7 +846,15 @@ impl<D: DataSource> Host<D> {
         block: &str,
         inline: &str,
     ) -> String {
-        match self.runner.scroll_into_view_at(view, key, block, inline) {
+        let receipt = self.runner.scroll_into_view_at(view, key, block, inline);
+        self.finish_into_view(receipt)
+    }
+
+    fn finish_into_view(
+        &mut self,
+        receipt: Result<exact_kernel::CommitReceipt, RunnerError>,
+    ) -> String {
+        match receipt {
             Ok(receipt) => {
                 let at_ms = self.runner.now_ms();
                 self.batch_for(&[Timed { at_ms, receipt }], None)
@@ -1457,14 +1481,11 @@ impl<D: DataSource> Host<D> {
         }
     }
 
-    /// The roots the page holds: every root but a head.
     fn page_roots(&self) -> Vec<ViewId> {
         let mut roots = self.runner.roots();
         roots.retain(|root| !self.heads.contains(root));
         roots
     }
-
-    /// Sends the runner's active `<head>` only when it changes (LLP 1048.003 D1).
     fn emit_head(&mut self, batch: &mut Batch) {
         if !std::mem::take(&mut self.head_dirty) {
             return;

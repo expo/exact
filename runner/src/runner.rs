@@ -158,7 +158,7 @@ mod live_time;
 pub mod midi;
 mod modules;
 pub use modules::{check_arrival_field, check_source_substitute, source_answer_readers, AppState};
-pub use modules::{read_listed, ListedKinds};
+pub use modules::{read_listed, scan_listed, ListedKinds, LISTED_INPUT_REVISION};
 mod calls;
 pub use calls::CallHow;
 mod module_seam;
@@ -396,6 +396,8 @@ pub struct Runner<D: DataSource> {
     inspection_digest: std::cell::OnceCell<String>,
     /// Panel templates with a route that can request a split.
     split_panel_sites: std::cell::OnceCell<Vec<NodesId>>,
+    /// Three-column split root and middle sites (`instance/tabs.rs` `split_middle_sites`).
+    split_middle_sites: std::cell::OnceCell<crate::instance::tabs::SplitMiddleSites>,
     /// The plan's tab panel sites and whether each needs a navigation controller.
     panel_navigation: std::cell::OnceCell<(Vec<NodesId>, Vec<bool>)>,
     /// [`Runner::keeps_midi`], made at the first agent read.
@@ -579,6 +581,14 @@ pub struct Runner<D: DataSource> {
     /// Durable client state (LLP 1018 D1): the host's snapshot, and the
     /// writes since for the host to persist.
     store: Store,
+    /// Each persisted slot's initial value, evaluated once (LLP 1018 D2).
+    persist_initial: std::collections::BTreeMap<usize, Value>,
+    /// The value each unstored persisted slot rests at (LLP 1018 D2).
+    persist_rest: std::collections::BTreeMap<usize, Value>,
+    /// The slots the commit in progress forgets, taken in `conclude`.
+    pending_forgets: Vec<u32>,
+    /// Peer changes to persisted keys a commit refused ([`Runner::store_changed`]).
+    peer_refused: Vec<(String, Option<Vec<u8>>)>,
     persist_oversized: std::collections::BTreeMap<usize, String>,
     /// Topics the source or its native module announced since the host last
     /// applied them, from any thread ([`Runner::listen`]).
@@ -916,6 +926,7 @@ impl<D: DataSource> Runner<D> {
             plan,
             inspection_digest: std::cell::OnceCell::new(),
             split_panel_sites: std::cell::OnceCell::new(),
+            split_middle_sites: std::cell::OnceCell::new(),
             panel_navigation: std::cell::OnceCell::new(),
             keeps_midi: std::cell::OnceCell::new(),
             action_binding_origin: std::rc::Rc::new(()),
@@ -1018,6 +1029,10 @@ impl<D: DataSource> Runner<D> {
             reconciling: Vec::new(),
             refused_unsent: Vec::new(),
             store,
+            persist_initial: Default::default(),
+            persist_rest: Default::default(),
+            pending_forgets: Vec::new(),
+            peer_refused: carried.map_or_else(Vec::new, |c| c.peer_refused.clone()),
             persist_oversized: Default::default(),
             keeping: Default::default(),
             churn: Default::default(),
@@ -1299,13 +1314,13 @@ impl<D: DataSource> Runner<D> {
             .and_then(|i| self.derives[i].as_ref())
     }
 
-    /// The plan's `i`th slot and derive, for a walk of all of them (the
-    /// agent's `state`): looking each up by name is quadratic in the slots.
-    pub(crate) fn slot_at(&self, i: usize) -> Option<&Value> {
+    /// The plan's `i`th slot, for walking all slots without quadratic name lookups.
+    pub fn slot_at(&self, i: usize) -> Option<&Value> {
         self.slots.get(i)
     }
 
-    pub(crate) fn derive_at(&self, i: usize) -> Option<&Value> {
+    /// The plan's `i`th derive, for walking all derives without quadratic name lookups.
+    pub fn derive_at(&self, i: usize) -> Option<&Value> {
         self.derives.get(i).and_then(Option::as_ref)
     }
 
@@ -1334,12 +1349,7 @@ impl<D: DataSource> Runner<D> {
     pub fn resource(&self, name: &str) -> Option<&Value> {
         self.resource_rows()
             .position(|r| self.plan.str(r.name) == name)
-            .and_then(|i| {
-                self.resources[i]
-                    .state
-                    .as_ref()
-                    .map(|r| r.value.get(&self.plan))
-            })
+            .and_then(|i| self.resource_at(i))
     }
 
     /// The clock, in milliseconds.

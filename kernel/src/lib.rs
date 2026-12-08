@@ -73,7 +73,8 @@ pub mod wire;
 pub use arena::text_style::bolder;
 pub use bars::{AccessoryRefusal, Bar, HeaderShape, RootTabs};
 pub use control::{
-    ButtonBadge, Choice, ControlKind, PressFace, Progress, Range, RoleStep, RoleStop, TypeAhead,
+    ButtonBadge, Choice, ControlKind, PressFace, Progress, Range, RoleRecovery, RoleStep, RoleStop,
+    TypeAhead,
 };
 pub use control_measurement::{
     ButtonFaceStyle, ButtonFonts, ButtonImagePlacement, ButtonMeasure, ButtonMeasureRequest,
@@ -93,12 +94,12 @@ pub use invocation::Invocation;
 pub use kernel::{
     decode_registration, encode_registration, BarEdgeEffect, BlockAxis, BlockMeasure, BlockShown,
     BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult, FitState, FitStep, HostBlock,
-    HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, NodeRef, Overscan,
-    OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch, PresentedHeight, RegionKind,
-    ReservedRegion, ScrollTerms, SessionUpdate, StickyConstraint, TablePlace, VerticalBarEdge,
-    WindowCorners, WindowMap,
+    HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, KeyboardTracking,
+    NodeRef, Overscan, OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch, PresentedHeight,
+    RegionKind, ReservedRegion, ScrollGeometry, ScrollTerms, SessionUpdate, StickyConstraint,
+    TablePlace, VerticalBarEdge, WindowCorners, WindowMap,
 };
-pub use layout::LayoutReceipt;
+pub use layout::{LayoutAnchor, LayoutReceipt};
 pub use motion::{motion_node, MotionSync};
 pub use node::NodeFacts;
 pub use props::{PropList, PropValue};

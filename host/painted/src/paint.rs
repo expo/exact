@@ -300,6 +300,7 @@ pub struct Painter {
     pub(crate) dates: Option<dates::Dates>,
     output: rotation::Output,
     backend: Box<dyn Backend>,
+    box_transform: bool,
     #[cfg(test)]
     pub(crate) rank_passes: usize,
     /// Retained until the kernel commits; scroll and damage paints reuse it.
@@ -342,7 +343,7 @@ pub struct Painter {
     /// `backgroundMaterial` names the schema lacks.
     materials: std::collections::BTreeSet<String>,
     notes: Vec<String>,
-    svg_warned: std::collections::BTreeSet<exact_kernel::NodeKey>,
+    warned: std::collections::BTreeSet<exact_kernel::NodeKey>,
     decoration_warning: bool,
     /// The root of the 3D island being painted flat (LLP 1077 D8).
     flatten: Option<ViewId>,
@@ -470,6 +471,7 @@ impl Painter {
 
     /// A painter over a backend.
     pub fn new(text: Shared, scale: f32, backend: Box<dyn Backend>) -> Painter {
+        let box_transform = !cfg!(target_os = "android") && backend.name() != "canvas";
         Painter {
             native_session: native::new_session(),
             split: None,
@@ -486,6 +488,7 @@ impl Painter {
             dark: false,
             dates: None,
             backend,
+            box_transform,
             output: Default::default(),
             #[cfg(test)]
             rank_passes: 0,
@@ -504,7 +507,7 @@ impl Painter {
             damage: Default::default(),
             materials: Default::default(),
             notes: Vec::new(),
-            svg_warned: Default::default(),
+            warned: Default::default(),
             decoration_warning: false,
             placements: BTreeMap::new(),
             composites: Default::default(),
@@ -707,7 +710,7 @@ impl Painter {
         self.damage.next.clear();
         self.damage.unsupported = false;
         if self.paint_epoch != Some(scene.kernel.epoch()) {
-            self.svg_warned
+            self.warned
                 .retain(|key| scene.kernel.node_by_key(*key).is_some());
             self.markers.clear();
             self.refresh_ranks(scene.kernel);
@@ -923,21 +926,18 @@ impl Painter {
             || !p.colors.is_empty()
             // A reach paints past the box, where damage does not look (LLP 1123 D13, D14)
             || p.claimed();
-        let origin = node.style.transform_origin.resolve(w, h);
+        let (basis, origin) = p.reference_box(&node, rect);
         let (hit_parent, hit_clip) = walk.hit_space.unwrap_or((ts, clip_rect));
         let mut hit_p = p;
         hit_p.press_translate = [0.; 4];
-        let (layer, ts, hit_ts, prev_drag) = self.enter_box_layer(
-            walk,
-            node.key,
-            &p,
-            &hit_p,
-            (x, y, w, h),
-            origin,
-            ts,
-            hit_parent,
-            flat,
+        let (layer, ts, hit_ts, prev_drag, singular) = self.enter_box_layer(
+            walk, node.key, &p, &hit_p, basis, origin, ts, hit_parent, flat,
         );
+        let hit_clip = if singular {
+            Some((0., 0., 0., 0.))
+        } else {
+            hit_clip
+        };
         walk.hit_space = (hit_ts != ts || hit_clip != clip_rect).then_some((hit_ts, hit_clip));
         let scrolls = {
             let (ox, oy) = effective_overflow(&node);
@@ -953,7 +953,9 @@ impl Painter {
             rounded_border: None,
             shape_clips: Vec::new(),
             id,
-            pointer_hit: pointer_events != exact_kernel::PointerEvents::None && visible,
+            pointer_hit: !singular
+                && pointer_events != exact_kernel::PointerEvents::None
+                && visible,
             visible,
             masked: false,
             projective: None,
@@ -979,13 +981,12 @@ impl Painter {
                 })
             }),
             unpress: (p.press != 1.).then(|| {
-                let rect = (x, y, w, h);
                 let mut base = hit_p;
                 base.press = 1.;
                 base.press_translate = [0.; 4];
                 Box::new(
-                    space::inverse_affine(hit_p.transform(rect, origin))
-                        .map(|inverse| inverse.pre_concat(base.transform(rect, origin)))
+                    space::inverse_affine(hit_p.transform(basis, origin))
+                        .map(|inverse| inverse.pre_concat(base.transform(basis, origin)))
                         .unwrap_or_default(),
                 )
             }),
@@ -1006,8 +1007,8 @@ impl Painter {
         } else {
             p.opacity.clamp(0.0, 1.0)
         };
-        // A transparent subtree still records hit geometry.
-        let drawn = (opacity <= 0.0).then(|| {
+        // A transparent or singular subtree still records `frame()` geometry without drawing.
+        let drawn = (opacity <= 0.0 || singular).then(|| {
             self.replace_picture_backend(walk.scene.kernel, Box::new(layer::Unpainted::<false>))
         });
         if drawn.is_none() && opacity < 1.0 {
@@ -1023,7 +1024,7 @@ impl Painter {
         // @ref LLP 1043.000 §3 D7 — polygon demo ink and exclusion share an outline.
         let (sx, sy, sw, sh) = surface;
         let css = match walk.take_sampled_clip(id) {
-            Some(Some(moving)) => std::borrow::Cow::Owned(moving),
+            Some(Some(moving)) => std::borrow::Cow::Owned(moving.resolved(sw, sh).into_owned()),
             Some(None) => node.style.rare.clip_path.resolved(sw, sh),
             None => shape::shown_clip(walk.scene, &node, sw, sh),
         };
@@ -1040,6 +1041,7 @@ impl Painter {
             walk.hit_space,
             walk.field_clip,
         );
+        let bars_start = self.scrollbars.bars.len();
         if hidden {
             self.unpainted(walk, &node);
         } else {
@@ -1066,17 +1068,7 @@ impl Painter {
                 .for_each(|b| b.masked = true);
             self.backend.pop_mask(&Shape::rect(rect), mask, ts);
         }
-        match drawn {
-            Some(picture) => {
-                // Nothing of a transparent subtree shows, though it is hit
-                walk.boxes[hit_start..]
-                    .iter_mut()
-                    .for_each(|b| b.visible = false);
-                drop(self.restore_picture_backend(walk.scene.kernel, picture))
-            }
-            None if opacity < 1.0 => self.backend.pop_opacity(),
-            None => {}
-        }
+        self.finish_box_draw(walk, drawn, opacity, singular, hit_start, bars_start);
         self.layer_close(layer);
         walk.in_drag_transform = prev_drag;
         walk.sampled_filter = None;
@@ -1102,6 +1094,7 @@ impl Painter {
         );
         // States follow motion (LLP 1061 D7, LLP 1121 D8).
         let mut paint = BoxPaint::capture(node, walk.scene.kernel, self.dark)
+            .field_sheet(node, self.dark)
             .presented(&shown.colors)
             .states(node, shown, self.dark)
             .grouped(walk, node.id, self.dark);
@@ -1134,7 +1127,7 @@ impl Painter {
                 false => [0.0; 4],
             };
             self.row_box_reach(&paint.shadows, surface.outer.rect, geometry.outer.rect, ts);
-            paint.paint(self.backend.as_mut(), &surface, ts);
+            paint.paint_field(node, self.backend.as_mut(), &surface, ts);
             let kernel = walk.scene.kernel;
             self.extension_strip(
                 kernel,
@@ -1292,8 +1285,9 @@ impl Painter {
                     control::select_label(walk.scene.kernel, node, walk.scene.chosen.get(&node.id));
                 let focused = walk.scene.focus == Some(node.id);
                 let label = label.as_deref().unwrap_or("");
+                let field = &surface.outer;
                 cover = self
-                    .field_control(walk, node, content, &outer, focused, ts, label, true)
+                    .field_control(walk, node, content, field, focused, ts, label, true)
                     .unwrap_or(cover);
             }
             // @ref LLP 1069.001 D7 — a date control is a field showing its
@@ -1307,8 +1301,9 @@ impl Painter {
                 let chosen = walk.scene.chosen.get(&node.id);
                 let shown = control::date_text(node, chosen, self.dates.as_ref());
                 let focused = walk.scene.focus == Some(node.id);
+                let field = &surface.outer;
                 cover = self
-                    .field_control(walk, node, content, &outer, focused, ts, &shown, false)
+                    .field_control(walk, node, content, field, focused, ts, &shown, false)
                     .unwrap_or(cover);
             }
             NodeType::Control if node.props.str(PropId::Type) == Some("range") => {
@@ -1462,21 +1457,9 @@ pub fn text_spec(s: &StyleProps, text: &str) -> Spec {
 
 pub use field::effective_overflow;
 
-/// A scroll container's content extent: the kernel's scrollable overflow,
-/// floored with its children's extent plus the end padding (Taffy's block
-/// containers do not always count it), never less than the box itself. A
-/// child in a block of its own (a popover's, the viewport) is elsewhere.
+/// A scroll container's content extent in padding-box coordinates.
 pub fn content_size(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
-    space::content_size_with(
-        node,
-        kernel,
-        &|id| {
-            kernel
-                .node(id)
-                .map_or(Presented::IDENTITY, |n| Presented::from_style(n.style))
-        },
-        &Default::default(),
-    )
+    space::content_size_for(node, kernel, !cfg!(target_os = "android"))
 }
 
 /// A kernel color's channels.

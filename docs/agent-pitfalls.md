@@ -907,13 +907,13 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   Cause: under the default `viewport-fit="auto"`, a root that holds a native
   container (a root `tablist`, a navigation stack) covers the whole screen so its
   bars reach under the status bar, but `env()` stays 0; the host clears each route's
-  content of the status bar and its bars instead, by padding the route or by UIKit's
-  inset on its scroller (LLP 1123 D1). The same `env()` padding inside a route only
-  seems to work: it adds 0 to that clearance. Fix: pad or place the banner with
-  `var(--exact-safe-area-inset-top)`, which outside every route is the screen's
-  inset and inside a route that route's own, its bars included (LLP 1123 D9):
-  `top="calc(var(--status-top) + 8px)"`, with
-  `--status-top="var(--exact-safe-area-inset-top)"` on the root. A `top` that reads
+  content of the status bar and its bars in its content root instead (LLP 1123 D1, D3).
+  Padding by `env()` inside a route adds 0 to that clearance. To place the banner,
+  use `top="calc(var(--status-top) + 8px)"` with
+  `--status-top="var(--exact-safe-area-inset-top)"` on the full-height root outside all
+  owners (LLP 1123 D9). The route itself reads 0 on every edge it keeps cleared.
+  Add `-exact-safe-area-ignore` to take an edge, or read the raw owner's inset on
+  Apple with `var(--exact-owner-safe-area-inset-top, 0px)`. A `top` that reads
   the banner's own inset warns `lower-value-moves-reader`. A box that covers the
   screen pads its top with the inset and its bottom with `var(--exact-safe-area-inset-bottom)`: its
   background still reaches the screen's edges, and its rows start below the status
@@ -989,6 +989,10 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   platform's Material surface, or use `light-dark(...)` / system color roles so light and
   dark modes both look right. Non-uniform or elliptical `border-radius` falls back to
   Material's 4 dp and logs once. (LLP 1115.001 D10, #1956.)
+- **A `dialog` with a literal `id` in a shared component or under a `for` fails the build (`lower-duplicate-id`).**
+  Cause: tab stacks stay mounted, and a `dialog`'s `id` names one mounted dialog, as HTML `id`s are unique (LLP 1021).
+  After component expansion, two `dialog` elements with the same literal `id` not on exclusive arms of one `if` or `match`, or a single literal-`id` `dialog` under a `for` (including a tab's stack `for e in t.stack`), can be mounted twice at once and are refused.
+  Fix: give each dialog its own `id` — pass `id: string` as a prop to a shared component, or under a `for` build it from the row's key such as ``id=`edit-${e.id}` `` and pass that string to `showModal`, `close` and `commandfor` — or move an app-wide `dialog` out of the repetition. Computed `id`s are never refused. (LLP 1021, #3364.)
 
 ## Porting a React Native app
 
@@ -1980,6 +1984,30 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   slashes dropped). Any other source, `app:/` included, and a path that names no
   shipped file or leads outside them, shows an error page, and the host logs why.
 
+- **On Windows an `iframe` is a window above the app.** WebView2 draws the guest
+  in a child window at the frame's box, so a popover, a sheet or anything else
+  painted over that box is hidden behind the guest. Keep painted content clear of
+  a frame's box, or hide the frame (`display: none`) while something covers it.
+  A Windows frame shows `http`, `https`, `data`, `about` and `blob` URLs and pages
+  under `assets/` and `deck/`; an `app:/` file, or a URL on `exact.invalid` (where
+  Windows serves its frames), fires the frame's `error`, and a `partition` its
+  `navigateerror`.
+
+- **On Linux an `iframe` needs the system's WPE WebKit 2.54 or later.** Debian
+  testing (forky) and unstable (sid) package it (`libwpewebkit-2.0-1`); Debian 13
+  (trixie) has 2.48, and Ubuntu and Fedora do not package it yet. There the
+  frame keeps its box, draws nothing, `tree` calls it `unavailable`, and the
+  journal says why once. WebKit's sandbox (bubblewrap) must be allowed to make
+  namespaces: in a container with Docker's default confinement the frame is
+  unavailable, and the journal says so. The guest loads on real time: drive it
+  with `clock +N real`, not `clock settle`. The agent's `tap` and `type` act on the
+  app, never on the guest; only the person's own pointer and keys reach it, and
+  a press in a frame gives it the keyboard (Tab leaves a frame but does not
+  enter one). The
+  sources and refusals are Windows' (`app:/` and `exact.invalid` fire `error`, a
+  `partition` its `navigateerror`), and an app's pages are served at
+  `exact-app://app`, as on Apple.
+
 - **`EXACT_MAC_BIN` overrides the bundled macOS launch and skips the freshness
   check.** A bare executable named by this override has no bundled App Transport
   Security policy. An executable inside an `.app` reads its assets (bundled pages,
@@ -2335,10 +2363,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   is `font-size` on the image, not `width`, `height` or `object-fit`. Its own
   colour is `-exact-tint-color`; the title's is `color`. Use a custom `button`
   without `appearance="auto"` for aligned image frames or arbitrary children.
-  `-exact-control-size` and `-exact-corner-style` are admitted only on an
-  explicit native button, including through classes, and `-exact-control-size`
-  also written on a segmented control, a `tablist` or `radiogroup`.
-  (LLP 1069.011.001 D8, D12–D14.)
+  `-exact-corner-style` is admitted only on a native button, including through
+  classes. `-exact-control-size` is admitted on a native button, a native
+  `select` or single-line `input` (directly or in a `control` part alongside
+  `accent-color`; currently web only — native bakes, terminal, and watchOS
+  refuse it by name until their mappings land), and a segmented control
+  (`tablist` or `radiogroup`); `textarea` and `appearance="none"` controls
+  refuse it.
+  (LLP 1069.011.001 D8, D12–D14; LLP 1104 D3; LLP 1139 D2/D6.)
 
 - **`Request::continuation` does not compile: "type annotations needed"**, or
   an Apple production build answers a source's request with `Unlinked("io")`.
@@ -2727,6 +2759,14 @@ are in [Pitfalls when writing Exact games](game-pitfalls.md).
   `export function window(w)` is the window hatch, and inside that file
   `window.innerWidth` is then the function's property. Reach the global as
   `globalThis` (the hatch's `w.window` is it too).
+- **An anchor a web module or a hatch creates itself resolves against `<base>`.**
+  Exact sets `<base>` to the app's file root, including the development
+  generation when there is one. For a page-relative link in a module, include
+  the page's path in `href` and preserve its query for a fragment. A Contract
+  link written with just the fragment or query follows the page's address.
+  Exact's server supplies the request path and query for prebuilt pages even
+  with scripts disabled. On a plain static file host with scripts disabled,
+  a prebuilt page's links use the build-time path and query.
 - **On Linux, Windows and Android `changed` also means the node's size
   changed.** A hatch that acts whenever `element` is called again (a click, an
   input) loops when its act changes the node's own size, a label's width, say.

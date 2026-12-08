@@ -172,7 +172,7 @@ const tabsOf = (nav) => {
     return false;
   };
   for (const list of all.filter((el) => el.getAttribute("role") === "tablist" && owns(el))) {
-    const panels = viewChildren(list).filter((tab) => tab.getAttribute("role") === "tab" && tab.hasAttribute("aria-controls") && owns(tab)).map((tab) => all.find((panel) => panel.getAttribute("id") === tab.getAttribute("aria-controls"))).filter((panel) => panel?.getAttribute("role") === "tabpanel" && owns(panel));
+    const panels = viewChildren(list).filter((tab) => tab.getAttribute("role") === "tab" && tab.getAttribute("aria-controls") && owns(tab)).map((tab) => all.find((panel) => panel.getAttribute("id") === tab.getAttribute("aria-controls"))).filter((panel) => panel?.getAttribute("role") === "tabpanel" && owns(panel));
     if (panels.length) {
       return [list, panels];
     }
@@ -194,6 +194,7 @@ const WIDE_WIDTH = 840, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
 };
 // Base wide navigation on the space within each horizontal segment
 let splitLists = new WeakMap(), rowOf = new WeakMap(), actionRows = new WeakMap(), visits = new Map(), shownPlaceholders = new WeakMap();
+const afterProject = new Set();
 const activationRequired = new WeakSet(), activated = new WeakSet();
 // @ref LLP 1123 D7 — a popover route is a presentation, the web's sheet until it presents popovers of its own
 const shownAs = (route) => route?.getAttribute("navigationPresentation") === "popover" ? "modal" : route?.getAttribute("navigationPresentation");
@@ -525,8 +526,8 @@ export function historyURL(path) {
 /** Whether `e` scrolls the page by the person: a wheel, a touch's move, a key that scrolls, or a press on a scrollbar. A
 * `scroll` event cannot say: the page's own scrolls (a fragment's, scroll anchoring, a clamp) are trusted events too. */
 const byPerson = (e, el = e.target) => e.type === "keydown" ? /^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End| )$/.test(e.key) && !el.closest?.("input, textarea, select, [contenteditable]") : e.type !== "pointerdown" || el instanceof Element && ((b) => e.clientX - b.left >= el.clientLeft + el.clientWidth || e.clientY - b.top >= el.clientTop + el.clientHeight)(el.getBoundingClientRect());
-/** A route's Back control, the selected route's unless named (1035.001 D1: the `id` the root's `navigationBack` names), pressable or not: the route's own, else one in no route at all (a header the routes share), as iOS resolves it (NavigationBack.control); another route's is that route's. */
-export const backControl = (nav, route = selectedRoute(nav), name = nav?.getAttribute("navigationBack") ?? null) => route && name !== null ? route.querySelector(`[id="${CSS.escape(name)}"]`) ?? [...nav.ownerDocument.querySelectorAll(`[id="${CSS.escape(name)}"]`)].find((control) => [null, nav].includes(control.closest("[navigationKey]"))) ?? null : undefined;
+/** A route's Back control, the selected route's unless named (1035.001 D1: the `id` the root's `navigationBack` names; the empty name an unnamed root carries names none, since an empty `id` is no id), pressable or not: the route's own, else one in no route at all (a header the routes share), as iOS resolves it (NavigationBack.control); another route's is that route's. */
+export const backControl = (nav, route = selectedRoute(nav), name = nav?.getAttribute("navigationBack") ?? null) => route && name ? route.querySelector(`[id="${CSS.escape(name)}"]`) ?? [...nav.ownerDocument.querySelectorAll(`[id="${CSS.escape(name)}"]`)].find((control) => [null, nav].includes(control.closest("[navigationKey]"))) ?? null : undefined;
 // LLP 1116.000 D4: Back belongs to the header shadow root; bar items proxy the authored controls.
 const BACK = `<style>button{all:unset;display:inline-flex;align-items:center;gap:6px;flex:none;vertical-align:middle;margin-inline:-6px 6px;padding:4px 8px 4px 4px;border-radius:8px;cursor:pointer;white-space:nowrap;-webkit-user-select:none;user-select:none}button[hidden],span[hidden]{display:none}button:focus-visible{outline:2px solid var(--exact-accent,AccentColor);outline-offset:1px}button:active>*{opacity:var(--exact-back-press,.5)}svg{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}button[data-rtl] svg{scale:-1 1}</style><button part="back" type="button"><svg viewBox="4 4 16 16" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span></span></button><slot></slot>`;
 const headerOf = (route) => liveChildren(route).find((child) => child.localName === "header");
@@ -646,7 +647,7 @@ export function pageTitle(said = saidTitle) {
 // (`document.title` collapses its spaces), the app's name, and the page's address: the top visit's, which the
 // browser's own lags while it makes a traversal, and with no router the document's.
 export const pageSaid = () => (title ?? pageTitle(), [title, appName, (last?.url ?? location.pathname + location.search).split("#")[0]]);
-const barHeights = new WeakMap(), clearBars = new WeakMap(), pendingBars = new Set();
+const barHeights = new WeakMap(), clearBars = new WeakMap(), clearBarScrollers = new WeakMap(), liveClearBars = new Set(), pendingBars = new Set();
 let barResized, barFrame = 0;
 /** A route that says `navigationBar="transparent"` lays its bar over its top, clear (neutral.css), as iOS gives the bar
  * a clear scroll-edge appearance and insets no content (NavigationBarIOS.swift `transparentBar`): what follows the bar
@@ -669,6 +670,7 @@ function clearBar(route) {
       }
       barResized?.unobserve(el);
       clearBars.delete(el);
+      liveClearBars.delete(el);
     }
   }
   if (!clear) {
@@ -677,12 +679,14 @@ function clearBar(route) {
       route.removeAttribute("data-exact-bar-route");
       barHeights.delete(route);
     }
+    clearBarScrollers.delete(route);
     pendingBars.delete(route);
     return;
   }
   if (!clearBars.has(header)) {
     barResized ??= watchClearBars();
     clearBars.set(header, route);
+    liveClearBars.add(header);
     header.setAttribute("data-exact-clear", "");
     barResized?.observe(header, { box: "border-box" });
   }
@@ -692,12 +696,16 @@ function clearBar(route) {
     measureBars();
   });
 }
+const barHeightOf = header => header.getBoundingClientRect?.().height ?? header.offsetHeight;
 function measureBars() {
   const routes = [...pendingBars].filter(route => route.isConnected);
   pendingBars.clear();
   const facts = routes.map(route => {
     const header = headerOf(route);
-    return clearBars.has(header) ? { route, header, height: header.offsetHeight, scrolled: (contentScroller(route) ?? document.scrollingElement)?.scrollTop > 0 } : null;
+    if (!clearBars.has(header)) return null;
+    const scroller = contentScroller(route) ?? document.scrollingElement;
+    clearBarScrollers.set(route, scroller);
+    return { route, header, height: barHeightOf(header), scrolled: scroller?.scrollTop > 0 };
   });
   for (const fact of facts) {
     if (!fact) continue;
@@ -710,13 +718,21 @@ function measureBars() {
   }
 }
 function watchClearBars() {
-  document.addEventListener("scroll", () => {
-    const facts = [...root.querySelectorAll("[data-exact-clear]")].map(header => {
+  document.addEventListener("scroll", (event) => {
+    const target = event.target;
+    for (const header of liveClearBars) {
       const route = clearBars.get(header);
-      return route && { header, scrolled: (contentScroller(route) ?? document.scrollingElement)?.scrollTop > 0 };
-    });
-    for (const fact of facts) {
-      if (fact) fact.header.setAttribute("data-exact-clear", fact.scrolled ? "scrolled" : "");
+      if (!header.isConnected || !route) { clearBars.delete(header); liveClearBars.delete(header); continue; }
+      let scroller = clearBarScrollers.get(route);
+      if (!scroller?.isConnected) {
+        scroller = contentScroller(route) ?? document.scrollingElement;
+        clearBarScrollers.set(route, scroller);
+      }
+      if (target !== scroller && target !== document && target !== window) continue;
+      const next = (scroller?.scrollTop ?? 0) > 0 ? "scrolled" : "";
+      if (header.getAttribute("data-exact-clear") !== next) {
+        header.setAttribute("data-exact-clear", next);
+      }
     }
   }, { capture: true, passive: true });
   return globalThis.ResizeObserver ? new ResizeObserver((entries) => {
@@ -724,7 +740,7 @@ function watchClearBars() {
     // writing one restyles its whole route.
     for (const { target } of entries) {
       const route = clearBars.get(target);
-      if (route?.isConnected && barHeights.get(route) !== target.offsetHeight) {
+      if (route?.isConnected && barHeights.get(route) !== barHeightOf(target)) {
         pendingBars.add(route);
       }
     }
@@ -1215,11 +1231,14 @@ export const navigation = {
           route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
+          const outer = !sheet(route) && shownIn[index] < 0 ? nav.parentElement?.closest("[navigationKey]:not([navigationBack])") : null;
+          const outerBar = outer ? headerOf(outer) : null;
+          route.toggleAttribute("data-exact-under-bar", !!outerBar && !asWritten(outerBar) && !["none", "transparent"].includes(outer.getAttribute("data-navigationbar") ?? ""));
           clearBar(route);
         }
         // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list
         const alone = routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null;
-        stack === at && offerPage(nav, split && alone === routes[0] ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
+        stack === at && offerPage(nav, split && (alone === routes[0] || inspector >= 0) ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
         if (!SPLITS) {
           continue;
         }
@@ -1265,7 +1284,12 @@ export const navigation = {
     globalThis.exact?.wakeLockGlue?.projected(root);
     globalThis.exact?.orientationLockGlue?.projected(root);
     projected();
+    for (const fn of afterProject) fn(root);
     pageTitle();
+  },
+  afterProject(fn) {
+    afterProject.add(fn);
+    return () => afterProject.delete(fn);
   },
   // The agent's methods, which a production bake leaves out with the agent (LLP 1069.007 D2, LLP 1047.002 D4.1).
   ...(AGENT_ADMITTED && {

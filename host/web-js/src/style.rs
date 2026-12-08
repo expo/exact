@@ -160,7 +160,7 @@ pub fn static_tree(
         for b in node.bindings.iter() {
             let row = plan.binding(b);
             match (row.kind, binding_literal(plan, &row)) {
-                (BindingKind::Prop, Some(v)) => match bridge::prop_value(row.id, &v) {
+                (BindingKind::Prop, Some(v)) => match bridge::prop_value(node_type, row.id, &v) {
                     Ok((prop, value)) => ops.push(Op::SetProp {
                         id: view(i),
                         prop,
@@ -282,11 +282,20 @@ fn style_binding_error(node: usize, err: bridge::BridgeError) -> String {
 }
 
 /// Every node's parts, by node index (`None` for a head, which is no element).
+#[cfg(test)]
 pub fn project(
     plan: &Plan,
     sites: &crate::emit::Sites,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Option<Parts>>, String> {
+    project_with_media(plan, sites, warnings).map(|(parts, _)| parts)
+}
+
+pub(crate) fn project_with_media(
+    plan: &Plan,
+    sites: &crate::emit::Sites,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
     let (kernel, tree) = static_tree(plan, sites)?;
     let view = |i: usize| -> ViewId { i as u32 + 1 };
     // A text folds into its box's content (LLP 1007.001) only when the
@@ -424,10 +433,15 @@ pub fn project(
     let alt = crate::sized::alternates(&sized, &parents);
     // Arms and each copies share templates. Only candidacy is static;
     // paint.js decides isolation from the actual instance's descendants.
+    let mut media_paint = std::collections::BTreeMap::new();
     for (i, parts) in out.iter_mut().enumerate() {
         let Some(parts) = parts else { continue };
         let node = kernel.node(view(i)).expect("template node");
-        crate::paint::attributes(&node.facts(), &mut parts.props);
+        let node_facts = node.facts();
+        crate::paint::attributes(&node_facts, &mut parts.props);
+        if let Some(mp) = crate::paint::media_facts(plan, i, &node_facts) {
+            media_paint.insert(i as u32, mp);
+        }
         // The immediate parent's live display and alignment; bound ones write the same properties
         // through `style_row`. Regions inherit them from their actual element parent without a
         // DOM scan.
@@ -439,7 +453,7 @@ pub fn project(
             crate::sized::own_css(&node, canvas[i], reads_alt, &mut parts.css);
         }
     }
-    Ok(out)
+    Ok((out, media_paint))
 }
 
 /// Every `for` row's roots, through any region at its top.
@@ -731,27 +745,23 @@ pub(super) fn transition_spring() -> String {
 
 fn spring_entries(sampler: &str) -> String {
     use exact_motion::Property;
-    let mut properties: std::collections::BTreeMap<_, Vec<&str>> = Property::ALL
-        .into_iter()
-        .chain(Property::TRANSITION_ONLY)
-        .filter(|p| *p != Property::ShadowColor)
-        .map(|p| {
-            (
-                p.name(),
-                if p.springs() {
-                    vec![]
-                } else {
-                    vec![p.css_name()]
-                },
-            )
-        })
-        .collect();
+    let mut properties: std::collections::BTreeMap<_, Vec<&str>> =
+        Property::transitionable_properties()
+            .map(|p| {
+                (
+                    p.name(),
+                    if p.springs() {
+                        vec![]
+                    } else {
+                        vec![p.css_name()]
+                    },
+                )
+            })
+            .collect();
     properties.insert("border-color", vec!["border-color"]);
     properties.insert("all", vec![]);
-    let all: Vec<_> = Property::ALL
-        .into_iter()
-        .chain(Property::TRANSITION_ONLY)
-        .filter(|p| !p.springs() && *p != Property::ShadowColor)
+    let all: Vec<_> = Property::transitionable_properties()
+        .filter(|p| !p.springs())
         .map(|p| {
             if p == Property::BorderTopColor {
                 "border-color"
@@ -809,7 +819,7 @@ fn platform_css(text: &str) -> String {
 }
 
 mod lengths;
-pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS};
+pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS, TEXT_STYLE_TABLE};
 
 /// The custom property a bound `font` shorthand writes its style's
 /// `font-weight` or `line-height` to when that longhand is bound as well
@@ -916,10 +926,11 @@ static CORNER_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 static CONTROL_SIZE_MAPS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
     use exact_web::css::control_size::{font_size, touch_floor};
     let map = |value: fn(&str) -> Option<String>| {
-        let js = |size| value(size).map_or("null".into(), |v| format!("{v:?}"));
+        let js = |s| value(s).map_or("null".into(), |v| format!("{v:?}"));
         let sizes = StyleId::ControlSize.enum_names();
         let pairs: Vec<_> = sizes.iter().map(|s| format!("{s}:{}", js(s))).collect();
-        format!("v=>v==null?v:({{{}}})[v]??{}", pairs.join(","), js(""))
+        let (p, d) = (pairs.join(","), js(""));
+        format!(r#"v=>v==null?v:/^\s*(unset)?\s*$/i.test(v)?"initial":({{{p}}})[v]??{d}"#)
     };
     [
         map(|s| Some(font_size(s))),
@@ -1469,24 +1480,4 @@ pub(crate) fn press_translation_writes() -> Vec<(String, String, Option<String>)
         ));
     }
     writes
-}
-
-#[cfg(test)]
-mod font_family_error_tests {
-    use super::*;
-
-    #[test]
-    fn computed_font_family_string_error_suggests_style_classes() {
-        let msg = style_binding_error(
-            4,
-            bridge::BridgeError::StyleKind {
-                style: StyleId::FontFamily,
-                value: exact_plan::Value::str("Inter, sans-serif"),
-            },
-        );
-        assert!(
-            msg.contains("computed `font-family`") && msg.contains("`style` classes"),
-            "{msg}"
-        );
-    }
 }

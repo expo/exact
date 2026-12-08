@@ -709,8 +709,21 @@ extension NodeView {
         if layer.contents != nil { layer.contents = nil }
         if hasOwnBoxShadow { clearOwnBoxShadow() }
         drewFallbackText = false
-        // Nor an extension: the next node's is set for it (`setExtension`)
+        // Nor an extension, reach, or ancestor cover: the next node's is set for it (`setExtension`, `setReach`)
         if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }
+        if let extras, extras.reach != .zero || extras.reachGiven || extras.cover != .zero || extras.laidOutOrigin != .zero {
+            let hadOutset = extras.reach != .zero || extras.cover != .zero || extras.laidOutOrigin != .zero
+            extras.reach = .zero
+            extras.reachGiven = false
+            extras.cover = .zero
+            extras.laidOutOrigin = .zero
+            if hadOutset, let place = grid { frame = place.drawn }
+        }
+        if bounds.origin != .zero { bounds.origin = .zero }
+        if let extras {
+            extras.scrollTerms = nil
+            extras.scrollEventQueued = false
+        }
         // Its material goes, whichever ask made it, its children back in the
         // node (LLP 1068 §4.1): the next row's props and style make a new one.
         if materialView != nil {
@@ -733,6 +746,7 @@ extension NodeView {
         dropZoom()
         let delegate = sv.delegate
         sv.delegate = nil
+        ScrollInsetsIOS.release(sv)
         sv.setContentOffset(.zero, animated: false)
         (sv as? ScrollView)?.clampedLeft = nil // the reset is the new list's place, whatever UIKit clamped before
         (sv as? ScrollView)?.forgetEnd() // and its end is none, until the new list's is judged
@@ -748,6 +762,7 @@ extension NodeView {
             e.readingAnchors.removeAll(); e.activeReadingAnchor = nil; e.scrollAnchor = nil
             e.pendingScrollTop = nil; e.pendingScrollLeft = nil
             e.afterScrollAnimation = nil; e.lastScrollAsk = 0
+            e.scrollTerms = nil; e.keyboardInset = 0; e.scrollOrigin = 0
         }
     }
     /// Taken for `newID`: a fresh view's state, before its create ops, and
@@ -769,6 +784,7 @@ extension NodeView {
         if presenter?.pressHandoff?.control === self { presenter?.pressHandoff = nil } // another node's view now
         clearPropsForRebind()
         // UIKit's setters are not free, even to the same value.
+        if extras?.disclosureHidden == true { disclosureHidden = false }
         if isHidden { isHidden = false }
         if presentedOpacity != 1 || alpha != 1 || boxFilter != nil { presentOpacity(1) }
         translatePx = .zero; translatePercent = .zero; layoutOffset = .zero; stickyOffset = .zero; zoomFactor = 1; zoomShift = .zero; layoutResize = .zero; endSurface(); scale = CGPoint(x: 1, y: 1); rotate = 0; if !isZeroRotationAxis { rotationAxis = Self.zeroAxis }; stopPressEase(); press = PressFeedback(); dropPressPaint()

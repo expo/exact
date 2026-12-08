@@ -51,7 +51,7 @@ pub enum Request {
     /// URL: the browser, the mail app, the dialer.
     Open(String),
     /// Open an authorization URL with its callback endpoint and state. The reader acknowledges
-    /// its wait, then answers on failure or cancellation.
+    /// its wait, then answers on callback (`callback:<url>`), failure or cancellation.
     Auth(String, String, String, bool),
     /// Forget the reader's auth wait, by its request id. The browser owns its tab.
     AuthEnd(u32),
@@ -338,7 +338,7 @@ pub(super) struct State {
     tells: std::collections::BTreeSet<u32>,
     /// The packages this binary composes, which answer their extensions'
     /// calls on the loop's thread.
-    packages: packages::Packages,
+    pub(super) packages: packages::Packages,
     /// Whether the native slot's handler is installed.
     handling: bool,
     #[cfg(target_os = "android")]
@@ -726,9 +726,8 @@ impl<D: DataSource> Presenter<D> {
         for (body, reply) in calls {
             let extension = packages::extension_of(&body).unwrap_or_default();
             if self.requests.packages.serves(&extension) {
-                crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
                 let now = self.host.now();
-                (self.requests.packages).dispatch(&body, reply, now, &wake);
+                self.dispatch_package(&extension, &body, reply, now, &wake);
             } else if self.requests.shell {
                 let id = self.queue(Request::Module(String::from_utf8_lossy(&body).into_owned()));
                 self.requests.modules.insert(id, reply);
@@ -741,9 +740,8 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         if !ready.is_empty() {
-            crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
             let now = self.host.now();
-            self.requests.packages.dispatch_admitted(ready, now, &wake);
+            self.dispatch_admitted_packages(ready, now, &wake);
         }
         self.package_lines();
         if queued {
@@ -1078,7 +1076,11 @@ impl<D: DataSource> Presenter<D> {
     /// waits for none (answered already, or never asked) changes nothing.
     pub fn answer_request(&mut self, id: u32, answer: Option<&str>) -> bool {
         if *LOG {
-            eprintln!("exact: answer {id}: {answer:?}");
+            let shown = answer.map(|s| match s.strip_prefix("callback:") {
+                Some(_) => "callback:<redacted>",
+                None => s,
+            });
+            eprintln!("exact: answer {id}: {shown:?}");
         }
         if let Some(reply) = self.requests.modules.remove(&id) {
             self.requests.tells.remove(&id);
@@ -1157,17 +1159,16 @@ impl<D: DataSource> Presenter<D> {
                 self.picture_cancelled(generation, ticket, answer)
             }
             Waiting::Auth { ticket, .. } => {
-                let (status, message) = match answer {
-                    Some("unavailable") => (501, "no system browser on this host"),
-                    Some("failed") => (502, "the browser could not open"),
-                    _ => (499, "cancelled"),
+                let result = match answer.and_then(|s| s.strip_prefix("callback:")) {
+                    Some(url) => Ok(url),
+                    None => Err(match answer {
+                        Some("unavailable") => (501, "no system browser on this host"),
+                        Some("failed") => (502, "the browser could not open"),
+                        _ => (499, "cancelled"),
+                    }),
                 };
                 if self.host.runner().holds(ticket) {
-                    exact_runner::auth::complete(
-                        self.host.runner_mut(),
-                        ticket,
-                        Err((status, message)),
-                    );
+                    exact_runner::auth::complete(self.host.runner_mut(), ticket, result);
                 }
             }
             Waiting::Files(view) => self.files_chosen(id, view, answer),

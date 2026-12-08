@@ -114,6 +114,21 @@ package final class BlockHost {
     /// its authored parent leaves it there.
     package func owns(_ node: NodeView) -> Bool { entries[node.id]?.node === node }
 
+    /// Whether `container` currently hosts at least one content-owner entry (excluding non-owner popovers/sidebars).
+    func isOwnerContainer(_ container: NSView) -> Bool {
+        entries.values.contains { $0.owner && $0.node.superview === container }
+    }
+
+    /// The topmost visible content-owner root mounted in `container`, if any.
+    func activeOwner(in container: NSView) -> UInt32? {
+        for subview in container.subviews.reversed() {
+            guard let node = subview as? NodeView, !node.isHidden,
+                  let entry = entries[node.id], entry.owner, entry.node === node else { continue }
+            return node.id
+        }
+        return nil
+    }
+
     /// The subtrees in containers of their own, in the order they were
     /// shown: the page a walk of the root does not reach.
     var shown: [NodeView] { entries.values.sorted { $0.turn < $1.turn }.map(\.node) }
@@ -209,7 +224,16 @@ package final class BlockHost {
     /// Take an owner's update from its container where it changed since the last (`samplesOwners`).
     private func sample(_ node: NodeView, in container: NSView) {
         guard samplesOwners, entries[node.id]?.owner == true else { return }
-        let update = OwnerUpdateMac.sample(container, session: presenter?.session?.view)
+        var update = OwnerUpdateMac.sample(container, session: presenter?.session?.view)
+        if let presenter, container.window != nil {
+            var facts: [OwnerUpdateWire.ScrollFact] = []
+            for (id, child) in presenter.views {
+                guard let sv = child.scroll, sv.window === container.window, sv.isDescendant(of: node) else { continue }
+                facts.append(.init(view: id, geometry: OwnerUpdateMac.scrollGeometry(of: sv)))
+            }
+            facts.sort { $0.view < $1.view }
+            update.scrollFacts = facts
+        }
         guard toldUpdates[node.id] != update else { return }
         toldUpdates[node.id] = update
         pending[node.id] = update
@@ -293,6 +317,11 @@ package final class BlockHost {
         pending.removeAll()
         toldSession = nil
         turns = 0
+    }
+
+    /// Whether `view` lies inside any hosted content owner's subtree.
+    func isInsideOwner(_ view: NSView) -> Bool {
+        entries.values.contains { $0.owner && view.isDescendant(of: $0.node) }
     }
 
     /// Whether any block table currently tracks `id`.

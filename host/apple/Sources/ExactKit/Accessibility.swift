@@ -515,7 +515,6 @@ extension NodeView {
             let url = role == "link" ? linkDestination.flatMap { URL(string: $0) } : nil
             if accessibilityURL() != url { setAccessibilityURL(url) }
             setAccessibilitySelected(props["accessibilitySelected"] == "true")
-            if let expanded = props["accessibilityExpanded"] { setAccessibilityExpanded(expanded == "true") }
         } else if kind == "image" || role == "img" { lastAccessibilityWrite.text = nil
             let labelled = authoredLabel != nil
             setAccessibilityElement(labelled)
@@ -1124,13 +1123,14 @@ extension Presenter {
                     guard sibling !== view, let cover = sibling as? NodeView,
                           !cover.cssVisibilityHidden, !cover.isHidden, !hidden(cover),
                           !isLeaving(cover), cover.alphaValue == 1, let layer = cover.layer,
-                          layer.opacity == 1, layer.backgroundColor?.alpha == 1,
-                          layer.cornerRadius == 0, layer.mask == nil, CATransform3DIsIdentity(layer.transform)
+                          layer.opacity == 1, (layer.backgroundColor ?? cover.boxFill?.backgroundColor)?.alpha == 1,
+                          layer.cornerRadius == 0, (cover.boxFill?.cornerRadius ?? 0) == 0,
+                          layer.mask == nil, CATransform3DIsIdentity(layer.transform)
                     else { return false }
                     // Only a painted opaque rectangle covering the entire
                     // dialog establishes occlusion. Intersecting boxes do not.
                     // AppKit's visibleRect can extend beyond an unclipped box.
-                    return cover.convert(cover.visibleRect.intersection(cover.bounds), to: node).contains(node.bounds) && inFront(cover, of: view)
+                    return cover.convert(cover.visibleRect.intersection(cover.ownBox), to: node).contains(node.ownBox) && inFront(cover, of: view)
                 }) { return false }
                 if view === viewport { break }
             }
@@ -1173,12 +1173,12 @@ extension Presenter {
                       cover.alpha == 1, cover.layer.shownOpacity == 1,
                       cover.surface == nil, cover.vibrancyView == nil || cover.isParagraph,
                       cover.backgroundClip == "border-box", fill?.alpha == 1,
-                      cover.cornerRadii(in: cover.bounds).allSatisfy({ $0 == 0 }),
+                      cover.cornerRadii(in: cover.ownBox).allSatisfy({ $0 == 0 }),
                       cover.clipPath == nil, cover.style["mask_image"] == nil, cover.layer.boxMask == nil,
                       CATransform3DIsIdentity(cover.layer.transform)
                 else { return false }
                 // Only a painted opaque rectangle covering the entire dialog establishes occlusion.
-                return cover.convert(cover.bounds, to: modal).contains(modal.bounds)
+                return cover.convert(cover.ownBox, to: modal).contains(modal.ownBox)
             }
             guard sibling.next is UIViewController, sibling.alpha > 0 else { return false }
             return sibling.convert(sibling.bounds, to: modal).contains(modal.bounds)
@@ -1351,7 +1351,7 @@ extension Presenter {
         if let v = obj as? NSView {
             var f = AxFacts(role: v.accessibilityRole()?.rawValue, subrole: v.accessibilitySubrole()?.rawValue, label: v.accessibilityLabel(), title: v.accessibilityTitle(),
                            help: v.accessibilityHelp(), value: v.accessibilityValue(), enabled: v.accessibilityAttributeValue(.enabled) as? Bool ?? true, focused: v.isAccessibilityFocused(),
-                           selected: v.isAccessibilitySelected(), element: v.isAccessibilityElement(), expanded: v.isAccessibilityExpanded(), frame: v.accessibilityFrame(), identifier: v.accessibilityIdentifier(),
+                           selected: v.isAccessibilitySelected(), element: v.isAccessibilityElement(), expanded: v.accessibilityAttributeValue(.expanded) as? Bool ?? v.isAccessibilityExpanded(), frame: v.accessibilityFrame(), identifier: v.accessibilityIdentifier(),
                            children: navigationOrder(v) ?? v.accessibilityChildren() ?? [], required: v.isAccessibilityRequired())
             f.aria { v.accessibilityAttributeValue(NSAccessibility.Attribute(rawValue: $0)) }
             return f
@@ -1394,21 +1394,8 @@ extension Agent {
         var reply = reply
         reply["pending"] = pendingRequests()
         let focus = (stateSections()["focus"] as? [String: Any])?["logical"] as? Int
-        #if os(macOS)
-        // Under a full-screen route's cover nothing else is a target (LLP 1115.002 D7.6).
-        let hasCover = presenter.navigation.stackSplit.blockingCoverPane != nil
-        #endif
-        #if os(iOS) || os(tvOS)
-        // A header node the navigation bar leaves out (LLP 1116 D2).
-        let unshown = presenter.navigation.unshownByBar()
-        #endif
-        reply["nodes"] = (reply["nodes"] as? [[String: Any]] ?? []).map { row in
+        let decorated: [[String: Any]] = (reply["nodes"] as? [[String: Any]] ?? []).map { row in
             var row = editorValued(row)
-            #if os(macOS)
-            if hasCover, let id = row["id"] as? Int, let node = presenter.textHost(UInt32(id)), presenter.coverBlocks(node) {
-                row["inactive"] = true
-            }
-            #endif
             if let id = row["id"] as? Int, let node = presenter.views[UInt32(id)] {
                 row["focused"] = focus == id
                 if row["type"] as? String == "NativeView" {
@@ -1420,7 +1407,6 @@ extension Agent {
                 if node.props["popover"] != nil { row["open"] = presenter.menus.isOpen(node) }
                 #if os(iOS) || os(tvOS)
                 if node.video?.state()["pictureInPicture"] as? Bool == true { row["pictureInPicture"] = ["presentation": "system"] }
-                if let why = unshown[node.id] { row["unshown"] = why }
                 #endif
                 #if os(iOS)
                 if let search = presenter.navigation.searchChrome(node) { row["search"] = search }
@@ -1428,6 +1414,7 @@ extension Agent {
             }
             return row
         }
+        reply["nodes"] = applyTreeVisibility(decorated)
         return reply
     }
 }

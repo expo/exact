@@ -6,6 +6,7 @@ mod accent;
 mod animation;
 mod arrange;
 mod box_filter;
+mod box_transform;
 mod clip_motion;
 mod colors;
 mod focus;
@@ -33,6 +34,8 @@ mod top_layer;
 mod transform_binding;
 mod transform_contact;
 mod viewport;
+#[cfg(target_os = "linux")]
+mod web_engine;
 
 #[test]
 fn a_cold_share_is_claimed_in_either_drive_mode() {

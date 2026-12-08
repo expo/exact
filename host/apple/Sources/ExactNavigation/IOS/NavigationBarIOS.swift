@@ -657,7 +657,7 @@ extension NavigationHost {
     /// The header shape and the bar a route shows in its stack
     private func barShape(of c: RouteController, in nav: UINavigationController?) -> (HeaderShape?, NavigationRules.Bar) {
         guard nav.map(barShows) ?? false else { return (nil, .hidden) }
-        return (HeaderShape.bar(of: c.node, back: container?.props["navigationBack"], backIsUIKits: c.pushed), bar(of: c.node, pushed: c.pushed))
+        return (HeaderShape.bar(of: c.node, back: backName, backIsUIKits: c.pushed), bar(of: c.node, pushed: c.pushed))
     }
 
     /// An app changed `c`'s top or bottom selection, from a hatch, a menu action or anywhere else,
@@ -802,9 +802,12 @@ extension NavigationHost {
         // offset, which the bar reads as scrolled, and the title stayed shut.
         // On the next turn: before UIKit lays the bar out for the new mode,
         // pulling the scroller opens nothing.
-        if opens, let sv = contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top {
+        if opens, let sv = contentScrollView(of: c), !sv.scrollsItself, sv.refreshControl?.isRefreshing != true,
+           sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top {
             DispatchQueue.main.async { [weak self, weak presenter = livePresenter, weak c, weak sv] in
-                guard let self, presenter != nil, let c, let sv, sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+                guard let self, presenter != nil, let c, let sv, c.navigationController?.topViewController === c,
+                      !sv.scrollsItself, sv.refreshControl?.isRefreshing != true,
+                      sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
                 self.restAtTop(sv, in: c)
             }
         }
@@ -1051,8 +1054,6 @@ extension NavigationHost {
     /// replacement, register it before its first native layout, preserving Back.
     /// A route whose registered scroller changed its backend hands UIKit the new one.
     func scrollBackendChanged(_ node: NodeView) {
-        presenter.pageGeometryOwed = true
-        presenter.listRowDependencies = nil
         if node === container {
             fitOwner()
             return

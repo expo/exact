@@ -17,9 +17,15 @@ package final class OwnerTermsMac {
     private var ownerWritesDirty = false
     /// The scrollers whose terms the batch brought or withdrew, to write once its frames stand (`writeScrollers`).
     private var queued: [UInt32] = [], queuedSet: Set<UInt32> = []
+    /// Nodes whose frame, reach, visibility, or parent changed during a batch and need cover
+    /// settlement once all `reach` and `scrollTerms` ops are stored (`syncCovers`).
+    private var coverDirty: Set<UInt32> = []
     /// Each claimed scroller's last written band, paired with `ScrollInsetsMac.Claim.owner` so geometry and chrome
     /// changes rewrite only scrollers whose owner or band moved.
     private var lastBand: [UInt32: [CGFloat]] = [:]
+
+    func noteCoverDirty(_ id: UInt32) { coverDirty.insert(id) }
+    func isCoverDirty(_ id: UInt32) -> Bool { coverDirty.contains(id) }
 
     init(_ presenter: Presenter) { self.presenter = presenter }
 
@@ -41,8 +47,7 @@ package final class OwnerTermsMac {
             let p = (op.payload["padding"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
             let add = a?.count == 4 ? Self.edgeInsets(a ?? []) : NSEdgeInsetsZero
             let pad = p?.count == 4 ? Self.edgeInsets(p ?? []) : NSEdgeInsetsZero
-            let zero = add.top == 0 && add.left == 0 && add.bottom == 0 && add.right == 0
-                && pad.top == 0 && pad.left == 0 && pad.bottom == 0 && pad.right == 0
+            let zero = NSEdgeInsetsEqual(add, NSEdgeInsetsZero) && NSEdgeInsetsEqual(pad, NSEdgeInsetsZero)
             ownerWrites[op.id] = zero ? nil : (add, pad)
             ownerWritesDirty = true
         case "scrollportBars":
@@ -74,48 +79,121 @@ package final class OwnerTermsMac {
     /// was queued checks every other held scroller shallowest-first (after shallower scrollers have updated their
     /// reach/insets) and rewrites those whose owner or band moved.
     func writeScrollers(geometryChanged: @autoclosure () -> Bool = false) {
+        let writesChanged = ownerWritesDirty
+        syncOwnerWrites()
         let forced = queuedSet
         let hasQueued = !queued.isEmpty
         (queued, queuedSet) = ([], [])
-        let checkAll = !terms.isEmpty && (hasQueued || geometryChanged())
+        let geom = geometryChanged()
+        let checkAll = !terms.isEmpty && (hasQueued || geom)
         let candidates: Set<UInt32> = checkAll ? forced.union(terms.keys) : forced
+        var reachChangedIDs: Set<UInt32> = []
         if !candidates.isEmpty {
-            for id in depthOrdered(candidates) {
-                if forced.contains(id) || needsRewrite(id) { write(id) }
+            // Store every scroller's updated reach before settling covers bottom-up so ancestors skip stale-cover intermediate frames
+            for id in candidates where forced.contains(id) {
+                guard let node = presenter.views[id], node.scroll != nil else { continue }
+                let next = terms[id].map { Self.edgeInsets($0.reach) } ?? NSEdgeInsetsZero
+                if node.storeReach(next) {
+                    reachChangedIDs.insert(id)
+                    coverDirty.insert(id)
+                }
+                if node.surface?.clippedSelf != true, node.clipsToBounds != node.clipsItself {
+                    node.clipsToBounds = node.clipsItself
+                }
             }
         }
-        syncOwnerWrites()
-        syncEmbeddedSafeAreas()
+        syncCovers()
+        if !candidates.isEmpty {
+            for id in depthOrdered(candidates) {
+                let reachMoved = reachChangedIDs.contains(id)
+                if forced.contains(id) {
+                    write(id, reachMoved: reachMoved)
+                } else {
+                    if let node = presenter.views[id], let sv = node.scroll, sv.frame != node.scrollFrame {
+                        node.placePreparedScroll()
+                    }
+                    if let band = changedBand(id) { write(id, band: band, reachMoved: reachMoved) }
+                }
+            }
+        }
+        if !coverDirty.isEmpty { syncCovers() }
+        presenter.flushScrollFits()
+        if geom || hasQueued || writesChanged || !nativeTermsTouched.isEmpty {
+            syncEmbeddedSafeAreas()
+        }
+    }
+
+    /// Re-checks claimed scrollers under `node` after a transform moves it outside a batch.
+    func transformChanged(_ node: NodeView) {
+        guard !terms.isEmpty, !presenter.applying else { return }
+        if terms[node.id] != nil, let band = changedBand(node.id) { write(node.id, band: band) }
+        let ids = terms.keys.filter { $0 != node.id && presenter.views[$0]?.isDescendant(of: node) == true }
+        for id in depthOrdered(ids) {
+            if let band = changedBand(id) { write(id, band: band) }
+        }
+    }
+
+    /// Settles `cover` bottom-up across all dirty nodes and their `NodeView` ancestors, applying
+    /// each node's final frame once.
+    private func syncCovers() {
+        guard !coverDirty.isEmpty else { return }
+        let dirty = coverDirty
+        coverDirty.removeAll(keepingCapacity: true)
+        var involved: [UInt32: NodeView] = [:]
+        for id in dirty {
+            var cur = presenter.views[id]
+            while let node = cur {
+                if involved.updateValue(node, forKey: node.id) != nil { break }
+                cur = node.parentNode
+            }
+        }
+        guard !involved.isEmpty else { return }
+        // Visit deepest first so each parent computes cover from its children's updated reach and cover
+        let ordered = depthOrdered(involved.keys).reversed()
+        for id in ordered {
+            guard let node = involved[id] else { continue }
+            let next = node.requiredCover()
+            node.setCover(next, forceFrame: dirty.contains(id))
+        }
     }
 
     /// Rewrites every claimed scroller inside `owner` whose owner or band moved, ancestors first.
     func rewrite(in owner: NSView) {
+        syncOwnerWrites()
         if !terms.isEmpty {
             let ids = terms.keys.filter { presenter.views[$0]?.isDescendant(of: owner) == true }
-            for id in depthOrdered(ids) where needsRewrite(id) { write(id) }
+            for id in depthOrdered(ids) {
+                if let band = changedBand(id) { write(id, band: band) }
+            }
         }
-        syncOwnerWrites()
         syncEmbeddedSafeAreas(in: owner)
     }
 
     /// Rewrites every claimed scroller whose owner or band moved, ancestors first.
     func rewriteAll() {
-        if !terms.isEmpty {
-            for id in depthOrdered(terms.keys) where needsRewrite(id) { write(id) }
-        }
         syncOwnerWrites()
+        if !terms.isEmpty {
+            for id in depthOrdered(terms.keys) {
+                if let band = changedBand(id) { write(id, band: band) }
+            }
+        }
         syncEmbeddedSafeAreas()
     }
 
     private func syncOwnerWrites() {
-        guard ownerWritesDirty || !ownerWrites.isEmpty else { return }
+        guard ownerWritesDirty || !ownerWrites.isEmpty || !ownerWriteViews.isEmpty else { return }
         ownerWritesDirty = false
         let ids = Set(ownerWrites.keys).union(ownerWriteViews.keys)
         for id in ids {
             let wanted = ownerWrites[id]
             let prev = ownerWriteViews[id]?.value
-            let target: NSView? = wanted != nil ? presenter.views[id].flatMap { node in
-                (node.superview as? BlockView) ?? (node === presenter.root.subviews.first ? presenter.session?.view : nil)
+            // Only apply owner root writes to actual content-owner `BlockView`s (never `ExactView` or
+            // non-owner popovers/sidebars), and only for the active topmost visible route in each container.
+            let target: NSView? = wanted != nil ? presenter.views[id].flatMap { node -> NSView? in
+                guard let block = node.superview as? BlockView,
+                      presenter.blocks.isOwnerContainer(block),
+                      presenter.blocks.activeOwner(in: block) == id else { return nil }
+                return block
             } : nil
             if let prev, prev !== target {
                 ContributionsMac.existing(on: prev)?.writeRoot(id, additional: NSEdgeInsetsZero, padding: NSEdgeInsetsZero)
@@ -124,16 +202,19 @@ package final class OwnerTermsMac {
             if let wanted, let target {
                 ContributionsMac.of(target).writeRoot(id, additional: wanted.additional, padding: wanted.padding)
                 ownerWriteViews[id] = WeakView(target)
-            } else if wanted == nil {
+            } else if target == nil {
                 ownerWriteViews[id] = nil
             }
         }
     }
 
     private func syncEmbeddedSafeAreas(in scope: NSView? = nil) {
-        for node in presenter.views.values where node.web != nil {
-            if let scope, !node.isDescendant(of: scope) { continue }
-            node.syncWebObscured()
+        if !presenter.webNodes.isEmpty {
+            for id in presenter.webNodes {
+                guard let node = presenter.views[id], node.web != nil else { continue }
+                if let scope, !node.isDescendant(of: scope) { continue }
+                node.syncWebObscured()
+            }
         }
         guard let natives = presenter.session?.natives else { return }
         let ids = Set(nativeTerms.keys).union(nativeTermsTouched)
@@ -147,6 +228,21 @@ package final class OwnerTermsMac {
 
     /// A released or exiting node drops its stored terms immediately so exits do not leak and a reused id starts clean.
     func forget(_ id: UInt32) {
+        forgetOne(id)
+        if queuedSet.remove(id) != nil { queued.removeAll { $0 == id } }
+    }
+
+    /// Bulk-retired nodes drop any stored terms so reused ids start clean.
+    func forget(all ids: Set<UInt32>) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            forgetOne(id)
+            queuedSet.remove(id)
+        }
+        queued.removeAll { ids.contains($0) }
+    }
+
+    private func forgetOne(_ id: UInt32) {
         terms.removeValue(forKey: id)
         nativeTerms.removeValue(forKey: id)
         nativeTermsTouched.remove(id)
@@ -156,25 +252,7 @@ package final class OwnerTermsMac {
             }
         }
         lastBand.removeValue(forKey: id)
-        if queuedSet.remove(id) != nil { queued.removeAll { $0 == id } }
-    }
-
-    /// Bulk-retired nodes drop any stored terms so reused ids start clean.
-    func forget(all ids: Set<UInt32>) {
-        guard !ids.isEmpty else { return }
-        for id in ids {
-            terms.removeValue(forKey: id)
-            nativeTerms.removeValue(forKey: id)
-            nativeTermsTouched.remove(id)
-            if ownerWrites.removeValue(forKey: id) != nil || ownerWriteViews[id] != nil {
-                if let prev = ownerWriteViews.removeValue(forKey: id)?.value {
-                    ContributionsMac.existing(on: prev)?.writeRoot(id, additional: NSEdgeInsetsZero, padding: NSEdgeInsetsZero)
-                }
-            }
-            lastBand.removeValue(forKey: id)
-            queuedSet.remove(id)
-        }
-        queued.removeAll { ids.contains($0) }
+        coverDirty.remove(id)
     }
 
     private func depthOrdered<C: Collection>(_ ids: C) -> [UInt32] where C.Element == UInt32 {
@@ -190,39 +268,56 @@ package final class OwnerTermsMac {
         return ids.sorted { (depths[$0] ?? 0) < (depths[$1] ?? 0) }
     }
 
-    private func needsRewrite(_ id: UInt32) -> Bool {
+    /// Returns the scroller's current band when its claim is absent, its owner changed, or its band
+    /// moved past half a thousandth of a point; `nil` when no rewrite is needed.
+    private func changedBand(_ id: UInt32) -> [CGFloat]? {
         guard let node = presenter.views[id], let sv = node.scroll, sv.window != nil,
-              let owner = ownerView(of: node), sv.isDescendant(of: owner) else { return false }
+              let owner = ownerView(of: node), sv.isDescendant(of: owner) else { return nil }
         let band = ScrollInsetsMac.band(of: sv, in: owner)
         let claim = ScrollInsetsMac.claim(of: sv)
-        return claim == nil || claim?.owner !== owner || lastBand[id] != band
+        if claim == nil || claim?.owner !== owner { return band }
+        guard let prev = lastBand[id], prev.count == 4 else { return band }
+        return zip(prev, band).contains(where: { abs($0 - $1) > 1e-3 }) ? band : nil
     }
 
     /// Scroller `id`'s scroll view reaches as its terms say and the writer writes its insets in its owner's view; with
     /// its terms withdrawn it reaches nothing and the writer gives it back as it found it.
-    private func write(_ id: UInt32) {
+    private func write(_ id: UInt32, band precomputed: [CGFloat]? = nil, reachMoved: Bool = false) {
         guard let node = presenter.views[id] else {
             lastBand.removeValue(forKey: id)
             return
         }
         guard let t = terms[id] else {
             lastBand.removeValue(forKey: id)
-            node.setReach(NSEdgeInsetsZero)
+            if reachMoved { node.placePreparedScroll() } else { node.setReach(NSEdgeInsetsZero) }
             if let sv = node.scroll { ScrollInsetsMac.release(sv) }
             return
         }
         guard let sv = node.scroll else { return }
-        node.setReach(Self.edgeInsets(t.reach))
-        guard let owner = ownerView(of: node) else { return }
-        if sv.window != nil, sv.isDescendant(of: owner) {
-            lastBand[id] = ScrollInsetsMac.band(of: sv, in: owner)
+        let wanted = Self.edgeInsets(t.reach)
+        let reachChanged = reachMoved || !NSEdgeInsetsEqual(node.reach, wanted)
+        if !NSEdgeInsetsEqual(node.reach, wanted) {
+            node.setReach(wanted)
+        } else if reachMoved || sv.frame != node.scrollFrame {
+            node.placePreparedScroll()
         }
-        ScrollInsetsMac.write(sv, in: owner, terms: t, rows: .init(style: node.style))
+        guard let owner = ownerView(of: node) else { return }
+        let band: [CGFloat]?
+        if sv.window != nil, sv.isDescendant(of: owner) {
+            let measured = reachChanged ? ScrollInsetsMac.band(of: sv, in: owner) : (precomputed ?? ScrollInsetsMac.band(of: sv, in: owner))
+            lastBand[id] = measured
+            band = measured
+        } else {
+            band = nil
+        }
+        ScrollInsetsMac.write(sv, in: owner, terms: t, rows: .init(style: node.style), band: band)
     }
 
-    /// The view of the owner `node` lies in: the container its block shows in, else the session view.
+    /// The view of the owner `node` lies in: the owner `BlockView` its block shows in, else the session view.
     package func ownerView(of node: NodeView) -> NSView? {
-        sequence(first: node as NSView, next: { $0.superview }).first { $0 is BlockView } ?? presenter.session?.view
+        sequence(first: node as NSView, next: { $0.superview }).first {
+            ($0 as? BlockView).map { presenter.blocks.isOwnerContainer($0) } ?? false
+        } ?? presenter.session?.view
     }
 
     /// The runtime is replaced: no terms carry over.
@@ -232,7 +327,7 @@ package final class OwnerTermsMac {
                 ContributionsMac.existing(on: view)?.writeRoot(id, additional: NSEdgeInsetsZero, padding: NSEdgeInsetsZero)
             }
         }
-        (terms, nativeTerms, nativeTermsTouched, ownerWrites, ownerWriteViews, ownerWritesDirty, queued, queuedSet, lastBand) = ([:], [:], [], [:], [:], false, [], [], [:])
+        (terms, nativeTerms, nativeTermsTouched, ownerWrites, ownerWriteViews, ownerWritesDirty, queued, queuedSet, coverDirty, lastBand) = ([:], [:], [], [:], [:], false, [], [], [], [:])
         ScrollportBars.reset(in: presenter)
     }
 

@@ -33,8 +33,7 @@ pub(super) struct Open {
     /// Whether the invoker is a programmatic `source` (it invokes nothing
     /// that targets this box), which stays exempt from light dismiss.
     by_source: bool,
-    /// A popover's untransformed placement in viewport points, as the
-    /// runner's top layer reads it ([`Presenter::alert_popover_frame`]).
+    /// The top-layer box's untransformed placement in viewport points.
     placed: Option<[f64; 4]>,
     title: Option<(String, Rect4)>,
     measured: Option<Inputs>,
@@ -460,9 +459,7 @@ impl<D: DataSource> Presenter<D> {
         let mark_before_cancel = self.surface_mark();
         self.update_hosted_back();
         self.queue_surface_closed(open.key, open.modal);
-        if !open.modal {
-            self.report_top_layer();
-        }
+        self.report_top_layer();
         if let Err(e) = self.pointer_cancel(now) {
             self.host.log(e);
         }
@@ -528,6 +525,10 @@ impl<D: DataSource> Presenter<D> {
         self.back_changed();
     }
     pub(super) fn alert_close_request(&mut self, now: f64) -> bool {
+        self.defer_role_recovery(|p| p.alert_close_request_inner(now))
+    }
+
+    fn alert_close_request_inner(&mut self, now: f64) -> bool {
         let Some(open) = self.dismissible_alert() else {
             return false;
         };
@@ -819,8 +820,8 @@ impl<D: DataSource> Presenter<D> {
             return Ok(());
         };
         open.measured = measured;
-        // Reads see a popover where it is placed, before its own transform.
-        let moved = !modal && open.placed.replace(placed) != Some(placed);
+        // Reads see an open top-layer box where it is placed, before its own transform.
+        let moved = open.placed.replace(placed) != Some(placed);
         self.dirty = true;
         if moved {
             self.report_top_layer();
@@ -879,7 +880,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     None,
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 );
                 bounds.min.0 < 0. || bounds.min.1 < 0. || bounds.max.0 > 0. || bounds.max.1 > 0.
             })
@@ -919,7 +920,7 @@ impl<D: DataSource> Presenter<D> {
             &node,
             None,
             &|id| self.host.presented(id),
-            self.host.scaled_presented(),
+            self.host.transformed_presented(),
         );
         let border = node
             .computed_style(exact_kernel::StyleMask::EMPTY)
@@ -1054,18 +1055,24 @@ impl<D: DataSource> Presenter<D> {
         }
         modal
     }
-    /// Every open popover's root and placement, in open order, for the runner's
-    /// top layer (structural reads); empty while a modal box is open.
-    pub(super) fn alert_popover_frames(&self) -> Vec<exact_runner::geometry::TopLayerFrame> {
-        if self.alert_inert() {
-            return Vec::new();
-        }
+    /// Every open top-layer box's root and placement, in open order, and the
+    /// index of the frontmost modal dialog, for the runner's top layer.
+    pub(super) fn alert_top_layer_frames(
+        &self,
+    ) -> (Vec<exact_runner::geometry::TopLayerFrame>, Option<usize>) {
         let k = self.host.kernel();
-        self.alerts
-            .iter()
-            .filter(|a| !a.modal)
-            .filter_map(|a| Some((k.node_by_key(a.key)?.id, a.placed?, None)))
-            .collect()
+        let mut frames = Vec::with_capacity(self.alerts.len());
+        let mut modal = None;
+        for a in &self.alerts {
+            let (Some(node), Some(placed)) = (k.node_by_key(a.key), a.placed) else {
+                continue;
+            };
+            if a.modal {
+                modal = Some(frames.len());
+            }
+            frames.push((node.id, placed, None));
+        }
+        (frames, modal)
     }
     /// Whether `id` is inside an open popover (a non-modal box).
     pub(super) fn in_popover(&self, id: ViewId) -> bool {
@@ -1173,7 +1180,8 @@ impl<D: DataSource> Presenter<D> {
         let Some(open) = self.active_alert() else {
             return serde_json::Value::Null;
         };
-        let Some(id) = self.host.kernel().node_by_key(open.key).map(|n| n.id) else {
+        let k = self.host.kernel();
+        let Some(id) = k.node_by_key(open.key).map(|n| n.id) else {
             return serde_json::Value::Null;
         };
         let title = open
@@ -1186,7 +1194,23 @@ impl<D: DataSource> Presenter<D> {
             .filter(|b| self.open_holds_key(open.key, b.id))
             .map(|b| serde_json::json!({"id":b.id,"rect":b.rect}))
             .collect();
-        serde_json::json!({"kind":open.kind.name(), "modal":open.modal, "node":id, "title":title, "rows":rows})
+        // Every painted surface open, as `access_tree` walks them: a modal one alone, else each in order.
+        let entry = |kind: &str, node: ViewId, serial: u32, modal: bool| serde_json::json!({"kind": kind, "modal": modal, "node": node, "serial": serial});
+        let open_surfaces: Vec<_> = if open.modal {
+            vec![entry(open.kind.name(), id, open.serial, true)]
+        } else {
+            (self.alerts.iter())
+                .filter_map(|a| {
+                    Some(entry(
+                        a.kind.name(),
+                        k.node_by_key(a.key)?.id,
+                        a.serial,
+                        a.modal,
+                    ))
+                })
+                .collect()
+        };
+        serde_json::json!({"kind":open.kind.name(), "modal":open.modal, "node":id, "title":title, "rows":rows, "open":open_surfaces})
     }
 }
 

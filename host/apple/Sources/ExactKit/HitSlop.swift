@@ -11,8 +11,8 @@ import UIKit
 #endif
 
 extension NodeView {
-    /// `bounds` grown by the hit slop: where a point reaches this node itself.
-    var hitBounds: CGRect { slopped(bounds) }
+    /// `ownBox` grown by the hit slop: where a point reaches this node itself, excluding ancestor cover.
+    var hitBounds: CGRect { slopped(ownBox) }
 
     /// `box`, a rectangle of this node, grown by the node's hit slop. A node
     /// that clips its overflow cuts the result at its own edges, as the
@@ -21,8 +21,8 @@ extension NodeView {
         let sides = ["top", "right", "bottom", "left"].map { max(0, style["hit_slop_\($0)"]?.length(basis: 0) ?? 0) }
         let grown = CGRect(x: box.minX - sides[3], y: box.minY - sides[0],
                            width: box.width + sides[1] + sides[3], height: box.height + sides[0] + sides[2])
-        guard grown != bounds, [style["overflow_x"], style["overflow_y"]].contains(where: { ($0?.string ?? "visible") != "visible" }) else { return grown }
-        return grown.intersection(bounds)
+        guard grown != box, [style["overflow_x"], style["overflow_y"]].contains(where: { ($0?.string ?? "visible") != "visible" }) else { return grown }
+        return grown.intersection(box)
     }
 
     #if os(macOS)

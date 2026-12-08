@@ -53,7 +53,7 @@ substreams with dedicated `clock_reader` and module-sticky bake/SSR taint (hard-
 `typescriptRuntime` bump (19). Still out on Exact2: actor-owned `WebSocket`/`EventSource`/
 `setInterval` (reserved for Exact3 LLP 1192) and global `Buffer`.
 
-**iPad split views (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0; amended 2026-11-30, `#2375`; amended 2026-12-06, `#3655`).** LLP 1127 D19. An iOS tab splits only when its first route says `navigationSplit="split"` or a literal width in px (`1..=999999`), on an iPhone as on an iPad: UIKit shows the columns by the window's size class. tvOS keeps the stack. The untabbed directory default stays automatic. Column counts, display mode, split behaviour, compact column, authored split breakpoints and a split event wait for an app that needs them. A presented route as the root of a split is deferred.
+**iPad split views (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0; amended 2026-11-30, `#2375`; amended 2026-12-06, `#3655`).** LLP 1127 D19. An iOS tab splits only when its first route says `navigationSplit="split"` or a literal width in px (`1..=999999`), on an iPhone as on an iPad: UIKit shows the columns by the window's size class. tvOS keeps the stack. The untabbed directory default stays automatic. A fourth column, display mode, split behaviour, compact column, authored split breakpoints and a split event wait for an app that needs them. **Expanded (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3502; LLP 1127 D1, amended):** a third column, written as a second literal `navigationSplit="split"` (or width) on the route an asking root pushes — with the root and middle route each their own element under `if e.name == "<route>"` in the stack's `for`, no `navigationPresentation` on the middle, and the middle declared under the untabbed root in `routes` — drawn as UIKit's `.tripleColumn` on iPad after a plain-UIKit probe, then on the Mac and the web. Consumer: expo/exact#3502's work app, Dashboard > Work List > Work Detail with no tab bar. Unblocks a list that stays beside its detail under a parent. Take: waived by the ruling. A presented route as the root of a split is deferred.
 
 **Expanded (James, 2026-11-24: "We can make the ruling"):** `swipe=action`
 with `swipe-flick` (LLP 1057.001 §8), the platform's discrete swipe in one
@@ -537,6 +537,13 @@ below, 2026-11-21), a prompt with several fields.
 lowers the same constrained `BadgeFace` header button (a single filled box
 holding a picture, initial text or symbol) already shipped on Apple, keeping
 arbitrary bar subtrees and Android readouts out.
+
+**Admitted (Charlie, 2026-12-05, #2782 item 4, LLP 1021):** a dialog's `cancel`
+action may call `preventDefault()` synchronously to refuse a user close request;
+on the web it cancels the browser's `cancel` event, subject to HTML's
+close-watcher limit (Escape is cancelable once per user activation; a backdrop
+press under `closedby="any"` is always cancelable). `close(id)` and
+`command="close"` fire no `cancel`. An asynchronous veto stays deferred.
 **Expanded (James, 2026-10-17: "Exact should allow the developer to
 configure this on platforms that support it"):** a sheet route's
 `navigationInitialDetent` names the `navigationDetent` word it opens at
@@ -1034,8 +1041,8 @@ to the ideal end state). Still out: `rotate` and `translate` in a look, and
 **Expanded (Charlie, 2026-12-05, expo/exact#3306; LLP 1061 D7; take waived):**
 `:active` takes `transition`, which times the press going in, as CSS's
 `:active { transition }` does; the node's own times the release. Consumer: a
-press that goes down in 60 ms and springs back in 280. The web shows it, then
-the painted hosts; the build warns, naming the target, while an Apple host does
+press that goes down in 60 ms and springs back in 280. The web and the painted
+hosts show it; the build warns, naming the target, while an Apple host does
 not time an authored press by any `transition`. Still out: a `transition` in
 `:hover`, `:focus-visible`, `:disabled` or `:checked`, and the transition
 longhands.
@@ -1900,13 +1907,19 @@ reading. Nothing that isn't HTML is added by it.
   with required `label` and optional CSS `backgroundColor`/`color`/
   `borderColor`/`selected` supporting `light-dark()`) and marker stacking
   (`MapMarker.zIndex`) across Web, Apple (iOS/macOS/tvOS), and Android.
-  Arbitrary Contract-subtree marker views (LLP 1133.021 §11) and
-  `MapMarker.image` + `anchor` stay refused/deferred.
+  Arbitrary Contract-subtree marker views (LLP 1133.021 §11) stay refused.
   **Expanded (Charlie, 2026-12-05, #3305; LLP 1133.021 D4–D5):** `exact-map`
   accepts `apple.mapType` (`standard`, `satellite`, `hybrid`, `mutedStandard`)
-  and `apple.emphasisStyle` (`default`, `muted`) on iOS, macOS and tvOS, and
+  and `apple.emphasisStyle` (`default`, `muted`) on iOS, macOS and tvOS,
   `android.mapType` (`normal`, `satellite`, `hybrid`, `terrain`) and
-  `android.mapId` (creation-time Google Cloud map ID) on Android.
+  `android.mapId` (creation-time Google Cloud map ID) on Android, and
+  `MapMarker.image` (`MapMarkerImage` with app `assets/` `src`, required
+  `width`/`height` in `1..128` CSS px, optional `anchor: MapMarkerAnchor(x, y)`
+  defaulting to `(0.5, 1.0)`, and optional `selected` asset path with `1.06×`
+  scale fallback about the anchor; `image` wins over `badge`, and a missing
+  image draws the platform's default marker) across Apple, Android and web.
+  Tinting, rotation, clustering, remote marker image URLs and Contract subtrees
+  as markers stay out.
 - **Expanded (Charlie, 2026-10-26, "Accept r5, services first
   (Recommended)", waived; LLP 1133.033 §13 question 9):** a foreground
   service the host keeps on Android, claimed by a package for a capture
@@ -2292,8 +2305,10 @@ passed as an argument.
 
 **Admitted (Charlie, 2026-12-05, waiver, #2792):** `forget <slot>` in an action
 removes the stored value of a root `persist` or `persist window` state and restores
-its initial value in the same commit (LLP 1018 D2). The web JS target supports
-the statement. Runner hosts refuse it until they support the same behavior.
+its initial value in the same commit (LLP 1018 D2). Every host that keeps
+persisted state runs it: the web's JS and wasm targets, Apple, Linux, Windows and
+Android. The terminal keeps none, and a terminal build refuses it
+(`lower-forget-host`).
 
 **Motion** — **in v1**, in the LLP 1002 shape: CSS's `transition` model. Targets
 are kernel style rows (`translate`, `scale`, `rotate`, `opacity`); a `transition`
@@ -2493,14 +2508,14 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   toasts, trivia's round (their diaries' Top-5). Unblocks an app that does
   no work at rest while nothing is showing. Take: none offered. Still out:
   an implicit reaction to a state change (LLP 1017 P4c's `task … when [dep]`),
-  action-started timers, computed intervals, a gate
+  action-started timers, a computed `every` interval, a gate
   that reads `performanceNow()`, and cancelling a queued send.
   **Expanded (LLP 1035.005.004 §7/D6; waived by Charlie, 2026-11-16, expo/exact#476):**
   a child used outside data-sized repetition may own the root's task forms,
   including `every(frame, …)`. Each task lives with its instance, runs only
   while its `when` holds, restarts on `key=` changes, and runs its action in
   the instance's frame. Unblocks a tab or screen that owns its polling or
-  delayed work. Still out: action-started timers, computed intervals, timers
+  delayed work. Still out: action-started timers, a computed `every` interval, timers
   under a data-sized `for`, per-row timers, and a child's `sequence`.
   **Expanded (Charlie, 2026-11-12, request to implement Hirbod's open issues;
   #177):** a root `task NAME [when COND] key=EXPR` may use `change(action)`
@@ -2509,8 +2524,9 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   cycles through its trigger inputs. This unblocks layout reads and host commands
   following state or resource changes in the dice game. Take waived by the request;
   implicit dependency tracking, component reactions and another value graph stay out.
-  **Expanded (user request, 2026-10-27/28; LLP 1147):** root timers accept `wait=frame|update|scrollend|idle` and bounded scroll or idle waits, or `tolerance=` for wake coalescing. The request explicitly includes all host platforms and deterministic coverage; the follow-up admits wake tolerance. Computed intervals, combined waits and per-node timer callbacks remain deferred.
+  **Expanded (user request, 2026-10-27/28; LLP 1147):** root timers accept `wait=frame|update|scrollend|idle` and bounded scroll or idle waits, or `tolerance=` for wake coalescing. The request explicitly includes all host platforms and deterministic coverage; the follow-up admits wake tolerance. A computed `every` interval, combined waits and per-node timer callbacks remain deferred.
   **Qualification deferred (user request, 2026-10-28; LLP 1147):** actual energy-savings measurements, including iPhone battery and full-app Mac power measurements, and timer qualification with GPU rendering. Timer correctness, cancellation, admission instrumentation and `wait=update` performance remain in scope; Windows JavaScript qualification is not deferred.
+  **Expanded (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3336; LLP 1092 D8; take waived, none offered):** `after(expr, action)` on a task with `when` or `key=` takes a computed number of milliseconds, read when the task arms and when `key=` re-arms it, never while it is armed; a value that is not a whole number from 1 to 4294967295 refuses the arming commit. The waiver stands in for LLP 1092 §7's measured cost of chat's poll. Unblocks backoff, jitter and a server's retry delay as one task. Still out: a computed `every` interval, a computed delay on a `mount` task, computed `wait=`, `max=` and `tolerance=`, a delay that reads `performanceNow()`, and action-started timers.
 - **A second value graph.** No shared-value plane, derived values, bindings, or
   plan node graph. The style row is the binding.
   **Expanded (Charlie, 2026-09-27, LLP 1057.003: "approve those"; take waived, none
@@ -2728,6 +2744,7 @@ with `fold <degrees>` in a drive or authored test (LLP 1078 D7). The driver acts
 **Admitted (Charlie, 2026-11-25, "ask panel about questions then follow recs of panel"; panel 4–0).** A drive or authored test can turn an iOS simulator with `rotate` and wait for its scene's interface orientation (AJ1, LLP 1078 D7). This reaches the landscape tray on a closed Duo. The driver acts outside the app.
 **Admitted (Charlie, 2026-11-30, on expo/exact#2342: "fix all of these issues in the best possible way").** A drive or authored test sends the ops after `session <label>` to another window's session, by the label the host already routes each request by (LLP 1031 D9, LLP 1030.004 D3): a Mac window's name, or a sample host's session. The wire still has ten operations.
 **Admitted (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0).** Android reads posture and viewport segments from Jetpack WindowManager for Pocket Lab (LLP 1078 D11).
+**Admitted (panel, 2026-11-25, AR6, expo/exact#1766; extended 2026-12-05, five-seat panel 5–0, expo/exact#3569; LLP 1080.000 §11 AR6, LLP 1017 P7).** An authored drag's `during` admits `expect state`, `expect tree`, `expect text`, and `expect layout` (excluding `baseline`; resolving operand uniqueness and measuring targeted geometry in one host snapshot, verifying each node's identity, and refusing unlisted, ambiguous, unshown, or boxless operands before pointer down), on a moving leg or on a zero-travel explicit leg (`drag 0 0`, `then 0 0`) with `hold > 0`; checkpoints sample while the contact is down and compare once in order after the lift. Still refused: `baseline` inside `during "expect layout …"`, stationary legs without `hold > 0`, zero-travel `drag to`, and other `expect` forms.
 
 Not shipping: causal trace, behavior diff and verify, mutation
 dry-run, contract witness / dataflow / ~~source-map~~ / bindings, accessibility audit (narrowed below), plan
@@ -2897,7 +2914,7 @@ bounded event, browser executors and the shared AppKit/UIKit/Linux geometry
 slice; native qualification remains open. Container
 queries, derive-time frame and general live-position feedback stay deferred.
 
-**Admitted (Charlie, 2026-12-05, #2785):** `scrollMetrics(id)` may read a mounted, visible scroller in an action; a read made once in an action is outside the live-position feedback that feeds geometry back into the tree every frame. Still out: reads outside actions (`derive`, view bindings, `fn`). Web (JS and wasm) lands first; Painted and Apple remain textarea-only until their slices land.
+**Admitted (Charlie, 2026-12-05, #2785):** `scrollMetrics(id)` may read a mounted, visible scroller in an action; a read made once in an action is outside the live-position feedback that feeds geometry back into the tree every frame. Still out: reads outside actions (`derive`, view bindings, `fn`). Web (JS and wasm) and Painted (Linux, Windows, Android) answer for any mounted, visible scrollport (excluding platform-hosted single-line inputs on Android and Windows until their native editors supply all six fields); Apple remains textarea-only until its slice lands.
 
 **Expo Build compatibility (Charlie, 2026-11-12, #48; LLP 1030.003 D6, D8):**
 "Def want to make Exact work well w EAS Build" ([issue comment](https://github.com/expo/exact/issues/48#issuecomment-6807074446)).
@@ -2963,16 +2980,16 @@ in source.
 
 **A `then` that takes its reply (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3336; LLP 1016.001 D2; take waived, none offered).** A mutation's `then` action may take one parameter of the mutation's answer type: the reply captured when the answer was admitted, the last one when several are admitted before the action runs. A parameterless `then` is unchanged. Unblocks one handler shared by every mutation of a shape (#3336's app has 73 one-per-mutation handlers). Still out: `then` on a `parallel` mutation, a `then` per superseded reply, and a `then` that sends its own mutation.
 
-**A `slot` hands values to its fill (LLP 1006 §2; expo/exact#3272, #2777).** A component's `slot` section may list `name = expr` lines. Each fills the same-named `inject` of the components in that use's fill and is never a variable there. A name a `provide` or another component's slot already supplies at the use is refused; a nested use of the same component reads the nearer one. Consumer: a copy-owned compound component (`Tabs`, `ToggleGroup`) whose group holds its own selection. Take: none offered; waived by Charlie, 2026-12-05, "lets just go w all your recs". Still out: a library package's exposures, a fill that reads the receiver's `provide` section, named slots, render props, values passed up from the fill, a registry and an `add` verb for components (LLP 1139 §8, §9 Q1).
+**A `slot` hands values to its fill (LLP 1006 §2; expo/exact#3272, #2777).** A component's `slot` section may list `name = expr` lines. Each fills the same-named `inject` of the components in that use's fill and is never a variable there. A name a `provide` or another component's slot already supplies at the use is refused; a nested use of the same component reads the nearer one. Consumer: a copy-owned compound component (`Tabs`, `ToggleGroup`) whose group holds its own selection. Take: none offered; waived by Charlie, 2026-12-05, "lets just go w all your recs". Still out: a fill that reads the receiver's `provide` section, named slots, render props, values passed up from the fill, a registry and an `add` verb for components (LLP 1139 §8, §9 Q1).
 
 **Admitted (Charlie, 2026-12-05, #2785 item 6; LLP 1010 §6.5, LLP 1101.004 R3):**
 `scrollBy(x, y)` (two numeric arguments, no `id`) scrolls the current window's
-document viewport by CSS pixels, clamped to its travel, as `Window.scrollBy` does;
-zero travel accepts the command and moves zero. The web's JS target and painted
-hosts (Linux, Android, Windows) run it. The terminal (which has no page scroller)
-and watchOS refuse it by name in lowering; iOS, macOS, tvOS and watchOS refuse it
-in `exact-bake` and at boot; the terminal and the wasm web host refuse it at boot
-(the wasm web build accepts it, and a dev loop reaches Apple and wasm clients,
-which refuse the plan at boot). It neither follows nor releases a `scroll document`
-with `scrollFollowEnd`. Reserved document IDs, `scrollBy` on Apple and the wasm
-web host, `scrollTo` and document `scrollMetrics` remain deferred.
+document viewport by CSS pixels, clamped to its travel, as `Window.scrollBy` does.
+Zero travel accepts the command and moves zero. Both web targets (JS and wasm)
+and painted hosts (Linux, Android, Windows) run it. The terminal (which has no
+page scroller) and watchOS refuse it by name in lowering. iOS, macOS, tvOS and
+watchOS refuse it in `exact-bake` and at boot. The terminal also refuses it at
+boot. In a dev loop a save that adds it reaches an Apple client, which refuses the
+plan at boot. The command neither follows nor releases a `scroll document` with
+`scrollFollowEnd`. Reserved document IDs, `scrollBy` on Apple, `scrollTo` and
+document `scrollMetrics` remain deferred.

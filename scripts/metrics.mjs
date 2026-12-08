@@ -257,12 +257,19 @@ if (process.argv.includes('--stress-url')) {
 // retiring the JS-only rootless `rooted()` split): the starter's two rose by 405 and 407 B, RealWorld's by 431 and
 // 444 B, the video player's by 138 and 139 B, and Caltrain's by 447 and 440 B; hello links neither router.js nor
 // navigation.js and did not change. Measured on `origin/main` (2fd439320c) against this change.
+// Indexing route-pattern matching via a `WeakMap` and caching `validRouter` in `check(r)` and internal callers
+// (expo/exact#3692; route-pattern.js `indexOf`, router.js `isValid`): the starter's two rose by 104 and 91 B,
+// RealWorld's by 43 and 38 B, and Caltrain's by 115 and 135 B; hello and the video player link neither and did not
+// change. These six moved by that change's own difference.
+// Mutation reply capture and event ordering (#3336): the ceilings match the measured production builds
+// after merging origin/main (61f6d03e71) (LLP 1047.002 D5.1). The commit finishes its command batch before
+// releasing queued sends. View-transition input replay lives in the lazy shared module.
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 61509, eager: 75457 },
-  realworld: { target: 45 * 1024, entry: 82763, eager: 105736 },
-  'video-player': { target: 17 * 1024, entry: 35506, eager: 44337 },
-  caltrain: { target: 25 * 1024, entry: 77039, eager: 114783 },
+  hello: { target: 14 * 1024, entry: 11391, eager: 11391 },
+  starter: { target: 45 * 1024, entry: 65725, eager: 80052 },
+  realworld: { target: 45 * 1024, entry: 87322, eager: 110488 },
+  'video-player': { target: 17 * 1024, entry: 38355, eager: 46562 },
+  caltrain: { target: 25 * 1024, entry: 83637, eager: 124659 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
@@ -276,10 +283,11 @@ const sizesOf = (file) => { const b = readFileSync(file); return { raw: b.length
 const jsTargetBytes = (name, target) => {
   const dist = resolve(ROOT, 'target/metrics-bytes', `${name}-js`), shipped = `${dist}-production`;
   const env = { ...process.env, EXACT_APP_DIR: target.dir, EXACT_WEB_DIST: dist };
-  const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web/build.mjs'), target.crate('web')], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
+  const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web/build.mjs'), target.crate('web'), '--render', 'none'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
   if (b.status !== 0 || !existsSync(resolve(dist, builtFile(dist, 'app.js')))) return { js: { failed: b.status !== 0 ? failure(b) : 'no app.js: not a JS target build' } };
   const measured = { js_dev: sizesOf(resolve(dist, builtFile(dist, 'app.js'))) };
-  const p = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), name, '--plan', resolve(dist, 'app.plan'), '--out', shipped, '--production'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
+  // The JS renderer keeps the shipped chunk graph and needs no app-native renderer build.
+  const p = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), name, '--plan', resolve(dist, 'app.plan'), '--out', shipped, '--production', '--render', 'js'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
   const entry = resolve(shipped, builtFile(shipped, 'app.js'));
   if (p.status !== 0 || !existsSync(entry)) return { ...measured, js: { failed: p.status !== 0 ? failure(p) : 'no production app.js' } };
   measured.js = sizesOf(entry);

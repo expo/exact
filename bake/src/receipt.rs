@@ -70,6 +70,7 @@ pub(crate) fn emit(
         "EXACT_BAKE_OUTPUT",
         "EXACT_BAKE_INPUTS",
         "EXACT_BAKE_ANALYSIS",
+        "EXACT_BAKE_SNAPSHOT",
         "EXACT_RUST_BUNDLE",
         "EXACT_GPU_PRODUCT",
         "EXACT_GPU_MODULES",
@@ -82,7 +83,7 @@ pub(crate) fn emit(
         format!("the app bake must write OUT_DIR/app.plan before compatibility_id: {e}")
     })?;
     let mut plan = exact_plan::Plan::decode(&plan_bytes)
-        .map_err(|e| format!("the baked plan is invalid: {e:?}"))?;
+        .map_err(|e| format!("the baked plan is invalid: {e}"))?;
     if plan.app_id.is_empty() {
         plan.app_id.clone_from(&manifest.id);
         plan_bytes = plan.encode();
@@ -108,9 +109,10 @@ pub(crate) fn emit(
         compat.id = crate::compat::compatibility_digest(&compat.inputs);
     }
     let pictures = asset_islands(app, &assets);
+    let typescript = compat.embedded["typescript"] == true;
     let (widget_assets, plans) = crate::widgets::emit(
         out,
-        matches!(platform, "ios" | "macos" | "android" | "linux") && app.join("app.ts").is_file(),
+        matches!(platform, "ios" | "macos" | "android" | "linux") && typescript,
         entries,
     )?;
     assets.extend(widget_assets);
@@ -177,6 +179,8 @@ pub(crate) fn emit(
             "viewportFullscreen",
             "eventRecordFields",
             "dropAcceptEndings",
+            "listedInput",
+            "forgetState",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -218,6 +222,9 @@ pub(crate) fn emit(
     compat.embedded = json!({"seq":0,"plan":plan_card,"assets":assets,"entryDigest":null,
         "genesis":true,"trust":trust,
         "version":compat.embedded["version"],"buildNumber":compat.embedded["buildNumber"]});
+    if typescript {
+        compat.embedded["typescript"] = json!(true);
+    }
     if platform == "linux" {
         compat.embedded["displayName"] = json!(manifest.name);
         if let Some(window) = manifest.json.pointer("/host/linux/window") {
@@ -270,26 +277,30 @@ pub(crate) fn emit(
     }
     // A binary without an updater has no stream or rollback floor.
     // Native L=A artifacts still require authenticated sequence provenance.
-    let development = compat.inputs["trust"] == "development";
-    if development || compat.inputs["store"]["L"] == "0" {
-        // Explicit development artifacts and updater-free hosts have a
-        // local genesis; neither inherits a production stream receipt.
-    } else if std::env::var("EXACT_BAKE_ANALYSIS").as_deref() == Ok("1") {
-        // Classification compiles the real target before publication has a
-        // sequence. This artifact cannot launch: Baked requires a u64 seq.
-        // Only a later authenticated receipt bake may produce a release.
-        compat.embedded["analysis"] = json!(true);
-        compat.embedded["seq"] = Value::Null;
-        compat.embedded["genesis"] = json!(false);
-    } else if let Some(path) = std::env::var_os("EXACT_UPDATE_RECEIPT") {
-        let path = PathBuf::from(path);
-        println!("cargo:rerun-if-changed={}", path.display());
-        let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        apply_release(compat, &raw, &plan_bytes)?;
-    } else if compat.inputs["store"]["L"] != "0"
-        && std::env::var("EXACT_UPDATE_GENESIS").as_deref() != Ok("1")
-    {
-        return Err("production embedding requires EXACT_UPDATE_RECEIPT naming its authenticated publisher receipt; a new stream must explicitly set EXACT_UPDATE_GENESIS=1 (developer builds use EXACT_UPDATE_TRUST=development)".into());
+    if compat.inputs["store"]["L"] != "0" {
+        let trust = compat.inputs["trust"].as_str().unwrap_or(trust);
+        match exact_update_trust::check_production_inputs(
+            Some(std::ffi::OsStr::new(trust)),
+            std::env::var_os("EXACT_BAKE_ANALYSIS").as_deref(),
+            std::env::var_os("EXACT_UPDATE_RECEIPT").as_deref(),
+            std::env::var_os("EXACT_UPDATE_GENESIS").as_deref(),
+        )? {
+            exact_update_trust::ProductionInput::Development
+            | exact_update_trust::ProductionInput::Genesis => {}
+            exact_update_trust::ProductionInput::Analysis => {
+                // Classification compiles the real target before publication has a
+                // sequence. This artifact cannot launch: Baked requires a u64 seq.
+                // Only a later authenticated receipt bake may produce a release.
+                compat.embedded["analysis"] = json!(true);
+                compat.embedded["seq"] = Value::Null;
+                compat.embedded["genesis"] = json!(false);
+            }
+            exact_update_trust::ProductionInput::Receipt(path) => {
+                println!("cargo:rerun-if-changed={}", path.display());
+                let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                apply_release(compat, &raw, &plan_bytes)?;
+            }
+        }
     }
     if let Some(destination) = std::env::var_os("EXACT_BAKE_OUTPUT") {
         let destination = PathBuf::from(destination);
@@ -396,21 +407,7 @@ pub(crate) fn asset_cards(
     // publisher and every client parse refuse the same names.
     exact_update::check_asset_names(cards.iter().filter_map(|c| c["name"].as_str()))
         .map_err(|e| format!("bake asset gate: {e}"))?;
-    // The helper has its own target directory. Other known bake destinations
-    // may also be beneath an external app: never broaden a watch over them.
-    let mut outputs = vec![
-        out.to_path_buf(),
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"),
-    ];
-    for name in [
-        "EXACT_BAKE_OUTPUT",
-        "CARGO_TARGET_DIR",
-        "CARGO_BUILD_BUILD_DIR",
-    ] {
-        if let Some(path) = std::env::var_os(name) {
-            outputs.push(PathBuf::from(path));
-        }
-    }
+    let outputs = watch::bake_outputs(out);
     println!("cargo:rerun-if-env-changed=EXACT_ASSET_ROOTS");
     let declared = std::env::var("EXACT_ASSET_ROOTS").ok();
     let roots = ["assets", "deck"]
@@ -667,10 +664,10 @@ fn decode_graph_plan(
 ) -> Result<exact_plan::Plan, String> {
     if let Some(name) = entry {
         if name.is_empty() {
-            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"));
+            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e}"));
         }
         if name == "watch" && manifest.watch()?.is_some() {
-            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"));
+            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e}"));
         }
         let declared = manifest.widgets()?.iter().any(|w| w.kind == name)
             || manifest.live_activities()?.iter().any(|a| a.kind == name);
@@ -678,7 +675,7 @@ fn decode_graph_plan(
             return Err(format!("unknown entry `{name}` in app.json"));
         }
         return exact_plan::Plan::decode_snapshot(plan_bytes, name)
-            .map_err(|e| format!("the plan: {e:?}"));
+            .map_err(|e| format!("the plan: {e}"));
     }
     match exact_plan::Plan::decode(plan_bytes) {
         Ok(plan) => Ok(plan),
@@ -695,7 +692,7 @@ fn decode_graph_plan(
             }
             Err(format!("the plan: {:?}", exact_plan::PlanError::WrongEntry))
         }
-        Err(e) => Err(format!("the plan: {e:?}")),
+        Err(e) => Err(format!("the plan: {e}")),
     }
 }
 
@@ -726,6 +723,7 @@ pub fn plan_graph_entry(
     let p = inputs["platform"].as_str();
     if let Some(c) = [p, Some("android")][usize::from(target.contains("android"))] {
         crate::colors::check_plan(app, &plan, c)?;
+        crate::compat::check_control_size(app, c, [&plan])?;
     }
     crate::compat::check_web_only(app, p, target, [&plan])?;
     let mut inputs = inputs.clone();
@@ -873,6 +871,15 @@ fn merge_reserved_shape(base: &mut Value, extra: &Value, depth: usize) -> Result
     }
 }
 
+/// The name `plan` ships under, for a refusal with no source file to name: `app.plan`, or an
+/// entry's `plans/<kind>.plan` (`contract::snapshot::entry_files`).
+fn artifact_name(plan: &exact_plan::Plan) -> String {
+    match plan.snapshot_entry.as_str() {
+        "" => "app.plan".into(),
+        kind => format!("plans/{kind}.plan"),
+    }
+}
+
 /// `pictures`: whether an SVG image the app bundles can show an island
 /// (`asset_islands`).
 fn artifact_graph(
@@ -979,8 +986,19 @@ fn artifact_graph(
     if plan.needs_extended_event_records() {
         requires.insert("eventRecordFields".into(), json!(true));
     }
-    if exact_runner::commands::plan_uses_drop_accept_endings(plan) {
+    if exact_runner::uses::forgets_state(plan) {
+        requires.insert("forgetState".into(), json!(true));
+    }
+    let platform = inputs["platform"].as_str().unwrap_or("");
+    if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));
+    }
+    let platform = inputs["platform"].as_str().unwrap_or("");
+    if crate::compat::check_listed_input(platform, [(artifact_name(plan), plan)])? {
+        requires.insert(
+            "listedInput".into(),
+            json!(exact_runner::runner::LISTED_INPUT_REVISION),
+        );
     }
     // The plan's source table covers resource calls and sends, including
     // branches not mounted during bake. Installed cohorts retain their own
@@ -1231,6 +1249,7 @@ fn literal<'p>(
 /// frozen until the binary-producing build runs again.
 pub fn write_development_artifacts(plan: &exact_plan::Plan) -> Result<(), String> {
     let Some(path) = std::env::var_os("EXACT_DEV_BAKE") else {
+        crate::compat::check_listed_input("web", [(artifact_name(plan), plan)])?;
         return Ok(());
     };
     let path = PathBuf::from(path);
