@@ -703,61 +703,83 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
     func testDeferredStandaloneWatcherBoundsCrossTurnScansAndDisarmsForLazyUITabBarController() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
-        // 1. Plain custom container with no UITabBar stops scanning after bounded cross-turn misses.
+        // 1. Plain custom container with no UITabBar reads zero `subviews` and stops deep layer scans after 2 turns.
         do {
             let stub = TabContainerStub()
-            let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "bounded-crossturn-plain", natives: stub)
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "bounded-crossturn-plain", natives: stub)
             let owner = UIViewController()
+            let wrapper = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+            let nested = UIView(frame: wrapper.bounds)
+            owner.view.addSubview(wrapper)
+            wrapper.addSubview(nested)
             let probes = (0..<200).map { _ in SubviewsCountingView() }
+            let layerProbes = (0..<200).map { _ in SublayersCountingView() }
             for v in probes { owner.view.addSubview(v) }
+            for v in layerProbes { nested.addSubview(v) }
             var offeredItem: UITabBarItem?
             stub.makeContainer = { stacks in
                 offeredItem = stacks[0].tabBarItem
                 return owner
             }
             autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
             waitForMainQueue()
             let item = try XCTUnwrap(offeredItem)
             for v in probes { v.subviewsReads = 0 }
+            for v in layerProbes { v.countingLayer.sublayersReads = 0 }
             for turn in 1...2 {
                 item.badgeValue = "\(turn)"
                 waitForMainQueue()
             }
-            let afterTwoTurns = probes.reduce(0) { $0 + $1.subviewsReads }
-            XCTAssertLessThanOrEqual(afterTwoTurns, 400, "first two turns must scan at most once per turn (\(afterTwoTurns))")
+            let viewReadsTwoTurns = probes.reduce(0) { $0 + $1.subviewsReads }
+            let layerReadsTwoTurns = layerProbes.reduce(0) { $0 + $1.countingLayer.sublayersReads }
+            XCTAssertEqual(viewReadsTwoTurns, 0, "deferred watcher must not read UIView.subviews (\(viewReadsTwoTurns))")
+            XCTAssertLessThanOrEqual(layerReadsTwoTurns, 400, "first two turns must full-scan at most once per turn (\(layerReadsTwoTurns))")
             for v in probes { v.subviewsReads = 0 }
+            for v in layerProbes { v.countingLayer.sublayersReads = 0 }
             for turn in 3...5 {
                 item.badgeValue = "\(turn)"
                 waitForMainQueue()
             }
-            let afterDisarm = probes.reduce(0) { $0 + $1.subviewsReads }
-            XCTAssertEqual(afterDisarm, 0, "plain container without UITabBar must stop scanning after bounded cross-turn misses")
+            let afterCapViews = probes.reduce(0) { $0 + $1.subviewsReads }
+            let afterCapLayers = layerProbes.reduce(0) { $0 + $1.countingLayer.sublayersReads }
+            XCTAssertEqual(afterCapViews, 0, "turns 3..5 must not read UIView.subviews")
+            XCTAssertEqual(afterCapLayers, 0, "turns 3..5 must stop deep layer scans (\(afterCapLayers))")
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
         }
-        // 2. Lazy UITab-backed UITabBarController populated in viewDidLoad() performs zero scans on subsequent writes.
+        // 2. Lazy UITab-backed UITabBarController populated in viewDidLoad() performs zero deep scans on subsequent writes.
         do {
             let stub = TabContainerStub()
-            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "lazy-tbc-zero-scans", natives: stub)
+            let (session, window) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "lazy-tbc-zero-scans", natives: stub)
             var probes: [SubviewsCountingView] = []
+            var layerProbes: [SublayersCountingView] = []
             var offeredItem: UITabBarItem?
             stub.makeContainer = { stacks in
                 offeredItem = stacks[0].tabBarItem
-                let lazy = LazyCountingTabsController(stacks: stacks) { created in probes = created }
+                let lazy = LazyCountingTabsController(stacks: stacks) { vProbes, lProbes in
+                    probes = vProbes
+                    layerProbes = lProbes
+                }
                 return lazy
             }
             autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
             waitForMainQueue()
             XCTAssertEqual(probes.count, 200, "lazy UITabBarController must have mounted its subviews")
+            XCTAssertEqual(layerProbes.count, 200, "lazy UITabBarController must have mounted its deep sublayers")
             let item = try XCTUnwrap(offeredItem)
             for v in probes { v.subviewsReads = 0 }
+            for v in layerProbes { v.countingLayer.sublayersReads = 0 }
             for turn in 1...5 {
                 item.badgeValue = "L\(turn)"
                 waitForMainQueue()
             }
-            let totalReads = probes.reduce(0) { $0 + $1.subviewsReads }
-            XCTAssertEqual(totalReads, 0, "lazy UITabBarController must disarm deferred standalone watcher post-mount")
+            let totalViews = probes.reduce(0) { $0 + $1.subviewsReads }
+            let totalLayers = layerProbes.reduce(0) { $0 + $1.countingLayer.sublayersReads }
+            XCTAssertEqual(totalViews, 0, "lazy UITabBarController must perform zero UIView.subviews scans")
+            XCTAssertEqual(totalLayers, 0, "lazy UITabBarController must perform zero deep CALayer.sublayers scans")
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
@@ -935,6 +957,386 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
     }
+
+    private func finishSession(_ session: ExactSession, stub: TabContainerStub) {
+        stub.onTabs = nil
+        stub.onNavigation = nil
+        stub.makeContainer = nil
+        session.destroy()
+        sessions.removeAll { $0 === session }
+    }
+
+    func testDeferredStandaloneWatcherProtectsAfterManyTurnsBurstAndExtraProperties() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        // 1. After 4 missed turns, mounting+freeing a standalone bar keeps all 10 properties crash-free,
+        // and mounting a live standalone bar on turn 4 still discovers and live-updates title and badge.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "turn4-lifetime-and-live", natives: stub)
+            let owner = UIViewController()
+            var offeredItem: UITabBarItem?
+            stub.makeContainer = { stacks in offeredItem = stacks[0].tabBarItem; return owner }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded(); waitForMainQueue()
+            let item = try XCTUnwrap(offeredItem)
+            for turn in 1...4 { item.badgeValue = "M\(turn)"; waitForMainQueue() }
+            weak var weakScratch: UITabBar?
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
+                weakScratch = scratch
+                owner.view.addSubview(scratch); scratch.items = [item]; scratch.layoutIfNeeded(); scratch.removeFromSuperview()
+            }
+            waitFor("turn-4 scratch bar deallocated") { weakScratch == nil }
+            item.title = "AfterTurn4Freed"
+            item.titlePositionAdjustment = UIOffset(horizontal: 1, vertical: -1)
+            item.imageInsets = UIEdgeInsets(top: 1, left: 0, bottom: -1, right: 0)
+            let app = UITabBarAppearance(); app.configureWithOpaqueBackground()
+            item.standardAppearance = app; item.scrollEdgeAppearance = app
+            XCTAssertEqual(item.title, "AfterTurn4Freed")
+            let liveBar = UITabBar(frame: CGRect(x: 0, y: 600, width: 320, height: 49))
+            owner.view.addSubview(liveBar); liveBar.items = [item]; liveBar.layoutIfNeeded()
+            item.title = "Turn4LiveTitle"; item.badgeValue = "44"; liveBar.layoutIfNeeded()
+            let labels = renderedLabels(in: liveBar)
+            XCTAssertTrue(labels.contains("Turn4LiveTitle"), "turn-4 live standalone bar must update title (\(labels))")
+            XCTAssertTrue(labels.contains("44"), "turn-4 live standalone bar must update badge (\(labels))")
+            liveBar.removeFromSuperview()
+            finishSession(session, stub: stub)
+        }
+        // 2. Burst of >maxSyncScansPerTurn writes in one turn keeps pre-write rebinding active.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "burst-same-turn-rebind", natives: stub)
+            let owner = UIViewController()
+            var offeredItem: UITabBarItem?
+            stub.makeContainer = { stacks in offeredItem = stacks[0].tabBarItem; return owner }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded(); waitForMainQueue()
+            let item = try XCTUnwrap(offeredItem)
+            for i in 1...6 { item.badgeValue = "B\(i)" }
+            weak var weakBurstBar: UITabBar?
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
+                weakBurstBar = scratch
+                owner.view.addSubview(scratch); scratch.items = [item]; scratch.layoutIfNeeded(); scratch.removeFromSuperview()
+            }
+            waitFor("same-turn burst scratch bar deallocated") { weakBurstBar == nil }
+            item.title = "AfterBurstSafe"
+            XCTAssertEqual(item.title, "AfterBurstSafe")
+            finishSession(session, stub: stub)
+        }
+    }
+
+    func testLazyControllersReclaimScratchStandaloneBarBeforeDisarming() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        // 1. Legacy child UITabBarController mounted in viewDidLoad() after a freed scratch standalone bar.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "lazy-legacy-scratch-reclaim", natives: stub)
+            var offeredItem: UITabBarItem?
+            var childTBC: UITabBarController?
+            stub.makeContainer = { stacks in
+                offeredItem = stacks[0].tabBarItem
+                return LazyScratchLegacyHost(stacks: stacks) { tbc in childTBC = tbc }
+            }
+            autoreleasepool { stub.connect() }
+            let item = try XCTUnwrap(offeredItem), tbc = try XCTUnwrap(childTBC)
+            // Write immediately post-connect (before any extra window.layoutIfNeeded()) to verify reclaim ran before disarm.
+            item.title = "LazyLegacyLive"; tbc.tabBar.layoutIfNeeded()
+            XCTAssertEqual(item.title, "LazyLegacyLive")
+            XCTAssertTrue(renderedLabels(in: tbc.tabBar).contains("LazyLegacyLive"))
+            finishSession(session, stub: stub)
+        }
+        // 2. Lazy UITab-backed UITabBarController touching items in a freed scratch standalone bar in viewDidLoad().
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "lazy-uitab-scratch-reclaim", natives: stub)
+            var offeredItems: [UITabBarItem] = []
+            stub.makeContainer = { stacks in
+                offeredItems = stacks.compactMap(\.tabBarItem)
+                return LazyCountingTabsController(stacks: stacks, touchScratchBar: true) { _, _ in }
+            }
+            autoreleasepool { stub.connect() }
+            XCTAssertGreaterThanOrEqual(offeredItems.count, 2)
+            // Immediate writes on both selected (tab 0) and sibling (tab 1) items must stay crash-free.
+            offeredItems[0].title = "AfterLazyUITabScratch0"
+            offeredItems[1].title = "AfterLazyUITabScratch1"
+            XCTAssertEqual(offeredItems[0].title, "AfterLazyUITabScratch0")
+            XCTAssertEqual(offeredItems[1].title, "AfterLazyUITabScratch1")
+            finishSession(session, stub: stub)
+        }
+        // 3. Deferred child UITabBarController mounted after connect + freed scratch standalone bar before first write.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "deferred-tbc-scratch-reclaim", natives: stub)
+            let owner = UIViewController()
+            var offeredStacks: [UIViewController] = []
+            stub.makeContainer = { stacks in offeredStacks = stacks; return owner }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded(); waitForMainQueue()
+            let tbc = UITabBarController()
+            owner.addChild(tbc); tbc.view.frame = owner.view.bounds; owner.view.addSubview(tbc.view)
+            tbc.viewControllers = offeredStacks; tbc.didMove(toParent: owner); window.layoutIfNeeded()
+            let item = try XCTUnwrap(offeredStacks.first?.tabBarItem)
+            weak var weakScratch: UITabBar?
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
+                weakScratch = scratch
+                owner.view.addSubview(scratch); scratch.items = [item]; scratch.layoutIfNeeded(); scratch.removeFromSuperview()
+            }
+            waitFor("deferred TBC scratch bar deallocated") { weakScratch == nil }
+            item.title = "DeferredTBCSafe"; tbc.tabBar.layoutIfNeeded()
+            XCTAssertEqual(item.title, "DeferredTBCSafe")
+            XCTAssertTrue(renderedLabels(in: tbc.tabBar).contains("DeferredTBCSafe"))
+            finishSession(session, stub: stub)
+        }
+    }
+
+    func testUITabHandoffScratchLegacyControllerStillLiveUpdatesStandaloneBar() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        let stub = TabContainerStub()
+        let (session, window) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-scratch-legacy-tbc", natives: stub)
+        let owner = UIViewController()
+        let bar = UITabBar(frame: CGRect(x: 0, y: 600, width: 320, height: 49))
+        var offeredItem: UITabBarItem?
+        stub.makeContainer = { stacks in
+            offeredItem = stacks[0].tabBarItem
+            autoreleasepool {
+                let scratchTBC = UITabBarController()
+                scratchTBC.viewControllers = stacks
+                scratchTBC.loadViewIfNeeded(); scratchTBC.view.layoutIfNeeded()
+                scratchTBC.viewControllers = []
+            }
+            owner.view.addSubview(bar); bar.items = stacks.compactMap(\.tabBarItem); bar.layoutIfNeeded()
+            return owner
+        }
+        autoreleasepool { stub.connect() }
+        window.layoutIfNeeded(); waitForMainQueue()
+        let item = try XCTUnwrap(offeredItem)
+        item.title = "AfterScratchLegacy"; item.badgeValue = "7"; bar.layoutIfNeeded()
+        let labels = renderedLabels(in: bar)
+        XCTAssertTrue(labels.contains("AfterScratchLegacy"), "standalone bar must update title after scratch legacy TBC (\(labels))")
+        XCTAssertTrue(labels.contains("7"), "standalone bar must update badge after scratch legacy TBC (\(labels))")
+        bar.removeFromSuperview()
+        finishSession(session, stub: stub)
+    }
+
+    func testDrawnTabContainerMountSelectedRechecksSelectionAndReparentingInViewDidLoad() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        let scene = try XCTUnwrap(hostedWindowScene())
+        let win = UIWindow(windowScene: scene)
+        win.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        // 1. Child whose viewDidLoad() selects sibling tab must not mount the deselected child's view.
+        do {
+            let drawn = DrawnTabContainer()
+            let tab1 = LifecycleCountingController()
+            let tab0 = ViewDidLoadMutatingController { [weak drawn] _ in
+                drawn?.select(1)
+            }
+            win.rootViewController = drawn
+            win.makeKeyAndVisible()
+            drawn.setViewControllers([tab0, tab1], selected: 0)
+            win.layoutIfNeeded()
+            XCTAssertTrue(drawn.selectedViewController === tab1, "selection changed in viewDidLoad must stick")
+            XCTAssertNil(tab0.viewIfLoaded?.superview, "deselected child view must not be mounted over new selection")
+            XCTAssertTrue(tab1.view.superview === drawn.view, "newly selected tab1 view must be mounted")
+            XCTAssertEqual(tab1.willAppear, tab1.didAppear, "tab1 appearance transitions must stay balanced")
+        }
+        // 2. Child whose viewDidLoad() reparents itself into a foreign VC must not be stolen back.
+        do {
+            let drawn = DrawnTabContainer()
+            let foreign = UIViewController()
+            foreign.loadViewIfNeeded()
+            let tab0 = ViewDidLoadMutatingController { child in
+                foreign.addChild(child)
+                foreign.view.addSubview(child.view)
+                child.didMove(toParent: foreign)
+            }
+            win.rootViewController = drawn
+            win.makeKeyAndVisible()
+            drawn.setViewControllers([tab0], selected: 0)
+            win.layoutIfNeeded()
+            XCTAssertTrue(tab0.parent === foreign, "reparented child must stay parented to foreign controller")
+            XCTAssertTrue(tab0.view.superview === foreign.view, "reparented child view must remain in foreign view")
+        }
+        win.isHidden = true
+        win.rootViewController = nil
+        win.windowScene = nil
+    }
+
+    func testRetireTabsDetachesSplitInspectorAndDeliversFalseHatch() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("split inspector column requires iOS 26") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        let stub = TabContainerStub()
+        var navEvents: [(ObjectIdentifier, Bool)] = []
+        stub.onNavigation = { obj, built in
+            navEvents.append((ObjectIdentifier(obj), built))
+        }
+        let (session, window) = try bootLaunch("EXACT_SPLIT_TABS_PLAN", label: "retire-split-inspector",
+                                               natives: stub, connected: true,
+                                               size: CGSize(width: 1100, height: 800))
+        let nav = session.presenter.navigationHost
+        let split = try XCTUnwrap(nav.split)
+        split.controller.traitOverrides.horizontalSizeClass = .regular
+        window.layoutIfNeeded()
+        waitFor("split expanded") { !split.controller.isCollapsed }
+        let northID = try XCTUnwrap(session.presenter.views.values.first(where: { $0.props["testId"] == "library-North" })?.id)
+        session.presenter.press(northID)
+        waitFor("detail route pushed") { split.shown.count == 2 }
+        let openNotesID = try XCTUnwrap(session.presenter.views.values.first(where: { $0.props["testId"] == "open-notes" })?.id)
+        session.presenter.press(openNotesID)
+        waitFor("notes route pushed") { split.shown.count == 3 }
+        let notesRoute = try XCTUnwrap(split.shown.last?.node)
+        session.presenter.apply(wireBatch([["op": "props", "id": Int(notesRoute.id),
+                                            "set": ["navigationPresentation": "modal", "navigationInspector": "true"]]]))
+        waitFor("split inspector mounted") { split.inspector != nil && split.inspecting != nil }
+        let inspectorNav = try XCTUnwrap(split.inspector)
+        XCTAssertNotNil(nav.stacks[ObjectIdentifier(inspectorNav)], "inspector stack must be registered before retireTabs")
+        nav.retireTabs()
+        waitFor("tabs retired") { nav.tabOwner == nil }
+        XCTAssertNil(nav.stacks[ObjectIdentifier(inspectorNav)], "retireTabs must unregister split inspector stack")
+        XCTAssertTrue(inspectorNav.viewControllers.isEmpty, "retireTabs must empty split inspector stack")
+        XCTAssertTrue(navEvents.contains(where: { $0.0 == ObjectIdentifier(inspectorNav) && $0.1 == false }),
+                      "retireTabs must deliver built=false navigation hatch for split inspector")
+        stub.onNavigation = nil
+        session.destroy()
+        sessions.removeAll { $0 === session }
+    }
+
+    func testLegacyDeclineRestoresFirstResponderAfterContainmentStealingAndPreservesAccessibilityStyle() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        // 1. Legacy decline after containment stealing restores BOTH UITextField and UIViewController responders,
+        // while explicit UIViewController resign stays resigned.
+        for mode in ["textField-steal", "vc-steal", "vc-explicit-resign"] {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "decline-\(mode)", natives: stub)
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            let selected = try XCTUnwrap(tabs.selectedViewController)
+            let responder: UIResponder
+            var cleanup: () -> Void = {}
+            if mode == "textField-steal" {
+                let field = UITextField(frame: CGRect(x: 16, y: 120, width: 200, height: 40))
+                selected.view.addSubview(field)
+                responder = field
+                cleanup = { field.removeFromSuperview() }
+            } else {
+                let childVC = FocusableViewController()
+                selected.addChild(childVC)
+                childVC.view.frame = CGRect(x: 16, y: 120, width: 200, height: 40)
+                selected.view.addSubview(childVC.view)
+                childVC.didMove(toParent: selected)
+                responder = childVC
+                cleanup = {
+                    childVC.willMove(toParent: nil)
+                    childVC.view.removeFromSuperview()
+                    childVC.removeFromParent()
+                }
+            }
+            window.layoutIfNeeded()
+            XCTAssertTrue(responder.becomeFirstResponder(), "\(mode): must become first responder")
+            let thief = UIViewController()
+            thief.loadViewIfNeeded()
+            stub.makeContainer = { stacks in
+                if mode == "vc-explicit-resign" {
+                    XCTAssertTrue(responder.resignFirstResponder())
+                    stacks[0].view.removeFromSuperview()
+                } else {
+                    thief.addChild(stacks[0])
+                    thief.view.addSubview(stacks[0].view)
+                    stacks[0].didMove(toParent: thief)
+                }
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
+            let shouldRestore = mode != "vc-explicit-resign"
+            XCTAssertEqual(responder.isFirstResponder, shouldRestore,
+                           "\(mode): expected isFirstResponder=\(shouldRestore)")
+            cleanup()
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+        // 2. UITab decline preserves accessibilityNavigationStyle and accessibilityContainerType.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "decline-a11y-style", natives: stub)
+            let nav = session.presenter.navigationHost
+            stub.onTabs = { obj, event in
+                guard event == 0, let tbc = obj as? UITabBarController, let tab0 = tbc.tabs.first else { return }
+                tab0.accessibilityNavigationStyle = .combined
+                tab0.accessibilityContainerType = .semanticGroup
+            }
+            stub.makeContainer = { _ in nil }
+            autoreleasepool { stub.connect() }
+            let restored = try XCTUnwrap(nav.tabController?.tabs.first)
+            XCTAssertEqual(restored.accessibilityNavigationStyle, .combined)
+            XCTAssertEqual(restored.accessibilityContainerType, .semanticGroup)
+            stub.onTabs = nil
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+}
+
+private final class SublayersCountingLayer: CALayer {
+    var sublayersReads = 0
+    override var sublayers: [CALayer]? {
+        get {
+            sublayersReads += 1
+            return super.sublayers
+        }
+        set { super.sublayers = newValue }
+    }
+}
+
+private final class SublayersCountingView: UIView {
+    override class var layerClass: AnyClass { SublayersCountingLayer.self }
+    var countingLayer: SublayersCountingLayer { layer as! SublayersCountingLayer }
+}
+
+private final class ViewDidLoadMutatingController: UIViewController {
+    private let onLoad: (UIViewController) -> Void
+    init(_ onLoad: @escaping (UIViewController) -> Void) {
+        self.onLoad = onLoad
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        onLoad(self)
+    }
+}
+
+private final class LazyScratchLegacyHost: UIViewController {
+    private let stacks: [UIViewController]
+    private let onBuilt: (UITabBarController) -> Void
+    init(stacks: [UIViewController], onBuilt: @escaping (UITabBarController) -> Void) {
+        self.stacks = stacks
+        self.onBuilt = onBuilt
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        autoreleasepool {
+            let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
+            view.addSubview(scratch)
+            scratch.items = stacks.compactMap(\.tabBarItem)
+            scratch.layoutIfNeeded()
+            scratch.removeFromSuperview()
+        }
+        let tbc = UITabBarController()
+        addChild(tbc)
+        tbc.view.frame = view.bounds
+        view.addSubview(tbc.view)
+        tbc.viewControllers = stacks
+        tbc.didMove(toParent: self)
+        onBuilt(tbc)
+    }
 }
 
 private final class SubviewsCountingView: UIView {
@@ -948,22 +1350,40 @@ private final class SubviewsCountingView: UIView {
 @available(iOS 18.0, *)
 private final class LazyCountingTabsController: UITabBarController {
     private let stacks: [UIViewController]
-    private let onBuilt: ([SubviewsCountingView]) -> Void
-    init(stacks: [UIViewController], onBuilt: @escaping ([SubviewsCountingView]) -> Void) {
+    private let touchScratchBar: Bool
+    private let onBuilt: ([SubviewsCountingView], [SublayersCountingView]) -> Void
+    init(stacks: [UIViewController], touchScratchBar: Bool = false,
+         onBuilt: @escaping ([SubviewsCountingView], [SublayersCountingView]) -> Void) {
         self.stacks = stacks
+        self.touchScratchBar = touchScratchBar
         self.onBuilt = onBuilt
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
         super.viewDidLoad()
+        let wrapper = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let nested = UIView(frame: wrapper.bounds)
+        view.addSubview(wrapper)
+        wrapper.addSubview(nested)
         let probes = (0..<200).map { _ in SubviewsCountingView() }
+        let layerProbes = (0..<200).map { _ in SublayersCountingView() }
         for v in probes { view.addSubview(v) }
-        onBuilt(probes)
+        for v in layerProbes { nested.addSubview(v) }
+        onBuilt(probes, layerProbes)
         let built = stacks.enumerated().map { idx, vc in
             UITab(title: "Lazy\(idx)", image: nil, identifier: "lazy.tab.\(idx)") { _ in vc }
         }
         setTabs(built, animated: false)
+        if touchScratchBar {
+            autoreleasepool {
+                let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
+                view.addSubview(scratch)
+                scratch.items = stacks.compactMap(\.tabBarItem)
+                scratch.layoutIfNeeded()
+                scratch.removeFromSuperview()
+            }
+        }
     }
 }
 
