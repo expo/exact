@@ -262,7 +262,8 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
                 (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "deferred-scan-bounded", natives: stub)
             }
             let owner = UIViewController()
-            for _ in 0..<800 { owner.view.addSubview(UIView()) }
+            let probes = (0..<200).map { _ in SubviewsCountingView() }
+            for v in probes { owner.view.addSubview(v) }
             var offeredItem: UITabBarItem?
             stub.makeContainer = { stacks in
                 offeredItem = stacks[0].tabBarItem
@@ -270,12 +271,12 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             }
             autoreleasepool { stub.connect() }
             let item = try XCTUnwrap(offeredItem)
-            let start = CFAbsoluteTimeGetCurrent()
+            for v in probes { v.subviewsReads = 0 }
             for idx in 0..<300 {
                 item.title = "T\(idx)"
             }
-            let elapsed = CFAbsoluteTimeGetCurrent() - start
-            XCTAssertLessThan(elapsed, 0.25, "retired item without standalone bar must bound per-turn scans (took \(elapsed)s)")
+            let viewReads = probes.reduce(0) { $0 + $1.subviewsReads }
+            XCTAssertEqual(viewReads, 0, "retired item without standalone bar must not scan UIView.subviews (\(viewReads))")
             waitForMainQueue()
             let lateBar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
             lateBar.items = [item]

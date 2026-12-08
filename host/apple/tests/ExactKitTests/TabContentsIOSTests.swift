@@ -973,6 +973,268 @@ final class TabContentsIOSTests: XCTestCase {
     private func journal(_ session: ExactSession, _ line: String) -> Int {
         session.agent(#"{"op":"logs","since":0}"#).components(separatedBy: line).count - 1
     }
+
+    func testTurnFourDeepStandaloneBarLiveUpdatesUnrelatedWindowZeroReadsAndSingleSiblingCycle() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "requires hosted window scene") }
+        let unrelatedWin = UIWindow(windowScene: scene)
+        unrelatedWin.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        let unrelatedVC = UIViewController()
+        let delegateProbes = (0..<500).map { _ in DelegateCountingLayer() }
+        for l in delegateProbes { unrelatedVC.view.layer.addSublayer(l) }
+        unrelatedWin.rootViewController = unrelatedVC
+        unrelatedWin.isHidden = false
+        defer {
+            unrelatedWin.isHidden = true
+            unrelatedWin.rootViewController = nil
+            unrelatedWin.windowScene = nil
+        }
+        for key in ["EXACT_SEARCH_TAB_FORMS_PLAN", "EXACT_FIXTURE_PLAN"] {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunchSession(key, label: "deep-turn4-\(key)", natives: stub)
+            let owner = UIViewController()
+            var offeredItems: [UITabBarItem] = []
+            stub.makeContainer = { stacks in offeredItems = stacks.compactMap(\.tabBarItem); return owner }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded(); waitForMainQueue()
+            XCTAssertGreaterThanOrEqual(offeredItems.count, 2)
+            for turn in 1...4 { offeredItems[0].badgeValue = "M\(turn)"; waitForMainQueue() }
+            for l in delegateProbes { l.delegateReads = 0 }
+            offeredItems[0].badgeValue = "M5"
+            waitForMainQueue()
+            let unrelatedReads = delegateProbes.reduce(0) { $0 + $1.delegateReads }
+            XCTAssertEqual(unrelatedReads, 0, "\(key): unrelated 500-layer window must incur zero delegate reads (\(unrelatedReads))")
+            let c1 = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
+            let c2 = UIView(frame: c1.bounds), c3 = UIView(frame: c1.bounds), c4 = UIView(frame: c1.bounds)
+            owner.view.addSubview(c1); c1.addSubview(c2); c2.addSubview(c3); c3.addSubview(c4)
+            let bar = CountingSetItemsTabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
+            c4.addSubview(bar)
+            bar.items = [offeredItems[0], offeredItems[1]]
+            bar.layoutIfNeeded()
+            offeredItems[0].title = "DeepTurn4"; offeredItems[0].badgeValue = "99"; bar.layoutIfNeeded()
+            let labels = renderedLabels(in: bar)
+            XCTAssertTrue(labels.contains("DeepTurn4") && labels.contains("99"),
+                          "\(key): 4-deep turn-4 standalone bar must live-update title and badge (\(labels))")
+            bar.setItemsCalls = 0
+            offeredItems[1].title = "SiblingOnce"; bar.layoutIfNeeded()
+            XCTAssertEqual(bar.setItemsCalls, 2, "\(key): sibling item must refresh once without double placeholder cycle")
+            c1.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testProtectDisplayedTabBarsLeavesUnrelatedAppStandaloneBarUntouched() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        let stub = TabContainerStub()
+        let (session, window) = try bootColdLaunchSession("EXACT_SEARCH_TAB_FORMS_PLAN", label: "unrelated-app-bar", natives: stub)
+        let appBar = CountingSetItemsTabBar(frame: CGRect(x: 0, y: 500, width: 320, height: 49))
+        let appItem = UITabBarItem(title: "AppOnly", image: nil, tag: 0)
+        appBar.items = [appItem]
+        stub.makeContainer = { stacks in
+            let tbc = UITabBarController()
+            let tabs = stacks.enumerated().map { idx, vc in
+                UITab(title: "T\(idx)", image: nil, identifier: "app.only.\(idx)") { _ in vc }
+            }
+            tbc.setTabs(tabs, animated: false)
+            tbc.view.addSubview(appBar)
+            return tbc
+        }
+        autoreleasepool { stub.connect() }
+        window.layoutIfNeeded(); waitForMainQueue()
+        appBar.setItemsCalls = 0
+        appItem.title = "AppEdited"
+        appBar.layoutIfNeeded()
+        XCTAssertEqual(appBar.setItemsCalls, 0, "unrelated app-only standalone UITabBar must not be rebuilt by Exact")
+        appBar.removeFromSuperview()
+        stub.makeContainer = nil
+        session.destroy()
+        sessions.removeAll { $0 === session }
+    }
+
+    func testModernTabReconcilePreservesResponderClaimedDuringSetTabsCallback() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "requires hosted window scene") }
+        let win = UIWindow(windowScene: scene)
+        win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let field1 = UITextField(frame: CGRect(x: 16, y: 80, width: 200, height: 36))
+        let field2 = UITextField(frame: CGRect(x: 16, y: 140, width: 200, height: 36))
+        let tbc = FocusClaimingTabsController()
+        let vc0 = UIViewController()
+        vc0.view.addSubview(field1)
+        let tab0 = UITab(title: "A", image: nil, identifier: "reconcile.resp.a") { _ in vc0 }
+        tbc.setTabs([tab0], animated: false)
+        win.rootViewController = tbc
+        win.makeKeyAndVisible()
+        win.addSubview(field2)
+        win.layoutIfNeeded()
+        XCTAssertTrue(field1.becomeFirstResponder())
+        tbc.onSetTabs = { tabs in
+            if !tabs.isEmpty { _ = field2.becomeFirstResponder() }
+        }
+        let items = tbc.tabBar.items ?? []
+        XCTAssertFalse(items.isEmpty)
+        NavigationHost.reconcileRetiredTabBarItems(items)
+        XCTAssertTrue(field2.isFirstResponder, "reconcile must preserve responder claimed during setTabs callback")
+        XCTAssertFalse(field1.isFirstResponder, "reconcile must not clobber callback-claimed responder with savedResponder")
+        win.isHidden = true; win.rootViewController = nil; win.windowScene = nil
+    }
+
+    func testDeclinedSplitTabWithRetainedUITabPreservesOpenInspector() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("split inspector requires iOS 26") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        let stub = TabContainerStub()
+        let (session, window) = try bootColdLaunchSession("EXACT_SPLIT_TABS_PLAN", label: "split-inspector-decline", natives: stub)
+        window.frame = CGRect(x: 0, y: 0, width: 1100, height: 800)
+        let nav = session.presenter.navigationHost
+        let root = try XCTUnwrap(nav.container)
+        let tabs = try XCTUnwrap(NavigationTabs.of(root, session.presenter))
+        session.presenter.apply(wireBatch([["op": "props", "id": Int(tabs.tabs[1].id), "set": ["rel": "search"]]]))
+        waitFor("UITab mode active with SplitIOS tab 0") {
+            nav.usesBuiltTabs && nav.tabController?.tabs.isEmpty == false && nav.split != nil
+        }
+        let split = try XCTUnwrap(nav.split)
+        split.controller.traitOverrides.horizontalSizeClass = .regular
+        window.layoutIfNeeded()
+        waitFor("split expanded") { !split.controller.isCollapsed }
+        let northID = try XCTUnwrap(session.presenter.views.values.first(where: { $0.props["testId"] == "library-North" })?.id)
+        session.presenter.press(northID)
+        waitFor("detail pushed") { split.shown.count == 2 }
+        let openNotesID = try XCTUnwrap(session.presenter.views.values.first(where: { $0.props["testId"] == "open-notes" })?.id)
+        session.presenter.press(openNotesID)
+        waitFor("notes pushed") { split.shown.count == 3 }
+        let notesRoute = try XCTUnwrap(split.shown.last?.node)
+        session.presenter.apply(wireBatch([["op": "props", "id": Int(notesRoute.id),
+                                            "set": ["navigationPresentation": "modal", "navigationInspector": "true"]]]))
+        waitFor("inspector open before decline") { split.inspecting != nil && split.inspector != nil }
+        var retainedTab0: UITab?
+        stub.onTabs = { obj, event in
+            if event == 0, let tbc = obj as? UITabBarController { retainedTab0 = tbc.tabs.first }
+        }
+        stub.makeContainer = { _ in nil }
+        autoreleasepool { stub.connect() }
+        window.layoutIfNeeded(); waitForMainQueue()
+        XCTAssertNotNil(retainedTab0)
+        XCTAssertNotNil(nav.split?.inspecting, "declined split handoff with retained UITab must preserve open inspector")
+        XCTAssertNotNil(nav.split?.inspector, "declined split handoff must keep inspector column stack")
+        stub.onTabs = nil; stub.makeContainer = nil
+        session.destroy(); sessions.removeAll { $0 === session }
+    }
+
+    func testDrawnTabContainerSelectRechecksSelectionAndExplicitResignUnderFocusableAncestor() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "requires hosted window scene") }
+        // 1. DrawnTabContainer A->B where A.viewWillDisappear selects C must not deliver viewDidAppear to B.
+        do {
+            let win = UIWindow(windowScene: scene)
+            win.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+            let drawn = DrawnTabContainer()
+            let vcB = AppearCountingController(), vcC = AppearCountingController()
+            let vcA = DisappearRedirectController { [weak drawn] in drawn?.select(2) }
+            win.rootViewController = drawn; win.makeKeyAndVisible()
+            drawn.setViewControllers([vcA, vcB, vcC], selected: 0)
+            win.layoutIfNeeded()
+            drawn.select(1)
+            win.layoutIfNeeded()
+            XCTAssertTrue(drawn.selectedViewController === vcC, "redirect to C in A.viewWillDisappear must stick")
+            XCTAssertEqual(vcB.willAppear, 0, "skipped B must not receive viewWillAppear")
+            XCTAssertEqual(vcB.didAppear, 0, "skipped B must not receive viewDidAppear")
+            XCTAssertEqual(vcC.willAppear, 1); XCTAssertEqual(vcC.didAppear, 1)
+            win.isHidden = true; win.rootViewController = nil; win.windowScene = nil
+        }
+        // 2. Explicit resign vs involuntary removal under a focusable NodeView ancestor (even with
+        // view detachment) and under a custom focusable UIView ancestor.
+        for explicit in [true, false] {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunchSession("EXACT_FIXTURE_PLAN", label: "focusable-node-\(explicit)", natives: stub)
+            let selected = try XCTUnwrap(session.presenter.navigationHost.tabController?.selectedViewController)
+            let focusableNode = try XCTUnwrap(session.presenter.views.values.first(where: {
+                $0.canBecomeFirstResponder && $0.isDescendant(of: selected.view)
+            }))
+            let field = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+            focusableNode.addSubview(field)
+            window.layoutIfNeeded()
+            XCTAssertTrue(focusableNode.canBecomeFirstResponder)
+            XCTAssertTrue(field.becomeFirstResponder())
+            stub.makeContainer = { stacks in
+                if explicit { XCTAssertTrue(field.resignFirstResponder()) }
+                stacks[0].view.removeFromSuperview()
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
+            XCTAssertEqual(field.isFirstResponder, !explicit,
+                           "focusable NodeView ancestor explicit=\(explicit) must leave isFirstResponder=\(!explicit)")
+            field.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy(); sessions.removeAll { $0 === session }
+        }
+        for explicit in [true, false] {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunchSession("EXACT_FIXTURE_PLAN", label: "focusable-anc-\(explicit)", natives: stub)
+            let selected = try XCTUnwrap(session.presenter.navigationHost.tabController?.selectedViewController)
+            let ancestor = FocusableAncestorView(frame: CGRect(x: 16, y: 120, width: 240, height: 60))
+            let field = UITextField(frame: ancestor.bounds)
+            ancestor.addSubview(field); selected.view.addSubview(ancestor)
+            window.layoutIfNeeded()
+            XCTAssertTrue(field.becomeFirstResponder())
+            stub.makeContainer = { stacks in
+                if explicit { XCTAssertTrue(field.resignFirstResponder()) }
+                else { stacks[0].view.removeFromSuperview() }
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
+            XCTAssertEqual(field.isFirstResponder, !explicit,
+                           "custom focusable ancestor explicit=\(explicit) must leave isFirstResponder=\(!explicit)")
+            ancestor.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy(); sessions.removeAll { $0 === session }
+        }
+    }
+}
+
+private final class DelegateCountingLayer: CALayer {
+    var delegateReads = 0
+    override var delegate: (any CALayerDelegate)? {
+        get { delegateReads += 1; return super.delegate }
+        set { super.delegate = newValue }
+    }
+}
+
+private final class CountingSetItemsTabBar: UITabBar {
+    var setItemsCalls = 0
+    override func setItems(_ items: [UITabBarItem]?, animated: Bool) {
+        setItemsCalls += 1
+        super.setItems(items, animated: animated)
+    }
+}
+
+@available(iOS 18.0, *)
+private final class FocusClaimingTabsController: UITabBarController {
+    var onSetTabs: (([UITab]) -> Void)?
+    override func setTabs(_ tabs: [UITab], animated: Bool) {
+        super.setTabs(tabs, animated: animated)
+        onSetTabs?(tabs)
+    }
+}
+
+private final class AppearCountingController: UIViewController {
+    var willAppear = 0, didAppear = 0
+    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); willAppear += 1 }
+    override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); didAppear += 1 }
+}
+
+private final class DisappearRedirectController: UIViewController {
+    private let onWillDisappear: () -> Void
+    init(_ onWillDisappear: @escaping () -> Void) { self.onWillDisappear = onWillDisappear; super.init(nibName: nil, bundle: nil) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); onWillDisappear() }
+}
+
+private final class FocusableAncestorView: UIView {
+    override var canBecomeFirstResponder: Bool { true }
 }
 
 private final class WeakBox<T: AnyObject> {
