@@ -473,24 +473,31 @@ extension NavigationHost {
         return stack.hatched ? stack : nil
     }
 
-    /// Detach `nav` from Exact and empty its routes (flushing its navigation bar) before any
-    /// retirement hatch callback can install a successor stack adopting those routes.
-    func detachReleasedStack(_ nav: UINavigationController) -> NavigationStack? {
-        let hatched = retireStackRecord(nav)
-        nav.setViewControllers(nav.stackFront.filter { !($0 is PlainTab || $0 is PendingTab) }, animated: false)
+    /// Empty `nav`'s routes and synchronously flush its navigation bar layout so the outgoing bar
+    /// cannot retain references to `UINavigationItem`s that move to a successor stack.
+    func emptyNavigationController(_ nav: UINavigationController, preservingFront: Bool = false) {
+        let kept = preservingFront ? nav.stackFront.filter { !($0 is PlainTab || $0 is PendingTab) } : []
+        nav.setViewControllers(kept, animated: false)
         if nav.isViewLoaded {
             UIView.performWithoutAnimation {
                 nav.navigationBar.setNeedsLayout()
                 nav.navigationBar.layoutIfNeeded()
             }
         }
+    }
+
+    /// Detach `nav` from Exact and empty its routes (flushing its navigation bar) before any
+    /// retirement hatch callback can install a successor stack adopting those routes.
+    func detachReleasedStack(_ nav: UINavigationController) -> NavigationStack? {
+        let hatched = retireStackRecord(nav)
+        emptyNavigationController(nav, preservingFront: true)
         return hatched
     }
 
     /// Detach every stack owned by a retiring tab set without firing app callbacks yet,
     /// returning hatched navigation controllers whose retirement hatches run after teardown.
     func detachRetiringStacks(splits: [SplitIOS], stacks retiringStacks: [UIViewController],
-                              replacedPinned: [(panel: UInt32, original: UIViewController, replacement: UIViewController)],
+                              replacedPinned: [ReplacedPinnedStack],
                               more retiringMore: UINavigationController?) -> [(UINavigationController, NavigationStack)] {
         var hatched: [(UINavigationController, NavigationStack)] = []
         for columns in splits {
@@ -506,9 +513,14 @@ extension NavigationHost {
                 (stack as? PlainTab)?.show(nil)
             }
         }
-        for (_, original, _) in replacedPinned {
-            if let origNav = original as? UINavigationController, let s = retireStackRecord(origNav) {
+        for entry in replacedPinned {
+            if let origNav = entry.original as? UINavigationController, let s = retireStackRecord(origNav) {
                 hatched.append((origNav, s))
+            } else if let origSplit = entry.originalSplit {
+                origSplit.empty.releasePlaceholder()
+                for nav in [origSplit.list, origSplit.detail] + [origSplit.inspector].compactMap({ $0 }) {
+                    if let s = retireStackRecord(nav) { hatched.append((nav, s)) }
+                }
             }
         }
         if let retiringMore, let s = detachReleasedStack(retiringMore) {

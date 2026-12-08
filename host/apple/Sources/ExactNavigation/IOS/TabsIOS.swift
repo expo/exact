@@ -263,27 +263,8 @@ extension NavigationHost {
         let wasInMoreList: Bool
         let preAskRouterTab: Int
         let preAskTabItems: [String]
-        weak var firstResponder: UIView?
+        weak var firstResponder: UIResponder?
         let builtState: BuiltTabsState?
-    }
-
-    private static func findFirstResponder(in root: UIView?) -> UIView? {
-        guard let root else { return nil }
-        var views = [root]
-        while let view = views.popLast() {
-            if view.isFirstResponder { return view }
-            views += view.subviews
-        }
-        return nil
-    }
-
-    static func findFirstResponderInScene(of window: UIWindow?) -> UIView? {
-        guard let window else { return nil }
-        if let found = findFirstResponder(in: window) { return found }
-        for other in window.windowScene?.windows ?? [] where other !== window {
-            if let found = findFirstResponder(in: other) { return found }
-        }
-        return nil
     }
 
     /// Swap in a disposable placeholder `UITab` before calling `setTabs([])`. Measured on iOS 27.2:
@@ -330,17 +311,20 @@ extension NavigationHost {
     /// Restore Exact's tab bar controller after `tabContainer` returned `nil`.
     func restoreAfterDeclinedTabContainer(_ container: UITabBarController, tabs: NavigationTabs,
                                           snapshot: DeclinedTabSnapshot, expectedGen: UInt64,
-                                          callbackResponder: UIView? = nil,
-                                          restoreSnapshotResponder: Bool = true) {
+                                          callbackResponder: UIResponder? = nil,
+                                          restoreSnapshotResponder: Bool = true,
+                                          keptUnpinnedNavs: [UINavigationController] = [],
+                                          keptReplacements: [ObjectIdentifier: UIViewController] = [:]) {
         var navs = tabPanels.compactMap { tabStacks[$0] }
         if let builtState = snapshot.builtState {
             restoreBuiltTabs(container, navs, tabs: tabs, snapshot: snapshot, state: builtState,
-                             expectedGen: expectedGen, callbackResponder: callbackResponder)
+                             expectedGen: expectedGen, callbackResponder: callbackResponder,
+                             keptUnpinnedNavs: keptUnpinnedNavs)
             return
         }
-        var unpinnedForeign = false
-        var replacements: [ObjectIdentifier: UIViewController] = [:]
-        var unpinnedNewNavs: [UINavigationController] = []
+        var unpinnedForeign = !keptReplacements.isEmpty
+        var replacements = keptReplacements
+        var unpinnedNewNavs = keptUnpinnedNavs
         if #available(iOS 18.0, tvOS 18.0, *), navs.contains(where: { $0.tab != nil }) {
             detachForeignTabAssociations(navs, excluding: container)
             guard tabHandoff.generation == expectedGen, tabController === container else { return }
@@ -351,16 +335,14 @@ extension NavigationHost {
                     guard tabHandoff.generation == expectedGen, tabController === container else { return }
                 }
                 #endif
-                guard let fresh = unpinSingleStack(panel: panel, old: nav, expectedGen: expectedGen) else {
+                guard let entry = unpinSingleStack(panel: panel, old: nav, expectedGen: expectedGen) else {
                     if tabHandoff.generation != expectedGen || tabController !== container { return }
                     continue
                 }
-                if let oldNav = nav as? UINavigationController {
-                    retireStack(oldNav)
-                    guard tabHandoff.generation == expectedGen, tabController === container else { return }
-                }
-                replacements[ObjectIdentifier(nav)] = fresh
-                if let newNav = fresh as? UINavigationController { unpinnedNewNavs.append(newNav) }
+                retireUnpinnedOriginal(entry)
+                guard tabHandoff.generation == expectedGen, tabController === container else { return }
+                replacements[ObjectIdentifier(nav)] = entry.replacement
+                unpinnedNewNavs.append(contentsOf: entry.replacementNavs)
                 unpinnedForeign = true
             }
             if unpinnedForeign { navs = tabPanels.compactMap { tabStacks[$0] } }
@@ -462,8 +444,8 @@ extension NavigationHost {
             guard tabHandoff.generation == expectedGen, tabController === container else { return }
             let responderToRestore = callbackResponder ?? (restoreSnapshotResponder ? snapshot.firstResponder : nil)
             if let responder = responderToRestore, !responder.isFirstResponder,
-               responder.window != nil, responder.canBecomeFirstResponder,
-               callbackResponder != nil || responder.isDescendant(of: container.view) {
+               Self.responderWindow(responder) != nil, responder.canBecomeFirstResponder,
+               callbackResponder != nil || Self.responderIsDescendant(responder, of: container.view) {
                 responder.becomeFirstResponder()
             }
         } else {
@@ -478,196 +460,8 @@ extension NavigationHost {
         if !replayingHatches {
             for newNav in unpinnedNewNavs {
                 guard tabHandoff.generation == expectedGen, tabController === container else { break }
-                prepareRoutes(newNav.stackRoutes.compactMap { $0 as? RouteController }, in: newNav)
+                prepareUnpinnedNav(newNav)
             }
-        }
-    }
-
-    private static func transferTabBarItem(from source: UIViewController, to target: UIViewController) {
-        let item = source.tabBarItem
-        source.tabBarItem = UITabBarItem()
-        target.tabBarItem = item
-    }
-
-    /// Replace a stack whose `UIViewController.tab` is still pinned by an externally retained `UITab`
-    /// with a fresh controller of the same kind holding its routes, so UIKit never sees two `UITab`s
-    /// share one controller. Verifies `expectedGen` after `makeNavigation` so a re-entrant retirement
-    /// inside `navigationHatch(built: true)` never publishes a replacement into a retired or successor host.
-    @available(iOS 18.0, tvOS 18.0, *)
-    func unpinSingleStack(panel: UInt32, old: UIViewController, expectedGen: UInt64) -> UIViewController? {
-        let fresh: UIViewController
-        if let oldNav = old as? UINavigationController {
-            let routes = oldNav.stackRoutes.compactMap { $0 as? RouteController }
-            let newNav = makeNavigation(first: routes.first?.node, lazy: routes.isEmpty)
-            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else {
-                release(newNav)
-                return nil
-            }
-            oldNav.setViewControllers([], animated: false)
-            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else {
-                release(newNav)
-                return nil
-            }
-            newNav.title = oldNav.title
-            Self.transferTabBarItem(from: oldNav, to: newNav)
-            if !routes.isEmpty {
-                newNav.setViewControllers(routes, animated: false)
-                watchPops(newNav)
-            }
-            fresh = newNav
-        } else if let oldPlain = old as? PlainTab {
-            let route = oldPlain.route
-            oldPlain.show(nil)
-            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else { return nil }
-            let newPlain = PlainTab()
-            newPlain.host = self
-            newPlain.title = oldPlain.title
-            Self.transferTabBarItem(from: oldPlain, to: newPlain)
-            newPlain.show(route)
-            fresh = newPlain
-        } else if let oldPending = old as? PendingTab {
-            let child = oldPending.children.first
-            if let child {
-                detachFromParent(child)
-                guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else { return nil }
-            }
-            let newPending = PendingTab(navigation: oldPending.navigation)
-            newPending.title = oldPending.title
-            Self.transferTabBarItem(from: oldPending, to: newPending)
-            if let child { newPending.install(child) }
-            fresh = newPending
-        } else if tabSplits[panel]?.controller === old {
-            detachFromParent(old)
-            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else { return nil }
-            let wrapper = PendingTab(navigation: true)
-            wrapper.title = old.title
-            Self.transferTabBarItem(from: old, to: wrapper)
-            wrapper.install(old)
-            fresh = wrapper
-        } else {
-            return nil
-        }
-        guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else {
-            if let nav = fresh as? UINavigationController {
-                release(nav)
-            } else if let plain = fresh as? PlainTab {
-                plain.show(nil)
-            } else if let pending = fresh as? PendingTab, let child = pending.children.first {
-                detachFromParent(child)
-            }
-            return nil
-        }
-        if let oldNav = old as? UINavigationController, let newNav = fresh as? UINavigationController, primaryNavigation === oldNav {
-            primaryNavigation = newNav
-        }
-        tabStacks[panel] = fresh
-        return fresh
-    }
-
-    /// Swap only stacks whose `UIViewController.tab` remained non-nil after `detachBuiltTabsForHandoff`
-    /// (for example, when app code retained Exact's `UITab` during `tabs` event 0).
-    func unpinRetainedTabsForHandoff(expectedGen: UInt64) -> [(panel: UInt32, original: UIViewController, replacement: UIViewController)] {
-        guard #available(iOS 18.0, tvOS 18.0, *) else { return [] }
-        var replaced: [(panel: UInt32, original: UIViewController, replacement: UIViewController)] = []
-        for panel in tabPanels {
-            guard tabHandoff.generation == expectedGen else { break }
-            guard let old = tabStacks[panel], old.tab != nil,
-                  let fresh = unpinSingleStack(panel: panel, old: old, expectedGen: expectedGen) else { continue }
-            replaced.append((panel, old, fresh))
-        }
-        if tabHandoff.generation != expectedGen {
-            for (_, original, replacement) in replaced {
-                if let freshNav = replacement as? UINavigationController { release(freshNav) }
-                if let origNav = original as? UINavigationController { retireStack(origNav) }
-            }
-            return []
-        }
-        return replaced
-    }
-
-    /// Move routes back from temporary unpinned replacements after `tabContainer` returned `nil`,
-    /// restoring the original stacks so Exact can reuse any externally retained `UITab`s.
-    func restoreUnpinnedTabsAfterDecline(_ replaced: [(panel: UInt32, original: UIViewController, replacement: UIViewController)],
-                                         in container: UITabBarController, expectedGen: UInt64) {
-        guard !replaced.isEmpty else { return }
-        detachForeignTabAssociations(replaced.map(\.replacement), excluding: container)
-        Self.reconcileRetiredTabBarItems(replaced.compactMap { $0.replacement.tabBarItem },
-                                         excluding: ObjectIdentifier(container.tabBar))
-        func stillRestoring() -> Bool {
-            tabHandoff.generation == expectedGen && tabController === container && presenter.session != nil
-        }
-        for (panel, original, replacement) in replaced {
-            guard stillRestoring() else {
-                if let freshNav = replacement as? UINavigationController { release(freshNav) }
-                if let origNav = original as? UINavigationController { retireStack(origNav) }
-                continue
-            }
-            detachFromParent(replacement)
-            guard stillRestoring() else {
-                if let freshNav = replacement as? UINavigationController { release(freshNav) }
-                if let origNav = original as? UINavigationController { retireStack(origNav) }
-                continue
-            }
-            original.title = replacement.title
-            Self.transferTabBarItem(from: replacement, to: original)
-            if let origNav = original as? UINavigationController, let freshNav = replacement as? UINavigationController {
-                let routes = freshNav.stackRoutes.compactMap { $0 as? RouteController }
-                freshNav.setViewControllers([], animated: false)
-                guard stillRestoring() else {
-                    release(freshNav)
-                    retireStack(origNav)
-                    continue
-                }
-                if !routes.isEmpty {
-                    origNav.setViewControllers(routes, animated: false)
-                    guard stillRestoring() else {
-                        release(freshNav)
-                        release(origNav)
-                        continue
-                    }
-                    watchPops(origNav)
-                }
-                if primaryNavigation === freshNav { primaryNavigation = origNav }
-                tabStacks[panel] = original
-                retireStack(freshNav)
-            } else if let origPlain = original as? PlainTab, let freshPlain = replacement as? PlainTab {
-                let route = freshPlain.route
-                freshPlain.show(nil)
-                guard stillRestoring() else { continue }
-                origPlain.show(route)
-                guard stillRestoring() else {
-                    origPlain.show(nil)
-                    continue
-                }
-                tabStacks[panel] = original
-            } else if let origPending = original as? PendingTab, let freshPending = replacement as? PendingTab {
-                let child = freshPending.children.first
-                if let child {
-                    detachFromParent(child)
-                    guard stillRestoring() else { continue }
-                }
-                if let child {
-                    origPending.install(child)
-                    guard stillRestoring() else {
-                        if child.parent === origPending { detachFromParent(child) }
-                        continue
-                    }
-                }
-                tabStacks[panel] = original
-            } else if replacement is PendingTab, tabSplits[panel]?.controller === original {
-                detachFromParent(original)
-                guard stillRestoring() else { continue }
-                tabStacks[panel] = original
-            } else {
-                tabStacks[panel] = original
-            }
-        }
-    }
-
-    /// Retire original pinned stacks after `tabContainer` accepted their unpinned replacements.
-    func retireUnpinnedOriginalStacks(_ replaced: [(panel: UInt32, original: UIViewController, replacement: UIViewController)]) {
-        for (_, original, _) in replaced {
-            if let origNav = original as? UINavigationController { retireStack(origNav) }
         }
     }
 
@@ -760,7 +554,8 @@ extension NavigationHost {
     /// or shares a controller across two `UITab`s.
     func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController], tabs: NavigationTabs,
                           snapshot: DeclinedTabSnapshot, state: BuiltTabsState, expectedGen: UInt64,
-                          callbackResponder: UIView? = nil) {
+                          callbackResponder: UIResponder? = nil,
+                          keptUnpinnedNavs: [UINavigationController] = []) {
         defer {
             if tabHandoff.generation == expectedGen {
                 tabHandoff.detachedBuiltSearch = nil
@@ -786,7 +581,7 @@ extension NavigationHost {
         }
         let search = Self.searchTab(tabs)
         var missingSnapshotIndices: [Int] = []
-        var unpinnedNewNavs: [UINavigationController] = []
+        var unpinnedNewNavs = keptUnpinnedNavs
         var made: [UITab] = []
         made.reserveCapacity(tabs.panels.count)
         var usedIDs = Set<String>()
@@ -824,16 +619,14 @@ extension NavigationHost {
                 continue
             }
             if nav.tab != nil {
-                guard let unpinned = unpinSingleStack(panel: panel.id, old: nav, expectedGen: expectedGen) else {
+                guard let entry = unpinSingleStack(panel: panel.id, old: nav, expectedGen: expectedGen) else {
                     if tabHandoff.generation != expectedGen || tabController !== container { return }
                     continue
                 }
-                if let oldNav = nav as? UINavigationController {
-                    retireStack(oldNav)
-                    guard tabHandoff.generation == expectedGen, tabController === container else { return }
-                }
-                if let newNav = unpinned as? UINavigationController { unpinnedNewNavs.append(newNav) }
-                nav = unpinned
+                retireUnpinnedOriginal(entry)
+                guard tabHandoff.generation == expectedGen, tabController === container else { return }
+                unpinnedNewNavs.append(contentsOf: entry.replacementNavs)
+                nav = entry.replacement
             }
             let rawID = rawIDs[index]
             let tab: UITab
@@ -914,8 +707,8 @@ extension NavigationHost {
         guard tabHandoff.generation == expectedGen, tabController === container, presenter.session != nil else { return }
         let responderToRestore = callbackResponder ?? snapshot.firstResponder
         if let responder = responderToRestore, !responder.isFirstResponder,
-           responder.window != nil, responder.canBecomeFirstResponder,
-           callbackResponder != nil || responder.isDescendant(of: container.view) {
+           Self.responderWindow(responder) != nil, responder.canBecomeFirstResponder,
+           callbackResponder != nil || Self.responderIsDescendant(responder, of: container.view) {
             responder.becomeFirstResponder()
         }
         #if os(iOS)
@@ -925,7 +718,7 @@ extension NavigationHost {
         if !replayingHatches {
             for newNav in unpinnedNewNavs {
                 guard tabHandoff.generation == expectedGen, tabController === container else { break }
-                prepareRoutes(newNav.stackRoutes.compactMap { $0 as? RouteController }, in: newNav)
+                prepareUnpinnedNav(newNav)
             }
         }
     }
@@ -1080,7 +873,7 @@ extension NavigationHost {
             let wasInMoreList = more != nil && selected === more
             let preAskRouterTab = routerTab
             let preAskTabItems = tabItems
-            let firstResponder = Self.findFirstResponder(in: selected?.viewIfLoaded)
+            let firstResponder = Self.findFirstResponder(in: selected)
             let builtState = detachBuiltTabsForHandoff(initialContainer)
             return DeclinedTabSnapshot(
                 viewControllers: legacyOrder,
@@ -1110,9 +903,9 @@ extension NavigationHost {
         }
         let pinnedReplacements = unpinRetainedTabsForHandoff(expectedGen: installGen)
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
-            for (_, original, replacement) in pinnedReplacements {
-                if let freshNav = replacement as? UINavigationController { release(freshNav) }
-                if let origNav = original as? UINavigationController { retireStack(origNav) }
+            for entry in pinnedReplacements {
+                releaseUnpinnedReplacement(entry)
+                retireUnpinnedOriginal(entry)
             }
             tabHandoff.detachedBuiltSearch = nil
             tabHandoff.priorItems = []
@@ -1162,16 +955,17 @@ extension NavigationHost {
             siblings.rowStacksHeld = false
             if let container = retiring, isStillRetiring(container, root: root), tabHandoff.generation == installGen {
                 let postAskResponder = Self.findFirstResponderInScene(of: container.viewIfLoaded?.window)
-                let callbackResponder: UIView? = (postAskResponder != nil
+                let callbackResponder: UIResponder? = (postAskResponder != nil
                     && postAskResponder !== preAskSceneResponder
                     && !(postAskResponder is ExactView)) ? postAskResponder : nil
                 let replaced = tabHandoff.replacedPinnedStacks
                 tabHandoff.replacedPinnedStacks = []
-                restoreUnpinnedTabsAfterDecline(replaced, in: container, expectedGen: installGen)
+                let (keptNavs, keptReplacements) = restoreUnpinnedTabsAfterDecline(replaced, in: container, expectedGen: installGen)
                 if isStillRetiring(container, root: root), tabHandoff.generation == installGen {
                     restoreAfterDeclinedTabContainer(container, tabs: tabs, snapshot: snapshot,
                                                      expectedGen: installGen, callbackResponder: callbackResponder,
-                                                     restoreSnapshotResponder: !explicitlyResignedResponder)
+                                                     restoreSnapshotResponder: !explicitlyResignedResponder,
+                                                     keptUnpinnedNavs: keptNavs, keptReplacements: keptReplacements)
                 } else {
                     tabHandoff.detachedBuiltSearch = nil
                 }
@@ -1372,9 +1166,8 @@ extension NavigationHost {
         tabHandoff.priorItems = []
         let replaced = tabHandoff.replacedPinnedStacks
         tabHandoff.replacedPinnedStacks = []
-        let unpinnedFreshNavs: [(panel: UInt32, nav: UINavigationController)] = replaced.compactMap {
-            guard let freshNav = $0.replacement as? UINavigationController else { return nil }
-            return ($0.panel, freshNav)
+        let unpinnedFreshNavs: [(panel: UInt32, nav: UINavigationController)] = replaced.flatMap { entry in
+            entry.replacementNavs.map { (entry.panel, $0) }
         }
         let wasLegacy = builtTabs.isEmpty && tabHandoff.detachedBuiltSearch == nil
         tabController = nil

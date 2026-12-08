@@ -32,7 +32,7 @@ final class DrawnTabContainer: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if let child = selectedViewController, child.isViewLoaded, child.view.superview === view {
+        if let child = selectedViewController, child.parent === self, child.isViewLoaded, child.view.superview === view {
             child.view.frame = view.bounds
         }
     }
@@ -143,7 +143,7 @@ final class DrawnTabContainer: UIViewController {
     }
 
     private func mountSelected() {
-        guard isViewLoaded, let child = selectedViewController else { return }
+        guard isViewLoaded, let child = selectedViewController, child.parent === self else { return }
         if child.view.superview !== view {
             child.view.frame = view.bounds
             child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -229,21 +229,19 @@ extension NavigationHost {
                     return nil
                 }
                 for (panel, nav) in zip(tabPanels, navs) where nav.tab != nil {
-                    guard let fresh = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
+                    guard let entry = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
                         if tabHandoff.generation != installGen || tabOwner !== retiring {
                             Self.reconcileRetiredTabBarItems(mergeOfferedItems())
                             return nil
                         }
                         continue
                     }
-                    if let oldNav = nav as? UINavigationController {
-                        retireStack(oldNav)
-                        guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
-                            Self.reconcileRetiredTabBarItems(mergeOfferedItems())
-                            return nil
-                        }
+                    retireUnpinnedOriginal(entry)
+                    guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
+                        Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                        return nil
                     }
-                    if let newNav = fresh as? UINavigationController { unpinnedNewNavs.append(newNav) }
+                    unpinnedNewNavs.append(contentsOf: entry.replacementNavs)
                     hadUnpinned = true
                 }
                 if hadUnpinned { navs = tabPanels.compactMap { tabStacks[$0] } }
@@ -263,7 +261,7 @@ extension NavigationHost {
             if !replayingHatches {
                 for newNav in unpinnedNewNavs {
                     guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else { break }
-                    prepareRoutes(newNav.stackRoutes.compactMap { $0 as? RouteController }, in: newNav)
+                    prepareUnpinnedNav(newNav)
                 }
             }
             return nil

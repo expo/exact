@@ -1,6 +1,23 @@
 // Transient handoff state, snapshot, and identifier helpers for `tabContainer` handoff and recovery.
 #if os(iOS) || os(tvOS)
 import UIKit
+import ExactKit
+
+/// Record of a stack controller temporarily replaced because a retained `UITab` kept
+/// `UIViewController.tab != nil` across a `tabContainer` offer.
+struct ReplacedPinnedStack {
+    let panel: UInt32
+    let original: UIViewController
+    let replacement: UIViewController
+    let originalSplit: SplitIOS?
+    let replacementSplit: SplitIOS?
+
+    var replacementNavs: [UINavigationController] {
+        if let nav = replacement as? UINavigationController { return [nav] }
+        if let split = replacementSplit { return [split.list, split.detail] }
+        return []
+    }
+}
 
 /// Transient state for cold-launch `tabContainer` handoff, re-entrancy serialization,
 /// and retired `UITabBarItem` protection (`NavigationTabsIOS.swift`, `TabsIOS.swift`).
@@ -23,7 +40,7 @@ struct TabHandoffState {
     /// Pre-handoff `UITabBarItem`s (including displaced originals) protected if handoff aborts via `retireTabs()`.
     var priorItems: [UITabBarItem] = []
     /// Stack controllers temporarily swapped out because a retained `UITab` kept `UIViewController.tab != nil`.
-    var replacedPinnedStacks: [(panel: UInt32, original: UIViewController, replacement: UIViewController)] = []
+    var replacedPinnedStacks: [ReplacedPinnedStack] = []
 }
 
 extension NavigationHost {
@@ -159,6 +176,399 @@ extension NavigationHost {
                 search.automaticallyActivatesSearch = activates
             }
             #endif
+        }
+    }
+
+    static func responderWindow(_ responder: UIResponder) -> UIWindow? {
+        if let view = responder as? UIView { return view.window }
+        if let vc = responder as? UIViewController {
+            if let window = vc.viewIfLoaded?.window { return window }
+            var current: UIResponder? = vc.next
+            while let next = current {
+                if let window = next as? UIWindow { return window }
+                if let view = next as? UIView, let window = view.window { return window }
+                current = next.next
+            }
+        }
+        return nil
+    }
+
+    static func responderIsDescendant(_ responder: UIResponder, of root: UIView) -> Bool {
+        if let view = responder as? UIView { return view.isDescendant(of: root) }
+        if let vc = responder as? UIViewController { return vc.viewIfLoaded?.isDescendant(of: root) == true }
+        return false
+    }
+
+    static func findFirstResponder(in root: UIView?) -> UIView? {
+        guard let root else { return nil }
+        var views = [root]
+        while let view = views.popLast() {
+            if view.isFirstResponder { return view }
+            views += view.subviews
+        }
+        return nil
+    }
+
+    static func findFirstResponder(in rootController: UIViewController?) -> UIResponder? {
+        guard let rootController else { return nil }
+        var controllers = [rootController]
+        var seen = Set<ObjectIdentifier>()
+        while let vc = controllers.popLast() {
+            guard seen.insert(ObjectIdentifier(vc)).inserted else { continue }
+            if vc.isFirstResponder { return vc }
+            if let viewResponder = findFirstResponder(in: vc.viewIfLoaded) { return viewResponder }
+            if let presented = vc.presentedViewController { controllers.append(presented) }
+            controllers += vc.children
+            if let tbc = vc as? UITabBarController, let vcs = tbc.viewControllers { controllers += vcs }
+            if let nav = vc as? UINavigationController { controllers += nav.viewControllers }
+            if let split = vc as? UISplitViewController { controllers += split.viewControllers }
+        }
+        return nil
+    }
+
+    static func findFirstResponderInScene(of window: UIWindow?) -> UIResponder? {
+        guard let window else { return nil }
+        var windows = [window]
+        for other in window.windowScene?.windows ?? [] where other !== window {
+            windows.append(other)
+        }
+        for w in windows {
+            if let viewResponder = findFirstResponder(in: w) { return viewResponder }
+            if let vcResponder = findFirstResponder(in: w.rootViewController) { return vcResponder }
+        }
+        return nil
+    }
+
+    static func transferTabBarItem(from source: UIViewController, to target: UIViewController) {
+        let item = source.tabBarItem
+        source.tabBarItem = UITabBarItem()
+        target.tabBarItem = item
+    }
+
+    func emptySplitColumns(_ columns: SplitIOS) {
+        #if os(iOS)
+        FrameClock.shared.drop(columns.searchState)
+        columns.searchState.showInstalledDetail()
+        columns.searchOwner?.detachSearch()
+        #endif
+        columns.empty.releasePlaceholder()
+        emptyNavigationController(columns.detail)
+        emptyNavigationController(columns.list)
+        if let inspector = columns.inspector { emptyNavigationController(inspector) }
+    }
+
+    func retireSplitStacks(_ columns: SplitIOS) {
+        #if os(iOS)
+        FrameClock.shared.drop(columns.searchState)
+        columns.searchState.showInstalledDetail()
+        columns.searchOwner?.detachSearch()
+        #endif
+        columns.empty.releasePlaceholder()
+        for nav in [columns.list, columns.detail] + [columns.inspector].compactMap({ $0 }) {
+            retireStack(nav)
+        }
+    }
+
+    func releaseSplitColumns(_ columns: SplitIOS) {
+        #if os(iOS)
+        FrameClock.shared.drop(columns.searchState)
+        columns.searchState.showInstalledDetail()
+        columns.searchOwner?.detachSearch()
+        #endif
+        columns.empty.releasePlaceholder()
+        for nav in [columns.list, columns.detail] + [columns.inspector].compactMap({ $0 }) {
+            release(nav)
+        }
+    }
+
+    func retireUnpinnedOriginal(_ entry: ReplacedPinnedStack) {
+        if let origNav = entry.original as? UINavigationController {
+            retireStack(origNav)
+        } else if let origSplit = entry.originalSplit {
+            retireSplitStacks(origSplit)
+        }
+    }
+
+    func releaseUnpinnedReplacement(_ entry: ReplacedPinnedStack) {
+        if let freshNav = entry.replacement as? UINavigationController {
+            release(freshNav)
+        } else if let freshSplit = entry.replacementSplit {
+            releaseSplitColumns(freshSplit)
+        } else if let plain = entry.replacement as? PlainTab {
+            plain.show(nil)
+        } else if let pending = entry.replacement as? PendingTab, let child = pending.children.first {
+            detachFromParent(child)
+        }
+    }
+
+    private func installMigratedRoutes(_ routes: [RouteController], into columns: SplitIOS, copiedFrom source: SplitIOS) {
+        columns.startDetailUnchosen = source.startDetailUnchosen
+        columns.sidebarRow = source.sidebarRow
+        columns.pressedRows = source.pressedRows
+        columns.topLocation = source.topLocation
+        columns.syncedRevision = source.syncedRevision
+        columns.revealOwed = source.revealOwed
+        #if os(iOS)
+        if let root = routes.first { columns.setSearchOwner(root, children: searchChildIDs(of: root.node)) }
+        #endif
+        let hidden = !barShows(columns.detail)
+        columns.detail.setNavigationBarHidden(hidden, animated: false)
+        stacks[ObjectIdentifier(columns.detail)]?.hidBar = hidden
+        columns.show(routes, animated: false)
+        syncSplitPlaceholder(columns)
+        syncSplitBack(columns)
+        for nav in [columns.list, columns.detail] { watchPops(nav) }
+    }
+
+    func prepareUnpinnedNav(_ nav: UINavigationController) {
+        if let columns = tabSplits.values.first(where: { $0.list === nav }) {
+            prepareRoutes(nav.stackRoutes.compactMap { $0 as? RouteController }, in: nav,
+                          splitDetail: .incoming(columns.detailRoutes.first))
+        } else {
+            prepareRoutes(nav.stackRoutes.compactMap { $0 as? RouteController }, in: nav)
+        }
+    }
+
+    private static func isPinnedInForeignController(_ vc: UIViewController, excluding container: UITabBarController,
+                                                    replacement: UIViewController) -> Bool {
+        if #available(iOS 18.0, tvOS 18.0, *), let foreignTBC = vc.tab?.tabBarController, foreignTBC !== container {
+            return true
+        }
+        if let parent = vc.parent, parent !== container, parent !== replacement {
+            return true
+        }
+        return false
+    }
+
+    /// Replace a stack whose `UIViewController.tab` is still pinned by an externally retained `UITab`
+    /// with a fresh controller of the same kind holding its routes, so UIKit never sees two `UITab`s
+    /// share one controller and any foreign controller retaining `old` keeps its child untouched.
+    @available(iOS 18.0, tvOS 18.0, *)
+    func unpinSingleStack(panel: UInt32, old: UIViewController, expectedGen: UInt64) -> ReplacedPinnedStack? {
+        let fresh: UIViewController
+        var origSplit: SplitIOS?
+        var freshSplit: SplitIOS?
+        if let oldNav = old as? UINavigationController {
+            let routes = oldNav.stackRoutes.compactMap { $0 as? RouteController }
+            let newNav = makeNavigation(first: routes.first?.node, lazy: routes.isEmpty)
+            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else {
+                release(newNav)
+                return nil
+            }
+            emptyNavigationController(oldNav)
+            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else {
+                release(newNav)
+                return nil
+            }
+            newNav.title = oldNav.title
+            Self.transferTabBarItem(from: oldNav, to: newNav)
+            if !routes.isEmpty {
+                newNav.setViewControllers(routes, animated: false)
+                watchPops(newNav)
+            }
+            fresh = newNav
+        } else if let oldPlain = old as? PlainTab {
+            let route = oldPlain.route
+            oldPlain.show(nil)
+            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else { return nil }
+            let newPlain = PlainTab()
+            newPlain.host = self
+            newPlain.title = oldPlain.title
+            Self.transferTabBarItem(from: oldPlain, to: newPlain)
+            newPlain.show(route)
+            fresh = newPlain
+        } else if let oldPending = old as? PendingTab {
+            let child = oldPending.children.first
+            if let child {
+                detachFromParent(child)
+                guard tabHandoff.generation == expectedGen, tabStacks[panel] === old else { return nil }
+            }
+            let newPending = PendingTab(navigation: oldPending.navigation)
+            newPending.title = oldPending.title
+            Self.transferTabBarItem(from: oldPending, to: newPending)
+            if let child { newPending.install(child) }
+            fresh = newPending
+        } else if let oldColumns = tabSplits[panel], oldColumns.controller === old {
+            let routes = oldColumns.held
+            let rule = oldColumns.rule ?? StackSplit(
+                asked: true, list: oldColumns.listNode,
+                width: Self.tabSplitWidth(routes.first?.node.props["navigationSplit"]), rows: [:]
+            )
+            let nextColumns = makeSplit(first: routes, rule: rule)
+            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old, tabSplits[panel] === oldColumns else {
+                releaseSplitColumns(nextColumns)
+                return nil
+            }
+            emptySplitColumns(oldColumns)
+            guard tabHandoff.generation == expectedGen, tabStacks[panel] === old, tabSplits[panel] === oldColumns else {
+                releaseSplitColumns(nextColumns)
+                return nil
+            }
+            nextColumns.controller.title = oldColumns.controller.title
+            Self.transferTabBarItem(from: oldColumns.controller, to: nextColumns.controller)
+            installMigratedRoutes(routes, into: nextColumns, copiedFrom: oldColumns)
+            origSplit = oldColumns
+            freshSplit = nextColumns
+            fresh = nextColumns.controller
+        } else {
+            return nil
+        }
+        let entry = ReplacedPinnedStack(panel: panel, original: old, replacement: fresh,
+                                        originalSplit: origSplit, replacementSplit: freshSplit)
+        guard tabHandoff.generation == expectedGen, tabStacks[panel] === old,
+              origSplit == nil || tabSplits[panel] === origSplit else {
+            releaseUnpinnedReplacement(entry)
+            return nil
+        }
+        if let oldNav = old as? UINavigationController, let newNav = fresh as? UINavigationController, primaryNavigation === oldNav {
+            primaryNavigation = newNav
+        }
+        if let oldColumns = origSplit, let nextColumns = freshSplit {
+            tabSplits[panel] = nextColumns
+            if split === oldColumns { split = nextColumns }
+            if primaryNavigation === oldColumns.list { primaryNavigation = nextColumns.list }
+            else if primaryNavigation === oldColumns.detail { primaryNavigation = nextColumns.detail }
+        }
+        tabStacks[panel] = fresh
+        return entry
+    }
+
+    /// Swap only stacks whose `UIViewController.tab` remained non-nil after `detachBuiltTabsForHandoff`
+    /// (for example, when app code retained Exact's `UITab` during `tabs` event 0).
+    func unpinRetainedTabsForHandoff(expectedGen: UInt64) -> [ReplacedPinnedStack] {
+        guard #available(iOS 18.0, tvOS 18.0, *) else { return [] }
+        var replaced: [ReplacedPinnedStack] = []
+        for panel in tabPanels {
+            guard tabHandoff.generation == expectedGen else { break }
+            guard let old = tabStacks[panel], old.tab != nil,
+                  let entry = unpinSingleStack(panel: panel, old: old, expectedGen: expectedGen) else { continue }
+            replaced.append(entry)
+        }
+        if tabHandoff.generation != expectedGen {
+            for entry in replaced {
+                releaseUnpinnedReplacement(entry)
+                retireUnpinnedOriginal(entry)
+            }
+            return []
+        }
+        return replaced
+    }
+
+    /// Move routes back from temporary unpinned replacements after `tabContainer` returned `nil`,
+    /// restoring reusable original stacks so Exact can reuse externally retained `UITab`s while
+    /// keeping replacements intact for any original already mounted in a foreign controller.
+    @discardableResult
+    func restoreUnpinnedTabsAfterDecline(_ replaced: [ReplacedPinnedStack],
+                                         in container: UITabBarController,
+                                         expectedGen: UInt64) -> (keptNavs: [UINavigationController], replacements: [ObjectIdentifier: UIViewController]) {
+        guard !replaced.isEmpty else { return ([], [:]) }
+        detachForeignTabAssociations(replaced.map(\.replacement), excluding: container)
+        Self.reconcileRetiredTabBarItems(replaced.compactMap { $0.replacement.tabBarItem },
+                                         excluding: ObjectIdentifier(container.tabBar))
+        func stillRestoring() -> Bool {
+            tabHandoff.generation == expectedGen && tabController === container && presenter.session != nil
+        }
+        var keptNavs: [UINavigationController] = []
+        var keptMap: [ObjectIdentifier: UIViewController] = [:]
+        for entry in replaced {
+            let panel = entry.panel
+            let original = entry.original
+            let replacement = entry.replacement
+            guard stillRestoring() else {
+                releaseUnpinnedReplacement(entry)
+                retireUnpinnedOriginal(entry)
+                continue
+            }
+            detachFromParent(replacement)
+            guard stillRestoring() else {
+                releaseUnpinnedReplacement(entry)
+                retireUnpinnedOriginal(entry)
+                continue
+            }
+            if Self.isPinnedInForeignController(original, excluding: container, replacement: replacement) {
+                retireUnpinnedOriginal(entry)
+                guard stillRestoring() else { continue }
+                keptMap[ObjectIdentifier(original)] = replacement
+                keptNavs.append(contentsOf: entry.replacementNavs)
+                continue
+            }
+            original.title = replacement.title
+            Self.transferTabBarItem(from: replacement, to: original)
+            if let origNav = original as? UINavigationController, let freshNav = replacement as? UINavigationController {
+                let routes = freshNav.stackRoutes.compactMap { $0 as? RouteController }
+                emptyNavigationController(freshNav)
+                guard stillRestoring() else {
+                    release(freshNav)
+                    retireStack(origNav)
+                    continue
+                }
+                if !routes.isEmpty {
+                    origNav.setViewControllers(routes, animated: false)
+                    guard stillRestoring() else {
+                        release(freshNav)
+                        release(origNav)
+                        continue
+                    }
+                    watchPops(origNav)
+                }
+                if primaryNavigation === freshNav { primaryNavigation = origNav }
+                tabStacks[panel] = original
+                retireStack(freshNav)
+            } else if let origPlain = original as? PlainTab, let freshPlain = replacement as? PlainTab {
+                let route = freshPlain.route
+                freshPlain.show(nil)
+                guard stillRestoring() else { continue }
+                origPlain.show(route)
+                guard stillRestoring() else {
+                    origPlain.show(nil)
+                    continue
+                }
+                tabStacks[panel] = original
+            } else if let origPending = original as? PendingTab, let freshPending = replacement as? PendingTab {
+                let child = freshPending.children.first
+                if let child {
+                    detachFromParent(child)
+                    guard stillRestoring() else { continue }
+                }
+                if let child {
+                    origPending.install(child)
+                    guard stillRestoring() else {
+                        if child.parent === origPending { detachFromParent(child) }
+                        continue
+                    }
+                }
+                tabStacks[panel] = original
+            } else if let origSplit = entry.originalSplit, let freshSplit = entry.replacementSplit {
+                let routes = freshSplit.held
+                emptySplitColumns(freshSplit)
+                guard stillRestoring() else {
+                    releaseSplitColumns(freshSplit)
+                    retireSplitStacks(origSplit)
+                    continue
+                }
+                installMigratedRoutes(routes, into: origSplit, copiedFrom: freshSplit)
+                guard stillRestoring() else {
+                    releaseSplitColumns(freshSplit)
+                    releaseSplitColumns(origSplit)
+                    continue
+                }
+                tabSplits[panel] = origSplit
+                tabStacks[panel] = original
+                if split === freshSplit { split = origSplit }
+                if primaryNavigation === freshSplit.list { primaryNavigation = origSplit.list }
+                else if primaryNavigation === freshSplit.detail { primaryNavigation = origSplit.detail }
+                retireSplitStacks(freshSplit)
+            } else {
+                tabStacks[panel] = original
+            }
+        }
+        return (keptNavs, keptMap)
+    }
+
+    /// Retire original pinned stacks after `tabContainer` accepted their unpinned replacements.
+    func retireUnpinnedOriginalStacks(_ replaced: [ReplacedPinnedStack]) {
+        for entry in replaced {
+            retireUnpinnedOriginal(entry)
         }
     }
 }

@@ -224,21 +224,19 @@ extension NavigationHost {
                 }
                 var unpinnedAny = false
                 for (panel, nav) in zip(tabPanels, navs) where nav.tab != nil {
-                    guard let fresh = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
+                    guard let entry = unpinSingleStack(panel: panel, old: nav, expectedGen: installGen) else {
                         if tabHandoff.generation != installGen {
                             Self.reconcileRetiredTabBarItems(mergeOfferedItems())
                             return
                         }
                         continue
                     }
-                    if let oldNav = nav as? UINavigationController {
-                        retireStack(oldNav)
-                        guard tabHandoff.generation == installGen else {
-                            Self.reconcileRetiredTabBarItems(mergeOfferedItems())
-                            return
-                        }
+                    retireUnpinnedOriginal(entry)
+                    guard tabHandoff.generation == installGen else {
+                        Self.reconcileRetiredTabBarItems(mergeOfferedItems())
+                        return
                     }
-                    if let newNav = fresh as? UINavigationController { unpinnedWarmNavs.append(newNav) }
+                    unpinnedWarmNavs.append(contentsOf: entry.replacementNavs)
                     unpinnedAny = true
                 }
                 if unpinnedAny {
@@ -375,7 +373,7 @@ extension NavigationHost {
         if !replayingHatches {
             for newNav in unpinnedWarmNavs {
                 guard tabOwner === holder, tabOwnerTerm == term else { return }
-                prepareRoutes(newNav.stackRoutes.compactMap { $0 as? RouteController }, in: newNav)
+                prepareUnpinnedNav(newNav)
             }
         }
         guard tabOwner === holder, tabOwnerTerm == term else { return }
@@ -428,7 +426,7 @@ extension NavigationHost {
             if abortIfStale() { return }
         }
         holder.didMove(toParent: parent)
-        guardAcceptedBars()
+        if isAppContainer { Self.reconcilePostMountAppTabBars(in: holder, stacks: offeredStacks) }
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab
@@ -493,8 +491,9 @@ extension NavigationHost {
             #endif
             guard stillOwned() else { return }
             if !replayingHatches {
-                for (panel, freshNav) in handoff.unpinnedFreshNavs where tabStacks[panel] === freshNav {
-                    prepareRoutes(freshNav.stackRoutes.compactMap { $0 as? RouteController }, in: freshNav)
+                for (panel, freshNav) in handoff.unpinnedFreshNavs
+                where tabStacks[panel] === freshNav || tabSplits[panel]?.holds(freshNav) == true {
+                    prepareUnpinnedNav(freshNav)
                     guard stillOwned() else { return }
                 }
             }
