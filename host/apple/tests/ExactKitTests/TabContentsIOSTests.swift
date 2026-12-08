@@ -1132,9 +1132,12 @@ private final class PartialSyncTabContainer: UIViewController {
 final class TabContainerStub: NativeModuleHosting {
     var onTabs: ((AnyObject?, UInt32) -> Void)?
     var onNavigation: ((AnyObject, Bool) -> Void)?
+    var onRoute: ((RouteHatchEvent, AnyObject, AnyObject?) -> Void)?
     var makeContainer: (([UIViewController]) -> UIViewController?)?
     var onTabsEvent: ((AnyObject?, UInt32, Int) -> Void)?
     var hasTabHatchesOverride: Bool?
+    var offeredTabNodes: [[UInt32]] = []
+    var refreshedTabNodes: [[UInt32]] = []
     private(set) var hatchesConnected = false
     weak var session: ExactSession?
     var diagnostics: (any HatchDiagnosing)? { nil }
@@ -1183,14 +1186,19 @@ final class TabContainerStub: NativeModuleHosting {
         onTabsEvent?(controller, event, index)
     }
     func tabContainerHatch(names: [String], nodes: [UInt32], selected: Int, controllers: [AnyObject]) -> AnyObject? {
-        makeContainer?(controllers.compactMap { $0 as? UIViewController })
+        offeredTabNodes.append(nodes)
+        return makeContainer?(controllers.compactMap { $0 as? UIViewController })
     }
-    func tabNodesChanged(_ nodes: [UInt32]) {}
+    func tabNodesChanged(_ nodes: [UInt32]) {
+        refreshedTabNodes.append(nodes)
+    }
     func navigationHatch(_ controller: AnyObject, built: Bool, showsBar: Bool, label: String) -> Bool {
         onNavigation?(controller, built)
         return showsBar
     }
-    func routeHatch(_ event: RouteHatchEvent, controller: AnyObject, navigation: AnyObject?, scroll: AnyObject?, key: String, dataset: String?) {}
+    func routeHatch(_ event: RouteHatchEvent, controller: AnyObject, navigation: AnyObject?, scroll: AnyObject?, key: String, dataset: String?) {
+        onRoute?(event, controller, navigation)
+    }
     func toolbarHatch(_ toolbar: AnyObject, window: AnyObject) {}
     func create(owner: NodeView) {}
     func update(_ owner: NodeView) {}
