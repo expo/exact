@@ -287,8 +287,8 @@ extension NavigationHost {
             let savedSelected = container.selectedTab
             let remaining = container.tabs.filter { $0 !== placeholder }
             container.setTabs(remaining, animated: false)
-            if let savedSelected, savedSelected !== placeholder,
-               container.selectedTab !== savedSelected,
+            if container.selectedTab == nil || container.selectedTab === placeholder,
+               let savedSelected, savedSelected !== placeholder,
                container.tabs.contains(where: { $0 === savedSelected }) {
                 container.selectedTab = savedSelected
             }
@@ -328,7 +328,7 @@ extension NavigationHost {
         if let builtState = snapshot.builtState {
             restoreBuiltTabs(container, navs, tabs: tabs, snapshot: snapshot, state: builtState,
                              expectedGen: expectedGen, callbackResponder: callbackResponder,
-                             keptUnpinnedNavs: keptUnpinnedNavs)
+                             keptUnpinnedNavs: keptUnpinnedNavs, keptReplacements: keptReplacements)
             return
         }
         var unpinnedForeign = !keptReplacements.isEmpty
@@ -490,35 +490,41 @@ extension NavigationHost {
                     foreignControllers.append(foreignTBC)
                 }
             }
-            func containsStolen(_ tabs: [UITab]) -> Bool {
+            func canRemove(_ tab: UITab) -> Bool {
+                guard stolenTabs.contains(where: { $0 === tab }) else { return false }
+                if let group = tab as? UITabGroup {
+                    return group.children.allSatisfy(canRemove)
+                }
+                return true
+            }
+            func containsRemovable(_ tabs: [UITab]) -> Bool {
                 tabs.contains { tab in
-                    stolenTabs.contains(where: { $0 === tab })
-                        || ((tab as? UITabGroup).map { containsStolen($0.children) } ?? false)
+                    canRemove(tab) || ((tab as? UITabGroup).map { containsRemovable($0.children) } ?? false)
                 }
             }
             func pruneGroups(in tabs: [UITab]) {
-                for tab in tabs where !stolenTabs.contains(where: { $0 === tab }) {
-                    guard let group = tab as? UITabGroup, containsStolen(group.children) else { continue }
+                for tab in tabs where !canRemove(tab) {
+                    guard let group = tab as? UITabGroup, containsRemovable(group.children) else { continue }
                     pruneGroups(in: group.children)
                     let liveChildren = group.children
-                    let remaining = liveChildren.filter { child in !stolenTabs.contains(where: { $0 === child }) }
+                    let remaining = liveChildren.filter { !canRemove($0) }
                     if remaining.count != liveChildren.count {
                         group.children = remaining
                     }
                 }
             }
             for foreignTBC in foreignControllers {
-                guard containsStolen(foreignTBC.tabs) else { continue }
+                guard containsRemovable(foreignTBC.tabs) else { continue }
                 pruneGroups(in: foreignTBC.tabs)
                 let liveTabs = foreignTBC.tabs
-                let liveRemaining = liveTabs.filter { t in !stolenTabs.contains(where: { $0 === t }) }
+                let liveRemaining = liveTabs.filter { !canRemove($0) }
                 if liveRemaining.isEmpty {
                     Self.clearTabsWithPlaceholder(foreignTBC)
                 } else {
                     if liveRemaining.count != liveTabs.count {
                         foreignTBC.setTabs(liveRemaining, animated: false)
                     }
-                    if let selected = foreignTBC.selectedTab, stolenTabs.contains(where: { $0 === selected }) {
+                    if let selected = foreignTBC.selectedTab, canRemove(selected) {
                         foreignTBC.selectedTab = foreignTBC.tabs.first
                     }
                 }
@@ -572,7 +578,8 @@ extension NavigationHost {
     func restoreBuiltTabs(_ container: UITabBarController, _ navs: [UIViewController], tabs: NavigationTabs,
                           snapshot: DeclinedTabSnapshot, state: BuiltTabsState, expectedGen: UInt64,
                           callbackResponder: UIResponder? = nil,
-                          keptUnpinnedNavs: [UINavigationController] = []) {
+                          keptUnpinnedNavs: [UINavigationController] = [],
+                          keptReplacements: [ObjectIdentifier: UIViewController] = [:]) {
         defer {
             if tabHandoff.generation == expectedGen {
                 tabHandoff.detachedBuiltSearch = nil
@@ -583,12 +590,11 @@ extension NavigationHost {
         let keptTabs: [AnyObject] = snapshots.compactMap(\.existing)
         detachForeignTabAssociations(navs, excluding: container, keeping: keptTabs)
         guard tabHandoff.generation == expectedGen, tabController === container else { return }
-        let keptTabIDs = Set(keptTabs.map(ObjectIdentifier.init))
-        // Leave stacks pinned to a kept Exact `UITab` owned by a foreign `UITabBarController`
-        // parented there; lines below unpin them into fresh stacks without breaking that controller.
+        // Leave stacks still pinned to a foreign `UITabBarController` (either a kept Exact `UITab`
+        // or a preserved foreign `UITabGroup` holding unrelated tabs) parented there; lines below
+        // unpin them into fresh stacks without breaking that controller.
         let toDetach = navs.filter { nav in
-            guard let tab = nav.tab, keptTabIDs.contains(ObjectIdentifier(tab)),
-                  let foreignTBC = tab.tabBarController, foreignTBC !== container else { return true }
+            guard let tab = nav.tab, let foreignTBC = tab.tabBarController, foreignTBC !== container else { return true }
             return false
         }
         let stolen = toDetach.contains { $0.parent != nil || $0.viewIfLoaded?.superview != nil }
@@ -635,7 +641,8 @@ extension NavigationHost {
                 made.append(reused)
                 continue
             }
-            let existingPinned = snapshots.indices.contains(index) && snapshots[index].existing != nil
+            let alreadyReplaced = keptReplacements.values.contains(where: { $0 === nav })
+            let existingPinned = !alreadyReplaced && snapshots.indices.contains(index) && snapshots[index].existing != nil
             if nav.tab != nil || existingPinned {
                 guard let entry = unpinSingleStack(panel: panel.id, old: nav, expectedGen: expectedGen) else {
                     if tabHandoff.generation != expectedGen || tabController !== container { return }

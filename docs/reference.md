@@ -8329,8 +8329,8 @@ UIKit's, and their `delegate` slot is Exact's, as More's is (LLP 1075.003
 §3.5). Give a delegate to `navigation.delegate` or `tabs.delegate`: Exact
 passes each call on to it after its own handling (a tab's `shouldSelect` and a
 transition's animator ask it first; while Exact swaps internal placeholder tabs,
-the app's delegate receives no `shouldSelect`, `didSelect`, or customization
-callbacks), and sends it straight the calls Exact does not implement, such as an
+the app's delegate receives no `shouldSelect`, `didSelect`, `willBeginCustomizing`,
+or `didEndCustomizing` callbacks), and sends it straight the calls Exact does not implement, such as an
 interaction controller or the supported orientations. Exact keeps it until
 another or nil is given, or the container goes. A `controller.delegate` written
 directly takes the slot from Exact, which then hears none of the container's
@@ -8340,15 +8340,17 @@ controllers delivered in `ExactTabContents` rather than caching controllers from
 `tabs(_:)`: if app code still retains one of Exact's iOS 18+ `UITab` instances
 at handoff (or leaves a stack pinned inside its own `UITab` when returning
 `nil`), Exact supplies a fresh controller carrying the same live routes so UIKit
-never shares a controller across two `UITab`s. Modules that do not override
-`tabContainer(_:)` never trigger a cold-launch handoff. On iOS 18+ `UITab`-backed
+never shares a controller across two `UITab`s. Modules built with this host that
+do not override `tabContainer(_:)` declare `hatches.tabContainer = false` in their
+roster and never trigger a cold-launch handoff (older pre-capability ABI 4 modules
+fall back to checking the `tabContainer` entry until rebuilt). On iOS 18+ `UITab`-backed
 cold launches, a module that overrides `tabContainer(_:)` and returns `nil`
 undergoes one detach/restore cycle (temporarily moving the selected stack out of
 and back into the window); legacy `viewControllers` cold launches offer stacks in
-place with no window leaves unless the callback detaches them. Do not place an
-offered `tabBarItem` into a local scratch `UITabBar`, free that bar, and mutate
-`tabBarItem` properties inside `tabContainer(_:)` before returning to Exact;
-Exact repairs offered items once `tabContainer(_:)` returns.
+place with no window leaves unless the callback detaches them. Avoid mutating an
+offered `tabBarItem` inside `tabContainer(_:)` right after discarding a temporary
+`UITabBar` that held it; wait until `tabContainer(_:)` returns or bind the item to
+a live bar first.
 
 An `iframe` marked `hatch="word"` hands `element.platform` its `WKWebView` on
 macOS and iOS, or the `PDFView` of a local PDF it shows, after the arm set its

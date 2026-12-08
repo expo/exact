@@ -702,21 +702,30 @@ extension NavigationHost {
         for (index, nav) in navs.enumerated() where index < faces.count && (!tabItems.indices.contains(index) || tabItems[index] != signature[index]) {
             changedItems.append(nav.tabBarItem)
         }
+        var standaloneBarsToLayout: [UITabBar] = []
         if !changedItems.isEmpty, hasAppTabContainer, let owned = tabOwner {
-            let adoptedIDs = Self.adoptedTabBarControllerItemIDs(in: owned, stacks: navs)
-            let toRebind = changedItems.filter { !adoptedIDs.contains(ObjectIdentifier($0)) }
-            Self.rebindRetiredTabBarItems(toRebind)
+            let changedIDs = Set(changedItems.map(ObjectIdentifier.init))
+            let discovery = Self.discoverTabBars(in: owned, stacks: navs, targetItems: changedItems)
+            let ownedIDs = Self.ownedBarItemIDs(from: discovery.bars)
+            Self.protectStandaloneTabBars(from: discovery.bars, in: owned, targetIDs: changedIDs)
+            standaloneBarsToLayout = discovery.bars.filter { bar in
+                Self.builtInTabBarController(for: bar) == nil
+                    && (bar.items ?? []).contains { changedIDs.contains(ObjectIdentifier($0)) }
+            }
+            if !discovery.exhausted {
+                let toRebind = changedItems.filter { !ownedIDs.contains(ObjectIdentifier($0)) }
+                Self.rebindRetiredTabBarItems(toRebind)
+            }
         }
-        var updatedItems: [UITabBarItem] = []
         for (index, (nav, face)) in zip(navs, faces).enumerated() where !tabItems.indices.contains(index) || tabItems[index] != signature[index] {
             let item: UITabBarItem = nav.tabBarItem
-            updatedItems.append(item)
             // An svg-only icon's path (stage 9 A2) at a tab bar's glyph size, one image for both states;
             // a bundled raster the same way, as a hand-built bar takes a custom image.
             let image = face.base.flatMap { FaceSymbol.image($0, points: FaceSymbol.tabBarPoints(traits)) }
                 ?? face.raster.flatMap { raster($0) }.flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits)) }
-            // Title the tab's controller, which titles its item and its navigation item (`UIViewController.title`):
-            // More's bar shows a plain tab's when More pushes the tab.
+            // Title both the item (so standalone `UITabBar`s update live without `setItems` churn)
+            // and the controller (so More's bar shows a plain tab's title when More pushes it).
+            item.title = face.title
             nav.title = face.title
             // UIKit's own tab bar draws the `.fill` variant selected or not.
             let filled = face.base.flatMap(TabFace.filled)
@@ -738,9 +747,7 @@ extension NavigationHost {
             writeBuiltTab(index, item: item, title: face.title, springload: face.springload)
         }
         tabItems = signature
-        if !updatedItems.isEmpty, hasAppTabContainer, let owned = tabOwner {
-            Self.refreshOwnedStandaloneTabBars(in: owned, items: updatedItems, stacks: navs)
-        }
+        Self.refreshStandaloneBarsInPlace(standaloneBarsToLayout)
         tint(tabs.tablist)
         followSearchTab()
     }

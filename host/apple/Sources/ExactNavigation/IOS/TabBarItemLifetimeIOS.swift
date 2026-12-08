@@ -16,9 +16,25 @@ private final class WeakTabBarItemBox {
     init(_ item: UITabBarItem) { self.item = item }
 }
 
+private final class WeakTabBarBox {
+    weak var bar: UITabBar?
+    init(_ bar: UITabBar) { self.bar = bar }
+}
+
+private final class CachedTabBarList {
+    var bars: [WeakTabBarBox] = []
+}
+
 private final class RetiredTabBarBox {
     var bar: UITabBar
     init(_ bar: UITabBar) { self.bar = bar }
+}
+
+struct TabBarDiscoveryResult {
+    let bars: [UITabBar]
+    let exhausted: Bool
+    let visitedControllers: Int
+    let visitedViews: Int
 }
 
 /// Associated directly onto Exact's retiring `UITabBar` or an owned standalone `UITabBar`
@@ -51,7 +67,9 @@ private final class RetiredTabBarDeallocGuard {
         let deadBarID = guardedBarID
         guard !live.isEmpty else { return }
         let rebind = { @MainActor in
-            let ownedIDs = savedOwner.map { NavigationHost.ownedBarItemIDs(in: $0, excludingBarID: deadBarID) } ?? []
+            let discovery = savedOwner.map { NavigationHost.discoverTabBars(in: $0, targetItems: live) }
+            let liveBars = (discovery?.bars ?? []).filter { ObjectIdentifier($0) != deadBarID }
+            let ownedIDs = NavigationHost.ownedBarItemIDs(from: liveBars)
             let needsRebind = live.filter { !ownedIDs.contains(ObjectIdentifier($0)) }
             NavigationHost.rebindRetiredTabBarItems(needsRebind)
             if let savedOwner {
@@ -59,7 +77,7 @@ private final class RetiredTabBarDeallocGuard {
                 if !remaining.isEmpty {
                     NavigationHost.refreshOwnedStandaloneTabBars(in: savedOwner, items: remaining, excludingBarID: deadBarID)
                     let remainingIDs = Set(remaining.map(ObjectIdentifier.init))
-                    for bar in NavigationHost.discoveredTabBars(in: savedOwner) where ObjectIdentifier(bar) != deadBarID {
+                    for bar in liveBars {
                         guard let tbc = NavigationHost.builtInTabBarController(for: bar) else { continue }
                         if !NavigationHost.isModernUITabBarController(tbc),
                            let savedVCs = tbc.viewControllers, !savedVCs.isEmpty {
@@ -75,10 +93,13 @@ private final class RetiredTabBarDeallocGuard {
                             }
                             continue
                         }
+                        let barItemIDs = Set((bar.items ?? []).map(ObjectIdentifier.init))
                         var seenStack = Set<ObjectIdentifier>()
                         let matchingStacks = ((tbc.viewControllers ?? []) + tbc.children).filter { vc in
-                            guard seenStack.insert(ObjectIdentifier(vc)).inserted else { return false }
-                            return vc.tabBarItem.map { remainingIDs.contains(ObjectIdentifier($0)) } == true
+                            guard seenStack.insert(ObjectIdentifier(vc)).inserted,
+                                  let item = vc.tabBarItem else { return false }
+                            let itemID = ObjectIdentifier(item)
+                            return remainingIDs.contains(itemID) && barItemIDs.contains(itemID)
                         }
                         if !matchingStacks.isEmpty { NavigationHost.reclaimTabBarItems(matchingStacks, in: tbc) }
                     }
@@ -95,6 +116,7 @@ private final class RetiredTabBarDeallocGuard {
 
 private nonisolated(unsafe) var retiredTabBarsKey: UInt8 = 0
 private nonisolated(unsafe) var retiredTabBarGuardKey: UInt8 = 0
+private nonisolated(unsafe) var cachedTabBarsKey: UInt8 = 0
 
 extension NavigationHost {
     static func collectTabBarItems(_ navs: [UIViewController], in container: UITabBarController) -> [UITabBarItem] {
@@ -149,7 +171,7 @@ extension NavigationHost {
         }
     }
 
-    fileprivate static func builtInTabBarController(for bar: UITabBar) -> UITabBarController? {
+    static func builtInTabBarController(for bar: UITabBar) -> UITabBarController? {
         guard let tbc = bar.delegate as? UITabBarController, tbc.tabBar === bar else { return nil }
         return tbc
     }
@@ -159,9 +181,40 @@ extension NavigationHost {
         return false
     }
 
-    /// Discover `UITabBar`s strictly inside `owner`'s own controller/view hierarchy via bounded BFS
-    /// starting at `owner` (skipping Exact route content subtrees so route views never exhaust chrome budgets).
-    fileprivate static func discoveredTabBars(in owner: UIViewController, stacks: [UIViewController] = []) -> [UITabBar] {
+    private static func cacheStandaloneTabBars(_ bars: [UITabBar], for owner: UIViewController) {
+        let standalone = bars.filter { builtInTabBarController(for: $0) == nil }
+        guard !standalone.isEmpty else { return }
+        let list: CachedTabBarList
+        if let existing = objc_getAssociatedObject(owner, &cachedTabBarsKey) as? CachedTabBarList {
+            list = existing
+        } else {
+            list = CachedTabBarList()
+            objc_setAssociatedObject(owner, &cachedTabBarsKey, list, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        list.bars.removeAll { $0.bar == nil }
+        var seen = Set(list.bars.compactMap(\.bar).map(ObjectIdentifier.init))
+        for bar in standalone where seen.insert(ObjectIdentifier(bar)).inserted {
+            list.bars.append(WeakTabBarBox(bar))
+        }
+    }
+
+    private static func cachedStandaloneTabBars(for owner: UIViewController,
+                                                under roots: [UIView]) -> [UITabBar] {
+        guard let list = objc_getAssociatedObject(owner, &cachedTabBarsKey) as? CachedTabBarList else { return [] }
+        list.bars.removeAll { $0.bar == nil }
+        return list.bars.compactMap(\.bar).filter { bar in
+            builtInTabBarController(for: bar) == nil && roots.contains { bar.isDescendant(of: $0) }
+        }
+    }
+
+    /// Discover `UITabBar`s strictly inside `owner`'s own controller/view hierarchy via bounded
+    /// multi-root BFS starting at `owner` (skipping Exact route subtrees). Direct `UITabBar`
+    /// subviews of every visited container are always scanned before capping ordinary sibling
+    /// fanout so wide non-tab subtrees cannot starve sibling bars; if the bounded scan exhausts
+    /// with unresolved `targetItems`, a targeted owner-scoped lookup resolves them and caches
+    /// matched standalone bars weakly on `owner`.
+    static func discoverTabBars(in owner: UIViewController, stacks: [UIViewController] = [],
+                                targetItems: [UITabBarItem] = []) -> TabBarDiscoveryResult {
         var controllers: [UIViewController] = []
         var seenControllers = Set<ObjectIdentifier>()
         var controllerQueue: [UIViewController] = [owner]
@@ -173,15 +226,21 @@ extension NavigationHost {
         }
         var controllerCursor = 0
         let controllerBudget = 64
+        var exhausted = false
         while controllerCursor < controllerQueue.count, controllers.count < controllerBudget {
             let vc = controllerQueue[controllerCursor]
             controllerCursor += 1
             guard !(vc is RouteController), seenControllers.insert(ObjectIdentifier(vc)).inserted else { continue }
             controllers.append(vc)
-            for child in vc.children where !(child is RouteController) && controllerQueue.count < controllerBudget {
-                controllerQueue.append(child)
+            for child in vc.children where !(child is RouteController) {
+                if controllerQueue.count < controllerBudget {
+                    controllerQueue.append(child)
+                } else {
+                    exhausted = true
+                }
             }
         }
+        if controllerCursor < controllerQueue.count { exhausted = true }
         var bars: [UITabBar] = []
         var seenBars = Set<ObjectIdentifier>()
         for vc in controllers {
@@ -189,32 +248,144 @@ extension NavigationHost {
             let bar = tbc.tabBar
             if seenBars.insert(ObjectIdentifier(bar)).inserted { bars.append(bar) }
         }
+        let loadedRoots = controllers.compactMap(\.viewIfLoaded)
+        for bar in cachedStandaloneTabBars(for: owner, under: loadedRoots) {
+            if seenBars.insert(ObjectIdentifier(bar)).inserted { bars.append(bar) }
+        }
         var visitedViews = Set<ObjectIdentifier>()
         var visits = 0
         let visitBudget = 256
-        for vc in controllers {
-            guard let rootView = vc.viewIfLoaded, visits < visitBudget else { continue }
-            var viewQueue: [(UIView, Int)] = [(rootView, 0)]
-            var viewCursor = 0
-            while viewCursor < viewQueue.count, visits < visitBudget {
-                let (view, depth) = viewQueue[viewCursor]
-                viewCursor += 1
-                guard visitedViews.insert(ObjectIdentifier(view)).inserted else { continue }
-                visits += 1
-                if let bar = view as? UITabBar, seenBars.insert(ObjectIdentifier(bar)).inserted {
-                    bars.append(bar)
+        let perParentCap = 32
+        var viewQueue: [(UIView, Int)] = loadedRoots.map { ($0, 0) }
+        var viewCursor = 0
+        while viewCursor < viewQueue.count, visits < visitBudget {
+            let (view, depth) = viewQueue[viewCursor]
+            viewCursor += 1
+            guard visitedViews.insert(ObjectIdentifier(view)).inserted else { continue }
+            visits += 1
+            if let bar = view as? UITabBar, seenBars.insert(ObjectIdentifier(bar)).inserted {
+                bars.append(bar)
+            }
+            guard !(view is ExactView),
+                  !(view is NodeView),
+                  !(view.next is RouteController) else { continue }
+            if depth > 0, let nextVC = view.next as? UIViewController,
+               seenControllers.contains(ObjectIdentifier(nextVC)) {
+                continue
+            }
+            // Scan direct `UITabBar` subviews first so wide ordinary sibling lists never mask a direct bar.
+            var enqueuedForParent = 0
+            for child in view.subviews {
+                if let bar = child as? UITabBar {
+                    if seenBars.insert(ObjectIdentifier(bar)).inserted { bars.append(bar) }
+                    visitedViews.insert(ObjectIdentifier(bar))
+                    continue
                 }
-                guard depth < 24,
-                      !(view is ExactView),
-                      !(view is NodeView),
-                      !(view.next is RouteController) else { continue }
-                let remainingQueue = visitBudget - visits
-                for child in view.subviews where viewQueue.count - viewCursor < remainingQueue {
+                guard depth < 24 else { exhausted = true; continue }
+                guard enqueuedForParent < perParentCap else { exhausted = true; continue }
+                if viewQueue.count - viewCursor < visitBudget - visits {
                     viewQueue.append((child, depth + 1))
+                    enqueuedForParent += 1
+                } else {
+                    exhausted = true
                 }
             }
         }
-        return bars
+        if viewCursor < viewQueue.count { exhausted = true }
+        if exhausted, !targetItems.isEmpty {
+            var unresolved = Set(targetItems.map(ObjectIdentifier.init))
+            unresolved.subtract(ownedBarItemIDs(from: bars))
+            if !unresolved.isEmpty {
+                var extraQueue: [(UIView, Int)] = loadedRoots.map { ($0, 0) }
+                var extraCursor = 0
+                var extraVisited = Set<ObjectIdentifier>()
+                var extraVisits = 0
+                let targetedBudget = 4096
+                while extraCursor < extraQueue.count, extraVisits < targetedBudget, !unresolved.isEmpty {
+                    let (view, depth) = extraQueue[extraCursor]
+                    extraCursor += 1
+                    guard extraVisited.insert(ObjectIdentifier(view)).inserted else { continue }
+                    extraVisits += 1
+                    if let bar = view as? UITabBar {
+                        let matched = (bar.items ?? []).contains { unresolved.contains(ObjectIdentifier($0)) }
+                        if matched, seenBars.insert(ObjectIdentifier(bar)).inserted {
+                            bars.append(bar)
+                            for item in bar.items ?? [] { unresolved.remove(ObjectIdentifier(item)) }
+                        }
+                    }
+                    guard depth < 32,
+                          !(view is ExactView),
+                          !(view is NodeView),
+                          !(view.next is RouteController) else { continue }
+                    for child in view.subviews {
+                        if let bar = child as? UITabBar {
+                            let matched = (bar.items ?? []).contains { unresolved.contains(ObjectIdentifier($0)) }
+                            if matched, seenBars.insert(ObjectIdentifier(bar)).inserted {
+                                bars.append(bar)
+                                for item in bar.items ?? [] { unresolved.remove(ObjectIdentifier(item)) }
+                            }
+                            extraVisited.insert(ObjectIdentifier(bar))
+                            continue
+                        }
+                        if extraQueue.count - extraCursor < targetedBudget - extraVisits {
+                            extraQueue.append((child, depth + 1))
+                        }
+                    }
+                }
+                if unresolved.isEmpty { exhausted = false }
+            }
+        }
+        cacheStandaloneTabBars(bars, for: owner)
+        return TabBarDiscoveryResult(bars: bars, exhausted: exhausted,
+                                     visitedControllers: controllers.count, visitedViews: visits)
+    }
+
+    fileprivate static func discoveredTabBars(in owner: UIViewController, stacks: [UIViewController] = [],
+                                              targetItems: [UITabBarItem] = []) -> [UITabBar] {
+        discoverTabBars(in: owner, stacks: stacks, targetItems: targetItems).bars
+    }
+
+    static func ownedBarItemIDs(from bars: [UITabBar], excludingBarID: ObjectIdentifier? = nil) -> Set<ObjectIdentifier> {
+        var ids = Set<ObjectIdentifier>()
+        for bar in bars where ObjectIdentifier(bar) != excludingBarID {
+            if let tbc = builtInTabBarController(for: bar) {
+                for item in bar.items ?? [] { ids.insert(ObjectIdentifier(item)) }
+                if !isModernUITabBarController(tbc) {
+                    for vc in tbc.viewControllers ?? [] {
+                        if let item = vc.tabBarItem { ids.insert(ObjectIdentifier(item)) }
+                    }
+                    #if os(iOS)
+                    if (tbc.viewControllers?.count ?? 0) > 5, let moreItem = tbc.moreNavigationController.tabBarItem {
+                        ids.insert(ObjectIdentifier(moreItem))
+                    }
+                    #endif
+                }
+            } else {
+                for item in bar.items ?? [] { ids.insert(ObjectIdentifier(item)) }
+            }
+        }
+        return ids
+    }
+
+    static func protectStandaloneTabBars(from bars: [UITabBar], in owner: UIViewController,
+                                         targetIDs: Set<ObjectIdentifier>) {
+        for bar in bars {
+            guard builtInTabBarController(for: bar) == nil, let barItems = bar.items, !barItems.isEmpty else { continue }
+            let hitItems = targetIDs.isEmpty ? barItems : barItems.filter { targetIDs.contains(ObjectIdentifier($0)) }
+            if !hitItems.isEmpty {
+                protectTabBarItems(hitItems, bar: bar, owner: owner)
+            }
+        }
+    }
+
+    private static func isTabBarVisible(_ bar: UITabBar) -> Bool {
+        guard bar.window != nil, !bar.isHidden, bar.alpha > 0.01 else { return false }
+        var ancestor = bar.superview
+        while let current = ancestor {
+            if current.isHidden || current.alpha <= 0.01 { return false }
+            ancestor = current.superview
+        }
+        return true
     }
 
     /// `UITabBarItem` identities actively owned by a `UITabBarController.tabBar` inside `owner`.
@@ -237,23 +408,7 @@ extension NavigationHost {
 
     fileprivate static func ownedBarItemIDs(in owner: UIViewController,
                                             excludingBarID: ObjectIdentifier? = nil) -> Set<ObjectIdentifier> {
-        var ids = Set<ObjectIdentifier>()
-        for bar in discoveredTabBars(in: owner) where ObjectIdentifier(bar) != excludingBarID {
-            if let tbc = builtInTabBarController(for: bar) {
-                for item in bar.items ?? [] { ids.insert(ObjectIdentifier(item)) }
-                for vc in tbc.viewControllers ?? [] {
-                    if let item = vc.tabBarItem { ids.insert(ObjectIdentifier(item)) }
-                }
-                #if os(iOS)
-                if (tbc.viewControllers?.count ?? 0) > 5, let moreItem = tbc.moreNavigationController.tabBarItem {
-                    ids.insert(ObjectIdentifier(moreItem))
-                }
-                #endif
-            } else {
-                for item in bar.items ?? [] { ids.insert(ObjectIdentifier(item)) }
-            }
-        }
-        return ids
+        ownedBarItemIDs(from: discoveredTabBars(in: owner), excludingBarID: excludingBarID)
     }
 
     /// Protect `items` against a retiring `UITabBar` deallocating before `items` do by
@@ -277,15 +432,11 @@ extension NavigationHost {
     /// them (for example in `didMove(toParent:)` or on handoff abort) immediately rebinds their items.
     static func protectOwnedStandaloneTabBars(in owner: UIViewController, stacks: [UIViewController] = [],
                                               extraItems: [UITabBarItem] = []) {
-        var targetIDs = Set(stacks.compactMap(\.tabBarItem).map(ObjectIdentifier.init))
-        for item in extraItems { targetIDs.insert(ObjectIdentifier(item)) }
-        for bar in discoveredTabBars(in: owner, stacks: stacks) {
-            guard builtInTabBarController(for: bar) == nil, let barItems = bar.items, !barItems.isEmpty else { continue }
-            let hitItems = targetIDs.isEmpty ? barItems : barItems.filter { targetIDs.contains(ObjectIdentifier($0)) }
-            if !hitItems.isEmpty {
-                protectTabBarItems(hitItems, bar: bar, owner: owner)
-            }
-        }
+        var targetItems = stacks.compactMap(\.tabBarItem)
+        mergeTabBarItems(extraItems, into: &targetItems)
+        let targetIDs = Set(targetItems.map(ObjectIdentifier.init))
+        let bars = discoveredTabBars(in: owner, stacks: stacks, targetItems: targetItems)
+        protectStandaloneTabBars(from: bars, in: owner, targetIDs: targetIDs)
     }
 
     /// Clear `bar`'s deallocation guard once `bar` has already been emptied and every item has
@@ -297,19 +448,58 @@ extension NavigationHost {
         objc_setAssociatedObject(bar, &retiredTabBarGuardKey, nil, .OBJC_ASSOCIATION_ASSIGN)
     }
 
+    /// Refresh live standalone `UITabBar`s in place after item property updates (without allocating an
+    /// offscreen anchor bar), refreshing hidden bars first so visible presentations keep live bindings.
+    static func refreshStandaloneBarsInPlace(_ bars: [UITabBar]) {
+        guard !bars.isEmpty else { return }
+        let ordered = bars.filter { !isTabBarVisible($0) } + bars.filter(isTabBarVisible)
+        UIView.performWithoutAnimation {
+            for bar in ordered {
+                guard let savedItems = bar.items, !savedItems.isEmpty else { continue }
+                let savedSelected = bar.selectedItem
+                bar.setItems(nil, animated: false)
+                bar.setNeedsLayout()
+                bar.layoutIfNeeded()
+                guard (bar.items ?? []).isEmpty else { continue }
+                bar.setItems(savedItems, animated: false)
+                if bar.selectedItem == nil,
+                   let current = bar.items,
+                   current.count == savedItems.count,
+                   zip(current, savedItems).allSatisfy({ $0 === $1 }) {
+                    bar.selectedItem = savedSelected
+                }
+                bar.setNeedsLayout()
+                bar.layoutIfNeeded()
+            }
+        }
+    }
+
     /// Refresh standalone `UITabBar` subviews strictly inside `owner` that display any of `items`,
-    /// keeping live `title`/`badgeValue`/`image` edits rendered and guarding those bars on dealloc.
+    /// guarding all candidates against dealloc and binding visible presentations last so live
+    /// `title`/`badgeValue`/`image` edits stay attached to the visible bar.
     static func refreshOwnedStandaloneTabBars(in owner: UIViewController, items: [UITabBarItem],
                                               stacks: [UIViewController] = [],
-                                              excludingBarID: ObjectIdentifier? = nil) {
+                                              excludingBarID: ObjectIdentifier? = nil,
+                                              bars precomputedBars: [UITabBar]? = nil) {
         guard !items.isEmpty else { return }
         let targetIDs = Set(items.map(ObjectIdentifier.init))
-        for bar in discoveredTabBars(in: owner, stacks: stacks) where ObjectIdentifier(bar) != excludingBarID {
+        let bars = precomputedBars ?? discoveredTabBars(in: owner, stacks: stacks, targetItems: items)
+        var hiddenCandidates: [(bar: UITabBar, hitItems: [UITabBarItem])] = []
+        var visibleCandidates: [(bar: UITabBar, hitItems: [UITabBarItem])] = []
+        for bar in bars where ObjectIdentifier(bar) != excludingBarID {
             guard builtInTabBarController(for: bar) == nil,
                   let savedItems = bar.items, !savedItems.isEmpty,
                   savedItems.contains(where: { targetIDs.contains(ObjectIdentifier($0)) }) else { continue }
             let hitItems = savedItems.filter { targetIDs.contains(ObjectIdentifier($0)) }
             protectTabBarItems(hitItems, bar: bar, owner: owner)
+            if isTabBarVisible(bar) {
+                visibleCandidates.append((bar, hitItems))
+            } else {
+                hiddenCandidates.append((bar, hitItems))
+            }
+        }
+        for (bar, hitItems) in hiddenCandidates + visibleCandidates {
+            guard let savedItems = bar.items, !savedItems.isEmpty else { continue }
             withReboundTabBarItems(hitItems) {
                 UIView.performWithoutAnimation {
                     let savedSelected = bar.selectedItem
@@ -331,10 +521,10 @@ extension NavigationHost {
         }
     }
 
-    /// Reconcile `items` strictly within the accepted `owned` container: reclaims newly loaded legacy
-    /// `UITabBarController` stacks (skipping bars already rebound in `excludingBarIDs`), refreshes and
-    /// guards standalone `UITabBar`s inside `owned`, and rebinds any unadopted items (including `UITab`
-    /// stack items whose `tbc.tabBar.items` are UIKit-synthetic) onto an offscreen anchor.
+    /// Reconcile `items` strictly within the accepted `owned` container: reclaims or rebinds
+    /// legacy `UITabBarController` stacks (including offscreen/unloaded legacy controllers on
+    /// warm install or drawn handoff), refreshes and guards standalone `UITabBar`s inside `owned`,
+    /// and rebinds any unadopted items onto an offscreen anchor.
     @discardableResult
     static func reconcileAcceptedHandoffItems(_ items: [UITabBarItem], in owned: UIViewController,
                                               stacks: [UIViewController] = [],
@@ -343,40 +533,43 @@ extension NavigationHost {
         var all = items
         mergeTabBarItems(stacks.compactMap(\.tabBarItem), into: &all)
         guard !all.isEmpty else { return reconciledBarIDs }
-        var adoptedIDs = adoptedTabBarControllerItemIDs(in: owned, stacks: stacks)
-        let bars = discoveredTabBars(in: owned, stacks: stacks)
+        let discovery = discoverTabBars(in: owned, stacks: stacks, targetItems: all)
+        let bars = discovery.bars
+        let adoptedIDs = ownedBarItemIDs(from: bars)
         let stackIDs = Set(stacks.map(ObjectIdentifier.init))
         for bar in bars {
             let barID = ObjectIdentifier(bar)
-            if let tbc = builtInTabBarController(for: bar) {
-                guard !reconciledBarIDs.contains(barID) else { continue }
-                let modern = isModernUITabBarController(tbc)
-                if !modern, !tbc.isViewLoaded || bar.window == nil { continue }
-                let matchingStacks: [UIViewController]
-                if !modern {
-                    matchingStacks = (tbc.viewControllers ?? []).filter { stackIDs.contains(ObjectIdentifier($0)) }
-                } else {
-                    let barItemIDs = Set((bar.items ?? []).map(ObjectIdentifier.init))
-                    matchingStacks = stacks.filter { stack in
-                        stack.tabBarItem.map { barItemIDs.contains(ObjectIdentifier($0)) } == true
-                    }
+            guard let tbc = builtInTabBarController(for: bar) else { continue }
+            guard !reconciledBarIDs.contains(barID) else { continue }
+            let modern = isModernUITabBarController(tbc)
+            let matchingStacks: [UIViewController]
+            if !modern {
+                matchingStacks = (tbc.viewControllers ?? []).filter { stackIDs.contains(ObjectIdentifier($0)) }
+            } else {
+                let barItemIDs = Set((bar.items ?? []).map(ObjectIdentifier.init))
+                matchingStacks = stacks.filter { stack in
+                    stack.tabBarItem.map { barItemIDs.contains(ObjectIdentifier($0)) } == true
                 }
-                if !matchingStacks.isEmpty {
+            }
+            if !matchingStacks.isEmpty {
+                if !modern, !tbc.isViewLoaded || bar.window == nil {
+                    rebindLegacyTabBarControllerItems(tbc)
+                } else {
                     reclaimTabBarItems(matchingStacks, in: tbc)
                     #if os(iOS)
                     if !modern {
                         reclaimMoreTabBarItem(in: tbc)
                     }
                     #endif
-                    reconciledBarIDs.insert(barID)
                 }
-                continue
+                reconciledBarIDs.insert(barID)
             }
-            for item in bar.items ?? [] { adoptedIDs.insert(ObjectIdentifier(item)) }
         }
-        refreshOwnedStandaloneTabBars(in: owned, items: all, stacks: stacks)
-        let unadopted = all.filter { !adoptedIDs.contains(ObjectIdentifier($0)) }
-        rebindRetiredTabBarItems(unadopted)
+        refreshOwnedStandaloneTabBars(in: owned, items: all, stacks: stacks, bars: bars)
+        if !discovery.exhausted {
+            let unadopted = all.filter { !adoptedIDs.contains(ObjectIdentifier($0)) }
+            rebindRetiredTabBarItems(unadopted)
+        }
         return reconciledBarIDs
     }
 
@@ -425,6 +618,28 @@ extension NavigationHost {
         return reboundBarIDs
     }
 
+    private static func expandPlaceholders(_ placeholders: [UIViewController], with replacement: [UIViewController],
+                                           in live: [UIViewController]) -> [UIViewController]? {
+        let placeholderIDs = Set(placeholders.map(ObjectIdentifier.init))
+        guard live.contains(where: { placeholderIDs.contains(ObjectIdentifier($0)) }) else { return nil }
+        let keptNonPlaceholderIDs = Set(live.filter { !placeholderIDs.contains(ObjectIdentifier($0)) }.map(ObjectIdentifier.init))
+        var result: [UIViewController] = []
+        var inserted = false
+        for vc in live {
+            if placeholderIDs.contains(ObjectIdentifier(vc)) {
+                if !inserted {
+                    for saved in replacement where !keptNonPlaceholderIDs.contains(ObjectIdentifier(saved)) {
+                        result.append(saved)
+                    }
+                    inserted = true
+                }
+            } else {
+                result.append(vc)
+            }
+        }
+        return result
+    }
+
     /// Rebind a legacy `UITabBarController`'s `tabBar` so subsequent `title`/`badgeValue` writes
     /// stay live and crash-free, without overwriting explicit selection or customization overrides.
     fileprivate static func rebindLegacyTabBarControllerItems(_ tbc: UITabBarController,
@@ -438,14 +653,33 @@ extension NavigationHost {
         let savedMoreItem = hadMore ? tbc.moreNavigationController.tabBarItem : nil
         #endif
         var items = savedVCs.compactMap(\.tabBarItem)
+        #if os(iOS)
+        if let savedMoreItem { mergeTabBarItems([savedMoreItem], into: &items) }
+        #endif
         if let barItems = tbc.tabBar.items { mergeTabBarItems(barItems, into: &items) }
         withReboundTabBarItems(items) {
             UIView.performWithoutAnimation {
                 let placeholder = UIViewController()
+                func recoverPlaceholders(_ placeholders: [UIViewController]) {
+                    guard let live = tbc.viewControllers,
+                          let expanded = expandPlaceholders(placeholders, with: savedVCs, in: live) else { return }
+                    let placeholderIDs = Set(placeholders.map(ObjectIdentifier.init))
+                    tbc.setViewControllers(expanded, animated: false)
+                    if let currentSelected = tbc.selectedViewController, !placeholderIDs.contains(ObjectIdentifier(currentSelected)) {
+                        // Preserve explicit non-placeholder selection chosen by the subclass override.
+                    } else if let sel = savedSelected, tbc.viewControllers?.contains(where: { $0 === sel }) == true {
+                        tbc.selectedViewController = sel
+                    }
+                    tbc.tabBar.setNeedsLayout()
+                    tbc.tabBar.layoutIfNeeded()
+                }
                 tbc.setViewControllers([placeholder], animated: false)
-                // Always recover `tbc` if it still holds our temporary placeholder (even if a callback
-                // retired Exact's term without installing replacement controllers).
-                guard tbc.viewControllers?.count == 1, tbc.viewControllers?.first === placeholder else { return }
+                // Always recover `tbc` if it still holds our temporary placeholder (expanding in place
+                // so any controllers appended by a `setViewControllers` override are preserved).
+                guard tbc.viewControllers?.count == 1, tbc.viewControllers?.first === placeholder else {
+                    recoverPlaceholders([placeholder])
+                    return
+                }
                 #if os(iOS)
                 let seedNonFirst = !selectedMore
                 #else
@@ -459,9 +693,7 @@ extension NavigationHost {
                     tbc.setViewControllers([placeholder, sel], animated: false)
                     guard let mid = tbc.viewControllers, mid.count == 2,
                           mid[0] === placeholder, mid[1] === sel else {
-                        if tbc.viewControllers?.contains(where: { $0 === placeholder }) == true {
-                            tbc.setViewControllers(savedVCs, animated: false)
-                        }
+                        recoverPlaceholders([placeholder])
                         return
                     }
                     tbc.selectedViewController = sel
@@ -471,9 +703,7 @@ extension NavigationHost {
                     let morePlaceholders = (0..<6).map { _ in UIViewController() }
                     tbc.setViewControllers(morePlaceholders, animated: false)
                     guard let mid = tbc.viewControllers, mid.elementsEqual(morePlaceholders, by: ===) else {
-                        if tbc.viewControllers?.contains(where: { vc in morePlaceholders.contains(where: { $0 === vc }) }) == true {
-                            tbc.setViewControllers(savedVCs, animated: false)
-                        }
+                        recoverPlaceholders(morePlaceholders)
                         return
                     }
                     tbc.selectedViewController = tbc.moreNavigationController
@@ -492,12 +722,13 @@ extension NavigationHost {
                         tbc.customizableViewControllers = nil
                     }
                 }
+                let defaultMoreTitle = UITabBarItem(tabBarSystemItem: .more, tag: 0).title
                 if let savedMoreItem,
                    let postMoreItem = tbc.moreNavigationController.tabBarItem,
                    postMoreItem !== savedMoreItem,
                    postMoreItem.badgeValue == nil,
                    postMoreItem.tag == 0,
-                   postMoreItem.title == nil || postMoreItem.title == "More" {
+                   postMoreItem.title == nil || postMoreItem.title == defaultMoreTitle {
                     tbc.moreNavigationController.tabBarItem = savedMoreItem
                 }
                 #endif
