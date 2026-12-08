@@ -922,6 +922,450 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
     }
+
+    func testAcceptedHandoffGuardsOfferCreatedExternalBarAndSurvivesScratchBarAcrossAllPaths() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "accepted handoff external/scratch bar tests require a hosted window scene")
+        }
+        let externalWindow = UIWindow(windowScene: scene)
+        externalWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let extRoot = UIViewController()
+        externalWindow.rootViewController = extRoot
+        externalWindow.makeKeyAndVisible()
+        defer {
+            externalWindow.isHidden = true
+            externalWindow.rootViewController = nil
+            externalWindow.windowScene = nil
+        }
+
+        // 1. Cold UITab accept creates an external scene-window bar during tabContainer, updates it, then deallocates it.
+        if #available(iOS 18.0, *) {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-accept-offer-ext-bar", natives: stub)
+            weak var deadBar: UITabBar?
+            var extBar: UITabBar?
+            var capturedItem: UITabBarItem?
+            stub.makeContainer = { stacks in
+                let item = stacks[0].tabBarItem!
+                capturedItem = item
+                let bar = UITabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+                extRoot.view.addSubview(bar)
+                bar.items = [item]
+                bar.layoutIfNeeded()
+                extBar = bar
+                deadBar = bar
+                let owner = UIViewController()
+                for child in stacks {
+                    owner.addChild(child)
+                    owner.view.addSubview(child.view)
+                    child.didMove(toParent: owner)
+                }
+                return owner
+            }
+            stub.connect()
+            let item = try XCTUnwrap(capturedItem)
+            autoreleasepool {
+                guard let liveBar = extBar else {
+                    XCTFail("expected external bar created during offer")
+                    return
+                }
+                item.title = "OfferExtLive"
+                liveBar.setNeedsLayout()
+                liveBar.layoutIfNeeded()
+                XCTAssertTrue(renderedLabels(in: liveBar).contains("OfferExtLive"))
+                liveBar.removeFromSuperview()
+                extBar = nil
+            }
+            XCTAssertNil(deadBar, "external scene-window bar created during offer must deallocate cleanly")
+            item.badgeValue = "3"
+            item.title = "AfterOfferExtDealloc"
+            XCTAssertEqual(item.title, "AfterOfferExtDealloc")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 2. All 4 accept paths survive a scratch UITabBar deallocating during tabContainer.
+        enum AcceptPath: CaseIterable { case warm, coldUITab, coldLegacyRetainedDisplaced, drawn }
+        for path in AcceptPath.allCases {
+            if path == .coldUITab, #unavailable(iOS 18.0) { continue }
+            let stub = TabContainerStub()
+            let key: String
+            switch path {
+            case .warm, .coldLegacyRetainedDisplaced: key = "EXACT_FIXTURE_PLAN"
+            case .coldUITab: key = "EXACT_SEARCH_TAB_FORMS_PLAN"
+            case .drawn: key = "EXACT_MORE_TABS_PLAN"
+            }
+            let (session, _) = try bootLaunch(key, label: "accept-scratch-\(path)", natives: stub, connected: path == .warm)
+            let nav = session.presenter.navigationHost
+            var retainedExactTBC: UITabBarController?
+            if path == .drawn {
+                if let tablist = nav.adoptedTablist.flatMap({ session.presenter.views[$0] }) {
+                    session.presenter.apply(wireBatch([
+                        ["op": "style", "id": Int(tablist.id),
+                         "style": ["appearance": "none", "written": ["appearance"]]]
+                    ]))
+                }
+                nav.retireTabs()
+                nav.resync()
+                waitFor("drawn container mounted") { nav.tabOwner is DrawnTabContainer }
+            } else if path == .warm {
+                nav.retireTabs()
+            } else if path == .coldLegacyRetainedDisplaced {
+                stub.onTabs = { vc, event in
+                    if event == 0 { retainedExactTBC = vc as? UITabBarController }
+                }
+            }
+            var testedItems: [UITabBarItem] = []
+            stub.makeContainer = { stacks in
+                let original = stacks[0].tabBarItem!
+                testedItems.append(original)
+                if path == .coldLegacyRetainedDisplaced {
+                    let fresh = UITabBarItem(title: "Fresh", image: nil, tag: 41)
+                    stacks[0].tabBarItem = fresh
+                    testedItems.append(fresh)
+                }
+                autoreleasepool {
+                    let scratch = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+                    scratch.items = [original]
+                    scratch.layoutIfNeeded()
+                }
+                return UIViewController()
+            }
+            if path == .warm { nav.resync() } else { stub.connect() }
+            XCTAssertTrue(nav.hasAppTabContainer, "accept path \(path) must hand off")
+            for item in testedItems {
+                item.badgeValue = "7"
+                item.title = "Safe-\(path)"
+            }
+            _ = retainedExactTBC
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 3. Cold legacy accept preserves live updates on owned standalone bar during didMove and with retained tabs.controller.
+        for retainExact in [false, true] {
+            var extBar: UITabBar?
+            weak var deadExtBar: UITabBar?
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "legacy-standalone-\(retainExact)", natives: stub)
+            var retainedTBC: UITabBarController?
+            var externalItem: UITabBarItem?
+            stub.onTabs = { vc, event in
+                guard event == 0, let tbc = vc as? UITabBarController else { return }
+                if retainExact {
+                    retainedTBC = tbc
+                    if let item1 = tbc.viewControllers?.dropFirst().first?.tabBarItem {
+                        externalItem = item1
+                        let bar = UITabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+                        extRoot.view.addSubview(bar)
+                        bar.items = [item1]
+                        bar.selectedItem = item1
+                        bar.layoutIfNeeded()
+                        extBar = bar
+                        deadExtBar = bar
+                    }
+                }
+            }
+            var ownerRef: StandaloneDidMoveBarOwner?
+            stub.makeContainer = { stacks in
+                let owner = StandaloneDidMoveBarOwner(item: stacks[0].tabBarItem!)
+                ownerRef = owner
+                return owner
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            let owner = try XCTUnwrap(ownerRef)
+            XCTAssertTrue(owner.labelsInDidMove.contains("InDidMove") && owner.labelsInDidMove.contains("51"),
+                          "standalone bar inside owned must render live updates during didMove(toParent:) (\(owner.labelsInDidMove))")
+            XCTAssertTrue(owner.bar.selectedItem === owner.item, "standalone live sync must preserve selectedItem")
+            owner.item.title = "StandaloneLive"
+            owner.item.badgeValue = "77"
+            owner.bar.setNeedsLayout()
+            owner.bar.layoutIfNeeded()
+            let postLabels = renderedLabels(in: owner.bar)
+            XCTAssertTrue(postLabels.contains("StandaloneLive") && postLabels.contains("77"),
+                          "standalone bar inside owned must keep rendering live updates after handoff (\(postLabels))")
+            if let externalItem {
+                autoreleasepool {
+                    guard let liveExtBar = extBar else {
+                        XCTFail("expected external bar")
+                        return
+                    }
+                    externalItem.title = "ExtLegacyLive"
+                    externalItem.badgeValue = "66"
+                    liveExtBar.setNeedsLayout()
+                    liveExtBar.layoutIfNeeded()
+                    let extLabels = renderedLabels(in: liveExtBar)
+                    XCTAssertTrue(extLabels.contains("ExtLegacyLive") && extLabels.contains("66"),
+                                  "external window bar must stay live on legacy accept even when tabs.controller is retained (\(extLabels))")
+                    XCTAssertTrue(liveExtBar.selectedItem === externalItem, "external bar must preserve selectedItem")
+                    liveExtBar.removeFromSuperview()
+                    extBar = nil
+                }
+                XCTAssertNil(deadExtBar, "synced external standalone bar must deallocate without a retain cycle")
+                externalItem.badgeValue = "99"
+                externalItem.title = "AfterSyncedExtDealloc"
+                XCTAssertEqual(externalItem.title, "AfterSyncedExtDealloc")
+            }
+            _ = retainedTBC
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testForeignClearPlaceholderSiblingReclaimSelectionPreservationAndExplicitLegacyResign() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "handoff edge tests require a hosted window scene")
+        }
+        let externalWindow = UIWindow(windowScene: scene)
+        externalWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let extRoot = UIViewController()
+        externalWindow.rootViewController = extRoot
+        externalWindow.makeKeyAndVisible()
+        defer {
+            externalWindow.isHidden = true
+            externalWindow.rootViewController = nil
+            externalWindow.windowScene = nil
+        }
+
+        // 1. Foreign UITabBarController replacing placeholder with Account tab inside setTabs keeps Account.
+        if #available(iOS 18.0, *) {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "foreign-account-tab", natives: stub)
+            let foreign = AccountReplacingTabBarController()
+            let accountTab = UITab(title: "Account", image: nil, identifier: "app.account") { _ in UIViewController() }
+            foreign.replacementTab = accountTab
+            stub.makeContainer = { stacks in
+                let stolen = UITab(title: "Stolen", image: nil, identifier: "app.stolen") { _ in stacks[0] }
+                foreign.setTabs([stolen], animated: false)
+                return nil
+            }
+            stub.connect()
+            XCTAssertEqual(foreign.tabs.count, 1, "clearTabsWithPlaceholder must not wipe unrelated Account tab")
+            XCTAssertTrue(foreign.tabs.first === accountTab)
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 2. Sibling tabBarItem replaced inside KVO observer during reclaimTabBarItems is preserved.
+        do {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "reclaim-sibling-kvo", natives: stub)
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            let vc0 = try XCTUnwrap(tabs.viewControllers?[0])
+            let vc1 = try XCTUnwrap(tabs.viewControllers?[1])
+            let siblingFresh = UITabBarItem(title: "SiblingFresh", image: nil, tag: 55)
+            var swappedSibling = false
+            let kvo = vc0.observe(\.tabBarItem, options: []) { _, _ in
+                guard !swappedSibling else { return }
+                swappedSibling = true
+                vc1.tabBarItem = siblingFresh
+            }
+            stub.makeContainer = { _ in nil }
+            stub.connect()
+            kvo.invalidate()
+            XCTAssertTrue(swappedSibling)
+            XCTAssertTrue(vc1.tabBarItem === siblingFresh,
+                          "reclaimTabBarItems must not overwrite a sibling tabBarItem replaced during KVO")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 3. Standalone UITabBar selecting item 2 inside restored setItems preserves item 2.
+        do {
+            let bar = SelectionRestoringTabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+            extRoot.view.addSubview(bar)
+            defer { bar.removeFromSuperview() }
+            let item1 = UITabBarItem(title: "One", image: nil, tag: 1)
+            let item2 = UITabBarItem(title: "Two", image: nil, tag: 2)
+            bar.items = [item1, item2]
+            bar.selectedItem = item1
+            bar.layoutIfNeeded()
+            bar.selectOnRestore = item2
+            NavigationHost.reconcileRetiredTabBarItems([item1])
+            XCTAssertTrue(bar.selectedItem === item2, "reconcile must preserve selection set synchronously inside setItems")
+        }
+
+        // 4. Destination UITabBarController selecting controller 2 inside restored setViewControllers AND recovering placeholder on retire.
+        for retireOnPlaceholder in [false, true] {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "rebind-select-\(retireOnPlaceholder)", natives: stub)
+            let nav = session.presenter.navigationHost
+            let dest = SelectionCallbackTabBarController()
+            var offered: [UIViewController] = []
+            dest.onPlaceholder = { [weak nav] in
+                if retireOnPlaceholder { nav?.retireTabs() }
+            }
+            dest.selectSecondOnRestore = !retireOnPlaceholder
+            stub.makeContainer = { stacks in
+                offered = stacks
+                dest.setViewControllers(stacks, animated: false)
+                dest.selectedViewController = stacks[0]
+                return dest
+            }
+            stub.connect()
+            XCTAssertEqual(dest.viewControllers?.count, offered.count,
+                           "dest must recover its viewControllers even when placeholder callback retires Exact")
+            for (actual, expected) in zip(dest.viewControllers ?? [], offered) {
+                XCTAssertTrue(actual === expected)
+            }
+            if !retireOnPlaceholder {
+                XCTAssertTrue(dest.selectedViewController === offered[1],
+                              "rebindAdoptedTabBarControllers must preserve selection set inside restored setViewControllers")
+            }
+            dest.onPlaceholder = nil
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+
+        // 5. Declining legacy callback explicitly resigning UITextField then removing stack view keeps field dismissed.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootLaunch("EXACT_FIXTURE_PLAN", label: "legacy-explicit-resign", natives: stub)
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            let selected = try XCTUnwrap(tabs.selectedViewController)
+            let field = UITextField(frame: CGRect(x: 16, y: 120, width: 200, height: 36))
+            selected.view.addSubview(field)
+            window.layoutIfNeeded()
+            XCTAssertTrue(field.becomeFirstResponder())
+            XCTAssertTrue(field.isFirstResponder)
+            stub.makeContainer = { stacks in
+                XCTAssertTrue(field.resignFirstResponder())
+                stacks[0].view.removeFromSuperview()
+                return nil
+            }
+            stub.connect()
+            window.layoutIfNeeded()
+            XCTAssertFalse(field.isFirstResponder, "explicit resignFirstResponder in declining legacy callback must stay dismissed")
+            field.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    @available(iOS 18.0, *)
+    func testRealNativeFixtureRetainedUITabHandoff() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "real fixture retained-UITab handoff requires a hosted window scene")
+        }
+        let env = ProcessInfo.processInfo.environment
+        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env["EXACT_SEARCH_TAB_FORMS_PLAN"])))
+        let modulePath = try XCTUnwrap(env["EXACT_FIXTURE_MODULE"])
+        setenv("EXACT_FIXTURE_CONTAINER", "retained-ui-tab", 1)
+        defer { unsetenv("EXACT_FIXTURE_CONTAINER") }
+
+        let session = ExactApp.shared.makeSession(label: "fixture-retained-ui-tab")
+        sessions.append(session)
+        let view = ExactView(session: session)
+        let host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        self.window?.isHidden = true
+        self.window?.rootViewController = nil
+        self.window?.windowScene = nil
+        self.window = window
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        let nav = session.presenter.navigationHost
+        waitFor("initial UITab container mounted") { nav.tabController != nil && !nav.builtTabs.isEmpty }
+        let initialStack0 = try XCTUnwrap(nav.tabPanels.first.flatMap { nav.tabStacks[$0] })
+        session.nativeViews!.installArtifact(modulePath)
+        waitFor("FixtureUITabBar adopted offered controllers") {
+            nav.tabController == nil && nav.hasAppTabContainer && nav.tabOwner?.viewIfLoaded?.window != nil
+        }
+        let ownedTBC = try XCTUnwrap(nav.tabOwner as? UITabBarController)
+        XCTAssertGreaterThanOrEqual(ownedTBC.tabs.count, 2)
+        XCTAssertFalse(ownedTBC.tabs[0].viewController === initialStack0,
+                       "retained initial UITab must cause Exact to supply a fresh controller in contents.tabs")
+        ownedTBC.tabs[0].title = "FixtureLive"
+        ownedTBC.tabs[0].badgeValue = "4"
+        ownedTBC.tabBar.setNeedsLayout()
+        ownedTBC.tabBar.layoutIfNeeded()
+        let labels = renderedLabels(in: ownedTBC.tabBar)
+        XCTAssertTrue(labels.contains("FixtureLive") && labels.contains("4"),
+                      "FixtureUITabBar must render live UITab title and badge updates (\(labels))")
+    }
+}
+
+private final class StandaloneDidMoveBarOwner: UIViewController {
+    let item: UITabBarItem
+    let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+    var labelsInDidMove: [String] = []
+
+    init(item: UITabBarItem) {
+        self.item = item
+        super.init(nibName: nil, bundle: nil)
+        view.addSubview(bar)
+        bar.items = [item]
+        bar.selectedItem = item
+        bar.layoutIfNeeded()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        guard parent != nil else { return }
+        item.title = "InDidMove"
+        item.badgeValue = "51"
+        bar.setNeedsLayout()
+        bar.layoutIfNeeded()
+        labelsInDidMove = Self.collectLabels(in: bar)
+    }
+
+    private static func collectLabels(in view: UIView) -> [String] {
+        ((view as? UILabel)?.text.map { [$0] } ?? []) + view.subviews.flatMap(collectLabels)
+    }
+}
+
+@available(iOS 18.0, *)
+private final class AccountReplacingTabBarController: UITabBarController {
+    var replacementTab: UITab?
+    override func setTabs(_ tabs: [UITab], animated: Bool) {
+        super.setTabs(tabs, animated: animated)
+        if tabs.count == 1, tabs[0].identifier == "exact.handoff", let replacementTab {
+            self.replacementTab = nil
+            super.setTabs([replacementTab], animated: false)
+        }
+    }
+}
+
+private final class SelectionRestoringTabBar: UITabBar {
+    var selectOnRestore: UITabBarItem?
+    override func setItems(_ items: [UITabBarItem]?, animated: Bool) {
+        super.setItems(items, animated: animated)
+        if let selectOnRestore, let items, items.contains(where: { $0 === selectOnRestore }) {
+            selectedItem = selectOnRestore
+        }
+    }
+}
+
+private final class SelectionCallbackTabBarController: UITabBarController {
+    var onPlaceholder: (() -> Void)?
+    var selectSecondOnRestore = false
+    private var sawPlaceholder = false
+    override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
+        super.setViewControllers(viewControllers, animated: animated)
+        if viewControllers?.count == 1 {
+            sawPlaceholder = true
+            onPlaceholder?()
+        } else if sawPlaceholder, selectSecondOnRestore, let vcs = viewControllers, vcs.count >= 2 {
+            sawPlaceholder = false
+            selectedViewController = vcs[1]
+        }
+    }
 }
 
 private final class PlaceholderCallbackTabBarController: UITabBarController {
