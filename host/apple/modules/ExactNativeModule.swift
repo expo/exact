@@ -390,12 +390,13 @@ open class ExactModule {
     /// `didSelectTab`; otherwise as the tab's route appears or as a pop UIKit
     /// runs there reaches Exact, whichever is first, so a tab not built yet
     /// is followed once it has a route. Each tab keeps its controller unless
-    /// a retained iOS 18+ `UITab` pins it at `tabContainer(_:)` handoff.
+    /// an iOS 18+ `UITab` still pins it at `tabContainer(_:)` handoff or decline.
     open func tabs(_ tabs: ExactTabs) {}
     /// Own the tabs yourself: return a container holding the controllers
     /// delivered in `contents.tabs` (not cached from `tabs(_:)`), which Exact
     /// keeps current, or nil to keep Exact's. `contents.select` presses the
-    /// authored tab; `contents.onSelect` hears the router's.
+    /// authored tab; `contents.onSelect` hears the router's. On iOS 18+ `UITab`
+    /// cold launches, returning nil runs one `UITab` detach/restore cycle.
     open func tabContainer(_ contents: ExactTabContents) -> UIViewController? { nil }
     #endif
 }

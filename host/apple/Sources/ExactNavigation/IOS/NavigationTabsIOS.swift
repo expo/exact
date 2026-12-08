@@ -253,6 +253,8 @@ extension NavigationHost {
         func stillInstalling() -> Bool {
             tabHandoff.generation == installGen && presenter.session != nil && tabPanels == expectedPanels
         }
+        let isBuiltTabs: Bool
+        if #available(iOS 18.0, tvOS 18.0, *) { isBuiltTabs = self.buildsTabs(tabs) } else { isBuiltTabs = false }
         let holder: UIViewController? = ApplyProfile.time("nav.tabs.container") { owned ?? {
             let declinedItems = mergeOfferedItems()
             if authored && navs.count > 5 {
@@ -279,11 +281,17 @@ extension NavigationHost {
                 }
             }
             if askedTabContainer {
-                let activeItems = navs.compactMap(\.tabBarItem)
-                let activeIDs = Set(activeItems.map(ObjectIdentifier.init))
-                let displaced = declinedItems.filter { !activeIDs.contains(ObjectIdentifier($0)) }
-                Self.withReboundTabBarItems(activeItems, installInContainer)
-                Self.reconcileRetiredTabBarItems(displaced, preferredBar: container.tabBar)
+                if isBuiltTabs {
+                    Self.reconcileRetiredTabBarItems(declinedItems, excluding: ObjectIdentifier(container.tabBar))
+                    guard stillInstalling() else { return nil }
+                    installInContainer()
+                } else {
+                    let activeItems = navs.compactMap(\.tabBarItem)
+                    let activeIDs = Set(activeItems.map(ObjectIdentifier.init))
+                    let displaced = declinedItems.filter { !activeIDs.contains(ObjectIdentifier($0)) }
+                    Self.withReboundTabBarItems(activeItems, installInContainer)
+                    Self.reconcileRetiredTabBarItems(displaced, preferredBar: container.tabBar)
+                }
             } else {
                 installInContainer()
             }
@@ -338,6 +346,13 @@ extension NavigationHost {
             mount(holder, in: parent, at: p.root, term: term, isAppContainer: owned != nil, offeredStacks: navs)
         }
         guard tabOwner === holder, tabOwnerTerm == term, presenter.session != nil else { return }
+        if owned == nil, askedTabContainer, isBuiltTabs, let container = tabController {
+            container.viewIfLoaded?.layoutIfNeeded()
+            guard tabOwner === holder, tabOwnerTerm == term, presenter.session != nil else { return }
+            Self.reconcileRetiredTabBarItems(mergeOfferedItems(), excluding: ObjectIdentifier(container.tabBar),
+                                             rebindUnreclaimed: false)
+            guard tabOwner === holder, tabOwnerTerm == term, presenter.session != nil else { return }
+        }
         let liveTabs = NavigationTabs.of(p.root, presenter) ?? tabs
         if owned != nil, hasAppTabContainer {
             if liveTabs.tabs.map(\.id) != tabs.tabs.map(\.id) {
@@ -379,19 +394,13 @@ extension NavigationHost {
         parent.addChild(holder)
         guardAcceptedBars()
         if stale() {
-            if tabOwner !== holder, holder.parent === parent {
-                holder.willMove(toParent: nil)
-                holder.removeFromParent()
-            }
+            if tabOwner !== holder { detachFromParent(holder) }
             return
         }
         let view = holder.view!
         guardAcceptedBars()
         if stale() {
-            if tabOwner !== holder, holder.parent === parent {
-                holder.willMove(toParent: nil)
-                holder.removeFromParent()
-            }
+            if tabOwner !== holder { detachFromParent(holder) }
             return
         }
         if view.accessibilityIdentifier == nil {

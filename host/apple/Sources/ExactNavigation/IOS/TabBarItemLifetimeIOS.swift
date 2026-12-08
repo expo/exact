@@ -200,7 +200,7 @@ extension NavigationHost {
     /// when supplied) so the highest-priority surviving owner always wins any shared or collateral
     /// item; unreclaimed target items are rebound onto a fresh plain empty bar.
     static func reconcileRetiredTabBarItems(_ items: [UITabBarItem], excluding dyingBarID: ObjectIdentifier? = nil,
-                                            preferredBar: UITabBar? = nil) {
+                                            preferredBar: UITabBar? = nil, rebindUnreclaimed: Bool = true) {
         var unique: [UITabBarItem] = []
         mergeTabBarItems(items, into: &unique)
         guard !unique.isEmpty else { return }
@@ -261,8 +261,11 @@ extension NavigationHost {
                                     let savedTabs = tbc.tabs
                                     let savedSelectedTab = tbc.selectedTab
                                     tbc.setTabs([], animated: false)
+                                    guard tbc.tabs.isEmpty else { return }
                                     tbc.setTabs(savedTabs, animated: false)
-                                    if let savedSelectedTab, savedTabs.contains(where: { $0 === savedSelectedTab }) {
+                                    if tbc.tabs.count == savedTabs.count,
+                                       zip(tbc.tabs, savedTabs).allSatisfy({ $0 === $1 }),
+                                       let savedSelectedTab, savedTabs.contains(where: { $0 === savedSelectedTab }) {
                                         tbc.selectedTab = savedSelectedTab
                                     }
                                     tbc.tabBar.layoutIfNeeded()
@@ -278,10 +281,13 @@ extension NavigationHost {
                            responder.window != nil, responder.canBecomeFirstResponder {
                             responder.becomeFirstResponder()
                         }
-                        for item in hitItems { reclaimed.insert(ObjectIdentifier(item)) }
-                        let currentBarItems = bar.items ?? barItems
-                        for item in currentBarItems { reclaimIDs.insert(ObjectIdentifier(item)) }
-                        protectTabBarItems(currentBarItems, bar: bar)
+                        let finalItems = bar.items ?? []
+                        let finalIDs = Set(finalItems.map(ObjectIdentifier.init))
+                        for item in hitItems where finalIDs.contains(ObjectIdentifier(item)) {
+                            reclaimed.insert(ObjectIdentifier(item))
+                        }
+                        for item in finalItems { reclaimIDs.insert(ObjectIdentifier(item)) }
+                        if !finalItems.isEmpty { protectTabBarItems(finalItems, bar: bar) }
                     }
                 } else {
                     let hitIDs = Set(hitItems.map(ObjectIdentifier.init))
@@ -290,19 +296,25 @@ extension NavigationHost {
                     }
                     if !matching.isEmpty {
                         reclaimTabBarItems(matching, in: tbc)
-                        let reclaimedItems = matching.compactMap(\.tabBarItem)
-                        for item in reclaimedItems {
+                        let liveItems = (tbc.viewControllers ?? []).compactMap(\.tabBarItem)
+                        let liveIDs = Set(liveItems.map(ObjectIdentifier.init))
+                        for item in hitItems where liveIDs.contains(ObjectIdentifier(item)) {
                             reclaimed.insert(ObjectIdentifier(item))
                         }
-                        protectTabBarItems(reclaimedItems, bar: bar)
+                        if !liveItems.isEmpty { protectTabBarItems(liveItems, bar: bar) }
                     }
                     #if os(iOS)
                     if (tbc.viewControllers?.count ?? 0) > 5,
                        let moreItem = tbc.moreNavigationController.tabBarItem,
                        hitIDs.contains(ObjectIdentifier(moreItem)) {
                         reclaimMoreTabBarItem(in: tbc)
-                        reclaimed.insert(ObjectIdentifier(moreItem))
-                        protectTabBarItems([moreItem], bar: bar)
+                        if (tbc.viewControllers?.count ?? 0) > 5,
+                           let currentMore = tbc.moreNavigationController.tabBarItem {
+                            if currentMore === moreItem {
+                                reclaimed.insert(ObjectIdentifier(moreItem))
+                            }
+                            protectTabBarItems([currentMore], bar: bar)
+                        }
                     }
                     #endif
                 }
@@ -313,18 +325,29 @@ extension NavigationHost {
                         let savedSelected = bar.selectedItem
                         bar.setItems(nil, animated: false)
                         bar.layoutIfNeeded()
+                        guard (bar.items ?? []).isEmpty else { return }
                         bar.setItems(savedItems, animated: false)
-                        bar.selectedItem = savedSelected
+                        if let current = bar.items,
+                           current.count == savedItems.count,
+                           zip(current, savedItems).allSatisfy({ $0 === $1 }) {
+                            bar.selectedItem = savedSelected
+                        }
                         bar.layoutIfNeeded()
                     }
                 }
-                for item in hitItems { reclaimed.insert(ObjectIdentifier(item)) }
-                for item in savedItems { reclaimIDs.insert(ObjectIdentifier(item)) }
-                protectTabBarItems(savedItems.isEmpty ? hitItems : savedItems, bar: bar)
+                let finalItems = bar.items ?? []
+                let finalIDs = Set(finalItems.map(ObjectIdentifier.init))
+                for item in hitItems where finalIDs.contains(ObjectIdentifier(item)) {
+                    reclaimed.insert(ObjectIdentifier(item))
+                }
+                for item in finalItems { reclaimIDs.insert(ObjectIdentifier(item)) }
+                if !finalItems.isEmpty { protectTabBarItems(finalItems, bar: bar) }
             }
         }
-        let unreclaimed = unique.filter { !reclaimed.contains(ObjectIdentifier($0)) }
-        rebindRetiredTabBarItems(unreclaimed)
+        if rebindUnreclaimed {
+            let unreclaimed = unique.filter { !reclaimed.contains(ObjectIdentifier($0)) }
+            rebindRetiredTabBarItems(unreclaimed)
+        }
     }
 
     /// Reclaim `navs`'s `tabBarItem`s back into `container.tabBar` without calling `setViewControllers`
@@ -336,10 +359,13 @@ extension NavigationHost {
         withReboundTabBarItems(items) {
             UIView.performWithoutAnimation {
                 let saved = navs.map(\.tabBarItem)
-                for nav in navs { nav.tabBarItem = UITabBarItem() }
+                let placeholders = navs.map { _ in UITabBarItem() }
+                for (nav, placeholder) in zip(navs, placeholders) { nav.tabBarItem = placeholder }
                 container.tabBar.setNeedsLayout()
                 container.tabBar.layoutIfNeeded()
-                for (nav, item) in zip(navs, saved) { nav.tabBarItem = item }
+                for (nav, (placeholder, item)) in zip(navs, zip(placeholders, saved)) {
+                    if nav.tabBarItem === placeholder { nav.tabBarItem = item }
+                }
                 container.tabBar.setNeedsLayout()
                 container.tabBar.layoutIfNeeded()
             }
@@ -354,12 +380,15 @@ extension NavigationHost {
               let savedMore = container.moreNavigationController.tabBarItem else { return }
         withReboundTabBarItems([savedMore]) {
             UIView.performWithoutAnimation {
-                container.moreNavigationController.tabBarItem = UITabBarItem(tabBarSystemItem: .more, tag: savedMore.tag)
+                let placeholder = UITabBarItem(tabBarSystemItem: .more, tag: savedMore.tag)
+                container.moreNavigationController.tabBarItem = placeholder
                 container.tabBar.setNeedsLayout()
                 container.tabBar.layoutIfNeeded()
-                container.moreNavigationController.tabBarItem = savedMore
-                container.tabBar.setNeedsLayout()
-                container.tabBar.layoutIfNeeded()
+                if container.moreNavigationController.tabBarItem === placeholder {
+                    container.moreNavigationController.tabBarItem = savedMore
+                    container.tabBar.setNeedsLayout()
+                    container.tabBar.layoutIfNeeded()
+                }
             }
         }
     }
