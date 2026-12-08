@@ -153,10 +153,15 @@ extension NavigationHost {
             usedIDs.insert(made.identifier)
             searchTab = made
         }
+        let reservedIDs = Set(zip(tabs.panels, navs).enumerated().compactMap { index, pair -> String? in
+            if index == search, searchTab != nil { return nil }
+            return pair.0.props["id"] ?? "panel-\(pair.0.id)"
+        })
         return zip(tabs.panels, navs).enumerated().map { index, pair in
             let (panel, nav) = pair
             if index == search, let searchTab { return searchTab }
-            let id = Self.uniqueTabIdentifier(panel.props["id"] ?? "panel-\(panel.id)", panelID: panel.id, used: &usedIDs)
+            let id = Self.uniqueTabIdentifier(panel.props["id"] ?? "panel-\(panel.id)", panelID: panel.id,
+                                              used: &usedIDs, reserved: reservedIDs)
             return UITab(title: "", image: nil, identifier: id) { _ in nav }
         }
     }
@@ -164,21 +169,23 @@ extension NavigationHost {
     /// Fill `container` with tabs for `navs`, selecting tab `selected`.
     @available(iOS 18.0, tvOS 18.0, *)
     func buildTabs(_ container: UITabBarController, _ navs: [UIViewController], _ tabs: NavigationTabs, unsaid: Bool, selected: Int) {
-        let made = makeTabs(navs, tabs)
-        builtTabs = made
-        // The faces `syncItems` already wrote on each stack's item
-        for (index, nav) in navs.enumerated() {
-            let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+        autoreleasepool {
+            let made = makeTabs(navs, tabs)
+            builtTabs = made
+            // The faces `syncItems` already wrote on each stack's item
+            for (index, nav) in navs.enumerated() {
+                let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+                #if os(iOS)
+                nav.tabBarItem.isSpringLoaded = false
+                #endif
+                writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+            }
             #if os(iOS)
-            nav.tabBarItem.isSpringLoaded = false
+            container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
             #endif
-            writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+            container.setTabs(made, animated: false)
+            if made.indices.contains(selected) { container.selectedTab = made[selected] }
         }
-        #if os(iOS)
-        container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
-        #endif
-        container.setTabs(made, animated: false)
-        if made.indices.contains(selected) { container.selectedTab = made[selected] }
         let search = Self.searchTab(tabs)
         presenter.session?.log("navigation: the tabs are UITabs (\(sidebarAdapts(tabs, unsaid: unsaid) ? "a sidebar on a regular width" : "a tab bar")\(search.map { ", tab \($0) the search tab" } ?? ""))")
         // The search tab's form is its root's field's: build its panel now, after this first frame, so the bar knows
@@ -1381,6 +1388,11 @@ extension NavigationHost {
                                                excluding: ObjectIdentifier(container.tabBar),
                                                excludingBarIDs: reboundBars,
                                                alreadyReclaimed: reboundItems)
+        } else {
+            Self.reconcileRetiredTabBarItems(items, excluding: ObjectIdentifier(container.tabBar))
+        }
+        if wasLegacy {
+            Self.disarmRetiredTabBarGuard(on: container.tabBar)
         }
         retireUnpinnedOriginalStacks(replaced)
         return (term, unpinnedFreshNavs)

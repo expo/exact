@@ -23,6 +23,7 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     var bar: UITabBar
     private var observations: [NSKeyValueObservation] = []
     private var isReclaiming = false
+    private var missedScans = 0
 
     init(_ bar: UITabBar) { self.bar = bar }
 
@@ -31,6 +32,7 @@ private final class RetiredTabBarBox: @unchecked Sendable {
     func invalidate() {
         for obs in observations { obs.invalidate() }
         observations = []
+        missedScans = 0
     }
 
     @MainActor
@@ -96,7 +98,11 @@ private final class RetiredTabBarBox: @unchecked Sendable {
             }
         }
         let found = hidden + visible
-        guard !found.isEmpty else { return }
+        guard !found.isEmpty else {
+            missedScans += 1
+            if missedScans >= 2 { invalidate() }
+            return
+        }
         isReclaiming = true
         defer { isReclaiming = false }
         invalidate()
@@ -160,12 +166,12 @@ private final class RetiredTabBarDeallocGuard {
         // `title`/`badgeValue` edits never dereference the freed bar; off-main dealloc defers to main.
         if Thread.isMainThread {
             MainActor.assumeIsolated {
-                NavigationHost.reconcileRetiredTabBarItems(live, excluding: dyingID)
+                NavigationHost.reconcileRetiredTabBarItems(live, excluding: dyingID, watchForDeferred: true)
             }
         } else {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    NavigationHost.reconcileRetiredTabBarItems(live, excluding: nil)
+                    NavigationHost.reconcileRetiredTabBarItems(live, excluding: nil, watchForDeferred: true)
                 }
             }
         }
@@ -342,7 +348,12 @@ extension NavigationHost {
     static func collectTabBarItems(_ navs: [UIViewController], in container: UITabBarController) -> [UITabBarItem] {
         var items: [UITabBarItem] = []
         mergeTabBarItems(navs.compactMap(\.tabBarItem), into: &items)
-        if let barItems = container.tabBar.items { mergeTabBarItems(barItems, into: &items) }
+        // Only collect `container.tabBar.items` on legacy `viewControllers`-backed bars: on iOS 18+
+        // `UITab`-backed bars, `container.tabBar.items` are UIKit's `UITab`-owned synthetic items,
+        // and strongly retaining them across `detachBuiltTabsForHandoff` pins every `UITab` alive.
+        var hasModernTabs = false
+        if #available(iOS 18.0, tvOS 18.0, *) { hasModernTabs = !container.tabs.isEmpty }
+        if !hasModernTabs, let barItems = container.tabBar.items { mergeTabBarItems(barItems, into: &items) }
         return items
     }
 
@@ -549,7 +560,7 @@ extension NavigationHost {
                                     if tbc.tabs.count == savedTabs.count,
                                        zip(tbc.tabs, savedTabs).allSatisfy({ $0 === $1 }),
                                        tbc.selectedTab == nil || tbc.selectedTab === savedTabs.first,
-                                       let savedSelectedTab, savedTabs.contains(where: { $0 === savedSelectedTab }) {
+                                       let savedSelectedTab, Self.containsTab(savedSelectedTab, in: savedTabs) {
                                         tbc.selectedTab = savedSelectedTab
                                     }
                                     tbc.tabBar.layoutIfNeeded()
@@ -716,6 +727,15 @@ extension NavigationHost {
         }
     }
 
+    /// Clear `bar`'s deallocation guard once `bar` has already been emptied and every item has been
+    /// reclaimed or rebound off `bar`, so `bar.dealloc` does not redundantly cycle newly mounted tabs.
+    static func disarmRetiredTabBarGuard(on bar: UITabBar) {
+        if let existing = objc_getAssociatedObject(bar, &retiredTabBarGuardKey) as? RetiredTabBarDeallocGuard {
+            existing.items = []
+        }
+        objc_setAssociatedObject(bar, &retiredTabBarGuardKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+    }
+
     /// Protect `items` across every `UITabBarController` and standalone `UITabBar` subview
     /// in `owner`'s controller and view hierarchy, plus any `UITabBarController` already
     /// adopting `stacks` inside an unloaded wrapper whose `children` are not yet populated.
@@ -727,10 +747,19 @@ extension NavigationHost {
         }
     }
 
+    @available(iOS 18.0, tvOS 18.0, *)
+    private static func containsTab(_ target: UITab, in tabs: [UITab]) -> Bool {
+        for tab in tabs {
+            if tab === target { return true }
+            if let group = tab as? UITabGroup, containsTab(target, in: group.children) { return true }
+        }
+        return false
+    }
+
     /// Reconcile `items` after an accepted `tabContainer` handoff: protects displayed bars in
-    /// `owned`, adopting controllers, and external scene windows; reclaims items held by surviving
-    /// standalone or external bars so live updates survive container teardown and `didMove(toParent:)`;
-    /// and rebinds any item left pointing at a scratch bar that already deallocated during the offer.
+    /// `owned`, adopting controllers, and external scene windows; reclaims offered/prior items held
+    /// by surviving standalone or external bars without rebuilding accepted `UITab` containers or
+    /// unrelated app-only bars; and rebinds any item left pointing at a scratch bar that deallocated.
     static func reconcileAcceptedHandoffItems(_ items: [UITabBarItem], in owned: UIViewController,
                                               stacks: [UIViewController] = [],
                                               excluding retiringBarID: ObjectIdentifier? = nil,
@@ -739,12 +768,29 @@ extension NavigationHost {
         protectDisplayedTabBars(in: owned, stacks: stacks)
         var all = items
         mergeTabBarItems(stacks.compactMap(\.tabBarItem), into: &all)
-        for bar in discoveredTabBars(in: owned, stacks: stacks) {
-            if let barItems = bar.items { mergeTabBarItems(barItems, into: &all) }
-        }
         guard !all.isEmpty else { return }
-        reconcileRetiredTabBarItems(all, excluding: retiringBarID, excludingBarIDs: excludingBarIDs,
-                                    alreadyReclaimed: alreadyReclaimed, watchForDeferred: true)
+        var skipBars = excludingBarIDs
+        var claimed = alreadyReclaimed
+        if #available(iOS 18.0, tvOS 18.0, *) {
+            var modernTBCs = Set<ObjectIdentifier>()
+            for bar in discoveredTabBars(in: owned, stacks: stacks) {
+                if let tbc = bar.delegate as? UITabBarController, tbc.tabBar === bar, !tbc.tabs.isEmpty {
+                    modernTBCs.insert(ObjectIdentifier(tbc))
+                    skipBars.insert(ObjectIdentifier(bar))
+                    for item in bar.items ?? [] { claimed.insert(ObjectIdentifier(item)) }
+                }
+            }
+            if !modernTBCs.isEmpty {
+                for stack in stacks {
+                    if let tbc = stack.tab?.tabBarController, modernTBCs.contains(ObjectIdentifier(tbc)),
+                       let item = stack.tabBarItem {
+                        claimed.insert(ObjectIdentifier(item))
+                    }
+                }
+            }
+        }
+        reconcileRetiredTabBarItems(all, excluding: retiringBarID, excludingBarIDs: skipBars,
+                                    alreadyReclaimed: claimed, watchForDeferred: true)
     }
 
     /// Once `owner` enters a window during `mount` (before `didMove(toParent:)`), reclaim any
@@ -767,39 +813,26 @@ extension NavigationHost {
     }
 
     /// Observe whether `responder` was explicitly resigned during `body` rather than involuntarily
-    /// losing first responder because its view was removed from `container`. On iOS, removing a
-    /// subview holding first responder triggers UIKit's responder-chain rebase walk querying
-    /// `TabController.canBecomeFirstResponder` immediately after `resignFirstResponder`; an explicit
-    /// `resignFirstResponder()` before view removal does not trigger that rebase query.
+    /// losing first responder because its view was removed from `container`. Measured on iOS 27.2
+    /// across `UITextField`, `UITextView`, and custom `UIView` responders: UIKit queries
+    /// `TabController.canBecomeFirstResponder` while `responder.isFirstResponder` is still `true`
+    /// during explicit `resignFirstResponder()`, and only after clearing `isFirstResponder` (`false`)
+    /// during involuntary removal (`removeFromSuperview()`).
     static func observeExplicitResign(of responder: UIView?, in container: TabController?, during body: () -> Void) -> Bool {
         guard let responder, responder.window != nil else {
             body()
             return false
         }
         #if os(iOS)
-        var rebased = false
+        var involuntaryRebase = false
         let prevHook = container?.onFirstResponderRebaseQuery
-        container?.onFirstResponderRebaseQuery = {
-            rebased = true
+        container?.onFirstResponderRebaseQuery = { [weak responder] in
+            if responder?.isFirstResponder == false { involuntaryRebase = true }
             prevHook?()
         }
         defer { container?.onFirstResponderRebaseQuery = prevHook }
-        let name: Notification.Name?
-        if responder is UITextField {
-            name = UITextField.textDidEndEditingNotification
-        } else if responder is UITextView {
-            name = UITextView.textDidEndEditingNotification
-        } else {
-            name = nil
-        }
-        let token = name.map {
-            NotificationCenter.default.addObserver(forName: $0, object: responder, queue: nil) { _ in
-                rebased = false
-            }
-        }
-        defer { if let token { NotificationCenter.default.removeObserver(token) } }
         body()
-        return !responder.isFirstResponder && !rebased
+        return !responder.isFirstResponder && !involuntaryRebase
         #else
         body()
         return false
@@ -851,12 +884,23 @@ extension NavigationHost {
                         // a callback retired Exact's term without installing replacement controllers).
                         guard let held = dest.viewControllers,
                               held.count == 1, held[0] === placeholder else { return }
+                        var idxHits = 0
+                        var vcHits = 0
+                        let idxObs = dest.observe(\.selectedIndex, options: []) { _, _ in idxHits += 1 }
+                        let vcObs = dest.observe(\.selectedViewController, options: []) { _, _ in vcHits += 1 }
                         dest.setViewControllers(destVCs, animated: false)
+                        idxObs.invalidate()
+                        vcObs.invalidate()
                         guard let current = dest.viewControllers,
                               current.count == destVCs.count,
                               zip(current, destVCs).allSatisfy({ $0 === $1 }) else { return }
-                        let keptDefaultSelection = dest.selectedViewController == nil
-                            || dest.selectedViewController === destVCs.first
+                        // Measured on iOS 27.2: `super.setViewControllers` fires `selectedIndex` KVO once
+                        // and `selectedViewController` KVO zero times; an explicit subclass assignment
+                        // (including `selectedIndex = 0` or `selectedViewController = destVCs[0]`) produces
+                        // `idxHits > 1` or `vcHits > 0` and must not be overwritten back to `destSelected`.
+                        let explicitSelection = idxHits > 1 || vcHits > 0
+                        let keptDefaultSelection = !explicitSelection
+                            && (dest.selectedViewController == nil || dest.selectedViewController === destVCs.first)
                         #if os(iOS)
                         dest.customizableViewControllers = destCustomizable
                         if let savedMoreItem {

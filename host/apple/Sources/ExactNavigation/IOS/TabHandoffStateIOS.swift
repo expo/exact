@@ -28,15 +28,18 @@ struct TabHandoffState {
 
 extension NavigationHost {
     /// Return a stable, unique native `UITab.identifier` across a controller (`UITab.h` requires
-    /// uniqueness): preserves unique authored identifiers and disambiguates collisions with `panelID`.
-    static func uniqueTabIdentifier(_ raw: String, panelID: UInt32, used: inout Set<String>) -> String {
+    /// uniqueness): preserves unique authored identifiers (never consuming an ID reserved by another
+    /// tab) and disambiguates collisions with `panelID`.
+    static func uniqueTabIdentifier(_ raw: String, panelID: UInt32, used: inout Set<String>,
+                                    reserved: Set<String> = []) -> String {
         if used.insert(raw).inserted { return raw }
         var candidate = "\(raw)#\(panelID)"
         var suffix = 2
-        while !used.insert(candidate).inserted {
+        while used.contains(candidate) || reserved.contains(candidate) {
             candidate = "\(raw)#\(panelID)-\(suffix)"
             suffix += 1
         }
+        used.insert(candidate)
         return candidate
     }
 

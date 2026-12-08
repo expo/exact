@@ -37,47 +37,48 @@ final class DrawnTabContainer: UIViewController {
         }
     }
 
+    private func finishPendingAppearance(for target: UIViewController? = nil) {
+        guard let pending = appearingChild, target == nil || pending === target else { return }
+        appearingChild = nil
+        if pending.parent === self { pending.endAppearanceTransition() }
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        finishPendingAppearance()
         visible = true
         mountSelected()
         if let child = selectedViewController, child.parent === self {
             appearingChild = child
             child.beginAppearanceTransition(true, animated: animated)
-        } else {
-            appearingChild = nil
         }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        let child = appearingChild
-        appearingChild = nil
-        child?.endAppearanceTransition()
+        finishPendingAppearance()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        finishPendingAppearance()
         visible = false
         if let child = selectedViewController, child.parent === self {
             appearingChild = child
             child.beginAppearanceTransition(false, animated: animated)
-        } else {
-            appearingChild = nil
         }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        let child = appearingChild
-        appearingChild = nil
-        child?.endAppearanceTransition()
+        finishPendingAppearance()
     }
 
     func setViewControllers(_ next: [UIViewController], selected: Int) {
         let clamped = next.isEmpty ? 0 : max(0, min(selected, next.count - 1))
         let previous = selectedViewController
         for old in controllers where !next.contains(where: { $0 === old }) {
+            finishPendingAppearance(for: old)
             let wasShowing = visible && old === previous
             if wasShowing { old.beginAppearanceTransition(false, animated: false) }
             if old.parent === self {
@@ -99,6 +100,7 @@ final class DrawnTabContainer: UIViewController {
         selectedIndex = clamped
         let current = selectedViewController
         if let previous, previous !== current, next.contains(where: { $0 === previous }) {
+            finishPendingAppearance(for: previous)
             if visible { previous.beginAppearanceTransition(false, animated: false) }
             if let rootView = viewIfLoaded, previous.viewIfLoaded?.superview === rootView {
                 previous.viewIfLoaded?.removeFromSuperview()
@@ -119,6 +121,7 @@ final class DrawnTabContainer: UIViewController {
         selectedIndex = index
         let current = selectedViewController
         if let previous, previous !== current {
+            finishPendingAppearance(for: previous)
             if visible { previous.beginAppearanceTransition(false, animated: false) }
             if let rootView = viewIfLoaded, previous.viewIfLoaded?.superview === rootView {
                 previous.viewIfLoaded?.removeFromSuperview()
@@ -145,6 +148,7 @@ final class DrawnTabContainer: UIViewController {
     }
 
     func detachRemainingControllers() {
+        finishPendingAppearance()
         let remaining = controllers
         controllers = []
         selectedIndex = 0
@@ -279,6 +283,8 @@ extension NavigationHost {
         retiring.detachRemainingControllers()
         if tabOwnerTerm == term, tabOwner === owned, presenter.session != nil {
             Self.reconcileAcceptedHandoffItems(priorItems, in: owned, stacks: tabPanels.compactMap { tabStacks[$0] })
+        } else {
+            Self.reconcileRetiredTabBarItems(priorItems)
         }
         return TabContainerHandoff(owned: owned, retiring: retiring, parent: parent, root: root,
                                    heldInMore: false, offeredSelected: offeredSelected,
