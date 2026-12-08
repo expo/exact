@@ -1353,7 +1353,7 @@ final class TabContainerStub: NativeModuleHosting {
     var onRoute: ((RouteHatchEvent, AnyObject, AnyObject?) -> Void)?
     var makeContainer: (([UIViewController]) -> UIViewController?)?
     var onTabsEvent: ((AnyObject?, UInt32, Int) -> Void)?
-    var hasTabHatchesOverride: Bool?
+    var hasTabContainerHatchOverride: Bool?
     var offeredTabNodes: [[UInt32]] = []
     var refreshedTabNodes: [[UInt32]] = []
     private(set) var hatchesConnected = false
@@ -1398,7 +1398,7 @@ final class TabContainerStub: NativeModuleHosting {
     func scopesChanged() {}
     func flushScopes() {}
     func windowLeaving(_ window: FocusWindow?) {}
-    var hasTabHatches: Bool { hasTabHatchesOverride ?? hatchesConnected }
+    var hasTabContainerHatch: Bool { hasTabContainerHatchOverride ?? hatchesConnected }
     func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int) {
         onTabs?(controller, event)
         onTabsEvent?(controller, event, index)

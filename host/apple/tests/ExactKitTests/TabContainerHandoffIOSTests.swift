@@ -77,10 +77,10 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         session.presenter.press(target.id)
     }
 
-    func testHasTabHatchesFalseDoesNotDetachOrRebuildBuiltTabs() throws {
+    func testHasTabContainerHatchFalseDoesNotDetachOrRebuildBuiltTabs() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         let stub = TabContainerStub()
-        stub.hasTabHatchesOverride = false
+        stub.hasTabContainerHatchOverride = false
         var tabsEvent0 = 0
         stub.onTabs = { _, event in
             if event == 0 { tabsEvent0 += 1 }
@@ -96,11 +96,11 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         probe.onLeave = { leaves += 1 }
         stub.connect()
         XCTAssertEqual(tabsEvent0, 1, "tabs(_:) event 0 must still fire when tabContainer(_:) is not overridden")
-        XCTAssertEqual(leaves, 0, "selected view must not leave window when hasTabHatches is false")
+        XCTAssertEqual(leaves, 0, "selected view must not leave window when hasTabContainerHatch is false")
         XCTAssertNotNil(selected.view.window)
         XCTAssertEqual(tabs.tabs.count, originalTabs.count)
         for (before, after) in zip(originalTabs, tabs.tabs) {
-            XCTAssertTrue(before === after, "UITab object identity must be preserved when hasTabHatches is false")
+            XCTAssertTrue(before === after, "UITab object identity must be preserved when hasTabContainerHatch is false")
         }
     }
 

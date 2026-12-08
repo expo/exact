@@ -160,7 +160,7 @@ extension NavigationHost {
         let deferredAsk = tabHandoff.asking
         let askedTabContainer = !deferredAsk
             && presenter.session?.natives.hatchesConnected == true
-            && presenter.session?.natives.hasTabHatches == true
+            && presenter.session?.natives.hasTabContainerHatch == true
         let offeredSelected = p.at
         let offeredNavs = navs
         let priorItems = askedTabContainer ? offeredNavs.compactMap(\.tabBarItem) : []
@@ -1264,8 +1264,7 @@ extension NavigationHost {
         tablistAppearanceNone = false
         measuredTablist = nil
 
-        // Guard Exact's retiring `TabController.tabBar` (and rebind retiring app-container items
-        // onto an offscreen anchor bar) without scanning other scenes or mutating unrelated controllers.
+        // Guard Exact's retiring `TabController.tabBar`, or rebind retiring app-container items.
         if let retiring = retiringTabController {
             Self.protectTabBarItems(retiringItems, of: retiring)
         } else {

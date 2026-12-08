@@ -276,11 +276,22 @@ extension NavigationHost {
     static func clearTabsWithPlaceholder(_ container: UITabBarController) {
         let placeholder = UITab(title: "", image: nil, identifier: "exact.handoff") { _ in UIViewController() }
         container.setTabs([placeholder], animated: false)
-        if container.tabs.contains(where: { $0 === placeholder }) {
-            container.selectedTab = placeholder
-        }
         if container.tabs.count == 1, container.tabs[0] === placeholder {
-            container.setTabs([], animated: false)
+            container.selectedTab = placeholder
+            if container.tabs.count == 1, container.tabs[0] === placeholder {
+                container.setTabs([], animated: false)
+                return
+            }
+        }
+        if container.tabs.contains(where: { $0 === placeholder }) {
+            let savedSelected = container.selectedTab
+            let remaining = container.tabs.filter { $0 !== placeholder }
+            container.setTabs(remaining, animated: false)
+            if let savedSelected, savedSelected !== placeholder,
+               container.selectedTab !== savedSelected,
+               container.tabs.contains(where: { $0 === savedSelected }) {
+                container.selectedTab = savedSelected
+            }
         }
     }
 
@@ -485,34 +496,31 @@ extension NavigationHost {
                         || ((tab as? UITabGroup).map { containsStolen($0.children) } ?? false)
                 }
             }
-            func prune(_ tabs: [UITab]) -> [UITab] {
-                var kept: [UITab] = []
+            func pruneGroups(in tabs: [UITab]) {
                 for tab in tabs where !stolenTabs.contains(where: { $0 === tab }) {
-                    if let group = tab as? UITabGroup, containsStolen(group.children) {
-                        let filtered = prune(group.children)
-                        if filtered.count != group.children.count { group.children = filtered }
+                    guard let group = tab as? UITabGroup, containsStolen(group.children) else { continue }
+                    pruneGroups(in: group.children)
+                    let liveChildren = group.children
+                    let remaining = liveChildren.filter { child in !stolenTabs.contains(where: { $0 === child }) }
+                    if remaining.count != liveChildren.count {
+                        group.children = remaining
                     }
-                    kept.append(tab)
                 }
-                return kept
             }
             for foreignTBC in foreignControllers {
                 guard containsStolen(foreignTBC.tabs) else { continue }
-                let hadTopLevelStolen = foreignTBC.tabs.contains { t in stolenTabs.contains(where: { $0 === t }) }
-                let prunedGroups = prune(foreignTBC.tabs)
-                // Re-read live `foreignTBC.tabs` after pruning nested `UITabGroup.children` in case
-                // group mutation triggered app callbacks that updated top-level tabs.
+                pruneGroups(in: foreignTBC.tabs)
                 let liveTabs = foreignTBC.tabs
                 let liveRemaining = liveTabs.filter { t in !stolenTabs.contains(where: { $0 === t }) }
                 if liveRemaining.isEmpty {
                     Self.clearTabsWithPlaceholder(foreignTBC)
-                } else if liveRemaining.count != liveTabs.count || (!hadTopLevelStolen && prunedGroups.isEmpty) {
-                    foreignTBC.setTabs(liveRemaining, animated: false)
+                } else {
+                    if liveRemaining.count != liveTabs.count {
+                        foreignTBC.setTabs(liveRemaining, animated: false)
+                    }
                     if let selected = foreignTBC.selectedTab, stolenTabs.contains(where: { $0 === selected }) {
                         foreignTBC.selectedTab = foreignTBC.tabs.first
                     }
-                } else if let selected = foreignTBC.selectedTab, stolenTabs.contains(where: { $0 === selected }) {
-                    foreignTBC.selectedTab = foreignTBC.tabs.first
                 }
             }
         }
@@ -627,7 +635,8 @@ extension NavigationHost {
                 made.append(reused)
                 continue
             }
-            if nav.tab != nil {
+            let existingPinned = snapshots.indices.contains(index) && snapshots[index].existing != nil
+            if nav.tab != nil || existingPinned {
                 guard let entry = unpinSingleStack(panel: panel.id, old: nav, expectedGen: expectedGen) else {
                     if tabHandoff.generation != expectedGen || tabController !== container { return }
                     continue
@@ -809,7 +818,7 @@ extension NavigationHost {
     func askTabContainer(_ tabs: NavigationTabs, selected: Int) -> UIViewController? {
         // Re-entry: nested `installTabs` or `replayTabs` during `tabContainer` defers asking until this call returns.
         guard !tabHandoff.asking else { return nil }
-        guard let natives = presenter.session?.natives, natives.hatchesConnected, natives.hasTabHatches else { return nil }
+        guard let natives = presenter.session?.natives, natives.hatchesConnected, natives.hasTabContainerHatch else { return nil }
         tabHandoff.asking = true
         defer { tabHandoff.asking = false }
         let names = tabs.panels.map { $0.props["id"] ?? "" }
@@ -830,7 +839,7 @@ extension NavigationHost {
         if tabController == nil, let drawn = tabOwner as? DrawnTabContainer {
             return prepareDrawnTabContainerHandoff(drawn, natives: natives)
         }
-        guard !tabsHatched || (!tabContainerAsked && natives.hasTabHatches && !tabHandoff.asking) else { return nil }
+        guard !tabsHatched || (!tabContainerAsked && natives.hasTabContainerHatch && !tabHandoff.asking) else { return nil }
         weak let retiring = tabController
         let installGen = tabHandoff.generation
         let initialNavs = tabPanels.compactMap { tabStacks[$0] }
@@ -846,7 +855,7 @@ extension NavigationHost {
                 return nil
             }
         }
-        guard !tabContainerAsked, natives.hasTabHatches, !tabHandoff.asking,
+        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking,
               presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
               let root = self.container, let tabs = NavigationTabs.of(root, presenter),
               let initialContainer = retiring, let parent = initialContainer.parent else {

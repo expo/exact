@@ -476,7 +476,7 @@ package let hatchHostTableOff: UnsafeRawPointer = {
 
 
 extension NativeViews {
-    var hasTabHatches: Bool { tabContainerCall != nil }
+    var hasTabContainerHatch: Bool { tabContainerCall != nil }
     /// `tabs` for Exact's tab container (`built`), or its end.
     func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int = 0) {
         guard hatchesConnected, let instance, let tabs = tabsCall else { return }
