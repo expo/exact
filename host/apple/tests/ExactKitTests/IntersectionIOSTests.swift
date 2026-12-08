@@ -6,6 +6,7 @@ import XCTest
 import AppKit
 #elseif os(iOS)
 import UIKit
+@testable import ExactGroupedLists
 #endif
 
 #if os(macOS) || os(iOS)
@@ -197,6 +198,87 @@ final class IntersectionIOSTests: IntersectionFixture {
         ]))
         XCTAssertFalse(p.intersectionsMove(in: 3))
         XCTAssertFalse(p.intersectionsMove(in: nil))
+    }
+
+    func testGroupedListObservesIntersectionsWhenRowIsHomeOrInDetachedCell() throws {
+        ExactGroupedLists.install()
+        let otherRows = Array(30..<65)
+        let model = GroupedListModel(style: "inset-grouped", sections: [
+            .init(view: 2, header: nil, footer: nil, rows: [.init(view: 10, custom: true, pressable: true)]),
+            .init(view: 3, header: nil, footer: nil, rows: otherRows.map { .init(view: UInt32($0), title: "Other") }),
+        ])
+        let p = Presenter()
+        let groupedHost = try XCTUnwrap(p.groupedLists as? GroupedListHost)
+        groupedHost.model = { $0 == 1 ? model : nil }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 480))
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { p.reset(); window.isHidden = true }
+        controller.view.addSubview(p.viewport)
+        p.viewport.frame = window.bounds
+
+        var ops: [[String: Any]] = [
+            ["op": "create", "id": 100, "kind": "view"],
+            ["op": "create", "id": 1, "kind": "list", "props": ["listStyle": "inset-grouped"], "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 101, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 102, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "section"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["semanticTag": "section"]],
+            ["op": "create", "id": 4, "kind": "view"],
+            ["op": "create", "id": 5, "kind": "view"],
+            ["op": "create", "id": 10, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 11, "kind": "view", "handlers": ["intersect"]],
+        ]
+        ops += otherRows.map { ["op": "create", "id": $0, "kind": "button", "handlers": ["press"]] }
+        ops += [
+            ["op": "children", "id": 100, "ids": [1, 101]],
+            ["op": "children", "id": 101, "ids": [102]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "children", "id": 2, "ids": [4]],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "children", "id": 4, "ids": [10]],
+            ["op": "children", "id": 5, "ids": otherRows],
+            ["op": "children", "id": 10, "ids": [11]],
+            ["op": "roots", "ids": [100]],
+            ["op": "frame", "id": 100, "x": 0.0, "y": 0.0, "w": 400.0, "h": 480.0],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 150.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 350.0, "h": 55.0],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 350.0, "h": 20.0],
+            ["op": "frame", "id": 101, "x": 0.0, "y": 200.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 102, "x": 0.0, "y": 0.0, "w": 400.0, "h": 600.0],
+        ]
+        p.apply(wireBatch(ops))
+        let group = try XCTUnwrap(groupedHost.lists[1])
+        group.collection.layoutIfNeeded()
+        let row = try XCTUnwrap(p.views[10])
+        let sentinel = try XCTUnwrap(p.views[11])
+
+        // 1. Carried into a visible cell inside the collection view.
+        XCTAssertNotNil(group.carried[10])
+        XCTAssertTrue(p.intersectionsMove(in: 1), "grouped list observes while intersect descendant is in a visible cell")
+        XCTAssertFalse(p.intersectionsMove(in: 101), "unrelated sibling scroller stays coalesced")
+
+        // 2. Scrolled off-screen: sendHome moves the row under the hidden authored scroll view.
+        group.collection.contentOffset.y = group.collection.contentSize.height - group.collection.bounds.height
+        group.collection.layoutIfNeeded()
+        XCTAssertNil(group.carried[10])
+        XCTAssertFalse(sentinel.isDescendant(of: group.collection))
+        XCTAssertTrue(p.intersectionsMove(in: 1), "grouped list still observes after sendHome moves an off-screen intersect row home")
+        XCTAssertFalse(p.intersectionsMove(in: 101))
+
+        // 3. Carried into a detached cell before UIKit attaches it to the collection view.
+        let detached = GroupedCell()
+        group.collectionView(group.collection, willDisplay: detached, forItemAt: IndexPath(item: 0, section: 0))
+        XCTAssertNil(detached.superview)
+        XCTAssertTrue(row.superview === detached.contentView)
+        XCTAssertNotNil(group.carried[10])
+        XCTAssertFalse(sentinel.isDescendant(of: group.collection))
+        XCTAssertTrue(p.intersectionsMove(in: 1), "grouped list observes while row is carried in a detached cell")
+        XCTAssertFalse(p.intersectionsMove(in: 101))
+
+        group.sendHome(row)
+        XCTAssertTrue(p.intersectionsMove(in: 1))
     }
 }
 #endif
