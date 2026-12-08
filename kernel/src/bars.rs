@@ -868,6 +868,27 @@ impl RootTabs {
         };
         arena.allows_sidebar(root, list, self.footer.and_then(|id| arena.slot_of(id)))
     }
+
+    /// The rows between the panels and the tablist that a room in the tablist
+    /// moves above a bottom navigation bar, including `self.accessory` for a
+    /// host that leaves the accessory in the page instead of lifting it into a
+    /// native tab-bar accessory slot (LLP 1083.000 D4).
+    pub fn rows_above_in_page(&self, kernel: &Kernel) -> Vec<ViewId> {
+        let arena = kernel.arena();
+        let Some(list) = arena.slot_of(self.tablist) else {
+            return Vec::new();
+        };
+        let panels: Vec<u32> = self
+            .panels
+            .iter()
+            .filter_map(|&id| arena.slot_of(id))
+            .collect();
+        arena
+            .rows_above_tablist(list, &panels, None)
+            .into_iter()
+            .map(|slot| arena.local_id(slot))
+            .collect()
+    }
 }
 
 impl crate::arena::NodeArena {

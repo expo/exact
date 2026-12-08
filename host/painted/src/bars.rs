@@ -275,10 +275,16 @@ impl<D: DataSource> Host<D> {
             });
             let below = if found.is_some() { below } else { 0.0 };
             // A tablist may hold the root's panels: those, and their
-            // routes, stay in the page.
+            // routes, stay in the page. Where rows or an in-page tab accessory
+            // lie between the panels and the tablist, keep the navigation bar's
+            // height (`HostCover::Room`) so they rest on the bar instead of behind it.
             if let Some(tabs) = &found {
-                for id in covered(kernel, tabs.tablist, &tabs.panels) {
-                    wanted.insert(id, HostCover::Whole);
+                if below > 0.0 && !tabs.rows_above_in_page(kernel).is_empty() {
+                    wanted.insert(tabs.tablist, HostCover::Room(below));
+                } else {
+                    for id in covered(kernel, tabs.tablist, &tabs.panels) {
+                        wanted.insert(id, HostCover::Whole);
+                    }
                 }
             }
             let env = kernel.arena().env();
@@ -435,7 +441,7 @@ impl<D: DataSource> Host<D> {
                 (Some(HostCover::Edges(a)), HostCover::Edges(b)) => {
                     HostCover::Edges(std::array::from_fn(|i| a[i].max(b[i])))
                 }
-                (Some(HostCover::Whole), _) => HostCover::Whole,
+                (Some(cover), _) if cover.hides_content() => *cover,
                 _ => *split,
             };
             wanted.insert(*id, cover);
@@ -443,7 +449,7 @@ impl<D: DataSource> Host<D> {
         // Each route's update carries the band its bars take, which its content root clears
         // (LLP 1123 D2, D3): no cover pads an owner, while what a bar or the shell takes whole and non-owner
         // page chrome (an authored custom tablist under `viewport-fit="auto"`, D1) keep theirs.
-        wanted.retain(|id, cover| *cover == HostCover::Whole || Some(*id) == kept_tablist);
+        wanted.retain(|id, cover| cover.hides_content() || Some(*id) == kept_tablist);
         let bars = &mut self.navigation.bars;
         let band_changed = bars.bands != bands || bars.chrome != chrome;
         bars.routes = routes;
@@ -453,7 +459,7 @@ impl<D: DataSource> Host<D> {
         (bars.root, bars.tabs, bars.stacks, bars.chrome) = (root, tabs, stacks, chrome);
         let before = std::mem::replace(&mut bars.covers, wanted);
         self.navigation.lifted = (self.navigation.bars.covers.iter())
-            .filter(|(_, cover)| **cover == HostCover::Whole)
+            .filter(|(_, cover)| cover.hides_content())
             .map(|(id, _)| *id)
             .collect();
         // Against what the kernel holds, not what it was last told: a node

@@ -1489,3 +1489,132 @@ fn a_mouse_hovering_while_a_finger_holds_a_sheet_header_button_leaves_its_press(
         "the finger's Cancel closed the sheet"
     );
 }
+
+#[test]
+fn a_tab_accessory_and_rows_above_the_tablist_rest_on_the_navigation_bar() {
+    let source = r#"routes nav
+  tab library "/"
+  tab search "/search"
+
+component App
+  state playing = true
+  state paused = false
+  state banner = false
+  action pick(name: string)
+    nav = select(nav, name)
+  action togglePlay
+    paused = !paused
+  action togglePlaying
+    playing = !playing
+  action toggleBanner
+    banner = !banner
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%"
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column"
+                header
+                  text (t.name == "library" ? "Library" : "Search") role="heading" aria-level=1
+                scroll flex=1 min-height=0 testId=`scroll-${t.name}`
+                  button press=togglePlaying testId=`toggle-playing-${t.name}`
+                    text "Toggle mini"
+                  button press=toggleBanner testId=`toggle-banner-${t.name}`
+                    text "Toggle banner"
+      if banner
+        row height=40 testId="extra-banner"
+          text "Offline"
+      if playing
+        row id="now-playing" display="flex" align-items="center" height=56 testId="mini-player"
+          text "Song title" flex=1
+          button press=togglePlay testId="toggle-play"
+            text (paused ? "Play" : "Pause")
+      row role="tablist" navigationTabAccessory=(playing ? "now-playing" : "") testId="tabs"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name) testId=`tab-${t.name}`
+            text (t.name == "library" ? "Library" : "Search")
+"#;
+    let (mut p, _) = barred(source);
+    let bar = p.bars().1.expect("navigation bar shows").frame;
+    let bar_top = bar[1];
+
+    // Mini-player rests flush on top of the Material 3 navigation bar.
+    let mini = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+    assert!(
+        near(mini.1 + mini.3, bar_top),
+        "mini-player should rest on the navigation bar (bar_top={bar_top}), got {mini:?}"
+    );
+    assert!(
+        near(mini.3, 56.0),
+        "mini-player keeps authored height 56, got {mini:?}"
+    );
+
+    // Tab panel scroller ends at the mini-player's top with no double bottom inset.
+    let scroller = p.rect_of(id(&p, "scroll-library")).expect("scroller box");
+    assert!(
+        near(scroller.1 + scroller.3, mini.1),
+        "scroller should end cleanly at mini-player top ({}), got {scroller:?}",
+        mini.1
+    );
+
+    // Real pointer touch on the mini-player button fires its action instead of hitting the nav bar.
+    p.frame();
+    let play_btn = p.rect_of(id(&p, "toggle-play")).expect("play button box");
+    let (px, py) = (play_btn.0 + play_btn.2 / 2.0, play_btn.1 + play_btn.3 / 2.0);
+    let t = p.host().now();
+    p.pointer_down(px, py, t).unwrap();
+    p.pointer_up(px, py, t + 20.).unwrap();
+    p.run_commands(|| Nothing);
+    assert_eq!(text(&p, "toggle-play"), "Play");
+
+    // Switching tabs keeps the accessory resting flush on the navigation bar.
+    touch(&mut p, BOTTOM, Some("tab-search"));
+    p.tick(p.host().now() + 1000.0);
+    let mini_on_search = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+    assert!(
+        near(mini_on_search.1 + mini_on_search.3, bar_top),
+        "mini-player stays flush on bar after tab switch (bar_top={bar_top}), got {mini_on_search:?}"
+    );
+    let search_scroller = p.rect_of(id(&p, "scroll-search")).expect("search scroller");
+    assert!(
+        near(search_scroller.1 + search_scroller.3, mini_on_search.1),
+        "search scroller ends at mini-player top ({}), got {search_scroller:?}",
+        mini_on_search.1
+    );
+
+    // When a keyboard covers the navigation bar, room collapses and the accessory rests on the keyboard.
+    let mut kb_window = WINDOW;
+    kb_window.keyboard = [0.0, 0.0, 320.0, 0.0];
+    assert_eq!(p.set_window(kb_window), None);
+    let mini_on_kb = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+    assert!(
+        near(mini_on_kb.1 + mini_on_kb.3, 596.0),
+        "with keyboard up, mini-player rests at keyboard top (596), got {mini_on_kb:?}"
+    );
+    assert_eq!(p.set_window(WINDOW), None);
+    let mini_restored = p.rect_of(id(&p, "mini-player")).expect("mini-player box");
+    assert!(
+        near(mini_restored.1 + mini_restored.3, bar_top),
+        "after keyboard closes, mini-player returns to bar_top ({bar_top}), got {mini_restored:?}"
+    );
+    touch(&mut p, BOTTOM, Some("tab-library"));
+    p.tick(p.host().now() + 2000.0);
+
+    // Removing the mini-player and showing a plain non-accessory row keeps it resting on the bar too.
+    tap(&mut p, "toggle-playing-library").unwrap();
+    tap(&mut p, "toggle-banner-library").unwrap();
+    let banner = p.rect_of(id(&p, "extra-banner")).expect("banner box");
+    assert!(
+        near(banner.1 + banner.3, bar_top),
+        "plain row above tablist should rest on the navigation bar (bar_top={bar_top}), got {banner:?}"
+    );
+
+    // Removing all rows above the tablist collapses the room cleanly.
+    tap(&mut p, "toggle-banner-library").unwrap();
+    let scroller_after = p.rect_of(id(&p, "scroll-library")).expect("scroller box");
+    assert!(
+        near(scroller_after.1 + scroller_after.3, bar_top),
+        "without accessory/rows, scroller ends cleanly at bar_top ({bar_top}), got {scroller_after:?}"
+    );
+}
