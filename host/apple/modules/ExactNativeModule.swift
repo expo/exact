@@ -274,11 +274,11 @@ public final class ExactReply: @unchecked Sendable {
 }
 
 /// An app's one module: its views, its long calls, one instance a session.
-open class ExactModule: NSObject {
+open class ExactModule {
     /// The roster: each tag's factory, read once per process.
     open class var views: [String: ExactNativeFactory] { [:] }
     public let context: ExactModuleContext
-    public required init(context: ExactModuleContext) { self.context = context; super.init() }
+    public required init(context: ExactModuleContext) { self.context = context }
     /// A long call (`native.later`): start the work and return; reply once.
     open func later(_ request: [String: Any], reply: ExactReply) {
         reply.fail("\(type(of: self)) answers no native.later")
@@ -1098,7 +1098,7 @@ private let moduleCall: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<
     }
 }
 
-private func module(_ raw: UnsafeMutableRawPointer?) -> ExactModule? {
+func module(_ raw: UnsafeMutableRawPointer?) -> ExactModule? {
     raw.map { Unmanaged<ExactModule>.fromOpaque($0).takeUnretainedValue() }
 }
 
@@ -1214,57 +1214,6 @@ private let moduleRoute: @convention(c) (UnsafeMutableRawPointer?, UInt32, Unsaf
     }
     route.navigation = navigation.flatMap { hatches.navigations[ObjectIdentifier(Unmanaged<UINavigationController>.fromOpaque($0).takeUnretainedValue())] }
     m.route(route)
-    #endif
-}
-
-/// `tabs(module, event, controller, index)`: event 0 Exact built its tab
-/// container (the hatch runs), 1 it retired, 2 the router selected `index` in
-/// a container the app owns, 3 that container retired.
-private let moduleTabs: @convention(c) (UnsafeMutableRawPointer?, UInt32, UnsafeMutableRawPointer?, UInt32) -> Void = { raw, event, controller, index in
-    #if os(iOS) || os(tvOS)
-    guard let m = module(raw), let hatches = m.hatches else { return }
-    switch event {
-    case 0:
-        guard let controller else { return }
-        let tabs = ExactTabs(controller: Unmanaged<UITabBarController>.fromOpaque(controller).takeUnretainedValue(), hatches: hatches)
-        hatches.tabs = tabs
-        m.tabs(tabs)
-    case 1:
-        if controller.map({ hatches.tabs?.controller === Unmanaged<UITabBarController>.fromOpaque($0).takeUnretainedValue() }) ?? true { hatches.tabs = nil }
-    case 3:
-        hatches.contents?.isLive = false
-        hatches.contents = nil
-    default:
-        guard let contents = hatches.contents, contents.tabs.indices.contains(Int(index)) else { return }
-        contents.selected = Int(index)
-        contents.onSelect?(Int(index))
-    }
-    #endif
-}
-
-/// `tab_container(module, json, len, controllers, count) → controller`: the
-/// tabs (`{"names": […], "nodes": […], "selected": i}`) and their controllers
-/// (`ExactTab.controller`); a container the app owns, retained once for the
-/// host, or nil. Declined or superseded contents are retired at once.
-private let moduleTabContainer: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, UInt32, UnsafePointer<UnsafeMutableRawPointer?>?, UInt32) -> UnsafeMutableRawPointer? = { raw, json, length, controllers, count in
-    #if os(iOS) || os(tvOS)
-    guard let m = module(raw), let hatches = m.hatches, let json,
-          let object = try? JSONSerialization.jsonObject(with: Data(bytes: json, count: Int(length))) as? [String: Any],
-          let nodes = object["nodes"] as? [NSNumber] else { return nil }
-    if object["refresh"] as? Bool == true {
-        if let contents = hatches.contents, contents.isLive, contents.tabs.count == nodes.count { contents.tabNodes = nodes.map(\.uint32Value) }
-        return nil
-    }
-    guard let controllers, let names = object["names"] as? [String], names.count == Int(count), nodes.count == names.count else { return nil }
-    let shown = (0..<Int(count)).compactMap { controllers[$0].map { Unmanaged<UIViewController>.fromOpaque($0).takeUnretainedValue() } }
-    guard shown.count == names.count else { return nil }
-    let tabs = zip(names, shown).map { ExactTab(name: $0, controller: $1) }
-    let contents = ExactTabContents(tabs: tabs, selected: object["selected"] as? Int ?? 0, tabNodes: nodes.map(\.uint32Value), hatches: hatches), prior = hatches.contents
-    guard let container = m.tabContainer(contents) else { contents.isLive = false; return nil }
-    if hatches.contents === prior { prior?.isLive = false; hatches.contents = contents } else { contents.isLive = false }
-    return Unmanaged.passRetained(container).toOpaque()
-    #else
-    return nil
     #endif
 }
 
@@ -1476,7 +1425,9 @@ private let table: UnsafeMutableRawPointer = {
     t.storeBytes(of: unsafeBitCast(moduleRoute, to: UnsafeRawPointer.self), toByteOffset: 136, as: UnsafeRawPointer.self)
     t.storeBytes(of: unsafeBitCast(moduleTabs, to: UnsafeRawPointer.self), toByteOffset: 144, as: UnsafeRawPointer.self)
     #if os(iOS) || os(tvOS)
-    if exactModule.overridesTabContainer { t.storeBytes(of: unsafeBitCast(moduleTabContainer, to: UnsafeRawPointer.self), toByteOffset: 152, as: UnsafeRawPointer.self) }
+    if exactModule.overridesTabContainer {
+        t.storeBytes(of: unsafeBitCast(moduleTabContainer, to: UnsafeRawPointer.self), toByteOffset: 152, as: UnsafeRawPointer.self)
+    }
     #endif
     t.storeBytes(of: unsafeBitCast(ExactNativeViewABI.platformController, to: UnsafeRawPointer.self), toByteOffset: 160, as: UnsafeRawPointer.self)
     t.storeBytes(of: unsafeBitCast(moduleElement, to: UnsafeRawPointer.self), toByteOffset: 168, as: UnsafeRawPointer.self)
