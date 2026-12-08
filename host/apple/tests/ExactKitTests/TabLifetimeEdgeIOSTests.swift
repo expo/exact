@@ -490,6 +490,285 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
                       "More item must continue rendering live badge updates after forced remount (\(labels))")
         stub.makeContainer = nil
     }
+
+    func testWarmDeclineBarCallbackRetiringTabsOrDestroyingSessionDoesNotPublishStaleOwner() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "warm decline stale-publication test requires a hosted window scene")
+        }
+        let externalWindow = UIWindow(windowScene: scene)
+        externalWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let extRoot = UIViewController()
+        externalWindow.rootViewController = extRoot
+        externalWindow.makeKeyAndVisible()
+        defer {
+            externalWindow.isHidden = true
+            externalWindow.rootViewController = nil
+            externalWindow.windowScene = nil
+        }
+        for destroySession in [false, true] {
+            let stub = TabContainerStub()
+            let (session, _) = try bootLaunch(
+                "EXACT_FIXTURE_PLAN",
+                label: destroySession ? "warm-decline-destroy" : "warm-decline-retire",
+                natives: stub,
+                connected: true
+            )
+            let nav = session.presenter.navigationHost
+            // Retire settled tabs before arming the warm decline callback so a single resync exercises installTabs.
+            nav.retireTabs()
+            var builtEvents: [(panels: Int, controllerNil: Bool)] = []
+            stub.onTabs = { _, event in
+                if event == 0 {
+                    builtEvents.append((nav.tabPanels.count, nav.tabController == nil))
+                }
+            }
+            weak var hostSession: ExactSession? = session
+            var triggered = false
+            var offerCount = 0
+            var sawCleanAbortBeforeRetry = false
+            let extBar = CallbackTabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+            extRoot.view.addSubview(extBar)
+            extBar.onSetItemsNil = {
+                // Re-entry from our own retireTabs/destroy is ignored once triggered.
+                guard !triggered else { return }
+                triggered = true
+                if destroySession {
+                    hostSession?.destroy()
+                } else {
+                    hostSession?.presenter.navigationHost.retireTabs()
+                }
+            }
+            stub.makeContainer = { stacks in
+                offerCount += 1
+                if offerCount == 1 {
+                    let displaced = stacks[0].tabBarItem!
+                    stacks[0].tabBarItem = UITabBarItem(title: "Fresh0", image: nil, tag: 71)
+                    extBar.items = [displaced]
+                    extBar.layoutIfNeeded()
+                } else {
+                    sawCleanAbortBeforeRetry = nav.tabController == nil && nav.tabOwner == nil && builtEvents.isEmpty
+                }
+                return nil
+            }
+            nav.resync()
+            XCTAssertTrue(triggered, "external bar setItems(nil) callback must have fired (destroy=\(destroySession))")
+            XCTAssertFalse(builtEvents.contains { $0.panels == 0 },
+                           "warm decline must never emit tabs event 0 with zero registered panels (destroy=\(destroySession), events=\(builtEvents))")
+            if destroySession {
+                XCTAssertEqual(offerCount, 1)
+                XCTAssertNil(nav.tabController, "destroyed warm decline must not publish tabController")
+                XCTAssertNil(nav.tabOwner, "destroyed warm decline must not publish tabOwner")
+                XCTAssertTrue(builtEvents.isEmpty, "destroyed warm decline must not emit tabs event 0")
+            } else if offerCount == 1 {
+                XCTAssertNil(nav.tabController, "retired warm decline must not publish tabController")
+                XCTAssertNil(nav.tabOwner, "retired warm decline must not publish tabOwner")
+                XCTAssertTrue(builtEvents.isEmpty, "retired warm decline must not emit tabs event 0")
+            } else {
+                XCTAssertTrue(sawCleanAbortBeforeRetry,
+                              "retired first warm decline must abort cleanly without publishing before heldSync retry")
+            }
+            stub.makeContainer = nil
+            extBar.onSetItemsNil = nil
+            extBar.removeFromSuperview()
+            if !destroySession { session.destroy() }
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    func testSixTabLegacyTemporaryAdoptingDeclinePreservesMoreTabBarItemIdentityAndBadge() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "6-tab temporary-adopt decline requires a hosted window scene")
+        }
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_MORE_TABS_PLAN", label: "more-temp-adopt", natives: stub)
+        let nav = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(nav.tabController)
+        let moreItem = try XCTUnwrap(tabs.moreNavigationController.tabBarItem)
+        moreItem.badgeValue = "12"
+        stub.makeContainer = { stacks in
+            autoreleasepool {
+                let temp = UITabBarController()
+                temp.setViewControllers(stacks, animated: false)
+                temp.tabBar.layoutIfNeeded()
+            }
+            return nil
+        }
+        stub.connect()
+        XCTAssertEqual(tabs.viewControllers?.count, 6)
+        XCTAssertTrue(tabs.moreNavigationController.tabBarItem === moreItem,
+                      "temporary-adopt 6-tab decline must preserve original moreNavigationController.tabBarItem")
+        XCTAssertEqual(tabs.moreNavigationController.tabBarItem?.badgeValue, "12")
+        moreItem.badgeValue = "55"
+        tabs.tabBar.setNeedsLayout()
+        tabs.tabBar.layoutIfNeeded()
+        let labels = renderedLabels(in: tabs.tabBar)
+        XCTAssertTrue(labels.contains("55"),
+                      "preserved More item must continue rendering live badge updates (\(labels))")
+        stub.makeContainer = nil
+    }
+
+    func testSixTabLegacyAcceptedColdLaunchPreservesDestinationMoreItemIdentityAndBadge() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "6-tab accepted cold launch More test requires a hosted window scene")
+        }
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_MORE_TABS_PLAN", label: "more-accepted-cold", natives: stub)
+        var destController: UITabBarController?
+        var destMoreItem: UITabBarItem?
+        stub.makeContainer = { stacks in
+            let dest = UITabBarController()
+            dest.setViewControllers(stacks, animated: false)
+            let more = dest.moreNavigationController.tabBarItem!
+            more.badgeValue = "7"
+            destController = dest
+            destMoreItem = more
+            return dest
+        }
+        stub.connect()
+        let dest = try XCTUnwrap(destController)
+        let more = try XCTUnwrap(destMoreItem)
+        XCTAssertTrue(session.presenter.navigationHost.tabOwner === dest)
+        XCTAssertTrue(dest.moreNavigationController.tabBarItem === more,
+                      "rebindAdoptedTabBarControllers must preserve destination moreNavigationController.tabBarItem identity")
+        XCTAssertEqual(dest.moreNavigationController.tabBarItem?.badgeValue, "7")
+        more.badgeValue = "88"
+        dest.tabBar.setNeedsLayout()
+        dest.tabBar.layoutIfNeeded()
+        let labels = renderedLabels(in: dest.tabBar)
+        XCTAssertTrue(labels.contains("88"),
+                      "destination More item must continue rendering live badge updates after handoff (\(labels))")
+        stub.makeContainer = nil
+    }
+
+    func testAcceptedContainerRetiringTabsInViewDidLoadBeforeBuildingBarKeepsItemCrashFree() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "accepted container retire-before-bar test requires a hosted window scene")
+        }
+        for warm in [false, true] {
+            if !warm, #unavailable(iOS 18.0) { continue }
+            let stub = TabContainerStub()
+            weak var hostSession: ExactSession?
+            weak var deadBar: UITabBar?
+            var capturedItem: UITabBarItem?
+            let makeOwner: ([UIViewController]) -> UIViewController? = { stacks in
+                let item = stacks[0].tabBarItem!
+                capturedItem = item
+                return RetireThenBuildBarOwner(
+                    item: item,
+                    onRetire: { hostSession?.presenter.navigationHost.retireTabs() },
+                    onBarCreated: { bar in deadBar = bar }
+                )
+            }
+            if warm { stub.makeContainer = makeOwner }
+            let session: ExactSession = try autoreleasepool {
+                let (s, _) = try bootLaunch(
+                    warm ? "EXACT_FIXTURE_PLAN" : "EXACT_SEARCH_TAB_FORMS_PLAN",
+                    label: warm ? "warm-retire-then-bar" : "cold-retire-then-bar",
+                    natives: stub,
+                    connected: false
+                )
+                return s
+            }
+            hostSession = session
+            if warm {
+                session.presenter.navigationHost.retireTabs()
+                autoreleasepool {
+                    stub.connect()
+                    session.presenter.navigationHost.resync()
+                }
+            } else {
+                stub.makeContainer = makeOwner
+                autoreleasepool { stub.connect() }
+            }
+            waitFor("retire-then-build bar deallocated (warm=\(warm))") { deadBar == nil }
+            let held = try XCTUnwrap(capturedItem)
+            held.badgeValue = "77"
+            held.title = "AfterRetireMount"
+            XCTAssertEqual(held.title, "AfterRetireMount")
+            XCTAssertEqual(held.badgeValue, "77")
+            stub.makeContainer = nil
+            session.destroy()
+            sessions.removeAll { $0 === session }
+        }
+    }
+
+    @available(iOS 18.0, *)
+    func testColdUITabHandoffPreservesLiveUpdatesOnSurvivingExternalWindowBar() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "external window bar preservation requires a hosted window scene")
+        }
+        let externalWindow = UIWindow(windowScene: scene)
+        externalWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let extRoot = UIViewController()
+        externalWindow.rootViewController = extRoot
+        externalWindow.makeKeyAndVisible()
+        let extBar = UITabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
+        extRoot.view.addSubview(extBar)
+        defer {
+            extBar.removeFromSuperview()
+            externalWindow.isHidden = true
+            externalWindow.rootViewController = nil
+            externalWindow.windowScene = nil
+        }
+
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "uitab-ext-bar-live", natives: stub)
+        let nav = session.presenter.navigationHost
+        var mirroredItem: UITabBarItem?
+        stub.onTabs = { _, event in
+            guard event == 0, let firstPanel = nav.tabPanels.first,
+                  let item = nav.tabStacks[firstPanel]?.tabBarItem else { return }
+            mirroredItem = item
+            extBar.items = [item]
+            extBar.layoutIfNeeded()
+        }
+        stub.makeContainer = { _ in UIViewController() }
+        stub.connect()
+        XCTAssertTrue(session.presenter.navigationHost.hasAppTabContainer)
+        let item = try XCTUnwrap(mirroredItem)
+        item.title = "LiveExt"
+        item.badgeValue = "63"
+        extBar.setNeedsLayout()
+        extBar.layoutIfNeeded()
+        let labels = renderedLabels(in: extBar)
+        XCTAssertTrue(labels.contains("LiveExt") && labels.contains("63"),
+                      "pre-offer UITab reconciliation must preserve live updates on surviving external window bar (\(labels))")
+        stub.makeContainer = nil
+    }
+}
+
+private final class CallbackTabBar: UITabBar {
+    var onSetItemsNil: (() -> Void)?
+    override func setItems(_ items: [UITabBarItem]?, animated: Bool) {
+        super.setItems(items, animated: animated)
+        if items == nil { onSetItemsNil?() }
+    }
+}
+
+private final class RetireThenBuildBarOwner: UIViewController {
+    let item: UITabBarItem
+    let onRetire: () -> Void
+    let onBarCreated: (UITabBar) -> Void
+
+    init(item: UITabBarItem, onRetire: @escaping () -> Void, onBarCreated: @escaping (UITabBar) -> Void) {
+        self.item = item
+        self.onRetire = onRetire
+        self.onBarCreated = onBarCreated
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        onRetire()
+        let bar = UITabBar(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
+        onBarCreated(bar)
+        view.addSubview(bar)
+        bar.items = [item]
+        bar.layoutIfNeeded()
+    }
 }
 
 private final class LazyViewDidLoadBarOwner: UIViewController {
