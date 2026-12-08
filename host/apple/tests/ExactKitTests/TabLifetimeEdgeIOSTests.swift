@@ -744,7 +744,7 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
     }
 
     @available(iOS 18.0, *)
-    func testRealNativeModulesExportTabContainerABISlotOnlyWhenOverridden() throws {
+    func testRealNativeModulesDeclareTabContainerCapabilityInRoster() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "real module ABI test requires a hosted window scene")
         }

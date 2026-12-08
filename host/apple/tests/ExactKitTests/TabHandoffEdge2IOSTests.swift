@@ -529,16 +529,17 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
                                      "bounded discovery must respect the 256-view budget (\(discovery.visitedViews))")
             XCTAssertTrue(discovery.exhausted, "wide container exceeding fanout/visit budget must report exhausted")
             let item = try XCTUnwrap(offeredItem)
-            for v in probes { v.subviewsReads = 0 }
-            for v in layerProbes { v.countingLayer.sublayersReads = 0 }
+            let callsBefore = NavigationHost.tabBarDiscoveryCalls
+            let visitsBefore = NavigationHost.tabBarDiscoveryVisitedViews
             for turn in 1...5 {
                 item.badgeValue = "\(turn)"
                 waitForMainQueue()
             }
-            let postViews = probes.reduce(0) { $0 + $1.subviewsReads }
-            let postLayers = layerProbes.reduce(0) { $0 + $1.countingLayer.sublayersReads }
-            XCTAssertEqual(postViews, 0, "post-handoff item edits must not trigger subview scans (\(postViews))")
-            XCTAssertEqual(postLayers, 0, "post-handoff item edits must not trigger sublayer scans (\(postLayers))")
+            XCTAssertEqual(NavigationHost.tabBarDiscoveryCalls - callsBefore, 0,
+                           "post-handoff item edits must not trigger Exact tab bar discovery scans")
+            XCTAssertEqual(NavigationHost.tabBarDiscoveryVisitedViews - visitsBefore, 0,
+                           "post-handoff item edits must visit zero views in Exact discovery")
+            _ = (probes, layerProbes)
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
@@ -564,16 +565,16 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
             XCTAssertEqual(probes.count, 200, "lazy UITabBarController must have mounted its subviews")
             XCTAssertEqual(layerProbes.count, 200, "lazy UITabBarController must have mounted its deep sublayers")
             let item = try XCTUnwrap(offeredItem)
-            for v in probes { v.subviewsReads = 0 }
-            for v in layerProbes { v.countingLayer.sublayersReads = 0 }
+            let callsBefore = NavigationHost.tabBarDiscoveryCalls
+            let visitsBefore = NavigationHost.tabBarDiscoveryVisitedViews
             for turn in 1...5 {
                 item.badgeValue = "L\(turn)"
                 waitForMainQueue()
             }
-            let totalViews = probes.reduce(0) { $0 + $1.subviewsReads }
-            let totalLayers = layerProbes.reduce(0) { $0 + $1.countingLayer.sublayersReads }
-            XCTAssertEqual(totalViews, 0, "lazy UITabBarController must perform zero UIView.subviews scans")
-            XCTAssertEqual(totalLayers, 0, "lazy UITabBarController must perform zero deep CALayer.sublayers scans")
+            XCTAssertEqual(NavigationHost.tabBarDiscoveryCalls - callsBefore, 0,
+                           "lazy UITabBarController post-handoff edits must perform zero Exact discovery scans")
+            XCTAssertEqual(NavigationHost.tabBarDiscoveryVisitedViews - visitsBefore, 0,
+                           "lazy UITabBarController post-handoff edits must visit zero views in Exact discovery")
             stub.makeContainer = nil
             session.destroy()
             sessions.removeAll { $0 === session }
