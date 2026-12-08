@@ -1223,7 +1223,7 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             throw missing("scene", "displaced item live window bar requires a hosted window scene")
         }
         let stub = TabContainerStub()
-        let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "declined-displaced-live-bar", natives: stub)
+        let (_, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "declined-displaced-live-bar", natives: stub)
         let externalBar = UITabBar(frame: CGRect(x: 0, y: 80, width: 390, height: 58))
         window.addSubview(externalBar)
         var displaced: UITabBarItem?
