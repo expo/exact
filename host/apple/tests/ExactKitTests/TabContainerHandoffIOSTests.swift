@@ -1328,6 +1328,98 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         XCTAssertEqual(nav.adoptedTablist, updated.tablist.id)
         stub.makeContainer = nil
     }
+
+    func testRecoverPlaceholdersPreservesAppRosterOnSeedOverrideAndDrawnContainerKeepsDisappearingOpenWhileInvisible() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "requires hosted window scene") }
+
+        // 1. If a UITabBarController subclass replaces the roster during selection seeding,
+        //    recoverPlaceholders returns without clobbering the app's new roster.
+        do {
+            let tbc = ReplaceOnSeedLegacyTBC()
+            let vc0 = UIViewController()
+            vc0.tabBarItem = UITabBarItem(title: "Zero", image: nil, tag: 0)
+            let vc1 = UIViewController()
+            vc1.tabBarItem = UITabBarItem(title: "One", image: nil, tag: 1)
+            tbc.setViewControllers([vc0, vc1], animated: false)
+            tbc.selectedIndex = 1
+            tbc.loadViewIfNeeded()
+            tbc.armReplaceOnSeed = true
+            NavigationHost.reconcileAcceptedHandoffItems([vc0.tabBarItem!, vc1.tabBarItem!], in: tbc, stacks: [vc0, vc1])
+            XCTAssertTrue(tbc.replacedDuringSeed, "second placeholder seeding call must trigger the override")
+            XCTAssertEqual(tbc.viewControllers?.count, 1, "app roster installed during seeding must not be overwritten by stale expanded")
+            XCTAssertTrue(tbc.viewControllers?.first === tbc.replacementRoot)
+        }
+
+        // 2. Calling select(_:) inside child.viewWillDisappear during DrawnTabContainer.viewWillDisappear
+        //    must not prematurely fire child.endAppearanceTransition() or detach child.view while disappearing.
+        do {
+            let win = UIWindow(windowScene: scene)
+            win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            let drawn = DrawnTabContainer()
+            win.rootViewController = drawn
+            win.makeKeyAndVisible()
+            let childA = WillDisappearSelectChild()
+            let childB = UIViewController()
+            drawn.setViewControllers([childA, childB], selected: 0)
+            childA.onWillDisappear = { [weak drawn] in drawn?.select(1) }
+            drawn.beginAppearanceTransition(false, animated: false)
+            XCTAssertEqual(childA.willDisappearCount, 1)
+            XCTAssertEqual(childA.didDisappearCount, 0,
+                           "select(_:) during container viewWillDisappear must not close disappearingChild synchronously")
+            XCTAssertTrue(childA.view.superview === drawn.view,
+                          "outgoing view must stay mounted until container viewDidDisappear finishes")
+            XCTAssertEqual(drawn.selectedIndex, 1)
+            drawn.endAppearanceTransition()
+            XCTAssertEqual(childA.didDisappearCount, 1, "container viewDidDisappear must close disappearingChild once")
+            XCTAssertNil(childA.view.superview, "viewDidDisappear must remove unselected outgoing view")
+            win.isHidden = true; win.rootViewController = nil
+        }
+    }
+}
+
+private final class ReplaceOnSeedLegacyTBC: UITabBarController {
+    let account: UIViewController = {
+        let vc = UIViewController()
+        vc.tabBarItem = UITabBarItem(title: "Account", image: nil, tag: 99)
+        return vc
+    }()
+    let replacementRoot: UIViewController = {
+        let vc = UIViewController()
+        vc.tabBarItem = UITabBarItem(title: "Replaced", image: nil, tag: 100)
+        return vc
+    }()
+    var armReplaceOnSeed = false
+    var replacedDuringSeed = false
+    private var armedCallCount = 0
+
+    override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
+        var list = viewControllers ?? []
+        if armReplaceOnSeed {
+            armedCallCount += 1
+            if armedCallCount == 2 {
+                replacedDuringSeed = true
+                super.setViewControllers([replacementRoot], animated: animated)
+                return
+            }
+        }
+        if !list.contains(where: { $0 === account }) { list.append(account) }
+        super.setViewControllers(list, animated: animated)
+    }
+}
+
+private final class WillDisappearSelectChild: UIViewController {
+    var willDisappearCount = 0
+    var didDisappearCount = 0
+    var onWillDisappear: (() -> Void)?
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        willDisappearCount += 1
+        let cb = onWillDisappear; onWillDisappear = nil; cb?()
+    }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        didDisappearCount += 1
+    }
 }
 
 private final class WillMoveReacceptContainer: UIViewController {

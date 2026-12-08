@@ -808,6 +808,8 @@ final class TabLifetimeEdgeIOSTests: XCTestCase {
         selected.view.addSubview(probe)
         session.nativeViews!.installArtifact(defaultPath)
         waitFor("default module connected") { session.nativeViews!.hatchesConnected }
+        waitForMainQueue()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertFalse(session.nativeViews!.hasTabContainerHatch)
         XCTAssertEqual(leaves, 0, "default ExactModule must not detach/restore UITabs on cold launch")
         XCTAssertEqual(tabs.tabs.count, originalTabs.count)
