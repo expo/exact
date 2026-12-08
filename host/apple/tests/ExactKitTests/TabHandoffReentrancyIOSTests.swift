@@ -1305,8 +1305,8 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
     }
 
     func testReselectSelfLate18ChildBarQueryFocusAndDrawnChildOnlyDecline() throws {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
-            throw XCTSkip("requires hosted window scene")
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "drawn tab container and late bar handoff checks require a hosted window scene")
         }
         // 1. DrawnTabContainer A->B where A.viewWillDisappear reselects A must keep A's view mounted.
         do {
