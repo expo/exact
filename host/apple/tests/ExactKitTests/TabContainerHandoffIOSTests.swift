@@ -255,9 +255,11 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             autoreleasepool { stub.connect() }
             XCTAssertNil(retired, "aborted Exact TabController must deallocate")
             XCTAssertNotNil(retainedItem)
-            retainedItem?.title = "AbortRetained"
-            retainedItem?.badgeValue = "3"
-            XCTAssertEqual(retainedItem?.title, "AbortRetained")
+            autoreleasepool {
+                retainedItem?.title = "AbortRetained"
+                retainedItem?.badgeValue = "3"
+                XCTAssertEqual(retainedItem?.title, "AbortRetained")
+            }
             stub.onTabs = nil
             stub.makeContainer = nil
             autoreleasepool {
@@ -290,8 +292,10 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             autoreleasepool { session.presenter.navigationHost.retireTabs() }
             XCTAssertNil(retired, "directly retired TabController must deallocate")
             XCTAssertNotNil(retainedItem)
-            retainedItem?.title = "DirectRetire"
-            XCTAssertEqual(retainedItem?.title, "DirectRetire")
+            autoreleasepool {
+                retainedItem?.title = "DirectRetire"
+                XCTAssertEqual(retainedItem?.title, "DirectRetire")
+            }
             autoreleasepool {
                 session.destroy()
                 sessions.removeAll { $0 === session }
@@ -333,11 +337,15 @@ final class TabContainerHandoffIOSTests: XCTestCase {
             }
             XCTAssertNil(appTBC, "app UITabBarController must deallocate after session.destroy()")
             XCTAssertNotNil(retainedItem)
-            retainedItem?.title = "AfterAppTBCDealloc"
-            XCTAssertEqual(retainedItem?.title, "AfterAppTBCDealloc")
+            autoreleasepool {
+                retainedItem?.title = "AfterAppTBCDealloc"
+                XCTAssertEqual(retainedItem?.title, "AfterAppTBCDealloc")
+            }
             waitForMainQueue("app tabBar dealloc guard anchors bar onto retained item")
-            retainedItem?.title = "AfterRunLoopAnchor"
-            XCTAssertEqual(retainedItem?.title, "AfterRunLoopAnchor")
+            autoreleasepool {
+                retainedItem?.title = "AfterRunLoopAnchor"
+                XCTAssertEqual(retainedItem?.title, "AfterRunLoopAnchor")
+            }
             autoreleasepool { retainedItem = nil }
             waitFor("retained item and app UITabBar deallocated") { weakItem == nil && appBar == nil }
         }

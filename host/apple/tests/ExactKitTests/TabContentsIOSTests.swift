@@ -1109,17 +1109,24 @@ final class TabContentsIOSTests: XCTestCase {
         session.presenter.apply(wireBatch([["op": "props", "id": Int(notesRoute.id),
                                             "set": ["navigationPresentation": "modal", "navigationInspector": "true"]]]))
         waitFor("inspector open before decline") { split.inspecting != nil && split.inspector != nil }
+        let inspectorRoute = try XCTUnwrap(split.inspecting)
         var retainedTab0: UITab?
+        var inspectorHatchesBeforeAsk = 0
+        var asked = false
+        stub.onRoute = { _, controller, _ in
+            if !asked, controller === inspectorRoute { inspectorHatchesBeforeAsk += 1 }
+        }
         stub.onTabs = { obj, event in
             if event == 0, let tbc = obj as? UITabBarController { retainedTab0 = tbc.tabs.first }
         }
-        stub.makeContainer = { _ in nil }
+        stub.makeContainer = { _ in asked = true; return nil }
         autoreleasepool { stub.connect() }
         window.layoutIfNeeded(); waitForMainQueue()
         XCTAssertNotNil(retainedTab0)
+        XCTAssertEqual(inspectorHatchesBeforeAsk, 0, "migrating split inspector during unpin must not fire routeHatch before tabContainer")
         XCTAssertNotNil(nav.split?.inspecting, "declined split handoff with retained UITab must preserve open inspector")
         XCTAssertNotNil(nav.split?.inspector, "declined split handoff must keep inspector column stack")
-        stub.onTabs = nil; stub.makeContainer = nil
+        stub.onRoute = nil; stub.onTabs = nil; stub.makeContainer = nil
         session.destroy(); sessions.removeAll { $0 === session }
     }
 

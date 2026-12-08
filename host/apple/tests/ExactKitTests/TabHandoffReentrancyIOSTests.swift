@@ -1303,6 +1303,136 @@ final class TabHandoffReentrancyIOSTests: XCTestCase {
             sessions.removeAll { $0 === session }
         }
     }
+
+    func testReselectSelfLate18ChildBarQueryFocusAndDrawnChildOnlyDecline() throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("requires hosted window scene")
+        }
+        // 1. DrawnTabContainer A->B where A.viewWillDisappear reselects A must keep A's view mounted.
+        do {
+            let win = UIWindow(windowScene: scene)
+            win.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+            let drawn = DrawnTabContainer()
+            final class ReselectSelfVC: UIViewController {
+                var onDisappear: (() -> Void)?
+                override func viewWillDisappear(_ animated: Bool) {
+                    super.viewWillDisappear(animated)
+                    let cb = onDisappear; onDisappear = nil; cb?()
+                }
+            }
+            let vcA = ReselectSelfVC(), vcB = UIViewController()
+            vcA.onDisappear = { [weak drawn] in drawn?.select(0) }
+            win.rootViewController = drawn; win.makeKeyAndVisible()
+            drawn.setViewControllers([vcA, vcB], selected: 0)
+            win.layoutIfNeeded()
+            drawn.select(1)
+            win.layoutIfNeeded()
+            XCTAssertTrue(drawn.selectedViewController === vcA, "reselecting A during A.viewWillDisappear must stick")
+            XCTAssertTrue(vcA.view.superview === drawn.view, "reselected A must remain mounted, not blank")
+            win.isHidden = true; win.rootViewController = nil; win.windowScene = nil
+        }
+        // 2. Late standalone UITabBar under an 18-child view inside owner after a guarded bar deallocs & 4 turns.
+        if #available(iOS 18.0, *) {
+            let stub = TabContainerStub()
+            var session: ExactSession!
+            var window: UIWindow!
+            let owner = UIViewController()
+            var offered: [UIViewController] = []
+            try autoreleasepool {
+                (session, window) = try bootColdLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "late-18-bar", natives: stub)
+                stub.makeContainer = { stacks in
+                    offered = stacks
+                    let tempBar = UITabBar(frame: CGRect(x: 0, y: 0, width: 320, height: 49))
+                    tempBar.items = [stacks[0].tabBarItem]
+                    owner.view.addSubview(tempBar)
+                    return owner
+                }
+                stub.connect()
+            }
+            // Free the initial guarded bar so RetiredTabBarDeallocGuard.deinit runs with owner: nil.
+            autoreleasepool {
+                owner.view.subviews.compactMap { $0 as? UITabBar }.forEach { $0.removeFromSuperview() }
+            }
+            let item0 = try XCTUnwrap(offered.first?.tabBarItem)
+            for turn in 1...4 {
+                item0.title = "M\(turn)"
+                item0.badgeValue = "x\(turn)"
+                let done = expectation(description: "turn-\(turn)")
+                DispatchQueue.main.async { done.fulfill() }
+                wait(for: [done], timeout: 2)
+            }
+            let wideHolder = UIView(frame: owner.view.bounds)
+            for _ in 0..<18 { wideHolder.addSubview(UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))) }
+            let lateBar = UITabBar(frame: CGRect(x: 0, y: 400, width: 320, height: 49))
+            lateBar.items = [item0]
+            wideHolder.addSubview(lateBar)
+            owner.view.addSubview(wideHolder)
+            window.layoutIfNeeded()
+            item0.title = "ReviewLateBar"
+            item0.badgeValue = "Late9"
+            lateBar.setNeedsLayout(); lateBar.layoutIfNeeded()
+            let labels = renderedLabels(in: lateBar)
+            XCTAssertTrue(labels.contains("ReviewLateBar"), "late 18-child bar must live-update title (\(labels))")
+            XCTAssertTrue(labels.contains("Late9"), "late 18-child bar must live-update badge (\(labels))")
+            lateBar.removeFromSuperview(); wideHolder.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy(); sessions.removeAll { $0 === session }
+        }
+        // 3. Reading tabController.canBecomeFirstResponder before involuntary removeFromSuperview() still restores focus.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "query-can-become-fr", natives: stub)
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+            let selected = try XCTUnwrap(tabs.selectedViewController)
+            let field = UITextField(frame: CGRect(x: 16, y: 120, width: 200, height: 36))
+            selected.view.addSubview(field); window.layoutIfNeeded()
+            XCTAssertTrue(field.becomeFirstResponder())
+            stub.makeContainer = { stacks in
+                _ = tabs.canBecomeFirstResponder
+                stacks[0].view.removeFromSuperview()
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
+            XCTAssertTrue(field.isFirstResponder, "reading canBecomeFirstResponder before detach must not suppress focus restore")
+            field.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy(); sessions.removeAll { $0 === session }
+        }
+        // 4. Declined DrawnTabContainer with addChild-only stealing restores first responder after Exact recovery.
+        do {
+            let stub = TabContainerStub()
+            let (session, window) = try bootColdLaunch("EXACT_FIXTURE_PLAN", label: "drawn-addchild-fr", natives: stub)
+            let nav = session.presenter.navigationHost
+            let drawn = DrawnTabContainer()
+            let existing = nav.tabPanels.compactMap { nav.tabStacks[$0] }
+            nav.tabController?.setViewControllers([], animated: false)
+            for vc in existing {
+                vc.willMove(toParent: nil)
+                vc.viewIfLoaded?.removeFromSuperview()
+                vc.removeFromParent()
+            }
+            nav.tabController = nil
+            nav.tabOwner = drawn
+            drawn.setViewControllers(existing, selected: nav.routerTab)
+            window.rootViewController = drawn; window.layoutIfNeeded()
+            let selected = try XCTUnwrap(drawn.selectedViewController)
+            let field = UITextField(frame: CGRect(x: 16, y: 120, width: 200, height: 36))
+            selected.view.addSubview(field); window.layoutIfNeeded()
+            XCTAssertTrue(field.becomeFirstResponder())
+            let thief = UIViewController()
+            stub.makeContainer = { stacks in
+                thief.addChild(stacks[0]); stacks[0].didMove(toParent: thief)
+                return nil
+            }
+            autoreleasepool { stub.connect() }
+            window.layoutIfNeeded()
+            XCTAssertTrue(field.isFirstResponder, "declined DrawnTabContainer recovery after addChild-only must restore focus")
+            field.removeFromSuperview()
+            stub.makeContainer = nil
+            session.destroy(); sessions.removeAll { $0 === session }
+        }
+    }
 }
 
 private final class UnloadedTabBarWrapper: UIViewController {
